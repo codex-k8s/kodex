@@ -11,8 +11,12 @@ SELECT EXISTS (
       AND agent.ref = ANY(@agent_refs::text[])
       AND artifact.organization_id = agent.organization_id
       AND artifact.signature_identity = 'platform-owned-bootstrap'
-      AND artifact.manifest_digest <> @default_role_image_digest
+      AND (artifact.manifest_digest <> @default_role_image_digest
+           OR artifact.role_runtime_contract_revision <> @role_runtime_contract_revision
+           OR artifact.role_runtime_contract_sha256 <> @role_runtime_contract_sha256)
+      -- Локализуем причину отказа, сверяя остальные требования к исходной
+      -- привязке. Реальный допуск уже отклонён по контракту установки.
       AND control_plane.agent_runtime_contract_ready(
           agent.organization_id, agent.project_id, ARRAY[agent.ref],
-          @role_runtime_contract_revision, @role_runtime_contract_sha256, artifact.manifest_digest)
+          artifact.role_runtime_contract_revision, artifact.role_runtime_contract_sha256, artifact.manifest_digest)
 );

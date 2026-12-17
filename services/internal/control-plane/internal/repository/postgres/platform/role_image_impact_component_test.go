@@ -269,23 +269,23 @@ func testRoleImageImpactLifecycle(t *testing.T, ctx context.Context, r *Reposito
 func promoteComponentImage(t *testing.T, ctx context.Context, r *Repository, images *roleimageservice.Service, owner value.Principal, recipe entity.RoleImageRecipe, target entity.ImageArtifact) {
 	t.Helper()
 	version := int64(recipe.Version)
-	if _, err := images.Promote(ctx, roleimagerepo.PromotionRequestInput{Principal: owner, Mutation: value.Mutation{IdempotencyKey: "role-impact-promote", ExpectedVersion: &version}, RecipeRef: recipe.Ref, ArtifactRef: target.Ref, ExpectedProvenanceSHA256: target.ProvenanceSHA256}); err != nil {
+	if _, err := images.Promote(ctx, roleimagerepo.PromotionRequestInput{Principal: owner, Mutation: value.Mutation{IdempotencyKey: "role-impact-promote-" + target.Ref, ExpectedVersion: &version}, RecipeRef: recipe.Ref, ArtifactRef: target.Ref, ExpectedProvenanceSHA256: target.ProvenanceSHA256}); err != nil {
 		t.Fatal(err)
 	}
 	worker := owner
 	worker.CallerWorkload = "image-promotion"
 	worker.Permission = "platform.role-images.promotion.claim"
-	claim, err := images.ClaimPromotion(ctx, worker, "role-impact-claim")
+	claim, err := images.ClaimPromotion(ctx, worker, "role-impact-claim-"+target.Ref)
 	if err != nil {
 		t.Fatal(err)
 	}
 	worker.Permission = "platform.role-images.promotion.authorize"
-	authorization, err := images.AuthorizePromotion(ctx, roleimagerepo.PromotionAuthorizeInput{Principal: worker, IdempotencyKey: "role-impact-authorize", ArtifactRef: target.Ref, PromotionClaim: claim.PromotionClaim, ManifestDigest: target.ManifestDigest, ExpectedVersion: claim.Artifact.Version})
+	authorization, err := images.AuthorizePromotion(ctx, roleimagerepo.PromotionAuthorizeInput{Principal: worker, IdempotencyKey: "role-impact-authorize-" + target.Ref, ArtifactRef: target.Ref, PromotionClaim: claim.PromotionClaim, ManifestDigest: target.ManifestDigest, ExpectedVersion: claim.Artifact.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
 	worker.Permission = "platform.role-images.promotion.complete"
-	if _, err = images.CompletePromotion(ctx, roleimagerepo.PromotionCompleteInput{Principal: worker, IdempotencyKey: "role-impact-complete", ArtifactRef: target.Ref, AuthorizationToken: authorization.AuthorizationToken, PromotedReference: r.roleImages.PromotedRepository + "@" + target.ManifestDigest, ManifestDigest: target.ManifestDigest, PromotionReadbackSHA256: strings.Repeat("8", 64), ExpectedVersion: authorization.Artifact.Version}); err != nil {
+	if _, err = images.CompletePromotion(ctx, roleimagerepo.PromotionCompleteInput{Principal: worker, IdempotencyKey: "role-impact-complete-" + target.Ref, ArtifactRef: target.Ref, AuthorizationToken: authorization.AuthorizationToken, PromotedReference: r.roleImages.PromotedRepository + "@" + target.ManifestDigest, ManifestDigest: target.ManifestDigest, PromotionReadbackSHA256: strings.Repeat("8", 64), ExpectedVersion: authorization.Artifact.Version}); err != nil {
 		t.Fatal(err)
 	}
 }

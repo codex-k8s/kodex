@@ -69,7 +69,10 @@ func (repository *Repository) reconcileProjectDefaultEnvironments(ctx context.Co
 	if digest == "" || digest != repository.roleImages.DefaultImageDigest {
 		return nil
 	}
-	rows, err := tx.Query(ctx, queryBootstrapListProjectDefaultEnvironments, pgx.StrictNamedArgs{"default_image_digest": digest})
+	rows, err := tx.Query(ctx, queryBootstrapListProjectDefaultEnvironments, pgx.StrictNamedArgs{
+		"default_image_digest": digest, "policy_revision": repository.roleImages.PolicyRevision,
+		"contract_revision": repository.roleImages.RoleRuntimeContractRevision, "contract_sha256": repository.roleImages.RoleRuntimeContractSHA256,
+	})
 	if err != nil {
 		return bootstrapFailure("list project default runtime environments", err)
 	}

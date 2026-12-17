@@ -36,7 +36,14 @@ JOIN LATERAL (
 WHERE project.lifecycle='ACTIVE' AND environment.scope_kind='PROJECT' AND environment.state='ACTIVE'
   AND artifact.signature_identity='platform-owned-bootstrap' AND artifact.scope_kind='PROJECT'
   AND artifact.admission_state='ACCEPTED' AND artifact.promotion_state='PROMOTED'
-  AND artifact.manifest_digest <> @default_image_digest
+  -- Тот же манифест может быть установлен с новым контрактом. Старая
+  -- реплика не вправе откатывать опубликованный контракт или политику.
+  AND greatest(artifact.policy_revision,active.policy_revision,recipe.policy_revision) <= @policy_revision
+  AND greatest(artifact.role_runtime_contract_revision,active.role_runtime_contract_revision,
+               recipe.role_runtime_contract_revision) <= @contract_revision
+  AND (artifact.manifest_digest <> @default_image_digest
+       OR artifact.role_runtime_contract_revision <> @contract_revision
+       OR artifact.role_runtime_contract_sha256 <> @contract_sha256)
   AND recipe.name='i18n:SYSTEM_BASE_ROLE_IMAGE' AND recipe.state='ACTIVE'
   AND (source.id=environment.current_version_id OR EXISTS (
       SELECT 1 FROM control_plane.agent_runtime_environment_bindings binding
