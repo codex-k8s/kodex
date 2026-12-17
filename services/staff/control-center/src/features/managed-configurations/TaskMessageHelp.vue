@@ -1,43 +1,147 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onBeforeUnmount, shallowRef, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import type { PromptTemplatePreview } from "@/shared/api/generated/openapi/types.gen";
+import {
+  previewContextPrompt,
+  type PromptTarget,
+} from "@/features/agents/detail/prompt-context";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
+import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import {
+  taskMarker,
+  insertTask,
+  taskPosition,
+  contextEstimate,
+} from "./task-message";
 
-const props = defineProps<{ source: string; disabled: boolean }>();
+const props = defineProps<{
+  source: string;
+  disabled: boolean;
+  target?: PromptTarget;
+  preview?: PromptTemplatePreview;
+  agentDraft?: boolean;
+}>();
 const emit = defineEmits<{ insert: [text: string] }>();
-const { locale } = useI18n();
+const { locale, n } = useI18n();
 const ru = computed(() => locale.value.startsWith("ru"));
-const marker = "{{task_message}}";
-const count = computed(
-  () => props.source.match(/\{\{\s*task_message\s*\}\}/g)?.length ?? 0,
+const position = computed(() => taskPosition(props.source));
+const request = shallowRef<AbortController>();
+let expanded = false;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+const error = ref<AppProblem>();
+const sample = shallowRef<PromptTemplatePreview>();
+const current = computed(() => sample.value ?? props.preview);
+const full = computed(() => sample.value?.fullMaterializedPrompt);
+const estimate = computed(() =>
+  contextEstimate(full.value ?? props.preview?.editorPreview ?? props.source),
 );
-const existing = computed(() =>
-  /\{\{\s*(?:slot\s+"PURPOSE"|\.task)\s*\}\}/.test(props.source),
+const fields = computed(() => [
+  ...new Set([
+    ...(current.value?.exampleVariables ?? []),
+    ...(current.value?.dependencies ?? [])
+      .filter((item) => item.stability === "TURN_LIVE")
+      .map((item) => item.path),
+  ]),
+]);
+const hint = computed(() => {
+  if (position.value.line)
+    return ru.value
+      ? `Задание первого сообщения · строка ${n(position.value.line)}`
+      : `First message · line ${n(position.value.line)}`;
+  if (position.value.duplicate)
+    return ru.value
+      ? "Оставьте одну вставку задания."
+      : "Keep a single task insertion.";
+  if (position.value.replace)
+    return ru.value
+      ? "Замените прежнюю переменную задания."
+      : "Replace the previous task variable.";
+  if (position.value.missing && props.agentDraft)
+    return ru.value
+      ? "В обычную инструкцию достаточной длины сервер добавит задание в конце при сохранении. Чтобы выбрать место, вставьте его сейчас."
+      : "Saving a plain instruction of sufficient length appends the task. Insert it now to choose its position.";
+  if (position.value.missing)
+    return ru.value
+      ? "Для публикации вставьте задание один раз."
+      : "Insert the task once to publish.";
+  return ru.value
+    ? "Разместите задание отдельно, вне условий, циклов и преобразований."
+    : "Insert the task directly, outside conditions, loops and transformations.";
+});
+function clear() {
+  clearTimeout(refreshTimer);
+  request.value?.abort();
+  request.value = undefined;
+  sample.value = undefined;
+  error.value = undefined;
+}
+watch(
+  () => [
+    props.source,
+    props.target,
+    props.disabled,
+    props.preview?.contextPin?.digest,
+    locale.value,
+  ],
+  () => {
+    clear();
+    if (expanded && !props.agentDraft)
+      refreshTimer = setTimeout(() => void load(false), 350);
+  },
+  { flush: "sync" },
 );
-function insert() {
-  const text = existing.value
-    ? props.source.replace(/\{\{\s*(?:slot\s+"PURPOSE"|\.task)\s*\}\}/, marker)
-    : [props.source, marker].filter(Boolean).join("\n\n");
-  emit("insert", text);
+onBeforeUnmount(clear);
+async function load(includeFull: boolean) {
+  if (!props.target || !props.source.trim() || request.value) return;
+  clear();
+  const active = new AbortController();
+  request.value = active;
+  try {
+    const result = await previewContextPrompt(
+      props.target,
+      props.source,
+      active.signal,
+      includeFull,
+    );
+    if (active.signal.aborted) return;
+    if (
+      props.preview?.contextPin?.digest &&
+      props.preview.contextPin.digest !== result.contextPin?.digest
+    )
+      throw new Error("Prompt preview context changed");
+    if (includeFull && result.complete && !result.fullMaterializedPrompt)
+      throw new Error("Missing authorized prompt preview");
+    sample.value = result;
+  } catch (cause) {
+    if (!active.signal.aborted) error.value = asProblem(cause);
+  } finally {
+    if (request.value === active) request.value = undefined;
+  }
+}
+function toggle(event: Event) {
+  expanded = (event.target as HTMLDetailsElement).open;
+  if (!expanded) clear();
+  else if (!props.agentDraft && !current.value) void load(false);
 }
 </script>
 <template>
   <div class="task-guide">
     <div class="task-guide__line">
-      <code>{{ marker }}</code>
-      <span>{{
-        ru
-          ? "Задание первого сообщения. Вставьте один раз вне условий и циклов."
-          : "First message. Insert once outside loops and conditions."
-      }}</span>
+      <code>{{ taskMarker }}</code>
+      <span
+        :role="!position.valid && !position.missing ? 'alert' : undefined"
+        >{{ hint }}</span
+      >
       <button
-        v-if="!count"
+        v-if="position.missing || position.replace"
         type="button"
         class="button"
         :disabled="disabled"
-        @click="insert"
+        @click="emit('insert', insertTask(source))"
       >
         {{
-          existing
+          position.replace
             ? ru
               ? "Заменить прежнюю вставку"
               : "Replace previous insertion"
@@ -46,44 +150,138 @@ function insert() {
               : "Insert task"
         }}
       </button>
-      <strong v-if="count > 1" role="alert">{{
-        ru ? "Удалите повторную вставку" : "Remove the duplicate"
-      }}</strong>
     </div>
-    <details>
+    <div class="task-guide__estimate">
+      {{
+        full
+          ? ru
+            ? "Полный текст с разметкой секций"
+            : "Full preview"
+          : preview?.editorPreview !== undefined
+            ? ru
+              ? "Текст инструкций после подстановки без служебных секций"
+              : "Rendered instructions"
+            : ru
+              ? "Исходный шаблон"
+              : "Source template"
+      }}
+      · {{ n(estimate.bytes) }} {{ ru ? "байт" : "bytes" }} · ≈
+      {{ n(estimate.tokens) }} {{ ru ? "токенов" : "tokens" }}
+    </div>
+    <details @toggle="toggle">
       <summary>
         {{
           ru
-            ? "Что Kodex добавит автоматически · пример"
-            : "What Kodex adds automatically · example"
+            ? "Служебные инструкции и расход контекста"
+            : "Platform instructions and context usage"
         }}
       </summary>
       <p>
         {{
           ru
-            ? "Платформа подставит фактические права и доступные пути при запуске. Пример не даёт сотруднику дополнительных прав и не занимает место в шаблоне."
-            : "Kodex inserts actual permissions and paths at launch. This example grants no permissions and is not included in your template."
+            ? "Платформа вставляет задание один раз как текст. Состав и значения служебных полей зависят от запуска."
+            : "The task is inserted once as plain text. Platform fields and values are resolved at launch."
         }}
       </p>
-      <pre>{{
-        ru
-          ? `Проект «Документы», сотрудник «Аналитик».
-Задание делегировал «Координатор» (agent_example), этап «Сверка».
-Рабочие копии в work/input, готовые файлы в outbox.
-Проверь доступные инструменты и материалы. Объясни, что изменил и что отправляешь.
-Сеть и установка пакетов отключены.`
-          : `Project “Documents”, employee “Analyst”.
-Delegated by Coordinator (agent_example), step “Verification”.
-Working copies in work/input, final files in outbox.
-Check available tools and inputs. Describe changes and attached results.
-Network and package installation are disabled.`
-      }}</pre>
+      <p>
+        {{
+          ru
+            ? "Оценка учитывает примерно три байта UTF-8 на токен. Фактический расход зависит от модели и данных запуска."
+            : "The estimate uses about three UTF-8 bytes per token. Actual usage depends on the model and run data."
+        }}
+        {{
+          !full
+            ? ru
+              ? "Скрытые секции и будущее сообщение пользователя не учтены."
+              : "Hidden sections and the future user message are excluded."
+            : ""
+        }}
+      </p>
+      <template v-if="current">
+        <strong
+          >{{ $t("promptDetails.service") }} ·
+          {{ current.serviceTemplateRevision }}</strong
+        >
+        <p v-if="fields.length">
+          {{
+            ru
+              ? "Поля с примером значения или подстановкой при запуске"
+              : "Example or turn-specific values"
+          }}
+          · <code>{{ fields.join(", ") }}</code>
+        </p>
+        <p v-if="current.complete === false" role="status">
+          {{ $t("promptDetails.incomplete") }}
+          {{
+            current.diagnostics
+              .map((item) => item.variableName)
+              .filter(Boolean)
+              .join(", ")
+          }}
+        </p>
+        <ol>
+          <li v-for="(section, index) in current.sections" :key="index">
+            <strong v-if="section.slot === 'PURPOSE'">{{ taskMarker }}</strong>
+            <span v-else>{{
+              section.slot
+                ? $t("promptDetails.slots." + section.slot)
+                : $t("promptDetails." + section.source)
+            }}</span>
+            <small v-if="section.source === 'PLATFORM'">
+              · {{ $t("promptDetails.PLATFORM") }}</small
+            >
+            <template v-if="full">
+              <small>
+                · ≈ {{ n(contextEstimate(section.content).tokens) }}
+                {{ ru ? "токенов" : "tokens" }}</small
+              >
+              <pre>{{ section.content }}</pre>
+            </template>
+          </li>
+        </ol>
+      </template>
+      <p v-if="!target">
+        {{
+          ru
+            ? "Для примера выберите сотрудника или этап процесса."
+            : "Select an employee or workflow stage for a preview."
+        }}
+      </p>
+      <template v-else>
+        <p>
+          {{
+            ru
+              ? "Полный пример содержит данные выбранного контекста. Сервер проверит право на просмотр и давность входа."
+              : "The full example includes data from the selected context. The server checks permission and recent sign-in."
+          }}
+        </p>
+        <button
+          v-if="!full"
+          class="button"
+          type="button"
+          :disabled="!!request || !source.trim()"
+          @click="load(true)"
+        >
+          {{
+            request
+              ? $t("agents.liveInstructionUpdating")
+              : ru
+                ? "Показать полный пример"
+                : "Show full example"
+          }}
+        </button>
+        <button v-else class="button" type="button" @click="clear">
+          {{ ru ? "Скрыть полный пример" : "Hide full example" }}
+        </button>
+        <ProblemNotice v-if="error" :problem="error" compact />
+      </template>
     </details>
   </div>
 </template>
 <style scoped>
 .task-guide {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 8px;
   background: var(--surface);
@@ -92,6 +290,7 @@ Network and package installation are disabled.`
   padding: 12px;
   margin-block: 8px;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .task-guide__line {
   display: flex;
@@ -99,14 +298,26 @@ Network and package installation are disabled.`
   gap: 8px;
   align-items: center;
 }
+.task-guide__estimate,
+.task-guide small {
+  color: var(--muted);
+}
 .task-guide summary {
   cursor: pointer;
   font-weight: 600;
+}
+.task-guide ol {
+  padding-inline-start: 22px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.task-guide li {
+  padding-block: 3px;
 }
 .task-guide pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.55;
-  margin-bottom: 0;
+  margin-bottom: 8px;
 }
 </style>

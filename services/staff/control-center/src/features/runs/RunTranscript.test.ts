@@ -2232,3 +2232,46 @@ it.each(["READY", "UNKNOWN_OUTCOME"])(
     }
   },
 );
+
+it("показывает веб-адрес, отдельный поиск, формат и размер без раскрытия технических полей", async () => {
+  const html = await render(
+    "read_public_web",
+    {
+      method: "GET",
+      url: "https://example.org/find",
+      search: "сводка расходов",
+      extra: "HIDDEN_DETAILS",
+    },
+    "ru",
+    "text/html · 125 B",
+  );
+  const visible = html.replace(/<details[^>]*>[^]*?<\/details>/g, "");
+  expect(title(html)).toContain("Чтение веб-страницы");
+  expect(visible).toContain("GET https://example.org/find");
+  expect(visible).toContain("Поиск · сводка расходов");
+  expect(visible).toContain("text/html · 125 байт");
+  expect(html).not.toContain("HIDDEN_DETAILS");
+  expect(html).not.toContain('href="https://example.org');
+});
+it("скрывает недопустимые параметры и произвольный ответ для веб-чтения", async () => {
+  const html = await render(
+    "read_public_web",
+    {
+      method: "GET",
+      url: "https://example.org/find?token=NOT_FOR_OUTPUT",
+      search: "NOT_FOR_OUTPUT",
+    },
+    "en",
+    "PUBLIC_WEB_DENIED",
+    "FAILED",
+  );
+  expect(html).toContain("Access policy denied this request.");
+  expect(html).not.toContain("NOT_FOR_OUTPUT");
+  const malformed = await render(
+    "read_public_web",
+    { method: "GET", url: "https://example.org/" },
+    "ru",
+    "NOT_FOR_OUTPUT",
+  );
+  expect(malformed).not.toContain("NOT_FOR_OUTPUT");
+});

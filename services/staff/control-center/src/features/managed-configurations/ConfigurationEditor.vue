@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { taskPosition } from "./task-message";
 import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import {
   CheckCheck,
@@ -136,6 +137,12 @@ const content = ref("");
 const initialSttDocument = ref<string>();
 const promptScope = ref<PromptTemplateScopeInput>();
 const promptScopeValid = ref(true);
+const taskValid = computed(
+  () =>
+    props.kind !== "PROMPT_TEMPLATE" ||
+    promptScope.value?.templateKind !== "INSTRUCTIONS" ||
+    taskPosition(content.value).valid,
+);
 const format = ref<ManagedConfigurationRevision["contentFormat"]>(
   props.kind === "PROMPT_TEMPLATE" ? "TEXT" : "JSON",
 );
@@ -667,7 +674,7 @@ async function transition(action: "validate" | "publish"): Promise<void> {
     dirty.value ||
     !(action === "validate"
       ? canValidate(current, target)
-      : canPublish(current, target))
+      : taskValid.value && canPublish(current, target))
   )
     return;
   if (action === "publish" && current.kind === "PROMPT_TEMPLATE") {
@@ -1577,10 +1584,11 @@ watch(
       :disabled="busy || sourceBusy || gitOwned"
       @valid="promptScopeValid = $event"
     >
-      <template #editor>
+      <template #editor="{ target }">
         <TaskMessageHelp
           v-if="sourceVisible && promptScope?.templateKind === 'INSTRUCTIONS'"
           :source="content"
+          :target="target"
           :disabled="gitOwned || !sourceEditable || busy || sourceBusy"
           @insert="content = $event"
         />
@@ -1710,7 +1718,11 @@ watch(
         v-if="configuration && revision"
         class="button button--primary"
         :disabled="
-          busy || sourceBusy || dirty || !canPublish(configuration, revision)
+          busy ||
+          sourceBusy ||
+          dirty ||
+          !taskValid ||
+          !canPublish(configuration, revision)
         "
         @click="transition('publish')"
       >
@@ -1725,7 +1737,11 @@ watch(
         "
         class="button"
         :disabled="
-          busy || sourceBusy || dirty || !canPublish(configuration, revision)
+          busy ||
+          sourceBusy ||
+          dirty ||
+          !taskValid ||
+          !canPublish(configuration, revision)
         "
         @click="
           requestAssistantIntegrationPublication({

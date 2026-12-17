@@ -260,7 +260,11 @@ export function extractTemplateVariables(content: string): string[] {
         ),
       ].flatMap((match) =>
         match[1] && match[1] !== "end" && match[1] !== "else"
-          ? [`{{ .${match[1]} }}`]
+          ? [
+              match[1] === "task_message"
+                ? "{{task_message}}"
+                : `{{ .${match[1]} }}`,
+            ]
           : [],
       ),
     ),

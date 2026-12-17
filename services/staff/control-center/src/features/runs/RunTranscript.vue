@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { webReadDetails } from "./public-web-activity";
 import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
@@ -159,17 +160,22 @@ const displayItems = computed(() =>
       const fileRead = item.toolCall && fileReadPage(item.toolCall);
       const catalog =
         item.toolCall && configurationCatalogActivity(item.toolCall);
+      const web =
+        item.toolCall?.tool === "read_public_web"
+          ? webReadDetails(item.toolCall, locale.value)
+          : undefined;
       const metadata =
-        item.toolCall && !fileRead && !catalog
+        item.toolCall && !fileRead && !catalog && !web
           ? toolMetadata(item.toolCall)
           : undefined;
       const toolResult = item.toolCall
         ? {
+            web,
             fileRead,
             catalog,
             metadata,
             response:
-              fileRead || catalog || metadata
+              fileRead || catalog || metadata || web
                 ? undefined
                 : toolResponse(item.toolCall),
           }
@@ -294,6 +300,7 @@ function toolIcon(item: RunActivityItem) {
       return Terminal;
     case "CODEX_FILE_CHANGE":
       return FileText;
+    case "read_public_web":
     case "CODEX_WEB_SEARCH":
       return Globe;
     case "CODEX_IMAGE_VIEW":
@@ -393,6 +400,7 @@ const nativeTools = new Set([
   "CODEX_SLEEP",
 ]);
 const managedTools = new Set([
+  "read_public_web",
   "get_configuration_catalog",
   "read_task_session",
   "get_workflow_catalog",
@@ -667,6 +675,10 @@ function compactServiceRow(item: (typeof displayItems.value)[number]): boolean {
 }
 
 function toolLabel(toolCall: NonNullable<RunActivityItem["toolCall"]>): string {
+  if (toolCall.tool === "read_public_web")
+    return locale.value.startsWith("ru")
+      ? "Чтение веб-страницы"
+      : "Read web page";
   if (toolCall.tool === "invoke_integration") {
     const label = t("runs.managedToolNames.invoke_integration");
     const capability = toolCall.capabilityRef;
@@ -1157,8 +1169,13 @@ function time(value: string): string {
                               </template>
                             </dl>
                           </template>
+                          <pre
+                            v-if="item.toolResult?.web"
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{item.toolResult.web.input||"—"}}</code></pre>
                           <dl
-                            v-if="item.toolResult?.catalog"
+                            v-else-if="item.toolResult?.catalog"
                             class="run-native-tool__fields run-catalog__fields"
                           >
                             <dt>
@@ -1225,7 +1242,13 @@ function time(value: string): string {
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
-                          <template v-if="item.toolResult?.fileRead">
+                          <p v-if="item.toolResult?.web">
+                            {{
+                              item.toolResult.web.output ??
+                              $t("runs.toolResultUnavailable")
+                            }}
+                          </p>
+                          <template v-else-if="item.toolResult?.fileRead">
                             <p v-if="item.toolResult.fileRead.size === 0">
                               {{ $t("runs.fileReadEmpty") }}
                             </p>
@@ -1521,8 +1544,16 @@ function time(value: string): string {
                     >
                       {{ $t("serverMessages.INTEGRATION_ADMISSION_BLOCKED") }}
                     </p>
+                    <p v-if="item.toolResult?.web" class="run-transcript__web">
+                      <span v-if="item.toolResult.web.input">{{
+                        item.toolResult.web.input
+                      }}</span>
+                      <span v-if="item.toolResult.web.output">{{
+                        item.toolResult.web.output
+                      }}</span>
+                    </p>
                     <SafeMarkdown
-                      v-if="
+                      v-else-if="
                         !item.toolResult?.catalog &&
                         !item.toolResult?.response?.truncated &&
                         toolPreview(item.toolCall, item.working)
@@ -1882,6 +1913,15 @@ small {
 }
 .run-activity-item__message--commentary {
   -webkit-line-clamp: 3;
+}
+.run-transcript__web {
+  display: grid;
+  gap: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  margin: 6px 0;
+  font-size: 0.875rem;
 }
 .run-transcript__preview {
   display: -webkit-box;

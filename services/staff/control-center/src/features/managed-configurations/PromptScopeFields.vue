@@ -280,13 +280,14 @@ function selectTemplateKind(event: Event): void {
       }"
     >
       <div class="prompt-scope-fields__editor">
-        <slot name="editor" />
+        <slot name="editor" :target="target" />
       </div>
       <aside
         v-if="target && modelValue?.templateKind !== 'CONTINUATION'"
         class="prompt-scope-fields__variables"
       >
         <PromptTargetPreview
+          instruction-template
           :target="target"
           :template="template"
           :disabled="busy"

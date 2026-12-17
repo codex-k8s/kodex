@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  taskPosition,
+  taskMarker,
+} from "@/features/managed-configurations/task-message";
 import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import { LoaderCircle, Save, ShieldCheck } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
@@ -73,6 +77,12 @@ const target = computed<PromptTarget | undefined>(() =>
 const contextKey = computed(() => JSON.stringify(target.value ?? {}));
 let materializedController: AbortController | undefined;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
+const taskValid = computed(() => taskPosition(props.modelValue).valid);
+const taskError = computed(() =>
+  locale.value.startsWith("ru")
+    ? "Вставьте задание первого сообщения один раз вне условий и циклов."
+    : "Insert the first message once outside conditions and loops.",
+);
 const usedVariables = computed(() =>
   extractTemplateVariables(props.modelValue),
 );
@@ -99,13 +109,19 @@ const diagnosticLabels: Partial<Record<string, string>> = {
 };
 
 function diagnosticLabel(diagnostic: PromptTemplateDiagnostic): string {
+  if (diagnostic.code === "PROMPT_TASK_MESSAGE_REQUIRED")
+    return taskError.value;
   const key = diagnosticLabels[diagnostic.code];
   return key ? t(key) : diagnostic.message;
 }
 
 function insertVariable(item: TemplateVariablePickerItem): void {
   if (!props.canEdit || props.busy || item.disabled) return;
-  editor.value?.insertAtCursor(templateVariableInsertion(item.variable));
+  editor.value?.insertAtCursor(
+    item.variable.name === "task"
+      ? taskMarker
+      : templateVariableInsertion(item.variable),
+  );
 }
 
 async function refreshMaterializedPreview(): Promise<void> {
@@ -151,7 +167,10 @@ const completeVariables: CodeEditorCompletionProvider = async (
     .filter((item) => !item.disabled)
     .map((item) => ({
       label: item.variable.name,
-      apply: templateVariableInsertion(item.variable),
+      apply:
+        item.variable.name === "task"
+          ? taskMarker
+          : templateVariableInsertion(item.variable),
       detail: [
         item.scope,
         item.variable.valueType,
@@ -173,11 +192,10 @@ function stopPreview(): void {
 }
 watch(
   [() => props.modelValue, contextKey],
-  ([text, context], [, previousContext]) => {
+  ([text]) => {
     stopPreview();
     materializedProblem.value = undefined;
-    if (context !== previousContext || !text.trim())
-      materializedPreview.value = undefined;
+    materializedPreview.value = undefined;
     if (!target.value || !text.trim()) return;
     materializedBusy.value = true;
     previewTimer = setTimeout(() => {
@@ -229,6 +247,9 @@ onBeforeUnmount(stopPreview);
       <div class="instructions-panel__editor">
         <TaskMessageHelp
           :source="modelValue"
+          :preview="materializedPreview"
+          :target="target"
+          agent-draft
           :disabled="!canEdit || busy"
           @insert="emit('update:modelValue', $event)"
         />
@@ -239,7 +260,11 @@ onBeforeUnmount(stopPreview);
           :label="$t('agents.instructions')"
           :description="copy.instructions.markdown"
           :readonly="!canEdit || busy"
-          :validation-messages="validationMessages"
+          :validation-messages="
+            validationMessages.map((message) =>
+              message === 'PROMPT_TASK_MESSAGE_REQUIRED' ? taskError : message,
+            )
+          "
           :min-lines="18"
           :completion-provider="completeVariables"
           @update:model-value="emit('update:modelValue', $event)"
@@ -334,7 +359,7 @@ onBeforeUnmount(stopPreview);
           v-if="canPublish"
           class="button button--primary"
           type="button"
-          :disabled="busy || dirty || state !== 'VALID'"
+          :disabled="busy || dirty || state !== 'VALID' || !taskValid"
           @click="emit('publish')"
         >
           {{ $t("agents.publish") }}
@@ -375,7 +400,7 @@ onBeforeUnmount(stopPreview);
       <h3>{{ copy.instructions.validation }}</h3>
       <ul>
         <li v-for="message in validationMessages" :key="message">
-          {{ message }}
+          {{ message === "PROMPT_TASK_MESSAGE_REQUIRED" ? taskError : message }}
         </li>
       </ul>
     </section>
