@@ -184,6 +184,26 @@ describe("RunActivityDrawer", () => {
     },
   };
   const attached: Run = { ...run, inputAttachmentSetRef: "aset_files" };
+  it.each([run, attached])(
+    "не сдвигает время отправки на момент старта исполнителя после очереди",
+    (source) => {
+      const queued = { ...source, createdAt: "2026-08-28T07:59:16Z" };
+      const started = { ...request, occurredAt: "2026-08-28T08:00:00Z" };
+      for (const events of [[], [started]]) {
+        const [item] = buildRunActivityItems(queued, [root], events);
+        expect(item?.occurredAt).toBe(queued.createdAt);
+      }
+      const other = {
+        ...started,
+        execution: { ...required(started.execution), turnRef: "trn_review" },
+        message: { ...required(started.message), ref: "trn_review" },
+      };
+      expect(
+        buildRunActivityItems(queued, [root], [other])[0]?.occurredAt,
+      ).toBe(started.occurredAt);
+    },
+  );
+
   it("закрепляет файлы за исходным ходом и не повторяет их после согласования или в дочерней сессии", () => {
     const execution = required(request.execution);
     const message = required(request.message);

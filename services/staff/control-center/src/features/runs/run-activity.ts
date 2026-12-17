@@ -1493,7 +1493,9 @@ export function buildRunActivityItems(
     graphRootRunRef: run.rootRunRef,
   });
   const inputFiles = runInputFiles(run);
-  if (inputFiles) {
+  const directInput =
+    run.source === "CONTROL_CENTER" && run.ref === run.rootRunRef;
+  if (directInput) {
     // Только исходный ход этого исполнения. В общем потоке могут быть задания
     // дочерних запусков и следующие ходы той же сессии после согласования.
     const turnRef = nodes.find(
@@ -1518,12 +1520,15 @@ export function buildRunActivityItems(
               event.message?.ref === turnRef,
           ),
       );
-    if (input) input.inputFiles = inputFiles;
+    if (input) {
+      // Событие исходного хода может прийти лишь после очереди и запуска Pod.
+      // В чате сохраняем серверное время приёма задания, в журнале — время события.
+      input.occurredAt = run.createdAt;
+      if (inputFiles) input.inputFiles = inputFiles;
+    }
   }
   // До первого события хода уже есть принятое сервером задание. У технической
   // доставки оно пустое, а у делегирования относится к другому автору.
-  const directInput =
-    run.source === "CONTROL_CENTER" && run.ref === run.rootRunRef;
   const accepted = (
     initiatorSummary ?? (directInput ? run.inputSummary : undefined)
   )?.trim();
