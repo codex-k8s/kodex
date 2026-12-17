@@ -15,6 +15,7 @@ import type {
   RoleImageAdmissionFailure,
   RoleImageBuild,
   RoleImageRecipe,
+  RoleImagePromotionReceipt,
 } from "@/shared/api/generated/openapi/types.gen";
 import { unavailableInventoryFixture } from "@/test-utils/image-inventory-fixture";
 import { imageAdmissionFailureFixture } from "@/test-utils/image-admission-failure-fixture";
@@ -342,12 +343,15 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
 });
 
-async function mountBuildCommands() {
+async function mountBuildCommands(candidate?: RoleImageArtifact) {
   await summary();
   const store = reactive({
     ...state.store,
     recipes: { [recipe.ref]: recipe },
     builds: { [recipe.ref]: [build] as RoleImageBuild[] },
+    artifacts: { [recipe.ref]: candidate },
+    promotionReceipts: {} as Record<string, RoleImagePromotionReceipt>,
+    promote: vi.fn().mockResolvedValue(undefined),
     command: vi.fn().mockResolvedValue(undefined),
     loadSupportingCatalogs: vi.fn().mockResolvedValue(undefined),
     loadDetail: vi.fn().mockResolvedValue(undefined),
@@ -361,7 +365,10 @@ async function mountBuildCommands() {
     },
     recipeRef: recipe.ref,
   });
-  let setup!: { requestBuild: () => Promise<void> };
+  let setup!: {
+    requestBuild: () => Promise<void>;
+    promote: () => Promise<void>;
+  };
   const renderer = createNoopRenderer();
   const app = renderer
     .createApp(
@@ -383,6 +390,161 @@ async function mountBuildCommands() {
   await nextTick();
   return { store, props, setup };
 }
+
+describe("подтверждение публикации образа", () => {
+  beforeEach(() => {
+    recipe.nextActions = ["OPEN", "PROMOTE"];
+    recipe.generation = build.recipeGeneration = 7;
+    build.attempt = 3;
+  });
+
+  it.each(["ru", "en"] as const)(
+    "отделяет действие от этапа публикации (%s)",
+    async (locale) => {
+      i18n.global.locale.value = locale;
+      const html = await summary(artifact(), true);
+      expect(html).toContain(
+        locale === "ru" ? "Опубликовать образ" : "Promote image",
+      );
+      const lifecycle = html.slice(
+        html.indexOf('class="image-lifecycle"'),
+        html.indexOf('class="editor-layout"'),
+      );
+      expect(lifecycle).toContain(i18n.global.t("states.APPROVED"));
+      expect(lifecycle).toContain(
+        i18n.global.t("roleImages.awaitingPromotion"),
+      );
+      expect(lifecycle).not.toContain(i18n.global.t("states.PENDING"));
+    },
+  );
+
+  it("отмена, повторный клик и повтор во время отправки безопасны", async () => {
+    const candidate = artifact();
+    const { setup, store } = await mountBuildCommands(candidate);
+    const cancelled = setup.promote();
+    expect(confirmationState.open).toBe(true);
+    expect(confirmationState.confirmLabel).toBe("Опубликовать образ");
+    expect(confirmationState.message).toContain(recipe.name);
+    expect(confirmationState.message).toContain("Поколение 7 · Попытка 3");
+    expect(confirmationState.message).toContain(build.ref);
+    await setup.promote();
+    resolveConfirmation(false);
+    await cancelled;
+    expect(store.promote).not.toHaveBeenCalled();
+    let finish!: () => void;
+    store.promote.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const confirmed = setup.promote();
+    expect(store.promote).not.toHaveBeenCalled();
+    resolveConfirmation(true);
+    await nextTick();
+    await setup.promote();
+    expect(confirmationState.open).toBe(false);
+    finish();
+    await confirmed;
+    expect(store.promote).toHaveBeenCalledExactlyOnceWith(
+      propsScope(),
+      recipe,
+      candidate,
+    );
+  });
+
+  it.each([
+    "recipe",
+    "generation",
+    "build",
+    "attempt",
+    "artifact",
+    "provenance",
+    "admission",
+    "requested",
+    "permission",
+    "scope",
+  ] as const)(
+    "не отправляет команду при изменении %s в открытом диалоге",
+    async (change) => {
+      const { setup, store, props } = await mountBuildCommands(artifact());
+      const pending = setup.promote();
+      expect(confirmationState.open).toBe(true);
+      const current = store.recipes[recipe.ref];
+      const activeBuild = store.builds[recipe.ref]?.[0];
+      const candidate = store.artifacts[recipe.ref];
+      if (!current || !activeBuild || !candidate)
+        throw new Error("Missing promotion fixture");
+      if (change === "recipe") current.version++;
+      if (change === "generation") current.generation++;
+      if (change === "build") activeBuild.version++;
+      if (change === "attempt") activeBuild.attempt++;
+      if (change === "artifact") candidate.ref = "artifact_replaced";
+      if (change === "provenance") candidate.provenanceSha256 = "e".repeat(64);
+      if (change === "admission") candidate.admissionVerdict = "REJECTED";
+      if (change === "requested") candidate.promotionRequested = true;
+      if (change === "permission") current.nextActions = ["OPEN"];
+      if (change === "scope")
+        props.organizationScope.organizationRef = "org_foreign";
+      resolveConfirmation(true);
+      await pending;
+      expect(store.promote).not.toHaveBeenCalled();
+    },
+  );
+
+  it("учитывает только квитанцию той же сборки и не повторяет команду", async () => {
+    const candidate = artifact();
+    const { setup, store } = await mountBuildCommands(candidate);
+    const receipt: RoleImagePromotionReceipt = {
+      ref: "receipt_synthetic",
+      recipeRef: recipe.ref,
+      imageArtifactRef: "previous",
+      provenanceSha256: candidate.provenanceSha256,
+      manifestDigest: candidate.manifestDigest,
+      receiptSha256: "c".repeat(64),
+      state: "QUEUED",
+      createdAt: build.createdAt,
+    };
+    store.promotionReceipts[recipe.ref] = receipt;
+    const pending = setup.promote();
+    expect(confirmationState.open).toBe(true);
+    store.promotionReceipts[recipe.ref] = {
+      ...receipt,
+      imageArtifactRef: candidate.ref,
+    };
+    resolveConfirmation(true);
+    await pending;
+    await setup.promote();
+    expect(confirmationState.open).toBe(false);
+    expect(store.promote).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["PENDING", "QUEUED"],
+    ["CLAIMED", "PROMOTING"],
+    ["AUTHORIZED", "PROMOTING"],
+  ] as const)(
+    "показывает %s после перезагрузки без локальной квитанции",
+    async (promotionState, state) => {
+      const html = await summary(
+        artifact({ promotionRequested: true, promotionState }),
+        true,
+      );
+      expect(html).toContain(i18n.global.t("states." + state));
+      expect(html).not.toContain("Опубликовать образ");
+      expect(html).not.toContain("Ожидает проверки");
+    },
+  );
+
+  it("прошлая публикация не замещает статус новой сборки", async () => {
+    recipe.promotedImageReady = true;
+    recipe.activeImageArtifactRef = "previous";
+    expect(await summary(artifact())).toContain("Ожидает публикации");
+    const html = await summary(artifact({ buildRef: "old_build" }), true);
+    expect(html).not.toContain("Опубликовать образ");
+    expect(html).not.toContain('data-state="PROMOTED"');
+  });
+});
 
 describe("явная пересборка образа", () => {
   it.each(["QUEUED", "SOLVING", "PROVENANCE", "FAILED", "EXPIRED"] as const)(
@@ -857,6 +1019,21 @@ describe("публичное состояние образа помощника"
     const html = await summary(artifact({ promotionState: "PROMOTED" }));
     expect(html).toContain("Ожидает публикации");
     expect(html).not.toContain('data-state="PROMOTED"');
+  });
+  it("после перезагрузки показывает подтверждённую публикацию в сведениях об образе", async () => {
+    recipe.promotedImageReady = true;
+    recipe.activeImageArtifactRef = "artifact_synthetic";
+    const html = await summary(
+      artifact({ promotionState: "PROMOTED", promotionRequested: true }),
+      true,
+    );
+    const start = html.indexOf('class="panel artifact-card"');
+    expect(start).toBeGreaterThan(0);
+    const card = html.slice(start, html.indexOf("</section>", start));
+    expect(card).toContain('data-state="PROMOTED"');
+    expect(card).not.toContain(i18n.global.t("roleImages.noPromotedArtifact"));
+    expect(html).not.toContain("Ожидает проверки");
+    expect(html).not.toContain("Опубликовать образ");
   });
   it("только authoritative promoted readback показывает публикацию", async () => {
     recipe.promotedImageReady = true;

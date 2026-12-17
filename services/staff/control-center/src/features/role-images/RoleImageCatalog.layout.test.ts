@@ -212,12 +212,6 @@ describe("каталог образов ИИ-сотрудников", () => {
     expect(editor).toContain("store.revisionNextPageToken[recipe.ref]");
   });
 
-  it("после reload показывает persisted promotion, а не отсутствие artifact", () => {
-    expect(editor).toContain("const promotionEvidenceState = computed");
-    expect(editor).toContain("recipe.value?.promotedImageReady");
-    expect(editor).toContain(':state="promotionEvidenceState"');
-  });
-
   it("предлагает диагностику последней неуспешной сборки рядом со статусом образа", () => {
     const summary = editor.slice(
       editor.indexOf('class="image-summary__actions"'),

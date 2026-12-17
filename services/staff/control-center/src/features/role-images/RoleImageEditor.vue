@@ -121,6 +121,7 @@ function toggleBuildSource(ref: string, event: Event): void {
 }
 const confirmationAction = ref<"ARCHIVE" | "RESTORE">();
 const buildConfirmationPending = ref(false);
+const promotionPending = ref(false);
 const copyOpen = ref(false);
 const copySource = computed(() =>
   recipe.value && !props.organizationScope
@@ -182,9 +183,12 @@ const artifact = computed(() =>
   props.recipeRef ? store.artifacts[props.recipeRef] : undefined,
 );
 const currentArtifact = computed(() =>
-  currentBuild.value?.recipeGeneration === recipe.value?.generation &&
-  artifact.value?.buildRef === currentBuild.value?.ref &&
-  artifact.value?.recipeGeneration === currentBuild.value?.recipeGeneration
+  currentBuild.value?.stage === "COMPLETED" &&
+  currentBuild.value.recipeRef === recipe.value?.ref &&
+  currentBuild.value.recipeGeneration === recipe.value.generation &&
+  artifact.value?.recipeRef === recipe.value.ref &&
+  artifact.value.buildRef === currentBuild.value.ref &&
+  artifact.value.recipeGeneration === currentBuild.value.recipeGeneration
     ? artifact.value
     : undefined,
 );
@@ -263,44 +267,65 @@ useCursorInfiniteScroll({
       revisionPageSize.value,
     ),
 });
-const promotionReceipt = computed(() =>
-  props.recipeRef ? store.promotionReceipts[props.recipeRef] : undefined,
-);
-const promotionEvidenceState = computed(() => {
-  if (recipe.value?.promotedImageReady)
-    return artifact.value?.promotionState ?? "PROMOTED";
-  return promotionReceipt.value?.state;
+const promotionReceipt = computed(() => {
+  const current = currentArtifact.value;
+  if (!current) return;
+  const receipt = store.promotionReceipts[current.recipeRef];
+  return receipt?.imageArtifactRef === current.ref &&
+    receipt.recipeRef === current.recipeRef &&
+    receipt.provenanceSha256 === current.provenanceSha256 &&
+    receipt.manifestDigest === current.manifestDigest
+    ? receipt
+    : undefined;
 });
 const promotionVisualState = computed(() => {
+  const current = currentArtifact.value;
   if (admissionFailure.value) return "FAILED";
   if (
-    currentArtifact.value?.admissionVerdict === "REJECTED" ||
-    currentArtifact.value?.promotionState === "REJECTED"
+    current?.admissionVerdict === "REJECTED" ||
+    current?.promotionState === "REJECTED"
   )
     return "REJECTED";
-  if (recipe.value?.promotedImageReady) return "PROMOTED";
-  if (promotionReceipt.value?.state === "PROMOTING") return "RUNNING";
-  return promotionReceipt.value?.state ?? "PENDING";
+  if (current?.admissionVerdict !== "ACCEPTED") return "PENDING";
+  if (
+    recipe.value?.promotedImageReady &&
+    recipe.value.activeImageArtifactRef === current.ref
+  )
+    return "PROMOTED";
+  const receipt = promotionReceipt.value;
+  if (receipt?.state === "FAILED") return "FAILED";
+  if (
+    receipt?.state === "PROMOTING" ||
+    receipt?.state === "PROMOTED" ||
+    current.promotionState === "CLAIMED" ||
+    current.promotionState === "AUTHORIZED"
+  )
+    return "PROMOTING";
+  if (current.promotionRequested || receipt?.state === "QUEUED")
+    return current.promotionState === "PROMOTED" ? "PROMOTING" : "QUEUED";
+  return "PENDING";
+});
+const promotionLabel = computed(() => {
+  if (admissionFailure.value) return t("roleImages.promotionBlockedByFailure");
+  if (promotionVisualState.value === "REJECTED")
+    return t("roleImages.promotionBlockedByAdmission");
+  if (promotionVisualState.value !== "PENDING")
+    return t(`states.${promotionVisualState.value}`);
+  if (currentArtifact.value?.admissionVerdict === "ACCEPTED")
+    return t("roleImages.awaitingPromotion");
+  return undefined;
 });
 const summaryStatus = computed<{ state: string; label?: string }>(() => {
   if (!recipe.value) return { state: "PENDING" };
   if (admissionFailure.value)
     return { state: "FAILED", label: t("roleImages.admissionFailed") };
   const state = roleImageState(recipe.value, currentBuild.value);
-  if (state === "PROMOTED") return { state, label: t("roleImages.promoted") };
-  if (state !== "COMPLETED") return { state };
-  if (!currentArtifact.value)
-    return { state: "PENDING", label: t("roleImages.awaitingAdmission") };
-  if (currentArtifact.value.admissionVerdict === "REJECTED")
+  if (state !== "COMPLETED" && state !== "PROMOTED") return { state };
+  if (currentArtifact.value?.admissionVerdict === "REJECTED")
     return { state: "REJECTED", label: t("roleImages.admissionRejected") };
-  if (currentArtifact.value.admissionVerdict !== "ACCEPTED")
+  if (currentArtifact.value?.admissionVerdict !== "ACCEPTED")
     return { state: "PENDING", label: t("roleImages.awaitingAdmission") };
-  if (promotionReceipt.value?.imageArtifactRef === currentArtifact.value.ref) {
-    if (promotionReceipt.value.state === "FAILED") return { state: "FAILED" };
-    if (promotionReceipt.value.state === "PROMOTING")
-      return { state: "PROMOTING" };
-  }
-  return { state: "PENDING", label: t("roleImages.awaitingPromotion") };
+  return { state: promotionVisualState.value, label: promotionLabel.value };
 });
 const dependencies = computed(() =>
   props.recipeRef ? (store.dependencies[props.recipeRef] ?? []) : [],
@@ -739,20 +764,76 @@ async function confirmLifecycle(): Promise<void> {
   await runCommand(confirmationAction.value);
 }
 
-async function promote(): Promise<void> {
+const promotionTarget = computed(() => {
+  const current = recipe.value;
+  const build = currentBuild.value;
+  const candidate = currentArtifact.value;
   if (
-    admissionFailure.value ||
-    !recipe.value ||
-    !artifact.value ||
-    store.mutating ||
-    hasLocalChanges.value
+    !current ||
+    !build ||
+    !candidate ||
+    current.state !== "ACTIVE" ||
+    promotionVisualState.value !== "PENDING" ||
+    candidate.promotionState !== "PENDING" ||
+    !canPromoteRoleImage(current, candidate)
   )
     return;
-  if (!canPromoteRoleImage(recipe.value, artifact.value)) return;
+  // Снимок значений сохраняется и при обновлении объекта на месте.
+  const key = JSON.stringify([
+    scopeKey.value,
+    current.ref,
+    current.version,
+    current.generation,
+    build.ref,
+    build.version,
+    build.attempt,
+    candidate.ref,
+    candidate.version,
+    candidate.manifestDigest,
+    candidate.provenanceSha256,
+  ]);
+  return { current, build, candidate, key };
+});
+const promotionBlocked = computed(
+  () => store.mutating || store.loadingDetail || hasLocalChanges.value,
+);
+
+function availablePromotion() {
+  if (disposed || promotionBlocked.value) return;
+  return promotionTarget.value;
+}
+
+async function promote(): Promise<void> {
+  const target = availablePromotion();
+  if (!target || promotionPending.value) return;
+  const context = contextGeneration;
+  promotionPending.value = true;
   try {
-    await store.promote(resourceScope.value, recipe.value, artifact.value);
+    const action = t("assistant.roleImageBuild.promote");
+    const confirmed = await requestConfirmation({
+      title: action,
+      message: [
+        recipeDisplayName.value,
+        t("roleImages.generationLabel", {
+          generation: target.current.generation,
+        }) +
+          " · " +
+          t("roleImages.attempt", { attempt: target.build.attempt }),
+        t("assistant.roleImageBuild.buildRef") + " " + target.build.ref,
+        "",
+        t("assistant.roleImageBuild.promoteConfirm"),
+      ].join("\n"),
+      confirmLabel: action,
+      tone: "primary",
+    });
+    const fresh = availablePromotion();
+    if (!confirmed || !contextIsCurrent(context) || fresh?.key !== target.key)
+      return;
+    await store.promote(resourceScope.value, fresh.current, fresh.candidate);
   } catch {
     // Store сохраняет нормализованную problem-модель для видимого состояния.
+  } finally {
+    promotionPending.value = false;
   }
 }
 
@@ -930,14 +1011,14 @@ onBeforeUnmount(() => {
             {{ t("roleImages.restoreAndBuild") }}
           </button>
           <button
-            v-if="!admissionFailure && canPromoteRoleImage(recipe, artifact)"
+            v-if="promotionTarget"
             class="button button--primary"
             type="button"
-            :disabled="store.mutating || hasLocalChanges"
+            :disabled="promotionPending || promotionBlocked"
             @click="promote"
           >
             <PackageCheck :size="16" aria-hidden="true" />
-            {{ t("roleImages.promotion") }}
+            {{ t("assistant.roleImageBuild.promote") }}
           </button>
         </div>
       </section>
@@ -997,20 +1078,22 @@ onBeforeUnmount(() => {
           <ShieldCheck :size="18" aria-hidden="true" />
           <div>
             <span>{{ t("roleImages.admissionVerdict") }}</span>
-            <small v-if="artifact">{{ artifact.manifestDigest }}</small>
+            <small v-if="currentArtifact">{{
+              currentArtifact.manifestDigest
+            }}</small>
           </div>
           <StatusBadge
             :state="
               admissionFailure
                 ? 'FAILED'
-                : (artifact?.admissionVerdict ?? 'PENDING')
+                : (currentArtifact?.admissionVerdict ?? 'PENDING')
             "
             :label="
               admissionFailure
                 ? t('roleImages.admissionFailed')
-                : artifact?.admissionVerdict === 'ACCEPTED'
+                : currentArtifact?.admissionVerdict === 'ACCEPTED'
                   ? t('states.APPROVED')
-                  : artifact?.admissionVerdict === 'REJECTED'
+                  : currentArtifact?.admissionVerdict === 'REJECTED'
                     ? t('states.REJECTED')
                     : t('states.PENDING')
             "
@@ -1020,20 +1103,16 @@ onBeforeUnmount(() => {
           <PackageCheck :size="18" aria-hidden="true" />
           <div>
             <span>{{ t("roleImages.promotion") }}</span>
-            <small v-if="recipe.promotedImageReference">
+            <small
+              v-if="
+                promotionVisualState === 'PROMOTED' &&
+                recipe.promotedImageReference
+              "
+            >
               {{ recipe.promotedImageReference }}
             </small>
           </div>
-          <StatusBadge
-            :state="promotionVisualState"
-            :label="
-              admissionFailure
-                ? t('roleImages.promotionBlockedByFailure')
-                : promotionVisualState === 'REJECTED'
-                  ? t('roleImages.promotionBlockedByAdmission')
-                  : undefined
-            "
-          />
+          <StatusBadge :state="promotionVisualState" :label="promotionLabel" />
         </article>
       </section>
 
@@ -1519,13 +1598,7 @@ onBeforeUnmount(() => {
               <div>
                 <dt>{{ t("roleImages.promotion") }}</dt>
                 <dd>
-                  {{
-                    admissionRejected
-                      ? t("roleImages.promotionBlockedByAdmission")
-                      : recipe?.promotedImageReady
-                        ? t("roleImages.promoted")
-                        : t("roleImages.notPromoted")
-                  }}
+                  {{ promotionLabel ?? t("roleImages.notPromoted") }}
                 </dd>
               </div>
               <div>
@@ -1591,8 +1664,9 @@ onBeforeUnmount(() => {
               </dl>
             </details>
             <StatusBadge
-              v-if="promotionEvidenceState"
-              :state="promotionEvidenceState"
+              v-if="promotionLabel"
+              :state="promotionVisualState"
+              :label="promotionLabel"
             />
             <p v-else>{{ t("roleImages.noPromotedArtifact") }}</p>
           </section>

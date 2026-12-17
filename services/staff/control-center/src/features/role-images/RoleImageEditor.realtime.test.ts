@@ -399,7 +399,7 @@ describe.each(["ORGANIZATION", "PROJECT"] as const)(
           "CANCEL_BUILD",
           "PROMOTE",
         ];
-        if (action === "cancel") {
+        if (action === "cancel" || action === "promote") {
           store.builds[recipe.ref] = [
             {
               ref: "build_synthetic",
@@ -411,8 +411,8 @@ describe.each(["ORGANIZATION", "PROJECT"] as const)(
               recipeGeneration: 1,
               sourceAvailable: true,
               attempt: 1,
-              stage: "SOLVING",
-              progressPercent: 50,
+              stage: action === "promote" ? "COMPLETED" : "SOLVING",
+              progressPercent: action === "promote" ? 100 : 50,
               createdAt: recipe.createdAt,
               updatedAt: recipe.updatedAt,
             },
