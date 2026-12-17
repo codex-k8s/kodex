@@ -204,6 +204,23 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       if (previous && next && snapshot.value) scheduleRefresh();
     },
   );
+  // Отзыв разрешения меняет каталог интеграций даже у завершённой работы.
+  // Её курсор истории и фокус вкладки при этом могут остаться прежними.
+  watch(
+    () => platform.integrationRealtimeRevision,
+    () => {
+      if (
+        request ||
+        snapshot.value?.executions.some(({ events }) =>
+          events.some(
+            ({ toolCall }) => toolCall?.tool === "invoke_integration",
+          ),
+        )
+      )
+        revalidate();
+    },
+    { flush: "sync" },
+  );
   watch(
     () => realtime.platformState.state,
     (state) => {

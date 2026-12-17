@@ -55,7 +55,11 @@ function openedChat(debug = false) {
   const page = ref([anchor]);
   const bucket = reactive<Record<number, RunEvent>>({});
   const cursor = reactive({ ...graph });
+  const integrationRevision = ref(0);
   stores.platform.mockReturnValue({
+    get integrationRealtimeRevision() {
+      return integrationRevision.value;
+    },
     realtimeRuns: (project?: string) => (project ? [] : page.value),
     graphs: { [anchor.ref]: cursor },
     events: { [anchor.ref]: bucket },
@@ -148,7 +152,17 @@ function openedChat(debug = false) {
       { ...anchor, version: sequence + 1, lastEventSequence: sequence },
     ];
   }
-  return { chat, scope, stream, append, active, anchor, page, events };
+  return {
+    chat,
+    scope,
+    stream,
+    append,
+    active,
+    anchor,
+    page,
+    events,
+    integrationRevision,
+  };
 }
 
 beforeEach(() => {
@@ -188,6 +202,47 @@ describe("Сверка истории активного чата", () => {
       scope.stop();
     }
   });
+  it.each([false, true])(
+    "сбрасывает детали после отзыва в другой вкладке даже без фокуса и нового события чата, отладка %s",
+    async (debug) => {
+      const { scope, chat, append, events, integrationRevision } =
+        openedChat(debug);
+      const details = () =>
+        chat.snapshot.value?.executions[0]?.events[0]?.toolCall?.safeParameters
+          .searchActivity;
+      try {
+        await vi.advanceTimersByTimeAsync(1000);
+        append("TOOL_CALL_RECORDED", false, {
+          ref: "tcl_synthetic",
+          state: "SUCCEEDED",
+          durationMs: 12,
+          safeResult: "",
+          tool: "invoke_integration",
+          safeParameters: { searchActivity: { search: "synthetic" } },
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(details()).toEqual({ search: "synthetic" });
+        const saved = events[0];
+        if (!saved?.toolCall) throw new Error("Missing synthetic call");
+        events[0] = {
+          ...saved,
+          toolCall: { ...saved.toolCall, safeParameters: {} },
+        };
+        integrationRevision.value++;
+        expect(details()).toBeUndefined();
+        integrationRevision.value++;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(details()).toBeUndefined();
+        expect(api.listRunEvents).toHaveBeenCalledTimes(2);
+        expect(api.listRunEvents.mock.calls[1]?.[0].query.afterSequence).toBe(
+          0,
+        );
+      } finally {
+        scope.stop();
+      }
+    },
+  );
+
   it.each(["invoke_integration", "CODEX_DYNAMIC_TOOL"])(
     "дочитывает поля %s без графа и перепроверяет их при возврате",
     async (tool) => {
