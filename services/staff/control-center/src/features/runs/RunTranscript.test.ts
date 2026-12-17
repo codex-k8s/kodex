@@ -1761,6 +1761,20 @@ describe("RunTranscript: компактная работа", () => {
     return renderToString(app);
   }
 
+  it("показывает локализованную подготовку один раз, сохраняя дополнительные сведения", async () => {
+    const label = "Исполнитель готовит рабочую область.";
+    const html = await transcript([
+      progress("workspace", {
+        messageKind: "INTERMEDIATE_MESSAGE",
+        summary: label,
+        progress: "Проверка доступности диска",
+        preparationKey: "serverMessages.WORKLOAD_PREPARING_WORKSPACE",
+      }),
+    ]);
+    expect(html.split(label)).toHaveLength(2);
+    expect(html).toContain("Проверка доступности диска");
+  });
+
   it("показывает один доступный индикатор с тремя точками, этапы закрыты по умолчанию", async () => {
     const html = await transcript([
       progress("start", { eventType: "TURN_STARTED" }),

@@ -219,12 +219,17 @@ const displayItems = computed(() =>
       }
       const summary = summaryText(item);
       const progress = text(item.progress);
+      const preparation =
+        item.working && item.preparationKey
+          ? t(item.preparationKey)
+          : undefined;
       const compactIntegrationSuccess = isStandaloneIntegrationSuccess(item);
       return {
         ...item,
         toolResult,
-        summary,
-        progress,
+        summary: preparation && summary === preparation ? undefined : summary,
+        progress:
+          preparation && progress === preparation ? undefined : progress,
         compactIntegrationSuccess,
         serviceHistory: compactIntegrationSuccess
           ? [{ ...item, summary, progress }]
