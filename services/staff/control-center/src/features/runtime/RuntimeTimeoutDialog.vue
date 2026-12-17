@@ -7,6 +7,7 @@ import { useRuntimeStore } from "./store";
 import { hasEnvironmentAction } from "./environment-capabilities";
 import {
   matchesTimeoutSnapshot,
+  filterTimeoutGroups,
   timeoutGroups,
   type TimeoutSnapshot,
 } from "./timeout-overview";
@@ -47,7 +48,15 @@ const problem = ref<AppProblem>();
 const refreshing = ref(false);
 const stale = ref(false);
 const refresh = ref(0);
-const groups = computed(() => timeoutGroups(locale.value, snapshot.value));
+const query = ref("");
+const environmentOnly = ref(false);
+const overview = computed(() => timeoutGroups(locale.value, snapshot.value));
+const groups = computed(() =>
+  filterTimeoutGroups(overview.value, query.value, environmentOnly.value),
+);
+const count = computed(() =>
+  groups.value.reduce((n, group) => n + group.rows.length, 0),
+);
 const observation = computed(
   () =>
     snapshot.value &&
@@ -171,11 +180,6 @@ watch(
                 ? "Выберите проект и окружение, чтобы увидеть опубликованные настройки и сроки служебных аренд."
                 : "Select a project and environment to see published settings and server lease durations."
         }}
-        {{
-          ru
-            ? "Пределы в коде относятся к этой версии приложения. Значения из базового манифеста приведены для справки. Фактические настройки можно сверить в ConfigMap указанного компонента."
-            : "Code limits refer to this release. Base manifest values are provided for reference. Check the component’s ConfigMap for deployed settings."
-        }}
       </p>
       <div v-if="!environment" class="timeout-picker">
         <AsyncEntityPicker
@@ -266,13 +270,50 @@ watch(
           }}</RouterLink
         >
       </nav>
-      <p>
-        {{
-          ru
-            ? "В чате запуска показаны причина ожидания и текущий этап. Когда сервер сообщает срок, рядом с полем сообщения видно оставшееся время. На паузе остаток подготовки сохраняется."
-            : "The run chat shows the queue reason and current stage. When the server supplies a deadline, time remaining appears by the composer. Paused preparation preserves the remaining time."
-        }}
-      </p>
+      <details>
+        <summary>
+          {{
+            ru
+              ? "Как читать сроки и проверять настройки"
+              : "How to check timeout settings"
+          }}
+        </summary>
+        <p>
+          {{
+            ru
+              ? "Пределы в коде относятся к этой версии приложения. Значения из базового манифеста приведены для справки. Фактические настройки можно сверить в ConfigMap указанного компонента."
+              : "Code limits refer to this release. Base manifest values are provided for reference. Check the component’s ConfigMap for deployed settings."
+          }}
+        </p>
+        <p>
+          {{
+            ru
+              ? "В чате запуска показаны причина ожидания и текущий этап. Когда сервер сообщает срок, рядом с полем сообщения видно оставшееся время. На паузе остаток подготовки сохраняется."
+              : "The run chat shows the queue reason and current stage. When the server supplies a deadline, time remaining appears by the composer. Paused preparation preserves the remaining time."
+          }}
+        </p>
+      </details>
+      <div class="timeout-filter">
+        <input
+          v-model="query"
+          type="search"
+          maxlength="160"
+          :aria-label="ru ? 'Поиск по таймаутам' : 'Find timeouts'"
+          :placeholder="ru ? 'Этап или имя параметра' : 'Stage or setting name'"
+        />
+        <label
+          ><input v-model="environmentOnly" type="checkbox" />{{
+            ru ? "Только настройки окружения" : "Environment settings only"
+          }}</label
+        >
+        <span role="status">{{
+          count
+            ? (ru ? "Найдено " : "Found ") + count
+            : ru
+              ? "Нет совпадений"
+              : "No results"
+        }}</span>
+      </div>
       <RuntimeSchedulingSummary
         v-if="snapshot"
         :resources="snapshot.environment.currentVersion.policy.resources"
@@ -300,6 +341,24 @@ watch(
   gap: 16px;
   overflow-wrap: anywhere;
   line-height: 1.55;
+}
+.timeout-filter,
+.timeout-filter label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.timeout-filter input[type="search"] {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.timeout-filter span {
+  color: var(--muted);
+}
+.timeout-overview summary {
+  cursor: pointer;
+  color: var(--muted);
 }
 .timeout-overview p,
 .timeout-overview dl,

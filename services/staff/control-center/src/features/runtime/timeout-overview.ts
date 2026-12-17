@@ -68,7 +68,14 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
     " Действующее значение не передаётся. Проверьте параметр в ConfigMap компонента.",
     " The current value is unavailable. Check the component ConfigMap.",
   );
-  const row = (title: string, value: string, help: string, source: string) => ({
+  const row = (
+    title: string,
+    value: string,
+    help: string,
+    source: string,
+    setting?: ResourceKey,
+  ) => ({
+    setting,
     title,
     value,
     help,
@@ -139,6 +146,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
             "One active budget across attempts. An explicit setting replaces the platform default.",
           ),
           "policy.resources.imagePreparationSeconds · control-plane · runtimeImagePreparationBudget",
+          "imagePreparationSeconds",
         ),
         row(
           text("Отчёт о подготовке", "Preparation report"),
@@ -157,6 +165,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
             "Startup must finish before the turn and credential deadlines. Missing credential deadlines default to 120 s. The startup setting can shorten this time.",
           ),
           "policy.resources.podStartupSeconds · runtime-controller · runtime.track",
+          "podStartupSeconds",
         ),
         row(
           text("Загрузка образа при запуске", "Image pull during startup"),
@@ -189,6 +198,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
             "The smaller environment or controller limit applies. The controller cap is unavailable here. Tracking includes Pod startup.",
           ),
           "policy.resources.turnSeconds · runtime-controller · RUNTIME_CONTROLLER_EXECUTION_TIMEOUT",
+          "turnSeconds",
         ),
         row(
           text("Процесс и этап", "Workflow and step"),
@@ -270,4 +280,24 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
       ],
     },
   ];
+}
+
+export function filterTimeoutGroups(
+  groups: ReturnType<typeof timeoutGroups>,
+  query: string,
+  environmentOnly: boolean,
+) {
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return groups
+    .map(({ title, rows }) => ({
+      title,
+      rows: rows.filter((row) => {
+        if (environmentOnly && !row.setting) return false;
+        const fields = [title, row.title, row.help, row.value, row.source]
+          .join(" ")
+          .toLowerCase();
+        return terms.every((term) => fields.includes(term));
+      }),
+    }))
+    .filter((group) => group.rows.length > 0);
 }

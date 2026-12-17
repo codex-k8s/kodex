@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   matchesTimeoutSnapshot,
   timeoutGroups,
+  filterTimeoutGroups,
   type TimeoutSnapshot,
 } from "./timeout-overview";
 
@@ -162,5 +163,45 @@ describe("Обзор таймаутов", () => {
         "utf8",
       ),
     ).toContain('data-timeouts-heading tabindex="-1"');
+  });
+});
+
+describe("Поиск по таймаутам", () => {
+  it("отделяет три изменяемых в окружении поля от общих сроков и подэтапов", () => {
+    for (const locale of ["ru", "en"]) {
+      const groups = timeoutGroups(locale, sample());
+      const rows = filterTimeoutGroups(groups, "", true).flatMap(
+        (group) => group.rows,
+      );
+      expect(rows.map((row) => row.setting)).toEqual([
+        "imagePreparationSeconds",
+        "podStartupSeconds",
+        "turnSeconds",
+      ]);
+      expect(
+        filterTimeoutGroups(groups, "WORKLOAD_WAITING_REGISTRY", true),
+      ).toEqual([]);
+      expect(
+        filterTimeoutGroups(
+          groups,
+          "  controller    EXECUTION_timeout ",
+          true,
+        )[0]?.rows.map((row) => row.setting),
+      ).toEqual(["turnSeconds"]);
+    }
+  });
+  it("сопоставляет заголовок с именем настройки и сохраняет строки при сбросе", () => {
+    const groups = timeoutGroups("ru");
+    expect(
+      filterTimeoutGroups(
+        groups,
+        "ЗАПУСК workspaceLockBudget",
+        false,
+      )[0]?.rows.map((row) => row.title),
+    ).toEqual(["Подготовка рабочей области"]);
+    expect(
+      filterTimeoutGroups(groups, "несуществующая настройка", false),
+    ).toEqual([]);
+    expect(filterTimeoutGroups(groups, "", false)).toEqual(groups);
   });
 });
