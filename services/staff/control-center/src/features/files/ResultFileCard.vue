@@ -107,7 +107,11 @@ function clearPrepared(): void {
 }
 function offerDownload(body: Blob, name: string, signal: AbortSignal): void {
   signal.throwIfAborted();
-  if (globalThis.navigator?.userActivation?.isActive !== false) {
+  if (
+    typeof navigator === "undefined" ||
+    !("userActivation" in navigator) ||
+    navigator.userActivation.isActive
+  ) {
     downloadBlob(body, name);
     return;
   }
