@@ -3475,16 +3475,20 @@ onBeforeUnmount(() => {
 }
 @container run-chat-page (max-width: 680px) {
   .run-page--chat :deep(.page-header) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    flex-wrap: wrap;
     gap: 5px 8px;
     padding-bottom: 6px;
   }
+  .run-page--chat :deep(.page-header__copy) {
+    flex-basis: 9rem;
+  }
   .run-page--chat :deep(.page-header__actions) {
-    grid-column: 1 / -1;
     max-width: 100%;
     justify-content: flex-start;
     gap: 4px;
+  }
+  .run-page--chat :deep(.page-header__actions:has(.run-chat-sessions)) {
+    flex: 1 1 21rem;
   }
   .run-page--chat :deep(.run-chat-sessions) {
     flex: 1 1 8rem;
@@ -3496,7 +3500,7 @@ onBeforeUnmount(() => {
 }
 @container run-chat-page (max-width: 450px) {
   .run-page--chat :deep(.page-header__actions .status-badge) {
-    max-width: 32%;
+    max-width: 32cqi;
   }
   .run-page--chat :deep(.page-header__actions .status-badge__label) {
     overflow: hidden;
