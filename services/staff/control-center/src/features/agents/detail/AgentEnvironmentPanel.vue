@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeSchedulingSummary from "@/features/runtime/RuntimeSchedulingSummary.vue";
 import AgentEnvironmentSettings from "./AgentEnvironmentSettings.vue";
 import { Layers3, Save, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -124,6 +125,20 @@ const currentEnvironmentLink = computed(() =>
     ? environmentLink(currentEnvironmentHead.value)
     : undefined,
 );
+
+// Для правки берём полномочия текущей публикации. Сводка остаётся привязана к сотруднику.
+const timeoutEditor = computed(() => {
+  const head = currentEnvironmentHead.value;
+  const link = currentEnvironmentLink.value;
+  if (
+    !head ||
+    !link ||
+    !exactBinding.value ||
+    !head.nextActions.includes("UPDATE")
+  )
+    return;
+  return { ...link.to, hash: "#timeouts" };
+});
 
 const webReadStatus = computed(() => {
   const current = view.value;
@@ -433,6 +448,29 @@ onBeforeUnmount(() => {
           </div>
         </dl>
         <AgentEnvironmentSettings :environment="view.environment" />
+        <RuntimeSchedulingSummary
+          v-if="exactBinding"
+          :resources="view.environment.currentVersion.policy.resources"
+        />
+        <template v-if="timeoutEditor">
+          <RouterLink
+            class="button environment-editor-link"
+            :to="timeoutEditor"
+          >
+            {{
+              locale.startsWith("ru")
+                ? "Настроить сроки в окружении"
+                : "Edit environment timeouts"
+            }}
+          </RouterLink>
+          <p class="environment-web-access__help">
+            {{
+              locale.startsWith("ru")
+                ? "Откроется последняя опубликованная версия окружения. После публикации новую версию нужно назначить сотруднику. Сроки уже начатого хода сохранятся."
+                : "This opens the latest published environment. The new version must be assigned to the employee after publication. An active turn keeps its deadlines."
+            }}
+          </p>
+        </template>
         <p class="environment-web-access__help">
           <template
             v-if="
@@ -584,14 +622,22 @@ onBeforeUnmount(() => {
               </dd>
             </div>
           </dl>
-          <AgentEnvironmentSettings
+          <template
             v-if="
               selectedOption.environment.ref !== view.environment.ref ||
               selectedOption.environment.currentVersion.ref !==
                 view.environment.currentVersion.ref
             "
-            :environment="selectedOption.environment"
-          />
+          >
+            <AgentEnvironmentSettings
+              :environment="selectedOption.environment"
+            />
+            <RuntimeSchedulingSummary
+              :resources="
+                selectedOption.environment.currentVersion.policy.resources
+              "
+            />
+          </template>
           <div
             v-if="selectedOption.environment.readinessBlockers.length"
             class="environment-candidate__blockers"

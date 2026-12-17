@@ -8,6 +8,7 @@ import RunsBoard from "@/features/workboard/components/RunsBoard.vue";
 import WorkboardSection from "@/features/workboard/components/WorkboardSection.vue";
 import { type RunFilter } from "@/features/workboard/model";
 import { useLogicalWorks } from "@/features/workboard/logical-works";
+import { logicalWorkQueueMessages } from "@/shared/ui/runtime-queue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import { projectPath } from "@/shared/routes";
 import {
@@ -94,6 +95,14 @@ const {
     query: debouncedQuery.value,
   }),
   () => 30,
+);
+const queueHints = computed(() =>
+  realtime.platformState.state === "live"
+    ? logicalWorkQueueMessages(
+        items.value,
+        platform.realtimeRuns(projectRef.value),
+      )
+    : undefined,
 );
 const projectNames = computed(() =>
   projectRef.value
@@ -198,6 +207,7 @@ function toggle(ref: string, value: boolean): void {
     >
       <RunsBoard
         :works="items"
+        :queue-hints="queueHints"
         :expanded="expanded"
         :project-names="projectNames"
         :query="debouncedQuery"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
 import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
@@ -572,6 +573,7 @@ function changeWebRule(index: number, event: Event): void {
     <section class="policy-group">
       <h3 data-timeouts-heading tabindex="-1">{{ $t("runtime.timeouts") }}</h3>
       <p>{{ $t("runtime.timeoutsHelp") }}</p>
+      <RuntimeSchedulingSummary :resources="effectiveResources" editing />
       <div class="resource-grid">
         <label v-for="key in runtimeTimeoutFields" :key="key" class="field">
           <span>{{ $t("runtime." + key) }}</span>

@@ -117,16 +117,19 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           text("Ожидание ресурсов", "Resource queue"),
           text("До освобождения ресурсов", "Until capacity is available"),
           text(
-            "До выдачи работы время отдельного хода не идёт. Подтверждённая нехватка ресурсов приостанавливает подготовку образа. Сроки уже начатого процесса продолжают действовать.",
+            "Пока нет места, отдельный ход не начинается. При подтверждённой нехватке ресурсов отсчёт подготовки приостанавливается. Срок уже начатого процесса сохраняется.",
             "A standalone turn has not started yet. Confirmed capacity loss pauses image preparation. An active workflow keeps its deadline.",
           ),
           "control-plane · Run.queueReason",
         ),
         row(
-          text("Загрузка и подготовка образа", "Image pull and preparation"),
+          text(
+            "Подготовка образов до запуска",
+            "Image preparation before startup",
+          ),
           configured("imagePreparationSeconds"),
           text(
-            "Один запас активного времени на все попытки. Поле окружения заменяет значение платформы.",
+            "На проверку и предварительную загрузку образов отведено общее время. Повторная попытка использует остаток. Настройка окружения заменяет значение платформы.",
             "One active budget across attempts. An explicit setting replaces the platform default.",
           ),
           "policy.resources.imagePreparationSeconds · control-plane · runtimeImagePreparationBudget",
@@ -144,10 +147,19 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           text("Запуск рабочего Pod", "Execution Pod startup"),
           configured("podStartupSeconds"),
           text(
-            "Действует более ранняя граница из срока запуска и срока выданных учётных данных. При отсутствии срока проекции контроллер использует запас в 120 с.",
-            "The earlier of the startup and credential deadlines applies. With no projection deadline the controller uses a 120 s fallback.",
+            "Запуск ограничен сроками хода и учётных данных. Если срок учётных данных не указан, контроллер отводит до 120 с. Настройка запуска может сократить это время.",
+            "Startup must finish before the turn and credential deadlines. Missing credential deadlines default to 120 s. The startup setting can shorten this time.",
           ),
           "policy.resources.podStartupSeconds · runtime-controller · runtime.track",
+        ),
+        row(
+          text("Загрузка образа при запуске", "Image pull during startup"),
+          text("В пределах запуска Pod", "Within Pod startup"),
+          text(
+            "Если узлу снова нужен образ, ожидание реестра расходует время запуска. При повторяющихся ошибках проверьте доступ к реестру с рабочего узла.",
+            "A new pull on the worker node uses the startup budget. For repeated failures check registry access from the node.",
+          ),
+          "runtime-controller · podStartupProgress · WORKLOAD_WAITING_REGISTRY",
         ),
         row(
           text("Подготовка рабочей области", "Workspace initialization"),
@@ -226,7 +238,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
           text("Остановка хода", "Stop request"),
           text("Значение не передаётся", "Value unavailable"),
           text(
-            "Срок одного запроса контроллера на остановку. Он не добавляется к времени работы модели.",
+            "Срок одного запроса контроллера на остановку. Время работы модели при этом не увеличивается.",
             "One controller request to stop the turn. It does not extend model execution.",
           ),
           "runtime-controller · RUNTIME_CONTROLLER_REQUEST_TIMEOUT",

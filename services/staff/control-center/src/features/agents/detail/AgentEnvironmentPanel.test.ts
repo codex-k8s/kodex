@@ -1,6 +1,7 @@
 import { createSSRApp, type Ref } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { i18n } from "@/app/i18n";
+import RuntimeSchedulingSummary from "@/features/runtime/RuntimeSchedulingSummary.vue";
 import PolicyFields from "@/features/runtime/RuntimeEnvironmentPolicyFields.vue";
 import AgentEnvironmentSettings from "./AgentEnvironmentSettings.vue";
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
@@ -84,6 +85,7 @@ interface Link {
 interface State {
   view: Ref<{ environment: RuntimeEnvironmentSet }>;
   currentEnvironmentLink: Ref<Link | undefined>;
+  timeoutEditor: Readonly<Ref<(Link["to"] & { hash: string }) | undefined>>;
   candidateEnvironmentLink: Readonly<Ref<Link | undefined>>;
   selectedOption: Readonly<Ref<Option | undefined>>;
   dirty: Readonly<Ref<boolean>>;
@@ -219,6 +221,10 @@ describe("Переход из окружения агента в редакто�
         link("env_pinned", "runtime.editEnvironment"),
       ),
     );
+    expect(state.timeoutEditor.value).toEqual({
+      ...link("env_pinned", "runtime.editEnvironment").to,
+      hash: "#timeouts",
+    });
     expect(api.loadRuntimeEnvironment).toHaveBeenCalledWith(
       "env_pinned",
       expect.any(AbortSignal),
@@ -305,6 +311,7 @@ describe("Переход из окружения агента в редакто�
     expect(state.currentEnvironmentLink.value).toEqual(
       link("env_pinned", "runtime.viewEnvironment"),
     );
+    expect(state.timeoutEditor.value).toBeUndefined();
     state.select(option.ref);
     state.selectOption(option);
     expect(state.candidateEnvironmentLink.value).toEqual(
@@ -330,6 +337,7 @@ describe("Переход из окружения агента в редакто�
 
     expect(state.view.value.environment.ref).toBe("env_pinned");
     expect(state.currentEnvironmentLink.value).toBeUndefined();
+    expect(state.timeoutEditor.value).toBeUndefined();
     expect(option.disabled).toBeFalsy();
     state.select(option.ref);
     state.selectOption(option);
@@ -343,6 +351,42 @@ describe("Переход из окружения агента в редакто�
 });
 
 describe("Режим команд и сроки закреплённой и выбранной версий", () => {
+  it("показывает требования версии и предупреждает, если запуск может занять весь ход", async () => {
+    const resources = environment("env_1", ["OPEN"]).currentVersion.policy
+      .resources;
+    Object.assign(resources, {
+      cpuRequestMilli: 125,
+      cpuLimitMilli: 600,
+      memoryRequestMib: 256,
+      ephemeralStorageRequestMib: 512,
+      podStartupSeconds: 90,
+      turnSeconds: 60,
+    });
+    const render = async () => {
+      const app = createSSRApp(RuntimeSchedulingSummary, { resources });
+      app.use(i18n);
+      return renderToString(app);
+    };
+    const html = await render();
+    for (const text of [
+      "Срок хода может истечь",
+      "125 mCPU",
+      "600 mCPU",
+      "256 МиБ",
+      "Временный диск",
+      "512 МиБ",
+      "на одном подходящем узле",
+    ])
+      expect(html).toContain(text);
+    resources.turnSeconds = 120;
+    resources.cpuRequestMilli = 35;
+    const updated = await render();
+    expect(updated).not.toContain("Срок хода может истечь");
+    expect(updated).not.toContain("35 mCPU");
+    delete resources.turnSeconds;
+    expect(await render()).not.toContain("Срок хода может истечь");
+  });
+
   it("различает режимы, квоты и источники значений до привязки", async () => {
     const earlier = environment("env_pinned", [], 1);
     earlier.currentVersion.policy.managedWorkspace = true;
@@ -397,6 +441,14 @@ describe("Режим команд и сроки закреплённой и вы
     const html = await renderToString(app);
     expect(html).toContain("Введите целое число секунд в указанном диапазоне.");
     expect(html).toContain("По настройке платформы");
+    expect(html).not.toContain("Срок хода может истечь");
+    policy.resources.turnSeconds = 60;
+    policy.resources.podStartupSeconds = 60;
+    const updated = createSSRApp(PolicyFields, { policy, disabled: false });
+    updated.use(i18n);
+    const warning = await renderToString(updated);
+    expect(warning).toContain("Срок хода может истечь");
+    expect(warning).not.toContain("Какие ресурсы нужны для запуска");
   });
 
   it("при параллельной публикации показывает полученную привязку и предупреждает о другой версии", async () => {

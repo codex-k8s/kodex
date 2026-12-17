@@ -10,11 +10,13 @@ import {
   useChatSessionLabel,
   sessionNumber,
 } from "@/shared/lib/chat-session-label";
+import { useServerMessage } from "@/shared/ui/server-message";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { logicalWorkPath } from "../logical-works";
 
 const props = defineProps<{
   works: readonly LogicalWork[];
+  queueHints?: ReadonlyMap<string, string>;
   expanded: Readonly<Record<string, boolean>>;
   projectNames?: Readonly<Record<string, string>>;
   query?: string;
@@ -24,6 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{ more: []; expand: [ref: string, value: boolean] }>();
 const { locale, t } = useI18n();
 const platform = usePlatformStore();
+const message = useServerMessage();
 const sessionLabel = useChatSessionLabel();
 function agentImage(ref?: string) {
   const agent = ref ? platform.agents[ref] : undefined;
@@ -114,6 +117,12 @@ function formattedDate(value: string): string {
                   v-if="work.projectRef && projectNames?.[work.projectRef]"
                   >{{ projectNames[work.projectRef] }}</small
                 >
+                <small
+                  class="runs-board__queue"
+                  v-if="queueHints?.has(work.rootRunRef)"
+                >
+                  {{ message(queueHints.get(work.rootRunRef) ?? "") }}
+                </small>
               </div>
             </div>
           </th>
@@ -313,6 +322,11 @@ function formattedDate(value: string): string {
 }
 .runs-board__text small {
   color: var(--muted);
+}
+.runs-board__text small.runs-board__queue {
+  display: block;
+  overflow: visible;
+  font-weight: normal;
 }
 .runs-board__target {
   padding: 4px 7px;

@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { searchProjects } from "@/features/projects/api";
+import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { useRuntimeStore } from "./store";
 import { hasEnvironmentAction } from "./environment-capabilities";
 import {
@@ -268,10 +269,14 @@ watch(
       <p>
         {{
           ru
-            ? "Указанные сроки не суммируются. Состояние очереди и текущий этап смотрите в запуске. Срок завершения сервер не передаёт, поэтому остаток времени здесь недоступен."
-            : "The limits are not additive. See the run for its queue state and current step. Remaining time is unavailable because no end deadline is exposed."
+            ? "В чате запуска показаны причина ожидания и текущий этап. Когда сервер сообщает срок, рядом с полем сообщения видно оставшееся время. На паузе остаток подготовки сохраняется."
+            : "The run chat shows the queue reason and current stage. When the server supplies a deadline, time remaining appears by the composer. Paused preparation preserves the remaining time."
         }}
       </p>
+      <RuntimeSchedulingSummary
+        v-if="snapshot"
+        :resources="snapshot.environment.currentVersion.policy.resources"
+      />
       <section v-for="group in groups" :key="group.title">
         <h3>{{ group.title }}</h3>
         <dl>

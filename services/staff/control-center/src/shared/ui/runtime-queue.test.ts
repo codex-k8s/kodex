@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { serverTokenTranslations } from "./server-message-catalog";
-import { runtimeQueueMessage, runtimeStartupMessage } from "./runtime-queue";
+import { runActivityFixture } from "@/test-utils/run-activity-fixture";
+import {
+  logicalWorkQueueMessages,
+  runtimeQueueMessage,
+  runtimeStartupMessage,
+} from "./runtime-queue";
 
 describe("серверная ресурсная очередь", () => {
   it("показывает ожидание и слишком большой запрос по отдельной причине владельца", () => {
@@ -90,5 +95,41 @@ describe("серверная ресурсная очередь", () => {
       }),
     ).toBeUndefined();
     expect(runtimeQueueMessage()).toBeUndefined();
+  });
+});
+
+describe("Причина очереди в списке запусков", () => {
+  it("использует только однозначную работу и активное ожидание в доступном снимке", () => {
+    const run = {
+      ...runActivityFixture({ activitySummary: "", lastEventSequence: 2 }),
+      state: "QUEUED",
+      queueReason: "WAITING_RESOURCES",
+    } as const;
+    const work = {
+      projectRef: run.projectRef,
+      rootRunRef: run.ref,
+      latestRunRef: run.ref,
+      executionRootRefs: [run.ref],
+      state: run.state,
+    };
+    expect(logicalWorkQueueMessages([work], [run]).get(run.ref)).toBe(
+      "i18n:RUNTIME_WAITING_CAPACITY",
+    );
+    expect(logicalWorkQueueMessages([work], []).size).toBe(0);
+    for (const changed of [
+      { ...run, projectRef: "other" },
+      { ...run, state: "RUNNING" as const },
+      { ...run, parentRunRef: "parent" },
+      { ...run, rootRunRef: "other" },
+      { ...run, ref: "other" },
+    ])
+      expect(logicalWorkQueueMessages([work], [changed]).size).toBe(0);
+    for (const changed of [
+      { ...work, state: "CANCELLED" as const },
+      { ...work, latestRunRef: "other" },
+      { ...work, executionRootRefs: [run.ref, "other"] },
+      { ...work, executionRootRefs: ["other"] },
+    ])
+      expect(logicalWorkQueueMessages([changed], [run]).size).toBe(0);
   });
 });

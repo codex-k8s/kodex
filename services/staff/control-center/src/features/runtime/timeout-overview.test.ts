@@ -67,6 +67,10 @@ describe("Обзор таймаутов", () => {
       rows.find((row) => row.source.includes("imagePreparationSeconds"))?.value,
     ).toBe("171 с · по умолчанию на сервере");
     expect(
+      rows.find((row) => row.source.includes("WORKLOAD_WAITING_REGISTRY"))
+        ?.value,
+    ).toBe("В пределах запуска Pod");
+    expect(
       rows.find((row) => row.source.includes("EXECUTION_TIMEOUT"))?.value,
     ).toBe("В окружении не задано");
     expect(

@@ -1,4 +1,8 @@
-import type { Run, RunNode } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  LogicalWork,
+  Run,
+  RunNode,
+} from "@/shared/api/generated/openapi/types.gen";
 
 import { serverTokenTranslations } from "./server-message-catalog";
 
@@ -74,4 +78,36 @@ export function runtimeQueueMessage(
     default:
       return undefined;
   }
+}
+
+type QueueWork = Pick<
+  LogicalWork,
+  "projectRef" | "rootRunRef" | "latestRunRef" | "executionRootRefs" | "state"
+>;
+
+// Логическая работа объединяет несколько запусков. Не переносим причину
+// ожидания отдельной ветки на всю работу или на другую область видимости.
+export function logicalWorkQueueMessages(
+  works: readonly QueueWork[],
+  liveRuns: readonly Run[],
+): Map<string, string> {
+  const hints = new Map<string, string>();
+  const byRef = new Map(liveRuns.map((run) => [run.ref, run]));
+  for (const work of works) {
+    const run = byRef.get(work.rootRunRef);
+    if (
+      !run ||
+      work.state !== "QUEUED" ||
+      run.projectRef !== work.projectRef ||
+      run.parentRunRef ||
+      run.rootRunRef !== run.ref ||
+      run.ref !== work.latestRunRef ||
+      work.executionRootRefs.length !== 1 ||
+      work.executionRootRefs[0] !== run.ref
+    )
+      continue;
+    const message = runtimeQueueMessage(run);
+    if (message) hints.set(work.rootRunRef, message);
+  }
+  return hints;
 }
