@@ -6816,6 +6816,10 @@ message RuntimeWorkspaceCommands {
 message RuntimeWorkspaceLimits {
   int64 max_bytes = 1;
   int64 max_files = 2;
+  int64 result_count = 3;
+  int64 result_file_bytes = 4;
+  int64 result_total_bytes = 5;
+  string result_extensions = 6;
 }
 
 message RuntimeVolumeInput {

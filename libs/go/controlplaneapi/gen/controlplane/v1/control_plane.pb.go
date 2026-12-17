@@ -62905,11 +62905,15 @@ func (x *RuntimeWorkspaceCommands) GetDeniedCommands() []string {
 }
 
 type RuntimeWorkspaceLimits struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	MaxBytes      int64                  `protobuf:"varint,1,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
-	MaxFiles      int64                  `protobuf:"varint,2,opt,name=max_files,json=maxFiles,proto3" json:"max_files,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	MaxBytes         int64                  `protobuf:"varint,1,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	MaxFiles         int64                  `protobuf:"varint,2,opt,name=max_files,json=maxFiles,proto3" json:"max_files,omitempty"`
+	ResultCount      int64                  `protobuf:"varint,3,opt,name=result_count,json=resultCount,proto3" json:"result_count,omitempty"`
+	ResultFileBytes  int64                  `protobuf:"varint,4,opt,name=result_file_bytes,json=resultFileBytes,proto3" json:"result_file_bytes,omitempty"`
+	ResultTotalBytes int64                  `protobuf:"varint,5,opt,name=result_total_bytes,json=resultTotalBytes,proto3" json:"result_total_bytes,omitempty"`
+	ResultExtensions string                 `protobuf:"bytes,6,opt,name=result_extensions,json=resultExtensions,proto3" json:"result_extensions,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RuntimeWorkspaceLimits) Reset() {
@@ -62954,6 +62958,34 @@ func (x *RuntimeWorkspaceLimits) GetMaxFiles() int64 {
 		return x.MaxFiles
 	}
 	return 0
+}
+
+func (x *RuntimeWorkspaceLimits) GetResultCount() int64 {
+	if x != nil {
+		return x.ResultCount
+	}
+	return 0
+}
+
+func (x *RuntimeWorkspaceLimits) GetResultFileBytes() int64 {
+	if x != nil {
+		return x.ResultFileBytes
+	}
+	return 0
+}
+
+func (x *RuntimeWorkspaceLimits) GetResultTotalBytes() int64 {
+	if x != nil {
+		return x.ResultTotalBytes
+	}
+	return 0
+}
+
+func (x *RuntimeWorkspaceLimits) GetResultExtensions() string {
+	if x != nil {
+		return x.ResultExtensions
+	}
+	return ""
 }
 
 type RuntimeVolumeInput struct {
@@ -105742,10 +105774,14 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1c_ephemeral_storage_limit_mib\"W\n" +
 	"\x18RuntimeWorkspaceCommands\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12'\n" +
-	"\x0fdenied_commands\x18\x02 \x03(\tR\x0edeniedCommands\"R\n" +
+	"\x0fdenied_commands\x18\x02 \x03(\tR\x0edeniedCommands\"\xfc\x01\n" +
 	"\x16RuntimeWorkspaceLimits\x12\x1b\n" +
 	"\tmax_bytes\x18\x01 \x01(\x03R\bmaxBytes\x12\x1b\n" +
-	"\tmax_files\x18\x02 \x01(\x03R\bmaxFiles\"{\n" +
+	"\tmax_files\x18\x02 \x01(\x03R\bmaxFiles\x12!\n" +
+	"\fresult_count\x18\x03 \x01(\x03R\vresultCount\x12*\n" +
+	"\x11result_file_bytes\x18\x04 \x01(\x03R\x0fresultFileBytes\x12,\n" +
+	"\x12result_total_bytes\x18\x05 \x01(\x03R\x10resultTotalBytes\x12+\n" +
+	"\x11result_extensions\x18\x06 \x01(\tR\x10resultExtensions\"{\n" +
 	"\x12RuntimeVolumeInput\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x126\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\".controlplane.v1.RuntimeVolumeKindR\x04kind\x12\x19\n" +

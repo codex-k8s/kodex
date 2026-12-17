@@ -1922,6 +1922,10 @@ export type RuntimeWorkspaceCommands = {
 export type RuntimeWorkspaceLimits = {
     maxBytes: number;
     maxFiles: number;
+    resultCount?: number;
+    resultFileBytes?: number;
+    resultTotalBytes?: number;
+    resultExtensions?: string;
 };
 
 /**

@@ -21062,8 +21062,12 @@ type RuntimeWorkspaceCommandsMode string
 
 // RuntimeWorkspaceLimits defines model for RuntimeWorkspaceLimits.
 type RuntimeWorkspaceLimits struct {
-	MaxBytes int64 `json:"maxBytes"`
-	MaxFiles int64 `json:"maxFiles"`
+	MaxBytes         int64   `json:"maxBytes"`
+	MaxFiles         int64   `json:"maxFiles"`
+	ResultCount      *int64  `json:"resultCount,omitempty"`
+	ResultExtensions *string `json:"resultExtensions,omitempty"`
+	ResultFileBytes  *int64  `json:"resultFileBytes,omitempty"`
+	ResultTotalBytes *int64  `json:"resultTotalBytes,omitempty"`
 }
 
 // SSHComposeResourceValues defines model for SSHComposeResourceValues.

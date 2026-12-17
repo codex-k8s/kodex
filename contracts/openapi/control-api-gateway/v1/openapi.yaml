@@ -15108,6 +15108,10 @@ components:
         maxBytes:
           { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
         maxFiles: { type: integer, format: int64, minimum: 1, maximum: 100000 }
+        resultCount: { type: integer, format: int64, minimum: 1, maximum: 100000 }
+        resultFileBytes: { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
+        resultTotalBytes: { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
+        resultExtensions: { type: string, minLength: 1, maxLength: 512, pattern: '^[a-z0-9]{1,16}(,[a-z0-9]{1,16})*$' }
     RuntimeResourcePolicyInput:
       type: object
       additionalProperties: false
