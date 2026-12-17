@@ -575,6 +575,30 @@ describe("RunTranscript: компактные файлы результата", 
     },
   );
 
+  it("открывает каталог вместо служебной сводки и сохраняет файл в отладке", async () => {
+    const member = {
+      ...artifact,
+      folderPath: "Папка 1/Материалы",
+      fileName: "result.md",
+    };
+    const html = await fileHtml(member, "ru", true, false, {}, true);
+    expect(html).toContain("Скачать папку «Папка 1» в ZIP");
+    expect(html).not.toContain("result.md");
+    expect(await fileHtml(member, "ru", true, false, {}, true, true)).toContain(
+      "result.md",
+    );
+    const denied = await fileHtml(
+      { ...member, scanState: "QUARANTINED" },
+      "ru",
+      true,
+      false,
+      {},
+      true,
+    );
+    expect(denied).toContain("result.md");
+    expect(denied).not.toContain("Скачать папку");
+  });
+
   it.each([
     ["workspace-write-result.json", "application/json"],
     ["result.md", "text/markdown"],

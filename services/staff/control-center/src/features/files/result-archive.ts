@@ -1,0 +1,136 @@
+import { Zip, ZipPassThrough } from "fflate";
+import type { VfsNode } from "@/shared/api/generated/openapi/types.gen";
+import { downloadArtifactRevision } from "@/shared/api/generated/openapi/sdk.gen";
+import { requestSignal } from "@/shared/api/client";
+import { unwrap } from "@/shared/api/problem";
+import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import { loadVfsPage } from "./vfs";
+import { validSegment, type ResultFolder } from "./result-folder";
+
+// Обход идёт по страницам авторизованного каталога. Нельзя строить ZIP
+// из уже загруженных сообщений чата или пропускать недоступные версии.
+async function* walk(
+  folder: ResultFolder,
+  signal: AbortSignal,
+  path = folder.path,
+  prefix = folder.name,
+  depth = 1,
+): AsyncGenerator<{ node: VfsNode; name: string }> {
+  const tokens = new Set<string>();
+  const names = new Set<string>();
+  let pageToken: string | undefined;
+  let total: number | undefined;
+  do {
+    signal.throwIfAborted();
+    const page = await loadVfsPage({
+      projectRef: folder.projectRef,
+      path,
+      query: "",
+      pageToken,
+      pageSize: 100,
+      signal,
+    });
+    total ??= page.total;
+    if (page.total !== total || !page.items.length)
+      throw new Error("Result directory changed");
+    for (const node of page.items) {
+      const key = node.name.normalize("NFC").toLowerCase();
+      if (
+        !validSegment(node.name) ||
+        /[. ]$|:/.test(node.name) ||
+        names.has(key) ||
+        node.lifecycleState !== "ACTIVE" ||
+        node.parentPath !== path ||
+        node.projectRef !== folder.projectRef
+      )
+        throw new Error("Invalid or ambiguous result name");
+      names.add(key);
+      const name = prefix + "/" + node.name;
+      if (node.directory) {
+        if (
+          depth >= 16 ||
+          node.kind !== "DIRECTORY" ||
+          node.path !== path + "/dir:" + node.name
+        )
+          throw new Error("Invalid directory boundary");
+        yield* walk(folder, signal, node.path, name, depth + 1);
+      } else {
+        if (
+          node.resourceKind !== "ARTIFACT" ||
+          node.kind !== "RESULT" ||
+          node.runRef !== folder.runRef ||
+          !node.revisionRef ||
+          !node.entityRef ||
+          !node.nextActions.includes("DOWNLOAD") ||
+          !artifactContentAdmitted(node.scanState)
+        )
+          throw new Error("Unavailable result revision");
+        yield { node, name };
+      }
+    }
+    pageToken = page.nextPageToken;
+    if (pageToken && tokens.has(pageToken))
+      throw new Error("Repeated result cursor");
+    if (pageToken) tokens.add(pageToken);
+  } while (pageToken);
+  if (names.size !== total) throw new Error("Incomplete result directory");
+}
+
+export async function resultArchive(
+  folder: ResultFolder,
+  signal: AbortSignal,
+): Promise<Blob> {
+  if (
+    !validSegment(folder.name) ||
+    /[. ]$|:/.test(folder.name) ||
+    folder.path !==
+      `/projects/${folder.projectRef}/runs/${folder.runRef}/workspace/results/dir:${folder.name}`
+  )
+    throw new Error("Invalid result directory");
+  const parts: Blob[] = [];
+  let bytes = 0;
+  let count = 0;
+  const stream = { finished: false };
+  const zip = new Zip((error, data, final) => {
+    if (error) throw error;
+    bytes += data.length;
+    if (bytes >= 0xffffffff) throw new Error("ZIP64 required");
+    parts.push(new Blob([data.slice()]));
+    stream.finished = final;
+  });
+  try {
+    for await (const { node, name } of walk(folder, signal)) {
+      if (++count >= 65535 || node.sizeBytes + bytes >= 0xffffffff)
+        throw new Error("ZIP64 required");
+      const { data } = await unwrap(
+        downloadArtifactRevision({
+          path: { artifactRef: node.entityRef, revisionRef: node.revisionRef },
+          query: { purpose: "DOWNLOAD" },
+          parseAs: "blob",
+          signal: requestSignal(signal),
+        }),
+      );
+      signal.throwIfAborted();
+      if (!(data instanceof Blob) || data.size !== node.sizeBytes)
+        throw new Error("Invalid result revision size");
+      const entry = new ZipPassThrough(name);
+      zip.add(entry);
+      for (let offset = 0; offset < data.size; offset += 1 << 20) {
+        signal.throwIfAborted();
+        entry.push(
+          new Uint8Array(
+            await data.slice(offset, offset + (1 << 20)).arrayBuffer(),
+          ),
+        );
+      }
+      entry.push(new Uint8Array(), true);
+    }
+    zip.end();
+    signal.throwIfAborted();
+    if (!stream.finished || !count)
+      throw new Error("Incomplete result archive");
+    return new Blob(parts, { type: "application/zip" });
+  } finally {
+    zip.terminate();
+  }
+}

@@ -1,3 +1,4 @@
+import { validSegment } from "./result-folder";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import type { VfsFolderLocation } from "./vfs-location";
 import { artifactSourcesForTab, type FileTab } from "./model";
@@ -12,7 +13,7 @@ export function artifactTab(
 
 // Путь — только начальная позиция. Список и разрешённые действия читает VfsBrowser.
 export function chatFileFolders(
-  artifact: Pick<Artifact, "projectRef" | "source" | "runRef">,
+  artifact: Pick<Artifact, "projectRef" | "source" | "runRef" | "folderPath">,
   projectLabel: string,
   runLabel: string,
 ): VfsFolderLocation[] {
@@ -24,11 +25,20 @@ export function chatFileFolders(
   if (!runRef) return [...folders, { path: root + "/files", name: "files" }];
   if (!valid.test(runRef) || artifactTab(source) !== "RESULTS") return folders;
   const run = `${root}/runs/${runRef}`;
-  return [
+  const trail = [
     ...folders,
     { path: root + "/runs", name: "runs" },
     { path: run, name: runLabel },
     { path: run + "/workspace", name: "workspace" },
     { path: run + "/workspace/results", name: "results" },
   ];
+  const parts = artifact.folderPath?.split("/") ?? [];
+  if (parts.length <= 16 && parts.every(validSegment)) {
+    let path = run + "/workspace/results";
+    for (const name of parts) {
+      path += "/dir:" + name;
+      trail.push({ path, name });
+    }
+  }
+  return trail;
 }

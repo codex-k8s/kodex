@@ -10,6 +10,7 @@ import {
 } from "vue";
 import { useI18n } from "vue-i18n";
 
+import type { ResultFolder } from "./result-folder";
 import { requestSignal } from "@/shared/api/client";
 import { downloadArtifactRevision } from "@/shared/api/generated/openapi/sdk.gen";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
@@ -27,7 +28,11 @@ import { supportsInlinePreview, type FilePreviewLabels } from "./model";
 const ChatFileManager = defineAsyncComponent(
   () => import("./ChatFileManager.vue"),
 );
-const props = defineProps<{ artifact: Artifact; chat?: boolean }>();
+const props = defineProps<{
+  artifact: Artifact;
+  chat?: boolean;
+  folder?: ResultFolder;
+}>();
 const manager = ref<"file" | "folder">();
 const { locale, t } = useI18n();
 const open = ref(false);
@@ -93,6 +98,10 @@ function close(): void {
 }
 async function preview(): Promise<void> {
   close();
+  if (props.folder) {
+    manager.value = "folder";
+    return;
+  }
   const artifact = props.artifact;
   const request = new AbortController();
   pending = request;
@@ -138,6 +147,14 @@ async function download(): Promise<void> {
   downloading.value = true;
   problem.value = undefined;
   try {
+    if (props.folder) {
+      const folder = props.folder;
+      const { resultArchive } = await import("./result-archive");
+      const archive = await resultArchive(folder, request.signal);
+      request.signal.throwIfAborted();
+      downloadBlob(archive, folder.name + ".zip");
+      return;
+    }
     const { data } = await unwrap(
       downloadArtifactRevision({
         path: {
@@ -176,6 +193,8 @@ watch(
     props.artifact.ref,
     props.artifact.currentRevisionRef,
     props.artifact.scanState,
+    props.folder?.path,
+    downloadAllowed.value,
   ],
   close,
 );
@@ -189,12 +208,25 @@ onBeforeUnmount(close);
       type="button"
       @click="preview"
     >
-      <FileTypeIcon :artifact="artifact" />
+      <FolderOpen
+        v-if="folder"
+        class="result-file__folder"
+        :size="28"
+        aria-hidden="true"
+      />
+      <FileTypeIcon v-else :artifact="artifact" />
       <span class="result-file__text">
-        <strong class="result-file__name" :title="artifact.fileName">{{
-          artifact.fileName
-        }}</strong>
-        <small>{{ size(artifact.sizeBytes) }} · {{ locationLabel }}</small>
+        <strong
+          class="result-file__name"
+          :title="folder?.name ?? artifact.fileName"
+          >{{ folder?.name ?? artifact.fileName }}</strong
+        >
+        <small v-if="folder"
+          >{{ $t("files.resultCard.folder") }} · {{ locationLabel }}</small
+        >
+        <small v-else
+          >{{ size(artifact.sizeBytes) }} · {{ locationLabel }}</small
+        >
       </span>
     </button>
     <button
@@ -202,13 +234,24 @@ onBeforeUnmount(close);
       type="button"
       class="icon-button result-file__download"
       :disabled="downloading"
-      :aria-label="`${labels.download}: ${artifact.fileName}`"
-      :title="labels.download"
+      :aria-label="
+        folder
+          ? $t('files.resultCard.archive', { name: folder.name })
+          : `${labels.download}: ${artifact.fileName}`
+      "
+      :title="
+        folder
+          ? $t('files.resultCard.archive', { name: folder.name })
+          : labels.download
+      "
       @click="download"
     >
       <Download :size="17" aria-hidden="true" />
     </button>
-    <span v-if="artifact.scanState === 'NOT_SCANNED'" class="result-file__scan">
+    <span
+      v-if="!folder && artifact.scanState === 'NOT_SCANNED'"
+      class="result-file__scan"
+    >
       <span tabindex="0" :aria-describedby="scanHintId">
         <CircleAlert :size="16" aria-hidden="true" />
       </span>
@@ -216,7 +259,7 @@ onBeforeUnmount(close);
         $t("states.NOT_SCANNED")
       }}</span>
     </span>
-    <StatusBadge v-else :state="artifact.scanState" />
+    <StatusBadge v-else-if="!folder" :state="artifact.scanState" />
     <ProblemNotice v-if="problem && !open" :problem="problem" compact />
   </div>
   <FilePreviewDialog
@@ -283,7 +326,7 @@ onBeforeUnmount(close);
   <ChatFileManager
     v-if="manager && artifact.projectRef"
     :project-ref="artifact.projectRef"
-    :artifact="artifact"
+    :artifact="folder ? { ...artifact, folderPath: folder.name } : artifact"
     :initial-view="manager"
     @close="manager = undefined"
   />
@@ -308,6 +351,10 @@ onBeforeUnmount(close);
   min-width: 0;
   flex: 1 1 140px;
   text-align: left;
+}
+.result-file__folder {
+  flex-shrink: 0;
+  color: var(--accent);
 }
 .result-file__text {
   display: grid;

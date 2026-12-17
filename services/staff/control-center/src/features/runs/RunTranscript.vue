@@ -61,6 +61,7 @@ import type {
   WorkMessageRecipient,
 } from "@/shared/api/generated/openapi/types.gen";
 import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
+import { groupResultFolders } from "@/features/files/result-folder";
 import ResultFileCard from "@/features/files/ResultFileCard.vue";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
@@ -146,19 +147,25 @@ const activeItemId = computed(() =>
     ? activeTranscriptItemId(props.items, props.closedExecutionKeys)
     : props.activeItemId,
 );
-const displayItems = computed(() =>
-  presentRunTranscriptItems(
+const displayItems = computed(() => {
+  const entries = presentRunTranscriptItems(
     props.items.filter((item) => !item.modelMeasurement),
     activeItemId.value,
     props.closedExecutionKeys,
-  )
-    .filter(
-      (item) =>
-        !props.conversation ||
-        props.debug ||
-        ((ordinaryChatItem(item) || item.working) && !isServiceArtifact(item)),
-    )
+  ).filter(
+    (item) =>
+      !props.conversation ||
+      props.debug ||
+      ((ordinaryChatItem(item) || item.working) && !isServiceArtifact(item)),
+  );
+  const folders =
+    props.conversation && !props.debug
+      ? groupResultFolders(entries, props.artifactProjectRef)
+      : undefined;
+  return entries
+    .filter((item) => folders?.get(item) !== null)
     .map((item) => {
+      const folder = folders?.get(item) ?? undefined;
       const fileRead = item.toolCall && fileReadPage(item.toolCall);
       const catalog =
         item.toolCall && configurationCatalogActivity(item.toolCall);
@@ -212,6 +219,7 @@ const displayItems = computed(() =>
             : undefined;
         return {
           ...item,
+          folder,
           toolResult,
           summary: key ? t(key) : item.summary,
           completedServiceHistory,
@@ -227,6 +235,7 @@ const displayItems = computed(() =>
       const compactIntegrationSuccess = isStandaloneIntegrationSuccess(item);
       return {
         ...item,
+        folder,
         toolResult,
         summary: preparation && summary === preparation ? undefined : summary,
         progress:
@@ -240,8 +249,8 @@ const displayItems = computed(() =>
               progress: text(step.progress, step.messageKind),
             })),
       };
-    }),
-);
+    });
+});
 
 // Самостоятельная квитанция сохраняет свои pins: с соседним tool не объединяется.
 function isStandaloneIntegrationSuccess(
@@ -277,6 +286,7 @@ function isServiceArtifact(item: RunActivityItem): boolean {
     item.state !== "FAILED" &&
     item.state !== "CANCELLED" &&
     artifact?.source === "AGENT_RESULT" &&
+    !artifact.folderPath &&
     !artifact.captureOrigin &&
     artifact.lifecycleState === "ACTIVE" &&
     artifactContentAdmitted(artifact.scanState) &&
@@ -1448,6 +1458,7 @@ function time(value: string): string {
                     </summary>
                     <ResultFileCard
                       :artifact="item.artifact"
+                      :folder="item.folder"
                       :chat="conversation"
                     />
                     <details

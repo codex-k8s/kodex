@@ -3241,6 +3241,8 @@ const ru = {
     openPreview: "Открыть",
     previewReady: "Предпросмотр готов к безопасной загрузке.",
     resultCard: {
+      folder: "Папка",
+      archive: "Скачать папку «{name}» в ZIP",
       added: "Добавлен",
       find: "Найти в файле",
       sheet: "Лист",
@@ -9233,6 +9235,8 @@ const en = {
     openPreview: "Open",
     previewReady: "Preview is ready for secure loading.",
     resultCard: {
+      folder: "Folder",
+      archive: "Download “{name}” as ZIP",
       added: "Added",
       find: "Find in file",
       sheet: "Sheet",
