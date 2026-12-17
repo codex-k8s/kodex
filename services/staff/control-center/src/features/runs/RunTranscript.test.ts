@@ -69,7 +69,7 @@ async function render(
 
 function title(html: string): string {
   return (
-    /class="run-activity-item__content"[^]*?<header[^>]*>\s*<strong[^>]*>([^]*?)<\/strong>/.exec(
+    /class="run-activity-item__content"[^]*?<header[^>]*>\s*<div class="chat-message-heading__identity"[^>]*>\s*<strong[^>]*>([^]*?)<\/strong>/.exec(
       html,
     )?.[1] ?? ""
   );

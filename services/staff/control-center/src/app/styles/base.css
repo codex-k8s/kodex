@@ -630,6 +630,34 @@ p {
   margin: 0;
   padding-inline: var(--page-frame-gutter);
 }
+.chat-message-heading {
+  margin-inline-end: calc(12px - var(--reply-copy-space, 12px));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: 4px 8px;
+}
+.chat-message-heading__identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+.chat-message-heading > time {
+  grid-area: 1 / 2;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chat-message-heading > :is(button, a, details) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.chat-message-heading > details[open] {
+  justify-self: stretch;
+}
 .page-header {
   display: flex;
   align-items: flex-start;

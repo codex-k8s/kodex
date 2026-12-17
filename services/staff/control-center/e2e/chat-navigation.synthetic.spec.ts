@@ -1625,7 +1625,7 @@ test("Ход работы собирает логическую историю �
       fieldBounds.x + fieldBounds.width,
     );
   }
-  const debug = activity.getByRole("checkbox", { name: "Режим отладки" });
+  const debug = activity.getByRole("button", { name: "Режим отладки" });
   await expect(debug).toBeVisible();
   expect((await debug.boundingBox())?.y ?? 0).toBeGreaterThan(
     sendBounds.y + sendBounds.height,

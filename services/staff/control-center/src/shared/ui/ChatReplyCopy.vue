@@ -61,7 +61,8 @@ onBeforeUnmount(reset);
     ):has(> .chat-reply-copy)
 ) {
   position: relative;
-  padding-inline-end: 38px;
+  --reply-copy-space: 38px;
+  padding-inline-end: var(--reply-copy-space);
 }
 :global(
   article:is(
@@ -105,7 +106,8 @@ onBeforeUnmount(reset);
         .assistant-message:not(.assistant-message--with-plan)
       ):has(> .chat-reply-copy)
   ) {
-    padding-inline-end: 48px;
+    --reply-copy-space: 48px;
+    padding-bottom: 14px;
   }
   .chat-reply-copy .icon-button {
     width: 44px;

@@ -124,6 +124,7 @@ defineExpose({
   justify-content: flex-end;
   margin-inline-start: auto;
 }
+.chat-composer__actions:empty,
 .chat-composer__footer:has(.chat-composer__actions:empty):not(
     :has(.chat-composer__meta)
   ) {

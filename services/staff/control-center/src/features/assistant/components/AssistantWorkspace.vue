@@ -3,7 +3,6 @@ import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catal
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import {
   Activity,
-  Bug,
   Check,
   ChevronDown,
   EllipsisVertical,
@@ -151,6 +150,7 @@ import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatDebugButton from "@/shared/ui/ChatDebugButton.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
 import {
@@ -2955,32 +2955,35 @@ onBeforeUnmount(() => {
                           !turnHasPublishedMessage(turn) &&
                           turn.plan?.state !== 'APPLIED'
                         "
+                        class="chat-message-heading"
                       >
-                        <span class="assistant-message__author">
-                          <ChatAvatar
-                            :name="turnAuthor(turn)"
-                            :kind="
-                              turn.role === 'USER'
-                                ? 'user'
-                                : assistantAvatarKind
-                            "
-                            :entity-ref="
-                              turn.role === 'USER'
-                                ? platform.bootstrap?.currentUser.ref
-                                : store.activeAssistantRef
-                            "
-                            :image-url="
-                              turn.role === 'ASSISTANT'
-                                ? assistantAvatar
-                                : undefined
-                            "
+                        <div class="chat-message-heading__identity">
+                          <span class="assistant-message__author">
+                            <ChatAvatar
+                              :name="turnAuthor(turn)"
+                              :kind="
+                                turn.role === 'USER'
+                                  ? 'user'
+                                  : assistantAvatarKind
+                              "
+                              :entity-ref="
+                                turn.role === 'USER'
+                                  ? platform.bootstrap?.currentUser.ref
+                                  : store.activeAssistantRef
+                              "
+                              :image-url="
+                                turn.role === 'ASSISTANT'
+                                  ? assistantAvatar
+                                  : undefined
+                              "
+                            />
+                            <strong>{{ turnAuthor(turn) }}</strong>
+                          </span>
+                          <StatusBadge
+                            v-if="!routeScope || turn.state !== 'COMPLETED'"
+                            :state="turn.state"
                           />
-                          <strong>{{ turnAuthor(turn) }}</strong>
-                        </span>
-                        <StatusBadge
-                          v-if="!routeScope || turn.state !== 'COMPLETED'"
-                          :state="turn.state"
-                        />
+                        </div>
                         <time :datetime="turn.createdAt">{{
                           turnTime(turn.createdAt)
                         }}</time>
@@ -3383,17 +3386,6 @@ onBeforeUnmount(() => {
                   />
                 </template>
                 <template #meta>
-                  <label
-                    v-if="canDebug"
-                    class="assistant-composer__debug"
-                    :title="$t('runs.debugMode')"
-                  >
-                    <input v-model="debugMode" type="checkbox" />
-                    <Bug v-if="routeScope" :size="16" aria-hidden="true" />
-                    <span :class="{ 'sr-only': routeScope }">{{
-                      $t("runs.debugMode")
-                    }}</span>
-                  </label>
                   <button
                     v-if="projectRef"
                     class="assistant-composer__protected-link"
@@ -3404,6 +3396,7 @@ onBeforeUnmount(() => {
                     {{ $t("assistant.openSecretForm") }}
                   </button>
                   <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
+                  <ChatDebugButton v-if="canDebug" v-model="debugMode" />
                 </template>
               </ChatComposer>
             </footer>
@@ -4487,25 +4480,17 @@ onBeforeUnmount(() => {
     opacity: 0.75;
   }
 }
-.assistant-message > header,
 .assistant-plan-card > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.assistant-message > header {
-  flex-wrap: wrap;
-}
 .assistant-message__author {
   --chat-avatar-size: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.assistant-message > header time {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 .assistant-message__run-link {
   margin-left: auto;
@@ -4586,14 +4571,6 @@ onBeforeUnmount(() => {
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
-.assistant-composer__debug {
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 0.75rem;
-}
 .assistant-composer__storage-notice {
   margin: 0;
   font-size: 12px;
@@ -4635,15 +4612,13 @@ onBeforeUnmount(() => {
   background: var(--warning);
   color: var(--text);
 }
-.assistant-composer__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 16px;
+.assistant-composer :deep(.chat-composer__meta) {
   min-width: 0;
 }
-.assistant-composer__meta > small {
+.assistant-overlay--routed .assistant-composer :deep(.chat-composer__meta) {
+  flex-wrap: nowrap;
+}
+.assistant-composer :deep(.chat-composer__meta > small) {
   color: var(--subtle);
 }
 .assistant-composer__protected-link {
@@ -4893,17 +4868,8 @@ onBeforeUnmount(() => {
 .assistant-overlay--routed .assistant-message__author {
   --chat-avatar-size: 30px;
 }
-.assistant-overlay--routed .assistant-message > header {
-  justify-content: flex-start;
+.assistant-overlay--routed .chat-message-heading {
   font-size: 0.83rem;
-}
-.assistant-overlay--routed .assistant-composer__debug {
-  min-height: 32px;
-  padding-inline: 5px;
-  cursor: pointer;
-}
-.assistant-overlay--routed .assistant-composer__debug:has(input:checked) {
-  color: var(--accent);
 }
 .assistant-overlay--routed .assistant-composer {
   min-width: 0;

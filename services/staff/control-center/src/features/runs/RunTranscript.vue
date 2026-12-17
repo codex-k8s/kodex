@@ -1054,60 +1054,67 @@ function time(value: string): string {
                   <CircleDot v-else :size="16" />
                 </span>
                 <article class="run-activity-item__content">
-                  <header v-if="!item.artifact && !compactServiceRow(item)">
-                    <strong>{{
-                      item.toolCall
-                        ? toolLabel(item.toolCall)
-                        : item.actor || $t("runs.platformActor")
-                    }}</strong>
-                    <span v-if="item.toolCall && item.actor">{{
-                      item.actor
-                    }}</span>
-                    <span
-                      v-if="
-                        item.contextLabel && item.contextLabel !== item.actor
-                      "
-                      >{{ authorContext(item) }}</span
-                    >
-                    <span
-                      v-if="item.phase && (!conversation || debug)"
-                      class="run-transcript__phase"
-                      >{{ $t(`runs.messagePhases.${item.phase}`) }}</span
-                    >
-                    <span
-                      v-if="item.working"
-                      class="run-transcript__work"
-                      role="status"
-                    >
-                      {{ $t(activeProgressKey(item))
-                      }}<span class="run-transcript__dots" aria-hidden="true"
-                        ><i /><i /><i
-                      /></span>
-                    </span>
-                    <StatusBadge
-                      v-if="
-                        visibleState(item.state, item.working) &&
-                        !item.phase &&
-                        !item.toolCall &&
-                        !item.working
-                      "
-                      :state="item.state ?? ''"
-                    />
-                    <StatusBadge
-                      v-if="
-                        item.toolCall &&
-                        visibleState(toolState(item.toolCall), false)
-                      "
-                      :state="toolState(item.toolCall)"
-                      :tone="
-                        completedWebTool(item.toolCall) ? 'neutral' : undefined
-                      "
-                      :label="
-                        completedWebTool(item.toolCall)
-                          ? $t('runs.nativeToolResults.COMPLETED')
-                          : undefined
-                      "
-                    />
+                  <header
+                    v-if="!item.artifact && !compactServiceRow(item)"
+                    class="chat-message-heading"
+                  >
+                    <div class="chat-message-heading__identity">
+                      <strong>{{
+                        item.toolCall
+                          ? toolLabel(item.toolCall)
+                          : item.actor || $t("runs.platformActor")
+                      }}</strong>
+                      <span v-if="item.toolCall && item.actor">{{
+                        item.actor
+                      }}</span>
+                      <span
+                        v-if="
+                          item.contextLabel && item.contextLabel !== item.actor
+                        "
+                        >{{ authorContext(item) }}</span
+                      >
+                      <span
+                        v-if="item.phase && (!conversation || debug)"
+                        class="run-transcript__phase"
+                        >{{ $t(`runs.messagePhases.${item.phase}`) }}</span
+                      >
+                      <span
+                        v-if="item.working"
+                        class="run-transcript__work"
+                        role="status"
+                      >
+                        {{ $t(activeProgressKey(item))
+                        }}<span class="run-transcript__dots" aria-hidden="true"
+                          ><i /><i /><i
+                        /></span>
+                      </span>
+                      <StatusBadge
+                        v-if="
+                          visibleState(item.state, item.working) &&
+                          !item.phase &&
+                          !item.toolCall &&
+                          !item.working
+                        "
+                        :state="item.state ?? ''"
+                      />
+                      <StatusBadge
+                        v-if="
+                          item.toolCall &&
+                          visibleState(toolState(item.toolCall), false)
+                        "
+                        :state="toolState(item.toolCall)"
+                        :tone="
+                          completedWebTool(item.toolCall)
+                            ? 'neutral'
+                            : undefined
+                        "
+                        :label="
+                          completedWebTool(item.toolCall)
+                            ? $t('runs.nativeToolResults.COMPLETED')
+                            : undefined
+                        "
+                      />
+                    </div>
                     <time :datetime="item.occurredAt">{{
                       time(item.occurredAt)
                     }}</time>
@@ -1805,8 +1812,7 @@ function time(value: string): string {
   border-left: 1px solid var(--border);
   border-start-start-radius: 3px;
 }
-.run-transcript--conversation .run-activity-item header {
-  gap: 4px 14px;
+.run-transcript--conversation .chat-message-heading {
   font-size: 0.81rem;
 }
 .run-transcript--conversation
@@ -1885,12 +1891,6 @@ function time(value: string): string {
     animation: none;
     opacity: 0.7;
   }
-}
-.run-activity-item header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 .run-activity-item time {
   margin-left: auto;
@@ -2001,9 +2001,6 @@ small {
   min-width: 0;
   font-size: 0.75rem;
   color: var(--muted);
-}
-.run-tool-event__details[open] {
-  flex: 1 0 100%;
 }
 .run-tool-event__details > summary:focus-visible,
 .run-native-tool__diagnostics > summary:focus-visible {

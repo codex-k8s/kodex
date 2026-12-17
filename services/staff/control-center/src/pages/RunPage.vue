@@ -116,6 +116,7 @@ import {
 } from "@/features/runs/work-messages";
 import ChatChoiceDropdown from "@/shared/ui/ChatChoiceDropdown.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatDebugButton from "@/shared/ui/ChatDebugButton.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import WorkflowReworkPreviewPanel from "@/features/workflows/WorkflowReworkPreviewPanel.vue";
@@ -1722,6 +1723,18 @@ const canAttachToTurn = computed(() =>
     : Boolean(turnAttachmentScopeKey.value) &&
       eligibleTurnAttachmentScope.value === turnAttachmentScopeKey.value,
 );
+const attachmentStatusKey = computed(() => {
+  if (canAttachToTurn.value) return;
+  if (!canDeliverWorkMessage.value) {
+    return activityTarget.value?.projectRef && canContinueDirectly.value
+      ? "runs.chatFilesUnavailable"
+      : undefined;
+  }
+  if (!attachmentAccess.value) return;
+  return waitingForAttachmentSession(attachmentAccess.value)
+    ? "runs.delivery.attachmentSessionPreparing"
+    : "runs.delivery.activeFilesUnavailable";
+});
 watch(
   [
     turnAttachmentScopeKey,
@@ -3129,7 +3142,28 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.resume") }}
                     </button>
                   </template>
-                  <template v-if="canDebug || !fullChat" #meta>
+                  <template
+                    v-if="attachmentStatusKey || canDebug || !fullChat"
+                    #meta
+                  >
+                    <p
+                      v-if="attachmentStatusKey"
+                      class="chat-composer__attachment-status"
+                      role="status"
+                    >
+                      {{ $t(attachmentStatusKey) }}
+                      <button
+                        v-if="
+                          attachmentStatusKey ===
+                          'runs.delivery.attachmentSessionPreparing'
+                        "
+                        type="button"
+                        class="button button--ghost"
+                        @click="retryAttachmentAccess++"
+                      >
+                        {{ $t("common.retry") }}
+                      </button>
+                    </p>
                     <button
                       v-if="!fullChat"
                       class="icon-button"
@@ -3140,10 +3174,7 @@ onBeforeUnmount(() => {
                     >
                       <Maximize2 :size="16" aria-hidden="true" />
                     </button>
-                    <label v-if="canDebug" class="run-chat-debug">
-                      <input v-model="debugMode" type="checkbox" />
-                      {{ $t("runs.debugMode") }}
-                    </label>
+                    <ChatDebugButton v-if="canDebug" v-model="debugMode" />
                   </template>
                   <template #attachments>
                     <NewRunNotificationChannels
@@ -3180,43 +3211,6 @@ onBeforeUnmount(() => {
                       "
                       @change="turnAttachmentState = $event"
                     />
-                    <p
-                      v-if="
-                        !canDeliverWorkMessage &&
-                        !canAttachToTurn &&
-                        activityTarget?.projectRef &&
-                        canContinueDirectly
-                      "
-                      class="chat-composer__attachment-status"
-                      role="status"
-                    >
-                      {{ $t("runs.chatFilesUnavailable") }}
-                    </p>
-                    <p
-                      v-if="
-                        canDeliverWorkMessage &&
-                        attachmentAccess &&
-                        !canAttachDuringWork
-                      "
-                      class="chat-composer__attachment-status"
-                      role="status"
-                    >
-                      {{
-                        $t(
-                          waitingForAttachmentSession(attachmentAccess)
-                            ? "runs.delivery.attachmentSessionPreparing"
-                            : "runs.delivery.activeFilesUnavailable",
-                        )
-                      }}
-                      <button
-                        v-if="waitingForAttachmentSession(attachmentAccess)"
-                        type="button"
-                        class="button button--ghost"
-                        @click="retryAttachmentAccess++"
-                      >
-                        {{ $t("common.retry") }}
-                      </button>
-                    </p>
                     <ProblemNotice
                       v-if="attachmentPreflightProblem"
                       :problem="attachmentPreflightProblem"
@@ -3336,7 +3330,16 @@ onBeforeUnmount(() => {
   padding: 4px 8px;
   font-size: 0.81rem;
 }
+.run-continuation
+  :deep(.chat-composer__meta:has(.chat-composer__attachment-status)) {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
 .run-continuation :deep(.chat-composer__attachment-status) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   color: var(--muted);
   font-size: 0.8rem;
@@ -3355,12 +3358,6 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: space-between;
-}
-.run-chat-debug {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.8rem;
 }
 .run-statuses,
 .run-statuses > span {
