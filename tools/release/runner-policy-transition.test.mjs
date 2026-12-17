@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { fingerprint } from "./scoped-release.mjs";
 import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
-import { planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
+import { rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -706,4 +706,16 @@ test("При смене базы сохраняется только исход�
     assert.throws(() => build({...recipe, ...change}), /RUNNER_BASE_SOURCE_MISMATCH/);
   }
   assert.deepEqual(f, before);
+});
+
+test("Ожидание последовательного прогрева BuildKit учитывает внешний таймаут процесса", () => {
+  assert.deepEqual(rolloutBudget("kodex-buildkit"), {flag: "--timeout=900s", processMs: 910000});
+  assert.deepEqual(rolloutBudget("role-image-builder"), {flag: "--timeout=300s", processMs: 310000});
+  for (const seconds of [30, 1200, 3600]) {
+    assert.deepEqual(rolloutBudget("kodex-buildkit", String(seconds)),
+      {flag: `--timeout=${seconds}s`, processMs: (seconds + 10) * 1000});
+  }
+  for (const value of ["", "29", "3601", "60s", "030", "1e2", "+30", "60 ", "60.0"]) {
+    assert.throws(() => rolloutBudget("kodex-buildkit", value), /INVALID_ROLLOUT_TIMEOUT/);
+  }
 });

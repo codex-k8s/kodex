@@ -79,13 +79,22 @@ export function planReaderRecovery(controller, failedPlan, evidence, recoveryIma
     resourceVersion: controller.metadata.resourceVersion, before, after };
 }
 
+// Проверка нового базового слоя выполняется на каждой реплике BuildKit.
+// Срок ожидания CLI не меняет лимиты готовности и допуска в самом кластере.
+export function rolloutBudget(name, value) {
+  const seconds = value === undefined ? (name === buildKitDeploymentName ? 900 : 300) : Number(value);
+  requireValue((value === undefined || (typeof value === "string" && /^[1-9][0-9]{1,3}$/.test(value))) &&
+    seconds >= 30 && seconds <= 3600, "INVALID_ROLLOUT_TIMEOUT");
+  return { flag: `--timeout=${seconds}s`, processMs: (seconds + 10) * 1000 };
+}
+
 function main(args) {
   const command = args.shift(), options = {};
   requireValue(["prepare", "inspect", "plan", "apply", "recovery-plan", "recovery-apply"].includes(command), "INVALID_COMMAND");
   while (args.length) {
     const key = args.shift();
     if (key === "--k3s-sudo") { requireValue(!options[key], "INVALID_ARGUMENTS"); options[key] = true; continue; }
-    requireValue(["--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--runner-source-pin", "--reader-image", "--admission-job-image", "--admission-tools-image", "--buildkit-image", "--role-image-builder-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
+    requireValue(["--rollout-timeout-seconds", "--portable-target", "--kubeconfig", "--context", "--authority-issuer-image", "--node-readback-image", "--runner-digest", "--runner-source-pin", "--reader-image", "--admission-job-image", "--admission-tools-image", "--buildkit-image", "--role-image-builder-image", "--bundle", "--phase", "--output", "--plan", "--evidence", "--confirm", "--failed-plan", "--failed-evidence", "--incident"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
     options[key] = args.shift();
   }
   requireValue(command === "prepare" || (!Object.hasOwn(options, "--admission-job-image") &&
@@ -110,8 +119,17 @@ function main(args) {
   "EXACT_KUBECONFIG_REQUIRED");
   const context = options["--context"];
   requireValue(typeof context === "string" && context.length > 0 && !/prod/i.test(context), "STAGING_CONTEXT_REQUIRED");
-  const kubectl = (args, input) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", kubeconfig, "--context", context, "--namespace", namespace, ...args],
-    { encoding: "utf8", input, timeout: 310_000, maxBuffer: 16 << 20, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
+  const rolloutTimeout = options["--rollout-timeout-seconds"];
+  if (rolloutTimeout !== undefined) {
+    requireValue(["apply", "recovery-apply"].includes(command), "ROLLOUT_TIMEOUT_REQUIRES_APPLY");
+    rolloutBudget(buildKitDeploymentName, rolloutTimeout);
+  }
+  const kubectl = (args, input, timeout = 310_000) => execFileSync(options["--k3s-sudo"] ? "sudo" : "kubectl", [...(options["--k3s-sudo"] ? ["-n", "k3s", "kubectl"] : []), "--kubeconfig", kubeconfig, "--context", context, "--namespace", namespace, ...args],
+    { encoding: "utf8", input, timeout, maxBuffer: 16 << 20, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
+  const waitForDeployment = name => {
+    const budget = rolloutBudget(name, rolloutTimeout);
+    kubectl(["rollout", "status", `deployment/${name}`, budget.flag], undefined, budget.processMs);
+  };
   const get = (kind, name) => JSON.parse(kubectl(["get", kind, name, "-o", "json"]));
   const clusterUID = get("namespace", "kube-system").metadata.uid;
   const namespaceUID = get("namespace", namespace).metadata.uid;
@@ -156,7 +174,7 @@ function main(args) {
       ])]);
       const readback = get("deployment", "image-admission-controller");
       requireValue(readback.metadata.uid === saved.uid && fingerprint(readback.spec) === fingerprint(saved.after), "READER_RECOVERY_PATCH_UNCONFIRMED");
-      kubectl(["rollout", "status", "deployment/image-admission-controller", "--timeout=300s"]);
+      waitForDeployment("image-admission-controller");
       const ready = get("deployment", "image-admission-controller");
       requireCompatibleReaderBeforeMaintenance(ready, readerImage);
       journal({ status: "PASS", name: "image-admission-controller" });
@@ -376,7 +394,7 @@ function main(args) {
         kubectl(["patch", operation.kind, operation.name, "--type=json", "-p", JSON.stringify(operation.patch)]);
         const readback = get(operation.kind, operation.name);
         requireValue(readback.metadata.uid === operation.uid && fingerprint(readback[operation.field]) === operation.afterSHA256, "PATCH_READBACK_MISMATCH");
-        if (operation.kind === "Deployment") kubectl(["rollout", "status", `deployment/${operation.name}`, "--timeout=300s"]);
+        if (operation.kind === "Deployment") waitForDeployment(operation.name);
       }
       journal({ status: "APPLIED", kind: operation.kind ?? operation.resource.kind, name: operation.name ?? operation.resource.metadata.name });
       attempted = false;
