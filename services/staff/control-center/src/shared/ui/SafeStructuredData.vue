@@ -30,9 +30,9 @@ function isContainer(value: unknown): boolean {
 
 function fieldLabel(key: string): string {
   if (props.literal) return key;
+  if (key === "version") return translator.t("common.versionLabel");
   if (
     [
-      "version",
       "invocationRef",
       "inputSHA256",
       "admissionBlocked",
