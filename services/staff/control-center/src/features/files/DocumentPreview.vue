@@ -191,6 +191,15 @@ function onScroll(): void {
     );
     return;
   }
+  if (area.scrollHeight <= area.clientHeight) return;
+  if (area.scrollTop <= 1) {
+    page.value = 0;
+    return;
+  }
+  if (area.scrollTop + area.clientHeight >= area.scrollHeight - 1) {
+    page.value = area.children.length - 1;
+    return;
+  }
   const center = area.getBoundingClientRect().top + area.clientHeight / 2;
   for (let index = 0; index < area.children.length; index++) {
     const entry = area.children.item(index);
@@ -535,8 +544,10 @@ onBeforeUnmount(() => {
   width: min(720px, 100%);
   box-sizing: border-box;
   margin: 0 auto 16px;
-  min-height: max(100%, 56rem);
-  padding: 24px;
+  aspect-ratio: 210 / 297;
+  min-height: min-content;
+  padding: clamp(12px, 6%, 48px);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 8%);
   background: var(--surface);
   border: 1px solid var(--border);
   white-space: pre-wrap;
