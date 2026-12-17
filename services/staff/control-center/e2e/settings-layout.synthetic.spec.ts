@@ -53,6 +53,12 @@ for (const [width, height, available] of sizes) {
     await content.evaluate((element, size) => {
       element.style.width = `${String(size)}px`;
     }, available);
+    // В колонке flex-basis задаёт высоту и оставляет пропуск под заголовком.
+    const header = page.locator(".page-header__copy");
+    await expect(header).toHaveCSS(
+      "flex-basis",
+      width <= 900 ? "auto" : "240px",
+    );
     for (const summary of await page
       .locator(".role-image-lineage summary")
       .all())

@@ -55,7 +55,7 @@ defineProps<{ title: string; subtitle?: string; eyebrow?: string }>();
     justify-content: flex-start;
   }
 }
-@media (width > 760px) {
+@media (width > 900px) {
   .page-header--standard .page-header__copy {
     flex-basis: 240px;
   }
@@ -63,7 +63,7 @@ defineProps<{ title: string; subtitle?: string; eyebrow?: string }>();
     margin-inline-start: auto;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .page-header {
     align-items: stretch;
     flex-direction: column;
