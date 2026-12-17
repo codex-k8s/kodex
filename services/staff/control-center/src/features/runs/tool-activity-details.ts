@@ -139,17 +139,25 @@ export function toolActivityDetails(
               detail.unresponsiveCount,
             ),
           );
+        let visibleSources = 0;
         if (Array.isArray(detail.sources))
-          for (const source of detail.sources.slice(0, 5)) {
+          for (const source of detail.sources.slice(0, 20)) {
             if (!isRecord(source)) continue;
             const url = address(source.url);
-            if (url)
-              output.push(
-                typeof source.engine === "string" && engines.has(source.engine)
-                  ? formatLine(engineName(source.engine), url)
-                  : url,
-              );
+            if (!url) continue;
+            visibleSources++;
+            output.push(
+              typeof source.engine === "string" && engines.has(source.engine)
+                ? formatLine(engineName(source.engine), url)
+                : url,
+            );
           }
+        if (count(detail.resultCount) && visibleSources < detail.resultCount)
+          output.push(
+            ru
+              ? `Доступно ссылок: ${String(visibleSources)} из ${String(detail.resultCount)}`
+              : `Links available: ${String(visibleSources)} of ${String(detail.resultCount)}`,
+          );
       }
     } else if (operation === "read") {
       label = ru ? "Чтение страницы через Crawl4AI" : "Crawl4AI page read";

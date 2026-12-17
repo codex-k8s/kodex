@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	// searchSourceLimit bounds the number of addresses included in a single activity record.
+	// searchSourceLimit ограничивает число адресов в одной записи истории.
+	searchSourceLimit = 20
+	// searchDetailBudget limits the serialized detail including the original search parameters.
+	// searchDetailBudget ограничивает размер записи с учётом исходных параметров поиска.
+	searchDetailBudget = 3072
 	// searchCapability selects only the reviewed SearXNG search endpoint.
 	// searchCapability выбирает только проверенный поисковый метод SearXNG.
 	searchCapability = "op.4561657f86a58366"
@@ -146,7 +152,7 @@ func appendSearchResponse(fields map[string]any, key, body string) {
 	if data.Unresponsive != nil {
 		fields["unresponsiveCount"] = len(data.Unresponsive)
 	}
-	sources := make([]any, 0, 5)
+	sources := make([]any, 0, min(len(data.Results), searchSourceLimit))
 	for _, result := range data.Results {
 		if text := activityURL(result.URL); text != "" {
 			source := map[string]any{"url": text}
@@ -154,14 +160,20 @@ func appendSearchResponse(fields map[string]any, key, body string) {
 				source["engine"] = result.Engine
 			}
 			sources = append(sources, source)
-			if len(sources) == 5 {
+			if len(sources) == searchSourceLimit {
 				break
 			}
 		}
 	}
-	if len(sources) > 0 {
+	// Сохраняем исходный порядок и параметры запроса, даже если весь список не помещается.
+	for len(sources) > 0 {
 		fields["sources"] = sources
+		if raw, err := json.Marshal(fields); err == nil && len(raw) <= searchDetailBudget {
+			return
+		}
+		sources = sources[:len(sources)-1]
 	}
+	delete(fields, "sources")
 }
 
 // ValidSearchActivity revalidates exact parameter names, operation, budgets and safe URL forms.
@@ -172,7 +184,7 @@ func ValidSearchActivity(key string, value any) bool {
 		return false
 	}
 	raw, err := json.Marshal(fields)
-	if err != nil || len(raw) > 3072 {
+	if err != nil || len(raw) > searchDetailBudget {
 		return false
 	}
 	for name, v := range fields {
@@ -202,7 +214,7 @@ func ValidSearchActivity(key string, value any) bool {
 			valid = key == readerCapability && boundedInteger(v, 0, 32768)
 		case "sources":
 			list, ok := v.([]any)
-			if !ok || len(list) > 5 || len(list) == 0 {
+			if !ok || len(list) > searchSourceLimit || len(list) == 0 {
 				return false
 			}
 			for _, item := range list {

@@ -2574,6 +2574,9 @@ describe("Проверенные действия сотрудника в обы
             snippet: "NEVER",
           },
           { url: "https://example.org/?token=NEVER" },
+          ...Array.from({ length: 6 }, (_, index) => ({
+            url: `https://example.org/item-${String(index)}`,
+          })),
         ],
       }),
       search("op.52f7ff1b17fb2b34", {
@@ -2617,6 +2620,8 @@ describe("Проверенные действия сотрудника в обы
       "Результаты · 12",
       "Не ответили поисковые системы · 1",
       "Bing · https://example.org/article",
+      "https://example.org/item-5",
+      "Доступно ссылок: 7 из 12",
       "Чтение страницы через Crawl4AI",
       "GET https://example.org/article",
       "Markdown · 711 байт",

@@ -67,3 +67,23 @@ func TestWorkspaceActivityMask(t *testing.T) {
 		t.Fatal("unsafe arguments or path accepted")
 	}
 }
+
+// TestSearchSourceBudget keeps the full normal result page and only a bounded prefix for long addresses.
+// TestSearchSourceBudget сохраняет выдачу обычной страницы и ограничивает её начало при длинных адресах.
+func TestSearchSourceBudget(t *testing.T) {
+	for _, size := range []int{0, 270} {
+		fields := map[string]any{"grantVersion": "1", "connectionVersion": "2", "search": "W3C"}
+		link := "https://example.org/" + strings.Repeat("data/", size/5)
+		row := `{"engine":"bing","url":"` + link + `?key=NEVER"}`
+		body := `{"results":[` + strings.Repeat(row+",", 9) + row + `]}`
+		appendSearchResponse(fields, searchCapability, body)
+		raw, err := json.Marshal(fields)
+		if err != nil || len(raw) > searchDetailBudget || !ValidSearchActivity(searchCapability, fields) || strings.Contains(string(raw), "NEVER") || fields["resultCount"] != 10 {
+			t.Fatal("invalid search details")
+		}
+		sources, _ := fields["sources"].([]any)
+		if size == 0 && len(sources) != 10 || size > 0 && (len(sources) == 0 || len(sources) >= 10) {
+			t.Fatalf("unexpected source count %d for path size %d", len(sources), size)
+		}
+	}
+}
