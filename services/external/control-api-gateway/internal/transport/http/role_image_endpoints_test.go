@@ -304,3 +304,26 @@ func TestPublicRoleImageArtifactPreservesPromotionIdentity(t *testing.T) {
 		})
 	}
 }
+
+// TestBaseDockerfileProjectionKeepsTemplateSeparate checks the optional source preserves
+// exact bytes and remains distinct from editable input in current and legacy catalog responses.
+// TestBaseDockerfileProjectionKeepsTemplateSeparate проверяет точные байты исходника и
+// отделение его от редактируемого слоя в новом и прежнем ответе каталога.
+func TestBaseDockerfileProjectionKeepsTemplateSeparate(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	item := &controlplanev1.RoleEnvironment{Key: "standard", DockerfileTemplate: "FROM registry.invalid/base@" + digest + "\n"}
+	empty := publicRoleEnvironment(item)
+	if empty.BaseDockerfile != nil || empty.PlatformDockerfileTemplate != nil {
+		t.Fatal("legacy response acquired unverified source")
+	}
+	item.BaseDockerfile = &controlplanev1.RoleBaseDockerfile{
+		ImageDigest: digest, SourceRevision: strings.Repeat("b", 40), DockerfileSha256: strings.Repeat("c", 64),
+		Dockerfile: "FROM scratch AS local-runtime\n# Слой\n", Target: "local-runtime",
+	}
+	item.PlatformDockerfileTemplate = "FROM <FINAL_USER_STAGE> AS kodex-final-rootfs\n"
+	response := publicRoleEnvironment(item)
+	if response.BaseDockerfile == nil || response.BaseDockerfile.Dockerfile != item.BaseDockerfile.Dockerfile || response.BaseDockerfile.ImageDigest != digest ||
+		response.PlatformDockerfileTemplate == nil || *response.PlatformDockerfileTemplate != item.PlatformDockerfileTemplate || response.DockerfileTemplate != empty.DockerfileTemplate {
+		t.Fatal("catalog mixed read-only and editable Dockerfiles")
+	}
+}

@@ -110,6 +110,7 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   const bases = nextCatalog.environments.filter((item) => item.key === "standard");
   requireValue(bases.length === 1 && bases[0].available === true && bases[0].baseImageReference === data.trustedRoleBaseRepository &&
     bases[0].baseImageDigest === policy.data.trustedRoleBaseDigest, "CATALOG_BASE_BINDING_INVALID");
+  if (runnerChange) delete bases[0].baseDockerfile;
   bases[0].baseImageDigest = runnerDigest;
   const catalogData = runnerDigest === policy.data.trustedRoleBaseDigest ? {...catalog.data} : { "catalog.json": `${JSON.stringify(nextCatalog, null, 2)}\n` };
   const catalogName = runnerDigest === policy.data.trustedRoleBaseDigest ? catalog.metadata.name : `kodex-role-environments-${fingerprint(catalogData).slice(0, 32)}`;

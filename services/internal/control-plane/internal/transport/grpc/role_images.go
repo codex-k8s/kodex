@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract/roleimagebuild"
 	roleimagerepository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/roleimage"
 	roleimageservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/roleimage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -122,9 +123,16 @@ func castRoleEnvironment(input roleimageservice.Environment) *controlplanev1.Rol
 		DescriptionMessageKey: input.DescriptionMessageKey,
 		SoftwareMessageKeys:   append([]string(nil), input.SoftwareMessageKeys...),
 		Recommended:           input.Recommended, Available: input.Available,
-		UnavailableMessageKey:     input.UnavailableMessageKey,
-		CustomInstallationAllowed: input.CustomInstallationAllowed,
-		DockerfileTemplate:        input.DockerfileTemplate,
+		UnavailableMessageKey:      input.UnavailableMessageKey,
+		CustomInstallationAllowed:  input.CustomInstallationAllowed,
+		DockerfileTemplate:         input.DockerfileTemplate,
+		PlatformDockerfileTemplate: roleimagebuild.PlatformTemplate(),
+	}
+	if base := input.BaseDockerfile; base != nil {
+		result.BaseDockerfile = &controlplanev1.RoleBaseDockerfile{
+			ImageDigest: base.ImageDigest, SourceRevision: base.SourceRevision, DockerfileSha256: base.DockerfileSHA256,
+			Target: base.Target, Dockerfile: base.Dockerfile,
+		}
 	}
 	for _, item := range input.Input.Platforms {
 		result.Platforms = append(result.Platforms, &controlplanev1.RoleImagePlatform{

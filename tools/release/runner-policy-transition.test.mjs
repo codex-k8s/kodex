@@ -56,7 +56,7 @@ function fixtures() {
   const parameters = { apiVersion: "supplychain.kodex.dev/v1alpha1", kind: "ImageAdmissionPolicyParameters", metadata: metadata(policyBase), spec: structuredClone(data) };
   const catalog = { apiVersion: "v1", kind: "ConfigMap", metadata: metadata("kodex-role-environments"), immutable:true, data: { "catalog.json": JSON.stringify({ schemaVersion: 1,
     context: { contextRef: "unchanged-exact-context" }, environments: [
-      { key: "standard", available: true, baseImageReference: data.trustedRoleBaseRepository, baseImageDigest: oldDigest },
+      { key: "standard", available: true, baseImageReference: data.trustedRoleBaseRepository, baseImageDigest: oldDigest, baseDockerfile: { imageDigest: oldDigest } },
       { key: "documents", available: false, baseImageDigest: `sha256:${"0".repeat(64)}` },
     ] }) } };
   return { policy, parameters, catalog };
@@ -106,6 +106,7 @@ test("new immutable policy preserves helper, contract, other catalog entries and
   for (const key of ["roleRuntimeContractRevision", "roleRuntimeContractSHA256", "orchestrationRevision"]) assert.equal(bundle.resources[0].data[key], f.policy.data[key]);
   const catalog = JSON.parse(bundle.resources[2].data["catalog.json"]), old = JSON.parse(f.catalog.data["catalog.json"]);
   assert.deepEqual(catalog.context, old.context); assert.deepEqual(catalog.environments[1], old.environments[1]);
+  assert.equal(catalog.environments[0].baseDockerfile, undefined);
   assert.equal(catalog.environments[0].baseImageDigest, newDigest); assert.equal(bundle.resources[2].immutable, true);
 });
 

@@ -602,7 +602,16 @@ ADMISSION_POLICY_JSON="$admission_policy_json" yq -i '
   )
 ' "$rendered"
 
+# При отдельной замене стадии OpenCode точная ревизия Dockerfile
+# отличается от ревизии программы. Обе заданы проверенным release lock.
+recipe_args=(--source-root "$repository_root" --image-digest "$agent_runner_digest"
+  --revision "$(jq -er '.build_recipe.source_sha // .source_sha' "$lock_file")")
+if jq -e 'has("build_recipe")' "$lock_file" >/dev/null; then
+  recipe_args+=(--dockerfile-sha256 "$(jq -er '.build_recipe.files[0].sha256' "$lock_file")")
+fi
+runner_source=$(python3 -B "$script_directory/role-base-source.py" "${recipe_args[@]}")
 role_environment_catalog=$(jq -cn \
+  --argjson runner_source "$runner_source" \
   --arg source_revision "$source_sha" \
   --arg source_sha256 "$role_input_source_sha256" \
   --arg manifest_digest "$role_input_manifest_digest" \
@@ -618,12 +627,12 @@ role_environment_catalog=$(jq -cn \
      contextRef:("oci://kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/role-image-inputs@" + $manifest_digest),
      contextSha256:$payload_sha256},
    environments:[
-     {key:"standard",nameMessageKey:"role-environments.standard.name",
+     ($runner_source + {key:"standard",nameMessageKey:"role-environments.standard.name",
       descriptionMessageKey:"role-environments.standard.description",unavailableMessageKey:"",
       softwareMessageKeys:["role-environments.software.base"],recommended:true,available:true,
       customInstallationAllowed:false,
       baseImageReference:$agent_runner_repository,
-      baseImageDigest:$agent_runner_digest,platforms:[{os:"linux",architecture:"amd64",variant:""}],packages:[],tools:[]},
+      baseImageDigest:$agent_runner_digest,platforms:[{os:"linux",architecture:"amd64",variant:""}],packages:[],tools:[]}),
      {key:"documents",nameMessageKey:"role-environments.documents.name",
       descriptionMessageKey:"role-environments.documents.description",unavailableMessageKey:"",
       softwareMessageKeys:["role-environments.software.base","role-environments.software.pdf",

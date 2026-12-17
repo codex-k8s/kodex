@@ -486,20 +486,9 @@ func dockerfile(
 	source roleimagebuild.Source,
 	frontendRepository, trustedRuntimeRepository, trustedRuntimeDigest string,
 ) []byte {
-	mounts := []string{
-		"--mount=type=bind,target=/workspace/source,readonly",
-		"--mount=type=bind,from=kodex-install,source=install.sh,target=/run/kodex/install.sh,readonly",
-	}
-	ownerStage, rootfsAlias, multiStage := source.FinalStage()
-	trustedStage := fmt.Sprintf("FROM %s@%s AS trusted-runtime\n", trustedRuntimeRepository, trustedRuntimeDigest)
-	stages := trustedStage + strings.TrimSpace(ownerStage)
-	if multiStage {
-		// В многостадийном Dockerfile COPY --from использует исходные номера стадий владельца.
-		stages = ownerStage + "\n" + trustedStage
-	}
-	return []byte(fmt.Sprintf("# syntax=%s@sha256:%s\n%s\nFROM %s AS kodex-final-rootfs\nUSER root\nRUN %s /bin/sh /run/kodex/install.sh\nCOPY --from=trusted-runtime /usr/local/bin/kodex-init /usr/local/bin/kodex-init\nCOPY --from=trusted-runtime /usr/local/bin/kodex-agent-runner /usr/local/bin/kodex-agent-runner\nUSER 10001:10001\nENTRYPOINT [\"/usr/local/bin/kodex-init\",\"entrypoint\",\"/usr/local/bin/kodex-agent-runner\"]\nCMD [\"runtime-session\"]\nLABEL kodex.dev/spec-sha256=%q kodex.dev/runtime-contract-sha256=%q\nFROM kodex-final-rootfs AS kodex-tool-probe\nUSER root\nRUN --network=none --mount=type=bind,from=kodex-final-rootfs,source=/,target=/image,readonly [\"/usr/local/bin/kodex-agent-runner\",\"image-tool-inventory\",%q,%q,%q]\nFROM kodex-final-rootfs\nCOPY --from=kodex-tool-probe /tmp/kodex-tool-inventory.json /usr/share/kodex/tool-inventory.json\n",
-		frontendRepository, input.GetFrontendSha256(), stages, rootfsAlias, strings.Join(mounts, " "), input.GetSpecSha256(),
-		input.GetRoleRuntimeContractSha256(), input.GetSpecSha256(), input.GetImmutableBuildSha256(), input.GetRoleRuntimeContractSha256()))
+	return roleimagebuild.RenderDockerfile(source, frontendRepository, input.GetFrontendSha256(),
+		trustedRuntimeRepository, trustedRuntimeDigest, input.GetSpecSha256(),
+		input.GetRoleRuntimeContractSha256(), input.GetImmutableBuildSha256())
 }
 
 // installationScript renders manager-specific local package installs, tool copies and the owner's installation block.

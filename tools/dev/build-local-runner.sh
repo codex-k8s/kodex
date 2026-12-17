@@ -192,6 +192,13 @@ if [[ "$cache_directory_supplied" == true ]]; then
   [[ "$(reuse_fingerprint)" == "$archive_fingerprint" ]] || fail 'cache reuse archive changed during import'
 fi
 
+# Публикуем только координаты проверенного OCI. При частичной записи
+# render отбрасывает несовпадающий digest, не подставляя нынешний Dockerfile.
+recipe_sha=$(git --no-replace-objects -C "$source_root" cat-file blob "$revision:services/jobs/agent-runner/Dockerfile" | sha256sum | awk '{print $1}')
+recipe_pin=$(mktemp "$state_directory/.agent-runner-source.XXXXXXXX")
+printf '{"imageDigest":"%s","sourceRevision":"%s","target":"%s","dockerfileSha256":"%s"}\n' \
+  "$manifest_digest" "$revision" "$image_target" "$recipe_sha" >"$recipe_pin"
+mv -T -- "$recipe_pin" "$state_directory/agent-runner-source.json"
 printf '%s\n' "$exact_reference" >"$state_directory/agent-runner-image"
 chmod 0600 "$state_directory/agent-runner-image"
 printf 'Kodex local runner image ready: %s\n' "$exact_reference"
