@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codex-k8s/kodex/libs/go/objectstorage/objectstoragetest"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -37,19 +36,9 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
-	var err error
 	defer pool.Close()
-	r, err := New(pool, "openai-codex", "gpt-5", objectstoragetest.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.ConfigureProviderCredential(ProviderCredentialConfig{SecretName: "runtime-provider-openai-default-r1", SecretUID: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSHA256: strings.Repeat("e", 64)}); err != nil {
-		t.Fatal(err)
-	}
-	images := RoleImageConfig{PolicyRevision: 1, RoleRuntimeContractRevision: 1, PolicySHA256: strings.Repeat("a", 64), RoleRuntimeContractSHA256: strings.Repeat("b", 64), BuildLeaseDuration: time.Minute, AdmissionClaimTTL: time.Minute, PromotionClaimTTL: time.Minute, MaximumAttempts: 3, StagingRepository: "registry.invalid/staging", PromotedRepository: "registry.invalid/roles", DefaultImageReference: "registry.invalid/roles/system@sha256:" + strings.Repeat("c", 64), LeaseSigningKey: []byte(strings.Repeat("d", 32))}
-	if err := r.ConfigureRoleImages(images); err != nil {
-		t.Fatal(err)
-	}
+	r := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	images := namespacedRoleImageComponentConfig()
 	if err := r.Bootstrap(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +99,7 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	// Новый default image у producer отличается от уже опубликованного owner image.
 	// Это не разрешает CREATE_AGENT менять существующий environment current.
-	images.DefaultImageReference = "registry.invalid/roles/system@sha256:" + strings.Repeat("f", 64)
+	images.DefaultImageReference = "registry.invalid/kodex/roles/system@sha256:" + strings.Repeat("f", 64)
 	if err := r.ConfigureRoleImages(images); err != nil {
 		t.Fatal(err)
 	}
