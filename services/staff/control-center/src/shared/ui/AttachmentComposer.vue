@@ -31,7 +31,10 @@ import {
   isAttachmentScopeAvailable,
   uploadCleanAttachmentArtifact,
 } from "@/shared/api/attachment-sets";
-import type { AttachmentSetPurpose } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  Artifact,
+  AttachmentSetPurpose,
+} from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
 import { useTabValue } from "@/shared/lib/tab-state";
 import AsyncEntityPicker, {
@@ -191,7 +194,27 @@ const existingLoader = computed(() => {
     ? createAttachmentArtifactLoader(props.projectRef)
     : undefined;
 });
-const existingSelections = computed<ExistingAttachmentSelection[]>(() => {
+// Путь доступен только при наличии права на запуск. При его отсутствии
+// отличаем одноимённые вложения по версии и времени, сохраняя исходное имя.
+function attachmentContext(artifact: Artifact): string {
+  return (
+    artifact.folderPath ||
+    [
+      t("common.version", { version: artifact.revision }),
+      new Date(artifact.createdAt).toLocaleString(locale.value),
+    ].join(" · ")
+  );
+}
+
+function closeExistingPicker(event: KeyboardEvent): void {
+  if (!existingPickerOpen.value || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  existingPickerOpen.value = false;
+  existingFilesButton.value?.focus();
+}
+
+const existingSelections = computed(() => {
   const selected = existingRefs.value.flatMap((reference) => {
     const item = knownExisting.value.get(reference);
     return item
@@ -207,10 +230,17 @@ const existingSelections = computed<ExistingAttachmentSelection[]>(() => {
         ]
       : [];
   });
-  const merged = new Map(
+  const merged = new Map<string, ExistingAttachmentSelection>(
     [...props.externalSelections, ...selected].map((item) => [item.ref, item]),
   );
-  return [...merged.values()];
+  return [...merged.values()].map((item) => {
+    const context = item.artifact ? attachmentContext(item.artifact) : "";
+    return {
+      ...item,
+      context,
+      displayName: context ? `${item.name} · ${context}` : item.name,
+    };
+  });
 });
 const selectionState = computed(() =>
   attachmentComposerState(
@@ -249,7 +279,7 @@ const state = computed<AttachmentComposerState>(() => ({
   ...(props.draftContext
     ? {
         fileNames: [
-          ...existingSelections.value.map((item) => item.name),
+          ...existingSelections.value.map((item) => item.displayName),
           ...items.value.map((item) => item.name),
         ],
         fileRefs: sendReferences.value,
@@ -497,6 +527,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     @dragover.prevent
     @dragleave.prevent="handleDragLeave"
     @drop.prevent="handleDrop"
+    @keydown.esc="closeExistingPicker"
   >
     <p v-if="reattach" class="attachment-composer__restore" role="status">
       {{ $t("attachments.reattachDraft") }}
@@ -574,14 +605,18 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
         <template #option="{ item }">
           <File :size="17" aria-hidden="true" />
           <span class="attachment-composer__existing-copy">
-            <strong>{{ item.artifact.fileName }}</strong>
+            <strong :title="item.artifact.fileName">{{
+              item.artifact.fileName
+            }}</strong>
+            <small>{{ attachmentContext(item.artifact) }}</small>
             <StatusBadge
               v-if="item.artifact.scanState === 'NOT_SCANNED'"
               state="NOT_SCANNED"
             />
             <small>
-              {{ item.artifact.mediaType }} ·
-              {{ formatAttachmentSize(item.artifact.sizeBytes, locale) }}
+              {{ formatAttachmentSize(item.artifact.sizeBytes, locale) }} ·
+              {{ t(`files.source.${item.artifact.source}`) }} ·
+              {{ item.artifact.mediaType }}
             </small>
           </span>
         </template>
@@ -600,7 +635,8 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       >
         <Link2 :size="17" aria-hidden="true" />
         <span class="attachment-composer__copy">
-          <strong :title="item.name">{{ item.name }}</strong>
+          <strong :title="item.displayName">{{ item.name }}</strong>
+          <small v-if="item.context">{{ item.context }}</small>
           <StatusBadge
             v-if="item.scanState === 'NOT_SCANNED'"
             state="NOT_SCANNED"
@@ -617,8 +653,8 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           class="icon-button attachment-composer__remove"
           type="button"
           :disabled="effectivelyDisabled"
-          :aria-label="t('attachments.detach', { name: item.name })"
-          :title="t('attachments.detach', { name: item.name })"
+          :aria-label="t('attachments.detach', { name: item.displayName })"
+          :title="t('attachments.detach', { name: item.displayName })"
           @click="
             removeAttachment(
               $event,
@@ -817,12 +853,22 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
 }
 .attachment-composer__existing-picker {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   gap: 8px;
   padding: 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel);
+}
+.attachment-composer__existing-copy,
+.attachment-composer__item--existing .attachment-composer__copy {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.attachment-composer__item--existing .attachment-composer__copy strong {
+  white-space: pre-wrap;
 }
 .attachment-composer__existing-picker > header,
 .attachment-composer__existing-copy {
