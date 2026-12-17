@@ -263,7 +263,11 @@ it.each([true, false])(
   },
 );
 
-it.each(["WORKSPACE_WRITER_UNCONFIRMED", "SESSION_EFFECT_PENDING"] as const)(
+it.each([
+  "WORKSPACE_WRITER_UNCONFIRMED",
+  "SESSION_EFFECT_PENDING",
+  "DEFAULT_ROLE_IMAGE_STALE",
+] as const)(
   "отклоняет старые подсказки повтора и нового хода при %s",
   async (reason) => {
     const { state, platform, send } = await page("FAILED", {
@@ -280,7 +284,9 @@ it.each(["WORKSPACE_WRITER_UNCONFIRMED", "SESSION_EFFECT_PENDING"] as const)(
     state.openActivity();
     await vi.waitFor(() =>
       expect(state.continuationNotice.value?.message).toBe(
-        `serverMessages.${reason}`,
+        reason === "DEFAULT_ROLE_IMAGE_STALE"
+          ? "runtime.environmentDefaultImageStale"
+          : `serverMessages.${reason}`,
       ),
     );
     state.turn.value = "Сохранённый черновик";

@@ -128,6 +128,8 @@ func (repository *Repository) ensureBootstrapRuntimeEnvironmentImage(
 			"organization_id": organizationID, "project_id": projectID,
 			"default_image_reference": repository.roleImages.DefaultImageReference,
 			"default_image_digest":    repository.roleImages.DefaultImageDigest,
+			"contract_revision":       repository.roleImages.RoleRuntimeContractRevision,
+			"contract_sha256":         repository.roleImages.RoleRuntimeContractSHA256,
 		}))
 	if err == nil {
 		return image.id, image.image, emptyTools, nil

@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"errors"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -20,7 +21,7 @@ var querySessionAdmission string
 // sessionAdmission distinguishes queueable waiting from lost writer custody and unresolved effects.
 // sessionAdmission различает допустимое ожидание, потерю подтверждения записи и незавершённые действия.
 type sessionAdmission struct {
-	sessionRef, targetType                                                    string
+	sessionRef, targetType, projectID                                         string
 	active, pump, snapshotFailed, busy, storageFailed, writerBlocked, pending bool
 }
 
@@ -48,7 +49,7 @@ func readSessionAdmissions(ctx context.Context, tx pgx.Tx, organizationID string
 	refs := make([]string, 0, want)
 	for rows.Next() {
 		var state sessionAdmission
-		if err := rows.Scan(&state.sessionRef, &state.targetType, &state.active, &state.pump, &state.snapshotFailed, &state.busy, &state.storageFailed, &state.writerBlocked); err != nil {
+		if err := rows.Scan(&state.sessionRef, &state.targetType, &state.projectID, &state.active, &state.pump, &state.snapshotFailed, &state.busy, &state.storageFailed, &state.writerBlocked); err != nil {
 			return nil, errs.ErrUnavailable
 		}
 		states[state.sessionRef] = state
@@ -139,6 +140,15 @@ func (repository *Repository) projectSessionAdmission(ctx context.Context, tx pg
 		err := repository.authorizeCommand(ctx, tx, current, command.Command{
 			Kind: command.RetryRun, Payload: command.RunCommandInput{RunRef: run.Ref},
 		})
+		if err == nil && (run.Target.Type == "AGENT" || run.Target.Type == "WORKFLOW") {
+			candidate := resumableSessionCandidate{ProjectID: admission.projectID, ProjectRef: run.ProjectRef, TargetType: run.Target.Type, TargetRef: run.Target.Ref}
+			read := run.SessionReadiness
+			canReport := read != nil && read.SessionRef == admission.sessionRef && read.Reason == "NO_SESSION_BLOCKER"
+			err = repository.readContinuationTargetSnapshot(ctx, tx, current, candidate, canReport).err
+			if canReport && errors.Is(err, continuationDefaultRoleImageStale) {
+				read.Reason = runtimeDefaultImageStale
+			}
+		}
 		if err == nil {
 			run.NextActions = append(run.NextActions, "RETRY")
 		} else if !continuationIneligible(err) {

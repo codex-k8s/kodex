@@ -14,6 +14,10 @@ export const serverTokenTranslations = {
     "В очереди: запрос ресурсов превышает ёмкость любого доступного узла. Измените окружение или добавьте ресурсы.",
     "Queued: the resource request exceeds every eligible node. Adjust the environment or add capacity.",
   ],
+  DEFAULT_ROLE_IMAGE_STALE: [
+    "Запуск остановлен до старта исполнителя. После обновления стандартного образа можно повторить запрос.",
+    "The run stopped before execution. You can retry after the default image is updated.",
+  ],
   RUNTIME_CHECKPOINT_MISSING: [
     "Исполнитель остановился до сохранения первого хода. Запуск завершён, запрос автоматически не повторялся.",
     "The runtime stopped before saving the first turn. The run ended without automatically repeating the request.",

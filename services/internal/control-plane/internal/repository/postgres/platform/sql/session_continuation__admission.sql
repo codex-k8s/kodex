@@ -1,6 +1,6 @@
 -- name: session_continuation__admission :many
 -- Команда передаёт заблокированную сессию, чтение — уже доступный запуск.
-SELECT session.ref, session.target_type, session.state='ACTIVE',
+SELECT session.ref, session.target_type, COALESCE(session.project_id::text,''), session.state='ACTIVE',
        COALESCE(run.work_message_pump, false),
        control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id),
        EXISTS (

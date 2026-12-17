@@ -83,6 +83,7 @@ export function runSessionRecoveryBlocked(run: Run | undefined): boolean {
     readiness.sessionRef === run?.sessionRef &&
     (readiness.reason === "SESSION_EFFECT_PENDING" ||
       readiness.reason === "WORKSPACE_WRITER_UNCONFIRMED" ||
+      readiness.reason === "DEFAULT_ROLE_IMAGE_STALE" ||
       readiness.reason === workspaceSnapshotFailedReason),
   );
 }
