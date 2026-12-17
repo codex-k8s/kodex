@@ -41,10 +41,15 @@ function select(event: Event): void {
 </script>
 
 <template>
-  <div
-    v-if="sessions.length > 1 || (sessions.length === 1 && selection)"
-    class="run-chat-sessions"
+  <button
+    v-if="sessions.length === 1 && selection"
+    type="button"
+    class="button button--ghost"
+    @click="emit('select', undefined)"
   >
+    {{ $t("runs.generalChat") }}
+  </button>
+  <div v-else-if="sessions.length > 1" class="run-chat-sessions">
     <span :title="$t('runs.chatParticipants', { count })">
       <UsersRound :size="16" aria-hidden="true" />
       <span class="session-count">{{

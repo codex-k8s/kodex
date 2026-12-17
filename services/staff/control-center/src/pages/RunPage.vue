@@ -2122,9 +2122,24 @@ function openActivity(nodeRef?: string): void {
 }
 function selectActivitySession(ref?: string): void {
   if (fullChat.value) {
-    void router.replace({
-      query: { ...route.query, nodeRef: undefined, sessionRef: ref },
-    });
+    const returnFromSingle =
+      !ref && !!selectedChatSessionRef.value && participants.value.length === 1;
+    const source = document.activeElement;
+    void router
+      .replace({
+        query: { ...route.query, nodeRef: undefined, sessionRef: ref },
+      })
+      .then(async (failure) => {
+        if (failure || !returnFromSingle) return;
+        await nextTick();
+        if (
+          source &&
+          !source.isConnected &&
+          document.activeElement === document.body &&
+          !selectedChatSessionRef.value
+        )
+          chatComposer.value?.focus();
+      });
   } else {
     activitySelection.value = ref;
     activityNodeRef.value = undefined;

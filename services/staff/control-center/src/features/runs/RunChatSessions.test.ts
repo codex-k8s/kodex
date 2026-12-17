@@ -47,7 +47,9 @@ describe("Участники чата запуска", () => {
   });
   it("скрывает единственную сессию в общем чате и сохраняет обратный путь по прямой ссылке", async () => {
     expect(await render([first])).not.toContain("<select");
-    expect(await render([first], first.sessionRef)).toContain("Общий чат");
+    const direct = await render([first], first.sessionRef);
+    expect(direct).not.toContain("<select");
+    expect(direct).toContain("Общий чат");
     expect(
       await render([first, { ...first, sessionRef: "session_b" }]),
     ).toContain("Сессия 2");
