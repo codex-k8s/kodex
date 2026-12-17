@@ -80,6 +80,8 @@ describe("Просмотр подготовленной папки", () => {
     return toolActivityDetails(
       {
         ref: "tcl_listing",
+        durationMs: 0,
+        safeResult: "",
         tool: "CODEX_DYNAMIC_TOOL",
         revision: 1,
         state,
