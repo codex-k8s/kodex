@@ -128,7 +128,7 @@ describe("Исходники образа", () => {
       immutableBuildSha256: "e".repeat(64),
     } as RoleImageRecipeRevision;
     const generatedDockerfile =
-      'RUN --network=none ["/usr/local/bin/kodex-agent-runner","image-tool-inventory","' +
+      'RUN --network=none --mount=type=bind,from=kodex-final-rootfs,source=/,target=/image,readonly ["/usr/local/bin/kodex-agent-runner","image-tool-inventory","' +
       revision.specSha256 +
       '","' +
       revision.immutableBuildSha256 +
@@ -153,6 +153,22 @@ describe("Исходники образа", () => {
     expect(revisionSource(revision, [stale, build])).toBe(build);
     for (const candidates of [
       [stale],
+      [
+        {
+          ...build,
+          generatedDockerfile: generatedDockerfile.replace(",readonly", ""),
+        },
+      ],
+      [{ ...build, generatedDockerfile: "# " + generatedDockerfile }],
+      [
+        {
+          ...build,
+          generatedDockerfile: generatedDockerfile.replace(
+            "f".repeat(64),
+            "invalid",
+          ),
+        },
+      ],
       [build, build],
       [{ ...build, sourceAvailable: false }],
       [{ ...build, recipeRef: "foreign" }],

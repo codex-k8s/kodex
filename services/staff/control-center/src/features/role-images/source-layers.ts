@@ -61,22 +61,19 @@ export function revisionSource(
       !build.generatedDockerfile
     )
       return false;
-    const final = build.generatedDockerfile
-      .trimEnd()
-      .slice(-1024)
-      .split("\n")
-      .slice(-3);
+    const final = build.generatedDockerfile.trimEnd().split("\n").slice(-3);
+    const prefix =
+      'RUN --network=none --mount=type=bind,from=kodex-final-rootfs,source=/,target=/image,readonly ["/usr/local/bin/kodex-agent-runner","image-tool-inventory","' +
+      revision.specSha256 +
+      '","' +
+      revision.immutableBuildSha256 +
+      '","';
     return (
       final[1] === "FROM kodex-final-rootfs" &&
       final[2] ===
         "COPY --from=kodex-tool-probe /tmp/kodex-tool-inventory.json /usr/share/kodex/tool-inventory.json" &&
-      final[0]?.includes(
-        '"image-tool-inventory","' +
-          revision.specSha256 +
-          '","' +
-          revision.immutableBuildSha256 +
-          '","',
-      )
+      final[0]?.startsWith(prefix) &&
+      /^[a-f0-9]{64}"\]$/.test(final[0].slice(prefix.length))
     );
   });
   return matches.length === 1 ? matches[0] : undefined;

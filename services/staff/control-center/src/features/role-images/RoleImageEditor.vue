@@ -259,7 +259,8 @@ useCursorInfiniteScroll({
   sentinel: revisionSentinel,
   enabled: () =>
     Boolean(recipe.value && store.revisionNextPageToken[recipe.value.ref]) &&
-    !store.loadingDetail,
+    !store.loadingDetail &&
+    !store.loadingMoreRevisions,
   loadMore: () =>
     recipe.value &&
     store.loadMoreRevisions(
@@ -499,6 +500,10 @@ function clearDraft(): void {
   dockerfile.value = "";
   diffOpen.value = false;
   openedBuildSources.value.clear();
+  buildsExpanded.value = false;
+  revisionsExpanded.value = false;
+  copyOpen.value = false;
+  confirmationAction.value = undefined;
   templateConfirmationPending.value = false;
   programSelection.value = undefined;
 }
@@ -851,7 +856,7 @@ watch(
     if (visible) sync();
     else dockerfile.value = "";
     diffOpen.value = false;
-    openedBuildSources.value.clear();
+    if (!visible) openedBuildSources.value.clear();
   },
   { flush: "sync" },
 );
@@ -1439,6 +1444,7 @@ onBeforeUnmount(() => {
                     typeof build.dockerfile === 'string'
                   "
                   class="build-source"
+                  :open="openedBuildSources.has(build.ref)"
                   @toggle="toggleBuildSource(build.ref, $event)"
                 >
                   <summary>
@@ -1463,6 +1469,7 @@ onBeforeUnmount(() => {
                 <details
                   v-if="build.sourceAvailable && build.generatedDockerfile"
                   class="build-source"
+                  :open="openedBuildSources.has(`${build.ref}:generated`)"
                   @toggle="toggleBuildSource(`${build.ref}:generated`, $event)"
                 >
                   <summary>
@@ -1561,6 +1568,7 @@ onBeforeUnmount(() => {
                     revisionSources.get(revision.ref)?.dockerfile
                   "
                   class="build-source"
+                  :open="openedBuildSources.has('revision:' + revision.ref)"
                   @toggle="
                     toggleBuildSource('revision:' + revision.ref, $event)
                   "
