@@ -2124,7 +2124,10 @@ function selectActivitySession(ref?: string): void {
   if (fullChat.value) {
     const returnFromSingle =
       !ref && !!selectedChatSessionRef.value && participants.value.length === 1;
-    const source = returnFromSingle ? globalThis.document?.activeElement : null;
+    const source =
+      returnFromSingle && typeof document !== "undefined"
+        ? document.activeElement
+        : null;
     void router
       .replace({
         query: { ...route.query, nodeRef: undefined, sessionRef: ref },
