@@ -32,6 +32,11 @@ const message = computed(() => {
     return translator.t("runtime.personalAccountHelp");
   if (props.problem?.code === "WORKSPACE_SNAPSHOT_FAILED")
     return translator.t("serverMessages.WORKSPACE_SNAPSHOT_FAILED");
+  if (
+    props.problem?.code === "ROLE_IMAGE_BUILD_PENDING" ||
+    props.problem?.code === "ROLE_IMAGE_REVIEW_REQUIRED"
+  )
+    return translator.t(`serverMessages.${props.problem.code}`);
   if (props.problem?.title) return props.problem.title;
   const key = `errors.${props.problem?.code ?? "default"}`;
   return translator.te(key)

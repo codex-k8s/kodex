@@ -368,6 +368,14 @@ export const serverTokenTranslations = {
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
   ],
+  ROLE_IMAGE_BUILD_PENDING: [
+    "Образ поставлен на сборку. Запуск не создан. Дождитесь допуска образа и обновления окружения, затем запустите задачу снова.",
+    "The image build is pending. No run was created. Wait for image approval and the environment update, then start the task again.",
+  ],
+  ROLE_IMAGE_REVIEW_REQUIRED: [
+    "Запуск не создан. Проверьте сборку и допуск образа, затем обновите окружение.",
+    "No run was created. Check the image build and approval, then update the environment.",
+  ],
   WORKSPACE_SNAPSHOT_FAILED: [
     "Не удалось сохранить снимок рабочей области. История доступна. Для продолжения откройте новый чат.",
     "The workspace snapshot failed. The history is available. Open a new chat to continue.",
