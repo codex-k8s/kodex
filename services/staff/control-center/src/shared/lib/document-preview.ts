@@ -6,6 +6,11 @@ const wordNamespace =
 export const documentPreviewKinds = new Map([
   ["application/pdf", "pdf"],
   ["application/msword", "doc"],
+  ["application/vnd.ms-powerpoint", "ppt"],
+  [
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "pptx",
+  ],
   [
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "docx",
@@ -16,7 +21,8 @@ export const documentPreviewKinds = new Map([
     "spreadsheet",
   ],
 ] as const);
-export type DocumentPreviewKind = "pdf" | "doc" | "docx" | "spreadsheet";
+export type OfficePdfKind = "doc" | "docx" | "ppt" | "pptx";
+export type DocumentPreviewKind = "pdf" | OfficePdfKind | "spreadsheet";
 export function documentPreviewKind(
   mediaType: string,
 ): DocumentPreviewKind | undefined {

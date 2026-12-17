@@ -22,7 +22,10 @@ import type {
   OfficePreviewResult,
 } from "./office-preview.worker";
 
-const props = defineProps<{ kind: DocumentPreviewKind; body: Blob }>();
+const props = defineProps<{
+  kind: Exclude<DocumentPreviewKind, "ppt" | "pptx">;
+  body: Blob;
+}>();
 const { t } = useI18n();
 const busy = ref(true);
 const failed = ref(false);

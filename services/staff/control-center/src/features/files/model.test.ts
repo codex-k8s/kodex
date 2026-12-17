@@ -274,6 +274,19 @@ describe("files model", () => {
     ).toBe(true);
   });
 
+  it.each([
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ])("поддерживает %s только с серверным допуском", (mediaType) => {
+    expect(supportsInlinePreview(artifact({ mediaType }))).toBe(true);
+    expect(
+      supportsInlinePreview(artifact({ mediaType, previewAvailable: false })),
+    ).toBe(false);
+    expect(
+      supportsInlinePreview(artifact({ mediaType, scanState: "QUARANTINED" })),
+    ).toBe(false);
+  });
+
   it("требует точную фразу для необратимых массовых операций", () => {
     expect(trashBulkConfirmed("DELETE", "", "УДАЛИТЬ НАВСЕГДА")).toBe(true);
     expect(trashBulkConfirmed("RESTORE", "", "УДАЛИТЬ НАВСЕГДА")).toBe(true);

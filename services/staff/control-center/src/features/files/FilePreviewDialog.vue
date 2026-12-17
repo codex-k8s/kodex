@@ -4,6 +4,7 @@ import { computed, ref, useId, watch } from "vue";
 
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import DocumentPreview from "./DocumentPreview.vue";
+import OfficePdfPreview from "./OfficePdfPreview.vue";
 import { documentPreviewKind } from "@/shared/lib/document-preview";
 import type { FilePreviewLabels } from "@/features/files/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
@@ -117,8 +118,22 @@ const textChunks = computed(() => {
           <span v-if="loading" class="file-preview-dialog__state" role="status">
             {{ labels.loading }}
           </span>
+          <OfficePdfPreview
+            v-else-if="
+              documentBody &&
+              previewKind &&
+              previewKind !== 'spreadsheet' &&
+              previewKind !== 'pdf'
+            "
+            :key="artifact.currentRevisionRef"
+            :kind="previewKind"
+            :body="documentBody"
+          />
           <DocumentPreview
-            v-else-if="documentBody && previewKind"
+            v-else-if="
+              documentBody &&
+              (previewKind === 'pdf' || previewKind === 'spreadsheet')
+            "
             :key="artifact.currentRevisionRef"
             :kind="previewKind"
             :body="documentBody"

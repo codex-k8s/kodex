@@ -98,6 +98,9 @@ function docx(): Buffer {
       "[Content_Types].xml": strToU8(
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
       ),
+      "_rels/.rels": strToU8(
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rel1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      ),
       "word/document.xml": strToU8(
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First fixture page</w:t><w:br w:type="page"/><w:t>Second fixture page</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Сумма</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>',
       ),
@@ -187,6 +190,18 @@ for (const [type, bytes] of Object.entries(documents)) {
         }),
       ).toBeGreaterThan(300);
     } else if (type === "pdf" || type === "doc" || type === "docx") {
+      if (type !== "pdf") {
+        await expect(
+          dialog.getByRole("button", { name: "PDF", exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await expect(
+          dialog.getByRole("img", { name: "Страница 1", exact: true }),
+        ).toHaveAttribute("aria-busy", "false", { timeout: 25_000 });
+        await expect(dialog.getByRole("searchbox")).toBeVisible();
+        await dialog
+          .getByRole("button", { name: "Текст", exact: true })
+          .click();
+      }
       const totalPages = type === "pdf" ? "8" : type === "doc" ? "3" : "2";
       await expect(
         dialog.getByText(`Страница 1 из ${totalPages}`),

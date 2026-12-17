@@ -474,6 +474,25 @@ export default defineConfig({
   plugins: [
     vue(),
     {
+      name: "kodex-office-preview-isolation",
+      apply: "serve",
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          // В режиме разработки Vite выдаёт зависимости конвертера
+          // отдельными модулями. Загрузка данных по сети не требуется.
+          if (
+            request.url?.split("?")[0] ===
+            "/src/features/files/office-pdf.worker.ts"
+          )
+            response.setHeader(
+              "Content-Security-Policy",
+              "default-src 'none'; script-src 'self'; connect-src 'none'; worker-src 'none'",
+            );
+          next();
+        });
+      },
+    },
+    {
       name: "kodex-local-ui-links",
       apply: "serve",
       configureServer(server) {
