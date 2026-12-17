@@ -2828,6 +2828,19 @@ export type RoleEnvironment = {
     unavailableMessageKey?: string;
     customInstallationAllowed: boolean;
     dockerfileTemplate: string;
+    baseDockerfile?: RoleBaseDockerfile;
+    /**
+     * Защитные этапы платформы с обозначениями ещё не вычисленных параметров
+     */
+    platformDockerfileTemplate?: string;
+};
+
+export type RoleBaseDockerfile = {
+    imageDigest: string;
+    sourceRevision: string;
+    dockerfileSha256: string;
+    target: 'local-runtime' | 'full-runtime' | 'default-runtime';
+    dockerfile: string;
 };
 
 export type RoleEnvironmentPage = {

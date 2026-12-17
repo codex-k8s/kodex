@@ -8785,6 +8785,27 @@ func (e RevisionImpactPlanState) Valid() bool {
 	}
 }
 
+// Defines values for RoleBaseDockerfileTarget.
+const (
+	DefaultRuntime RoleBaseDockerfileTarget = "default-runtime"
+	FullRuntime    RoleBaseDockerfileTarget = "full-runtime"
+	LocalRuntime   RoleBaseDockerfileTarget = "local-runtime"
+)
+
+// Valid indicates whether the value is a known member of the RoleBaseDockerfileTarget enum.
+func (e RoleBaseDockerfileTarget) Valid() bool {
+	switch e {
+	case DefaultRuntime:
+		return true
+	case FullRuntime:
+		return true
+	case LocalRuntime:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RoleEnvironmentPlatformArchitecture.
 const (
 	Amd64 RoleEnvironmentPlatformArchitecture = "amd64"
@@ -19616,18 +19637,34 @@ type RevisionImpactPublicationInput struct {
 	SelectedItemRefs []OpaqueRef `json:"selectedItemRefs"`
 }
 
+// RoleBaseDockerfile defines model for RoleBaseDockerfile.
+type RoleBaseDockerfile struct {
+	Dockerfile       string                   `json:"dockerfile"`
+	DockerfileSha256 string                   `json:"dockerfileSha256"`
+	ImageDigest      string                   `json:"imageDigest"`
+	SourceRevision   string                   `json:"sourceRevision"`
+	Target           RoleBaseDockerfileTarget `json:"target"`
+}
+
+// RoleBaseDockerfileTarget defines model for RoleBaseDockerfile.Target.
+type RoleBaseDockerfileTarget string
+
 // RoleEnvironment defines model for RoleEnvironment.
 type RoleEnvironment struct {
-	Available                 bool                      `json:"available"`
-	CustomInstallationAllowed bool                      `json:"customInstallationAllowed"`
-	DescriptionMessageKey     string                    `json:"descriptionMessageKey"`
-	DockerfileTemplate        string                    `json:"dockerfileTemplate"`
-	Key                       string                    `json:"key"`
-	NameMessageKey            string                    `json:"nameMessageKey"`
-	Platforms                 []RoleEnvironmentPlatform `json:"platforms"`
-	Recommended               bool                      `json:"recommended"`
-	SoftwareMessageKeys       []string                  `json:"softwareMessageKeys"`
-	UnavailableMessageKey     *string                   `json:"unavailableMessageKey,omitempty"`
+	Available                 bool                `json:"available"`
+	BaseDockerfile            *RoleBaseDockerfile `json:"baseDockerfile,omitempty"`
+	CustomInstallationAllowed bool                `json:"customInstallationAllowed"`
+	DescriptionMessageKey     string              `json:"descriptionMessageKey"`
+	DockerfileTemplate        string              `json:"dockerfileTemplate"`
+	Key                       string              `json:"key"`
+	NameMessageKey            string              `json:"nameMessageKey"`
+
+	// PlatformDockerfileTemplate Защитные этапы платформы с обозначениями ещё не вычисленных параметров
+	PlatformDockerfileTemplate *string                   `json:"platformDockerfileTemplate,omitempty"`
+	Platforms                  []RoleEnvironmentPlatform `json:"platforms"`
+	Recommended                bool                      `json:"recommended"`
+	SoftwareMessageKeys        []string                  `json:"softwareMessageKeys"`
+	UnavailableMessageKey      *string                   `json:"unavailableMessageKey,omitempty"`
 }
 
 // RoleEnvironmentPage defines model for RoleEnvironmentPage.

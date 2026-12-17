@@ -1016,19 +1016,21 @@ func (x *RoleImageTool) GetSha256() string {
 // OCI locators и supply-chain digests остаются внутри control-plane и build
 // claim, поэтому browser выбирает stable key, а не вводит внутренние значения.
 type RoleEnvironment struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Key                       string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	NameMessageKey            string                 `protobuf:"bytes,2,opt,name=name_message_key,json=nameMessageKey,proto3" json:"name_message_key,omitempty"`
-	DescriptionMessageKey     string                 `protobuf:"bytes,3,opt,name=description_message_key,json=descriptionMessageKey,proto3" json:"description_message_key,omitempty"`
-	SoftwareMessageKeys       []string               `protobuf:"bytes,4,rep,name=software_message_keys,json=softwareMessageKeys,proto3" json:"software_message_keys,omitempty"`
-	Platforms                 []*RoleImagePlatform   `protobuf:"bytes,5,rep,name=platforms,proto3" json:"platforms,omitempty"`
-	Recommended               bool                   `protobuf:"varint,6,opt,name=recommended,proto3" json:"recommended,omitempty"`
-	Available                 bool                   `protobuf:"varint,7,opt,name=available,proto3" json:"available,omitempty"`
-	UnavailableMessageKey     string                 `protobuf:"bytes,8,opt,name=unavailable_message_key,json=unavailableMessageKey,proto3" json:"unavailable_message_key,omitempty"`
-	CustomInstallationAllowed bool                   `protobuf:"varint,9,opt,name=custom_installation_allowed,json=customInstallationAllowed,proto3" json:"custom_installation_allowed,omitempty"`
-	DockerfileTemplate        string                 `protobuf:"bytes,10,opt,name=dockerfile_template,json=dockerfileTemplate,proto3" json:"dockerfile_template,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	Key                        string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	NameMessageKey             string                 `protobuf:"bytes,2,opt,name=name_message_key,json=nameMessageKey,proto3" json:"name_message_key,omitempty"`
+	DescriptionMessageKey      string                 `protobuf:"bytes,3,opt,name=description_message_key,json=descriptionMessageKey,proto3" json:"description_message_key,omitempty"`
+	SoftwareMessageKeys        []string               `protobuf:"bytes,4,rep,name=software_message_keys,json=softwareMessageKeys,proto3" json:"software_message_keys,omitempty"`
+	Platforms                  []*RoleImagePlatform   `protobuf:"bytes,5,rep,name=platforms,proto3" json:"platforms,omitempty"`
+	Recommended                bool                   `protobuf:"varint,6,opt,name=recommended,proto3" json:"recommended,omitempty"`
+	Available                  bool                   `protobuf:"varint,7,opt,name=available,proto3" json:"available,omitempty"`
+	UnavailableMessageKey      string                 `protobuf:"bytes,8,opt,name=unavailable_message_key,json=unavailableMessageKey,proto3" json:"unavailable_message_key,omitempty"`
+	CustomInstallationAllowed  bool                   `protobuf:"varint,9,opt,name=custom_installation_allowed,json=customInstallationAllowed,proto3" json:"custom_installation_allowed,omitempty"`
+	DockerfileTemplate         string                 `protobuf:"bytes,10,opt,name=dockerfile_template,json=dockerfileTemplate,proto3" json:"dockerfile_template,omitempty"`
+	BaseDockerfile             *RoleBaseDockerfile    `protobuf:"bytes,11,opt,name=base_dockerfile,json=baseDockerfile,proto3" json:"base_dockerfile,omitempty"`
+	PlatformDockerfileTemplate string                 `protobuf:"bytes,12,opt,name=platform_dockerfile_template,json=platformDockerfileTemplate,proto3" json:"platform_dockerfile_template,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *RoleEnvironment) Reset() {
@@ -1131,6 +1133,98 @@ func (x *RoleEnvironment) GetDockerfileTemplate() string {
 	return ""
 }
 
+func (x *RoleEnvironment) GetBaseDockerfile() *RoleBaseDockerfile {
+	if x != nil {
+		return x.BaseDockerfile
+	}
+	return nil
+}
+
+func (x *RoleEnvironment) GetPlatformDockerfileTemplate() string {
+	if x != nil {
+		return x.PlatformDockerfileTemplate
+	}
+	return ""
+}
+
+// Публичный исходник платформы для конкретного OCI-манифеста.
+// Не участвует в выборе базы или проверке допуска на сборку.
+type RoleBaseDockerfile struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	ImageDigest      string                 `protobuf:"bytes,1,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
+	SourceRevision   string                 `protobuf:"bytes,2,opt,name=source_revision,json=sourceRevision,proto3" json:"source_revision,omitempty"`
+	DockerfileSha256 string                 `protobuf:"bytes,3,opt,name=dockerfile_sha256,json=dockerfileSha256,proto3" json:"dockerfile_sha256,omitempty"`
+	Target           string                 `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
+	Dockerfile       string                 `protobuf:"bytes,5,opt,name=dockerfile,proto3" json:"dockerfile,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *RoleBaseDockerfile) Reset() {
+	*x = RoleBaseDockerfile{}
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RoleBaseDockerfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RoleBaseDockerfile) ProtoMessage() {}
+
+func (x *RoleBaseDockerfile) ProtoReflect() protoreflect.Message {
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RoleBaseDockerfile.ProtoReflect.Descriptor instead.
+func (*RoleBaseDockerfile) Descriptor() ([]byte, []int) {
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RoleBaseDockerfile) GetImageDigest() string {
+	if x != nil {
+		return x.ImageDigest
+	}
+	return ""
+}
+
+func (x *RoleBaseDockerfile) GetSourceRevision() string {
+	if x != nil {
+		return x.SourceRevision
+	}
+	return ""
+}
+
+func (x *RoleBaseDockerfile) GetDockerfileSha256() string {
+	if x != nil {
+		return x.DockerfileSha256
+	}
+	return ""
+}
+
+func (x *RoleBaseDockerfile) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *RoleBaseDockerfile) GetDockerfile() string {
+	if x != nil {
+		return x.Dockerfile
+	}
+	return ""
+}
+
 type RoleEnvironmentSelection struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	EnvironmentKey    string                 `protobuf:"bytes,1,opt,name=environment_key,json=environmentKey,proto3" json:"environment_key,omitempty"`
@@ -1144,7 +1238,7 @@ type RoleEnvironmentSelection struct {
 
 func (x *RoleEnvironmentSelection) Reset() {
 	*x = RoleEnvironmentSelection{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[6]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1156,7 +1250,7 @@ func (x *RoleEnvironmentSelection) String() string {
 func (*RoleEnvironmentSelection) ProtoMessage() {}
 
 func (x *RoleEnvironmentSelection) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[6]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1169,7 +1263,7 @@ func (x *RoleEnvironmentSelection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleEnvironmentSelection.ProtoReflect.Descriptor instead.
 func (*RoleEnvironmentSelection) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{6}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RoleEnvironmentSelection) GetEnvironmentKey() string {
@@ -1215,7 +1309,7 @@ type ListRoleEnvironmentsRequest struct {
 
 func (x *ListRoleEnvironmentsRequest) Reset() {
 	*x = ListRoleEnvironmentsRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[7]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1321,7 @@ func (x *ListRoleEnvironmentsRequest) String() string {
 func (*ListRoleEnvironmentsRequest) ProtoMessage() {}
 
 func (x *ListRoleEnvironmentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[7]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1334,7 @@ func (x *ListRoleEnvironmentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRoleEnvironmentsRequest.ProtoReflect.Descriptor instead.
 func (*ListRoleEnvironmentsRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{7}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{8}
 }
 
 type ListRoleEnvironmentsResponse struct {
@@ -1252,7 +1346,7 @@ type ListRoleEnvironmentsResponse struct {
 
 func (x *ListRoleEnvironmentsResponse) Reset() {
 	*x = ListRoleEnvironmentsResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[8]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1264,7 +1358,7 @@ func (x *ListRoleEnvironmentsResponse) String() string {
 func (*ListRoleEnvironmentsResponse) ProtoMessage() {}
 
 func (x *ListRoleEnvironmentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[8]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1277,7 +1371,7 @@ func (x *ListRoleEnvironmentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRoleEnvironmentsResponse.ProtoReflect.Descriptor instead.
 func (*ListRoleEnvironmentsResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{8}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListRoleEnvironmentsResponse) GetEnvironments() []*RoleEnvironment {
@@ -1313,7 +1407,7 @@ type RoleImageRecipeInput struct {
 
 func (x *RoleImageRecipeInput) Reset() {
 	*x = RoleImageRecipeInput{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[9]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1325,7 +1419,7 @@ func (x *RoleImageRecipeInput) String() string {
 func (*RoleImageRecipeInput) ProtoMessage() {}
 
 func (x *RoleImageRecipeInput) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[9]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1338,7 +1432,7 @@ func (x *RoleImageRecipeInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleImageRecipeInput.ProtoReflect.Descriptor instead.
 func (*RoleImageRecipeInput) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{9}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RoleImageRecipeInput) GetBaseImageReference() string {
@@ -1498,7 +1592,7 @@ type RoleImageRecipe struct {
 
 func (x *RoleImageRecipe) Reset() {
 	*x = RoleImageRecipe{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[10]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1510,7 +1604,7 @@ func (x *RoleImageRecipe) String() string {
 func (*RoleImageRecipe) ProtoMessage() {}
 
 func (x *RoleImageRecipe) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[10]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1523,7 +1617,7 @@ func (x *RoleImageRecipe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleImageRecipe.ProtoReflect.Descriptor instead.
 func (*RoleImageRecipe) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{10}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RoleImageRecipe) GetRef() string {
@@ -1702,7 +1796,7 @@ type RoleImageManagedLineage struct {
 
 func (x *RoleImageManagedLineage) Reset() {
 	*x = RoleImageManagedLineage{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[11]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1714,7 +1808,7 @@ func (x *RoleImageManagedLineage) String() string {
 func (*RoleImageManagedLineage) ProtoMessage() {}
 
 func (x *RoleImageManagedLineage) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[11]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1727,7 +1821,7 @@ func (x *RoleImageManagedLineage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleImageManagedLineage.ProtoReflect.Descriptor instead.
 func (*RoleImageManagedLineage) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{11}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RoleImageManagedLineage) GetConfigurationRef() string {
@@ -1814,7 +1908,7 @@ type ImageBuild struct {
 
 func (x *ImageBuild) Reset() {
 	*x = ImageBuild{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[12]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1826,7 +1920,7 @@ func (x *ImageBuild) String() string {
 func (*ImageBuild) ProtoMessage() {}
 
 func (x *ImageBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[12]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1839,7 +1933,7 @@ func (x *ImageBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageBuild.ProtoReflect.Descriptor instead.
 func (*ImageBuild) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{12}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ImageBuild) GetRef() string {
@@ -2087,7 +2181,7 @@ type ImageArtifact struct {
 
 func (x *ImageArtifact) Reset() {
 	*x = ImageArtifact{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[13]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2099,7 +2193,7 @@ func (x *ImageArtifact) String() string {
 func (*ImageArtifact) ProtoMessage() {}
 
 func (x *ImageArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[13]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2112,7 +2206,7 @@ func (x *ImageArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageArtifact.ProtoReflect.Descriptor instead.
 func (*ImageArtifact) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{13}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ImageArtifact) GetRef() string {
@@ -2450,7 +2544,7 @@ type ListRoleImageRecipesRequest struct {
 
 func (x *ListRoleImageRecipesRequest) Reset() {
 	*x = ListRoleImageRecipesRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[14]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2462,7 +2556,7 @@ func (x *ListRoleImageRecipesRequest) String() string {
 func (*ListRoleImageRecipesRequest) ProtoMessage() {}
 
 func (x *ListRoleImageRecipesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[14]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2475,7 +2569,7 @@ func (x *ListRoleImageRecipesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRoleImageRecipesRequest.ProtoReflect.Descriptor instead.
 func (*ListRoleImageRecipesRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{14}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ListRoleImageRecipesRequest) GetProjectRef() string {
@@ -2524,7 +2618,7 @@ type ListRoleImageRecipesResponse struct {
 
 func (x *ListRoleImageRecipesResponse) Reset() {
 	*x = ListRoleImageRecipesResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[15]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2536,7 +2630,7 @@ func (x *ListRoleImageRecipesResponse) String() string {
 func (*ListRoleImageRecipesResponse) ProtoMessage() {}
 
 func (x *ListRoleImageRecipesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[15]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2549,7 +2643,7 @@ func (x *ListRoleImageRecipesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRoleImageRecipesResponse.ProtoReflect.Descriptor instead.
 func (*ListRoleImageRecipesResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{15}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListRoleImageRecipesResponse) GetRecipes() []*RoleImageRecipe {
@@ -2582,7 +2676,7 @@ type GetRoleImageRecipeRequest struct {
 
 func (x *GetRoleImageRecipeRequest) Reset() {
 	*x = GetRoleImageRecipeRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[16]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2594,7 +2688,7 @@ func (x *GetRoleImageRecipeRequest) String() string {
 func (*GetRoleImageRecipeRequest) ProtoMessage() {}
 
 func (x *GetRoleImageRecipeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[16]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2607,7 +2701,7 @@ func (x *GetRoleImageRecipeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRoleImageRecipeRequest.ProtoReflect.Descriptor instead.
 func (*GetRoleImageRecipeRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{16}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetRoleImageRecipeRequest) GetRecipeRef() string {
@@ -2630,7 +2724,7 @@ type GetRoleImageRecipeResponse struct {
 
 func (x *GetRoleImageRecipeResponse) Reset() {
 	*x = GetRoleImageRecipeResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[17]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2642,7 +2736,7 @@ func (x *GetRoleImageRecipeResponse) String() string {
 func (*GetRoleImageRecipeResponse) ProtoMessage() {}
 
 func (x *GetRoleImageRecipeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[17]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2655,7 +2749,7 @@ func (x *GetRoleImageRecipeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRoleImageRecipeResponse.ProtoReflect.Descriptor instead.
 func (*GetRoleImageRecipeResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{17}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetRoleImageRecipeResponse) GetRecipe() *RoleImageRecipe {
@@ -2709,7 +2803,7 @@ type ManageRoleImageRecipeRequest struct {
 
 func (x *ManageRoleImageRecipeRequest) Reset() {
 	*x = ManageRoleImageRecipeRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[18]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2721,7 +2815,7 @@ func (x *ManageRoleImageRecipeRequest) String() string {
 func (*ManageRoleImageRecipeRequest) ProtoMessage() {}
 
 func (x *ManageRoleImageRecipeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[18]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2734,7 +2828,7 @@ func (x *ManageRoleImageRecipeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManageRoleImageRecipeRequest.ProtoReflect.Descriptor instead.
 func (*ManageRoleImageRecipeRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{18}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ManageRoleImageRecipeRequest) GetMutation() *MutationContext {
@@ -2805,7 +2899,7 @@ type ManageRoleImageRecipeResponse struct {
 
 func (x *ManageRoleImageRecipeResponse) Reset() {
 	*x = ManageRoleImageRecipeResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[19]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2817,7 +2911,7 @@ func (x *ManageRoleImageRecipeResponse) String() string {
 func (*ManageRoleImageRecipeResponse) ProtoMessage() {}
 
 func (x *ManageRoleImageRecipeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[19]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2830,7 +2924,7 @@ func (x *ManageRoleImageRecipeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManageRoleImageRecipeResponse.ProtoReflect.Descriptor instead.
 func (*ManageRoleImageRecipeResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{19}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ManageRoleImageRecipeResponse) GetRecipe() *RoleImageRecipe {
@@ -2872,7 +2966,7 @@ type ListOrganizationRoleImageRecipesRequest struct {
 
 func (x *ListOrganizationRoleImageRecipesRequest) Reset() {
 	*x = ListOrganizationRoleImageRecipesRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[20]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2884,7 +2978,7 @@ func (x *ListOrganizationRoleImageRecipesRequest) String() string {
 func (*ListOrganizationRoleImageRecipesRequest) ProtoMessage() {}
 
 func (x *ListOrganizationRoleImageRecipesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[20]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2897,7 +2991,7 @@ func (x *ListOrganizationRoleImageRecipesRequest) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use ListOrganizationRoleImageRecipesRequest.ProtoReflect.Descriptor instead.
 func (*ListOrganizationRoleImageRecipesRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{20}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListOrganizationRoleImageRecipesRequest) GetPage() *PageRequest {
@@ -2932,7 +3026,7 @@ type ListOrganizationRoleImageRecipesResponse struct {
 
 func (x *ListOrganizationRoleImageRecipesResponse) Reset() {
 	*x = ListOrganizationRoleImageRecipesResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[21]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2944,7 +3038,7 @@ func (x *ListOrganizationRoleImageRecipesResponse) String() string {
 func (*ListOrganizationRoleImageRecipesResponse) ProtoMessage() {}
 
 func (x *ListOrganizationRoleImageRecipesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[21]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2957,7 +3051,7 @@ func (x *ListOrganizationRoleImageRecipesResponse) ProtoReflect() protoreflect.M
 
 // Deprecated: Use ListOrganizationRoleImageRecipesResponse.ProtoReflect.Descriptor instead.
 func (*ListOrganizationRoleImageRecipesResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{21}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListOrganizationRoleImageRecipesResponse) GetRecipes() []*RoleImageRecipe {
@@ -2990,7 +3084,7 @@ type GetOrganizationRoleImageRecipeRequest struct {
 
 func (x *GetOrganizationRoleImageRecipeRequest) Reset() {
 	*x = GetOrganizationRoleImageRecipeRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[22]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3002,7 +3096,7 @@ func (x *GetOrganizationRoleImageRecipeRequest) String() string {
 func (*GetOrganizationRoleImageRecipeRequest) ProtoMessage() {}
 
 func (x *GetOrganizationRoleImageRecipeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[22]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3015,7 +3109,7 @@ func (x *GetOrganizationRoleImageRecipeRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use GetOrganizationRoleImageRecipeRequest.ProtoReflect.Descriptor instead.
 func (*GetOrganizationRoleImageRecipeRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{22}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetOrganizationRoleImageRecipeRequest) GetRecipeRef() string {
@@ -3038,7 +3132,7 @@ type GetOrganizationRoleImageRecipeResponse struct {
 
 func (x *GetOrganizationRoleImageRecipeResponse) Reset() {
 	*x = GetOrganizationRoleImageRecipeResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[23]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3050,7 +3144,7 @@ func (x *GetOrganizationRoleImageRecipeResponse) String() string {
 func (*GetOrganizationRoleImageRecipeResponse) ProtoMessage() {}
 
 func (x *GetOrganizationRoleImageRecipeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[23]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3063,7 +3157,7 @@ func (x *GetOrganizationRoleImageRecipeResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use GetOrganizationRoleImageRecipeResponse.ProtoReflect.Descriptor instead.
 func (*GetOrganizationRoleImageRecipeResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{23}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetOrganizationRoleImageRecipeResponse) GetRecipe() *RoleImageRecipe {
@@ -3115,7 +3209,7 @@ type ManageOrganizationRoleImageRecipeRequest struct {
 
 func (x *ManageOrganizationRoleImageRecipeRequest) Reset() {
 	*x = ManageOrganizationRoleImageRecipeRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[24]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3127,7 +3221,7 @@ func (x *ManageOrganizationRoleImageRecipeRequest) String() string {
 func (*ManageOrganizationRoleImageRecipeRequest) ProtoMessage() {}
 
 func (x *ManageOrganizationRoleImageRecipeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[24]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3140,7 +3234,7 @@ func (x *ManageOrganizationRoleImageRecipeRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use ManageOrganizationRoleImageRecipeRequest.ProtoReflect.Descriptor instead.
 func (*ManageOrganizationRoleImageRecipeRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{24}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ManageOrganizationRoleImageRecipeRequest) GetMutation() *MutationContext {
@@ -3197,7 +3291,7 @@ type ManageOrganizationRoleImageRecipeResponse struct {
 
 func (x *ManageOrganizationRoleImageRecipeResponse) Reset() {
 	*x = ManageOrganizationRoleImageRecipeResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[25]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3209,7 +3303,7 @@ func (x *ManageOrganizationRoleImageRecipeResponse) String() string {
 func (*ManageOrganizationRoleImageRecipeResponse) ProtoMessage() {}
 
 func (x *ManageOrganizationRoleImageRecipeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[25]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3222,7 +3316,7 @@ func (x *ManageOrganizationRoleImageRecipeResponse) ProtoReflect() protoreflect.
 
 // Deprecated: Use ManageOrganizationRoleImageRecipeResponse.ProtoReflect.Descriptor instead.
 func (*ManageOrganizationRoleImageRecipeResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{25}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ManageOrganizationRoleImageRecipeResponse) GetRecipe() *RoleImageRecipe {
@@ -3265,7 +3359,7 @@ type RequestOrganizationRoleImagePromotionRequest struct {
 
 func (x *RequestOrganizationRoleImagePromotionRequest) Reset() {
 	*x = RequestOrganizationRoleImagePromotionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[26]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3277,7 +3371,7 @@ func (x *RequestOrganizationRoleImagePromotionRequest) String() string {
 func (*RequestOrganizationRoleImagePromotionRequest) ProtoMessage() {}
 
 func (x *RequestOrganizationRoleImagePromotionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[26]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3290,7 +3384,7 @@ func (x *RequestOrganizationRoleImagePromotionRequest) ProtoReflect() protorefle
 
 // Deprecated: Use RequestOrganizationRoleImagePromotionRequest.ProtoReflect.Descriptor instead.
 func (*RequestOrganizationRoleImagePromotionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{26}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RequestOrganizationRoleImagePromotionRequest) GetMutation() *MutationContext {
@@ -3330,7 +3424,7 @@ type RequestOrganizationRoleImagePromotionResponse struct {
 
 func (x *RequestOrganizationRoleImagePromotionResponse) Reset() {
 	*x = RequestOrganizationRoleImagePromotionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[27]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3342,7 +3436,7 @@ func (x *RequestOrganizationRoleImagePromotionResponse) String() string {
 func (*RequestOrganizationRoleImagePromotionResponse) ProtoMessage() {}
 
 func (x *RequestOrganizationRoleImagePromotionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[27]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3355,7 +3449,7 @@ func (x *RequestOrganizationRoleImagePromotionResponse) ProtoReflect() protorefl
 
 // Deprecated: Use RequestOrganizationRoleImagePromotionResponse.ProtoReflect.Descriptor instead.
 func (*RequestOrganizationRoleImagePromotionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{27}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RequestOrganizationRoleImagePromotionResponse) GetReceipt() *RoleImagePromotionReceipt {
@@ -3400,7 +3494,7 @@ type RoleImageBuildInput struct {
 
 func (x *RoleImageBuildInput) Reset() {
 	*x = RoleImageBuildInput{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[28]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3412,7 +3506,7 @@ func (x *RoleImageBuildInput) String() string {
 func (*RoleImageBuildInput) ProtoMessage() {}
 
 func (x *RoleImageBuildInput) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[28]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3425,7 +3519,7 @@ func (x *RoleImageBuildInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleImageBuildInput.ProtoReflect.Descriptor instead.
 func (*RoleImageBuildInput) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{28}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RoleImageBuildInput) GetRecipeRef() string {
@@ -3626,7 +3720,7 @@ type ClaimImageBuildRequest struct {
 
 func (x *ClaimImageBuildRequest) Reset() {
 	*x = ClaimImageBuildRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[29]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3638,7 +3732,7 @@ func (x *ClaimImageBuildRequest) String() string {
 func (*ClaimImageBuildRequest) ProtoMessage() {}
 
 func (x *ClaimImageBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[29]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3651,7 +3745,7 @@ func (x *ClaimImageBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimImageBuildRequest.ProtoReflect.Descriptor instead.
 func (*ClaimImageBuildRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{29}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ClaimImageBuildRequest) GetIdempotencyKey() string {
@@ -3675,7 +3769,7 @@ type ClaimImageBuildResponse struct {
 
 func (x *ClaimImageBuildResponse) Reset() {
 	*x = ClaimImageBuildResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[30]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3687,7 +3781,7 @@ func (x *ClaimImageBuildResponse) String() string {
 func (*ClaimImageBuildResponse) ProtoMessage() {}
 
 func (x *ClaimImageBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[30]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3700,7 +3794,7 @@ func (x *ClaimImageBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimImageBuildResponse.ProtoReflect.Descriptor instead.
 func (*ClaimImageBuildResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{30}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ClaimImageBuildResponse) GetImageBuild() *ImageBuild {
@@ -3759,7 +3853,7 @@ type RenewImageBuildRequest struct {
 
 func (x *RenewImageBuildRequest) Reset() {
 	*x = RenewImageBuildRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[31]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3771,7 +3865,7 @@ func (x *RenewImageBuildRequest) String() string {
 func (*RenewImageBuildRequest) ProtoMessage() {}
 
 func (x *RenewImageBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[31]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3784,7 +3878,7 @@ func (x *RenewImageBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewImageBuildRequest.ProtoReflect.Descriptor instead.
 func (*RenewImageBuildRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{31}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RenewImageBuildRequest) GetIdempotencyKey() string {
@@ -3840,7 +3934,7 @@ type RenewImageBuildResponse struct {
 
 func (x *RenewImageBuildResponse) Reset() {
 	*x = RenewImageBuildResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[32]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3852,7 +3946,7 @@ func (x *RenewImageBuildResponse) String() string {
 func (*RenewImageBuildResponse) ProtoMessage() {}
 
 func (x *RenewImageBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[32]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3865,7 +3959,7 @@ func (x *RenewImageBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewImageBuildResponse.ProtoReflect.Descriptor instead.
 func (*RenewImageBuildResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{32}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RenewImageBuildResponse) GetImageBuild() *ImageBuild {
@@ -3906,7 +4000,7 @@ type ReportImageBuildProgressRequest struct {
 
 func (x *ReportImageBuildProgressRequest) Reset() {
 	*x = ReportImageBuildProgressRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[33]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3918,7 +4012,7 @@ func (x *ReportImageBuildProgressRequest) String() string {
 func (*ReportImageBuildProgressRequest) ProtoMessage() {}
 
 func (x *ReportImageBuildProgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[33]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3931,7 +4025,7 @@ func (x *ReportImageBuildProgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportImageBuildProgressRequest.ProtoReflect.Descriptor instead.
 func (*ReportImageBuildProgressRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{33}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ReportImageBuildProgressRequest) GetIdempotencyKey() string {
@@ -4006,7 +4100,7 @@ type ReportImageBuildProgressResponse struct {
 
 func (x *ReportImageBuildProgressResponse) Reset() {
 	*x = ReportImageBuildProgressResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[34]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4018,7 +4112,7 @@ func (x *ReportImageBuildProgressResponse) String() string {
 func (*ReportImageBuildProgressResponse) ProtoMessage() {}
 
 func (x *ReportImageBuildProgressResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[34]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4031,7 +4125,7 @@ func (x *ReportImageBuildProgressResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportImageBuildProgressResponse.ProtoReflect.Descriptor instead.
 func (*ReportImageBuildProgressResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{34}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ReportImageBuildProgressResponse) GetImageBuild() *ImageBuild {
@@ -4059,7 +4153,7 @@ type CompleteImageBuildRequest struct {
 
 func (x *CompleteImageBuildRequest) Reset() {
 	*x = CompleteImageBuildRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[35]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4071,7 +4165,7 @@ func (x *CompleteImageBuildRequest) String() string {
 func (*CompleteImageBuildRequest) ProtoMessage() {}
 
 func (x *CompleteImageBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[35]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4084,7 +4178,7 @@ func (x *CompleteImageBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteImageBuildRequest.ProtoReflect.Descriptor instead.
 func (*CompleteImageBuildRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{35}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *CompleteImageBuildRequest) GetIdempotencyKey() string {
@@ -4167,7 +4261,7 @@ type CompleteImageBuildResponse struct {
 
 func (x *CompleteImageBuildResponse) Reset() {
 	*x = CompleteImageBuildResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[36]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4179,7 +4273,7 @@ func (x *CompleteImageBuildResponse) String() string {
 func (*CompleteImageBuildResponse) ProtoMessage() {}
 
 func (x *CompleteImageBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[36]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4192,7 +4286,7 @@ func (x *CompleteImageBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteImageBuildResponse.ProtoReflect.Descriptor instead.
 func (*CompleteImageBuildResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{36}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CompleteImageBuildResponse) GetImageBuild() *ImageBuild {
@@ -4226,7 +4320,7 @@ type FailImageBuildRequest struct {
 
 func (x *FailImageBuildRequest) Reset() {
 	*x = FailImageBuildRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[37]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4238,7 +4332,7 @@ func (x *FailImageBuildRequest) String() string {
 func (*FailImageBuildRequest) ProtoMessage() {}
 
 func (x *FailImageBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[37]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4251,7 +4345,7 @@ func (x *FailImageBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailImageBuildRequest.ProtoReflect.Descriptor instead.
 func (*FailImageBuildRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{37}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *FailImageBuildRequest) GetIdempotencyKey() string {
@@ -4326,7 +4420,7 @@ type FailImageBuildResponse struct {
 
 func (x *FailImageBuildResponse) Reset() {
 	*x = FailImageBuildResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[38]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4338,7 +4432,7 @@ func (x *FailImageBuildResponse) String() string {
 func (*FailImageBuildResponse) ProtoMessage() {}
 
 func (x *FailImageBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[38]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4351,7 +4445,7 @@ func (x *FailImageBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailImageBuildResponse.ProtoReflect.Descriptor instead.
 func (*FailImageBuildResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{38}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *FailImageBuildResponse) GetImageBuild() *ImageBuild {
@@ -4371,7 +4465,7 @@ type GetImageSupplyWorkAvailabilityRequest struct {
 
 func (x *GetImageSupplyWorkAvailabilityRequest) Reset() {
 	*x = GetImageSupplyWorkAvailabilityRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[39]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4383,7 +4477,7 @@ func (x *GetImageSupplyWorkAvailabilityRequest) String() string {
 func (*GetImageSupplyWorkAvailabilityRequest) ProtoMessage() {}
 
 func (x *GetImageSupplyWorkAvailabilityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[39]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4396,7 +4490,7 @@ func (x *GetImageSupplyWorkAvailabilityRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use GetImageSupplyWorkAvailabilityRequest.ProtoReflect.Descriptor instead.
 func (*GetImageSupplyWorkAvailabilityRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{39}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{40}
 }
 
 type GetImageSupplyWorkAvailabilityResponse struct {
@@ -4409,7 +4503,7 @@ type GetImageSupplyWorkAvailabilityResponse struct {
 
 func (x *GetImageSupplyWorkAvailabilityResponse) Reset() {
 	*x = GetImageSupplyWorkAvailabilityResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[40]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4421,7 +4515,7 @@ func (x *GetImageSupplyWorkAvailabilityResponse) String() string {
 func (*GetImageSupplyWorkAvailabilityResponse) ProtoMessage() {}
 
 func (x *GetImageSupplyWorkAvailabilityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[40]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4434,7 +4528,7 @@ func (x *GetImageSupplyWorkAvailabilityResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use GetImageSupplyWorkAvailabilityResponse.ProtoReflect.Descriptor instead.
 func (*GetImageSupplyWorkAvailabilityResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{40}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetImageSupplyWorkAvailabilityResponse) GetAdmissionAvailable() bool {
@@ -4460,7 +4554,7 @@ type ClaimImageAdmissionRequest struct {
 
 func (x *ClaimImageAdmissionRequest) Reset() {
 	*x = ClaimImageAdmissionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[41]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4472,7 +4566,7 @@ func (x *ClaimImageAdmissionRequest) String() string {
 func (*ClaimImageAdmissionRequest) ProtoMessage() {}
 
 func (x *ClaimImageAdmissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[41]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4485,7 +4579,7 @@ func (x *ClaimImageAdmissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimImageAdmissionRequest.ProtoReflect.Descriptor instead.
 func (*ClaimImageAdmissionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{41}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ClaimImageAdmissionRequest) GetIdempotencyKey() string {
@@ -4522,7 +4616,7 @@ type ClaimImageAdmissionResponse struct {
 
 func (x *ClaimImageAdmissionResponse) Reset() {
 	*x = ClaimImageAdmissionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[42]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4534,7 +4628,7 @@ func (x *ClaimImageAdmissionResponse) String() string {
 func (*ClaimImageAdmissionResponse) ProtoMessage() {}
 
 func (x *ClaimImageAdmissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[42]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4547,7 +4641,7 @@ func (x *ClaimImageAdmissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimImageAdmissionResponse.ProtoReflect.Descriptor instead.
 func (*ClaimImageAdmissionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{42}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ClaimImageAdmissionResponse) GetImageArtifact() *ImageArtifact {
@@ -4672,7 +4766,7 @@ type RecordImageAdmissionRequest struct {
 
 func (x *RecordImageAdmissionRequest) Reset() {
 	*x = RecordImageAdmissionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[43]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4684,7 +4778,7 @@ func (x *RecordImageAdmissionRequest) String() string {
 func (*RecordImageAdmissionRequest) ProtoMessage() {}
 
 func (x *RecordImageAdmissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[43]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4697,7 +4791,7 @@ func (x *RecordImageAdmissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordImageAdmissionRequest.ProtoReflect.Descriptor instead.
 func (*RecordImageAdmissionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{43}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *RecordImageAdmissionRequest) GetIdempotencyKey() string {
@@ -4877,7 +4971,7 @@ type RecordImageAdmissionResponse struct {
 
 func (x *RecordImageAdmissionResponse) Reset() {
 	*x = RecordImageAdmissionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[44]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4889,7 +4983,7 @@ func (x *RecordImageAdmissionResponse) String() string {
 func (*RecordImageAdmissionResponse) ProtoMessage() {}
 
 func (x *RecordImageAdmissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[44]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4902,7 +4996,7 @@ func (x *RecordImageAdmissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordImageAdmissionResponse.ProtoReflect.Descriptor instead.
 func (*RecordImageAdmissionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{44}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *RecordImageAdmissionResponse) GetImageArtifact() *ImageArtifact {
@@ -4932,7 +5026,7 @@ type RoleImageAdmissionFailure struct {
 
 func (x *RoleImageAdmissionFailure) Reset() {
 	*x = RoleImageAdmissionFailure{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[45]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4944,7 +5038,7 @@ func (x *RoleImageAdmissionFailure) String() string {
 func (*RoleImageAdmissionFailure) ProtoMessage() {}
 
 func (x *RoleImageAdmissionFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[45]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4957,7 +5051,7 @@ func (x *RoleImageAdmissionFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleImageAdmissionFailure.ProtoReflect.Descriptor instead.
 func (*RoleImageAdmissionFailure) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{45}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *RoleImageAdmissionFailure) GetImageArtifactRef() string {
@@ -5065,7 +5159,7 @@ type FailImageAdmissionRequest struct {
 
 func (x *FailImageAdmissionRequest) Reset() {
 	*x = FailImageAdmissionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[46]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5077,7 +5171,7 @@ func (x *FailImageAdmissionRequest) String() string {
 func (*FailImageAdmissionRequest) ProtoMessage() {}
 
 func (x *FailImageAdmissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[46]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5090,7 +5184,7 @@ func (x *FailImageAdmissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailImageAdmissionRequest.ProtoReflect.Descriptor instead.
 func (*FailImageAdmissionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{46}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *FailImageAdmissionRequest) GetIdempotencyKey() string {
@@ -5228,7 +5322,7 @@ type FailImageAdmissionResponse struct {
 
 func (x *FailImageAdmissionResponse) Reset() {
 	*x = FailImageAdmissionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[47]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5240,7 +5334,7 @@ func (x *FailImageAdmissionResponse) String() string {
 func (*FailImageAdmissionResponse) ProtoMessage() {}
 
 func (x *FailImageAdmissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[47]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5253,7 +5347,7 @@ func (x *FailImageAdmissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailImageAdmissionResponse.ProtoReflect.Descriptor instead.
 func (*FailImageAdmissionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{47}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *FailImageAdmissionResponse) GetAdmissionFailure() *RoleImageAdmissionFailure {
@@ -5290,7 +5384,7 @@ type ExpireImageAdmissionClaimRequest struct {
 
 func (x *ExpireImageAdmissionClaimRequest) Reset() {
 	*x = ExpireImageAdmissionClaimRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[48]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5302,7 +5396,7 @@ func (x *ExpireImageAdmissionClaimRequest) String() string {
 func (*ExpireImageAdmissionClaimRequest) ProtoMessage() {}
 
 func (x *ExpireImageAdmissionClaimRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[48]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5315,7 +5409,7 @@ func (x *ExpireImageAdmissionClaimRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExpireImageAdmissionClaimRequest.ProtoReflect.Descriptor instead.
 func (*ExpireImageAdmissionClaimRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{48}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ExpireImageAdmissionClaimRequest) GetIdempotencyKey() string {
@@ -5439,7 +5533,7 @@ type ExpireImageAdmissionClaimResponse struct {
 
 func (x *ExpireImageAdmissionClaimResponse) Reset() {
 	*x = ExpireImageAdmissionClaimResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[49]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5451,7 +5545,7 @@ func (x *ExpireImageAdmissionClaimResponse) String() string {
 func (*ExpireImageAdmissionClaimResponse) ProtoMessage() {}
 
 func (x *ExpireImageAdmissionClaimResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[49]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5464,7 +5558,7 @@ func (x *ExpireImageAdmissionClaimResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ExpireImageAdmissionClaimResponse.ProtoReflect.Descriptor instead.
 func (*ExpireImageAdmissionClaimResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{49}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ExpireImageAdmissionClaimResponse) GetAdmissionFailure() *RoleImageAdmissionFailure {
@@ -5486,7 +5580,7 @@ type GetImageAdmissionRecoveryTerminalRequest struct {
 
 func (x *GetImageAdmissionRecoveryTerminalRequest) Reset() {
 	*x = GetImageAdmissionRecoveryTerminalRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[50]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5498,7 +5592,7 @@ func (x *GetImageAdmissionRecoveryTerminalRequest) String() string {
 func (*GetImageAdmissionRecoveryTerminalRequest) ProtoMessage() {}
 
 func (x *GetImageAdmissionRecoveryTerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[50]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5511,7 +5605,7 @@ func (x *GetImageAdmissionRecoveryTerminalRequest) ProtoReflect() protoreflect.M
 
 // Deprecated: Use GetImageAdmissionRecoveryTerminalRequest.ProtoReflect.Descriptor instead.
 func (*GetImageAdmissionRecoveryTerminalRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{50}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GetImageAdmissionRecoveryTerminalRequest) GetAdmissionRunId() string {
@@ -5530,7 +5624,7 @@ type GetImageAdmissionRecoveryTerminalResponse struct {
 
 func (x *GetImageAdmissionRecoveryTerminalResponse) Reset() {
 	*x = GetImageAdmissionRecoveryTerminalResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[51]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5542,7 +5636,7 @@ func (x *GetImageAdmissionRecoveryTerminalResponse) String() string {
 func (*GetImageAdmissionRecoveryTerminalResponse) ProtoMessage() {}
 
 func (x *GetImageAdmissionRecoveryTerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[51]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5555,7 +5649,7 @@ func (x *GetImageAdmissionRecoveryTerminalResponse) ProtoReflect() protoreflect.
 
 // Deprecated: Use GetImageAdmissionRecoveryTerminalResponse.ProtoReflect.Descriptor instead.
 func (*GetImageAdmissionRecoveryTerminalResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{51}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *GetImageAdmissionRecoveryTerminalResponse) GetTerminalProof() *GetImageAdmissionTerminalResponse {
@@ -5593,7 +5687,7 @@ type GetImageAdmissionTerminalRequest struct {
 
 func (x *GetImageAdmissionTerminalRequest) Reset() {
 	*x = GetImageAdmissionTerminalRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[52]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5605,7 +5699,7 @@ func (x *GetImageAdmissionTerminalRequest) String() string {
 func (*GetImageAdmissionTerminalRequest) ProtoMessage() {}
 
 func (x *GetImageAdmissionTerminalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[52]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5618,7 +5712,7 @@ func (x *GetImageAdmissionTerminalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetImageAdmissionTerminalRequest.ProtoReflect.Descriptor instead.
 func (*GetImageAdmissionTerminalRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{52}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GetImageAdmissionTerminalRequest) GetClaimIdempotencyKey() string {
@@ -5782,7 +5876,7 @@ type GetImageAdmissionTerminalResponse struct {
 
 func (x *GetImageAdmissionTerminalResponse) Reset() {
 	*x = GetImageAdmissionTerminalResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[53]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5794,7 +5888,7 @@ func (x *GetImageAdmissionTerminalResponse) String() string {
 func (*GetImageAdmissionTerminalResponse) ProtoMessage() {}
 
 func (x *GetImageAdmissionTerminalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[53]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5807,7 +5901,7 @@ func (x *GetImageAdmissionTerminalResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetImageAdmissionTerminalResponse.ProtoReflect.Descriptor instead.
 func (*GetImageAdmissionTerminalResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{53}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetImageAdmissionTerminalResponse) GetTerminalState() ImageAdmissionTerminalState {
@@ -5910,7 +6004,7 @@ type ClaimImagePromotionRequest struct {
 
 func (x *ClaimImagePromotionRequest) Reset() {
 	*x = ClaimImagePromotionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[54]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5922,7 +6016,7 @@ func (x *ClaimImagePromotionRequest) String() string {
 func (*ClaimImagePromotionRequest) ProtoMessage() {}
 
 func (x *ClaimImagePromotionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[54]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5935,7 +6029,7 @@ func (x *ClaimImagePromotionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimImagePromotionRequest.ProtoReflect.Descriptor instead.
 func (*ClaimImagePromotionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{54}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ClaimImagePromotionRequest) GetIdempotencyKey() string {
@@ -5958,7 +6052,7 @@ type ClaimImagePromotionResponse struct {
 
 func (x *ClaimImagePromotionResponse) Reset() {
 	*x = ClaimImagePromotionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[55]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5970,7 +6064,7 @@ func (x *ClaimImagePromotionResponse) String() string {
 func (*ClaimImagePromotionResponse) ProtoMessage() {}
 
 func (x *ClaimImagePromotionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[55]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5983,7 +6077,7 @@ func (x *ClaimImagePromotionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimImagePromotionResponse.ProtoReflect.Descriptor instead.
 func (*ClaimImagePromotionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{55}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ClaimImagePromotionResponse) GetImageArtifact() *ImageArtifact {
@@ -6034,7 +6128,7 @@ type AuthorizeImagePromotionRequest struct {
 
 func (x *AuthorizeImagePromotionRequest) Reset() {
 	*x = AuthorizeImagePromotionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[56]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6046,7 +6140,7 @@ func (x *AuthorizeImagePromotionRequest) String() string {
 func (*AuthorizeImagePromotionRequest) ProtoMessage() {}
 
 func (x *AuthorizeImagePromotionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[56]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6059,7 +6153,7 @@ func (x *AuthorizeImagePromotionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeImagePromotionRequest.ProtoReflect.Descriptor instead.
 func (*AuthorizeImagePromotionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{56}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *AuthorizeImagePromotionRequest) GetIdempotencyKey() string {
@@ -6108,7 +6202,7 @@ type AuthorizeImagePromotionResponse struct {
 
 func (x *AuthorizeImagePromotionResponse) Reset() {
 	*x = AuthorizeImagePromotionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[57]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6120,7 +6214,7 @@ func (x *AuthorizeImagePromotionResponse) String() string {
 func (*AuthorizeImagePromotionResponse) ProtoMessage() {}
 
 func (x *AuthorizeImagePromotionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[57]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6133,7 +6227,7 @@ func (x *AuthorizeImagePromotionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeImagePromotionResponse.ProtoReflect.Descriptor instead.
 func (*AuthorizeImagePromotionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{57}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *AuthorizeImagePromotionResponse) GetImageArtifact() *ImageArtifact {
@@ -6172,7 +6266,7 @@ type CompleteImagePromotionRequest struct {
 
 func (x *CompleteImagePromotionRequest) Reset() {
 	*x = CompleteImagePromotionRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[58]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6184,7 +6278,7 @@ func (x *CompleteImagePromotionRequest) String() string {
 func (*CompleteImagePromotionRequest) ProtoMessage() {}
 
 func (x *CompleteImagePromotionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[58]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6197,7 +6291,7 @@ func (x *CompleteImagePromotionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteImagePromotionRequest.ProtoReflect.Descriptor instead.
 func (*CompleteImagePromotionRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{58}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *CompleteImagePromotionRequest) GetIdempotencyKey() string {
@@ -6258,7 +6352,7 @@ type CompleteImagePromotionResponse struct {
 
 func (x *CompleteImagePromotionResponse) Reset() {
 	*x = CompleteImagePromotionResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[59]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6270,7 +6364,7 @@ func (x *CompleteImagePromotionResponse) String() string {
 func (*CompleteImagePromotionResponse) ProtoMessage() {}
 
 func (x *CompleteImagePromotionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[59]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6283,7 +6377,7 @@ func (x *CompleteImagePromotionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteImagePromotionResponse.ProtoReflect.Descriptor instead.
 func (*CompleteImagePromotionResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{59}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *CompleteImagePromotionResponse) GetImageArtifact() *ImageArtifact {
@@ -6306,7 +6400,7 @@ type ImageVulnerabilitySeverityCount struct {
 
 func (x *ImageVulnerabilitySeverityCount) Reset() {
 	*x = ImageVulnerabilitySeverityCount{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[60]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6318,7 +6412,7 @@ func (x *ImageVulnerabilitySeverityCount) String() string {
 func (*ImageVulnerabilitySeverityCount) ProtoMessage() {}
 
 func (x *ImageVulnerabilitySeverityCount) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[60]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6331,7 +6425,7 @@ func (x *ImageVulnerabilitySeverityCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageVulnerabilitySeverityCount.ProtoReflect.Descriptor instead.
 func (*ImageVulnerabilitySeverityCount) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{60}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ImageVulnerabilitySeverityCount) GetSeverity() ImageVulnerabilitySeverity {
@@ -6383,7 +6477,7 @@ type ImageVulnerabilityFinding struct {
 
 func (x *ImageVulnerabilityFinding) Reset() {
 	*x = ImageVulnerabilityFinding{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[61]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6395,7 +6489,7 @@ func (x *ImageVulnerabilityFinding) String() string {
 func (*ImageVulnerabilityFinding) ProtoMessage() {}
 
 func (x *ImageVulnerabilityFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[61]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6408,7 +6502,7 @@ func (x *ImageVulnerabilityFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageVulnerabilityFinding.ProtoReflect.Descriptor instead.
 func (*ImageVulnerabilityFinding) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{61}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ImageVulnerabilityFinding) GetRef() string {
@@ -6573,7 +6667,7 @@ type ImageVulnerabilityReport struct {
 
 func (x *ImageVulnerabilityReport) Reset() {
 	*x = ImageVulnerabilityReport{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[62]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6585,7 +6679,7 @@ func (x *ImageVulnerabilityReport) String() string {
 func (*ImageVulnerabilityReport) ProtoMessage() {}
 
 func (x *ImageVulnerabilityReport) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[62]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6598,7 +6692,7 @@ func (x *ImageVulnerabilityReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageVulnerabilityReport.ProtoReflect.Descriptor instead.
 func (*ImageVulnerabilityReport) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{62}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ImageVulnerabilityReport) GetScopeKind() RuntimeResourceScopeKind {
@@ -6881,7 +6975,7 @@ type ImageAdmissionRiskDecision struct {
 
 func (x *ImageAdmissionRiskDecision) Reset() {
 	*x = ImageAdmissionRiskDecision{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[63]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6893,7 +6987,7 @@ func (x *ImageAdmissionRiskDecision) String() string {
 func (*ImageAdmissionRiskDecision) ProtoMessage() {}
 
 func (x *ImageAdmissionRiskDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[63]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6906,7 +7000,7 @@ func (x *ImageAdmissionRiskDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageAdmissionRiskDecision.ProtoReflect.Descriptor instead.
 func (*ImageAdmissionRiskDecision) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{63}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ImageAdmissionRiskDecision) GetRef() string {
@@ -7125,7 +7219,7 @@ type ImageAdmissionAttempt struct {
 
 func (x *ImageAdmissionAttempt) Reset() {
 	*x = ImageAdmissionAttempt{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[64]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7137,7 +7231,7 @@ func (x *ImageAdmissionAttempt) String() string {
 func (*ImageAdmissionAttempt) ProtoMessage() {}
 
 func (x *ImageAdmissionAttempt) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[64]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7150,7 +7244,7 @@ func (x *ImageAdmissionAttempt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageAdmissionAttempt.ProtoReflect.Descriptor instead.
 func (*ImageAdmissionAttempt) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{64}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ImageAdmissionAttempt) GetRef() string {
@@ -7241,7 +7335,7 @@ type GetOrganizationImageVulnerabilityReportRequest struct {
 
 func (x *GetOrganizationImageVulnerabilityReportRequest) Reset() {
 	*x = GetOrganizationImageVulnerabilityReportRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[65]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7253,7 +7347,7 @@ func (x *GetOrganizationImageVulnerabilityReportRequest) String() string {
 func (*GetOrganizationImageVulnerabilityReportRequest) ProtoMessage() {}
 
 func (x *GetOrganizationImageVulnerabilityReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[65]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7266,7 +7360,7 @@ func (x *GetOrganizationImageVulnerabilityReportRequest) ProtoReflect() protoref
 
 // Deprecated: Use GetOrganizationImageVulnerabilityReportRequest.ProtoReflect.Descriptor instead.
 func (*GetOrganizationImageVulnerabilityReportRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{65}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *GetOrganizationImageVulnerabilityReportRequest) GetRecipeRef() string {
@@ -7352,7 +7446,7 @@ type GetImageVulnerabilityReportRequest struct {
 
 func (x *GetImageVulnerabilityReportRequest) Reset() {
 	*x = GetImageVulnerabilityReportRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[66]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7364,7 +7458,7 @@ func (x *GetImageVulnerabilityReportRequest) String() string {
 func (*GetImageVulnerabilityReportRequest) ProtoMessage() {}
 
 func (x *GetImageVulnerabilityReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[66]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7377,7 +7471,7 @@ func (x *GetImageVulnerabilityReportRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetImageVulnerabilityReportRequest.ProtoReflect.Descriptor instead.
 func (*GetImageVulnerabilityReportRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{66}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *GetImageVulnerabilityReportRequest) GetRecipeRef() string {
@@ -7458,7 +7552,7 @@ type GetOrganizationImageVulnerabilityReportResponse struct {
 
 func (x *GetOrganizationImageVulnerabilityReportResponse) Reset() {
 	*x = GetOrganizationImageVulnerabilityReportResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[67]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7470,7 +7564,7 @@ func (x *GetOrganizationImageVulnerabilityReportResponse) String() string {
 func (*GetOrganizationImageVulnerabilityReportResponse) ProtoMessage() {}
 
 func (x *GetOrganizationImageVulnerabilityReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[67]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7483,7 +7577,7 @@ func (x *GetOrganizationImageVulnerabilityReportResponse) ProtoReflect() protore
 
 // Deprecated: Use GetOrganizationImageVulnerabilityReportResponse.ProtoReflect.Descriptor instead.
 func (*GetOrganizationImageVulnerabilityReportResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{67}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *GetOrganizationImageVulnerabilityReportResponse) GetReport() *ImageVulnerabilityReport {
@@ -7522,7 +7616,7 @@ type GetImageVulnerabilityReportResponse struct {
 
 func (x *GetImageVulnerabilityReportResponse) Reset() {
 	*x = GetImageVulnerabilityReportResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[68]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7534,7 +7628,7 @@ func (x *GetImageVulnerabilityReportResponse) String() string {
 func (*GetImageVulnerabilityReportResponse) ProtoMessage() {}
 
 func (x *GetImageVulnerabilityReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[68]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7547,7 +7641,7 @@ func (x *GetImageVulnerabilityReportResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use GetImageVulnerabilityReportResponse.ProtoReflect.Descriptor instead.
 func (*GetImageVulnerabilityReportResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{68}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GetImageVulnerabilityReportResponse) GetReport() *ImageVulnerabilityReport {
@@ -7616,7 +7710,7 @@ type DecideOrganizationImageAdmissionRiskRequest struct {
 
 func (x *DecideOrganizationImageAdmissionRiskRequest) Reset() {
 	*x = DecideOrganizationImageAdmissionRiskRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[69]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7628,7 +7722,7 @@ func (x *DecideOrganizationImageAdmissionRiskRequest) String() string {
 func (*DecideOrganizationImageAdmissionRiskRequest) ProtoMessage() {}
 
 func (x *DecideOrganizationImageAdmissionRiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[69]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7641,7 +7735,7 @@ func (x *DecideOrganizationImageAdmissionRiskRequest) ProtoReflect() protoreflec
 
 // Deprecated: Use DecideOrganizationImageAdmissionRiskRequest.ProtoReflect.Descriptor instead.
 func (*DecideOrganizationImageAdmissionRiskRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{69}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *DecideOrganizationImageAdmissionRiskRequest) GetMutation() *MutationContext {
@@ -7817,7 +7911,7 @@ type DecideImageAdmissionRiskRequest struct {
 
 func (x *DecideImageAdmissionRiskRequest) Reset() {
 	*x = DecideImageAdmissionRiskRequest{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[70]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7829,7 +7923,7 @@ func (x *DecideImageAdmissionRiskRequest) String() string {
 func (*DecideImageAdmissionRiskRequest) ProtoMessage() {}
 
 func (x *DecideImageAdmissionRiskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[70]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7842,7 +7936,7 @@ func (x *DecideImageAdmissionRiskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideImageAdmissionRiskRequest.ProtoReflect.Descriptor instead.
 func (*DecideImageAdmissionRiskRequest) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{70}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *DecideImageAdmissionRiskRequest) GetMutation() *MutationContext {
@@ -7993,7 +8087,7 @@ type DecideOrganizationImageAdmissionRiskResponse struct {
 
 func (x *DecideOrganizationImageAdmissionRiskResponse) Reset() {
 	*x = DecideOrganizationImageAdmissionRiskResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[71]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8005,7 +8099,7 @@ func (x *DecideOrganizationImageAdmissionRiskResponse) String() string {
 func (*DecideOrganizationImageAdmissionRiskResponse) ProtoMessage() {}
 
 func (x *DecideOrganizationImageAdmissionRiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[71]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8018,7 +8112,7 @@ func (x *DecideOrganizationImageAdmissionRiskResponse) ProtoReflect() protorefle
 
 // Deprecated: Use DecideOrganizationImageAdmissionRiskResponse.ProtoReflect.Descriptor instead.
 func (*DecideOrganizationImageAdmissionRiskResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{71}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *DecideOrganizationImageAdmissionRiskResponse) GetDecision() *ImageAdmissionRiskDecision {
@@ -8057,7 +8151,7 @@ type DecideImageAdmissionRiskResponse struct {
 
 func (x *DecideImageAdmissionRiskResponse) Reset() {
 	*x = DecideImageAdmissionRiskResponse{}
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[72]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8069,7 +8163,7 @@ func (x *DecideImageAdmissionRiskResponse) String() string {
 func (*DecideImageAdmissionRiskResponse) ProtoMessage() {}
 
 func (x *DecideImageAdmissionRiskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_controlplane_v1_role_images_proto_msgTypes[72]
+	mi := &file_controlplane_v1_role_images_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8082,7 +8176,7 @@ func (x *DecideImageAdmissionRiskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideImageAdmissionRiskResponse.ProtoReflect.Descriptor instead.
 func (*DecideImageAdmissionRiskResponse) Descriptor() ([]byte, []int) {
-	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{72}
+	return file_controlplane_v1_role_images_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *DecideImageAdmissionRiskResponse) GetDecision() *ImageAdmissionRiskDecision {
@@ -8134,7 +8228,7 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x1d\n" +
 	"\n" +
 	"source_ref\x18\x03 \x01(\tR\tsourceRef\x12\x16\n" +
-	"\x06sha256\x18\x04 \x01(\tR\x06sha256\"\xe4\x03\n" +
+	"\x06sha256\x18\x04 \x01(\tR\x06sha256\"\xf4\x04\n" +
 	"\x0fRoleEnvironment\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12(\n" +
 	"\x10name_message_key\x18\x02 \x01(\tR\x0enameMessageKey\x126\n" +
@@ -8146,7 +8240,17 @@ const file_controlplane_v1_role_images_proto_rawDesc = "" +
 	"\x17unavailable_message_key\x18\b \x01(\tR\x15unavailableMessageKey\x12>\n" +
 	"\x1bcustom_installation_allowed\x18\t \x01(\bR\x19customInstallationAllowed\x12/\n" +
 	"\x13dockerfile_template\x18\n" +
-	" \x01(\tR\x12dockerfileTemplate\"\xd2\x01\n" +
+	" \x01(\tR\x12dockerfileTemplate\x12L\n" +
+	"\x0fbase_dockerfile\x18\v \x01(\v2#.controlplane.v1.RoleBaseDockerfileR\x0ebaseDockerfile\x12@\n" +
+	"\x1cplatform_dockerfile_template\x18\f \x01(\tR\x1aplatformDockerfileTemplate\"\xc5\x01\n" +
+	"\x12RoleBaseDockerfile\x12!\n" +
+	"\fimage_digest\x18\x01 \x01(\tR\vimageDigest\x12'\n" +
+	"\x0fsource_revision\x18\x02 \x01(\tR\x0esourceRevision\x12+\n" +
+	"\x11dockerfile_sha256\x18\x03 \x01(\tR\x10dockerfileSha256\x12\x16\n" +
+	"\x06target\x18\x04 \x01(\tR\x06target\x12\x1e\n" +
+	"\n" +
+	"dockerfile\x18\x05 \x01(\tR\n" +
+	"dockerfile\"\xd2\x01\n" +
 	"\x18RoleEnvironmentSelection\x12'\n" +
 	"\x0fenvironment_key\x18\x01 \x01(\tR\x0eenvironmentKey\x12!\n" +
 	"\fpackage_keys\x18\x02 \x03(\tR\vpackageKeys\x12\x1b\n" +
@@ -8998,7 +9102,7 @@ func file_controlplane_v1_role_images_proto_rawDescGZIP() []byte {
 }
 
 var file_controlplane_v1_role_images_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_controlplane_v1_role_images_proto_msgTypes = make([]protoimpl.MessageInfo, 73)
+var file_controlplane_v1_role_images_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_controlplane_v1_role_images_proto_goTypes = []any{
 	(ImageBuildStage)(0),                                     // 0: controlplane.v1.ImageBuildStage
 	(ImageAdmissionVerdict)(0),                               // 1: controlplane.v1.ImageAdmissionVerdict
@@ -9017,265 +9121,267 @@ var file_controlplane_v1_role_images_proto_goTypes = []any{
 	(*RoleImagePackage)(nil),                                 // 14: controlplane.v1.RoleImagePackage
 	(*RoleImageTool)(nil),                                    // 15: controlplane.v1.RoleImageTool
 	(*RoleEnvironment)(nil),                                  // 16: controlplane.v1.RoleEnvironment
-	(*RoleEnvironmentSelection)(nil),                         // 17: controlplane.v1.RoleEnvironmentSelection
-	(*ListRoleEnvironmentsRequest)(nil),                      // 18: controlplane.v1.ListRoleEnvironmentsRequest
-	(*ListRoleEnvironmentsResponse)(nil),                     // 19: controlplane.v1.ListRoleEnvironmentsResponse
-	(*RoleImageRecipeInput)(nil),                             // 20: controlplane.v1.RoleImageRecipeInput
-	(*RoleImageRecipe)(nil),                                  // 21: controlplane.v1.RoleImageRecipe
-	(*RoleImageManagedLineage)(nil),                          // 22: controlplane.v1.RoleImageManagedLineage
-	(*ImageBuild)(nil),                                       // 23: controlplane.v1.ImageBuild
-	(*ImageArtifact)(nil),                                    // 24: controlplane.v1.ImageArtifact
-	(*ListRoleImageRecipesRequest)(nil),                      // 25: controlplane.v1.ListRoleImageRecipesRequest
-	(*ListRoleImageRecipesResponse)(nil),                     // 26: controlplane.v1.ListRoleImageRecipesResponse
-	(*GetRoleImageRecipeRequest)(nil),                        // 27: controlplane.v1.GetRoleImageRecipeRequest
-	(*GetRoleImageRecipeResponse)(nil),                       // 28: controlplane.v1.GetRoleImageRecipeResponse
-	(*ManageRoleImageRecipeRequest)(nil),                     // 29: controlplane.v1.ManageRoleImageRecipeRequest
-	(*ManageRoleImageRecipeResponse)(nil),                    // 30: controlplane.v1.ManageRoleImageRecipeResponse
-	(*ListOrganizationRoleImageRecipesRequest)(nil),          // 31: controlplane.v1.ListOrganizationRoleImageRecipesRequest
-	(*ListOrganizationRoleImageRecipesResponse)(nil),         // 32: controlplane.v1.ListOrganizationRoleImageRecipesResponse
-	(*GetOrganizationRoleImageRecipeRequest)(nil),            // 33: controlplane.v1.GetOrganizationRoleImageRecipeRequest
-	(*GetOrganizationRoleImageRecipeResponse)(nil),           // 34: controlplane.v1.GetOrganizationRoleImageRecipeResponse
-	(*ManageOrganizationRoleImageRecipeRequest)(nil),         // 35: controlplane.v1.ManageOrganizationRoleImageRecipeRequest
-	(*ManageOrganizationRoleImageRecipeResponse)(nil),        // 36: controlplane.v1.ManageOrganizationRoleImageRecipeResponse
-	(*RequestOrganizationRoleImagePromotionRequest)(nil),     // 37: controlplane.v1.RequestOrganizationRoleImagePromotionRequest
-	(*RequestOrganizationRoleImagePromotionResponse)(nil),    // 38: controlplane.v1.RequestOrganizationRoleImagePromotionResponse
-	(*RoleImageBuildInput)(nil),                              // 39: controlplane.v1.RoleImageBuildInput
-	(*ClaimImageBuildRequest)(nil),                           // 40: controlplane.v1.ClaimImageBuildRequest
-	(*ClaimImageBuildResponse)(nil),                          // 41: controlplane.v1.ClaimImageBuildResponse
-	(*RenewImageBuildRequest)(nil),                           // 42: controlplane.v1.RenewImageBuildRequest
-	(*RenewImageBuildResponse)(nil),                          // 43: controlplane.v1.RenewImageBuildResponse
-	(*ReportImageBuildProgressRequest)(nil),                  // 44: controlplane.v1.ReportImageBuildProgressRequest
-	(*ReportImageBuildProgressResponse)(nil),                 // 45: controlplane.v1.ReportImageBuildProgressResponse
-	(*CompleteImageBuildRequest)(nil),                        // 46: controlplane.v1.CompleteImageBuildRequest
-	(*CompleteImageBuildResponse)(nil),                       // 47: controlplane.v1.CompleteImageBuildResponse
-	(*FailImageBuildRequest)(nil),                            // 48: controlplane.v1.FailImageBuildRequest
-	(*FailImageBuildResponse)(nil),                           // 49: controlplane.v1.FailImageBuildResponse
-	(*GetImageSupplyWorkAvailabilityRequest)(nil),            // 50: controlplane.v1.GetImageSupplyWorkAvailabilityRequest
-	(*GetImageSupplyWorkAvailabilityResponse)(nil),           // 51: controlplane.v1.GetImageSupplyWorkAvailabilityResponse
-	(*ClaimImageAdmissionRequest)(nil),                       // 52: controlplane.v1.ClaimImageAdmissionRequest
-	(*ClaimImageAdmissionResponse)(nil),                      // 53: controlplane.v1.ClaimImageAdmissionResponse
-	(*RecordImageAdmissionRequest)(nil),                      // 54: controlplane.v1.RecordImageAdmissionRequest
-	(*RecordImageAdmissionResponse)(nil),                     // 55: controlplane.v1.RecordImageAdmissionResponse
-	(*RoleImageAdmissionFailure)(nil),                        // 56: controlplane.v1.RoleImageAdmissionFailure
-	(*FailImageAdmissionRequest)(nil),                        // 57: controlplane.v1.FailImageAdmissionRequest
-	(*FailImageAdmissionResponse)(nil),                       // 58: controlplane.v1.FailImageAdmissionResponse
-	(*ExpireImageAdmissionClaimRequest)(nil),                 // 59: controlplane.v1.ExpireImageAdmissionClaimRequest
-	(*ExpireImageAdmissionClaimResponse)(nil),                // 60: controlplane.v1.ExpireImageAdmissionClaimResponse
-	(*GetImageAdmissionRecoveryTerminalRequest)(nil),         // 61: controlplane.v1.GetImageAdmissionRecoveryTerminalRequest
-	(*GetImageAdmissionRecoveryTerminalResponse)(nil),        // 62: controlplane.v1.GetImageAdmissionRecoveryTerminalResponse
-	(*GetImageAdmissionTerminalRequest)(nil),                 // 63: controlplane.v1.GetImageAdmissionTerminalRequest
-	(*GetImageAdmissionTerminalResponse)(nil),                // 64: controlplane.v1.GetImageAdmissionTerminalResponse
-	(*ClaimImagePromotionRequest)(nil),                       // 65: controlplane.v1.ClaimImagePromotionRequest
-	(*ClaimImagePromotionResponse)(nil),                      // 66: controlplane.v1.ClaimImagePromotionResponse
-	(*AuthorizeImagePromotionRequest)(nil),                   // 67: controlplane.v1.AuthorizeImagePromotionRequest
-	(*AuthorizeImagePromotionResponse)(nil),                  // 68: controlplane.v1.AuthorizeImagePromotionResponse
-	(*CompleteImagePromotionRequest)(nil),                    // 69: controlplane.v1.CompleteImagePromotionRequest
-	(*CompleteImagePromotionResponse)(nil),                   // 70: controlplane.v1.CompleteImagePromotionResponse
-	(*ImageVulnerabilitySeverityCount)(nil),                  // 71: controlplane.v1.ImageVulnerabilitySeverityCount
-	(*ImageVulnerabilityFinding)(nil),                        // 72: controlplane.v1.ImageVulnerabilityFinding
-	(*ImageVulnerabilityReport)(nil),                         // 73: controlplane.v1.ImageVulnerabilityReport
-	(*ImageAdmissionRiskDecision)(nil),                       // 74: controlplane.v1.ImageAdmissionRiskDecision
-	(*ImageAdmissionAttempt)(nil),                            // 75: controlplane.v1.ImageAdmissionAttempt
-	(*GetOrganizationImageVulnerabilityReportRequest)(nil),   // 76: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest
-	(*GetImageVulnerabilityReportRequest)(nil),               // 77: controlplane.v1.GetImageVulnerabilityReportRequest
-	(*GetOrganizationImageVulnerabilityReportResponse)(nil),  // 78: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse
-	(*GetImageVulnerabilityReportResponse)(nil),              // 79: controlplane.v1.GetImageVulnerabilityReportResponse
-	(*DecideOrganizationImageAdmissionRiskRequest)(nil),      // 80: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest
-	(*DecideImageAdmissionRiskRequest)(nil),                  // 81: controlplane.v1.DecideImageAdmissionRiskRequest
-	(*DecideOrganizationImageAdmissionRiskResponse)(nil),     // 82: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse
-	(*DecideImageAdmissionRiskResponse)(nil),                 // 83: controlplane.v1.DecideImageAdmissionRiskResponse
-	(*PageRequest)(nil),                                      // 84: controlplane.v1.PageRequest
-	(*RoleImageRecipeRevision)(nil),                          // 85: controlplane.v1.RoleImageRecipeRevision
-	(*PageInfo)(nil),                                         // 86: controlplane.v1.PageInfo
-	(*timestamppb.Timestamp)(nil),                            // 87: google.protobuf.Timestamp
-	(RuntimeResourceScopeKind)(0),                            // 88: controlplane.v1.RuntimeResourceScopeKind
-	(*RoleImageDeclaredProgram)(nil),                         // 89: controlplane.v1.RoleImageDeclaredProgram
-	(*ImageToolInventory)(nil),                               // 90: controlplane.v1.ImageToolInventory
-	(*MutationContext)(nil),                                  // 91: controlplane.v1.MutationContext
-	(*RoleImagePromotionReceipt)(nil),                        // 92: controlplane.v1.RoleImagePromotionReceipt
+	(*RoleBaseDockerfile)(nil),                               // 17: controlplane.v1.RoleBaseDockerfile
+	(*RoleEnvironmentSelection)(nil),                         // 18: controlplane.v1.RoleEnvironmentSelection
+	(*ListRoleEnvironmentsRequest)(nil),                      // 19: controlplane.v1.ListRoleEnvironmentsRequest
+	(*ListRoleEnvironmentsResponse)(nil),                     // 20: controlplane.v1.ListRoleEnvironmentsResponse
+	(*RoleImageRecipeInput)(nil),                             // 21: controlplane.v1.RoleImageRecipeInput
+	(*RoleImageRecipe)(nil),                                  // 22: controlplane.v1.RoleImageRecipe
+	(*RoleImageManagedLineage)(nil),                          // 23: controlplane.v1.RoleImageManagedLineage
+	(*ImageBuild)(nil),                                       // 24: controlplane.v1.ImageBuild
+	(*ImageArtifact)(nil),                                    // 25: controlplane.v1.ImageArtifact
+	(*ListRoleImageRecipesRequest)(nil),                      // 26: controlplane.v1.ListRoleImageRecipesRequest
+	(*ListRoleImageRecipesResponse)(nil),                     // 27: controlplane.v1.ListRoleImageRecipesResponse
+	(*GetRoleImageRecipeRequest)(nil),                        // 28: controlplane.v1.GetRoleImageRecipeRequest
+	(*GetRoleImageRecipeResponse)(nil),                       // 29: controlplane.v1.GetRoleImageRecipeResponse
+	(*ManageRoleImageRecipeRequest)(nil),                     // 30: controlplane.v1.ManageRoleImageRecipeRequest
+	(*ManageRoleImageRecipeResponse)(nil),                    // 31: controlplane.v1.ManageRoleImageRecipeResponse
+	(*ListOrganizationRoleImageRecipesRequest)(nil),          // 32: controlplane.v1.ListOrganizationRoleImageRecipesRequest
+	(*ListOrganizationRoleImageRecipesResponse)(nil),         // 33: controlplane.v1.ListOrganizationRoleImageRecipesResponse
+	(*GetOrganizationRoleImageRecipeRequest)(nil),            // 34: controlplane.v1.GetOrganizationRoleImageRecipeRequest
+	(*GetOrganizationRoleImageRecipeResponse)(nil),           // 35: controlplane.v1.GetOrganizationRoleImageRecipeResponse
+	(*ManageOrganizationRoleImageRecipeRequest)(nil),         // 36: controlplane.v1.ManageOrganizationRoleImageRecipeRequest
+	(*ManageOrganizationRoleImageRecipeResponse)(nil),        // 37: controlplane.v1.ManageOrganizationRoleImageRecipeResponse
+	(*RequestOrganizationRoleImagePromotionRequest)(nil),     // 38: controlplane.v1.RequestOrganizationRoleImagePromotionRequest
+	(*RequestOrganizationRoleImagePromotionResponse)(nil),    // 39: controlplane.v1.RequestOrganizationRoleImagePromotionResponse
+	(*RoleImageBuildInput)(nil),                              // 40: controlplane.v1.RoleImageBuildInput
+	(*ClaimImageBuildRequest)(nil),                           // 41: controlplane.v1.ClaimImageBuildRequest
+	(*ClaimImageBuildResponse)(nil),                          // 42: controlplane.v1.ClaimImageBuildResponse
+	(*RenewImageBuildRequest)(nil),                           // 43: controlplane.v1.RenewImageBuildRequest
+	(*RenewImageBuildResponse)(nil),                          // 44: controlplane.v1.RenewImageBuildResponse
+	(*ReportImageBuildProgressRequest)(nil),                  // 45: controlplane.v1.ReportImageBuildProgressRequest
+	(*ReportImageBuildProgressResponse)(nil),                 // 46: controlplane.v1.ReportImageBuildProgressResponse
+	(*CompleteImageBuildRequest)(nil),                        // 47: controlplane.v1.CompleteImageBuildRequest
+	(*CompleteImageBuildResponse)(nil),                       // 48: controlplane.v1.CompleteImageBuildResponse
+	(*FailImageBuildRequest)(nil),                            // 49: controlplane.v1.FailImageBuildRequest
+	(*FailImageBuildResponse)(nil),                           // 50: controlplane.v1.FailImageBuildResponse
+	(*GetImageSupplyWorkAvailabilityRequest)(nil),            // 51: controlplane.v1.GetImageSupplyWorkAvailabilityRequest
+	(*GetImageSupplyWorkAvailabilityResponse)(nil),           // 52: controlplane.v1.GetImageSupplyWorkAvailabilityResponse
+	(*ClaimImageAdmissionRequest)(nil),                       // 53: controlplane.v1.ClaimImageAdmissionRequest
+	(*ClaimImageAdmissionResponse)(nil),                      // 54: controlplane.v1.ClaimImageAdmissionResponse
+	(*RecordImageAdmissionRequest)(nil),                      // 55: controlplane.v1.RecordImageAdmissionRequest
+	(*RecordImageAdmissionResponse)(nil),                     // 56: controlplane.v1.RecordImageAdmissionResponse
+	(*RoleImageAdmissionFailure)(nil),                        // 57: controlplane.v1.RoleImageAdmissionFailure
+	(*FailImageAdmissionRequest)(nil),                        // 58: controlplane.v1.FailImageAdmissionRequest
+	(*FailImageAdmissionResponse)(nil),                       // 59: controlplane.v1.FailImageAdmissionResponse
+	(*ExpireImageAdmissionClaimRequest)(nil),                 // 60: controlplane.v1.ExpireImageAdmissionClaimRequest
+	(*ExpireImageAdmissionClaimResponse)(nil),                // 61: controlplane.v1.ExpireImageAdmissionClaimResponse
+	(*GetImageAdmissionRecoveryTerminalRequest)(nil),         // 62: controlplane.v1.GetImageAdmissionRecoveryTerminalRequest
+	(*GetImageAdmissionRecoveryTerminalResponse)(nil),        // 63: controlplane.v1.GetImageAdmissionRecoveryTerminalResponse
+	(*GetImageAdmissionTerminalRequest)(nil),                 // 64: controlplane.v1.GetImageAdmissionTerminalRequest
+	(*GetImageAdmissionTerminalResponse)(nil),                // 65: controlplane.v1.GetImageAdmissionTerminalResponse
+	(*ClaimImagePromotionRequest)(nil),                       // 66: controlplane.v1.ClaimImagePromotionRequest
+	(*ClaimImagePromotionResponse)(nil),                      // 67: controlplane.v1.ClaimImagePromotionResponse
+	(*AuthorizeImagePromotionRequest)(nil),                   // 68: controlplane.v1.AuthorizeImagePromotionRequest
+	(*AuthorizeImagePromotionResponse)(nil),                  // 69: controlplane.v1.AuthorizeImagePromotionResponse
+	(*CompleteImagePromotionRequest)(nil),                    // 70: controlplane.v1.CompleteImagePromotionRequest
+	(*CompleteImagePromotionResponse)(nil),                   // 71: controlplane.v1.CompleteImagePromotionResponse
+	(*ImageVulnerabilitySeverityCount)(nil),                  // 72: controlplane.v1.ImageVulnerabilitySeverityCount
+	(*ImageVulnerabilityFinding)(nil),                        // 73: controlplane.v1.ImageVulnerabilityFinding
+	(*ImageVulnerabilityReport)(nil),                         // 74: controlplane.v1.ImageVulnerabilityReport
+	(*ImageAdmissionRiskDecision)(nil),                       // 75: controlplane.v1.ImageAdmissionRiskDecision
+	(*ImageAdmissionAttempt)(nil),                            // 76: controlplane.v1.ImageAdmissionAttempt
+	(*GetOrganizationImageVulnerabilityReportRequest)(nil),   // 77: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest
+	(*GetImageVulnerabilityReportRequest)(nil),               // 78: controlplane.v1.GetImageVulnerabilityReportRequest
+	(*GetOrganizationImageVulnerabilityReportResponse)(nil),  // 79: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse
+	(*GetImageVulnerabilityReportResponse)(nil),              // 80: controlplane.v1.GetImageVulnerabilityReportResponse
+	(*DecideOrganizationImageAdmissionRiskRequest)(nil),      // 81: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest
+	(*DecideImageAdmissionRiskRequest)(nil),                  // 82: controlplane.v1.DecideImageAdmissionRiskRequest
+	(*DecideOrganizationImageAdmissionRiskResponse)(nil),     // 83: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse
+	(*DecideImageAdmissionRiskResponse)(nil),                 // 84: controlplane.v1.DecideImageAdmissionRiskResponse
+	(*PageRequest)(nil),                                      // 85: controlplane.v1.PageRequest
+	(*RoleImageRecipeRevision)(nil),                          // 86: controlplane.v1.RoleImageRecipeRevision
+	(*PageInfo)(nil),                                         // 87: controlplane.v1.PageInfo
+	(*timestamppb.Timestamp)(nil),                            // 88: google.protobuf.Timestamp
+	(RuntimeResourceScopeKind)(0),                            // 89: controlplane.v1.RuntimeResourceScopeKind
+	(*RoleImageDeclaredProgram)(nil),                         // 90: controlplane.v1.RoleImageDeclaredProgram
+	(*ImageToolInventory)(nil),                               // 91: controlplane.v1.ImageToolInventory
+	(*MutationContext)(nil),                                  // 92: controlplane.v1.MutationContext
+	(*RoleImagePromotionReceipt)(nil),                        // 93: controlplane.v1.RoleImagePromotionReceipt
 }
 var file_controlplane_v1_role_images_proto_depIdxs = []int32{
-	84,  // 0: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest.page:type_name -> controlplane.v1.PageRequest
-	85,  // 1: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse.revisions:type_name -> controlplane.v1.RoleImageRecipeRevision
-	86,  // 2: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse.page:type_name -> controlplane.v1.PageInfo
+	85,  // 0: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest.page:type_name -> controlplane.v1.PageRequest
+	86,  // 1: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse.revisions:type_name -> controlplane.v1.RoleImageRecipeRevision
+	87,  // 2: controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse.page:type_name -> controlplane.v1.PageInfo
 	11,  // 3: controlplane.v1.RoleEnvironment.platforms:type_name -> controlplane.v1.RoleImagePlatform
-	16,  // 4: controlplane.v1.ListRoleEnvironmentsResponse.environments:type_name -> controlplane.v1.RoleEnvironment
-	11,  // 5: controlplane.v1.RoleImageRecipeInput.platforms:type_name -> controlplane.v1.RoleImagePlatform
-	14,  // 6: controlplane.v1.RoleImageRecipeInput.packages:type_name -> controlplane.v1.RoleImagePackage
-	15,  // 7: controlplane.v1.RoleImageRecipeInput.tools:type_name -> controlplane.v1.RoleImageTool
-	87,  // 8: controlplane.v1.RoleImageRecipe.created_at:type_name -> google.protobuf.Timestamp
-	87,  // 9: controlplane.v1.RoleImageRecipe.updated_at:type_name -> google.protobuf.Timestamp
-	17,  // 10: controlplane.v1.RoleImageRecipe.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
-	22,  // 11: controlplane.v1.RoleImageRecipe.managed_lineage:type_name -> controlplane.v1.RoleImageManagedLineage
-	88,  // 12: controlplane.v1.RoleImageRecipe.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	89,  // 13: controlplane.v1.RoleImageRecipe.declared_tools:type_name -> controlplane.v1.RoleImageDeclaredProgram
-	0,   // 14: controlplane.v1.ImageBuild.stage:type_name -> controlplane.v1.ImageBuildStage
-	87,  // 15: controlplane.v1.ImageBuild.lease_expires_at:type_name -> google.protobuf.Timestamp
-	87,  // 16: controlplane.v1.ImageBuild.created_at:type_name -> google.protobuf.Timestamp
-	87,  // 17: controlplane.v1.ImageBuild.updated_at:type_name -> google.protobuf.Timestamp
-	88,  // 18: controlplane.v1.ImageBuild.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	11,  // 19: controlplane.v1.ImageArtifact.platforms:type_name -> controlplane.v1.RoleImagePlatform
-	1,   // 20: controlplane.v1.ImageArtifact.admission_verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
-	87,  // 21: controlplane.v1.ImageArtifact.promoted_at:type_name -> google.protobuf.Timestamp
-	87,  // 22: controlplane.v1.ImageArtifact.created_at:type_name -> google.protobuf.Timestamp
-	87,  // 23: controlplane.v1.ImageArtifact.updated_at:type_name -> google.protobuf.Timestamp
-	15,  // 24: controlplane.v1.ImageArtifact.declared_tools:type_name -> controlplane.v1.RoleImageTool
-	2,   // 25: controlplane.v1.ImageArtifact.promotion_state:type_name -> controlplane.v1.ImagePromotionState
-	88,  // 26: controlplane.v1.ImageArtifact.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	90,  // 27: controlplane.v1.ImageArtifact.verified_tool_inventory:type_name -> controlplane.v1.ImageToolInventory
-	75,  // 28: controlplane.v1.ImageArtifact.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
-	74,  // 29: controlplane.v1.ImageArtifact.risk_decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
-	84,  // 30: controlplane.v1.ListRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
-	21,  // 31: controlplane.v1.ListRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
-	86,  // 32: controlplane.v1.ListRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
-	21,  // 33: controlplane.v1.GetRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 34: controlplane.v1.GetRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
-	24,  // 35: controlplane.v1.GetRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
-	24,  // 36: controlplane.v1.GetRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
-	56,  // 37: controlplane.v1.GetRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	91,  // 38: controlplane.v1.ManageRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
-	3,   // 39: controlplane.v1.ManageRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
-	17,  // 40: controlplane.v1.ManageRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
-	21,  // 41: controlplane.v1.ManageRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 42: controlplane.v1.ManageRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 43: controlplane.v1.ManageRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	84,  // 44: controlplane.v1.ListOrganizationRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
-	21,  // 45: controlplane.v1.ListOrganizationRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
-	86,  // 46: controlplane.v1.ListOrganizationRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
-	21,  // 47: controlplane.v1.GetOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 48: controlplane.v1.GetOrganizationRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
-	24,  // 49: controlplane.v1.GetOrganizationRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
-	24,  // 50: controlplane.v1.GetOrganizationRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
-	56,  // 51: controlplane.v1.GetOrganizationRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	91,  // 52: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
-	3,   // 53: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
-	17,  // 54: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
-	21,  // 55: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
-	23,  // 56: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 57: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	91,  // 58: controlplane.v1.RequestOrganizationRoleImagePromotionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	92,  // 59: controlplane.v1.RequestOrganizationRoleImagePromotionResponse.receipt:type_name -> controlplane.v1.RoleImagePromotionReceipt
-	11,  // 60: controlplane.v1.RoleImageBuildInput.platforms:type_name -> controlplane.v1.RoleImagePlatform
-	14,  // 61: controlplane.v1.RoleImageBuildInput.packages:type_name -> controlplane.v1.RoleImagePackage
-	15,  // 62: controlplane.v1.RoleImageBuildInput.tools:type_name -> controlplane.v1.RoleImageTool
-	88,  // 63: controlplane.v1.RoleImageBuildInput.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	23,  // 64: controlplane.v1.ClaimImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	39,  // 65: controlplane.v1.ClaimImageBuildResponse.input:type_name -> controlplane.v1.RoleImageBuildInput
-	87,  // 66: controlplane.v1.ClaimImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
-	23,  // 67: controlplane.v1.RenewImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	87,  // 68: controlplane.v1.RenewImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
-	0,   // 69: controlplane.v1.ReportImageBuildProgressRequest.stage:type_name -> controlplane.v1.ImageBuildStage
-	23,  // 70: controlplane.v1.ReportImageBuildProgressResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	23,  // 71: controlplane.v1.CompleteImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 72: controlplane.v1.CompleteImageBuildResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	23,  // 73: controlplane.v1.FailImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
-	24,  // 74: controlplane.v1.ClaimImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	87,  // 75: controlplane.v1.ClaimImageAdmissionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
-	1,   // 76: controlplane.v1.RecordImageAdmissionRequest.verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
-	24,  // 77: controlplane.v1.RecordImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	88,  // 78: controlplane.v1.RoleImageAdmissionFailure.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	56,  // 79: controlplane.v1.FailImageAdmissionResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	56,  // 80: controlplane.v1.ExpireImageAdmissionClaimResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
-	64,  // 81: controlplane.v1.GetImageAdmissionRecoveryTerminalResponse.terminal_proof:type_name -> controlplane.v1.GetImageAdmissionTerminalResponse
-	4,   // 82: controlplane.v1.GetImageAdmissionTerminalResponse.terminal_state:type_name -> controlplane.v1.ImageAdmissionTerminalState
-	24,  // 83: controlplane.v1.GetImageAdmissionTerminalResponse.claimed_artifact:type_name -> controlplane.v1.ImageArtifact
-	24,  // 84: controlplane.v1.ClaimImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	87,  // 85: controlplane.v1.ClaimImagePromotionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
-	24,  // 86: controlplane.v1.AuthorizeImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	87,  // 87: controlplane.v1.AuthorizeImagePromotionResponse.authorization_expires_at:type_name -> google.protobuf.Timestamp
-	24,  // 88: controlplane.v1.CompleteImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
-	5,   // 89: controlplane.v1.ImageVulnerabilitySeverityCount.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	6,   // 90: controlplane.v1.ImageVulnerabilityFinding.advisory_kind:type_name -> controlplane.v1.ImageVulnerabilityAdvisoryKind
-	5,   // 91: controlplane.v1.ImageVulnerabilityFinding.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	7,   // 92: controlplane.v1.ImageVulnerabilityFinding.fix_state:type_name -> controlplane.v1.ImageVulnerabilityFixState
-	88,  // 93: controlplane.v1.ImageVulnerabilityReport.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	8,   // 94: controlplane.v1.ImageVulnerabilityReport.state:type_name -> controlplane.v1.ImageVulnerabilityReportState
-	71,  // 95: controlplane.v1.ImageVulnerabilityReport.severity_counts:type_name -> controlplane.v1.ImageVulnerabilitySeverityCount
-	9,   // 96: controlplane.v1.ImageAdmissionRiskDecision.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
-	87,  // 97: controlplane.v1.ImageAdmissionRiskDecision.decided_at:type_name -> google.protobuf.Timestamp
-	88,  // 98: controlplane.v1.ImageAdmissionRiskDecision.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	10,  // 99: controlplane.v1.ImageAdmissionAttempt.state:type_name -> controlplane.v1.ImageAdmissionAttemptState
-	84,  // 100: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
-	5,   // 101: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	84,  // 102: controlplane.v1.GetImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
-	5,   // 103: controlplane.v1.GetImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
-	73,  // 104: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
-	72,  // 105: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
-	86,  // 106: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
-	73,  // 107: controlplane.v1.GetImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
-	72,  // 108: controlplane.v1.GetImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
-	86,  // 109: controlplane.v1.GetImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
-	91,  // 110: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
-	9,   // 111: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
-	91,  // 112: controlplane.v1.DecideImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
-	9,   // 113: controlplane.v1.DecideImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
-	74,  // 114: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
-	75,  // 115: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
-	24,  // 116: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
-	74,  // 117: controlplane.v1.DecideImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
-	75,  // 118: controlplane.v1.DecideImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
-	24,  // 119: controlplane.v1.DecideImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
-	18,  // 120: controlplane.v1.RoleImageService.ListRoleEnvironments:input_type -> controlplane.v1.ListRoleEnvironmentsRequest
-	25,  // 121: controlplane.v1.RoleImageService.ListRoleImageRecipes:input_type -> controlplane.v1.ListRoleImageRecipesRequest
-	27,  // 122: controlplane.v1.RoleImageService.GetRoleImageRecipe:input_type -> controlplane.v1.GetRoleImageRecipeRequest
-	29,  // 123: controlplane.v1.RoleImageService.ManageRoleImageRecipe:input_type -> controlplane.v1.ManageRoleImageRecipeRequest
-	31,  // 124: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:input_type -> controlplane.v1.ListOrganizationRoleImageRecipesRequest
-	33,  // 125: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:input_type -> controlplane.v1.GetOrganizationRoleImageRecipeRequest
-	12,  // 126: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:input_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest
-	35,  // 127: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:input_type -> controlplane.v1.ManageOrganizationRoleImageRecipeRequest
-	37,  // 128: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:input_type -> controlplane.v1.RequestOrganizationRoleImagePromotionRequest
-	76,  // 129: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:input_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportRequest
-	77,  // 130: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:input_type -> controlplane.v1.GetImageVulnerabilityReportRequest
-	80,  // 131: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:input_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskRequest
-	81,  // 132: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:input_type -> controlplane.v1.DecideImageAdmissionRiskRequest
-	40,  // 133: controlplane.v1.RoleImageService.ClaimImageBuild:input_type -> controlplane.v1.ClaimImageBuildRequest
-	42,  // 134: controlplane.v1.RoleImageService.RenewImageBuild:input_type -> controlplane.v1.RenewImageBuildRequest
-	44,  // 135: controlplane.v1.RoleImageService.ReportImageBuildProgress:input_type -> controlplane.v1.ReportImageBuildProgressRequest
-	46,  // 136: controlplane.v1.RoleImageService.CompleteImageBuild:input_type -> controlplane.v1.CompleteImageBuildRequest
-	48,  // 137: controlplane.v1.RoleImageService.FailImageBuild:input_type -> controlplane.v1.FailImageBuildRequest
-	50,  // 138: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:input_type -> controlplane.v1.GetImageSupplyWorkAvailabilityRequest
-	52,  // 139: controlplane.v1.RoleImageService.ClaimImageAdmission:input_type -> controlplane.v1.ClaimImageAdmissionRequest
-	54,  // 140: controlplane.v1.RoleImageService.RecordImageAdmission:input_type -> controlplane.v1.RecordImageAdmissionRequest
-	57,  // 141: controlplane.v1.RoleImageService.FailImageAdmission:input_type -> controlplane.v1.FailImageAdmissionRequest
-	59,  // 142: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:input_type -> controlplane.v1.ExpireImageAdmissionClaimRequest
-	63,  // 143: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:input_type -> controlplane.v1.GetImageAdmissionTerminalRequest
-	61,  // 144: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:input_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalRequest
-	65,  // 145: controlplane.v1.RoleImageService.ClaimImagePromotion:input_type -> controlplane.v1.ClaimImagePromotionRequest
-	67,  // 146: controlplane.v1.RoleImageService.AuthorizeImagePromotion:input_type -> controlplane.v1.AuthorizeImagePromotionRequest
-	69,  // 147: controlplane.v1.RoleImageService.CompleteImagePromotion:input_type -> controlplane.v1.CompleteImagePromotionRequest
-	19,  // 148: controlplane.v1.RoleImageService.ListRoleEnvironments:output_type -> controlplane.v1.ListRoleEnvironmentsResponse
-	26,  // 149: controlplane.v1.RoleImageService.ListRoleImageRecipes:output_type -> controlplane.v1.ListRoleImageRecipesResponse
-	28,  // 150: controlplane.v1.RoleImageService.GetRoleImageRecipe:output_type -> controlplane.v1.GetRoleImageRecipeResponse
-	30,  // 151: controlplane.v1.RoleImageService.ManageRoleImageRecipe:output_type -> controlplane.v1.ManageRoleImageRecipeResponse
-	32,  // 152: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:output_type -> controlplane.v1.ListOrganizationRoleImageRecipesResponse
-	34,  // 153: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:output_type -> controlplane.v1.GetOrganizationRoleImageRecipeResponse
-	13,  // 154: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:output_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse
-	36,  // 155: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:output_type -> controlplane.v1.ManageOrganizationRoleImageRecipeResponse
-	38,  // 156: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:output_type -> controlplane.v1.RequestOrganizationRoleImagePromotionResponse
-	78,  // 157: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:output_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportResponse
-	79,  // 158: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:output_type -> controlplane.v1.GetImageVulnerabilityReportResponse
-	82,  // 159: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:output_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskResponse
-	83,  // 160: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:output_type -> controlplane.v1.DecideImageAdmissionRiskResponse
-	41,  // 161: controlplane.v1.RoleImageService.ClaimImageBuild:output_type -> controlplane.v1.ClaimImageBuildResponse
-	43,  // 162: controlplane.v1.RoleImageService.RenewImageBuild:output_type -> controlplane.v1.RenewImageBuildResponse
-	45,  // 163: controlplane.v1.RoleImageService.ReportImageBuildProgress:output_type -> controlplane.v1.ReportImageBuildProgressResponse
-	47,  // 164: controlplane.v1.RoleImageService.CompleteImageBuild:output_type -> controlplane.v1.CompleteImageBuildResponse
-	49,  // 165: controlplane.v1.RoleImageService.FailImageBuild:output_type -> controlplane.v1.FailImageBuildResponse
-	51,  // 166: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:output_type -> controlplane.v1.GetImageSupplyWorkAvailabilityResponse
-	53,  // 167: controlplane.v1.RoleImageService.ClaimImageAdmission:output_type -> controlplane.v1.ClaimImageAdmissionResponse
-	55,  // 168: controlplane.v1.RoleImageService.RecordImageAdmission:output_type -> controlplane.v1.RecordImageAdmissionResponse
-	58,  // 169: controlplane.v1.RoleImageService.FailImageAdmission:output_type -> controlplane.v1.FailImageAdmissionResponse
-	60,  // 170: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:output_type -> controlplane.v1.ExpireImageAdmissionClaimResponse
-	64,  // 171: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:output_type -> controlplane.v1.GetImageAdmissionTerminalResponse
-	62,  // 172: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:output_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalResponse
-	66,  // 173: controlplane.v1.RoleImageService.ClaimImagePromotion:output_type -> controlplane.v1.ClaimImagePromotionResponse
-	68,  // 174: controlplane.v1.RoleImageService.AuthorizeImagePromotion:output_type -> controlplane.v1.AuthorizeImagePromotionResponse
-	70,  // 175: controlplane.v1.RoleImageService.CompleteImagePromotion:output_type -> controlplane.v1.CompleteImagePromotionResponse
-	148, // [148:176] is the sub-list for method output_type
-	120, // [120:148] is the sub-list for method input_type
-	120, // [120:120] is the sub-list for extension type_name
-	120, // [120:120] is the sub-list for extension extendee
-	0,   // [0:120] is the sub-list for field type_name
+	17,  // 4: controlplane.v1.RoleEnvironment.base_dockerfile:type_name -> controlplane.v1.RoleBaseDockerfile
+	16,  // 5: controlplane.v1.ListRoleEnvironmentsResponse.environments:type_name -> controlplane.v1.RoleEnvironment
+	11,  // 6: controlplane.v1.RoleImageRecipeInput.platforms:type_name -> controlplane.v1.RoleImagePlatform
+	14,  // 7: controlplane.v1.RoleImageRecipeInput.packages:type_name -> controlplane.v1.RoleImagePackage
+	15,  // 8: controlplane.v1.RoleImageRecipeInput.tools:type_name -> controlplane.v1.RoleImageTool
+	88,  // 9: controlplane.v1.RoleImageRecipe.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 10: controlplane.v1.RoleImageRecipe.updated_at:type_name -> google.protobuf.Timestamp
+	18,  // 11: controlplane.v1.RoleImageRecipe.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
+	23,  // 12: controlplane.v1.RoleImageRecipe.managed_lineage:type_name -> controlplane.v1.RoleImageManagedLineage
+	89,  // 13: controlplane.v1.RoleImageRecipe.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	90,  // 14: controlplane.v1.RoleImageRecipe.declared_tools:type_name -> controlplane.v1.RoleImageDeclaredProgram
+	0,   // 15: controlplane.v1.ImageBuild.stage:type_name -> controlplane.v1.ImageBuildStage
+	88,  // 16: controlplane.v1.ImageBuild.lease_expires_at:type_name -> google.protobuf.Timestamp
+	88,  // 17: controlplane.v1.ImageBuild.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 18: controlplane.v1.ImageBuild.updated_at:type_name -> google.protobuf.Timestamp
+	89,  // 19: controlplane.v1.ImageBuild.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	11,  // 20: controlplane.v1.ImageArtifact.platforms:type_name -> controlplane.v1.RoleImagePlatform
+	1,   // 21: controlplane.v1.ImageArtifact.admission_verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
+	88,  // 22: controlplane.v1.ImageArtifact.promoted_at:type_name -> google.protobuf.Timestamp
+	88,  // 23: controlplane.v1.ImageArtifact.created_at:type_name -> google.protobuf.Timestamp
+	88,  // 24: controlplane.v1.ImageArtifact.updated_at:type_name -> google.protobuf.Timestamp
+	15,  // 25: controlplane.v1.ImageArtifact.declared_tools:type_name -> controlplane.v1.RoleImageTool
+	2,   // 26: controlplane.v1.ImageArtifact.promotion_state:type_name -> controlplane.v1.ImagePromotionState
+	89,  // 27: controlplane.v1.ImageArtifact.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	91,  // 28: controlplane.v1.ImageArtifact.verified_tool_inventory:type_name -> controlplane.v1.ImageToolInventory
+	76,  // 29: controlplane.v1.ImageArtifact.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
+	75,  // 30: controlplane.v1.ImageArtifact.risk_decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
+	85,  // 31: controlplane.v1.ListRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
+	22,  // 32: controlplane.v1.ListRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
+	87,  // 33: controlplane.v1.ListRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
+	22,  // 34: controlplane.v1.GetRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	24,  // 35: controlplane.v1.GetRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
+	25,  // 36: controlplane.v1.GetRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
+	25,  // 37: controlplane.v1.GetRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
+	57,  // 38: controlplane.v1.GetRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	92,  // 39: controlplane.v1.ManageRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
+	3,   // 40: controlplane.v1.ManageRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
+	18,  // 41: controlplane.v1.ManageRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
+	22,  // 42: controlplane.v1.ManageRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	24,  // 43: controlplane.v1.ManageRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	25,  // 44: controlplane.v1.ManageRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	85,  // 45: controlplane.v1.ListOrganizationRoleImageRecipesRequest.page:type_name -> controlplane.v1.PageRequest
+	22,  // 46: controlplane.v1.ListOrganizationRoleImageRecipesResponse.recipes:type_name -> controlplane.v1.RoleImageRecipe
+	87,  // 47: controlplane.v1.ListOrganizationRoleImageRecipesResponse.page:type_name -> controlplane.v1.PageInfo
+	22,  // 48: controlplane.v1.GetOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	24,  // 49: controlplane.v1.GetOrganizationRoleImageRecipeResponse.builds:type_name -> controlplane.v1.ImageBuild
+	25,  // 50: controlplane.v1.GetOrganizationRoleImageRecipeResponse.active_artifact:type_name -> controlplane.v1.ImageArtifact
+	25,  // 51: controlplane.v1.GetOrganizationRoleImageRecipeResponse.promotion_candidate:type_name -> controlplane.v1.ImageArtifact
+	57,  // 52: controlplane.v1.GetOrganizationRoleImageRecipeResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	92,  // 53: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.mutation:type_name -> controlplane.v1.MutationContext
+	3,   // 54: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.action:type_name -> controlplane.v1.RoleImageRecipeAction
+	18,  // 55: controlplane.v1.ManageOrganizationRoleImageRecipeRequest.environment:type_name -> controlplane.v1.RoleEnvironmentSelection
+	22,  // 56: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.recipe:type_name -> controlplane.v1.RoleImageRecipe
+	24,  // 57: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	25,  // 58: controlplane.v1.ManageOrganizationRoleImageRecipeResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	92,  // 59: controlplane.v1.RequestOrganizationRoleImagePromotionRequest.mutation:type_name -> controlplane.v1.MutationContext
+	93,  // 60: controlplane.v1.RequestOrganizationRoleImagePromotionResponse.receipt:type_name -> controlplane.v1.RoleImagePromotionReceipt
+	11,  // 61: controlplane.v1.RoleImageBuildInput.platforms:type_name -> controlplane.v1.RoleImagePlatform
+	14,  // 62: controlplane.v1.RoleImageBuildInput.packages:type_name -> controlplane.v1.RoleImagePackage
+	15,  // 63: controlplane.v1.RoleImageBuildInput.tools:type_name -> controlplane.v1.RoleImageTool
+	89,  // 64: controlplane.v1.RoleImageBuildInput.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	24,  // 65: controlplane.v1.ClaimImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	40,  // 66: controlplane.v1.ClaimImageBuildResponse.input:type_name -> controlplane.v1.RoleImageBuildInput
+	88,  // 67: controlplane.v1.ClaimImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
+	24,  // 68: controlplane.v1.RenewImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	88,  // 69: controlplane.v1.RenewImageBuildResponse.lease_expires_at:type_name -> google.protobuf.Timestamp
+	0,   // 70: controlplane.v1.ReportImageBuildProgressRequest.stage:type_name -> controlplane.v1.ImageBuildStage
+	24,  // 71: controlplane.v1.ReportImageBuildProgressResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	24,  // 72: controlplane.v1.CompleteImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	25,  // 73: controlplane.v1.CompleteImageBuildResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	24,  // 74: controlplane.v1.FailImageBuildResponse.image_build:type_name -> controlplane.v1.ImageBuild
+	25,  // 75: controlplane.v1.ClaimImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	88,  // 76: controlplane.v1.ClaimImageAdmissionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
+	1,   // 77: controlplane.v1.RecordImageAdmissionRequest.verdict:type_name -> controlplane.v1.ImageAdmissionVerdict
+	25,  // 78: controlplane.v1.RecordImageAdmissionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	89,  // 79: controlplane.v1.RoleImageAdmissionFailure.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	57,  // 80: controlplane.v1.FailImageAdmissionResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	57,  // 81: controlplane.v1.ExpireImageAdmissionClaimResponse.admission_failure:type_name -> controlplane.v1.RoleImageAdmissionFailure
+	65,  // 82: controlplane.v1.GetImageAdmissionRecoveryTerminalResponse.terminal_proof:type_name -> controlplane.v1.GetImageAdmissionTerminalResponse
+	4,   // 83: controlplane.v1.GetImageAdmissionTerminalResponse.terminal_state:type_name -> controlplane.v1.ImageAdmissionTerminalState
+	25,  // 84: controlplane.v1.GetImageAdmissionTerminalResponse.claimed_artifact:type_name -> controlplane.v1.ImageArtifact
+	25,  // 85: controlplane.v1.ClaimImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	88,  // 86: controlplane.v1.ClaimImagePromotionResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
+	25,  // 87: controlplane.v1.AuthorizeImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	88,  // 88: controlplane.v1.AuthorizeImagePromotionResponse.authorization_expires_at:type_name -> google.protobuf.Timestamp
+	25,  // 89: controlplane.v1.CompleteImagePromotionResponse.image_artifact:type_name -> controlplane.v1.ImageArtifact
+	5,   // 90: controlplane.v1.ImageVulnerabilitySeverityCount.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	6,   // 91: controlplane.v1.ImageVulnerabilityFinding.advisory_kind:type_name -> controlplane.v1.ImageVulnerabilityAdvisoryKind
+	5,   // 92: controlplane.v1.ImageVulnerabilityFinding.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	7,   // 93: controlplane.v1.ImageVulnerabilityFinding.fix_state:type_name -> controlplane.v1.ImageVulnerabilityFixState
+	89,  // 94: controlplane.v1.ImageVulnerabilityReport.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	8,   // 95: controlplane.v1.ImageVulnerabilityReport.state:type_name -> controlplane.v1.ImageVulnerabilityReportState
+	72,  // 96: controlplane.v1.ImageVulnerabilityReport.severity_counts:type_name -> controlplane.v1.ImageVulnerabilitySeverityCount
+	9,   // 97: controlplane.v1.ImageAdmissionRiskDecision.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
+	88,  // 98: controlplane.v1.ImageAdmissionRiskDecision.decided_at:type_name -> google.protobuf.Timestamp
+	89,  // 99: controlplane.v1.ImageAdmissionRiskDecision.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
+	10,  // 100: controlplane.v1.ImageAdmissionAttempt.state:type_name -> controlplane.v1.ImageAdmissionAttemptState
+	85,  // 101: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
+	5,   // 102: controlplane.v1.GetOrganizationImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	85,  // 103: controlplane.v1.GetImageVulnerabilityReportRequest.page:type_name -> controlplane.v1.PageRequest
+	5,   // 104: controlplane.v1.GetImageVulnerabilityReportRequest.severity:type_name -> controlplane.v1.ImageVulnerabilitySeverity
+	74,  // 105: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
+	73,  // 106: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
+	87,  // 107: controlplane.v1.GetOrganizationImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
+	74,  // 108: controlplane.v1.GetImageVulnerabilityReportResponse.report:type_name -> controlplane.v1.ImageVulnerabilityReport
+	73,  // 109: controlplane.v1.GetImageVulnerabilityReportResponse.findings:type_name -> controlplane.v1.ImageVulnerabilityFinding
+	87,  // 110: controlplane.v1.GetImageVulnerabilityReportResponse.page:type_name -> controlplane.v1.PageInfo
+	92,  // 111: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
+	9,   // 112: controlplane.v1.DecideOrganizationImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
+	92,  // 113: controlplane.v1.DecideImageAdmissionRiskRequest.mutation:type_name -> controlplane.v1.MutationContext
+	9,   // 114: controlplane.v1.DecideImageAdmissionRiskRequest.action:type_name -> controlplane.v1.ImageAdmissionRiskAction
+	75,  // 115: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
+	76,  // 116: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
+	25,  // 117: controlplane.v1.DecideOrganizationImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
+	75,  // 118: controlplane.v1.DecideImageAdmissionRiskResponse.decision:type_name -> controlplane.v1.ImageAdmissionRiskDecision
+	76,  // 119: controlplane.v1.DecideImageAdmissionRiskResponse.admission_attempt:type_name -> controlplane.v1.ImageAdmissionAttempt
+	25,  // 120: controlplane.v1.DecideImageAdmissionRiskResponse.artifact:type_name -> controlplane.v1.ImageArtifact
+	19,  // 121: controlplane.v1.RoleImageService.ListRoleEnvironments:input_type -> controlplane.v1.ListRoleEnvironmentsRequest
+	26,  // 122: controlplane.v1.RoleImageService.ListRoleImageRecipes:input_type -> controlplane.v1.ListRoleImageRecipesRequest
+	28,  // 123: controlplane.v1.RoleImageService.GetRoleImageRecipe:input_type -> controlplane.v1.GetRoleImageRecipeRequest
+	30,  // 124: controlplane.v1.RoleImageService.ManageRoleImageRecipe:input_type -> controlplane.v1.ManageRoleImageRecipeRequest
+	32,  // 125: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:input_type -> controlplane.v1.ListOrganizationRoleImageRecipesRequest
+	34,  // 126: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:input_type -> controlplane.v1.GetOrganizationRoleImageRecipeRequest
+	12,  // 127: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:input_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsRequest
+	36,  // 128: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:input_type -> controlplane.v1.ManageOrganizationRoleImageRecipeRequest
+	38,  // 129: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:input_type -> controlplane.v1.RequestOrganizationRoleImagePromotionRequest
+	77,  // 130: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:input_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportRequest
+	78,  // 131: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:input_type -> controlplane.v1.GetImageVulnerabilityReportRequest
+	81,  // 132: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:input_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskRequest
+	82,  // 133: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:input_type -> controlplane.v1.DecideImageAdmissionRiskRequest
+	41,  // 134: controlplane.v1.RoleImageService.ClaimImageBuild:input_type -> controlplane.v1.ClaimImageBuildRequest
+	43,  // 135: controlplane.v1.RoleImageService.RenewImageBuild:input_type -> controlplane.v1.RenewImageBuildRequest
+	45,  // 136: controlplane.v1.RoleImageService.ReportImageBuildProgress:input_type -> controlplane.v1.ReportImageBuildProgressRequest
+	47,  // 137: controlplane.v1.RoleImageService.CompleteImageBuild:input_type -> controlplane.v1.CompleteImageBuildRequest
+	49,  // 138: controlplane.v1.RoleImageService.FailImageBuild:input_type -> controlplane.v1.FailImageBuildRequest
+	51,  // 139: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:input_type -> controlplane.v1.GetImageSupplyWorkAvailabilityRequest
+	53,  // 140: controlplane.v1.RoleImageService.ClaimImageAdmission:input_type -> controlplane.v1.ClaimImageAdmissionRequest
+	55,  // 141: controlplane.v1.RoleImageService.RecordImageAdmission:input_type -> controlplane.v1.RecordImageAdmissionRequest
+	58,  // 142: controlplane.v1.RoleImageService.FailImageAdmission:input_type -> controlplane.v1.FailImageAdmissionRequest
+	60,  // 143: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:input_type -> controlplane.v1.ExpireImageAdmissionClaimRequest
+	64,  // 144: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:input_type -> controlplane.v1.GetImageAdmissionTerminalRequest
+	62,  // 145: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:input_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalRequest
+	66,  // 146: controlplane.v1.RoleImageService.ClaimImagePromotion:input_type -> controlplane.v1.ClaimImagePromotionRequest
+	68,  // 147: controlplane.v1.RoleImageService.AuthorizeImagePromotion:input_type -> controlplane.v1.AuthorizeImagePromotionRequest
+	70,  // 148: controlplane.v1.RoleImageService.CompleteImagePromotion:input_type -> controlplane.v1.CompleteImagePromotionRequest
+	20,  // 149: controlplane.v1.RoleImageService.ListRoleEnvironments:output_type -> controlplane.v1.ListRoleEnvironmentsResponse
+	27,  // 150: controlplane.v1.RoleImageService.ListRoleImageRecipes:output_type -> controlplane.v1.ListRoleImageRecipesResponse
+	29,  // 151: controlplane.v1.RoleImageService.GetRoleImageRecipe:output_type -> controlplane.v1.GetRoleImageRecipeResponse
+	31,  // 152: controlplane.v1.RoleImageService.ManageRoleImageRecipe:output_type -> controlplane.v1.ManageRoleImageRecipeResponse
+	33,  // 153: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipes:output_type -> controlplane.v1.ListOrganizationRoleImageRecipesResponse
+	35,  // 154: controlplane.v1.RoleImageService.GetOrganizationRoleImageRecipe:output_type -> controlplane.v1.GetOrganizationRoleImageRecipeResponse
+	13,  // 155: controlplane.v1.RoleImageService.ListOrganizationRoleImageRecipeRevisions:output_type -> controlplane.v1.ListOrganizationRoleImageRecipeRevisionsResponse
+	37,  // 156: controlplane.v1.RoleImageService.ManageOrganizationRoleImageRecipe:output_type -> controlplane.v1.ManageOrganizationRoleImageRecipeResponse
+	39,  // 157: controlplane.v1.RoleImageService.RequestOrganizationRoleImagePromotion:output_type -> controlplane.v1.RequestOrganizationRoleImagePromotionResponse
+	79,  // 158: controlplane.v1.RoleImageService.GetOrganizationImageVulnerabilityReport:output_type -> controlplane.v1.GetOrganizationImageVulnerabilityReportResponse
+	80,  // 159: controlplane.v1.RoleImageService.GetImageVulnerabilityReport:output_type -> controlplane.v1.GetImageVulnerabilityReportResponse
+	83,  // 160: controlplane.v1.RoleImageService.DecideOrganizationImageAdmissionRisk:output_type -> controlplane.v1.DecideOrganizationImageAdmissionRiskResponse
+	84,  // 161: controlplane.v1.RoleImageService.DecideImageAdmissionRisk:output_type -> controlplane.v1.DecideImageAdmissionRiskResponse
+	42,  // 162: controlplane.v1.RoleImageService.ClaimImageBuild:output_type -> controlplane.v1.ClaimImageBuildResponse
+	44,  // 163: controlplane.v1.RoleImageService.RenewImageBuild:output_type -> controlplane.v1.RenewImageBuildResponse
+	46,  // 164: controlplane.v1.RoleImageService.ReportImageBuildProgress:output_type -> controlplane.v1.ReportImageBuildProgressResponse
+	48,  // 165: controlplane.v1.RoleImageService.CompleteImageBuild:output_type -> controlplane.v1.CompleteImageBuildResponse
+	50,  // 166: controlplane.v1.RoleImageService.FailImageBuild:output_type -> controlplane.v1.FailImageBuildResponse
+	52,  // 167: controlplane.v1.RoleImageService.GetImageSupplyWorkAvailability:output_type -> controlplane.v1.GetImageSupplyWorkAvailabilityResponse
+	54,  // 168: controlplane.v1.RoleImageService.ClaimImageAdmission:output_type -> controlplane.v1.ClaimImageAdmissionResponse
+	56,  // 169: controlplane.v1.RoleImageService.RecordImageAdmission:output_type -> controlplane.v1.RecordImageAdmissionResponse
+	59,  // 170: controlplane.v1.RoleImageService.FailImageAdmission:output_type -> controlplane.v1.FailImageAdmissionResponse
+	61,  // 171: controlplane.v1.RoleImageService.ExpireImageAdmissionClaim:output_type -> controlplane.v1.ExpireImageAdmissionClaimResponse
+	65,  // 172: controlplane.v1.RoleImageService.GetImageAdmissionTerminal:output_type -> controlplane.v1.GetImageAdmissionTerminalResponse
+	63,  // 173: controlplane.v1.RoleImageService.GetImageAdmissionRecoveryTerminal:output_type -> controlplane.v1.GetImageAdmissionRecoveryTerminalResponse
+	67,  // 174: controlplane.v1.RoleImageService.ClaimImagePromotion:output_type -> controlplane.v1.ClaimImagePromotionResponse
+	69,  // 175: controlplane.v1.RoleImageService.AuthorizeImagePromotion:output_type -> controlplane.v1.AuthorizeImagePromotionResponse
+	71,  // 176: controlplane.v1.RoleImageService.CompleteImagePromotion:output_type -> controlplane.v1.CompleteImagePromotionResponse
+	149, // [149:177] is the sub-list for method output_type
+	121, // [121:149] is the sub-list for method input_type
+	121, // [121:121] is the sub-list for extension type_name
+	121, // [121:121] is the sub-list for extension extendee
+	0,   // [0:121] is the sub-list for field type_name
 }
 
 func init() { file_controlplane_v1_role_images_proto_init() }
@@ -9284,15 +9390,15 @@ func file_controlplane_v1_role_images_proto_init() {
 		return
 	}
 	file_controlplane_v1_control_plane_proto_init()
-	file_controlplane_v1_role_images_proto_msgTypes[65].OneofWrappers = []any{}
 	file_controlplane_v1_role_images_proto_msgTypes[66].OneofWrappers = []any{}
+	file_controlplane_v1_role_images_proto_msgTypes[67].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_controlplane_v1_role_images_proto_rawDesc), len(file_controlplane_v1_role_images_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   73,
+			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

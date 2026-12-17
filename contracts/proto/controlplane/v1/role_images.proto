@@ -93,6 +93,18 @@ message RoleEnvironment {
   string unavailable_message_key = 8;
   bool custom_installation_allowed = 9;
   string dockerfile_template = 10;
+  RoleBaseDockerfile base_dockerfile = 11;
+  string platform_dockerfile_template = 12;
+}
+
+// Публичный исходник платформы для конкретного OCI-манифеста.
+// Не участвует в выборе базы или проверке допуска на сборку.
+message RoleBaseDockerfile {
+  string image_digest = 1;
+  string source_revision = 2;
+  string dockerfile_sha256 = 3;
+  string target = 4;
+  string dockerfile = 5;
 }
 
 message RoleEnvironmentSelection {

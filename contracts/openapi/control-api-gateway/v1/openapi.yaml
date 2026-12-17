@@ -17215,6 +17215,22 @@ components:
           { type: string, pattern: "^[a-z][a-z0-9.-]*$", maxLength: 100 }
         customInstallationAllowed: { type: boolean }
         dockerfileTemplate: { type: string, minLength: 1, maxLength: 262144 }
+        baseDockerfile: { $ref: "#/components/schemas/RoleBaseDockerfile" }
+        platformDockerfileTemplate:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: Защитные этапы платформы с обозначениями ещё не вычисленных параметров
+    RoleBaseDockerfile:
+      type: object
+      additionalProperties: false
+      required: [imageDigest, sourceRevision, dockerfileSha256, target, dockerfile]
+      properties:
+        imageDigest: { type: string, pattern: "^sha256:[a-f0-9]{64}$" }
+        sourceRevision: { type: string, pattern: "^[a-f0-9]{40}$" }
+        dockerfileSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        target: { type: string, enum: [local-runtime, full-runtime, default-runtime] }
+        dockerfile: { type: string, minLength: 1, maxLength: 262144 }
     RoleEnvironmentPage:
       type: object
       additionalProperties: false
