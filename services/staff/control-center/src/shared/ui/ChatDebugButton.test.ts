@@ -15,7 +15,7 @@ it.each([false, true])(
     }).use(i18n);
     const html = await renderToString(app);
     expect(html).toContain('type="button"');
-    expect(html).toContain(`aria-pressed="${enabled}"`);
+    expect(html).toContain(`aria-pressed="${String(enabled)}"`);
     expect(html).toContain(`aria-label="${i18n.global.t("runs.debugMode")}"`);
     expect(html).toContain("<svg");
     expect(html).not.toContain("<input");

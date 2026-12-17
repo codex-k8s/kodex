@@ -632,14 +632,14 @@ const actionNodes = computed(() =>
 const chatQueueMessage = computed(() =>
   safeRuntimeText(runtimeQueueMessage(actionRun.value, actionNodes.value)),
 );
-const launchNotice = computed(() =>
-  fullChat.value
-    ? (chatQueueMessage.value ??
-      safeRuntimeText(
-        runtimeStartupMessage(actionRun.value, actionNodes.value),
-      ))
-    : undefined,
-);
+const launchNotice = computed(() => {
+  const current = actionRun.value;
+  if (!fullChat.value || !current) return;
+  const text =
+    chatQueueMessage.value ??
+    safeRuntimeText(runtimeStartupMessage(current, actionNodes.value));
+  return text ? { runRef: current.ref, text } : undefined;
+});
 const failedDiagnosticNodes = computed(() =>
   (actionNodes.value ?? []).filter((node) => node.state === "FAILED"),
 );
@@ -2526,9 +2526,6 @@ onBeforeUnmount(() => {
     >
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
-          <div v-if="launchNotice" class="runtime-launch-notice" role="status">
-            {{ launchNotice }}
-          </div>
           <div
             v-if="
               fullChat &&
@@ -2788,6 +2785,7 @@ onBeforeUnmount(() => {
             :open="true"
             :run="mainChatExecution?.run ?? run"
             :activity-runs="activityRuns"
+            :launch-notice="launchNotice"
             :nodes="activityNodes"
             :events="activityEvents"
             :other-executions="otherChatExecutions"
@@ -3383,12 +3381,6 @@ onBeforeUnmount(() => {
 }
 .run-page :deep(.page-header) {
   flex: 0 0 auto;
-}
-.runtime-launch-notice {
-  padding: 6px 12px;
-  font-size: 0.875rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 .run-page-body {
   position: relative;

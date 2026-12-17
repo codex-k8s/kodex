@@ -109,7 +109,6 @@ defineExpose({
   border-radius: 50%;
 }
 .chat-composer__footer,
-.chat-composer__actions,
 .chat-composer__meta {
   display: flex;
   flex: 0 1 auto;
@@ -117,8 +116,9 @@ defineExpose({
   align-items: center;
   gap: 6px;
 }
-.chat-composer__footer {
-  justify-content: space-between;
+/* Все действия переносятся по отдельности. Справа остаётся место для переключателя. */
+.chat-composer__actions {
+  display: contents;
 }
 .chat-composer__meta {
   justify-content: flex-end;

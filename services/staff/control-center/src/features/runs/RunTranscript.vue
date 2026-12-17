@@ -79,6 +79,7 @@ const props = withDefaults(
     activeItemId?: string | null;
     closedExecutionKeys?: readonly string[];
     chronological?: boolean;
+    launchNotice?: { runRef: string; text: string };
     conversation?: boolean;
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
@@ -780,6 +781,21 @@ const sections = computed(() =>
   }),
 );
 
+// Во время чтения истории сохраняем закреплённый статус. Внизу ленты
+// его заменяет только индикатор той же подготовки в том же запуске.
+const showLaunchNotice = computed(() => {
+  const notice = props.launchNotice;
+  if (!notice) return false;
+  const last = sections.value[0]?.groups.at(-1)?.items.at(-1);
+  return !(
+    following.value &&
+    last?.working &&
+    last.preparationKey &&
+    last.execution?.runRef === notice.runRef &&
+    t(last.preparationKey) === notice.text
+  );
+});
+
 async function showEarlier(): Promise<void> {
   const element = log.value;
   const previousHeight = element?.scrollHeight ?? 0;
@@ -899,6 +915,13 @@ function time(value: string): string {
     tabindex="-1"
     @scroll.passive="onScroll"
   >
+    <div
+      v-if="showLaunchNotice"
+      class="run-transcript__launch-notice"
+      role="status"
+    >
+      {{ launchNotice?.text }}
+    </div>
     <ModelMeasurements v-if="!conversation || debug" :items="props.items" />
     <ModelCostEstimates :items="props.items" />
     <ModelInputInspector
@@ -1679,7 +1702,10 @@ function time(value: string): string {
         </ol>
       </component>
     </template>
-    <p v-if="!displayItems.length" class="run-transcript__empty">
+    <p
+      v-if="!displayItems.length && !launchNotice"
+      class="run-transcript__empty"
+    >
       {{ $t("runs.noNodeActivity") }}
     </p>
     <button
@@ -1707,6 +1733,17 @@ function time(value: string): string {
   min-height: 0;
   overflow: auto;
   padding: 16px;
+}
+.run-transcript__launch-notice {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding-block: 4px;
+  margin-bottom: 6px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .run-transcript--embedded {
   overflow: visible;

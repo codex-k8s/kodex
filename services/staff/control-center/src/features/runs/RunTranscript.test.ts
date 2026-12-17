@@ -1764,6 +1764,37 @@ describe("RunTranscript: компактная работа", () => {
     return renderToString(app);
   }
 
+  it("убирает верхнюю подсказку только при видимом индикаторе того же запуска", async () => {
+    const text = "Исполнитель готовит рабочую область.";
+    const item = progress("workspace", {
+      messageKind: "INTERMEDIATE_MESSAGE",
+      summary: text,
+      preparationKey: "serverMessages.WORKLOAD_PREPARING_WORKSPACE",
+    });
+    async function renderNotice(runRef: string, following = true) {
+      const app = createSSRApp({
+        render: () =>
+          h(RunTranscript, {
+            items: [item],
+            conversation: true,
+            chronological: true,
+            launchNotice: { runRef, text },
+            readingPosition: { following, limit: 50, offset: 0 },
+          }),
+      }).use(i18n);
+      return renderToString(app);
+    }
+    const current = await renderNotice(execution.runRef);
+    expect(current.split(text)).toHaveLength(2);
+    expect(current).not.toContain("run-transcript__launch-notice");
+    expect(await renderNotice("run_other")).toContain(
+      "run-transcript__launch-notice",
+    );
+    expect(await renderNotice(execution.runRef, false)).toContain(
+      "run-transcript__launch-notice",
+    );
+  });
+
   it("показывает локализованную подготовку один раз, сохраняя дополнительные сведения", async () => {
     const label = "Исполнитель готовит рабочую область.";
     const html = await transcript([

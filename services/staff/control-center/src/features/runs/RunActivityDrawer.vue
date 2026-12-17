@@ -46,6 +46,7 @@ const props = withDefaults(
     workMessages?: WorkMessage[];
     commandBusy?: boolean;
     hideHistory?: boolean;
+    launchNotice?: { runRef: string; text: string };
     externalSessionFilter?: boolean;
   }>(),
   {
@@ -295,7 +296,9 @@ watch(
       </label>
     </div>
 
-    <div v-if="hideHistory" class="run-activity-drawer__body" />
+    <div v-if="hideHistory" class="run-activity-drawer__body">
+      <p v-if="launchNotice" role="status">{{ launchNotice.text }}</p>
+    </div>
     <p v-else-if="notStarted" class="run-activity-drawer__empty" role="status">
       {{ $t("runs.activityNotStarted") }}
     </p>
@@ -304,6 +307,7 @@ watch(
       :key="selectedNodeRef"
       class="run-activity-drawer__body"
       :items="filteredItems"
+      :launch-notice="launchNotice"
       :active-item-id="activeItemId"
       :debug="debug"
       :reading-position="readingPosition"
