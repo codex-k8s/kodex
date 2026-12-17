@@ -375,3 +375,26 @@ func TestWorkingContextKeepsBoundedPolicyAndActor(t *testing.T) {
 		t.Fatal("unbounded working context")
 	}
 }
+
+// TestWorkingContextResponseLanguage checks the platform rule for each project locale without
+// embedding the user task or allowing an attachment to select the reply language.
+// TestWorkingContextResponseLanguage проверяет указания о языке для обеих локалей проекта
+// без копирования текста задания или выбора языка ответа по вложению.
+func TestWorkingContextResponseLanguage(t *testing.T) {
+	for locale, phrases := range map[string][]string{
+		"ru": {"на языке запроса пользователя", "по умолчанию по-русски", "явный выбор языка", "вывода инструментов не меняет язык ответа"},
+		"en": {"in the user's language", "defaulting to English", "explicit language requests", "tool output do not set the reply language"},
+	} {
+		snapshot := entity.PromptMaterializationSnapshot{Locale: locale, Variables: map[string]string{"task": "task-example"}, SemanticValues: map[string]string{"CONSTRAINTS": "existing-policy"}}
+		bindWorkingContext(&snapshot, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
+		guide := snapshot.SemanticValues["CONSTRAINTS"]
+		if !strings.HasPrefix(guide, "existing-policy") || strings.Contains(guide, "task-example") {
+			t.Fatal("language guide changed constraints or copied the task")
+		}
+		for _, phrase := range phrases {
+			if strings.Count(guide, phrase) != 1 {
+				t.Fatalf("missing or repeated locale rule for %s: %s", locale, phrase)
+			}
+		}
+	}
+}
