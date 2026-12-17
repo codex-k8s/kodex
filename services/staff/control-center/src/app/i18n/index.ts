@@ -1,3 +1,4 @@
+import { launchImageMessages } from "@/features/new-run/launch-image-messages";
 import { packageFileMessages } from "@/features/managed-configurations/package-file-messages";
 import { searchServicesMessages } from "@/features/integrations/ui/search-services";
 import { kubernetesFileMessages } from "@/features/runs/kubernetes-file-input-messages";
@@ -45,6 +46,7 @@ const ru = {
   kubernetesResourceMaterial: kubernetesResourceMaterialMessages.ru,
   personalEmail: personalEmailMessages.ru,
   telegramNotifications: telegramNotificationsMessages.ru,
+  launchImage: launchImageMessages.ru,
   packageFile: packageFileMessages.ru,
   searchServices: searchServicesMessages.ru,
   modelDiscovery: modelDiscoveryMessages.ru,
@@ -6100,6 +6102,7 @@ const en = {
   personalEmail: personalEmailMessages.en,
   modelDiscovery: modelDiscoveryMessages.en,
   telegramNotifications: telegramNotificationsMessages.en,
+  launchImage: launchImageMessages.en,
   packageFile: packageFileMessages.en,
   searchServices: searchServicesMessages.en,
   modelMeasurements: modelMeasurementMessages.en,

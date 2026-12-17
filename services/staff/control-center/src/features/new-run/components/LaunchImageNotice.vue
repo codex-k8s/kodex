@@ -13,7 +13,6 @@ import type {
   RunAttachmentEligibility,
 } from "@/shared/api/generated/openapi/types.gen";
 import { launchImageHint, projectAgentImage } from "../launch-image";
-import { launchImageMessages } from "../launch-image-messages";
 
 const props = defineProps<{
   reason: "pending" | "review";
@@ -25,7 +24,7 @@ const props = defineProps<{
   correlationId?: string;
 }>();
 defineEmits<{ refresh: [] }>();
-const { t } = useI18n({ useScope: "local", messages: launchImageMessages });
+const { t } = useI18n();
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const live = computed(() => realtime.platformState.state === "live");
@@ -105,10 +104,12 @@ const recipeLink = computed(() => {
 
 <template>
   <section class="panel stack">
-    <strong>{{ t(reason) }}</strong>
-    <p role="status">{{ t(hint) }}</p>
-    <p v-if="hint === 'blocked' || hint === 'unknown'">{{ t("action") }}</p>
-    <p>{{ t("draft") }}</p>
+    <strong>{{ t(`launchImage.${reason}`) }}</strong>
+    <p role="status">{{ t(`launchImage.${hint}`) }}</p>
+    <p v-if="hint === 'blocked' || hint === 'unknown'">
+      {{ t("launchImage.action") }}
+    </p>
+    <p>{{ t("launchImage.draft") }}</p>
     <div class="actions">
       <button
         class="button button--secondary"
@@ -116,7 +117,7 @@ const recipeLink = computed(() => {
         :disabled="checking || !live"
         @click="$emit('refresh')"
       >
-        {{ t("refresh") }}
+        {{ t("launchImage.refresh") }}
       </button>
       <RouterLink
         v-if="recipes.length"
@@ -124,7 +125,7 @@ const recipeLink = computed(() => {
         target="_blank"
         rel="noopener noreferrer"
       >
-        {{ t(recipeLink ? "recipe" : "catalog") }}
+        {{ t(recipeLink ? "launchImage.recipe" : "launchImage.catalog") }}
       </RouterLink>
     </div>
     <small v-if="correlationId">{{ correlationId }}</small>

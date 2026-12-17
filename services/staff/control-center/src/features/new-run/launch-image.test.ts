@@ -7,6 +7,7 @@ import {
   type SetupContext,
 } from "vue";
 import { createI18n } from "vue-i18n";
+import { launchImageMessages } from "./launch-image-messages";
 import { afterEach, expect, it, vi } from "vitest";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
@@ -160,7 +161,15 @@ it.each(["open", "restricted", "no-edit", "revoked"] as const)(
       }),
     );
     app.provide(ssrContextKey, { modules: new Set<string>() });
-    app.use(pinia).use(createI18n({ legacy: false, locale: "ru" }));
+    app
+      .use(pinia)
+      .use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          messages: { ru: { launchImage: launchImageMessages.ru } },
+        }),
+      );
     app.mount({});
     try {
       expect(readRuntime).toHaveBeenCalledTimes(
