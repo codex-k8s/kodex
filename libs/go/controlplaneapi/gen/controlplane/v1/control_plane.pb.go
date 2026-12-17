@@ -100961,6 +100961,267 @@ func (x *CancelProviderRouteRegistrationResponse) GetRegistration() *ProviderRou
 	return nil
 }
 
+// Состояние двух служб установки без объектов Kubernetes и реквизитов.
+type SearchServiceStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Service       string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	State         string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	Version       int64                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
+	Revision      string                 `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchServiceStatus) Reset() {
+	*x = SearchServiceStatus{}
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1234]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchServiceStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchServiceStatus) ProtoMessage() {}
+
+func (x *SearchServiceStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1234]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchServiceStatus.ProtoReflect.Descriptor instead.
+func (*SearchServiceStatus) Descriptor() ([]byte, []int) {
+	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1234}
+}
+
+func (x *SearchServiceStatus) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *SearchServiceStatus) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *SearchServiceStatus) GetVersion() int64 {
+	if x != nil {
+		return x.Version
+	}
+	return 0
+}
+
+func (x *SearchServiceStatus) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+type ListSearchServicesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSearchServicesRequest) Reset() {
+	*x = ListSearchServicesRequest{}
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1235]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSearchServicesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSearchServicesRequest) ProtoMessage() {}
+
+func (x *ListSearchServicesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1235]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSearchServicesRequest.ProtoReflect.Descriptor instead.
+func (*ListSearchServicesRequest) Descriptor() ([]byte, []int) {
+	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1235}
+}
+
+type ListSearchServicesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []*SearchServiceStatus `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSearchServicesResponse) Reset() {
+	*x = ListSearchServicesResponse{}
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1236]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSearchServicesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSearchServicesResponse) ProtoMessage() {}
+
+func (x *ListSearchServicesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1236]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSearchServicesResponse.ProtoReflect.Descriptor instead.
+func (*ListSearchServicesResponse) Descriptor() ([]byte, []int) {
+	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1236}
+}
+
+func (x *ListSearchServicesResponse) GetItems() []*SearchServiceStatus {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+type SetSearchServiceRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Mutation      *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	Service       string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	Enabled       *bool                  `protobuf:"varint,3,opt,name=enabled,proto3,oneof" json:"enabled,omitempty"`
+	Revision      string                 `protobuf:"bytes,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSearchServiceRequest) Reset() {
+	*x = SetSearchServiceRequest{}
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1237]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSearchServiceRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSearchServiceRequest) ProtoMessage() {}
+
+func (x *SetSearchServiceRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1237]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSearchServiceRequest.ProtoReflect.Descriptor instead.
+func (*SetSearchServiceRequest) Descriptor() ([]byte, []int) {
+	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1237}
+}
+
+func (x *SetSearchServiceRequest) GetMutation() *MutationContext {
+	if x != nil {
+		return x.Mutation
+	}
+	return nil
+}
+
+func (x *SetSearchServiceRequest) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *SetSearchServiceRequest) GetEnabled() bool {
+	if x != nil && x.Enabled != nil {
+		return *x.Enabled
+	}
+	return false
+}
+
+func (x *SetSearchServiceRequest) GetRevision() string {
+	if x != nil {
+		return x.Revision
+	}
+	return ""
+}
+
+type SetSearchServiceResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *SearchServiceStatus   `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSearchServiceResponse) Reset() {
+	*x = SetSearchServiceResponse{}
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1238]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSearchServiceResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSearchServiceResponse) ProtoMessage() {}
+
+func (x *SetSearchServiceResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_controlplane_v1_control_plane_proto_msgTypes[1238]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSearchServiceResponse.ProtoReflect.Descriptor instead.
+func (*SetSearchServiceResponse) Descriptor() ([]byte, []int) {
+	return file_controlplane_v1_control_plane_proto_rawDescGZIP(), []int{1238}
+}
+
+func (x *SetSearchServiceResponse) GetStatus() *SearchServiceStatus {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
 var File_controlplane_v1_control_plane_proto protoreflect.FileDescriptor
 
 const file_controlplane_v1_control_plane_proto_rawDesc = "" +
@@ -109225,7 +109486,24 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\"y\n" +
 	"'CancelProviderRouteRegistrationResponse\x12N\n" +
-	"\fregistration\x18\x01 \x01(\v2*.controlplane.v1.ProviderRouteRegistrationR\fregistration*\x9e\x01\n" +
+	"\fregistration\x18\x01 \x01(\v2*.controlplane.v1.ProviderRouteRegistrationR\fregistration\"{\n" +
+	"\x13SearchServiceStatus\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x14\n" +
+	"\x05state\x18\x02 \x01(\tR\x05state\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\x03R\aversion\x12\x1a\n" +
+	"\brevision\x18\x04 \x01(\tR\brevision\"\x1b\n" +
+	"\x19ListSearchServicesRequest\"X\n" +
+	"\x1aListSearchServicesResponse\x12:\n" +
+	"\x05items\x18\x01 \x03(\v2$.controlplane.v1.SearchServiceStatusR\x05items\"\xb8\x01\n" +
+	"\x17SetSearchServiceRequest\x12<\n" +
+	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12\x1d\n" +
+	"\aenabled\x18\x03 \x01(\bH\x00R\aenabled\x88\x01\x01\x12\x1a\n" +
+	"\brevision\x18\x04 \x01(\tR\brevisionB\n" +
+	"\n" +
+	"\b_enabled\"X\n" +
+	"\x18SetSearchServiceResponse\x12<\n" +
+	"\x06status\x18\x01 \x01(\v2$.controlplane.v1.SearchServiceStatusR\x06status*\x9e\x01\n" +
 	"\x18RuntimeResourceScopeKind\x12+\n" +
 	"'RUNTIME_RESOURCE_SCOPE_KIND_UNSPECIFIED\x10\x00\x12,\n" +
 	"(RUNTIME_RESOURCE_SCOPE_KIND_ORGANIZATION\x10\x01\x12'\n" +
@@ -110358,7 +110636,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	",PERSONAL_TELEGRAM_DESTINATION_STATE_CHECKING\x10\x01\x12-\n" +
 	")PERSONAL_TELEGRAM_DESTINATION_STATE_READY\x10\x02\x124\n" +
 	"0PERSONAL_TELEGRAM_DESTINATION_STATE_CHECK_FAILED\x10\x03\x120\n" +
-	",PERSONAL_TELEGRAM_DESTINATION_STATE_DISABLED\x10\x042\xebm\n" +
+	",PERSONAL_TELEGRAM_DESTINATION_STATE_DISABLED\x10\x042\xdan\n" +
 	"\x14PlatformQueryService\x12\x91\x01\n" +
 	"\x1eListEmailMailboxConfigurations\x126.controlplane.v1.ListEmailMailboxConfigurationsRequest\x1a7.controlplane.v1.ListEmailMailboxConfigurationsResponse\x12\x8b\x01\n" +
 	"\x1cGetEmailMailboxConfiguration\x124.controlplane.v1.GetEmailMailboxConfigurationRequest\x1a5.controlplane.v1.GetEmailMailboxConfigurationResponse\x12\x88\x01\n" +
@@ -110435,7 +110713,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x17GetTelegramSubscription\x12/.controlplane.v1.GetTelegramSubscriptionRequest\x1a0.controlplane.v1.GetTelegramSubscriptionResponse\x12\x82\x01\n" +
 	"\x19GetMattermostSubscription\x121.controlplane.v1.GetMattermostSubscriptionRequest\x1a2.controlplane.v1.GetMattermostSubscriptionResponse\x12\x91\x01\n" +
 	"\x1eGetPersonalTelegramDestination\x126.controlplane.v1.GetPersonalTelegramDestinationRequest\x1a7.controlplane.v1.GetPersonalTelegramDestinationResponse\x12\x82\x01\n" +
-	"\x19ListInteractionDeliveries\x121.controlplane.v1.ListInteractionDeliveriesRequest\x1a2.controlplane.v1.ListInteractionDeliveriesResponse\x12j\n" +
+	"\x19ListInteractionDeliveries\x121.controlplane.v1.ListInteractionDeliveriesRequest\x1a2.controlplane.v1.ListInteractionDeliveriesResponse\x12m\n" +
+	"\x12ListSearchServices\x12*.controlplane.v1.ListSearchServicesRequest\x1a+.controlplane.v1.ListSearchServicesResponse\x12j\n" +
 	"\x11GetAdministration\x12).controlplane.v1.GetAdministrationRequest\x1a*.controlplane.v1.GetAdministrationResponse\x12d\n" +
 	"\x0fListAuditEvents\x12'.controlplane.v1.ListAuditEventsRequest\x1a(.controlplane.v1.ListAuditEventsResponse\x12\x8b\x01\n" +
 	"\x1cGetAgentRuntimeConfiguration\x124.controlplane.v1.GetAgentRuntimeConfigurationRequest\x1a5.controlplane.v1.GetAgentRuntimeConfigurationResponse\x12\x8e\x01\n" +
@@ -110474,7 +110753,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x16GetRuntimeSecretImpact\x12..controlplane.v1.GetRuntimeSecretImpactRequest\x1a/.controlplane.v1.GetRuntimeSecretImpactResponse\x12\x82\x01\n" +
 	"\x19ListInteractionIdentities\x121.controlplane.v1.ListInteractionIdentitiesRequest\x1a2.controlplane.v1.ListInteractionIdentitiesResponse\x12X\n" +
 	"\vGetBranding\x12#.controlplane.v1.GetBrandingRequest\x1a$.controlplane.v1.GetBrandingResponse\x12m\n" +
-	"\x12PreviewRunFileRead\x12*.controlplane.v1.PreviewRunFileReadRequest\x1a+.controlplane.v1.PreviewRunFileReadResponse2\xde\xc7\x01\n" +
+	"\x12PreviewRunFileRead\x12*.controlplane.v1.PreviewRunFileReadRequest\x1a+.controlplane.v1.PreviewRunFileReadResponse2\xc7\xc8\x01\n" +
 	"\x16PlatformCommandService\x12d\n" +
 	"\x0fReplaceChatPins\x12'.controlplane.v1.ReplaceChatPinsRequest\x1a(.controlplane.v1.ReplaceChatPinsResponse\x12d\n" +
 	"\x0fSendWorkMessage\x12'.controlplane.v1.SendWorkMessageRequest\x1a(.controlplane.v1.SendWorkMessageResponse\x12j\n" +
@@ -110668,7 +110947,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"&RejectManagedConfigurationGitWriteBack\x12>.controlplane.v1.RejectManagedConfigurationGitWriteBackRequest\x1a?.controlplane.v1.RejectManagedConfigurationGitWriteBackResponse\x12\xa9\x01\n" +
 	"&CancelManagedConfigurationGitWriteBack\x12>.controlplane.v1.CancelManagedConfigurationGitWriteBackRequest\x1a?.controlplane.v1.CancelManagedConfigurationGitWriteBackResponse\x12a\n" +
 	"\x0eUpdateBranding\x12&.controlplane.v1.UpdateBrandingRequest\x1a'.controlplane.v1.UpdateBrandingResponse\x12m\n" +
-	"\x12SetMaintenanceMode\x12*.controlplane.v1.SetMaintenanceModeRequest\x1a+.controlplane.v1.SetMaintenanceModeResponse\x12p\n" +
+	"\x12SetMaintenanceMode\x12*.controlplane.v1.SetMaintenanceModeRequest\x1a+.controlplane.v1.SetMaintenanceModeResponse\x12g\n" +
+	"\x10SetSearchService\x12(.controlplane.v1.SetSearchServiceRequest\x1a).controlplane.v1.SetSearchServiceResponse\x12p\n" +
 	"\x13SetArtifactScanning\x12+.controlplane.v1.SetArtifactScanningRequest\x1a,.controlplane.v1.SetArtifactScanningResponse2\xc8\a\n" +
 	"+ManagedConfigurationGitWriteBackWorkService\x12\xb2\x01\n" +
 	")ClaimManagedConfigurationGitWriteBackWork\x12A.controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkRequest\x1aB.controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkResponse\x12\xb2\x01\n" +
@@ -110820,7 +111100,7 @@ func file_controlplane_v1_control_plane_proto_rawDescGZIP() []byte {
 }
 
 var file_controlplane_v1_control_plane_proto_enumTypes = make([]protoimpl.EnumInfo, 158)
-var file_controlplane_v1_control_plane_proto_msgTypes = make([]protoimpl.MessageInfo, 1242)
+var file_controlplane_v1_control_plane_proto_msgTypes = make([]protoimpl.MessageInfo, 1247)
 var file_controlplane_v1_control_plane_proto_goTypes = []any{
 	(RuntimeResourceScopeKind)(0),                                                   // 0: controlplane.v1.RuntimeResourceScopeKind
 	(PlatformRole)(0),                                                               // 1: controlplane.v1.PlatformRole
@@ -112214,42 +112494,47 @@ var file_controlplane_v1_control_plane_proto_goTypes = []any{
 	(*SubmitProviderRouteRegistrationResponse)(nil),                                 // 1389: controlplane.v1.SubmitProviderRouteRegistrationResponse
 	(*CancelProviderRouteRegistrationRequest)(nil),                                  // 1390: controlplane.v1.CancelProviderRouteRegistrationRequest
 	(*CancelProviderRouteRegistrationResponse)(nil),                                 // 1391: controlplane.v1.CancelProviderRouteRegistrationResponse
-	nil,                           // 1392: controlplane.v1.IntegrationFieldDisplay.OptionLabelsEntry
-	nil,                           // 1393: controlplane.v1.IntegrationConfigurationField.LocalizedEntry
-	nil,                           // 1394: controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry
-	nil,                           // 1395: controlplane.v1.IntegrationResourceScope.ValuesEntry
-	nil,                           // 1396: controlplane.v1.IntegrationConnection.CredentialLocalizedEntry
-	nil,                           // 1397: controlplane.v1.IntegrationGrantConnectionCandidate.ResourceScopeEntry
-	nil,                           // 1398: controlplane.v1.IntegrationGrantCapabilityCandidate.ResourceScopeEntry
-	nil,                           // 1399: controlplane.v1.TelegramDeliveryPin.ConfigurationEntry
-	(*timestamppb.Timestamp)(nil), // 1400: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),       // 1401: google.protobuf.Struct
-	(*structpb.Value)(nil),        // 1402: google.protobuf.Value
+	(*SearchServiceStatus)(nil),                                                     // 1392: controlplane.v1.SearchServiceStatus
+	(*ListSearchServicesRequest)(nil),                                               // 1393: controlplane.v1.ListSearchServicesRequest
+	(*ListSearchServicesResponse)(nil),                                              // 1394: controlplane.v1.ListSearchServicesResponse
+	(*SetSearchServiceRequest)(nil),                                                 // 1395: controlplane.v1.SetSearchServiceRequest
+	(*SetSearchServiceResponse)(nil),                                                // 1396: controlplane.v1.SetSearchServiceResponse
+	nil,                                                                             // 1397: controlplane.v1.IntegrationFieldDisplay.OptionLabelsEntry
+	nil,                                                                             // 1398: controlplane.v1.IntegrationConfigurationField.LocalizedEntry
+	nil,                                                                             // 1399: controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry
+	nil,                                                                             // 1400: controlplane.v1.IntegrationResourceScope.ValuesEntry
+	nil,                                                                             // 1401: controlplane.v1.IntegrationConnection.CredentialLocalizedEntry
+	nil,                                                                             // 1402: controlplane.v1.IntegrationGrantConnectionCandidate.ResourceScopeEntry
+	nil,                                                                             // 1403: controlplane.v1.IntegrationGrantCapabilityCandidate.ResourceScopeEntry
+	nil,                                                                             // 1404: controlplane.v1.TelegramDeliveryPin.ConfigurationEntry
+	(*timestamppb.Timestamp)(nil),                                                   // 1405: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                                                         // 1406: google.protobuf.Struct
+	(*structpb.Value)(nil),                                                          // 1407: google.protobuf.Value
 }
 var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	161,  // 0: controlplane.v1.Membership.user:type_name -> controlplane.v1.UserSummary
 	1,    // 1: controlplane.v1.Membership.platform_role:type_name -> controlplane.v1.PlatformRole
 	2,    // 2: controlplane.v1.Membership.project_permissions:type_name -> controlplane.v1.ProjectPermission
-	1400, // 3: controlplane.v1.Membership.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 3: controlplane.v1.Membership.updated_at:type_name -> google.protobuf.Timestamp
 	3,    // 4: controlplane.v1.Membership.next_actions:type_name -> controlplane.v1.NextAction
 	4,    // 5: controlplane.v1.Project.lifecycle:type_name -> controlplane.v1.EntityLifecycle
-	1400, // 6: controlplane.v1.Project.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 7: controlplane.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 6: controlplane.v1.Project.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 7: controlplane.v1.Project.updated_at:type_name -> google.protobuf.Timestamp
 	3,    // 8: controlplane.v1.Project.next_actions:type_name -> controlplane.v1.NextAction
-	1400, // 9: controlplane.v1.Project.last_activity_at:type_name -> google.protobuf.Timestamp
-	1400, // 10: controlplane.v1.Project.deleted_at:type_name -> google.protobuf.Timestamp
-	1400, // 11: controlplane.v1.Project.purge_after:type_name -> google.protobuf.Timestamp
+	1405, // 9: controlplane.v1.Project.last_activity_at:type_name -> google.protobuf.Timestamp
+	1405, // 10: controlplane.v1.Project.deleted_at:type_name -> google.protobuf.Timestamp
+	1405, // 11: controlplane.v1.Project.purge_after:type_name -> google.protobuf.Timestamp
 	1266, // 12: controlplane.v1.RuntimeSelection.model_provider:type_name -> controlplane.v1.RuntimeModelProviderConfiguration
 	6,    // 13: controlplane.v1.InstructionVersion.state:type_name -> controlplane.v1.InstructionState
 	161,  // 14: controlplane.v1.InstructionVersion.changed_by:type_name -> controlplane.v1.UserSummary
-	1400, // 15: controlplane.v1.InstructionVersion.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 16: controlplane.v1.InstructionVersion.published_at:type_name -> google.protobuf.Timestamp
+	1405, // 15: controlplane.v1.InstructionVersion.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 16: controlplane.v1.InstructionVersion.published_at:type_name -> google.protobuf.Timestamp
 	5,    // 17: controlplane.v1.Agent.state:type_name -> controlplane.v1.AgentState
 	165,  // 18: controlplane.v1.Agent.runtime:type_name -> controlplane.v1.RuntimeSelection
 	166,  // 19: controlplane.v1.Agent.published_instructions:type_name -> controlplane.v1.InstructionVersion
 	166,  // 20: controlplane.v1.Agent.draft_instructions:type_name -> controlplane.v1.InstructionVersion
 	164,  // 21: controlplane.v1.Agent.capabilities:type_name -> controlplane.v1.PlatformCapability
-	1400, // 22: controlplane.v1.Agent.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 22: controlplane.v1.Agent.updated_at:type_name -> google.protobuf.Timestamp
 	3,    // 23: controlplane.v1.Agent.next_actions:type_name -> controlplane.v1.NextAction
 	169,  // 24: controlplane.v1.Agent.avatar:type_name -> controlplane.v1.AgentAvatar
 	168,  // 25: controlplane.v1.Agent.instruction_binding:type_name -> controlplane.v1.AgentInstructionsBinding
@@ -112259,25 +112544,25 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	7,    // 29: controlplane.v1.WorkflowVersion.state:type_name -> controlplane.v1.WorkflowState
 	170,  // 30: controlplane.v1.WorkflowVersion.input_fields:type_name -> controlplane.v1.WorkflowInputField
 	172,  // 31: controlplane.v1.WorkflowVersion.steps:type_name -> controlplane.v1.WorkflowStep
-	1400, // 32: controlplane.v1.WorkflowVersion.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 33: controlplane.v1.WorkflowVersion.published_at:type_name -> google.protobuf.Timestamp
+	1405, // 32: controlplane.v1.WorkflowVersion.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 33: controlplane.v1.WorkflowVersion.published_at:type_name -> google.protobuf.Timestamp
 	7,    // 34: controlplane.v1.Workflow.state:type_name -> controlplane.v1.WorkflowState
 	173,  // 35: controlplane.v1.Workflow.published_version:type_name -> controlplane.v1.WorkflowVersion
 	173,  // 36: controlplane.v1.Workflow.draft_version:type_name -> controlplane.v1.WorkflowVersion
-	1400, // 37: controlplane.v1.Workflow.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 37: controlplane.v1.Workflow.updated_at:type_name -> google.protobuf.Timestamp
 	3,    // 38: controlplane.v1.Workflow.next_actions:type_name -> controlplane.v1.NextAction
 	176,  // 39: controlplane.v1.Workflow.launch_readiness:type_name -> controlplane.v1.WorkflowLaunchReadiness
 	175,  // 40: controlplane.v1.Workflow.card_summary:type_name -> controlplane.v1.WorkflowCardSummary
-	1400, // 41: controlplane.v1.WorkflowCardSummary.last_activity_at:type_name -> google.protobuf.Timestamp
+	1405, // 41: controlplane.v1.WorkflowCardSummary.last_activity_at:type_name -> google.protobuf.Timestamp
 	33,   // 42: controlplane.v1.TokenUsage.completeness:type_name -> controlplane.v1.UsageCompleteness
 	40,   // 43: controlplane.v1.AssistantRunPin.scope:type_name -> controlplane.v1.AssistantScope
 	177,  // 44: controlplane.v1.Run.target:type_name -> controlplane.v1.RunTarget
 	8,    // 45: controlplane.v1.Run.state:type_name -> controlplane.v1.RunState
 	9,    // 46: controlplane.v1.Run.source:type_name -> controlplane.v1.RunSource
 	161,  // 47: controlplane.v1.Run.initiator:type_name -> controlplane.v1.UserSummary
-	1400, // 48: controlplane.v1.Run.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 49: controlplane.v1.Run.started_at:type_name -> google.protobuf.Timestamp
-	1400, // 50: controlplane.v1.Run.finished_at:type_name -> google.protobuf.Timestamp
+	1405, // 48: controlplane.v1.Run.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 49: controlplane.v1.Run.started_at:type_name -> google.protobuf.Timestamp
+	1405, // 50: controlplane.v1.Run.finished_at:type_name -> google.protobuf.Timestamp
 	3,    // 51: controlplane.v1.Run.next_actions:type_name -> controlplane.v1.NextAction
 	238,  // 52: controlplane.v1.Run.incidents:type_name -> controlplane.v1.Incident
 	178,  // 53: controlplane.v1.Run.usage:type_name -> controlplane.v1.TokenUsage
@@ -112287,22 +112572,22 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	181,  // 57: controlplane.v1.WorkflowAttemptResult.evidence:type_name -> controlplane.v1.WorkflowAcceptedResult
 	10,   // 58: controlplane.v1.RunNode.type:type_name -> controlplane.v1.RunNodeType
 	11,   // 59: controlplane.v1.RunNode.state:type_name -> controlplane.v1.RunNodeState
-	1400, // 60: controlplane.v1.RunNode.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 61: controlplane.v1.RunNode.started_at:type_name -> google.protobuf.Timestamp
-	1400, // 62: controlplane.v1.RunNode.finished_at:type_name -> google.protobuf.Timestamp
+	1405, // 60: controlplane.v1.RunNode.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 61: controlplane.v1.RunNode.started_at:type_name -> google.protobuf.Timestamp
+	1405, // 62: controlplane.v1.RunNode.finished_at:type_name -> google.protobuf.Timestamp
 	3,    // 63: controlplane.v1.RunNode.next_actions:type_name -> controlplane.v1.NextAction
 	182,  // 64: controlplane.v1.RunNode.workflow_results:type_name -> controlplane.v1.WorkflowAttemptResult
 	12,   // 65: controlplane.v1.RunEdge.type:type_name -> controlplane.v1.RunEdgeType
 	1258, // 66: controlplane.v1.RunEdge.server_workflow_retry:type_name -> controlplane.v1.WorkflowRetryReadProof
 	8,    // 67: controlplane.v1.RunDelta.state:type_name -> controlplane.v1.RunState
-	1400, // 68: controlplane.v1.RunDelta.started_at:type_name -> google.protobuf.Timestamp
-	1400, // 69: controlplane.v1.RunDelta.finished_at:type_name -> google.protobuf.Timestamp
+	1405, // 68: controlplane.v1.RunDelta.started_at:type_name -> google.protobuf.Timestamp
+	1405, // 69: controlplane.v1.RunDelta.finished_at:type_name -> google.protobuf.Timestamp
 	3,    // 70: controlplane.v1.RunDelta.next_actions:type_name -> controlplane.v1.NextAction
 	178,  // 71: controlplane.v1.RunDelta.usage:type_name -> controlplane.v1.TokenUsage
 	13,   // 72: controlplane.v1.RunEvent.type:type_name -> controlplane.v1.RunEventType
 	8,    // 73: controlplane.v1.RunEvent.run_state:type_name -> controlplane.v1.RunState
 	11,   // 74: controlplane.v1.RunEvent.node_state:type_name -> controlplane.v1.RunNodeState
-	1400, // 75: controlplane.v1.RunEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	1405, // 75: controlplane.v1.RunEvent.occurred_at:type_name -> google.protobuf.Timestamp
 	185,  // 76: controlplane.v1.RunEvent.run:type_name -> controlplane.v1.RunDelta
 	183,  // 77: controlplane.v1.RunEvent.node:type_name -> controlplane.v1.RunNode
 	184,  // 78: controlplane.v1.RunEvent.edge:type_name -> controlplane.v1.RunEdge
@@ -112321,7 +112606,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	17,   // 91: controlplane.v1.RunMessage.phase:type_name -> controlplane.v1.RunMessagePhase
 	190,  // 92: controlplane.v1.RunMessage.source:type_name -> controlplane.v1.MessageSource
 	14,   // 93: controlplane.v1.RunEventActor.kind:type_name -> controlplane.v1.RunEventActorKind
-	1401, // 94: controlplane.v1.RunToolCall.safe_parameters:type_name -> google.protobuf.Struct
+	1406, // 94: controlplane.v1.RunToolCall.safe_parameters:type_name -> google.protobuf.Struct
 	16,   // 95: controlplane.v1.RunToolCall.state:type_name -> controlplane.v1.RunToolCallState
 	183,  // 96: controlplane.v1.RunGraph.nodes:type_name -> controlplane.v1.RunNode
 	184,  // 97: controlplane.v1.RunGraph.edges:type_name -> controlplane.v1.RunEdge
@@ -112330,9 +112615,9 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	19,   // 100: controlplane.v1.OwnerGate.allowed_decisions:type_name -> controlplane.v1.OwnerGateDecision
 	19,   // 101: controlplane.v1.OwnerGate.decision:type_name -> controlplane.v1.OwnerGateDecision
 	161,  // 102: controlplane.v1.OwnerGate.decided_by:type_name -> controlplane.v1.UserSummary
-	1400, // 103: controlplane.v1.OwnerGate.opened_at:type_name -> google.protobuf.Timestamp
-	1400, // 104: controlplane.v1.OwnerGate.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 105: controlplane.v1.OwnerGate.decided_at:type_name -> google.protobuf.Timestamp
+	1405, // 103: controlplane.v1.OwnerGate.opened_at:type_name -> google.protobuf.Timestamp
+	1405, // 104: controlplane.v1.OwnerGate.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 105: controlplane.v1.OwnerGate.decided_at:type_name -> google.protobuf.Timestamp
 	3,    // 106: controlplane.v1.OwnerGate.next_actions:type_name -> controlplane.v1.NextAction
 	201,  // 107: controlplane.v1.OwnerGate.decision_consequences:type_name -> controlplane.v1.OwnerGateDecisionConsequence
 	202,  // 108: controlplane.v1.OwnerGate.integration_intent:type_name -> controlplane.v1.IntegrationIntent
@@ -112345,19 +112630,19 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	199,  // 115: controlplane.v1.KubernetesOwnerGatePreview.changes:type_name -> controlplane.v1.KubernetesOwnerGatePreviewChange
 	19,   // 116: controlplane.v1.OwnerGateDecisionConsequence.decision:type_name -> controlplane.v1.OwnerGateDecision
 	222,  // 117: controlplane.v1.IntegrationIntent.resource_scope:type_name -> controlplane.v1.IntegrationResourceScope
-	1401, // 118: controlplane.v1.IntegrationIntent.effect_preview:type_name -> google.protobuf.Struct
+	1406, // 118: controlplane.v1.IntegrationIntent.effect_preview:type_name -> google.protobuf.Struct
 	35,   // 119: controlplane.v1.KubernetesArtifactCaptureOrigin.kind:type_name -> controlplane.v1.KubernetesArtifactCaptureKind
 	200,  // 120: controlplane.v1.KubernetesArtifactCaptureOrigin.resource:type_name -> controlplane.v1.KubernetesOwnerGateResource
-	1400, // 121: controlplane.v1.KubernetesArtifactCaptureOrigin.sealed_at:type_name -> google.protobuf.Timestamp
+	1405, // 121: controlplane.v1.KubernetesArtifactCaptureOrigin.sealed_at:type_name -> google.protobuf.Timestamp
 	20,   // 122: controlplane.v1.Artifact.scan_state:type_name -> controlplane.v1.ArtifactScanState
 	21,   // 123: controlplane.v1.Artifact.source:type_name -> controlplane.v1.ArtifactSource
-	1400, // 124: controlplane.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 124: controlplane.v1.Artifact.created_at:type_name -> google.protobuf.Timestamp
 	3,    // 125: controlplane.v1.Artifact.next_actions:type_name -> controlplane.v1.NextAction
 	22,   // 126: controlplane.v1.Artifact.lifecycle_state:type_name -> controlplane.v1.ArtifactLifecycleState
-	1400, // 127: controlplane.v1.Artifact.deleted_at:type_name -> google.protobuf.Timestamp
-	1400, // 128: controlplane.v1.Artifact.purge_after:type_name -> google.protobuf.Timestamp
+	1405, // 127: controlplane.v1.Artifact.deleted_at:type_name -> google.protobuf.Timestamp
+	1405, // 128: controlplane.v1.Artifact.purge_after:type_name -> google.protobuf.Timestamp
 	203,  // 129: controlplane.v1.Artifact.capture_origin:type_name -> controlplane.v1.KubernetesArtifactCaptureOrigin
-	1400, // 130: controlplane.v1.ArtifactRevision.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 130: controlplane.v1.ArtifactRevision.created_at:type_name -> google.protobuf.Timestamp
 	203,  // 131: controlplane.v1.ArtifactRevision.capture_origin:type_name -> controlplane.v1.KubernetesArtifactCaptureOrigin
 	159,  // 132: controlplane.v1.ListArtifactRevisionsRequest.page:type_name -> controlplane.v1.PageRequest
 	205,  // 133: controlplane.v1.ListArtifactRevisionsResponse.items:type_name -> controlplane.v1.ArtifactRevision
@@ -112368,19 +112653,19 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	24,   // 138: controlplane.v1.AttachmentSet.state:type_name -> controlplane.v1.AttachmentSetState
 	25,   // 139: controlplane.v1.AttachmentSet.purpose:type_name -> controlplane.v1.AttachmentSetPurpose
 	212,  // 140: controlplane.v1.AttachmentSet.items:type_name -> controlplane.v1.AttachmentSetItem
-	1400, // 141: controlplane.v1.AttachmentSet.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 142: controlplane.v1.AttachmentSet.finalized_at:type_name -> google.protobuf.Timestamp
+	1405, // 141: controlplane.v1.AttachmentSet.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 142: controlplane.v1.AttachmentSet.finalized_at:type_name -> google.protobuf.Timestamp
 	177,  // 143: controlplane.v1.Schedule.target:type_name -> controlplane.v1.RunTarget
 	26,   // 144: controlplane.v1.Schedule.state:type_name -> controlplane.v1.ScheduleState
-	1401, // 145: controlplane.v1.Schedule.input:type_name -> google.protobuf.Struct
-	1400, // 146: controlplane.v1.Schedule.next_run_at:type_name -> google.protobuf.Timestamp
+	1406, // 145: controlplane.v1.Schedule.input:type_name -> google.protobuf.Struct
+	1405, // 146: controlplane.v1.Schedule.next_run_at:type_name -> google.protobuf.Timestamp
 	3,    // 147: controlplane.v1.Schedule.next_actions:type_name -> controlplane.v1.NextAction
 	215,  // 148: controlplane.v1.Schedule.current_revision:type_name -> controlplane.v1.ScheduleRevision
-	1401, // 149: controlplane.v1.Schedule.prompt_inputs:type_name -> google.protobuf.Struct
+	1406, // 149: controlplane.v1.Schedule.prompt_inputs:type_name -> google.protobuf.Struct
 	177,  // 150: controlplane.v1.ScheduleRevision.target:type_name -> controlplane.v1.RunTarget
-	1401, // 151: controlplane.v1.ScheduleRevision.input:type_name -> google.protobuf.Struct
-	1400, // 152: controlplane.v1.ScheduleRevision.created_at:type_name -> google.protobuf.Timestamp
-	1401, // 153: controlplane.v1.ScheduleRevision.prompt_inputs:type_name -> google.protobuf.Struct
+	1406, // 151: controlplane.v1.ScheduleRevision.input:type_name -> google.protobuf.Struct
+	1405, // 152: controlplane.v1.ScheduleRevision.created_at:type_name -> google.protobuf.Timestamp
+	1406, // 153: controlplane.v1.ScheduleRevision.prompt_inputs:type_name -> google.protobuf.Struct
 	180,  // 154: controlplane.v1.ScheduleRunOccurrence.run:type_name -> controlplane.v1.Run
 	28,   // 155: controlplane.v1.IntegrationCapability.typed_risk:type_name -> controlplane.v1.IntegrationRisk
 	29,   // 156: controlplane.v1.IntegrationCapability.approval_policy:type_name -> controlplane.v1.IntegrationApprovalPolicy
@@ -112389,75 +112674,75 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	29,   // 159: controlplane.v1.IntegrationCapability.allowed_approval_policies:type_name -> controlplane.v1.IntegrationApprovalPolicy
 	218,  // 160: controlplane.v1.IntegrationCapability.approval_scope:type_name -> controlplane.v1.IntegrationApprovalScopeContract
 	36,   // 161: controlplane.v1.IntegrationApprovalScopeContract.allowed_lifetimes:type_name -> controlplane.v1.IntegrationApprovalScopeLifetime
-	1392, // 162: controlplane.v1.IntegrationFieldDisplay.option_labels:type_name -> controlplane.v1.IntegrationFieldDisplay.OptionLabelsEntry
-	1393, // 163: controlplane.v1.IntegrationConfigurationField.localized:type_name -> controlplane.v1.IntegrationConfigurationField.LocalizedEntry
+	1397, // 162: controlplane.v1.IntegrationFieldDisplay.option_labels:type_name -> controlplane.v1.IntegrationFieldDisplay.OptionLabelsEntry
+	1398, // 163: controlplane.v1.IntegrationConfigurationField.localized:type_name -> controlplane.v1.IntegrationConfigurationField.LocalizedEntry
 	217,  // 164: controlplane.v1.IntegrationDefinition.capabilities:type_name -> controlplane.v1.IntegrationCapability
 	220,  // 165: controlplane.v1.IntegrationDefinition.configuration_fields:type_name -> controlplane.v1.IntegrationConfigurationField
 	31,   // 166: controlplane.v1.IntegrationDefinition.origin:type_name -> controlplane.v1.IntegrationDefinitionOrigin
 	147,  // 167: controlplane.v1.IntegrationDefinition.credential_delivery_kind:type_name -> controlplane.v1.IntegrationCredentialDeliveryKind
 	148,  // 168: controlplane.v1.IntegrationDefinition.broker_identity_purpose:type_name -> controlplane.v1.IntegrationBrokerIdentityPurpose
-	1394, // 169: controlplane.v1.IntegrationDefinition.credential_localized:type_name -> controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry
+	1399, // 169: controlplane.v1.IntegrationDefinition.credential_localized:type_name -> controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry
 	30,   // 170: controlplane.v1.IntegrationResourceScope.kind:type_name -> controlplane.v1.IntegrationResourceKind
-	1395, // 171: controlplane.v1.IntegrationResourceScope.values:type_name -> controlplane.v1.IntegrationResourceScope.ValuesEntry
-	1400, // 172: controlplane.v1.IntegrationCredentialRevision.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 173: controlplane.v1.IntegrationGrant.created_at:type_name -> google.protobuf.Timestamp
+	1400, // 171: controlplane.v1.IntegrationResourceScope.values:type_name -> controlplane.v1.IntegrationResourceScope.ValuesEntry
+	1405, // 172: controlplane.v1.IntegrationCredentialRevision.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 173: controlplane.v1.IntegrationGrant.created_at:type_name -> google.protobuf.Timestamp
 	28,   // 174: controlplane.v1.IntegrationGrant.typed_risk:type_name -> controlplane.v1.IntegrationRisk
 	29,   // 175: controlplane.v1.IntegrationGrant.approval_policy:type_name -> controlplane.v1.IntegrationApprovalPolicy
 	222,  // 176: controlplane.v1.IntegrationGrant.resource_scope:type_name -> controlplane.v1.IntegrationResourceScope
 	27,   // 177: controlplane.v1.IntegrationConnection.state:type_name -> controlplane.v1.ConnectionState
-	1400, // 178: controlplane.v1.IntegrationConnection.last_tested_at:type_name -> google.protobuf.Timestamp
+	1405, // 178: controlplane.v1.IntegrationConnection.last_tested_at:type_name -> google.protobuf.Timestamp
 	217,  // 179: controlplane.v1.IntegrationConnection.capabilities:type_name -> controlplane.v1.IntegrationCapability
 	224,  // 180: controlplane.v1.IntegrationConnection.grants:type_name -> controlplane.v1.IntegrationGrant
 	3,    // 181: controlplane.v1.IntegrationConnection.next_actions:type_name -> controlplane.v1.NextAction
-	1401, // 182: controlplane.v1.IntegrationConnection.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 182: controlplane.v1.IntegrationConnection.public_configuration:type_name -> google.protobuf.Struct
 	223,  // 183: controlplane.v1.IntegrationConnection.credential_revision:type_name -> controlplane.v1.IntegrationCredentialRevision
-	1400, // 184: controlplane.v1.IntegrationConnection.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 185: controlplane.v1.IntegrationConnection.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 184: controlplane.v1.IntegrationConnection.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 185: controlplane.v1.IntegrationConnection.updated_at:type_name -> google.protobuf.Timestamp
 	226,  // 186: controlplane.v1.IntegrationConnection.definition_configuration_binding:type_name -> controlplane.v1.IntegrationDefinitionConfigurationBinding
 	146,  // 187: controlplane.v1.IntegrationConnection.credential_policy:type_name -> controlplane.v1.IntegrationCredentialPolicy
 	147,  // 188: controlplane.v1.IntegrationConnection.credential_delivery_kind:type_name -> controlplane.v1.IntegrationCredentialDeliveryKind
 	148,  // 189: controlplane.v1.IntegrationConnection.broker_identity_purpose:type_name -> controlplane.v1.IntegrationBrokerIdentityPurpose
 	1349, // 190: controlplane.v1.IntegrationConnection.kubernetes_setup_requirements:type_name -> controlplane.v1.KubernetesIdentitySetupRequirements
-	1396, // 191: controlplane.v1.IntegrationConnection.credential_localized:type_name -> controlplane.v1.IntegrationConnection.CredentialLocalizedEntry
+	1401, // 191: controlplane.v1.IntegrationConnection.credential_localized:type_name -> controlplane.v1.IntegrationConnection.CredentialLocalizedEntry
 	220,  // 192: controlplane.v1.IntegrationConnection.configuration_fields:type_name -> controlplane.v1.IntegrationConfigurationField
 	1306, // 193: controlplane.v1.IntegrationConnection.github_discovery:type_name -> controlplane.v1.GitHubRepositoryDiscoveryPage
 	464,  // 194: controlplane.v1.IntegrationConnection.approval_minimum_policies:type_name -> controlplane.v1.IntegrationOperationApprovalMinimum
 	155,  // 195: controlplane.v1.IntegrationDefinitionConfigurationBinding.state:type_name -> controlplane.v1.IntegrationDefinitionConfigurationBinding.State
 	156,  // 196: controlplane.v1.AssistantPlanOperation.type:type_name -> controlplane.v1.AssistantPlanOperation.Type
-	1401, // 197: controlplane.v1.AssistantPlanOperation.bounded_input:type_name -> google.protobuf.Struct
+	1406, // 197: controlplane.v1.AssistantPlanOperation.bounded_input:type_name -> google.protobuf.Struct
 	157,  // 198: controlplane.v1.AssistantPlanOperation.action:type_name -> controlplane.v1.AssistantPlanOperation.Action
-	1401, // 199: controlplane.v1.AssistantPlanOperation.parameters:type_name -> google.protobuf.Struct
-	1401, // 200: controlplane.v1.AssistantPlanOperation.before:type_name -> google.protobuf.Struct
-	1401, // 201: controlplane.v1.AssistantPlanOperation.after:type_name -> google.protobuf.Struct
+	1406, // 199: controlplane.v1.AssistantPlanOperation.parameters:type_name -> google.protobuf.Struct
+	1406, // 200: controlplane.v1.AssistantPlanOperation.before:type_name -> google.protobuf.Struct
+	1406, // 201: controlplane.v1.AssistantPlanOperation.after:type_name -> google.protobuf.Struct
 	227,  // 202: controlplane.v1.AssistantPlan.operations:type_name -> controlplane.v1.AssistantPlanOperation
 	3,    // 203: controlplane.v1.AssistantPlan.next_actions:type_name -> controlplane.v1.NextAction
 	37,   // 204: controlplane.v1.AssistantPlan.state:type_name -> controlplane.v1.AssistantPlanState
-	1400, // 205: controlplane.v1.AssistantPlan.validated_at:type_name -> google.protobuf.Timestamp
-	1400, // 206: controlplane.v1.AssistantPlan.applied_at:type_name -> google.protobuf.Timestamp
+	1405, // 205: controlplane.v1.AssistantPlan.validated_at:type_name -> google.protobuf.Timestamp
+	1405, // 206: controlplane.v1.AssistantPlan.applied_at:type_name -> google.protobuf.Timestamp
 	232,  // 207: controlplane.v1.AssistantPlan.receipt:type_name -> controlplane.v1.AssistantPlanReceipt
 	156,  // 208: controlplane.v1.AssistantContextDescriptor.allowed_operations:type_name -> controlplane.v1.AssistantPlanOperation.Type
 	205,  // 209: controlplane.v1.AssistantPlanOperationReceipt.artifact_revision:type_name -> controlplane.v1.ArtifactRevision
-	1402, // 210: controlplane.v1.AssistantPlanConflict.expected:type_name -> google.protobuf.Value
-	1402, // 211: controlplane.v1.AssistantPlanConflict.actual:type_name -> google.protobuf.Value
+	1407, // 210: controlplane.v1.AssistantPlanConflict.expected:type_name -> google.protobuf.Value
+	1407, // 211: controlplane.v1.AssistantPlanConflict.actual:type_name -> google.protobuf.Value
 	230,  // 212: controlplane.v1.AssistantPlanReceipt.operations:type_name -> controlplane.v1.AssistantPlanOperationReceipt
 	231,  // 213: controlplane.v1.AssistantPlanReceipt.conflicts:type_name -> controlplane.v1.AssistantPlanConflict
-	1400, // 214: controlplane.v1.AssistantPlanReceipt.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 214: controlplane.v1.AssistantPlanReceipt.created_at:type_name -> google.protobuf.Timestamp
 	228,  // 215: controlplane.v1.AssistantTurn.plan:type_name -> controlplane.v1.AssistantPlan
-	1400, // 216: controlplane.v1.AssistantTurn.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 216: controlplane.v1.AssistantTurn.created_at:type_name -> google.protobuf.Timestamp
 	190,  // 217: controlplane.v1.AssistantTurn.source:type_name -> controlplane.v1.MessageSource
-	1400, // 218: controlplane.v1.ProjectAssistantProfile.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 219: controlplane.v1.ProjectAssistantProfile.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 218: controlplane.v1.ProjectAssistantProfile.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 219: controlplane.v1.ProjectAssistantProfile.updated_at:type_name -> google.protobuf.Timestamp
 	233,  // 220: controlplane.v1.AssistantConversation.turns:type_name -> controlplane.v1.AssistantTurn
-	1400, // 221: controlplane.v1.AssistantConversation.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 221: controlplane.v1.AssistantConversation.updated_at:type_name -> google.protobuf.Timestamp
 	229,  // 222: controlplane.v1.AssistantConversation.context:type_name -> controlplane.v1.AssistantContextDescriptor
 	39,   // 223: controlplane.v1.AssistantConversation.state:type_name -> controlplane.v1.AssistantConversationState
 	40,   // 224: controlplane.v1.AssistantConversation.assistant_scope:type_name -> controlplane.v1.AssistantScope
 	32,   // 225: controlplane.v1.SystemAssistant.runtime_state:type_name -> controlplane.v1.AssistantRuntimeState
-	1400, // 226: controlplane.v1.SystemAssistant.last_heartbeat_at:type_name -> google.protobuf.Timestamp
+	1405, // 226: controlplane.v1.SystemAssistant.last_heartbeat_at:type_name -> google.protobuf.Timestamp
 	3,    // 227: controlplane.v1.SystemAssistant.next_actions:type_name -> controlplane.v1.NextAction
 	161,  // 228: controlplane.v1.AuditEvent.initiator:type_name -> controlplane.v1.UserSummary
-	1400, // 229: controlplane.v1.AuditEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	1400, // 230: controlplane.v1.Incident.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 229: controlplane.v1.AuditEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	1405, // 230: controlplane.v1.Incident.created_at:type_name -> google.protobuf.Timestamp
 	236,  // 231: controlplane.v1.BootstrapState.assistant:type_name -> controlplane.v1.SystemAssistant
 	161,  // 232: controlplane.v1.BootstrapState.current_user:type_name -> controlplane.v1.UserSummary
 	3,    // 233: controlplane.v1.BootstrapState.next_actions:type_name -> controlplane.v1.NextAction
@@ -112470,7 +112755,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	165,  // 240: controlplane.v1.AdministrationState.runtimes:type_name -> controlplane.v1.RuntimeSelection
 	221,  // 241: controlplane.v1.AdministrationState.optional_adapters:type_name -> controlplane.v1.IntegrationDefinition
 	238,  // 242: controlplane.v1.AdministrationState.incidents:type_name -> controlplane.v1.Incident
-	1400, // 243: controlplane.v1.AdministrationState.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 243: controlplane.v1.AdministrationState.observed_at:type_name -> google.protobuf.Timestamp
 	1358, // 244: controlplane.v1.AdministrationState.release_update:type_name -> controlplane.v1.ReleaseUpdateStatus
 	1357, // 245: controlplane.v1.AdministrationState.maintenance:type_name -> controlplane.v1.MaintenanceState
 	1381, // 246: controlplane.v1.AdministrationState.artifact_scanning:type_name -> controlplane.v1.ArtifactScanningSettings
@@ -112479,7 +112764,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	164,  // 249: controlplane.v1.ListPlatformCapabilitiesResponse.capabilities:type_name -> controlplane.v1.PlatformCapability
 	165,  // 250: controlplane.v1.ListRuntimeSelectionsResponse.runtimes:type_name -> controlplane.v1.RuntimeSelection
 	41,   // 251: controlplane.v1.SearchResult.kind:type_name -> controlplane.v1.SearchResultKind
-	1400, // 252: controlplane.v1.SearchResult.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 252: controlplane.v1.SearchResult.updated_at:type_name -> google.protobuf.Timestamp
 	159,  // 253: controlplane.v1.SearchPlatformRequest.page:type_name -> controlplane.v1.PageRequest
 	253,  // 254: controlplane.v1.SearchPlatformResponse.results:type_name -> controlplane.v1.SearchResult
 	160,  // 255: controlplane.v1.SearchPlatformResponse.page:type_name -> controlplane.v1.PageInfo
@@ -112520,7 +112805,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	269,  // 290: controlplane.v1.ImagePlatformToolInventory.tools:type_name -> controlplane.v1.ImageToolObservation
 	270,  // 291: controlplane.v1.ImageToolInventory.platforms:type_name -> controlplane.v1.ImagePlatformToolInventory
 	45,   // 292: controlplane.v1.VFSNode.kind:type_name -> controlplane.v1.VFSNodeKind
-	1400, // 293: controlplane.v1.VFSNode.modified_at:type_name -> google.protobuf.Timestamp
+	1405, // 293: controlplane.v1.VFSNode.modified_at:type_name -> google.protobuf.Timestamp
 	159,  // 294: controlplane.v1.ListVFSNodesRequest.page:type_name -> controlplane.v1.PageRequest
 	45,   // 295: controlplane.v1.ListVFSNodesRequest.kinds:type_name -> controlplane.v1.VFSNodeKind
 	272,  // 296: controlplane.v1.ListVFSNodesResponse.nodes:type_name -> controlplane.v1.VFSNode
@@ -112636,11 +112921,11 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	8,    // 406: controlplane.v1.LogicalWork.state:type_name -> controlplane.v1.RunState
 	177,  // 407: controlplane.v1.LogicalWork.target:type_name -> controlplane.v1.RunTarget
 	9,    // 408: controlplane.v1.LogicalWork.source:type_name -> controlplane.v1.RunSource
-	1400, // 409: controlplane.v1.LogicalWork.last_used_at:type_name -> google.protobuf.Timestamp
+	1405, // 409: controlplane.v1.LogicalWork.last_used_at:type_name -> google.protobuf.Timestamp
 	364,  // 410: controlplane.v1.LogicalWork.sessions:type_name -> controlplane.v1.LogicalWorkSession
 	8,    // 411: controlplane.v1.LogicalWorkSession.state:type_name -> controlplane.v1.RunState
-	1400, // 412: controlplane.v1.LogicalWorkSession.last_used_at:type_name -> google.protobuf.Timestamp
-	1400, // 413: controlplane.v1.LogicalWorkSession.last_message_at:type_name -> google.protobuf.Timestamp
+	1405, // 412: controlplane.v1.LogicalWorkSession.last_used_at:type_name -> google.protobuf.Timestamp
+	1405, // 413: controlplane.v1.LogicalWorkSession.last_message_at:type_name -> google.protobuf.Timestamp
 	371,  // 414: controlplane.v1.ListChatPinsResponse.pins:type_name -> controlplane.v1.ChatPinPage
 	158,  // 415: controlplane.v1.ReplaceChatPinsRequest.mutation:type_name -> controlplane.v1.MutationContext
 	369,  // 416: controlplane.v1.ReplaceChatPinsRequest.items:type_name -> controlplane.v1.ChatPinIdentity
@@ -112650,13 +112935,13 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	180,  // 420: controlplane.v1.GetRunGraphResponse.run:type_name -> controlplane.v1.Run
 	194,  // 421: controlplane.v1.GetRunGraphResponse.graph:type_name -> controlplane.v1.RunGraph
 	180,  // 422: controlplane.v1.GetRunGraphResponse.runs:type_name -> controlplane.v1.Run
-	1400, // 423: controlplane.v1.ModelInputSnapshot.occurred_at:type_name -> google.protobuf.Timestamp
+	1405, // 423: controlplane.v1.ModelInputSnapshot.occurred_at:type_name -> google.protobuf.Timestamp
 	378,  // 424: controlplane.v1.GetRunModelInputsResponse.items:type_name -> controlplane.v1.ModelInputSnapshot
 	378,  // 425: controlplane.v1.GetRunModelInputsResponse.selected:type_name -> controlplane.v1.ModelInputSnapshot
 	186,  // 426: controlplane.v1.ListRunEventsResponse.events:type_name -> controlplane.v1.RunEvent
 	158,  // 427: controlplane.v1.LaunchRunRequest.mutation:type_name -> controlplane.v1.MutationContext
 	177,  // 428: controlplane.v1.LaunchRunRequest.target:type_name -> controlplane.v1.RunTarget
-	1401, // 429: controlplane.v1.LaunchRunRequest.input:type_name -> google.protobuf.Struct
+	1406, // 429: controlplane.v1.LaunchRunRequest.input:type_name -> google.protobuf.Struct
 	9,    // 430: controlplane.v1.LaunchRunRequest.source:type_name -> controlplane.v1.RunSource
 	381,  // 431: controlplane.v1.LaunchRunRequest.notification_selection:type_name -> controlplane.v1.RunNotificationSelection
 	180,  // 432: controlplane.v1.LaunchRunResponse.run:type_name -> controlplane.v1.Run
@@ -112733,13 +113018,13 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	160,  // 503: controlplane.v1.ListSchedulesResponse.page:type_name -> controlplane.v1.PageInfo
 	158,  // 504: controlplane.v1.CreateScheduleRequest.mutation:type_name -> controlplane.v1.MutationContext
 	177,  // 505: controlplane.v1.CreateScheduleRequest.target:type_name -> controlplane.v1.RunTarget
-	1401, // 506: controlplane.v1.CreateScheduleRequest.input:type_name -> google.protobuf.Struct
-	1401, // 507: controlplane.v1.CreateScheduleRequest.prompt_inputs:type_name -> google.protobuf.Struct
+	1406, // 506: controlplane.v1.CreateScheduleRequest.input:type_name -> google.protobuf.Struct
+	1406, // 507: controlplane.v1.CreateScheduleRequest.prompt_inputs:type_name -> google.protobuf.Struct
 	214,  // 508: controlplane.v1.CreateScheduleResponse.schedule:type_name -> controlplane.v1.Schedule
 	158,  // 509: controlplane.v1.UpdateScheduleRequest.mutation:type_name -> controlplane.v1.MutationContext
 	177,  // 510: controlplane.v1.UpdateScheduleRequest.target:type_name -> controlplane.v1.RunTarget
-	1401, // 511: controlplane.v1.UpdateScheduleRequest.input:type_name -> google.protobuf.Struct
-	1401, // 512: controlplane.v1.UpdateScheduleRequest.prompt_inputs:type_name -> google.protobuf.Struct
+	1406, // 511: controlplane.v1.UpdateScheduleRequest.input:type_name -> google.protobuf.Struct
+	1406, // 512: controlplane.v1.UpdateScheduleRequest.prompt_inputs:type_name -> google.protobuf.Struct
 	214,  // 513: controlplane.v1.UpdateScheduleResponse.schedule:type_name -> controlplane.v1.Schedule
 	158,  // 514: controlplane.v1.SetScheduleEnabledRequest.mutation:type_name -> controlplane.v1.MutationContext
 	214,  // 515: controlplane.v1.SetScheduleEnabledResponse.schedule:type_name -> controlplane.v1.Schedule
@@ -112751,7 +113036,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	225,  // 521: controlplane.v1.ListIntegrationConnectionsResponse.connections:type_name -> controlplane.v1.IntegrationConnection
 	160,  // 522: controlplane.v1.ListIntegrationConnectionsResponse.page:type_name -> controlplane.v1.PageInfo
 	48,   // 523: controlplane.v1.IntegrationGrantCandidateContext.recipient_kind:type_name -> controlplane.v1.IntegrationGrantRecipientKind
-	1397, // 524: controlplane.v1.IntegrationGrantConnectionCandidate.resource_scope:type_name -> controlplane.v1.IntegrationGrantConnectionCandidate.ResourceScopeEntry
+	1402, // 524: controlplane.v1.IntegrationGrantConnectionCandidate.resource_scope:type_name -> controlplane.v1.IntegrationGrantConnectionCandidate.ResourceScopeEntry
 	49,   // 525: controlplane.v1.IntegrationGrantConnectionCandidate.reason:type_name -> controlplane.v1.IntegrationCandidateReason
 	445,  // 526: controlplane.v1.IntegrationGrantConnectionCandidate.pins:type_name -> controlplane.v1.IntegrationGrantCandidatePins
 	49,   // 527: controlplane.v1.IntegrationGrantProjectCandidate.reason:type_name -> controlplane.v1.IntegrationCandidateReason
@@ -112762,7 +113047,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	217,  // 532: controlplane.v1.IntegrationGrantCapabilityCandidate.capability:type_name -> controlplane.v1.IntegrationCapability
 	49,   // 533: controlplane.v1.IntegrationGrantCapabilityCandidate.reason:type_name -> controlplane.v1.IntegrationCandidateReason
 	445,  // 534: controlplane.v1.IntegrationGrantCapabilityCandidate.pins:type_name -> controlplane.v1.IntegrationGrantCandidatePins
-	1398, // 535: controlplane.v1.IntegrationGrantCapabilityCandidate.resource_scope:type_name -> controlplane.v1.IntegrationGrantCapabilityCandidate.ResourceScopeEntry
+	1403, // 535: controlplane.v1.IntegrationGrantCapabilityCandidate.resource_scope:type_name -> controlplane.v1.IntegrationGrantCapabilityCandidate.ResourceScopeEntry
 	47,   // 536: controlplane.v1.ListIntegrationGrantConnectionCandidatesRequest.purpose:type_name -> controlplane.v1.IntegrationCandidatePurpose
 	444,  // 537: controlplane.v1.ListIntegrationGrantConnectionCandidatesRequest.context:type_name -> controlplane.v1.IntegrationGrantCandidateContext
 	159,  // 538: controlplane.v1.ListIntegrationGrantConnectionCandidatesRequest.page:type_name -> controlplane.v1.PageRequest
@@ -112790,11 +113075,11 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	445,  // 560: controlplane.v1.ListIntegrationGrantCapabilityCandidatesResponse.pins:type_name -> controlplane.v1.IntegrationGrantCandidatePins
 	225,  // 561: controlplane.v1.GetIntegrationConnectionResponse.connection:type_name -> controlplane.v1.IntegrationConnection
 	158,  // 562: controlplane.v1.CreateIntegrationConnectionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1401, // 563: controlplane.v1.CreateIntegrationConnectionRequest.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 563: controlplane.v1.CreateIntegrationConnectionRequest.public_configuration:type_name -> google.protobuf.Struct
 	465,  // 564: controlplane.v1.CreateIntegrationConnectionRequest.approval_settings:type_name -> controlplane.v1.IntegrationOperationApprovalSettings
 	225,  // 565: controlplane.v1.CreateIntegrationConnectionResponse.connection:type_name -> controlplane.v1.IntegrationConnection
 	158,  // 566: controlplane.v1.UpdateIntegrationConnectionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1401, // 567: controlplane.v1.UpdateIntegrationConnectionRequest.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 567: controlplane.v1.UpdateIntegrationConnectionRequest.public_configuration:type_name -> google.protobuf.Struct
 	225,  // 568: controlplane.v1.UpdateIntegrationConnectionResponse.connection:type_name -> controlplane.v1.IntegrationConnection
 	29,   // 569: controlplane.v1.IntegrationOperationApprovalMinimum.minimum:type_name -> controlplane.v1.IntegrationApprovalPolicy
 	464,  // 570: controlplane.v1.IntegrationOperationApprovalSettings.minimum_policies:type_name -> controlplane.v1.IntegrationOperationApprovalMinimum
@@ -112878,19 +113163,19 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	159,  // 648: controlplane.v1.ListAuditEventsRequest.page:type_name -> controlplane.v1.PageRequest
 	237,  // 649: controlplane.v1.ListAuditEventsResponse.events:type_name -> controlplane.v1.AuditEvent
 	160,  // 650: controlplane.v1.ListAuditEventsResponse.page:type_name -> controlplane.v1.PageInfo
-	1400, // 651: controlplane.v1.PublicRuntimeRevisionIdentity.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 651: controlplane.v1.PublicRuntimeRevisionIdentity.created_at:type_name -> google.protobuf.Timestamp
 	50,   // 652: controlplane.v1.RuntimeRevisionDiffChange.component:type_name -> controlplane.v1.RuntimeRevisionDiffComponent
 	528,  // 653: controlplane.v1.RuntimeRevisionDiffChange.previous:type_name -> controlplane.v1.RuntimeRevisionDiffValue
 	528,  // 654: controlplane.v1.RuntimeRevisionDiffChange.current:type_name -> controlplane.v1.RuntimeRevisionDiffValue
 	527,  // 655: controlplane.v1.GetRuntimeRevisionDiffResponse.current:type_name -> controlplane.v1.PublicRuntimeRevisionIdentity
 	527,  // 656: controlplane.v1.GetRuntimeRevisionDiffResponse.previous:type_name -> controlplane.v1.PublicRuntimeRevisionIdentity
 	529,  // 657: controlplane.v1.GetRuntimeRevisionDiffResponse.changes:type_name -> controlplane.v1.RuntimeRevisionDiffChange
-	1400, // 658: controlplane.v1.ManagedMCPHealthProof.checked_at:type_name -> google.protobuf.Timestamp
+	1405, // 658: controlplane.v1.ManagedMCPHealthProof.checked_at:type_name -> google.protobuf.Timestamp
 	52,   // 659: controlplane.v1.ManagedMCPProfile.scope_kind:type_name -> controlplane.v1.ManagedMCPScopeKind
 	532,  // 660: controlplane.v1.ManagedMCPProfile.health:type_name -> controlplane.v1.ManagedMCPHealthProof
-	1400, // 661: controlplane.v1.RuntimeExecutionClock.started_at:type_name -> google.protobuf.Timestamp
-	1400, // 662: controlplane.v1.RuntimeExecutionClock.deadline_at:type_name -> google.protobuf.Timestamp
-	1400, // 663: controlplane.v1.RuntimeExecutionDeadline.effective_deadline_at:type_name -> google.protobuf.Timestamp
+	1405, // 661: controlplane.v1.RuntimeExecutionClock.started_at:type_name -> google.protobuf.Timestamp
+	1405, // 662: controlplane.v1.RuntimeExecutionClock.deadline_at:type_name -> google.protobuf.Timestamp
+	1405, // 663: controlplane.v1.RuntimeExecutionDeadline.effective_deadline_at:type_name -> google.protobuf.Timestamp
 	534,  // 664: controlplane.v1.RuntimeExecutionDeadline.clocks:type_name -> controlplane.v1.RuntimeExecutionClock
 	165,  // 665: controlplane.v1.RuntimeRevisionSnapshot.runtime:type_name -> controlplane.v1.RuntimeSelection
 	164,  // 666: controlplane.v1.RuntimeRevisionSnapshot.capabilities:type_name -> controlplane.v1.PlatformCapability
@@ -112899,7 +113184,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	40,   // 669: controlplane.v1.RuntimeRevisionSnapshot.assistant_scope:type_name -> controlplane.v1.AssistantScope
 	578,  // 670: controlplane.v1.RuntimeRevisionSnapshot.delegation_targets:type_name -> controlplane.v1.DelegationTarget
 	579,  // 671: controlplane.v1.RuntimeRevisionSnapshot.session_context:type_name -> controlplane.v1.SessionContextMessage
-	1401, // 672: controlplane.v1.RuntimeRevisionSnapshot.bounded_input:type_name -> google.protobuf.Struct
+	1406, // 672: controlplane.v1.RuntimeRevisionSnapshot.bounded_input:type_name -> google.protobuf.Struct
 	577,  // 673: controlplane.v1.RuntimeRevisionSnapshot.provider_credential:type_name -> controlplane.v1.ProviderCredentialBinding
 	834,  // 674: controlplane.v1.RuntimeRevisionSnapshot.environment_values:type_name -> controlplane.v1.RuntimeEnvironmentValue
 	848,  // 675: controlplane.v1.RuntimeRevisionSnapshot.secret_projections:type_name -> controlplane.v1.RuntimeSecretDescriptor
@@ -112971,17 +113256,17 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	158,  // 741: controlplane.v1.DiscardSystemSTTConfigurationDraftRequest.mutation:type_name -> controlplane.v1.MutationContext
 	963,  // 742: controlplane.v1.DiscardSystemSTTConfigurationDraftResponse.configuration:type_name -> controlplane.v1.ManagedConfigurationSet
 	960,  // 743: controlplane.v1.DiscardSystemSTTConfigurationDraftResponse.revision:type_name -> controlplane.v1.ManagedConfigurationRevision
-	1400, // 744: controlplane.v1.RuntimeSkillBundleSnapshot.scanned_at:type_name -> google.protobuf.Timestamp
+	1405, // 744: controlplane.v1.RuntimeSkillBundleSnapshot.scanned_at:type_name -> google.protobuf.Timestamp
 	1040, // 745: controlplane.v1.RuntimeSkillBundleSnapshot.files:type_name -> controlplane.v1.SkillBundleFile
 	1039, // 746: controlplane.v1.RuntimeSkillBundleSnapshot.provenance:type_name -> controlplane.v1.ContextProvenance
-	1400, // 747: controlplane.v1.RuntimeMemoryRecordSnapshot.retention_until:type_name -> google.protobuf.Timestamp
+	1405, // 747: controlplane.v1.RuntimeMemoryRecordSnapshot.retention_until:type_name -> google.protobuf.Timestamp
 	1039, // 748: controlplane.v1.RuntimeMemoryRecordSnapshot.provenance:type_name -> controlplane.v1.ContextProvenance
 	54,   // 749: controlplane.v1.RuntimeWorkspacePathRule.access:type_name -> controlplane.v1.RuntimeWorkspaceAccess
 	573,  // 750: controlplane.v1.RuntimeWorkspacePolicy.rules:type_name -> controlplane.v1.RuntimeWorkspacePathRule
 	55,   // 751: controlplane.v1.RuntimeWorkspacePolicy.denial_reasons:type_name -> controlplane.v1.RuntimeWorkspaceDenialReason
 	204,  // 752: controlplane.v1.RuntimeInputArtifact.artifact:type_name -> controlplane.v1.Artifact
-	1400, // 753: controlplane.v1.WorkLease.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 754: controlplane.v1.RuntimeSchedulingCapacity.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 753: controlplane.v1.WorkLease.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 754: controlplane.v1.RuntimeSchedulingCapacity.observed_at:type_name -> google.protobuf.Timestamp
 	581,  // 755: controlplane.v1.RuntimeSchedulingCapacity.nodes:type_name -> controlplane.v1.RuntimeNodeCapacity
 	581,  // 756: controlplane.v1.RuntimeSchedulingCapacity.overhead:type_name -> controlplane.v1.RuntimeNodeCapacity
 	582,  // 757: controlplane.v1.ClaimExecutionRequest.scheduling_capacity:type_name -> controlplane.v1.RuntimeSchedulingCapacity
@@ -112993,7 +113278,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	588,  // 763: controlplane.v1.ClaimedExecution.prepared_images:type_name -> controlplane.v1.RuntimeImagePreparationObservation
 	584,  // 764: controlplane.v1.ClaimExecutionResponse.executions:type_name -> controlplane.v1.ClaimedExecution
 	587,  // 765: controlplane.v1.ClaimExecutionResponse.image_preparation:type_name -> controlplane.v1.RuntimeImagePreparation
-	1400, // 766: controlplane.v1.ClaimExecutionResponse.image_preparation_expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 766: controlplane.v1.ClaimExecutionResponse.image_preparation_expires_at:type_name -> google.protobuf.Timestamp
 	586,  // 767: controlplane.v1.RuntimeImagePreparation.role_image:type_name -> controlplane.v1.RuntimeImagePin
 	586,  // 768: controlplane.v1.RuntimeImagePreparation.relay_image:type_name -> controlplane.v1.RuntimeImagePin
 	586,  // 769: controlplane.v1.RuntimeImagePreparationObservation.role_image:type_name -> controlplane.v1.RuntimeImagePin
@@ -113033,16 +113318,16 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	158,  // 803: controlplane.v1.CompleteSessionObjectDeletionRequest.mutation:type_name -> controlplane.v1.MutationContext
 	158,  // 804: controlplane.v1.FailSessionArchiveTaskRequest.mutation:type_name -> controlplane.v1.MutationContext
 	158,  // 805: controlplane.v1.DelegateExecutionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1401, // 806: controlplane.v1.DelegateExecutionRequest.input:type_name -> google.protobuf.Struct
+	1406, // 806: controlplane.v1.DelegateExecutionRequest.input:type_name -> google.protobuf.Struct
 	180,  // 807: controlplane.v1.DelegateExecutionResponse.child_run:type_name -> controlplane.v1.Run
 	194,  // 808: controlplane.v1.DelegateExecutionResponse.root_graph:type_name -> controlplane.v1.RunGraph
 	158,  // 809: controlplane.v1.LaunchWorkflowExecutionRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1401, // 810: controlplane.v1.LaunchWorkflowExecutionRequest.input:type_name -> google.protobuf.Struct
+	1406, // 810: controlplane.v1.LaunchWorkflowExecutionRequest.input:type_name -> google.protobuf.Struct
 	628,  // 811: controlplane.v1.GetExecutionWorkflowCatalogRequest.publication_read:type_name -> controlplane.v1.ExecutionWorkflowPublicationRead
 	629,  // 812: controlplane.v1.GetExecutionWorkflowCatalogRequest.active_runs_read:type_name -> controlplane.v1.ExecutionWorkflowActiveRunsRead
 	627,  // 813: controlplane.v1.ExecutionWorkflowPublicationRead.pins:type_name -> controlplane.v1.ExecutionWorkflowReadPins
 	627,  // 814: controlplane.v1.ExecutionWorkflowActiveRunsRead.pins:type_name -> controlplane.v1.ExecutionWorkflowReadPins
-	1400, // 815: controlplane.v1.ExecutionWorkflowActiveRun.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 815: controlplane.v1.ExecutionWorkflowActiveRun.created_at:type_name -> google.protobuf.Timestamp
 	627,  // 816: controlplane.v1.ExecutionWorkflowActiveRuns.pins:type_name -> controlplane.v1.ExecutionWorkflowReadPins
 	631,  // 817: controlplane.v1.ExecutionWorkflowActiveRuns.items:type_name -> controlplane.v1.ExecutionWorkflowActiveRun
 	170,  // 818: controlplane.v1.ExecutionWorkflowCatalogEntry.input_fields:type_name -> controlplane.v1.WorkflowInputField
@@ -113062,7 +113347,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	180,  // 832: controlplane.v1.ProposeRunMetadataResponse.run:type_name -> controlplane.v1.Run
 	186,  // 833: controlplane.v1.ProposeRunMetadataResponse.event:type_name -> controlplane.v1.RunEvent
 	158,  // 834: controlplane.v1.RecordRunToolCallRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1401, // 835: controlplane.v1.RecordRunToolCallRequest.safe_parameters:type_name -> google.protobuf.Struct
+	1406, // 835: controlplane.v1.RecordRunToolCallRequest.safe_parameters:type_name -> google.protobuf.Struct
 	16,   // 836: controlplane.v1.RecordRunToolCallRequest.state:type_name -> controlplane.v1.RunToolCallState
 	186,  // 837: controlplane.v1.RecordRunToolCallResponse.event:type_name -> controlplane.v1.RunEvent
 	236,  // 838: controlplane.v1.ReconcileWarmRuntimeResponse.assistant:type_name -> controlplane.v1.SystemAssistant
@@ -113071,26 +113356,26 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	236,  // 841: controlplane.v1.ReportWarmRuntimeResponse.assistant:type_name -> controlplane.v1.SystemAssistant
 	214,  // 842: controlplane.v1.ScheduleClaim.schedule:type_name -> controlplane.v1.Schedule
 	580,  // 843: controlplane.v1.ScheduleClaim.lease:type_name -> controlplane.v1.WorkLease
-	1400, // 844: controlplane.v1.ScheduleClaim.scheduled_for:type_name -> google.protobuf.Timestamp
+	1405, // 844: controlplane.v1.ScheduleClaim.scheduled_for:type_name -> google.protobuf.Timestamp
 	648,  // 845: controlplane.v1.ClaimDueSchedulesResponse.claims:type_name -> controlplane.v1.ScheduleClaim
 	158,  // 846: controlplane.v1.MaterializeScheduleOccurrenceRequest.mutation:type_name -> controlplane.v1.MutationContext
 	180,  // 847: controlplane.v1.MaterializeScheduleOccurrenceResponse.run:type_name -> controlplane.v1.Run
 	214,  // 848: controlplane.v1.MaterializeScheduleOccurrenceResponse.schedule:type_name -> controlplane.v1.Schedule
 	580,  // 849: controlplane.v1.RenewScheduleOccurrenceResponse.lease:type_name -> controlplane.v1.WorkLease
 	158,  // 850: controlplane.v1.FailScheduleOccurrenceRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1400, // 851: controlplane.v1.PreviewScheduleRequest.after:type_name -> google.protobuf.Timestamp
+	1405, // 851: controlplane.v1.PreviewScheduleRequest.after:type_name -> google.protobuf.Timestamp
 	658,  // 852: controlplane.v1.PreviewScheduleRequest.materialization:type_name -> controlplane.v1.SchedulePromptPreviewContext
 	177,  // 853: controlplane.v1.SchedulePromptPreviewContext.target:type_name -> controlplane.v1.RunTarget
-	1401, // 854: controlplane.v1.SchedulePromptPreviewContext.input:type_name -> google.protobuf.Struct
-	1401, // 855: controlplane.v1.SchedulePromptPreviewContext.prompt_inputs:type_name -> google.protobuf.Struct
+	1406, // 854: controlplane.v1.SchedulePromptPreviewContext.input:type_name -> google.protobuf.Struct
+	1406, // 855: controlplane.v1.SchedulePromptPreviewContext.prompt_inputs:type_name -> google.protobuf.Struct
 	59,   // 856: controlplane.v1.SchedulePromptPreviewContext.mode:type_name -> controlplane.v1.SchedulePromptPreviewMode
-	1400, // 857: controlplane.v1.SchedulePromptPreviewPin.scheduled_for:type_name -> google.protobuf.Timestamp
+	1405, // 857: controlplane.v1.SchedulePromptPreviewPin.scheduled_for:type_name -> google.protobuf.Timestamp
 	59,   // 858: controlplane.v1.SchedulePromptPreviewPin.mode:type_name -> controlplane.v1.SchedulePromptPreviewMode
-	1400, // 859: controlplane.v1.PreviewScheduleResponse.occurrences:type_name -> google.protobuf.Timestamp
+	1405, // 859: controlplane.v1.PreviewScheduleResponse.occurrences:type_name -> google.protobuf.Timestamp
 	956,  // 860: controlplane.v1.PreviewScheduleResponse.materialized_prompt:type_name -> controlplane.v1.PreviewPromptTemplateResponse
 	879,  // 861: controlplane.v1.PreviewScheduleResponse.automation_variables:type_name -> controlplane.v1.TemplateVariable
 	659,  // 862: controlplane.v1.PreviewScheduleResponse.materialization_pin:type_name -> controlplane.v1.SchedulePromptPreviewPin
-	1401, // 863: controlplane.v1.IntegrationConnectionTestClaim.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 863: controlplane.v1.IntegrationConnectionTestClaim.public_configuration:type_name -> google.protobuf.Struct
 	580,  // 864: controlplane.v1.IntegrationConnectionTestClaim.lease:type_name -> controlplane.v1.WorkLease
 	223,  // 865: controlplane.v1.IntegrationConnectionTestClaim.credential_revision:type_name -> controlplane.v1.IntegrationCredentialRevision
 	60,   // 866: controlplane.v1.IntegrationConnectionTestClaim.personal_observation_profiles:type_name -> controlplane.v1.PersonalIntegrationCredentialObservationProfile
@@ -113100,11 +113385,11 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	158,  // 870: controlplane.v1.CompleteIntegrationConnectionTestRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1306, // 871: controlplane.v1.CompleteIntegrationConnectionTestRequest.github_discovery:type_name -> controlplane.v1.GitHubRepositoryDiscoveryPage
 	225,  // 872: controlplane.v1.CompleteIntegrationConnectionTestResponse.connection:type_name -> controlplane.v1.IntegrationConnection
-	1401, // 873: controlplane.v1.ResolveIntegrationInvocationRequest.bounded_input:type_name -> google.protobuf.Struct
+	1406, // 873: controlplane.v1.ResolveIntegrationInvocationRequest.bounded_input:type_name -> google.protobuf.Struct
 	28,   // 874: controlplane.v1.ResolveIntegrationInvocationResponse.risk:type_name -> controlplane.v1.IntegrationRisk
 	222,  // 875: controlplane.v1.ResolveIntegrationInvocationResponse.resource_scope:type_name -> controlplane.v1.IntegrationResourceScope
-	1401, // 876: controlplane.v1.IntegrationInvocationClaim.public_configuration:type_name -> google.protobuf.Struct
-	1401, // 877: controlplane.v1.IntegrationInvocationClaim.bounded_input:type_name -> google.protobuf.Struct
+	1406, // 876: controlplane.v1.IntegrationInvocationClaim.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 877: controlplane.v1.IntegrationInvocationClaim.bounded_input:type_name -> google.protobuf.Struct
 	580,  // 878: controlplane.v1.IntegrationInvocationClaim.lease:type_name -> controlplane.v1.WorkLease
 	223,  // 879: controlplane.v1.IntegrationInvocationClaim.credential_revision:type_name -> controlplane.v1.IntegrationCredentialRevision
 	28,   // 880: controlplane.v1.IntegrationInvocationClaim.risk:type_name -> controlplane.v1.IntegrationRisk
@@ -113124,7 +113409,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	194,  // 894: controlplane.v1.CompleteIntegrationInvocationResponse.graph:type_name -> controlplane.v1.RunGraph
 	223,  // 895: controlplane.v1.InteractionSource.credential_descriptor:type_name -> controlplane.v1.IntegrationCredentialRevision
 	679,  // 896: controlplane.v1.ListInteractionSourcesResponse.sources:type_name -> controlplane.v1.InteractionSource
-	1401, // 897: controlplane.v1.InteractionDeliveryClaim.template_data:type_name -> google.protobuf.Struct
+	1406, // 897: controlplane.v1.InteractionDeliveryClaim.template_data:type_name -> google.protobuf.Struct
 	580,  // 898: controlplane.v1.InteractionDeliveryClaim.lease:type_name -> controlplane.v1.WorkLease
 	223,  // 899: controlplane.v1.InteractionDeliveryClaim.credential_descriptor:type_name -> controlplane.v1.IntegrationCredentialRevision
 	1345, // 900: controlplane.v1.InteractionDeliveryClaim.telegram:type_name -> controlplane.v1.TelegramDeliveryPin
@@ -113157,12 +113442,12 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	159,  // 927: controlplane.v1.ListArtifactBindingTargetsRequest.page:type_name -> controlplane.v1.PageRequest
 	705,  // 928: controlplane.v1.ListArtifactBindingTargetsResponse.items:type_name -> controlplane.v1.ArtifactBindingTarget
 	160,  // 929: controlplane.v1.ListArtifactBindingTargetsResponse.page:type_name -> controlplane.v1.PageInfo
-	1400, // 930: controlplane.v1.ListArtifactBindingTargetsResponse.evaluated_at:type_name -> google.protobuf.Timestamp
+	1405, // 930: controlplane.v1.ListArtifactBindingTargetsResponse.evaluated_at:type_name -> google.protobuf.Timestamp
 	177,  // 931: controlplane.v1.GetRunAttachmentEligibilityRequest.target:type_name -> controlplane.v1.RunTarget
 	177,  // 932: controlplane.v1.GetRunAttachmentEligibilityResponse.target:type_name -> controlplane.v1.RunTarget
 	66,   // 933: controlplane.v1.GetRunAttachmentEligibilityResponse.reason:type_name -> controlplane.v1.RunAttachmentEligibilityReason
-	1400, // 934: controlplane.v1.GetRunAttachmentEligibilityResponse.evaluated_at:type_name -> google.protobuf.Timestamp
-	1400, // 935: controlplane.v1.GetAgentEffectiveCapabilitiesResponse.evaluated_at:type_name -> google.protobuf.Timestamp
+	1405, // 934: controlplane.v1.GetRunAttachmentEligibilityResponse.evaluated_at:type_name -> google.protobuf.Timestamp
+	1405, // 935: controlplane.v1.GetAgentEffectiveCapabilitiesResponse.evaluated_at:type_name -> google.protobuf.Timestamp
 	710,  // 936: controlplane.v1.GetAgentEffectiveCapabilitiesResponse.capabilities:type_name -> controlplane.v1.EffectiveCapability
 	160,  // 937: controlplane.v1.GetAgentEffectiveCapabilitiesResponse.page:type_name -> controlplane.v1.PageInfo
 	159,  // 938: controlplane.v1.ListConfigOverlayRevisionsRequest.page:type_name -> controlplane.v1.PageRequest
@@ -113186,9 +113471,9 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	954,  // 956: controlplane.v1.ListTemplateVariablesResponse.context_pin:type_name -> controlplane.v1.PromptContextPin
 	67,   // 957: controlplane.v1.RuntimeSecretDraft.value_type:type_name -> controlplane.v1.RuntimeSecretValueType
 	68,   // 958: controlplane.v1.RuntimeSecretDraft.state:type_name -> controlplane.v1.RuntimeSecretDraftState
-	1400, // 959: controlplane.v1.RuntimeSecretDraft.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 960: controlplane.v1.RuntimeSecretDraft.updated_at:type_name -> google.protobuf.Timestamp
-	1400, // 961: controlplane.v1.RuntimeSecretDraft.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 959: controlplane.v1.RuntimeSecretDraft.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 960: controlplane.v1.RuntimeSecretDraft.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 961: controlplane.v1.RuntimeSecretDraft.expires_at:type_name -> google.protobuf.Timestamp
 	0,    // 962: controlplane.v1.RuntimeSecretDraft.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
 	726,  // 963: controlplane.v1.GetRuntimeSecretDraftResponse.draft:type_name -> controlplane.v1.RuntimeSecretDraft
 	158,  // 964: controlplane.v1.PrepareSaveRuntimeSecretDraftRequest.mutation:type_name -> controlplane.v1.MutationContext
@@ -113201,15 +113486,15 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	158,  // 971: controlplane.v1.PrepareDiscardRuntimeSecretDraftRequest.mutation:type_name -> controlplane.v1.MutationContext
 	738,  // 972: controlplane.v1.PrepareDiscardRuntimeSecretDraftResponse.operation:type_name -> controlplane.v1.RuntimeSecretDraftOperationReceipt
 	71,   // 973: controlplane.v1.RuntimeSecretDraftOperationReceipt.state:type_name -> controlplane.v1.RuntimeSecretOperationState
-	1400, // 974: controlplane.v1.RuntimeSecretDraftOperationReceipt.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 974: controlplane.v1.RuntimeSecretDraftOperationReceipt.expires_at:type_name -> google.protobuf.Timestamp
 	726,  // 975: controlplane.v1.RuntimeSecretDraftOperationReceipt.draft:type_name -> controlplane.v1.RuntimeSecretDraft
 	755,  // 976: controlplane.v1.RuntimeSecretDraftOperationReceipt.terminal_secret:type_name -> controlplane.v1.RuntimeSecret
 	72,   // 977: controlplane.v1.RuntimeSecretDraftOperationReceipt.failure_code:type_name -> controlplane.v1.RuntimeSecretFailureCode
 	69,   // 978: controlplane.v1.RuntimeSecretDraftWork.kind:type_name -> controlplane.v1.RuntimeSecretDraftOperationKind
 	726,  // 979: controlplane.v1.RuntimeSecretDraftWork.draft:type_name -> controlplane.v1.RuntimeSecretDraft
 	727,  // 980: controlplane.v1.RuntimeSecretDraftWork.encrypted:type_name -> controlplane.v1.RuntimeSecretDraftEncryptedDescriptor
-	1400, // 981: controlplane.v1.RuntimeSecretDraftWork.lease_deadline:type_name -> google.protobuf.Timestamp
-	1400, // 982: controlplane.v1.RuntimeSecretDraftWork.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 981: controlplane.v1.RuntimeSecretDraftWork.lease_deadline:type_name -> google.protobuf.Timestamp
+	1405, // 982: controlplane.v1.RuntimeSecretDraftWork.expires_at:type_name -> google.protobuf.Timestamp
 	781,  // 983: controlplane.v1.RuntimeSecretDraftWork.recovery_materialization:type_name -> controlplane.v1.RuntimeSecretMaterialization
 	727,  // 984: controlplane.v1.RuntimeSecretDraftWork.recovery_encrypted:type_name -> controlplane.v1.RuntimeSecretDraftEncryptedDescriptor
 	739,  // 985: controlplane.v1.ConsumeRuntimeSecretDraftOperationResponse.work:type_name -> controlplane.v1.RuntimeSecretDraftWork
@@ -113233,8 +113518,8 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	781,  // 1003: controlplane.v1.CompleteRuntimeSecretDraftCleanupRequest.materialization:type_name -> controlplane.v1.RuntimeSecretMaterialization
 	67,   // 1004: controlplane.v1.RuntimeSecret.value_type:type_name -> controlplane.v1.RuntimeSecretValueType
 	754,  // 1005: controlplane.v1.RuntimeSecret.display_hint:type_name -> controlplane.v1.RuntimeSecretDisplayHint
-	1400, // 1006: controlplane.v1.RuntimeSecret.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1007: controlplane.v1.RuntimeSecret.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1006: controlplane.v1.RuntimeSecret.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1007: controlplane.v1.RuntimeSecret.updated_at:type_name -> google.protobuf.Timestamp
 	780,  // 1008: controlplane.v1.RuntimeSecret.current_revision_descriptor:type_name -> controlplane.v1.RuntimeSecretRevisionDescriptor
 	3,    // 1009: controlplane.v1.RuntimeSecret.next_actions:type_name -> controlplane.v1.NextAction
 	0,    // 1010: controlplane.v1.RuntimeSecret.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
@@ -113258,7 +113543,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	772,  // 1028: controlplane.v1.PrepareRevealRuntimeSecretResponse.operation:type_name -> controlplane.v1.RuntimeSecretOperationReceipt
 	158,  // 1029: controlplane.v1.PrepareRevokeRuntimeSecretRequest.mutation:type_name -> controlplane.v1.MutationContext
 	772,  // 1030: controlplane.v1.PrepareRevokeRuntimeSecretResponse.operation:type_name -> controlplane.v1.RuntimeSecretOperationReceipt
-	1400, // 1031: controlplane.v1.RuntimeSecretOperationReceipt.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1031: controlplane.v1.RuntimeSecretOperationReceipt.expires_at:type_name -> google.protobuf.Timestamp
 	67,   // 1032: controlplane.v1.RuntimeSecretOperationReceipt.value_type:type_name -> controlplane.v1.RuntimeSecretValueType
 	71,   // 1033: controlplane.v1.RuntimeSecretOperationReceipt.state:type_name -> controlplane.v1.RuntimeSecretOperationState
 	755,  // 1034: controlplane.v1.RuntimeSecretOperationReceipt.terminal_secret:type_name -> controlplane.v1.RuntimeSecret
@@ -113269,8 +113554,8 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	160,  // 1039: controlplane.v1.ListRuntimeSecretRecoveryWorkResponse.page:type_name -> controlplane.v1.PageInfo
 	70,   // 1040: controlplane.v1.ConsumeRuntimeSecretOperationResponse.kind:type_name -> controlplane.v1.RuntimeSecretOperationKind
 	67,   // 1041: controlplane.v1.ConsumeRuntimeSecretOperationResponse.value_type:type_name -> controlplane.v1.RuntimeSecretValueType
-	1400, // 1042: controlplane.v1.ConsumeRuntimeSecretOperationResponse.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 1043: controlplane.v1.ConsumeRuntimeSecretOperationResponse.lease_deadline:type_name -> google.protobuf.Timestamp
+	1405, // 1042: controlplane.v1.ConsumeRuntimeSecretOperationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1043: controlplane.v1.ConsumeRuntimeSecretOperationResponse.lease_deadline:type_name -> google.protobuf.Timestamp
 	780,  // 1044: controlplane.v1.ConsumeRuntimeSecretOperationResponse.revision_descriptors:type_name -> controlplane.v1.RuntimeSecretRevisionDescriptor
 	0,    // 1045: controlplane.v1.ConsumeRuntimeSecretOperationResponse.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
 	754,  // 1046: controlplane.v1.RuntimeSecretMaterialization.display_hint:type_name -> controlplane.v1.RuntimeSecretDisplayHint
@@ -113304,7 +113589,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	866,  // 1074: controlplane.v1.RuntimeEnvironmentDraftSpecification.tools:type_name -> controlplane.v1.RuntimeEnvironmentTool
 	856,  // 1075: controlplane.v1.RuntimeEnvironmentDraftSpecification.policy:type_name -> controlplane.v1.RuntimeEnvironmentPolicyInput
 	799,  // 1076: controlplane.v1.RuntimeEnvironmentDraft.specification:type_name -> controlplane.v1.RuntimeEnvironmentDraftSpecification
-	1400, // 1077: controlplane.v1.RuntimeEnvironmentDraft.saved_at:type_name -> google.protobuf.Timestamp
+	1405, // 1077: controlplane.v1.RuntimeEnvironmentDraft.saved_at:type_name -> google.protobuf.Timestamp
 	0,    // 1078: controlplane.v1.RuntimeEnvironmentDraft.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
 	800,  // 1079: controlplane.v1.GetRuntimeEnvironmentDraftResponse.draft:type_name -> controlplane.v1.RuntimeEnvironmentDraft
 	158,  // 1080: controlplane.v1.CreateRuntimeEnvironmentDraftRequest.mutation:type_name -> controlplane.v1.MutationContext
@@ -113343,14 +113628,14 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	822,  // 1113: controlplane.v1.RebindRuntimeEnvironmentRequest.consumers:type_name -> controlplane.v1.RuntimeEnvironmentConsumer
 	877,  // 1114: controlplane.v1.RebindRuntimeEnvironmentResponse.bindings:type_name -> controlplane.v1.AgentRuntimeEnvironmentBinding
 	827,  // 1115: controlplane.v1.ProviderAccountPolicyVersion.account_candidates:type_name -> controlplane.v1.ProviderAccountCandidate
-	1400, // 1116: controlplane.v1.ProviderAccountPolicyVersion.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1116: controlplane.v1.ProviderAccountPolicyVersion.created_at:type_name -> google.protobuf.Timestamp
 	828,  // 1117: controlplane.v1.AgentRuntimeConfiguration.provider_policy:type_name -> controlplane.v1.ProviderAccountPolicyVersion
-	1400, // 1118: controlplane.v1.AgentRuntimeConfiguration.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1119: controlplane.v1.ConfigOverlayVersion.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1120: controlplane.v1.ConfigOverlayVersion.published_at:type_name -> google.protobuf.Timestamp
+	1405, // 1118: controlplane.v1.AgentRuntimeConfiguration.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1119: controlplane.v1.ConfigOverlayVersion.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1120: controlplane.v1.ConfigOverlayVersion.published_at:type_name -> google.protobuf.Timestamp
 	831,  // 1121: controlplane.v1.ConfigOverlayVersion.diagnostics:type_name -> controlplane.v1.ConfigOverlayDiagnostic
 	832,  // 1122: controlplane.v1.ConfigOverlaySchema.fields:type_name -> controlplane.v1.ConfigOverlayField
-	1400, // 1123: controlplane.v1.RuntimeSecretDraftImpactPlan.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1123: controlplane.v1.RuntimeSecretDraftImpactPlan.expires_at:type_name -> google.protobuf.Timestamp
 	74,   // 1124: controlplane.v1.RuntimeSecretDraftImpactPlan.state:type_name -> controlplane.v1.RuntimeSecretDraftImpactState
 	841,  // 1125: controlplane.v1.RuntimeSecretDraftImpactItem.consumer:type_name -> controlplane.v1.RuntimeSecretImpactConsumer
 	75,   // 1126: controlplane.v1.RuntimeSecretDraftImpactItem.outcome:type_name -> controlplane.v1.RuntimeSecretDraftImpactOutcome
@@ -113373,7 +113658,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	877,  // 1143: controlplane.v1.RebindRuntimeSecretResponse.bindings:type_name -> controlplane.v1.AgentRuntimeEnvironmentBinding
 	834,  // 1144: controlplane.v1.RuntimeEnvironmentVersion.values:type_name -> controlplane.v1.RuntimeEnvironmentValue
 	848,  // 1145: controlplane.v1.RuntimeEnvironmentVersion.secret_descriptors:type_name -> controlplane.v1.RuntimeSecretDescriptor
-	1400, // 1146: controlplane.v1.RuntimeEnvironmentVersion.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1146: controlplane.v1.RuntimeEnvironmentVersion.created_at:type_name -> google.protobuf.Timestamp
 	865,  // 1147: controlplane.v1.RuntimeEnvironmentVersion.image:type_name -> controlplane.v1.RuntimeEnvironmentImage
 	866,  // 1148: controlplane.v1.RuntimeEnvironmentVersion.tools:type_name -> controlplane.v1.RuntimeEnvironmentTool
 	864,  // 1149: controlplane.v1.RuntimeEnvironmentVersion.policy:type_name -> controlplane.v1.RuntimeEnvironmentPolicy
@@ -113403,10 +113688,10 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	858,  // 1173: controlplane.v1.RuntimeEnvironmentPolicy.network:type_name -> controlplane.v1.RuntimeNetworkPolicy
 	861,  // 1174: controlplane.v1.RuntimeEnvironmentPolicy.kubernetes_access:type_name -> controlplane.v1.RuntimeKubernetesAccessProfile
 	849,  // 1175: controlplane.v1.RuntimeEnvironmentSet.current_version:type_name -> controlplane.v1.RuntimeEnvironmentVersion
-	1400, // 1176: controlplane.v1.RuntimeEnvironmentSet.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1176: controlplane.v1.RuntimeEnvironmentSet.updated_at:type_name -> google.protobuf.Timestamp
 	3,    // 1177: controlplane.v1.RuntimeEnvironmentSet.next_actions:type_name -> controlplane.v1.NextAction
 	0,    // 1178: controlplane.v1.RuntimeEnvironmentSet.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
-	1400, // 1179: controlplane.v1.RuntimeEnvironmentReadiness.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1179: controlplane.v1.RuntimeEnvironmentReadiness.observed_at:type_name -> google.protobuf.Timestamp
 	868,  // 1180: controlplane.v1.GetRuntimeEnvironmentReadinessResponse.readiness:type_name -> controlplane.v1.RuntimeEnvironmentReadiness
 	159,  // 1181: controlplane.v1.ListRuntimeEnvironmentAgentsRequest.page:type_name -> controlplane.v1.PageRequest
 	167,  // 1182: controlplane.v1.ListRuntimeEnvironmentAgentsResponse.agents:type_name -> controlplane.v1.Agent
@@ -113436,26 +113721,26 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	160,  // 1206: controlplane.v1.ListModelCapabilitiesResponse.page:type_name -> controlplane.v1.PageInfo
 	887,  // 1207: controlplane.v1.ListModelCapabilitiesResponse.catalog_status:type_name -> controlplane.v1.ProviderModelCatalogStatus
 	82,   // 1208: controlplane.v1.ProviderModelCatalogStatus.state:type_name -> controlplane.v1.ProviderModelCatalogState
-	1400, // 1209: controlplane.v1.ProviderModelCatalogStatus.observed_at:type_name -> google.protobuf.Timestamp
-	1400, // 1210: controlplane.v1.ProviderModelCatalogStatus.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1209: controlplane.v1.ProviderModelCatalogStatus.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1210: controlplane.v1.ProviderModelCatalogStatus.expires_at:type_name -> google.protobuf.Timestamp
 	128,  // 1211: controlplane.v1.ProviderModelCatalogStatus.source:type_name -> controlplane.v1.ProviderModelCatalogSource
 	129,  // 1212: controlplane.v1.ProviderModelCatalogStatus.failure:type_name -> controlplane.v1.ProviderModelCatalogFailure
-	1400, // 1213: controlplane.v1.RoleImageRecipeRevision.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1213: controlplane.v1.RoleImageRecipeRevision.created_at:type_name -> google.protobuf.Timestamp
 	888,  // 1214: controlplane.v1.RoleImageRecipeRevision.declared_tools:type_name -> controlplane.v1.RoleImageDeclaredProgram
 	159,  // 1215: controlplane.v1.ListRoleImageRecipeRevisionsRequest.page:type_name -> controlplane.v1.PageRequest
 	889,  // 1216: controlplane.v1.ListRoleImageRecipeRevisionsResponse.revisions:type_name -> controlplane.v1.RoleImageRecipeRevision
 	160,  // 1217: controlplane.v1.ListRoleImageRecipeRevisionsResponse.page:type_name -> controlplane.v1.PageInfo
 	158,  // 1218: controlplane.v1.PromoteRoleImageRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1400, // 1219: controlplane.v1.RoleImagePromotionReceipt.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1219: controlplane.v1.RoleImagePromotionReceipt.created_at:type_name -> google.protobuf.Timestamp
 	893,  // 1220: controlplane.v1.PromoteRoleImageResponse.receipt:type_name -> controlplane.v1.RoleImagePromotionReceipt
 	84,   // 1221: controlplane.v1.ProviderAuthorization.method:type_name -> controlplane.v1.ProviderAuthorizationMethod
 	85,   // 1222: controlplane.v1.ProviderAuthorization.state:type_name -> controlplane.v1.ProviderAuthorizationState
-	1400, // 1223: controlplane.v1.ProviderAuthorization.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1223: controlplane.v1.ProviderAuthorization.expires_at:type_name -> google.protobuf.Timestamp
 	83,   // 1224: controlplane.v1.ProviderAccount.state:type_name -> controlplane.v1.ProviderAccountState
 	895,  // 1225: controlplane.v1.ProviderAccount.authorization:type_name -> controlplane.v1.ProviderAuthorization
 	3,    // 1226: controlplane.v1.ProviderAccount.next_actions:type_name -> controlplane.v1.NextAction
-	1400, // 1227: controlplane.v1.ProviderAccount.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1228: controlplane.v1.ProviderAccount.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1227: controlplane.v1.ProviderAccount.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1228: controlplane.v1.ProviderAccount.updated_at:type_name -> google.protobuf.Timestamp
 	905,  // 1229: controlplane.v1.ProviderAccount.usage:type_name -> controlplane.v1.ProviderAccountUsage
 	1255, // 1230: controlplane.v1.ProviderAccount.financial_summary:type_name -> controlplane.v1.ProviderFinancialSummary
 	898,  // 1231: controlplane.v1.ProviderAccount.deletion:type_name -> controlplane.v1.ProviderAccountDeletion
@@ -113463,12 +113748,12 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	86,   // 1233: controlplane.v1.ProviderAccountBlockerCount.kind:type_name -> controlplane.v1.ProviderAccountBlockerKind
 	87,   // 1234: controlplane.v1.ProviderAccountDeletion.state:type_name -> controlplane.v1.ProviderAccountDeletionState
 	897,  // 1235: controlplane.v1.ProviderAccountDeletion.blockers:type_name -> controlplane.v1.ProviderAccountBlockerCount
-	1400, // 1236: controlplane.v1.ProviderAccountDeletion.requested_at:type_name -> google.protobuf.Timestamp
-	1400, // 1237: controlplane.v1.ProviderAccountDeletion.completed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1236: controlplane.v1.ProviderAccountDeletion.requested_at:type_name -> google.protobuf.Timestamp
+	1405, // 1237: controlplane.v1.ProviderAccountDeletion.completed_at:type_name -> google.protobuf.Timestamp
 	88,   // 1238: controlplane.v1.ProviderAccountVerification.state:type_name -> controlplane.v1.ProviderAccountVerificationState
 	89,   // 1239: controlplane.v1.ProviderAccountVerification.scope:type_name -> controlplane.v1.ProviderAccountVerificationScope
-	1400, // 1240: controlplane.v1.ProviderAccountVerification.requested_at:type_name -> google.protobuf.Timestamp
-	1400, // 1241: controlplane.v1.ProviderAccountVerification.completed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1240: controlplane.v1.ProviderAccountVerification.requested_at:type_name -> google.protobuf.Timestamp
+	1405, // 1241: controlplane.v1.ProviderAccountVerification.completed_at:type_name -> google.protobuf.Timestamp
 	86,   // 1242: controlplane.v1.ProviderAccountBlocker.kind:type_name -> controlplane.v1.ProviderAccountBlockerKind
 	86,   // 1243: controlplane.v1.ListProviderAccountBlockersRequest.kind:type_name -> controlplane.v1.ProviderAccountBlockerKind
 	159,  // 1244: controlplane.v1.ListProviderAccountBlockersRequest.page:type_name -> controlplane.v1.PageRequest
@@ -113487,11 +113772,11 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	904,  // 1257: controlplane.v1.ProviderAccountUsage.actor_eligibility:type_name -> controlplane.v1.ProviderUsageDimension
 	91,   // 1258: controlplane.v1.ProviderAccountUsage.operational_state:type_name -> controlplane.v1.ProviderUsageState
 	887,  // 1259: controlplane.v1.ProviderAccountUsage.catalog_status:type_name -> controlplane.v1.ProviderModelCatalogStatus
-	1400, // 1260: controlplane.v1.ProviderAccountUsage.observed_at:type_name -> google.protobuf.Timestamp
-	1400, // 1261: controlplane.v1.ProviderAccountUsage.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1260: controlplane.v1.ProviderAccountUsage.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1261: controlplane.v1.ProviderAccountUsage.expires_at:type_name -> google.protobuf.Timestamp
 	93,   // 1262: controlplane.v1.ProviderAccountUsage.provider_health_scope:type_name -> controlplane.v1.ProviderHealthScope
-	1400, // 1263: controlplane.v1.ProviderAccountUsage.provider_health_observed_at:type_name -> google.protobuf.Timestamp
-	1400, // 1264: controlplane.v1.ProviderAccountUsage.provider_health_expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1263: controlplane.v1.ProviderAccountUsage.provider_health_observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1264: controlplane.v1.ProviderAccountUsage.provider_health_expires_at:type_name -> google.protobuf.Timestamp
 	159,  // 1265: controlplane.v1.ListProviderAccountsRequest.page:type_name -> controlplane.v1.PageRequest
 	83,   // 1266: controlplane.v1.ListProviderAccountsRequest.state:type_name -> controlplane.v1.ProviderAccountState
 	903,  // 1267: controlplane.v1.ListProviderAccountsRequest.usage_context:type_name -> controlplane.v1.ProviderAccountUsageContext
@@ -113546,7 +113831,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	947,  // 1316: controlplane.v1.ValidatePromptTemplateResponse.diagnostics:type_name -> controlplane.v1.PromptTemplateDiagnostic
 	954,  // 1317: controlplane.v1.ValidatePromptTemplateResponse.context_pin:type_name -> controlplane.v1.PromptContextPin
 	951,  // 1318: controlplane.v1.PreviewPromptTemplateRequest.context:type_name -> controlplane.v1.PromptPreviewContext
-	1401, // 1319: controlplane.v1.PromptPreviewContext.input:type_name -> google.protobuf.Struct
+	1406, // 1319: controlplane.v1.PromptPreviewContext.input:type_name -> google.protobuf.Struct
 	97,   // 1320: controlplane.v1.PromptSlotProvenance.slot:type_name -> controlplane.v1.PromptSemanticSlot
 	98,   // 1321: controlplane.v1.PromptSlotProvenance.source:type_name -> controlplane.v1.PromptSectionSource
 	98,   // 1322: controlplane.v1.PromptPreviewSection.source:type_name -> controlplane.v1.PromptSectionSource
@@ -113564,9 +113849,9 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	101,  // 1334: controlplane.v1.PromptRuntimeChange.action:type_name -> controlplane.v1.PromptRuntimeAction
 	958,  // 1335: controlplane.v1.PromptRuntimeDiff.changes:type_name -> controlplane.v1.PromptRuntimeChange
 	103,  // 1336: controlplane.v1.ManagedConfigurationRevision.state:type_name -> controlplane.v1.ManagedConfigurationState
-	1400, // 1337: controlplane.v1.ManagedConfigurationRevision.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1338: controlplane.v1.ManagedConfigurationRevision.validated_at:type_name -> google.protobuf.Timestamp
-	1400, // 1339: controlplane.v1.ManagedConfigurationRevision.published_at:type_name -> google.protobuf.Timestamp
+	1405, // 1337: controlplane.v1.ManagedConfigurationRevision.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1338: controlplane.v1.ManagedConfigurationRevision.validated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1339: controlplane.v1.ManagedConfigurationRevision.published_at:type_name -> google.protobuf.Timestamp
 	962,  // 1340: controlplane.v1.ManagedConfigurationRevision.prompt_scope:type_name -> controlplane.v1.PromptTemplateScope
 	105,  // 1341: controlplane.v1.PromptTemplateScopeInput.template_kind:type_name -> controlplane.v1.PromptTemplateKind
 	954,  // 1342: controlplane.v1.PromptTemplateScope.context_pin:type_name -> controlplane.v1.PromptContextPin
@@ -113574,7 +113859,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	102,  // 1344: controlplane.v1.ManagedConfigurationSet.kind:type_name -> controlplane.v1.ManagedConfigurationKind
 	104,  // 1345: controlplane.v1.ManagedConfigurationSet.managed_by:type_name -> controlplane.v1.ManagedConfigurationOwner
 	960,  // 1346: controlplane.v1.ManagedConfigurationSet.current_revision:type_name -> controlplane.v1.ManagedConfigurationRevision
-	1400, // 1347: controlplane.v1.ManagedConfigurationSet.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1347: controlplane.v1.ManagedConfigurationSet.updated_at:type_name -> google.protobuf.Timestamp
 	1195, // 1348: controlplane.v1.ManagedConfigurationSet.git_source:type_name -> controlplane.v1.ManagedConfigurationGitSource
 	964,  // 1349: controlplane.v1.ManagedConfigurationSet.copy_provenance:type_name -> controlplane.v1.ManagedConfigurationCopyProvenance
 	106,  // 1350: controlplane.v1.ManagedConfigurationCopyProvenance.origin:type_name -> controlplane.v1.ManagedConfigurationCopyOrigin
@@ -113625,14 +113910,14 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	960,  // 1395: controlplane.v1.RebindRoleImageConsumersResponse.revision:type_name -> controlplane.v1.ManagedConfigurationRevision
 	997,  // 1396: controlplane.v1.RebindRoleImageConsumersResponse.plan:type_name -> controlplane.v1.RoleImageImpactPlan
 	107,  // 1397: controlplane.v1.RoleImageImpactPlan.state:type_name -> controlplane.v1.RoleImageImpactPlanState
-	1400, // 1398: controlplane.v1.RoleImageImpactPlan.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1399: controlplane.v1.RoleImageImpactPlan.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1398: controlplane.v1.RoleImageImpactPlan.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1399: controlplane.v1.RoleImageImpactPlan.expires_at:type_name -> google.protobuf.Timestamp
 	822,  // 1400: controlplane.v1.RoleImageImpactItem.consumer:type_name -> controlplane.v1.RuntimeEnvironmentConsumer
 	108,  // 1401: controlplane.v1.RoleImageImpactItem.outcome:type_name -> controlplane.v1.RoleImageImpactOutcome
 	109,  // 1402: controlplane.v1.RevisionImpactPlan.kind:type_name -> controlplane.v1.RevisionImpactKind
 	110,  // 1403: controlplane.v1.RevisionImpactPlan.state:type_name -> controlplane.v1.RevisionImpactState
-	1400, // 1404: controlplane.v1.RevisionImpactPlan.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1405: controlplane.v1.RevisionImpactPlan.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1404: controlplane.v1.RevisionImpactPlan.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1405: controlplane.v1.RevisionImpactPlan.expires_at:type_name -> google.protobuf.Timestamp
 	112,  // 1406: controlplane.v1.RevisionImpactItem.consumer_kind:type_name -> controlplane.v1.RevisionImpactConsumerKind
 	111,  // 1407: controlplane.v1.RevisionImpactItem.outcome:type_name -> controlplane.v1.RevisionImpactOutcome
 	0,    // 1408: controlplane.v1.RevisionImpactItem.scope_kind:type_name -> controlplane.v1.RuntimeResourceScopeKind
@@ -113694,19 +113979,19 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	160,  // 1464: controlplane.v1.ListManagedConfigurationHistoryResponse.page:type_name -> controlplane.v1.PageInfo
 	159,  // 1465: controlplane.v1.GetManagedConfigurationImpactRequest.page:type_name -> controlplane.v1.PageRequest
 	975,  // 1466: controlplane.v1.GetManagedConfigurationImpactResponse.impact:type_name -> controlplane.v1.ManagedConfigurationImpact
-	1400, // 1467: controlplane.v1.ContextProvenance.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1467: controlplane.v1.ContextProvenance.created_at:type_name -> google.protobuf.Timestamp
 	1041, // 1468: controlplane.v1.SkillBundleSpecification.files:type_name -> controlplane.v1.SkillBundleFileInput
 	114,  // 1469: controlplane.v1.SkillBundleRevision.state:type_name -> controlplane.v1.SkillRevisionState
 	1040, // 1470: controlplane.v1.SkillBundleRevision.files:type_name -> controlplane.v1.SkillBundleFile
 	1039, // 1471: controlplane.v1.SkillBundleRevision.provenance:type_name -> controlplane.v1.ContextProvenance
 	115,  // 1472: controlplane.v1.SkillBundleRevision.scan_state:type_name -> controlplane.v1.SkillScanState
-	1400, // 1473: controlplane.v1.SkillBundleRevision.scanned_at:type_name -> google.protobuf.Timestamp
-	1400, // 1474: controlplane.v1.SkillBundleRevision.reviewed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1473: controlplane.v1.SkillBundleRevision.scanned_at:type_name -> google.protobuf.Timestamp
+	1405, // 1474: controlplane.v1.SkillBundleRevision.reviewed_at:type_name -> google.protobuf.Timestamp
 	113,  // 1475: controlplane.v1.SkillBundle.state:type_name -> controlplane.v1.ContextResourceState
 	1043, // 1476: controlplane.v1.SkillBundle.current_revision:type_name -> controlplane.v1.SkillBundleRevision
 	1043, // 1477: controlplane.v1.SkillBundle.draft_revision:type_name -> controlplane.v1.SkillBundleRevision
-	1400, // 1478: controlplane.v1.SkillBundle.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1479: controlplane.v1.SkillBundle.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1478: controlplane.v1.SkillBundle.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1479: controlplane.v1.SkillBundle.updated_at:type_name -> google.protobuf.Timestamp
 	119,  // 1480: controlplane.v1.EmailMailboxEndpoint.tls_mode:type_name -> controlplane.v1.EmailMailboxTLSMode
 	120,  // 1481: controlplane.v1.EmailMailboxEndpoint.auth_method:type_name -> controlplane.v1.EmailMailboxAuthMethod
 	1045, // 1482: controlplane.v1.EmailMailboxEndpoint.ca:type_name -> controlplane.v1.EmailMailboxCredentialReference
@@ -113723,8 +114008,8 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	121,  // 1493: controlplane.v1.EmailMailboxSpecification.provider_profile:type_name -> controlplane.v1.EmailMailboxProviderProfile
 	1049, // 1494: controlplane.v1.EmailMailboxDraftContent.specification:type_name -> controlplane.v1.EmailMailboxSpecification
 	122,  // 1495: controlplane.v1.EmailMailboxPublication.state:type_name -> controlplane.v1.EmailMailboxPublicationState
-	1400, // 1496: controlplane.v1.EmailMailboxPublication.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1497: controlplane.v1.EmailMailboxPublication.ready_at:type_name -> google.protobuf.Timestamp
+	1405, // 1496: controlplane.v1.EmailMailboxPublication.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1497: controlplane.v1.EmailMailboxPublication.ready_at:type_name -> google.protobuf.Timestamp
 	963,  // 1498: controlplane.v1.EmailMailboxConfigurationView.configuration:type_name -> controlplane.v1.ManagedConfigurationSet
 	960,  // 1499: controlplane.v1.EmailMailboxConfigurationView.revision:type_name -> controlplane.v1.ManagedConfigurationRevision
 	1049, // 1500: controlplane.v1.EmailMailboxConfigurationView.specification:type_name -> controlplane.v1.EmailMailboxSpecification
@@ -113776,18 +114061,18 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1085, // 1546: controlplane.v1.ResolveEmailAuthorizationResponse.agent_scope:type_name -> controlplane.v1.EmailAuthorizationScope
 	1085, // 1547: controlplane.v1.ResolveEmailAuthorizationResponse.connection_scope:type_name -> controlplane.v1.EmailAuthorizationScope
 	1085, // 1548: controlplane.v1.ResolveEmailAuthorizationResponse.resource_scope:type_name -> controlplane.v1.EmailAuthorizationScope
-	1400, // 1549: controlplane.v1.ResolveEmailAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1549: controlplane.v1.ResolveEmailAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
 	1084, // 1550: controlplane.v1.ResolveEmailAuthorizationResponse.binding:type_name -> controlplane.v1.EmailExecutionBinding
 	127,  // 1551: controlplane.v1.EmailEffectReceipt.outcome:type_name -> controlplane.v1.EmailEffectOutcome
-	1400, // 1552: controlplane.v1.EmailEffectReceipt.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1553: controlplane.v1.EmailEffectReceipt.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1552: controlplane.v1.EmailEffectReceipt.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1553: controlplane.v1.EmailEffectReceipt.updated_at:type_name -> google.protobuf.Timestamp
 	158,  // 1554: controlplane.v1.ReportEmailEffectReceiptRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1084, // 1555: controlplane.v1.ReportEmailEffectReceiptRequest.binding:type_name -> controlplane.v1.EmailExecutionBinding
 	127,  // 1556: controlplane.v1.ReportEmailEffectReceiptRequest.outcome:type_name -> controlplane.v1.EmailEffectOutcome
 	1088, // 1557: controlplane.v1.ReportEmailEffectReceiptResponse.receipt:type_name -> controlplane.v1.EmailEffectReceipt
 	127,  // 1558: controlplane.v1.EmailReconciliationDecision.outcome:type_name -> controlplane.v1.EmailEffectOutcome
-	1400, // 1559: controlplane.v1.EmailReconciliationDecision.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1560: controlplane.v1.EmailReconciliationDecision.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1559: controlplane.v1.EmailReconciliationDecision.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1560: controlplane.v1.EmailReconciliationDecision.expires_at:type_name -> google.protobuf.Timestamp
 	158,  // 1561: controlplane.v1.ReconcileEmailEffectRequest.mutation:type_name -> controlplane.v1.MutationContext
 	127,  // 1562: controlplane.v1.ReconcileEmailEffectRequest.outcome:type_name -> controlplane.v1.EmailEffectOutcome
 	1091, // 1563: controlplane.v1.ReconcileEmailEffectResponse.decision:type_name -> controlplane.v1.EmailReconciliationDecision
@@ -113795,13 +114080,13 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1088, // 1565: controlplane.v1.ResolveEmailReconciliationResponse.receipt:type_name -> controlplane.v1.EmailEffectReceipt
 	1088, // 1566: controlplane.v1.GetEmailEffectReceiptResponse.receipt:type_name -> controlplane.v1.EmailEffectReceipt
 	1091, // 1567: controlplane.v1.GetEmailEffectReceiptResponse.decision:type_name -> controlplane.v1.EmailReconciliationDecision
-	1400, // 1568: controlplane.v1.MemoryRecordSpecification.retention_until:type_name -> google.protobuf.Timestamp
+	1405, // 1568: controlplane.v1.MemoryRecordSpecification.retention_until:type_name -> google.protobuf.Timestamp
 	1039, // 1569: controlplane.v1.MemoryRecordRevision.provenance:type_name -> controlplane.v1.ContextProvenance
-	1400, // 1570: controlplane.v1.MemoryRecordRevision.retention_until:type_name -> google.protobuf.Timestamp
+	1405, // 1570: controlplane.v1.MemoryRecordRevision.retention_until:type_name -> google.protobuf.Timestamp
 	113,  // 1571: controlplane.v1.KodexMemoryRecord.state:type_name -> controlplane.v1.ContextResourceState
 	1100, // 1572: controlplane.v1.KodexMemoryRecord.current_revision:type_name -> controlplane.v1.MemoryRecordRevision
-	1400, // 1573: controlplane.v1.KodexMemoryRecord.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1574: controlplane.v1.KodexMemoryRecord.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1573: controlplane.v1.KodexMemoryRecord.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1574: controlplane.v1.KodexMemoryRecord.updated_at:type_name -> google.protobuf.Timestamp
 	113,  // 1575: controlplane.v1.ListSkillBundlesRequest.state:type_name -> controlplane.v1.ContextResourceState
 	159,  // 1576: controlplane.v1.ListSkillBundlesRequest.page:type_name -> controlplane.v1.PageRequest
 	1044, // 1577: controlplane.v1.ListSkillBundlesResponse.bundles:type_name -> controlplane.v1.SkillBundle
@@ -113862,7 +114147,7 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1150, // 1632: controlplane.v1.SystemSTTConfiguration.parameters:type_name -> controlplane.v1.SystemSTTParameters
 	1151, // 1633: controlplane.v1.GetSystemSTTConfigurationResponse.configuration:type_name -> controlplane.v1.SystemSTTConfiguration
 	1154, // 1634: controlplane.v1.ProviderCredentialRenewalBinding.previous_credential:type_name -> controlplane.v1.ProviderCredentialDescriptor
-	1400, // 1635: controlplane.v1.ProviderCredentialRenewalBinding.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1635: controlplane.v1.ProviderCredentialRenewalBinding.expires_at:type_name -> google.protobuf.Timestamp
 	1157, // 1636: controlplane.v1.RenewManagedProviderCredentialRequest.binding:type_name -> controlplane.v1.ProviderCredentialRenewalBinding
 	130,  // 1637: controlplane.v1.RenewManagedProviderCredentialResponse.state:type_name -> controlplane.v1.ProviderCredentialRenewalState
 	1154, // 1638: controlplane.v1.RenewManagedProviderCredentialResponse.credential:type_name -> controlplane.v1.ProviderCredentialDescriptor
@@ -113873,12 +114158,12 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1157, // 1643: controlplane.v1.ValidateProviderCredentialRenewalObservationRequest.binding:type_name -> controlplane.v1.ProviderCredentialRenewalBinding
 	1154, // 1644: controlplane.v1.ObserveProviderModelCatalogRequest.credential:type_name -> controlplane.v1.ProviderCredentialDescriptor
 	84,   // 1645: controlplane.v1.ObserveProviderModelCatalogRequest.authorization_method:type_name -> controlplane.v1.ProviderAuthorizationMethod
-	1400, // 1646: controlplane.v1.ObserveProviderModelCatalogRequest.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 1647: controlplane.v1.ObserveProviderModelCatalogResponse.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1646: controlplane.v1.ObserveProviderModelCatalogRequest.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1647: controlplane.v1.ObserveProviderModelCatalogResponse.observed_at:type_name -> google.protobuf.Timestamp
 	128,  // 1648: controlplane.v1.ObserveProviderModelCatalogResponse.source:type_name -> controlplane.v1.ProviderModelCatalogSource
 	1156, // 1649: controlplane.v1.ObserveProviderModelCatalogResponse.models:type_name -> controlplane.v1.ProviderModelCatalogRecord
 	129,  // 1650: controlplane.v1.ObserveProviderModelCatalogResponse.failure:type_name -> controlplane.v1.ProviderModelCatalogFailure
-	1400, // 1651: controlplane.v1.ProviderCredentialMaterializerServiceStartDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1651: controlplane.v1.ProviderCredentialMaterializerServiceStartDeviceAuthorizationResponse.expires_at:type_name -> google.protobuf.Timestamp
 	131,  // 1652: controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationRequest.mode:type_name -> controlplane.v1.ProviderAuthorizationObservationMode
 	85,   // 1653: controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationResponse.state:type_name -> controlplane.v1.ProviderAuthorizationState
 	1154, // 1654: controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationResponse.credential:type_name -> controlplane.v1.ProviderCredentialDescriptor
@@ -113895,20 +114180,20 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1173, // 1665: controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialRequest.absent_object:type_name -> controlplane.v1.ProviderAuthorizationAbsenceDescriptor
 	1183, // 1666: controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialRequest.recovery_identity:type_name -> controlplane.v1.ProviderCredentialCleanupRecoveryIdentity
 	1154, // 1667: controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialResponse.produced_credential:type_name -> controlplane.v1.ProviderCredentialDescriptor
-	1400, // 1668: controlplane.v1.CredentialProjectionAuthority.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1668: controlplane.v1.CredentialProjectionAuthority.expires_at:type_name -> google.protobuf.Timestamp
 	1186, // 1669: controlplane.v1.ResolveRuntimeCredentialProjectionRequest.authority:type_name -> controlplane.v1.CredentialProjectionAuthority
 	577,  // 1670: controlplane.v1.ResolveRuntimeCredentialProjectionResponse.provider_credential:type_name -> controlplane.v1.ProviderCredentialBinding
 	848,  // 1671: controlplane.v1.ResolveRuntimeCredentialProjectionResponse.runtime_secrets:type_name -> controlplane.v1.RuntimeSecretDescriptor
-	1400, // 1672: controlplane.v1.ResolveRuntimeCredentialProjectionResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1672: controlplane.v1.ResolveRuntimeCredentialProjectionResponse.expires_at:type_name -> google.protobuf.Timestamp
 	1186, // 1673: controlplane.v1.ResolveRuntimeCredentialProjectionResponse.authority:type_name -> controlplane.v1.CredentialProjectionAuthority
 	1186, // 1674: controlplane.v1.ValidateRuntimeCredentialProjectionRequest.authority:type_name -> controlplane.v1.CredentialProjectionAuthority
 	577,  // 1675: controlplane.v1.ValidateRuntimeCredentialProjectionRequest.provider_credential:type_name -> controlplane.v1.ProviderCredentialBinding
 	848,  // 1676: controlplane.v1.ValidateRuntimeCredentialProjectionRequest.runtime_secrets:type_name -> controlplane.v1.RuntimeSecretDescriptor
 	1186, // 1677: controlplane.v1.ResolveTranscriptionCredentialProjectionRequest.authority:type_name -> controlplane.v1.CredentialProjectionAuthority
 	577,  // 1678: controlplane.v1.ResolveTranscriptionCredentialProjectionResponse.provider_credential:type_name -> controlplane.v1.ProviderCredentialBinding
-	1400, // 1679: controlplane.v1.ResolveTranscriptionCredentialProjectionResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1679: controlplane.v1.ResolveTranscriptionCredentialProjectionResponse.expires_at:type_name -> google.protobuf.Timestamp
 	134,  // 1680: controlplane.v1.ManagedConfigurationGitSource.state:type_name -> controlplane.v1.ManagedConfigurationSourceState
-	1400, // 1681: controlplane.v1.ManagedConfigurationGitSource.synced_at:type_name -> google.protobuf.Timestamp
+	1405, // 1681: controlplane.v1.ManagedConfigurationGitSource.synced_at:type_name -> google.protobuf.Timestamp
 	136,  // 1682: controlplane.v1.ManagedConfigurationGitSource.failure_code:type_name -> controlplane.v1.ManagedConfigurationSourceFailure
 	1196, // 1683: controlplane.v1.ManagedConfigurationGitSource.preview:type_name -> controlplane.v1.IntegrationGitSourcePreview
 	1197, // 1684: controlplane.v1.IntegrationGitSourcePreview.operations:type_name -> controlplane.v1.IntegrationGitSourcePreviewOperation
@@ -113924,12 +114209,12 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	963,  // 1694: controlplane.v1.RefreshRoleImageGitSourceResponse.configuration:type_name -> controlplane.v1.ManagedConfigurationSet
 	158,  // 1695: controlplane.v1.RefreshIntegrationDefinitionGitSourceRequest.mutation:type_name -> controlplane.v1.MutationContext
 	963,  // 1696: controlplane.v1.RefreshIntegrationDefinitionGitSourceResponse.configuration:type_name -> controlplane.v1.ManagedConfigurationSet
-	1400, // 1697: controlplane.v1.ManagedConfigurationSourceLease.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1697: controlplane.v1.ManagedConfigurationSourceLease.expires_at:type_name -> google.protobuf.Timestamp
 	1209, // 1698: controlplane.v1.ManagedConfigurationSourceWork.lease:type_name -> controlplane.v1.ManagedConfigurationSourceLease
 	102,  // 1699: controlplane.v1.ManagedConfigurationSourceWork.kind:type_name -> controlplane.v1.ManagedConfigurationKind
-	1401, // 1700: controlplane.v1.ManagedConfigurationSourceWork.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 1700: controlplane.v1.ManagedConfigurationSourceWork.public_configuration:type_name -> google.protobuf.Struct
 	223,  // 1701: controlplane.v1.ManagedConfigurationSourceWork.credential_revision:type_name -> controlplane.v1.IntegrationCredentialRevision
-	1400, // 1702: controlplane.v1.ManagedConfigurationSourceWork.deadline:type_name -> google.protobuf.Timestamp
+	1405, // 1702: controlplane.v1.ManagedConfigurationSourceWork.deadline:type_name -> google.protobuf.Timestamp
 	1210, // 1703: controlplane.v1.ClaimManagedConfigurationSourceWorkResponse.work:type_name -> controlplane.v1.ManagedConfigurationSourceWork
 	1209, // 1704: controlplane.v1.RenewManagedConfigurationSourceWorkRequest.lease:type_name -> controlplane.v1.ManagedConfigurationSourceLease
 	1209, // 1705: controlplane.v1.RenewManagedConfigurationSourceWorkResponse.lease:type_name -> controlplane.v1.ManagedConfigurationSourceLease
@@ -113944,13 +114229,13 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	102,  // 1714: controlplane.v1.ManagedConfigurationGitWriteBack.kind:type_name -> controlplane.v1.ManagedConfigurationKind
 	137,  // 1715: controlplane.v1.ManagedConfigurationGitWriteBack.state:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackState
 	139,  // 1716: controlplane.v1.ManagedConfigurationGitWriteBack.failure_code:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackFailure
-	1400, // 1717: controlplane.v1.ManagedConfigurationGitWriteBack.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1718: controlplane.v1.ManagedConfigurationGitWriteBack.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 1719: controlplane.v1.ManagedConfigurationGitWriteBack.approved_at:type_name -> google.protobuf.Timestamp
-	1400, // 1720: controlplane.v1.ManagedConfigurationGitWriteBack.completed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1717: controlplane.v1.ManagedConfigurationGitWriteBack.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1718: controlplane.v1.ManagedConfigurationGitWriteBack.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1719: controlplane.v1.ManagedConfigurationGitWriteBack.approved_at:type_name -> google.protobuf.Timestamp
+	1405, // 1720: controlplane.v1.ManagedConfigurationGitWriteBack.completed_at:type_name -> google.protobuf.Timestamp
 	1219, // 1721: controlplane.v1.ManagedConfigurationGitWriteBack.next_actions:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackActionAvailability
-	1400, // 1722: controlplane.v1.ManagedConfigurationGitWriteBack.branch_confirmed_at:type_name -> google.protobuf.Timestamp
-	1400, // 1723: controlplane.v1.ManagedConfigurationGitWriteBack.pull_request_confirmed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1722: controlplane.v1.ManagedConfigurationGitWriteBack.branch_confirmed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1723: controlplane.v1.ManagedConfigurationGitWriteBack.pull_request_confirmed_at:type_name -> google.protobuf.Timestamp
 	158,  // 1724: controlplane.v1.PrepareRoleImageGitWriteBackRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1220, // 1725: controlplane.v1.PrepareRoleImageGitWriteBackResponse.proposal:type_name -> controlplane.v1.ManagedConfigurationGitWriteBack
 	158,  // 1726: controlplane.v1.PrepareIntegrationDefinitionGitWriteBackRequest.mutation:type_name -> controlplane.v1.MutationContext
@@ -113965,16 +114250,16 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	159,  // 1735: controlplane.v1.ListManagedConfigurationGitWriteBacksRequest.page:type_name -> controlplane.v1.PageRequest
 	1220, // 1736: controlplane.v1.ListManagedConfigurationGitWriteBacksResponse.proposals:type_name -> controlplane.v1.ManagedConfigurationGitWriteBack
 	160,  // 1737: controlplane.v1.ListManagedConfigurationGitWriteBacksResponse.page:type_name -> controlplane.v1.PageInfo
-	1400, // 1738: controlplane.v1.ManagedConfigurationGitWriteBackLease.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1738: controlplane.v1.ManagedConfigurationGitWriteBackLease.expires_at:type_name -> google.protobuf.Timestamp
 	1235, // 1739: controlplane.v1.ManagedConfigurationGitWriteBackWork.lease:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackLease
 	1220, // 1740: controlplane.v1.ManagedConfigurationGitWriteBackWork.proposal:type_name -> controlplane.v1.ManagedConfigurationGitWriteBack
 	142,  // 1741: controlplane.v1.ManagedConfigurationGitWriteBackWork.mode:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackWorkMode
 	138,  // 1742: controlplane.v1.ManagedConfigurationGitWriteBackWork.effect:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackEffect
-	1401, // 1743: controlplane.v1.ManagedConfigurationGitWriteBackWork.public_configuration:type_name -> google.protobuf.Struct
+	1406, // 1743: controlplane.v1.ManagedConfigurationGitWriteBackWork.public_configuration:type_name -> google.protobuf.Struct
 	223,  // 1744: controlplane.v1.ManagedConfigurationGitWriteBackWork.credential_revision:type_name -> controlplane.v1.IntegrationCredentialRevision
-	1400, // 1745: controlplane.v1.ManagedConfigurationGitWriteBackWork.commit_time:type_name -> google.protobuf.Timestamp
-	1400, // 1746: controlplane.v1.ManagedConfigurationGitWriteBackWork.effect_started_at:type_name -> google.protobuf.Timestamp
-	1400, // 1747: controlplane.v1.ManagedConfigurationGitWriteBackWork.deadline:type_name -> google.protobuf.Timestamp
+	1405, // 1745: controlplane.v1.ManagedConfigurationGitWriteBackWork.commit_time:type_name -> google.protobuf.Timestamp
+	1405, // 1746: controlplane.v1.ManagedConfigurationGitWriteBackWork.effect_started_at:type_name -> google.protobuf.Timestamp
+	1405, // 1747: controlplane.v1.ManagedConfigurationGitWriteBackWork.deadline:type_name -> google.protobuf.Timestamp
 	1236, // 1748: controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkResponse.work:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackWork
 	1235, // 1749: controlplane.v1.RenewManagedConfigurationGitWriteBackWorkRequest.lease:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackLease
 	1235, // 1750: controlplane.v1.RenewManagedConfigurationGitWriteBackWorkResponse.lease:type_name -> controlplane.v1.ManagedConfigurationGitWriteBackLease
@@ -113996,18 +114281,18 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1252, // 1766: controlplane.v1.ProviderFinancialObservation.windows:type_name -> controlplane.v1.ProviderFinancialWindow
 	1253, // 1767: controlplane.v1.ProviderFinancialObservation.credits:type_name -> controlplane.v1.ProviderFinancialCredits
 	1254, // 1768: controlplane.v1.ProviderFinancialSummary.observation:type_name -> controlplane.v1.ProviderFinancialObservation
-	1400, // 1769: controlplane.v1.ProviderFinancialSummary.received_at:type_name -> google.protobuf.Timestamp
+	1405, // 1769: controlplane.v1.ProviderFinancialSummary.received_at:type_name -> google.protobuf.Timestamp
 	1255, // 1770: controlplane.v1.ProviderFinancialDisplayAccount.financial_summary:type_name -> controlplane.v1.ProviderFinancialSummary
 	1256, // 1771: controlplane.v1.ProviderFinancialOverview.accounts:type_name -> controlplane.v1.ProviderFinancialDisplayAccount
-	1400, // 1772: controlplane.v1.ProviderFinancialOverview.observed_at:type_name -> google.protobuf.Timestamp
-	1400, // 1773: controlplane.v1.ProviderFinancialOverview.valid_until:type_name -> google.protobuf.Timestamp
+	1405, // 1772: controlplane.v1.ProviderFinancialOverview.observed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1773: controlplane.v1.ProviderFinancialOverview.valid_until:type_name -> google.protobuf.Timestamp
 	1259, // 1774: controlplane.v1.WorkflowReworkPreview.authors:type_name -> controlplane.v1.WorkflowReworkStepPreview
 	1259, // 1775: controlplane.v1.WorkflowReworkPreview.rechecks:type_name -> controlplane.v1.WorkflowReworkStepPreview
 	1261, // 1776: controlplane.v1.RenewSSHComposeInvocationRequest.binding:type_name -> controlplane.v1.SSHComposeLeaseBinding
 	580,  // 1777: controlplane.v1.RenewSSHComposeInvocationResponse.lease:type_name -> controlplane.v1.WorkLease
 	1261, // 1778: controlplane.v1.ResolveSSHComposeCredentialProjectionRequest.binding:type_name -> controlplane.v1.SSHComposeLeaseBinding
 	780,  // 1779: controlplane.v1.ResolveSSHComposeCredentialProjectionResponse.secret_revision:type_name -> controlplane.v1.RuntimeSecretRevisionDescriptor
-	1400, // 1780: controlplane.v1.ResolveSSHComposeCredentialProjectionResponse.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1780: controlplane.v1.ResolveSSHComposeCredentialProjectionResponse.expires_at:type_name -> google.protobuf.Timestamp
 	1267, // 1781: controlplane.v1.RuntimeModelProviderConfiguration.models:type_name -> controlplane.v1.RuntimeModelProviderModel
 	1268, // 1782: controlplane.v1.RuntimeModelProviderModel.cache_policy:type_name -> controlplane.v1.RuntimeModelCachePolicy
 	1303, // 1783: controlplane.v1.RuntimeModelProviderModel.context_policy:type_name -> controlplane.v1.RuntimeModelContextPolicy
@@ -114016,10 +114301,10 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	223,  // 1786: controlplane.v1.BeginPersonalIntegrationInvocationResponse.credential_revision:type_name -> controlplane.v1.IntegrationCredentialRevision
 	61,   // 1787: controlplane.v1.BeginPersonalIntegrationInvocationResponse.work_mode:type_name -> controlplane.v1.IntegrationInvocationWorkMode
 	62,   // 1788: controlplane.v1.BeginPersonalIntegrationInvocationResponse.resource_permission_profile:type_name -> controlplane.v1.IntegrationCredentialResourcePermissionProfile
-	1400, // 1789: controlplane.v1.BeginPersonalIntegrationInvocationResponse.authorized_until:type_name -> google.protobuf.Timestamp
+	1405, // 1789: controlplane.v1.BeginPersonalIntegrationInvocationResponse.authorized_until:type_name -> google.protobuf.Timestamp
 	146,  // 1790: controlplane.v1.PersonalIntegrationCredentialView.policy:type_name -> controlplane.v1.IntegrationCredentialPolicy
 	149,  // 1791: controlplane.v1.PersonalIntegrationCredentialView.state:type_name -> controlplane.v1.PersonalIntegrationCredentialState
-	1400, // 1792: controlplane.v1.PersonalIntegrationCredentialView.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1792: controlplane.v1.PersonalIntegrationCredentialView.expires_at:type_name -> google.protobuf.Timestamp
 	1306, // 1793: controlplane.v1.PersonalIntegrationCredentialView.github_discovery:type_name -> controlplane.v1.GitHubRepositoryDiscoveryPage
 	147,  // 1794: controlplane.v1.PersonalIntegrationCredentialView.credential_delivery_kind:type_name -> controlplane.v1.IntegrationCredentialDeliveryKind
 	148,  // 1795: controlplane.v1.PersonalIntegrationCredentialView.broker_identity_purpose:type_name -> controlplane.v1.IntegrationBrokerIdentityPurpose
@@ -114044,19 +114329,19 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	158,  // 1814: controlplane.v1.TestPersonalIntegrationCredentialRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1272, // 1815: controlplane.v1.TestPersonalIntegrationCredentialResponse.credential:type_name -> controlplane.v1.PersonalIntegrationCredentialView
 	661,  // 1816: controlplane.v1.ClaimPersonalIntegrationCredentialTestsResponse.claims:type_name -> controlplane.v1.IntegrationConnectionTestClaim
-	1400, // 1817: controlplane.v1.BeginPersonalIntegrationCredentialProbeResponse.authorized_until:type_name -> google.protobuf.Timestamp
+	1405, // 1817: controlplane.v1.BeginPersonalIntegrationCredentialProbeResponse.authorized_until:type_name -> google.protobuf.Timestamp
 	158,  // 1818: controlplane.v1.CompletePersonalIntegrationCredentialTestRequest.mutation:type_name -> controlplane.v1.MutationContext
 	150,  // 1819: controlplane.v1.CompletePersonalIntegrationCredentialTestRequest.result:type_name -> controlplane.v1.PersonalIntegrationCredentialTestResult
 	60,   // 1820: controlplane.v1.CompletePersonalIntegrationCredentialTestRequest.observed_permission_profiles:type_name -> controlplane.v1.PersonalIntegrationCredentialObservationProfile
-	1400, // 1821: controlplane.v1.CompletePersonalIntegrationCredentialTestRequest.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1821: controlplane.v1.CompletePersonalIntegrationCredentialTestRequest.expires_at:type_name -> google.protobuf.Timestamp
 	1306, // 1822: controlplane.v1.CompletePersonalIntegrationCredentialTestRequest.github_discovery:type_name -> controlplane.v1.GitHubRepositoryDiscoveryPage
 	151,  // 1823: controlplane.v1.IntegrationCredentialPreflightIssue.problem:type_name -> controlplane.v1.IntegrationCredentialPreflightProblem
 	1294, // 1824: controlplane.v1.IntegrationCredentialPreflightDetail.issues:type_name -> controlplane.v1.IntegrationCredentialPreflightIssue
 	36,   // 1825: controlplane.v1.IntegrationApprovalConsent.lifetime:type_name -> controlplane.v1.IntegrationApprovalScopeLifetime
 	152,  // 1826: controlplane.v1.IntegrationApprovalConsent.state:type_name -> controlplane.v1.IntegrationApprovalConsentState
-	1400, // 1827: controlplane.v1.IntegrationApprovalConsent.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1828: controlplane.v1.IntegrationApprovalConsent.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 1829: controlplane.v1.IntegrationApprovalConsent.revoked_at:type_name -> google.protobuf.Timestamp
+	1405, // 1827: controlplane.v1.IntegrationApprovalConsent.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1828: controlplane.v1.IntegrationApprovalConsent.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1829: controlplane.v1.IntegrationApprovalConsent.revoked_at:type_name -> google.protobuf.Timestamp
 	159,  // 1830: controlplane.v1.ListIntegrationApprovalConsentsRequest.page:type_name -> controlplane.v1.PageRequest
 	1296, // 1831: controlplane.v1.ListIntegrationApprovalConsentsResponse.consents:type_name -> controlplane.v1.IntegrationApprovalConsent
 	160,  // 1832: controlplane.v1.ListIntegrationApprovalConsentsResponse.page:type_name -> controlplane.v1.PageInfo
@@ -114081,42 +114366,42 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1308, // 1851: controlplane.v1.ListModelDiscoveryResponse.models:type_name -> controlplane.v1.ModelDiscoveryModel
 	160,  // 1852: controlplane.v1.ListModelDiscoveryResponse.page:type_name -> controlplane.v1.PageInfo
 	1307, // 1853: controlplane.v1.ListModelDiscoveryResponse.source:type_name -> controlplane.v1.ModelDiscoverySource
-	1400, // 1854: controlplane.v1.TelegramSubscription.expires_at:type_name -> google.protobuf.Timestamp
-	1400, // 1855: controlplane.v1.TelegramSubscription.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1854: controlplane.v1.TelegramSubscription.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1855: controlplane.v1.TelegramSubscription.updated_at:type_name -> google.protobuf.Timestamp
 	158,  // 1856: controlplane.v1.ConfigureTelegramSubscriptionRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1321, // 1857: controlplane.v1.ConfigureTelegramSubscriptionResponse.subscription:type_name -> controlplane.v1.TelegramSubscription
 	1321, // 1858: controlplane.v1.GetTelegramSubscriptionResponse.subscription:type_name -> controlplane.v1.TelegramSubscription
 	1341, // 1859: controlplane.v1.GetTelegramSubscriptionResponse.launch_channels:type_name -> controlplane.v1.RunNotificationChannel
 	1341, // 1860: controlplane.v1.GetTelegramSubscriptionResponse.personal_launch_channel:type_name -> controlplane.v1.RunNotificationChannel
-	1400, // 1861: controlplane.v1.MattermostSubscription.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1861: controlplane.v1.MattermostSubscription.updated_at:type_name -> google.protobuf.Timestamp
 	1326, // 1862: controlplane.v1.GetMattermostSubscriptionResponse.subscription:type_name -> controlplane.v1.MattermostSubscription
 	1341, // 1863: controlplane.v1.GetMattermostSubscriptionResponse.launch_channels:type_name -> controlplane.v1.RunNotificationChannel
 	158,  // 1864: controlplane.v1.ConfigureMattermostSubscriptionRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1326, // 1865: controlplane.v1.ConfigureMattermostSubscriptionResponse.subscription:type_name -> controlplane.v1.MattermostSubscription
-	1400, // 1866: controlplane.v1.MattermostNotificationPin.expires_at:type_name -> google.protobuf.Timestamp
+	1405, // 1866: controlplane.v1.MattermostNotificationPin.expires_at:type_name -> google.protobuf.Timestamp
 	153,  // 1867: controlplane.v1.PersonalTelegramDestination.state:type_name -> controlplane.v1.PersonalTelegramDestinationState
 	1334, // 1868: controlplane.v1.GetPersonalTelegramDestinationResponse.destination:type_name -> controlplane.v1.PersonalTelegramDestination
 	158,  // 1869: controlplane.v1.ConfigurePersonalTelegramDestinationRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1334, // 1870: controlplane.v1.ConfigurePersonalTelegramDestinationResponse.destination:type_name -> controlplane.v1.PersonalTelegramDestination
 	158,  // 1871: controlplane.v1.RevokePersonalTelegramDestinationRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1334, // 1872: controlplane.v1.RevokePersonalTelegramDestinationResponse.destination:type_name -> controlplane.v1.PersonalTelegramDestination
-	1400, // 1873: controlplane.v1.InteractionDeliveryView.created_at:type_name -> google.protobuf.Timestamp
-	1400, // 1874: controlplane.v1.InteractionDeliveryView.available_at:type_name -> google.protobuf.Timestamp
-	1400, // 1875: controlplane.v1.InteractionDeliveryView.completed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1873: controlplane.v1.InteractionDeliveryView.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1874: controlplane.v1.InteractionDeliveryView.available_at:type_name -> google.protobuf.Timestamp
+	1405, // 1875: controlplane.v1.InteractionDeliveryView.completed_at:type_name -> google.protobuf.Timestamp
 	159,  // 1876: controlplane.v1.ListInteractionDeliveriesRequest.page:type_name -> controlplane.v1.PageRequest
 	1342, // 1877: controlplane.v1.ListInteractionDeliveriesResponse.items:type_name -> controlplane.v1.InteractionDeliveryView
 	160,  // 1878: controlplane.v1.ListInteractionDeliveriesResponse.page:type_name -> controlplane.v1.PageInfo
-	1400, // 1879: controlplane.v1.TelegramDeliveryPin.expires_at:type_name -> google.protobuf.Timestamp
-	1399, // 1880: controlplane.v1.TelegramDeliveryPin.configuration:type_name -> controlplane.v1.TelegramDeliveryPin.ConfigurationEntry
+	1405, // 1879: controlplane.v1.TelegramDeliveryPin.expires_at:type_name -> google.protobuf.Timestamp
+	1404, // 1880: controlplane.v1.TelegramDeliveryPin.configuration:type_name -> controlplane.v1.TelegramDeliveryPin.ConfigurationEntry
 	1332, // 1881: controlplane.v1.BeginInteractionDeliveryRequest.mattermost_notification:type_name -> controlplane.v1.MattermostNotificationObservation
 	146,  // 1882: controlplane.v1.KubernetesIdentitySetupRequirements.credential_policy:type_name -> controlplane.v1.IntegrationCredentialPolicy
 	1350, // 1883: controlplane.v1.GetBrandingResponse.branding:type_name -> controlplane.v1.Branding
 	158,  // 1884: controlplane.v1.UpdateBrandingRequest.mutation:type_name -> controlplane.v1.MutationContext
 	158,  // 1885: controlplane.v1.SetMaintenanceModeRequest.mutation:type_name -> controlplane.v1.MutationContext
-	1400, // 1886: controlplane.v1.MaintenanceState.changed_at:type_name -> google.protobuf.Timestamp
-	1400, // 1887: controlplane.v1.ReleaseUpdateStatus.checked_at:type_name -> google.protobuf.Timestamp
+	1405, // 1886: controlplane.v1.MaintenanceState.changed_at:type_name -> google.protobuf.Timestamp
+	1405, // 1887: controlplane.v1.ReleaseUpdateStatus.checked_at:type_name -> google.protobuf.Timestamp
 	1358, // 1888: controlplane.v1.ReleaseUpdateObservation.report:type_name -> controlplane.v1.ReleaseUpdateStatus
-	1400, // 1889: controlplane.v1.ReleaseUpdateObservation.valid_until:type_name -> google.protobuf.Timestamp
+	1405, // 1889: controlplane.v1.ReleaseUpdateObservation.valid_until:type_name -> google.protobuf.Timestamp
 	1369, // 1890: controlplane.v1.ListWorkMessagesResponse.messages:type_name -> controlplane.v1.WorkMessage
 	158,  // 1891: controlplane.v1.SendWorkMessageRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1369, // 1892: controlplane.v1.SendWorkMessageResponse.message:type_name -> controlplane.v1.WorkMessage
@@ -114124,891 +114409,898 @@ var file_controlplane_v1_control_plane_proto_depIdxs = []int32{
 	1370, // 1894: controlplane.v1.WorkMessageAttachmentPreflight.recipients:type_name -> controlplane.v1.WorkMessageRecipient
 	158,  // 1895: controlplane.v1.CancelWorkMessageRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1369, // 1896: controlplane.v1.CancelWorkMessageResponse.message:type_name -> controlplane.v1.WorkMessage
-	1400, // 1897: controlplane.v1.WorkMessage.created_at:type_name -> google.protobuf.Timestamp
+	1405, // 1897: controlplane.v1.WorkMessage.created_at:type_name -> google.protobuf.Timestamp
 	1370, // 1898: controlplane.v1.WorkMessage.recipients:type_name -> controlplane.v1.WorkMessageRecipient
 	1377, // 1899: controlplane.v1.ClaimSessionDeliveryResponse.intent:type_name -> controlplane.v1.SessionDeliveryIntent
 	1378, // 1900: controlplane.v1.SessionDeliveryIntent.attachments:type_name -> controlplane.v1.SessionDeliveryAttachment
 	158,  // 1901: controlplane.v1.SetArtifactScanningRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1381, // 1902: controlplane.v1.SetArtifactScanningResponse.settings:type_name -> controlplane.v1.ArtifactScanningSettings
-	1400, // 1903: controlplane.v1.ProviderRouteRegistration.submitted_at:type_name -> google.protobuf.Timestamp
-	1400, // 1904: controlplane.v1.ProviderRouteRegistration.updated_at:type_name -> google.protobuf.Timestamp
+	1405, // 1903: controlplane.v1.ProviderRouteRegistration.submitted_at:type_name -> google.protobuf.Timestamp
+	1405, // 1904: controlplane.v1.ProviderRouteRegistration.updated_at:type_name -> google.protobuf.Timestamp
 	1385, // 1905: controlplane.v1.ListProviderRouteRegistrationsResponse.items:type_name -> controlplane.v1.ProviderRouteRegistration
 	158,  // 1906: controlplane.v1.SubmitProviderRouteRegistrationRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1385, // 1907: controlplane.v1.SubmitProviderRouteRegistrationResponse.registration:type_name -> controlplane.v1.ProviderRouteRegistration
 	158,  // 1908: controlplane.v1.CancelProviderRouteRegistrationRequest.mutation:type_name -> controlplane.v1.MutationContext
 	1385, // 1909: controlplane.v1.CancelProviderRouteRegistrationResponse.registration:type_name -> controlplane.v1.ProviderRouteRegistration
-	219,  // 1910: controlplane.v1.IntegrationConfigurationField.LocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
-	219,  // 1911: controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
-	219,  // 1912: controlplane.v1.IntegrationConnection.CredentialLocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
-	1055, // 1913: controlplane.v1.PlatformQueryService.ListEmailMailboxConfigurations:input_type -> controlplane.v1.ListEmailMailboxConfigurationsRequest
-	1057, // 1914: controlplane.v1.PlatformQueryService.GetEmailMailboxConfiguration:input_type -> controlplane.v1.GetEmailMailboxConfigurationRequest
-	1059, // 1915: controlplane.v1.PlatformQueryService.ListEmailMailboxCredentials:input_type -> controlplane.v1.ListEmailMailboxCredentialsRequest
-	1061, // 1916: controlplane.v1.PlatformQueryService.GetEmailMailboxCredentialReceipt:input_type -> controlplane.v1.GetEmailMailboxCredentialReceiptRequest
-	1063, // 1917: controlplane.v1.PlatformQueryService.PreviewEmailMailboxConfiguration:input_type -> controlplane.v1.PreviewEmailMailboxConfigurationRequest
-	839,  // 1918: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraftImpact:input_type -> controlplane.v1.GetRuntimeSecretDraftImpactRequest
-	728,  // 1919: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraft:input_type -> controlplane.v1.GetRuntimeSecretDraftRequest
-	530,  // 1920: controlplane.v1.PlatformQueryService.GetRuntimeRevisionDiff:input_type -> controlplane.v1.GetRuntimeRevisionDiffRequest
-	1096, // 1921: controlplane.v1.PlatformQueryService.GetEmailEffectReceipt:input_type -> controlplane.v1.GetEmailEffectReceiptRequest
-	1102, // 1922: controlplane.v1.PlatformQueryService.ListSkillBundles:input_type -> controlplane.v1.ListSkillBundlesRequest
-	1104, // 1923: controlplane.v1.PlatformQueryService.GetSkillBundle:input_type -> controlplane.v1.GetSkillBundleRequest
-	1106, // 1924: controlplane.v1.PlatformQueryService.ListSkillBundleRevisions:input_type -> controlplane.v1.ListSkillBundleRevisionsRequest
-	1108, // 1925: controlplane.v1.PlatformQueryService.ListMemoryRecords:input_type -> controlplane.v1.ListMemoryRecordsRequest
-	1110, // 1926: controlplane.v1.PlatformQueryService.GetMemoryRecord:input_type -> controlplane.v1.GetMemoryRecordRequest
-	1112, // 1927: controlplane.v1.PlatformQueryService.ListMemoryRecordRevisions:input_type -> controlplane.v1.ListMemoryRecordRevisionsRequest
-	243,  // 1928: controlplane.v1.PlatformQueryService.GetBootstrapState:input_type -> controlplane.v1.GetBootstrapStateRequest
-	245,  // 1929: controlplane.v1.PlatformQueryService.GetPlatformEventCursor:input_type -> controlplane.v1.GetPlatformEventCursorRequest
-	247,  // 1930: controlplane.v1.PlatformQueryService.GetOverview:input_type -> controlplane.v1.GetOverviewRequest
-	249,  // 1931: controlplane.v1.PlatformQueryService.ListPlatformCapabilities:input_type -> controlplane.v1.ListPlatformCapabilitiesRequest
-	251,  // 1932: controlplane.v1.PlatformQueryService.ListRuntimeSelections:input_type -> controlplane.v1.ListRuntimeSelectionsRequest
-	254,  // 1933: controlplane.v1.PlatformQueryService.SearchPlatform:input_type -> controlplane.v1.SearchPlatformRequest
-	273,  // 1934: controlplane.v1.PlatformQueryService.ListVFSNodes:input_type -> controlplane.v1.ListVFSNodesRequest
-	276,  // 1935: controlplane.v1.PlatformQueryService.SearchVFS:input_type -> controlplane.v1.SearchVFSRequest
-	278,  // 1936: controlplane.v1.PlatformQueryService.ListProjects:input_type -> controlplane.v1.ListProjectsRequest
-	280,  // 1937: controlplane.v1.PlatformQueryService.ListTrashedProjects:input_type -> controlplane.v1.ListTrashedProjectsRequest
-	299,  // 1938: controlplane.v1.PlatformQueryService.GetProjectPurgeRecovery:input_type -> controlplane.v1.GetProjectPurgeRecoveryRequest
-	282,  // 1939: controlplane.v1.PlatformQueryService.GetProject:input_type -> controlplane.v1.GetProjectRequest
-	303,  // 1940: controlplane.v1.PlatformQueryService.ListPlatformMemberships:input_type -> controlplane.v1.ListPlatformMembershipsRequest
-	305,  // 1941: controlplane.v1.PlatformQueryService.ListPlatformMembershipCandidates:input_type -> controlplane.v1.ListPlatformMembershipCandidatesRequest
-	313,  // 1942: controlplane.v1.PlatformQueryService.ListProjectMemberships:input_type -> controlplane.v1.ListProjectMembershipsRequest
-	315,  // 1943: controlplane.v1.PlatformQueryService.ListProjectMembershipCandidates:input_type -> controlplane.v1.ListProjectMembershipCandidatesRequest
-	323,  // 1944: controlplane.v1.PlatformQueryService.ListAgents:input_type -> controlplane.v1.ListAgentsRequest
-	325,  // 1945: controlplane.v1.PlatformQueryService.GetAgent:input_type -> controlplane.v1.GetAgentRequest
-	696,  // 1946: controlplane.v1.PlatformQueryService.ListAgentInstructionVersions:input_type -> controlplane.v1.ListAgentInstructionVersionsRequest
-	347,  // 1947: controlplane.v1.PlatformQueryService.ListWorkflows:input_type -> controlplane.v1.ListWorkflowsRequest
-	349,  // 1948: controlplane.v1.PlatformQueryService.GetWorkflow:input_type -> controlplane.v1.GetWorkflowRequest
-	361,  // 1949: controlplane.v1.PlatformQueryService.ListRuns:input_type -> controlplane.v1.ListRunsRequest
-	365,  // 1950: controlplane.v1.PlatformQueryService.ListChatPins:input_type -> controlplane.v1.ListChatPinsRequest
-	1362, // 1951: controlplane.v1.PlatformQueryService.ListWorkMessages:input_type -> controlplane.v1.ListWorkMessagesRequest
-	372,  // 1952: controlplane.v1.PlatformQueryService.GetRun:input_type -> controlplane.v1.GetRunRequest
-	374,  // 1953: controlplane.v1.PlatformQueryService.GetRunGraph:input_type -> controlplane.v1.GetRunGraphRequest
-	376,  // 1954: controlplane.v1.PlatformQueryService.ListRunEvents:input_type -> controlplane.v1.ListRunEventsRequest
-	377,  // 1955: controlplane.v1.PlatformQueryService.GetRunModelInputs:input_type -> controlplane.v1.GetRunModelInputsRequest
-	390,  // 1956: controlplane.v1.PlatformQueryService.ListOwnerGates:input_type -> controlplane.v1.ListOwnerGatesRequest
-	1297, // 1957: controlplane.v1.PlatformQueryService.ListIntegrationApprovalConsents:input_type -> controlplane.v1.ListIntegrationApprovalConsentsRequest
-	392,  // 1958: controlplane.v1.PlatformQueryService.GetOwnerGate:input_type -> controlplane.v1.GetOwnerGateRequest
-	397,  // 1959: controlplane.v1.PlatformQueryService.ListArtifacts:input_type -> controlplane.v1.ListArtifactsRequest
-	399,  // 1960: controlplane.v1.PlatformQueryService.GetArtifact:input_type -> controlplane.v1.GetArtifactRequest
-	206,  // 1961: controlplane.v1.PlatformQueryService.ListArtifactRevisions:input_type -> controlplane.v1.ListArtifactRevisionsRequest
-	208,  // 1962: controlplane.v1.PlatformQueryService.GetArtifactRevision:input_type -> controlplane.v1.GetArtifactRevisionRequest
-	941,  // 1963: controlplane.v1.PlatformQueryService.GetArtifactImpact:input_type -> controlplane.v1.GetArtifactImpactRequest
-	401,  // 1964: controlplane.v1.PlatformQueryService.GetAttachmentSet:input_type -> controlplane.v1.GetAttachmentSetRequest
-	432,  // 1965: controlplane.v1.PlatformQueryService.ListSchedules:input_type -> controlplane.v1.ListSchedulesRequest
-	698,  // 1966: controlplane.v1.PlatformQueryService.GetSchedule:input_type -> controlplane.v1.GetScheduleRequest
-	933,  // 1967: controlplane.v1.PlatformQueryService.ListScheduleRevisions:input_type -> controlplane.v1.ListScheduleRevisionsRequest
-	935,  // 1968: controlplane.v1.PlatformQueryService.ListScheduleRuns:input_type -> controlplane.v1.ListScheduleRunsRequest
-	657,  // 1969: controlplane.v1.PlatformQueryService.PreviewSchedule:input_type -> controlplane.v1.PreviewScheduleRequest
-	906,  // 1970: controlplane.v1.PlatformQueryService.ListProviderAccounts:input_type -> controlplane.v1.ListProviderAccountsRequest
-	1313, // 1971: controlplane.v1.PlatformQueryService.ListProviderModelOffers:input_type -> controlplane.v1.ListProviderModelOffersRequest
-	908,  // 1972: controlplane.v1.PlatformQueryService.GetProviderAccount:input_type -> controlplane.v1.GetProviderAccountRequest
-	901,  // 1973: controlplane.v1.PlatformQueryService.ListProviderAccountBlockers:input_type -> controlplane.v1.ListProviderAccountBlockersRequest
-	440,  // 1974: controlplane.v1.PlatformQueryService.ListIntegrationDefinitions:input_type -> controlplane.v1.ListIntegrationDefinitionsRequest
-	442,  // 1975: controlplane.v1.PlatformQueryService.ListIntegrationConnections:input_type -> controlplane.v1.ListIntegrationConnectionsRequest
-	450,  // 1976: controlplane.v1.PlatformQueryService.ListIntegrationGrantConnectionCandidates:input_type -> controlplane.v1.ListIntegrationGrantConnectionCandidatesRequest
-	452,  // 1977: controlplane.v1.PlatformQueryService.ListIntegrationGrantProjectCandidates:input_type -> controlplane.v1.ListIntegrationGrantProjectCandidatesRequest
-	454,  // 1978: controlplane.v1.PlatformQueryService.ListIntegrationGrantRecipientCandidates:input_type -> controlplane.v1.ListIntegrationGrantRecipientCandidatesRequest
-	456,  // 1979: controlplane.v1.PlatformQueryService.ListIntegrationGrantCapabilityCandidates:input_type -> controlplane.v1.ListIntegrationGrantCapabilityCandidatesRequest
-	480,  // 1980: controlplane.v1.PlatformQueryService.GetSystemAssistantIntegrationGrantCandidates:input_type -> controlplane.v1.GetSystemAssistantIntegrationGrantCandidatesRequest
-	481,  // 1981: controlplane.v1.PlatformQueryService.GetProjectAssistantIntegrationGrantCandidates:input_type -> controlplane.v1.GetProjectAssistantIntegrationGrantCandidatesRequest
-	458,  // 1982: controlplane.v1.PlatformQueryService.GetIntegrationConnection:input_type -> controlplane.v1.GetIntegrationConnectionRequest
-	1324, // 1983: controlplane.v1.PlatformQueryService.GetTelegramSubscription:input_type -> controlplane.v1.GetTelegramSubscriptionRequest
-	1327, // 1984: controlplane.v1.PlatformQueryService.GetMattermostSubscription:input_type -> controlplane.v1.GetMattermostSubscriptionRequest
-	1335, // 1985: controlplane.v1.PlatformQueryService.GetPersonalTelegramDestination:input_type -> controlplane.v1.GetPersonalTelegramDestinationRequest
-	1343, // 1986: controlplane.v1.PlatformQueryService.ListInteractionDeliveries:input_type -> controlplane.v1.ListInteractionDeliveriesRequest
-	523,  // 1987: controlplane.v1.PlatformQueryService.GetAdministration:input_type -> controlplane.v1.GetAdministrationRequest
-	525,  // 1988: controlplane.v1.PlatformQueryService.ListAuditEvents:input_type -> controlplane.v1.ListAuditEventsRequest
-	702,  // 1989: controlplane.v1.PlatformQueryService.GetAgentRuntimeConfiguration:input_type -> controlplane.v1.GetAgentRuntimeConfigurationRequest
-	704,  // 1990: controlplane.v1.PlatformQueryService.GetAgentEffectiveCapabilities:input_type -> controlplane.v1.GetAgentEffectiveCapabilitiesRequest
-	706,  // 1991: controlplane.v1.PlatformQueryService.ListArtifactBindingTargets:input_type -> controlplane.v1.ListArtifactBindingTargetsRequest
-	708,  // 1992: controlplane.v1.PlatformQueryService.GetRunAttachmentEligibility:input_type -> controlplane.v1.GetRunAttachmentEligibilityRequest
-	712,  // 1993: controlplane.v1.PlatformQueryService.ListConfigOverlayRevisions:input_type -> controlplane.v1.ListConfigOverlayRevisionsRequest
-	714,  // 1994: controlplane.v1.PlatformQueryService.GetConfigOverlayRevision:input_type -> controlplane.v1.GetConfigOverlayRevisionRequest
-	716,  // 1995: controlplane.v1.PlatformQueryService.ListAgentRuntimeConfigurationVersions:input_type -> controlplane.v1.ListAgentRuntimeConfigurationVersionsRequest
-	718,  // 1996: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentSets:input_type -> controlplane.v1.ListRuntimeEnvironmentSetsRequest
-	720,  // 1997: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentSet:input_type -> controlplane.v1.GetRuntimeEnvironmentSetRequest
-	722,  // 1998: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentVersions:input_type -> controlplane.v1.ListRuntimeEnvironmentVersionsRequest
-	869,  // 1999: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentReadiness:input_type -> controlplane.v1.GetRuntimeEnvironmentReadinessRequest
-	871,  // 2000: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentAgents:input_type -> controlplane.v1.ListRuntimeEnvironmentAgentsRequest
-	724,  // 2001: controlplane.v1.PlatformQueryService.ListTemplateVariables:input_type -> controlplane.v1.ListTemplateVariablesRequest
-	882,  // 2002: controlplane.v1.PlatformQueryService.ListProviderDefinitions:input_type -> controlplane.v1.ListProviderDefinitionsRequest
-	1386, // 2003: controlplane.v1.PlatformQueryService.ListProviderRouteRegistrations:input_type -> controlplane.v1.ListProviderRouteRegistrationsRequest
-	1319, // 2004: controlplane.v1.PlatformQueryService.ListModelDiscovery:input_type -> controlplane.v1.ListModelDiscoveryRequest
-	885,  // 2005: controlplane.v1.PlatformQueryService.ListModelCapabilities:input_type -> controlplane.v1.ListModelCapabilitiesRequest
-	890,  // 2006: controlplane.v1.PlatformQueryService.ListRoleImageRecipeRevisions:input_type -> controlplane.v1.ListRoleImageRecipeRevisionsRequest
-	948,  // 2007: controlplane.v1.PlatformQueryService.ValidatePromptTemplate:input_type -> controlplane.v1.ValidatePromptTemplateRequest
-	950,  // 2008: controlplane.v1.PlatformQueryService.PreviewPromptTemplate:input_type -> controlplane.v1.PreviewPromptTemplateRequest
-	756,  // 2009: controlplane.v1.PlatformQueryService.ListRuntimeSecrets:input_type -> controlplane.v1.ListRuntimeSecretsRequest
-	758,  // 2010: controlplane.v1.PlatformQueryService.ListOrganizationRuntimeSecrets:input_type -> controlplane.v1.ListOrganizationRuntimeSecretsRequest
-	762,  // 2011: controlplane.v1.PlatformQueryService.GetRuntimeSecret:input_type -> controlplane.v1.GetRuntimeSecretRequest
-	1033, // 2012: controlplane.v1.PlatformQueryService.ListManagedConfigurationHistory:input_type -> controlplane.v1.ListManagedConfigurationHistoryRequest
-	1034, // 2013: controlplane.v1.PlatformQueryService.ListManagedConfigurations:input_type -> controlplane.v1.ListManagedConfigurationsRequest
-	1037, // 2014: controlplane.v1.PlatformQueryService.GetManagedConfigurationImpact:input_type -> controlplane.v1.GetManagedConfigurationImpactRequest
-	1011, // 2015: controlplane.v1.PlatformQueryService.GetRoleImageImpactPlan:input_type -> controlplane.v1.GetRoleImageImpactPlanRequest
-	1007, // 2016: controlplane.v1.PlatformQueryService.GetRevisionImpactPlan:input_type -> controlplane.v1.GetRevisionImpactPlanRequest
-	1231, // 2017: controlplane.v1.PlatformQueryService.GetManagedConfigurationGitWriteBack:input_type -> controlplane.v1.GetManagedConfigurationGitWriteBackRequest
-	1233, // 2018: controlplane.v1.PlatformQueryService.ListManagedConfigurationGitWriteBacks:input_type -> controlplane.v1.ListManagedConfigurationGitWriteBacksRequest
-	1152, // 2019: controlplane.v1.PlatformQueryService.GetSystemSTTConfiguration:input_type -> controlplane.v1.GetSystemSTTConfigurationRequest
-	801,  // 2020: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentDraft:input_type -> controlplane.v1.GetRuntimeEnvironmentDraftRequest
-	823,  // 2021: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentImpact:input_type -> controlplane.v1.GetRuntimeEnvironmentImpactRequest
-	842,  // 2022: controlplane.v1.PlatformQueryService.GetRuntimeSecretImpact:input_type -> controlplane.v1.GetRuntimeSecretImpactRequest
-	693,  // 2023: controlplane.v1.PlatformQueryService.ListInteractionIdentities:input_type -> controlplane.v1.ListInteractionIdentitiesRequest
-	1351, // 2024: controlplane.v1.PlatformQueryService.GetBranding:input_type -> controlplane.v1.GetBrandingRequest
-	1360, // 2025: controlplane.v1.PlatformQueryService.PreviewRunFileRead:input_type -> controlplane.v1.PreviewRunFileReadRequest
-	367,  // 2026: controlplane.v1.PlatformCommandService.ReplaceChatPins:input_type -> controlplane.v1.ReplaceChatPinsRequest
-	1364, // 2027: controlplane.v1.PlatformCommandService.SendWorkMessage:input_type -> controlplane.v1.SendWorkMessageRequest
-	1367, // 2028: controlplane.v1.PlatformCommandService.CancelWorkMessage:input_type -> controlplane.v1.CancelWorkMessageRequest
-	1065, // 2029: controlplane.v1.PlatformCommandService.CreateEmailMailboxDraft:input_type -> controlplane.v1.CreateEmailMailboxDraftRequest
-	1067, // 2030: controlplane.v1.PlatformCommandService.SaveEmailMailboxDraft:input_type -> controlplane.v1.SaveEmailMailboxDraftRequest
-	1069, // 2031: controlplane.v1.PlatformCommandService.ValidateEmailMailboxDraft:input_type -> controlplane.v1.ValidateEmailMailboxDraftRequest
-	1071, // 2032: controlplane.v1.PlatformCommandService.PublishEmailMailboxDraft:input_type -> controlplane.v1.PublishEmailMailboxDraftRequest
-	1073, // 2033: controlplane.v1.PlatformCommandService.DiscardEmailMailboxDraft:input_type -> controlplane.v1.DiscardEmailMailboxDraftRequest
-	1075, // 2034: controlplane.v1.PlatformCommandService.BindEmailMailboxConfiguration:input_type -> controlplane.v1.BindEmailMailboxConfigurationRequest
-	1077, // 2035: controlplane.v1.PlatformCommandService.UnbindEmailMailboxConfiguration:input_type -> controlplane.v1.UnbindEmailMailboxConfigurationRequest
-	837,  // 2036: controlplane.v1.PlatformCommandService.PrepareRuntimeSecretDraftImpact:input_type -> controlplane.v1.PrepareRuntimeSecretDraftImpactRequest
-	730,  // 2037: controlplane.v1.PlatformCommandService.PrepareSaveRuntimeSecretDraft:input_type -> controlplane.v1.PrepareSaveRuntimeSecretDraftRequest
-	760,  // 2038: controlplane.v1.PlatformCommandService.PrepareOrganizationRuntimeSecretDraft:input_type -> controlplane.v1.PrepareOrganizationRuntimeSecretDraftRequest
-	732,  // 2039: controlplane.v1.PlatformCommandService.PrepareValidateRuntimeSecretDraft:input_type -> controlplane.v1.PrepareValidateRuntimeSecretDraftRequest
-	734,  // 2040: controlplane.v1.PlatformCommandService.PreparePublishRuntimeSecretDraft:input_type -> controlplane.v1.PreparePublishRuntimeSecretDraftRequest
-	736,  // 2041: controlplane.v1.PlatformCommandService.PrepareDiscardRuntimeSecretDraft:input_type -> controlplane.v1.PrepareDiscardRuntimeSecretDraftRequest
-	555,  // 2042: controlplane.v1.PlatformCommandService.SavePromptTemplateDraft:input_type -> controlplane.v1.SavePromptTemplateDraftRequest
-	557,  // 2043: controlplane.v1.PlatformCommandService.DiscardPromptTemplateDraft:input_type -> controlplane.v1.DiscardPromptTemplateDraftRequest
-	559,  // 2044: controlplane.v1.PlatformCommandService.SaveRoleImageRevisionDraft:input_type -> controlplane.v1.SaveRoleImageRevisionDraftRequest
-	561,  // 2045: controlplane.v1.PlatformCommandService.DiscardRoleImageRevisionDraft:input_type -> controlplane.v1.DiscardRoleImageRevisionDraftRequest
-	563,  // 2046: controlplane.v1.PlatformCommandService.SaveIntegrationDefinitionDraft:input_type -> controlplane.v1.SaveIntegrationDefinitionDraftRequest
-	565,  // 2047: controlplane.v1.PlatformCommandService.DiscardIntegrationDefinitionDraft:input_type -> controlplane.v1.DiscardIntegrationDefinitionDraftRequest
-	567,  // 2048: controlplane.v1.PlatformCommandService.SaveSystemSTTConfigurationDraft:input_type -> controlplane.v1.SaveSystemSTTConfigurationDraftRequest
-	569,  // 2049: controlplane.v1.PlatformCommandService.DiscardSystemSTTConfigurationDraft:input_type -> controlplane.v1.DiscardSystemSTTConfigurationDraftRequest
-	1092, // 2050: controlplane.v1.PlatformCommandService.ReconcileEmailEffect:input_type -> controlplane.v1.ReconcileEmailEffectRequest
-	1082, // 2051: controlplane.v1.PlatformCommandService.ConfigureEmailMailboxCredential:input_type -> controlplane.v1.ConfigureEmailMailboxCredentialRequest
-	1114, // 2052: controlplane.v1.PlatformCommandService.CreateSkillBundleDraft:input_type -> controlplane.v1.CreateSkillBundleDraftRequest
-	1115, // 2053: controlplane.v1.PlatformCommandService.SaveSkillBundleDraft:input_type -> controlplane.v1.SaveSkillBundleDraftRequest
-	1119, // 2054: controlplane.v1.PlatformCommandService.ValidateSkillBundleDraft:input_type -> controlplane.v1.ValidateSkillBundleDraftRequest
-	1116, // 2055: controlplane.v1.PlatformCommandService.ReviewSkillBundleDraft:input_type -> controlplane.v1.ReviewSkillBundleDraftRequest
-	1120, // 2056: controlplane.v1.PlatformCommandService.PublishSkillBundleDraft:input_type -> controlplane.v1.PublishSkillBundleDraftRequest
-	1121, // 2057: controlplane.v1.PlatformCommandService.DiscardSkillBundleDraft:input_type -> controlplane.v1.DiscardSkillBundleDraftRequest
-	1122, // 2058: controlplane.v1.PlatformCommandService.ArchiveSkillBundle:input_type -> controlplane.v1.ArchiveSkillBundleRequest
-	1123, // 2059: controlplane.v1.PlatformCommandService.RestoreSkillBundle:input_type -> controlplane.v1.RestoreSkillBundleRequest
-	1124, // 2060: controlplane.v1.PlatformCommandService.PurgeSkillBundle:input_type -> controlplane.v1.PurgeSkillBundleRequest
-	1125, // 2061: controlplane.v1.PlatformCommandService.BindAgentSkillBundle:input_type -> controlplane.v1.BindAgentSkillBundleRequest
-	1127, // 2062: controlplane.v1.PlatformCommandService.UnbindAgentSkillBundle:input_type -> controlplane.v1.UnbindAgentSkillBundleRequest
-	1117, // 2063: controlplane.v1.PlatformCommandService.CreateMemoryRecord:input_type -> controlplane.v1.CreateMemoryRecordRequest
-	1118, // 2064: controlplane.v1.PlatformCommandService.ReviseMemoryRecord:input_type -> controlplane.v1.ReviseMemoryRecordRequest
-	1129, // 2065: controlplane.v1.PlatformCommandService.ArchiveMemoryRecord:input_type -> controlplane.v1.ArchiveMemoryRecordRequest
-	1130, // 2066: controlplane.v1.PlatformCommandService.RestoreMemoryRecord:input_type -> controlplane.v1.RestoreMemoryRecordRequest
-	1131, // 2067: controlplane.v1.PlatformCommandService.PurgeMemoryRecord:input_type -> controlplane.v1.PurgeMemoryRecordRequest
-	1132, // 2068: controlplane.v1.PlatformCommandService.BindAgentMemoryRecord:input_type -> controlplane.v1.BindAgentMemoryRecordRequest
-	1134, // 2069: controlplane.v1.PlatformCommandService.UnbindAgentMemoryRecord:input_type -> controlplane.v1.UnbindAgentMemoryRecordRequest
-	803,  // 2070: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentDraft:input_type -> controlplane.v1.CreateRuntimeEnvironmentDraftRequest
-	805,  // 2071: controlplane.v1.PlatformCommandService.CreateOrganizationRuntimeEnvironmentDraft:input_type -> controlplane.v1.CreateOrganizationRuntimeEnvironmentDraftRequest
-	807,  // 2072: controlplane.v1.PlatformCommandService.SaveRuntimeEnvironmentDraft:input_type -> controlplane.v1.SaveRuntimeEnvironmentDraftRequest
-	809,  // 2073: controlplane.v1.PlatformCommandService.ValidateRuntimeEnvironmentDraft:input_type -> controlplane.v1.ValidateRuntimeEnvironmentDraftRequest
-	811,  // 2074: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentDraft:input_type -> controlplane.v1.PublishRuntimeEnvironmentDraftRequest
-	813,  // 2075: controlplane.v1.PlatformCommandService.DiscardRuntimeEnvironmentDraft:input_type -> controlplane.v1.DiscardRuntimeEnvironmentDraftRequest
-	825,  // 2076: controlplane.v1.PlatformCommandService.RebindRuntimeEnvironment:input_type -> controlplane.v1.RebindRuntimeEnvironmentRequest
-	845,  // 2077: controlplane.v1.PlatformCommandService.RebindRuntimeSecret:input_type -> controlplane.v1.RebindRuntimeSecretRequest
-	689,  // 2078: controlplane.v1.PlatformCommandService.BindInteractionIdentity:input_type -> controlplane.v1.BindInteractionIdentityRequest
-	691,  // 2079: controlplane.v1.PlatformCommandService.RevokeInteractionIdentity:input_type -> controlplane.v1.RevokeInteractionIdentityRequest
-	521,  // 2080: controlplane.v1.PlatformCommandService.CompleteOnboarding:input_type -> controlplane.v1.CompleteOnboardingRequest
-	284,  // 2081: controlplane.v1.PlatformCommandService.CreateProject:input_type -> controlplane.v1.CreateProjectRequest
-	286,  // 2082: controlplane.v1.PlatformCommandService.UpdateProject:input_type -> controlplane.v1.UpdateProjectRequest
-	288,  // 2083: controlplane.v1.PlatformCommandService.SetProjectIcon:input_type -> controlplane.v1.SetProjectIconRequest
-	290,  // 2084: controlplane.v1.PlatformCommandService.SetWorkflowIcon:input_type -> controlplane.v1.SetWorkflowIconRequest
-	292,  // 2085: controlplane.v1.PlatformCommandService.TrashProject:input_type -> controlplane.v1.TrashProjectRequest
-	294,  // 2086: controlplane.v1.PlatformCommandService.RestoreProject:input_type -> controlplane.v1.RestoreProjectRequest
-	296,  // 2087: controlplane.v1.PlatformCommandService.PurgeProject:input_type -> controlplane.v1.PurgeProjectRequest
-	301,  // 2088: controlplane.v1.PlatformCommandService.ResolveProjectPurgeRecovery:input_type -> controlplane.v1.ResolveProjectPurgeRecoveryRequest
-	307,  // 2089: controlplane.v1.PlatformCommandService.AddPlatformMembership:input_type -> controlplane.v1.AddPlatformMembershipRequest
-	309,  // 2090: controlplane.v1.PlatformCommandService.ChangePlatformMembership:input_type -> controlplane.v1.ChangePlatformMembershipRequest
-	311,  // 2091: controlplane.v1.PlatformCommandService.RemovePlatformMembership:input_type -> controlplane.v1.RemovePlatformMembershipRequest
-	317,  // 2092: controlplane.v1.PlatformCommandService.AddProjectMembership:input_type -> controlplane.v1.AddProjectMembershipRequest
-	319,  // 2093: controlplane.v1.PlatformCommandService.ChangeProjectMembership:input_type -> controlplane.v1.ChangeProjectMembershipRequest
-	321,  // 2094: controlplane.v1.PlatformCommandService.RemoveProjectMembership:input_type -> controlplane.v1.RemoveProjectMembershipRequest
-	327,  // 2095: controlplane.v1.PlatformCommandService.CreateAgent:input_type -> controlplane.v1.CreateAgentRequest
-	329,  // 2096: controlplane.v1.PlatformCommandService.UpdateAgent:input_type -> controlplane.v1.UpdateAgentRequest
-	331,  // 2097: controlplane.v1.PlatformCommandService.SetAgentEnabled:input_type -> controlplane.v1.SetAgentEnabledRequest
-	333,  // 2098: controlplane.v1.PlatformCommandService.ArchiveAgent:input_type -> controlplane.v1.ArchiveAgentRequest
-	943,  // 2099: controlplane.v1.PlatformCommandService.SetAgentAvatar:input_type -> controlplane.v1.SetAgentAvatarRequest
-	945,  // 2100: controlplane.v1.PlatformCommandService.RemoveAgentAvatar:input_type -> controlplane.v1.RemoveAgentAvatarRequest
-	335,  // 2101: controlplane.v1.PlatformCommandService.CreateInstructionDraft:input_type -> controlplane.v1.CreateInstructionDraftRequest
-	337,  // 2102: controlplane.v1.PlatformCommandService.ValidateInstructionDraft:input_type -> controlplane.v1.ValidateInstructionDraftRequest
-	339,  // 2103: controlplane.v1.PlatformCommandService.PublishInstructionDraft:input_type -> controlplane.v1.PublishInstructionDraftRequest
-	341,  // 2104: controlplane.v1.PlatformCommandService.RollbackInstructions:input_type -> controlplane.v1.RollbackInstructionsRequest
-	343,  // 2105: controlplane.v1.PlatformCommandService.ChangeAgentCapability:input_type -> controlplane.v1.ChangeAgentCapabilityRequest
-	345,  // 2106: controlplane.v1.PlatformCommandService.ChangeAgentIntegrationGrant:input_type -> controlplane.v1.ChangeAgentIntegrationGrantRequest
-	351,  // 2107: controlplane.v1.PlatformCommandService.CreateWorkflow:input_type -> controlplane.v1.CreateWorkflowRequest
-	353,  // 2108: controlplane.v1.PlatformCommandService.UpdateWorkflowDraft:input_type -> controlplane.v1.UpdateWorkflowDraftRequest
-	355,  // 2109: controlplane.v1.PlatformCommandService.ValidateWorkflowDraft:input_type -> controlplane.v1.ValidateWorkflowDraftRequest
-	357,  // 2110: controlplane.v1.PlatformCommandService.PublishWorkflowDraft:input_type -> controlplane.v1.PublishWorkflowDraftRequest
-	359,  // 2111: controlplane.v1.PlatformCommandService.ArchiveWorkflow:input_type -> controlplane.v1.ArchiveWorkflowRequest
-	382,  // 2112: controlplane.v1.PlatformCommandService.LaunchRun:input_type -> controlplane.v1.LaunchRunRequest
-	384,  // 2113: controlplane.v1.PlatformCommandService.AddSessionTurn:input_type -> controlplane.v1.AddSessionTurnRequest
-	386,  // 2114: controlplane.v1.PlatformCommandService.CancelRun:input_type -> controlplane.v1.CancelRunRequest
-	388,  // 2115: controlplane.v1.PlatformCommandService.RetryRun:input_type -> controlplane.v1.RetryRunRequest
-	394,  // 2116: controlplane.v1.PlatformCommandService.ResolveOwnerGate:input_type -> controlplane.v1.ResolveOwnerGateRequest
-	1299, // 2117: controlplane.v1.PlatformCommandService.RevokeIntegrationApprovalConsent:input_type -> controlplane.v1.RevokeIntegrationApprovalConsentRequest
-	418,  // 2118: controlplane.v1.PlatformCommandService.UploadAgentAvatar:input_type -> controlplane.v1.UploadAgentAvatarRequest
-	415,  // 2119: controlplane.v1.PlatformCommandService.UploadArtifact:input_type -> controlplane.v1.UploadArtifactRequest
-	420,  // 2120: controlplane.v1.PlatformCommandService.UploadOrganizationArtifact:input_type -> controlplane.v1.UploadOrganizationArtifactRequest
-	422,  // 2121: controlplane.v1.PlatformCommandService.DownloadArtifact:input_type -> controlplane.v1.DownloadArtifactRequest
-	210,  // 2122: controlplane.v1.PlatformCommandService.DownloadArtifactRevision:input_type -> controlplane.v1.DownloadArtifactRevisionRequest
-	424,  // 2123: controlplane.v1.PlatformCommandService.ChangeArtifactBinding:input_type -> controlplane.v1.ChangeArtifactBindingRequest
-	426,  // 2124: controlplane.v1.PlatformCommandService.DeleteArtifact:input_type -> controlplane.v1.DeleteArtifactRequest
-	428,  // 2125: controlplane.v1.PlatformCommandService.RestoreArtifact:input_type -> controlplane.v1.RestoreArtifactRequest
-	430,  // 2126: controlplane.v1.PlatformCommandService.PurgeArtifact:input_type -> controlplane.v1.PurgeArtifactRequest
-	403,  // 2127: controlplane.v1.PlatformCommandService.CreateAttachmentSetDraft:input_type -> controlplane.v1.CreateAttachmentSetDraftRequest
-	405,  // 2128: controlplane.v1.PlatformCommandService.CreateOrganizationAttachmentSetDraft:input_type -> controlplane.v1.CreateOrganizationAttachmentSetDraftRequest
-	407,  // 2129: controlplane.v1.PlatformCommandService.AddAttachmentSetItems:input_type -> controlplane.v1.AddAttachmentSetItemsRequest
-	409,  // 2130: controlplane.v1.PlatformCommandService.RemoveAttachmentSetItems:input_type -> controlplane.v1.RemoveAttachmentSetItemsRequest
-	411,  // 2131: controlplane.v1.PlatformCommandService.FinalizeAttachmentSet:input_type -> controlplane.v1.FinalizeAttachmentSetRequest
-	434,  // 2132: controlplane.v1.PlatformCommandService.CreateSchedule:input_type -> controlplane.v1.CreateScheduleRequest
-	436,  // 2133: controlplane.v1.PlatformCommandService.UpdateSchedule:input_type -> controlplane.v1.UpdateScheduleRequest
-	438,  // 2134: controlplane.v1.PlatformCommandService.SetScheduleEnabled:input_type -> controlplane.v1.SetScheduleEnabledRequest
-	700,  // 2135: controlplane.v1.PlatformCommandService.ArchiveSchedule:input_type -> controlplane.v1.ArchiveScheduleRequest
-	937,  // 2136: controlplane.v1.PlatformCommandService.DeleteSchedule:input_type -> controlplane.v1.DeleteScheduleRequest
-	910,  // 2137: controlplane.v1.PlatformCommandService.CreateProviderAccount:input_type -> controlplane.v1.CreateProviderAccountRequest
-	1388, // 2138: controlplane.v1.PlatformCommandService.SubmitProviderRouteRegistration:input_type -> controlplane.v1.SubmitProviderRouteRegistrationRequest
-	1390, // 2139: controlplane.v1.PlatformCommandService.CancelProviderRouteRegistration:input_type -> controlplane.v1.CancelProviderRouteRegistrationRequest
-	1315, // 2140: controlplane.v1.PlatformCommandService.CreateProviderModelOffer:input_type -> controlplane.v1.CreateProviderModelOfferRequest
-	1317, // 2141: controlplane.v1.PlatformCommandService.UpdateProviderModelOffer:input_type -> controlplane.v1.UpdateProviderModelOfferRequest
-	912,  // 2142: controlplane.v1.PlatformCommandService.StartProviderAccountDeviceAuthorization:input_type -> controlplane.v1.StartProviderAccountDeviceAuthorizationRequest
-	914,  // 2143: controlplane.v1.PlatformCommandService.AuthorizeProviderAccountAPIKey:input_type -> controlplane.v1.AuthorizeProviderAccountAPIKeyRequest
-	916,  // 2144: controlplane.v1.PlatformCommandService.RefreshProviderAccountAuthorization:input_type -> controlplane.v1.RefreshProviderAccountAuthorizationRequest
-	918,  // 2145: controlplane.v1.PlatformCommandService.VerifyProviderAccountAuthorization:input_type -> controlplane.v1.VerifyProviderAccountAuthorizationRequest
-	920,  // 2146: controlplane.v1.PlatformCommandService.ReauthorizeProviderAccountDeviceCode:input_type -> controlplane.v1.ReauthorizeProviderAccountDeviceCodeRequest
-	922,  // 2147: controlplane.v1.PlatformCommandService.RevokeProviderAccount:input_type -> controlplane.v1.RevokeProviderAccountRequest
-	924,  // 2148: controlplane.v1.PlatformCommandService.DeleteProviderAccount:input_type -> controlplane.v1.DeleteProviderAccountRequest
-	926,  // 2149: controlplane.v1.PlatformCommandService.CancelProviderAccountQueuedWork:input_type -> controlplane.v1.CancelProviderAccountQueuedWorkRequest
-	931,  // 2150: controlplane.v1.PlatformCommandService.SetProviderAccountEnabled:input_type -> controlplane.v1.SetProviderAccountEnabledRequest
-	929,  // 2151: controlplane.v1.PlatformCommandService.SetProviderAccountConcurrency:input_type -> controlplane.v1.SetProviderAccountConcurrencyRequest
-	460,  // 2152: controlplane.v1.PlatformCommandService.CreateIntegrationConnection:input_type -> controlplane.v1.CreateIntegrationConnectionRequest
-	462,  // 2153: controlplane.v1.PlatformCommandService.UpdateIntegrationConnection:input_type -> controlplane.v1.UpdateIntegrationConnectionRequest
-	466,  // 2154: controlplane.v1.PlatformCommandService.SetIntegrationOperationApprovals:input_type -> controlplane.v1.SetIntegrationOperationApprovalsRequest
-	1322, // 2155: controlplane.v1.PlatformCommandService.ConfigureTelegramSubscription:input_type -> controlplane.v1.ConfigureTelegramSubscriptionRequest
-	1329, // 2156: controlplane.v1.PlatformCommandService.ConfigureMattermostSubscription:input_type -> controlplane.v1.ConfigureMattermostSubscriptionRequest
-	1337, // 2157: controlplane.v1.PlatformCommandService.ConfigurePersonalTelegramDestination:input_type -> controlplane.v1.ConfigurePersonalTelegramDestinationRequest
-	1339, // 2158: controlplane.v1.PlatformCommandService.RevokePersonalTelegramDestination:input_type -> controlplane.v1.RevokePersonalTelegramDestinationRequest
-	468,  // 2159: controlplane.v1.PlatformCommandService.DeleteIntegrationConnection:input_type -> controlplane.v1.DeleteIntegrationConnectionRequest
-	470,  // 2160: controlplane.v1.PlatformCommandService.ConfigureIntegrationConnectionCredential:input_type -> controlplane.v1.ConfigureIntegrationConnectionCredentialRequest
-	472,  // 2161: controlplane.v1.PlatformCommandService.TestIntegrationConnection:input_type -> controlplane.v1.TestIntegrationConnectionRequest
-	474,  // 2162: controlplane.v1.PlatformCommandService.SetIntegrationConnectionEnabled:input_type -> controlplane.v1.SetIntegrationConnectionEnabledRequest
-	476,  // 2163: controlplane.v1.PlatformCommandService.ChangeIntegrationGrant:input_type -> controlplane.v1.ChangeIntegrationGrantRequest
-	478,  // 2164: controlplane.v1.PlatformCommandService.ChangeSystemAssistantIntegrationGrant:input_type -> controlplane.v1.ChangeSystemAssistantIntegrationGrantRequest
-	788,  // 2165: controlplane.v1.PlatformCommandService.PublishAgentRuntimeConfiguration:input_type -> controlplane.v1.PublishAgentRuntimeConfigurationRequest
-	790,  // 2166: controlplane.v1.PlatformCommandService.CreateConfigOverlayDraft:input_type -> controlplane.v1.CreateConfigOverlayDraftRequest
-	792,  // 2167: controlplane.v1.PlatformCommandService.ValidateConfigOverlayDraft:input_type -> controlplane.v1.ValidateConfigOverlayDraftRequest
-	794,  // 2168: controlplane.v1.PlatformCommandService.PublishConfigOverlayDraft:input_type -> controlplane.v1.PublishConfigOverlayDraftRequest
-	796,  // 2169: controlplane.v1.PlatformCommandService.RollbackConfigOverlay:input_type -> controlplane.v1.RollbackConfigOverlayRequest
-	798,  // 2170: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentSet:input_type -> controlplane.v1.CreateRuntimeEnvironmentSetRequest
-	816,  // 2171: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentVersion:input_type -> controlplane.v1.PublishRuntimeEnvironmentVersionRequest
-	818,  // 2172: controlplane.v1.PlatformCommandService.RollbackRuntimeEnvironment:input_type -> controlplane.v1.RollbackRuntimeEnvironmentRequest
-	873,  // 2173: controlplane.v1.PlatformCommandService.SetRuntimeEnvironmentEnabled:input_type -> controlplane.v1.SetRuntimeEnvironmentEnabledRequest
-	875,  // 2174: controlplane.v1.PlatformCommandService.DeleteRuntimeEnvironment:input_type -> controlplane.v1.DeleteRuntimeEnvironmentRequest
-	820,  // 2175: controlplane.v1.PlatformCommandService.BindAgentRuntimeEnvironment:input_type -> controlplane.v1.BindAgentRuntimeEnvironmentRequest
-	892,  // 2176: controlplane.v1.PlatformCommandService.PromoteRoleImage:input_type -> controlplane.v1.PromoteRoleImageRequest
-	764,  // 2177: controlplane.v1.PlatformCommandService.PrepareCreateRuntimeSecret:input_type -> controlplane.v1.PrepareCreateRuntimeSecretRequest
-	766,  // 2178: controlplane.v1.PlatformCommandService.PrepareRotateRuntimeSecret:input_type -> controlplane.v1.PrepareRotateRuntimeSecretRequest
-	768,  // 2179: controlplane.v1.PlatformCommandService.PrepareRevealRuntimeSecret:input_type -> controlplane.v1.PrepareRevealRuntimeSecretRequest
-	770,  // 2180: controlplane.v1.PlatformCommandService.PrepareRevokeRuntimeSecret:input_type -> controlplane.v1.PrepareRevokeRuntimeSecretRequest
-	981,  // 2181: controlplane.v1.PlatformCommandService.CreatePromptTemplateDraft:input_type -> controlplane.v1.CreatePromptTemplateDraftRequest
-	983,  // 2182: controlplane.v1.PlatformCommandService.ValidatePromptTemplateDraft:input_type -> controlplane.v1.ValidatePromptTemplateDraftRequest
-	985,  // 2183: controlplane.v1.PlatformCommandService.PublishPromptTemplateDraft:input_type -> controlplane.v1.PublishPromptTemplateDraftRequest
-	987,  // 2184: controlplane.v1.PlatformCommandService.RebindPromptTemplateConsumers:input_type -> controlplane.v1.RebindPromptTemplateConsumersRequest
-	989,  // 2185: controlplane.v1.PlatformCommandService.CreateRoleImageRevisionDraft:input_type -> controlplane.v1.CreateRoleImageRevisionDraftRequest
-	991,  // 2186: controlplane.v1.PlatformCommandService.ValidateRoleImageRevisionDraft:input_type -> controlplane.v1.ValidateRoleImageRevisionDraftRequest
-	993,  // 2187: controlplane.v1.PlatformCommandService.PublishRoleImageRevisionDraft:input_type -> controlplane.v1.PublishRoleImageRevisionDraftRequest
-	995,  // 2188: controlplane.v1.PlatformCommandService.RebindRoleImageConsumers:input_type -> controlplane.v1.RebindRoleImageConsumersRequest
-	1009, // 2189: controlplane.v1.PlatformCommandService.PrepareRoleImageImpactPlan:input_type -> controlplane.v1.PrepareRoleImageImpactPlanRequest
-	1001, // 2190: controlplane.v1.PlatformCommandService.PrepareEnvironmentDraftImpact:input_type -> controlplane.v1.PrepareEnvironmentDraftImpactRequest
-	1003, // 2191: controlplane.v1.PlatformCommandService.PrepareInstructionsImpact:input_type -> controlplane.v1.PrepareInstructionsImpactRequest
-	1005, // 2192: controlplane.v1.PlatformCommandService.PreparePromptTemplateImpact:input_type -> controlplane.v1.PreparePromptTemplateImpactRequest
-	1013, // 2193: controlplane.v1.PlatformCommandService.CreateIntegrationDefinitionDraft:input_type -> controlplane.v1.CreateIntegrationDefinitionDraftRequest
-	1015, // 2194: controlplane.v1.PlatformCommandService.ValidateIntegrationDefinitionDraft:input_type -> controlplane.v1.ValidateIntegrationDefinitionDraftRequest
-	1017, // 2195: controlplane.v1.PlatformCommandService.PublishIntegrationDefinitionDraft:input_type -> controlplane.v1.PublishIntegrationDefinitionDraftRequest
-	1019, // 2196: controlplane.v1.PlatformCommandService.RebindIntegrationDefinitionConsumers:input_type -> controlplane.v1.RebindIntegrationDefinitionConsumersRequest
-	1021, // 2197: controlplane.v1.PlatformCommandService.CreateSystemSTTConfigurationDraft:input_type -> controlplane.v1.CreateSystemSTTConfigurationDraftRequest
-	1023, // 2198: controlplane.v1.PlatformCommandService.ValidateSystemSTTConfigurationDraft:input_type -> controlplane.v1.ValidateSystemSTTConfigurationDraftRequest
-	1025, // 2199: controlplane.v1.PlatformCommandService.PublishSystemSTTConfigurationDraft:input_type -> controlplane.v1.PublishSystemSTTConfigurationDraftRequest
-	1027, // 2200: controlplane.v1.PlatformCommandService.RebindSystemSTTConsumers:input_type -> controlplane.v1.RebindSystemSTTConsumersRequest
-	1029, // 2201: controlplane.v1.PlatformCommandService.DetachGitManagedConfiguration:input_type -> controlplane.v1.DetachGitManagedConfigurationRequest
-	1031, // 2202: controlplane.v1.PlatformCommandService.CopyGitManagedConfiguration:input_type -> controlplane.v1.CopyGitManagedConfigurationRequest
-	965,  // 2203: controlplane.v1.PlatformCommandService.CopyRoleImageConfiguration:input_type -> controlplane.v1.CopyRoleImageConfigurationRequest
-	968,  // 2204: controlplane.v1.PlatformCommandService.CopyIntegrationDefinitionConfiguration:input_type -> controlplane.v1.CopyIntegrationDefinitionConfigurationRequest
-	970,  // 2205: controlplane.v1.PlatformCommandService.ArchiveRoleImageConfiguration:input_type -> controlplane.v1.ArchiveRoleImageConfigurationRequest
-	972,  // 2206: controlplane.v1.PlatformCommandService.ArchiveIntegrationDefinitionConfiguration:input_type -> controlplane.v1.ArchiveIntegrationDefinitionConfigurationRequest
-	1199, // 2207: controlplane.v1.PlatformCommandService.ConfigureRoleImageGitSource:input_type -> controlplane.v1.ConfigureRoleImageGitSourceRequest
-	1201, // 2208: controlplane.v1.PlatformCommandService.ConfigureIntegrationDefinitionGitSource:input_type -> controlplane.v1.ConfigureIntegrationDefinitionGitSourceRequest
-	1205, // 2209: controlplane.v1.PlatformCommandService.RefreshRoleImageGitSource:input_type -> controlplane.v1.RefreshRoleImageGitSourceRequest
-	1207, // 2210: controlplane.v1.PlatformCommandService.RefreshIntegrationDefinitionGitSource:input_type -> controlplane.v1.RefreshIntegrationDefinitionGitSourceRequest
-	1202, // 2211: controlplane.v1.PlatformCommandService.ApplyIntegrationDefinitionGitSourcePreview:input_type -> controlplane.v1.ApplyIntegrationDefinitionGitSourcePreviewRequest
-	1221, // 2212: controlplane.v1.PlatformCommandService.PrepareRoleImageGitWriteBack:input_type -> controlplane.v1.PrepareRoleImageGitWriteBackRequest
-	1223, // 2213: controlplane.v1.PlatformCommandService.PrepareIntegrationDefinitionGitWriteBack:input_type -> controlplane.v1.PrepareIntegrationDefinitionGitWriteBackRequest
-	1225, // 2214: controlplane.v1.PlatformCommandService.ApproveManagedConfigurationGitWriteBack:input_type -> controlplane.v1.ApproveManagedConfigurationGitWriteBackRequest
-	1227, // 2215: controlplane.v1.PlatformCommandService.RejectManagedConfigurationGitWriteBack:input_type -> controlplane.v1.RejectManagedConfigurationGitWriteBackRequest
-	1229, // 2216: controlplane.v1.PlatformCommandService.CancelManagedConfigurationGitWriteBack:input_type -> controlplane.v1.CancelManagedConfigurationGitWriteBackRequest
-	1353, // 2217: controlplane.v1.PlatformCommandService.UpdateBranding:input_type -> controlplane.v1.UpdateBrandingRequest
-	1355, // 2218: controlplane.v1.PlatformCommandService.SetMaintenanceMode:input_type -> controlplane.v1.SetMaintenanceModeRequest
-	1382, // 2219: controlplane.v1.PlatformCommandService.SetArtifactScanning:input_type -> controlplane.v1.SetArtifactScanningRequest
-	1237, // 2220: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.ClaimManagedConfigurationGitWriteBackWork:input_type -> controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkRequest
-	1239, // 2221: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.RenewManagedConfigurationGitWriteBackWork:input_type -> controlplane.v1.RenewManagedConfigurationGitWriteBackWorkRequest
-	1241, // 2222: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.BeginManagedConfigurationGitWriteBackEffect:input_type -> controlplane.v1.BeginManagedConfigurationGitWriteBackEffectRequest
-	1243, // 2223: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.CompleteManagedConfigurationGitWriteBackEffect:input_type -> controlplane.v1.CompleteManagedConfigurationGitWriteBackEffectRequest
-	1245, // 2224: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.FailManagedConfigurationGitWriteBackWork:input_type -> controlplane.v1.FailManagedConfigurationGitWriteBackWorkRequest
-	1211, // 2225: controlplane.v1.ManagedConfigurationSourceWorkService.ClaimManagedConfigurationSourceWork:input_type -> controlplane.v1.ClaimManagedConfigurationSourceWorkRequest
-	1213, // 2226: controlplane.v1.ManagedConfigurationSourceWorkService.RenewManagedConfigurationSourceWork:input_type -> controlplane.v1.RenewManagedConfigurationSourceWorkRequest
-	1215, // 2227: controlplane.v1.ManagedConfigurationSourceWorkService.CompleteManagedConfigurationSourceWork:input_type -> controlplane.v1.CompleteManagedConfigurationSourceWorkRequest
-	1217, // 2228: controlplane.v1.ManagedConfigurationSourceWorkService.FailManagedConfigurationSourceWork:input_type -> controlplane.v1.FailManagedConfigurationSourceWorkRequest
-	740,  // 2229: controlplane.v1.RuntimeSecretDraftWorkService.CheckRuntimeSecretDraftWorkReadiness:input_type -> controlplane.v1.CheckRuntimeSecretDraftWorkReadinessRequest
-	742,  // 2230: controlplane.v1.RuntimeSecretDraftWorkService.ConsumeRuntimeSecretDraftOperation:input_type -> controlplane.v1.ConsumeRuntimeSecretDraftOperationRequest
-	744,  // 2231: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftOperation:input_type -> controlplane.v1.CompleteRuntimeSecretDraftOperationRequest
-	746,  // 2232: controlplane.v1.RuntimeSecretDraftWorkService.FailRuntimeSecretDraftOperation:input_type -> controlplane.v1.FailRuntimeSecretDraftOperationRequest
-	748,  // 2233: controlplane.v1.RuntimeSecretDraftWorkService.ListRuntimeSecretDraftRecoveryWork:input_type -> controlplane.v1.ListRuntimeSecretDraftRecoveryWorkRequest
-	750,  // 2234: controlplane.v1.RuntimeSecretDraftWorkService.RecoverRuntimeSecretDraftMaterialization:input_type -> controlplane.v1.RecoverRuntimeSecretDraftMaterializationRequest
-	752,  // 2235: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftCleanup:input_type -> controlplane.v1.CompleteRuntimeSecretDraftCleanupRequest
-	1162, // 2236: controlplane.v1.ProviderCredentialRenewalWorkService.CheckProviderCredentialRenewalWorkReadiness:input_type -> controlplane.v1.CheckProviderCredentialRenewalWorkReadinessRequest
-	1164, // 2237: controlplane.v1.ProviderCredentialRenewalWorkService.AuthorizeProviderCredentialRenewal:input_type -> controlplane.v1.AuthorizeProviderCredentialRenewalRequest
-	1166, // 2238: controlplane.v1.ProviderCredentialRenewalWorkService.ValidateProviderCredentialRenewalObservation:input_type -> controlplane.v1.ValidateProviderCredentialRenewalObservationRequest
-	773,  // 2239: controlplane.v1.RuntimeSecretWorkService.CheckRuntimeSecretWorkReadiness:input_type -> controlplane.v1.CheckRuntimeSecretWorkReadinessRequest
-	1187, // 2240: controlplane.v1.RuntimeSecretWorkService.CheckCredentialProjectionWorkReadiness:input_type -> controlplane.v1.CheckCredentialProjectionWorkReadinessRequest
-	775,  // 2241: controlplane.v1.RuntimeSecretWorkService.ListRuntimeSecretRecoveryWork:input_type -> controlplane.v1.ListRuntimeSecretRecoveryWorkRequest
-	778,  // 2242: controlplane.v1.RuntimeSecretWorkService.ConsumeRuntimeSecretOperation:input_type -> controlplane.v1.ConsumeRuntimeSecretOperationRequest
-	782,  // 2243: controlplane.v1.RuntimeSecretWorkService.CompleteRuntimeSecretOperation:input_type -> controlplane.v1.CompleteRuntimeSecretOperationRequest
-	784,  // 2244: controlplane.v1.RuntimeSecretWorkService.FailRuntimeSecretOperation:input_type -> controlplane.v1.FailRuntimeSecretOperationRequest
-	786,  // 2245: controlplane.v1.RuntimeSecretWorkService.RecoverRuntimeSecretMaterialization:input_type -> controlplane.v1.RecoverRuntimeSecretMaterializationRequest
-	1189, // 2246: controlplane.v1.RuntimeSecretWorkService.ResolveRuntimeCredentialProjection:input_type -> controlplane.v1.ResolveRuntimeCredentialProjectionRequest
-	1191, // 2247: controlplane.v1.RuntimeSecretWorkService.ValidateRuntimeCredentialProjection:input_type -> controlplane.v1.ValidateRuntimeCredentialProjectionRequest
-	1193, // 2248: controlplane.v1.RuntimeSecretWorkService.ResolveTranscriptionCredentialProjection:input_type -> controlplane.v1.ResolveTranscriptionCredentialProjectionRequest
-	1264, // 2249: controlplane.v1.RuntimeSecretWorkService.ResolveSSHComposeCredentialProjection:input_type -> controlplane.v1.ResolveSSHComposeCredentialProjectionRequest
-	485,  // 2250: controlplane.v1.SystemAssistantService.GetSystemAssistant:input_type -> controlplane.v1.GetSystemAssistantRequest
-	487,  // 2251: controlplane.v1.SystemAssistantService.CreateProjectAssistant:input_type -> controlplane.v1.CreateProjectAssistantRequest
-	489,  // 2252: controlplane.v1.SystemAssistantService.GetProjectAssistant:input_type -> controlplane.v1.GetProjectAssistantRequest
-	491,  // 2253: controlplane.v1.SystemAssistantService.ListAssistantConversations:input_type -> controlplane.v1.ListAssistantConversationsRequest
-	493,  // 2254: controlplane.v1.SystemAssistantService.CreateAssistantConversation:input_type -> controlplane.v1.CreateAssistantConversationRequest
-	503,  // 2255: controlplane.v1.SystemAssistantService.UpdateAssistantConversationTitle:input_type -> controlplane.v1.UpdateAssistantConversationTitleRequest
-	495,  // 2256: controlplane.v1.SystemAssistantService.ArchiveAssistantConversation:input_type -> controlplane.v1.ArchiveAssistantConversationRequest
-	497,  // 2257: controlplane.v1.SystemAssistantService.RestoreAssistantConversation:input_type -> controlplane.v1.RestoreAssistantConversationRequest
-	499,  // 2258: controlplane.v1.SystemAssistantService.PurgeAssistantConversation:input_type -> controlplane.v1.PurgeAssistantConversationRequest
-	501,  // 2259: controlplane.v1.SystemAssistantService.MoveAssistantConversationToProject:input_type -> controlplane.v1.MoveAssistantConversationToProjectRequest
-	505,  // 2260: controlplane.v1.SystemAssistantService.AddAssistantTurn:input_type -> controlplane.v1.AddAssistantTurnRequest
-	507,  // 2261: controlplane.v1.SystemAssistantService.CancelAssistantTurn:input_type -> controlplane.v1.CancelAssistantTurnRequest
-	509,  // 2262: controlplane.v1.SystemAssistantService.UpdateAssistantPlanDraft:input_type -> controlplane.v1.UpdateAssistantPlanDraftRequest
-	511,  // 2263: controlplane.v1.SystemAssistantService.ValidateAssistantPlan:input_type -> controlplane.v1.ValidateAssistantPlanRequest
-	513,  // 2264: controlplane.v1.SystemAssistantService.ApplyAssistantPlan:input_type -> controlplane.v1.ApplyAssistantPlanRequest
-	515,  // 2265: controlplane.v1.SystemAssistantService.RejectAssistantPlan:input_type -> controlplane.v1.RejectAssistantPlanRequest
-	517,  // 2266: controlplane.v1.SystemAssistantService.UpdateAssistantOwnerInstructions:input_type -> controlplane.v1.UpdateAssistantOwnerInstructionsRequest
-	519,  // 2267: controlplane.v1.SystemAssistantService.RecoverSystemAssistant:input_type -> controlplane.v1.RecoverSystemAssistantRequest
-	1079, // 2268: controlplane.v1.RuntimeWorkService.ReportEmailConfigurationReadback:input_type -> controlplane.v1.ReportEmailConfigurationReadbackRequest
-	1086, // 2269: controlplane.v1.RuntimeWorkService.ResolveEmailAuthorization:input_type -> controlplane.v1.ResolveEmailAuthorizationRequest
-	1089, // 2270: controlplane.v1.RuntimeWorkService.ReportEmailEffectReceipt:input_type -> controlplane.v1.ReportEmailEffectReceiptRequest
-	1094, // 2271: controlplane.v1.RuntimeWorkService.ResolveEmailReconciliation:input_type -> controlplane.v1.ResolveEmailReconciliationRequest
-	583,  // 2272: controlplane.v1.RuntimeWorkService.ClaimExecution:input_type -> controlplane.v1.ClaimExecutionRequest
-	977,  // 2273: controlplane.v1.RuntimeWorkService.GetRuntimeEnvironmentRoleImageConfiguration:input_type -> controlplane.v1.GetRuntimeEnvironmentRoleImageConfigurationRequest
-	589,  // 2274: controlplane.v1.RuntimeWorkService.ReadExecutionArtifact:input_type -> controlplane.v1.ReadExecutionArtifactRequest
-	591,  // 2275: controlplane.v1.RuntimeWorkService.StreamExecutionArtifact:input_type -> controlplane.v1.StreamExecutionArtifactRequest
-	547,  // 2276: controlplane.v1.RuntimeWorkService.SearchExecutionFiles:input_type -> controlplane.v1.SearchExecutionFilesRequest
-	256,  // 2277: controlplane.v1.RuntimeWorkService.SearchAssistantResources:input_type -> controlplane.v1.SearchAssistantResourcesRequest
-	549,  // 2278: controlplane.v1.RuntimeWorkService.GetExecutionFileMetadata:input_type -> controlplane.v1.GetExecutionFileMetadataRequest
-	551,  // 2279: controlplane.v1.RuntimeWorkService.PreviewExecutionFile:input_type -> controlplane.v1.PreviewExecutionFileRequest
-	553,  // 2280: controlplane.v1.RuntimeWorkService.GetExecutionFileManifest:input_type -> controlplane.v1.GetExecutionFileManifestRequest
-	594,  // 2281: controlplane.v1.RuntimeWorkService.RenewExecution:input_type -> controlplane.v1.RenewExecutionRequest
-	1371, // 2282: controlplane.v1.RuntimeWorkService.ClaimSessionDelivery:input_type -> controlplane.v1.ClaimSessionDeliveryRequest
-	1373, // 2283: controlplane.v1.RuntimeWorkService.AuthorizeSessionDeliveries:input_type -> controlplane.v1.AuthorizeSessionDeliveriesRequest
-	1375, // 2284: controlplane.v1.RuntimeWorkService.AuthorizeRuntimeWebRead:input_type -> controlplane.v1.AuthorizeRuntimeWebReadRequest
-	1379, // 2285: controlplane.v1.RuntimeWorkService.RecordSessionDelivery:input_type -> controlplane.v1.RecordSessionDeliveryRequest
-	596,  // 2286: controlplane.v1.RuntimeWorkService.ReportExecutionProgress:input_type -> controlplane.v1.ReportExecutionProgressRequest
-	1181, // 2287: controlplane.v1.RuntimeWorkService.CommitProviderCredentialRefresh:input_type -> controlplane.v1.CommitProviderCredentialRefreshRequest
-	600,  // 2288: controlplane.v1.RuntimeWorkService.CompleteExecution:input_type -> controlplane.v1.CompleteExecutionRequest
-	602,  // 2289: controlplane.v1.RuntimeWorkService.ObserveWorkspace:input_type -> controlplane.v1.ObserveWorkspaceRequest
-	621,  // 2290: controlplane.v1.RuntimeWorkService.DelegateExecution:input_type -> controlplane.v1.DelegateExecutionRequest
-	623,  // 2291: controlplane.v1.RuntimeWorkService.LaunchWorkflowExecution:input_type -> controlplane.v1.LaunchWorkflowExecutionRequest
-	626,  // 2292: controlplane.v1.RuntimeWorkService.GetExecutionWorkflowCatalog:input_type -> controlplane.v1.GetExecutionWorkflowCatalogRequest
-	624,  // 2293: controlplane.v1.RuntimeWorkService.GetExecutionIntegrationOutcomes:input_type -> controlplane.v1.GetExecutionIntegrationOutcomesRequest
-	636,  // 2294: controlplane.v1.RuntimeWorkService.ProposeAssistantPlan:input_type -> controlplane.v1.ProposeAssistantPlanRequest
-	638,  // 2295: controlplane.v1.RuntimeWorkService.ProposeAssistantMetadata:input_type -> controlplane.v1.ProposeAssistantMetadataRequest
-	640,  // 2296: controlplane.v1.RuntimeWorkService.ProposeRunMetadata:input_type -> controlplane.v1.ProposeRunMetadataRequest
-	642,  // 2297: controlplane.v1.RuntimeWorkService.RecordRunToolCall:input_type -> controlplane.v1.RecordRunToolCallRequest
-	644,  // 2298: controlplane.v1.RuntimeWorkService.ReconcileWarmRuntime:input_type -> controlplane.v1.ReconcileWarmRuntimeRequest
-	646,  // 2299: controlplane.v1.RuntimeWorkService.ReportWarmRuntime:input_type -> controlplane.v1.ReportWarmRuntimeRequest
-	649,  // 2300: controlplane.v1.RuntimeWorkService.ClaimDueSchedules:input_type -> controlplane.v1.ClaimDueSchedulesRequest
-	653,  // 2301: controlplane.v1.RuntimeWorkService.RenewScheduleOccurrence:input_type -> controlplane.v1.RenewScheduleOccurrenceRequest
-	651,  // 2302: controlplane.v1.RuntimeWorkService.MaterializeScheduleOccurrence:input_type -> controlplane.v1.MaterializeScheduleOccurrenceRequest
-	655,  // 2303: controlplane.v1.RuntimeWorkService.FailScheduleOccurrence:input_type -> controlplane.v1.FailScheduleOccurrenceRequest
-	662,  // 2304: controlplane.v1.RuntimeWorkService.ClaimIntegrationConnectionTests:input_type -> controlplane.v1.ClaimIntegrationConnectionTestsRequest
-	979,  // 2305: controlplane.v1.RuntimeWorkService.GetIntegrationConnectionDefinitionConfiguration:input_type -> controlplane.v1.GetIntegrationConnectionDefinitionConfigurationRequest
-	664,  // 2306: controlplane.v1.RuntimeWorkService.CompleteIntegrationConnectionTest:input_type -> controlplane.v1.CompleteIntegrationConnectionTestRequest
-	666,  // 2307: controlplane.v1.RuntimeWorkService.ResolveIntegrationInvocation:input_type -> controlplane.v1.ResolveIntegrationInvocationRequest
-	672,  // 2308: controlplane.v1.RuntimeWorkService.ClaimIntegrationInvocations:input_type -> controlplane.v1.ClaimIntegrationInvocationsRequest
-	669,  // 2309: controlplane.v1.RuntimeWorkService.ClaimSSHComposeInvocations:input_type -> controlplane.v1.ClaimSSHComposeInvocationsRequest
-	1262, // 2310: controlplane.v1.RuntimeWorkService.RenewSSHComposeInvocation:input_type -> controlplane.v1.RenewSSHComposeInvocationRequest
-	674,  // 2311: controlplane.v1.RuntimeWorkService.GetIntegrationInvocation:input_type -> controlplane.v1.GetIntegrationInvocationRequest
-	677,  // 2312: controlplane.v1.RuntimeWorkService.CompleteIntegrationInvocation:input_type -> controlplane.v1.CompleteIntegrationInvocationRequest
-	607,  // 2313: controlplane.v1.SessionArchiveWorkService.ClaimSessionArchiveTasks:input_type -> controlplane.v1.ClaimSessionArchiveTasksRequest
-	609,  // 2314: controlplane.v1.SessionArchiveWorkService.RenewSessionArchiveTask:input_type -> controlplane.v1.RenewSessionArchiveTaskRequest
-	611,  // 2315: controlplane.v1.SessionArchiveWorkService.CompleteSessionSnapshot:input_type -> controlplane.v1.CompleteSessionSnapshotRequest
-	612,  // 2316: controlplane.v1.SessionArchiveWorkService.CompleteSessionRestore:input_type -> controlplane.v1.CompleteSessionRestoreRequest
-	613,  // 2317: controlplane.v1.SessionArchiveWorkService.CompleteSessionPVCDeletion:input_type -> controlplane.v1.CompleteSessionPVCDeletionRequest
-	614,  // 2318: controlplane.v1.SessionArchiveWorkService.CompleteSessionObjectDeletion:input_type -> controlplane.v1.CompleteSessionObjectDeletionRequest
-	615,  // 2319: controlplane.v1.SessionArchiveWorkService.FailSessionArchiveTask:input_type -> controlplane.v1.FailSessionArchiveTaskRequest
-	680,  // 2320: controlplane.v1.InteractionWorkService.ListInteractionSources:input_type -> controlplane.v1.ListInteractionSourcesRequest
-	683,  // 2321: controlplane.v1.InteractionWorkService.ClaimInteractionDeliveries:input_type -> controlplane.v1.ClaimInteractionDeliveriesRequest
-	685,  // 2322: controlplane.v1.InteractionWorkService.CompleteInteractionDelivery:input_type -> controlplane.v1.CompleteInteractionDeliveryRequest
-	1347, // 2323: controlplane.v1.InteractionWorkService.BeginInteractionDelivery:input_type -> controlplane.v1.BeginInteractionDeliveryRequest
-	687,  // 2324: controlplane.v1.InteractionWorkService.AcceptInteractionMessage:input_type -> controlplane.v1.AcceptInteractionMessageRequest
-	1158, // 2325: controlplane.v1.ProviderCredentialMaterializerService.RenewManagedProviderCredential:input_type -> controlplane.v1.RenewManagedProviderCredentialRequest
-	1160, // 2326: controlplane.v1.ProviderCredentialMaterializerService.ObserveManagedProviderCredentialRenewal:input_type -> controlplane.v1.ObserveManagedProviderCredentialRenewalRequest
-	1168, // 2327: controlplane.v1.ProviderCredentialMaterializerService.ObserveProviderModelCatalog:input_type -> controlplane.v1.ObserveProviderModelCatalogRequest
-	1155, // 2328: controlplane.v1.ProviderCredentialMaterializerService.CheckProviderCredentialMaterializerReadiness:input_type -> controlplane.v1.CheckProviderCredentialMaterializerReadinessRequest
-	1171, // 2329: controlplane.v1.ProviderCredentialMaterializerService.StartDeviceAuthorization:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceStartDeviceAuthorizationRequest
-	1175, // 2330: controlplane.v1.ProviderCredentialMaterializerService.ObserveDeviceAuthorization:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationRequest
-	1177, // 2331: controlplane.v1.ProviderCredentialMaterializerService.MaterializeAPIKey:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceMaterializeAPIKeyRequest
-	1179, // 2332: controlplane.v1.ProviderCredentialMaterializerService.DiscardProviderCredentialMaterialization:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceDiscardMaterializationRequest
-	1184, // 2333: controlplane.v1.ProviderCredentialMaterializerService.CleanupProviderCredential:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialRequest
-	1284, // 2334: controlplane.v1.PersonalIntegrationCredentialService.ListPersonalIntegrationConnections:input_type -> controlplane.v1.ListPersonalIntegrationConnectionsRequest
-	1273, // 2335: controlplane.v1.PersonalIntegrationCredentialService.GetPersonalIntegrationCredential:input_type -> controlplane.v1.GetPersonalIntegrationCredentialRequest
-	1275, // 2336: controlplane.v1.PersonalIntegrationCredentialService.CreatePersonalIntegrationCredential:input_type -> controlplane.v1.CreatePersonalIntegrationCredentialRequest
-	1277, // 2337: controlplane.v1.PersonalIntegrationCredentialService.ConfigurePersonalIntegrationCredential:input_type -> controlplane.v1.ConfigurePersonalIntegrationCredentialRequest
-	1279, // 2338: controlplane.v1.PersonalIntegrationCredentialService.RevokePersonalIntegrationCredential:input_type -> controlplane.v1.RevokePersonalIntegrationCredentialRequest
-	1281, // 2339: controlplane.v1.PersonalIntegrationCredentialService.SetIntegrationCredentialPolicy:input_type -> controlplane.v1.SetIntegrationCredentialPolicyRequest
-	1286, // 2340: controlplane.v1.PersonalIntegrationCredentialService.TestPersonalIntegrationCredential:input_type -> controlplane.v1.TestPersonalIntegrationCredentialRequest
-	1288, // 2341: controlplane.v1.PersonalIntegrationCredentialService.ClaimPersonalIntegrationCredentialTests:input_type -> controlplane.v1.ClaimPersonalIntegrationCredentialTestsRequest
-	1290, // 2342: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationCredentialProbe:input_type -> controlplane.v1.BeginPersonalIntegrationCredentialProbeRequest
-	1292, // 2343: controlplane.v1.PersonalIntegrationCredentialService.CompletePersonalIntegrationCredentialTest:input_type -> controlplane.v1.CompletePersonalIntegrationCredentialTestRequest
-	1270, // 2344: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationInvocation:input_type -> controlplane.v1.BeginPersonalIntegrationInvocationRequest
-	1056, // 2345: controlplane.v1.PlatformQueryService.ListEmailMailboxConfigurations:output_type -> controlplane.v1.ListEmailMailboxConfigurationsResponse
-	1058, // 2346: controlplane.v1.PlatformQueryService.GetEmailMailboxConfiguration:output_type -> controlplane.v1.GetEmailMailboxConfigurationResponse
-	1060, // 2347: controlplane.v1.PlatformQueryService.ListEmailMailboxCredentials:output_type -> controlplane.v1.ListEmailMailboxCredentialsResponse
-	1062, // 2348: controlplane.v1.PlatformQueryService.GetEmailMailboxCredentialReceipt:output_type -> controlplane.v1.GetEmailMailboxCredentialReceiptResponse
-	1064, // 2349: controlplane.v1.PlatformQueryService.PreviewEmailMailboxConfiguration:output_type -> controlplane.v1.PreviewEmailMailboxConfigurationResponse
-	840,  // 2350: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraftImpact:output_type -> controlplane.v1.GetRuntimeSecretDraftImpactResponse
-	729,  // 2351: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraft:output_type -> controlplane.v1.GetRuntimeSecretDraftResponse
-	531,  // 2352: controlplane.v1.PlatformQueryService.GetRuntimeRevisionDiff:output_type -> controlplane.v1.GetRuntimeRevisionDiffResponse
-	1097, // 2353: controlplane.v1.PlatformQueryService.GetEmailEffectReceipt:output_type -> controlplane.v1.GetEmailEffectReceiptResponse
-	1103, // 2354: controlplane.v1.PlatformQueryService.ListSkillBundles:output_type -> controlplane.v1.ListSkillBundlesResponse
-	1105, // 2355: controlplane.v1.PlatformQueryService.GetSkillBundle:output_type -> controlplane.v1.GetSkillBundleResponse
-	1107, // 2356: controlplane.v1.PlatformQueryService.ListSkillBundleRevisions:output_type -> controlplane.v1.ListSkillBundleRevisionsResponse
-	1109, // 2357: controlplane.v1.PlatformQueryService.ListMemoryRecords:output_type -> controlplane.v1.ListMemoryRecordsResponse
-	1111, // 2358: controlplane.v1.PlatformQueryService.GetMemoryRecord:output_type -> controlplane.v1.GetMemoryRecordResponse
-	1113, // 2359: controlplane.v1.PlatformQueryService.ListMemoryRecordRevisions:output_type -> controlplane.v1.ListMemoryRecordRevisionsResponse
-	244,  // 2360: controlplane.v1.PlatformQueryService.GetBootstrapState:output_type -> controlplane.v1.GetBootstrapStateResponse
-	246,  // 2361: controlplane.v1.PlatformQueryService.GetPlatformEventCursor:output_type -> controlplane.v1.GetPlatformEventCursorResponse
-	248,  // 2362: controlplane.v1.PlatformQueryService.GetOverview:output_type -> controlplane.v1.GetOverviewResponse
-	250,  // 2363: controlplane.v1.PlatformQueryService.ListPlatformCapabilities:output_type -> controlplane.v1.ListPlatformCapabilitiesResponse
-	252,  // 2364: controlplane.v1.PlatformQueryService.ListRuntimeSelections:output_type -> controlplane.v1.ListRuntimeSelectionsResponse
-	255,  // 2365: controlplane.v1.PlatformQueryService.SearchPlatform:output_type -> controlplane.v1.SearchPlatformResponse
-	275,  // 2366: controlplane.v1.PlatformQueryService.ListVFSNodes:output_type -> controlplane.v1.ListVFSNodesResponse
-	277,  // 2367: controlplane.v1.PlatformQueryService.SearchVFS:output_type -> controlplane.v1.SearchVFSResponse
-	279,  // 2368: controlplane.v1.PlatformQueryService.ListProjects:output_type -> controlplane.v1.ListProjectsResponse
-	281,  // 2369: controlplane.v1.PlatformQueryService.ListTrashedProjects:output_type -> controlplane.v1.ListTrashedProjectsResponse
-	300,  // 2370: controlplane.v1.PlatformQueryService.GetProjectPurgeRecovery:output_type -> controlplane.v1.GetProjectPurgeRecoveryResponse
-	283,  // 2371: controlplane.v1.PlatformQueryService.GetProject:output_type -> controlplane.v1.GetProjectResponse
-	304,  // 2372: controlplane.v1.PlatformQueryService.ListPlatformMemberships:output_type -> controlplane.v1.ListPlatformMembershipsResponse
-	306,  // 2373: controlplane.v1.PlatformQueryService.ListPlatformMembershipCandidates:output_type -> controlplane.v1.ListPlatformMembershipCandidatesResponse
-	314,  // 2374: controlplane.v1.PlatformQueryService.ListProjectMemberships:output_type -> controlplane.v1.ListProjectMembershipsResponse
-	316,  // 2375: controlplane.v1.PlatformQueryService.ListProjectMembershipCandidates:output_type -> controlplane.v1.ListProjectMembershipCandidatesResponse
-	324,  // 2376: controlplane.v1.PlatformQueryService.ListAgents:output_type -> controlplane.v1.ListAgentsResponse
-	326,  // 2377: controlplane.v1.PlatformQueryService.GetAgent:output_type -> controlplane.v1.GetAgentResponse
-	697,  // 2378: controlplane.v1.PlatformQueryService.ListAgentInstructionVersions:output_type -> controlplane.v1.ListAgentInstructionVersionsResponse
-	348,  // 2379: controlplane.v1.PlatformQueryService.ListWorkflows:output_type -> controlplane.v1.ListWorkflowsResponse
-	350,  // 2380: controlplane.v1.PlatformQueryService.GetWorkflow:output_type -> controlplane.v1.GetWorkflowResponse
-	362,  // 2381: controlplane.v1.PlatformQueryService.ListRuns:output_type -> controlplane.v1.ListRunsResponse
-	366,  // 2382: controlplane.v1.PlatformQueryService.ListChatPins:output_type -> controlplane.v1.ListChatPinsResponse
-	1363, // 2383: controlplane.v1.PlatformQueryService.ListWorkMessages:output_type -> controlplane.v1.ListWorkMessagesResponse
-	373,  // 2384: controlplane.v1.PlatformQueryService.GetRun:output_type -> controlplane.v1.GetRunResponse
-	375,  // 2385: controlplane.v1.PlatformQueryService.GetRunGraph:output_type -> controlplane.v1.GetRunGraphResponse
-	380,  // 2386: controlplane.v1.PlatformQueryService.ListRunEvents:output_type -> controlplane.v1.ListRunEventsResponse
-	379,  // 2387: controlplane.v1.PlatformQueryService.GetRunModelInputs:output_type -> controlplane.v1.GetRunModelInputsResponse
-	391,  // 2388: controlplane.v1.PlatformQueryService.ListOwnerGates:output_type -> controlplane.v1.ListOwnerGatesResponse
-	1298, // 2389: controlplane.v1.PlatformQueryService.ListIntegrationApprovalConsents:output_type -> controlplane.v1.ListIntegrationApprovalConsentsResponse
-	393,  // 2390: controlplane.v1.PlatformQueryService.GetOwnerGate:output_type -> controlplane.v1.GetOwnerGateResponse
-	398,  // 2391: controlplane.v1.PlatformQueryService.ListArtifacts:output_type -> controlplane.v1.ListArtifactsResponse
-	400,  // 2392: controlplane.v1.PlatformQueryService.GetArtifact:output_type -> controlplane.v1.GetArtifactResponse
-	207,  // 2393: controlplane.v1.PlatformQueryService.ListArtifactRevisions:output_type -> controlplane.v1.ListArtifactRevisionsResponse
-	209,  // 2394: controlplane.v1.PlatformQueryService.GetArtifactRevision:output_type -> controlplane.v1.GetArtifactRevisionResponse
-	942,  // 2395: controlplane.v1.PlatformQueryService.GetArtifactImpact:output_type -> controlplane.v1.GetArtifactImpactResponse
-	402,  // 2396: controlplane.v1.PlatformQueryService.GetAttachmentSet:output_type -> controlplane.v1.GetAttachmentSetResponse
-	433,  // 2397: controlplane.v1.PlatformQueryService.ListSchedules:output_type -> controlplane.v1.ListSchedulesResponse
-	699,  // 2398: controlplane.v1.PlatformQueryService.GetSchedule:output_type -> controlplane.v1.GetScheduleResponse
-	934,  // 2399: controlplane.v1.PlatformQueryService.ListScheduleRevisions:output_type -> controlplane.v1.ListScheduleRevisionsResponse
-	936,  // 2400: controlplane.v1.PlatformQueryService.ListScheduleRuns:output_type -> controlplane.v1.ListScheduleRunsResponse
-	660,  // 2401: controlplane.v1.PlatformQueryService.PreviewSchedule:output_type -> controlplane.v1.PreviewScheduleResponse
-	907,  // 2402: controlplane.v1.PlatformQueryService.ListProviderAccounts:output_type -> controlplane.v1.ListProviderAccountsResponse
-	1314, // 2403: controlplane.v1.PlatformQueryService.ListProviderModelOffers:output_type -> controlplane.v1.ListProviderModelOffersResponse
-	909,  // 2404: controlplane.v1.PlatformQueryService.GetProviderAccount:output_type -> controlplane.v1.GetProviderAccountResponse
-	902,  // 2405: controlplane.v1.PlatformQueryService.ListProviderAccountBlockers:output_type -> controlplane.v1.ListProviderAccountBlockersResponse
-	441,  // 2406: controlplane.v1.PlatformQueryService.ListIntegrationDefinitions:output_type -> controlplane.v1.ListIntegrationDefinitionsResponse
-	443,  // 2407: controlplane.v1.PlatformQueryService.ListIntegrationConnections:output_type -> controlplane.v1.ListIntegrationConnectionsResponse
-	451,  // 2408: controlplane.v1.PlatformQueryService.ListIntegrationGrantConnectionCandidates:output_type -> controlplane.v1.ListIntegrationGrantConnectionCandidatesResponse
-	453,  // 2409: controlplane.v1.PlatformQueryService.ListIntegrationGrantProjectCandidates:output_type -> controlplane.v1.ListIntegrationGrantProjectCandidatesResponse
-	455,  // 2410: controlplane.v1.PlatformQueryService.ListIntegrationGrantRecipientCandidates:output_type -> controlplane.v1.ListIntegrationGrantRecipientCandidatesResponse
-	457,  // 2411: controlplane.v1.PlatformQueryService.ListIntegrationGrantCapabilityCandidates:output_type -> controlplane.v1.ListIntegrationGrantCapabilityCandidatesResponse
-	484,  // 2412: controlplane.v1.PlatformQueryService.GetSystemAssistantIntegrationGrantCandidates:output_type -> controlplane.v1.GetSystemAssistantIntegrationGrantCandidatesResponse
-	482,  // 2413: controlplane.v1.PlatformQueryService.GetProjectAssistantIntegrationGrantCandidates:output_type -> controlplane.v1.GetProjectAssistantIntegrationGrantCandidatesResponse
-	459,  // 2414: controlplane.v1.PlatformQueryService.GetIntegrationConnection:output_type -> controlplane.v1.GetIntegrationConnectionResponse
-	1325, // 2415: controlplane.v1.PlatformQueryService.GetTelegramSubscription:output_type -> controlplane.v1.GetTelegramSubscriptionResponse
-	1328, // 2416: controlplane.v1.PlatformQueryService.GetMattermostSubscription:output_type -> controlplane.v1.GetMattermostSubscriptionResponse
-	1336, // 2417: controlplane.v1.PlatformQueryService.GetPersonalTelegramDestination:output_type -> controlplane.v1.GetPersonalTelegramDestinationResponse
-	1344, // 2418: controlplane.v1.PlatformQueryService.ListInteractionDeliveries:output_type -> controlplane.v1.ListInteractionDeliveriesResponse
-	524,  // 2419: controlplane.v1.PlatformQueryService.GetAdministration:output_type -> controlplane.v1.GetAdministrationResponse
-	526,  // 2420: controlplane.v1.PlatformQueryService.ListAuditEvents:output_type -> controlplane.v1.ListAuditEventsResponse
-	703,  // 2421: controlplane.v1.PlatformQueryService.GetAgentRuntimeConfiguration:output_type -> controlplane.v1.GetAgentRuntimeConfigurationResponse
-	711,  // 2422: controlplane.v1.PlatformQueryService.GetAgentEffectiveCapabilities:output_type -> controlplane.v1.GetAgentEffectiveCapabilitiesResponse
-	707,  // 2423: controlplane.v1.PlatformQueryService.ListArtifactBindingTargets:output_type -> controlplane.v1.ListArtifactBindingTargetsResponse
-	709,  // 2424: controlplane.v1.PlatformQueryService.GetRunAttachmentEligibility:output_type -> controlplane.v1.GetRunAttachmentEligibilityResponse
-	713,  // 2425: controlplane.v1.PlatformQueryService.ListConfigOverlayRevisions:output_type -> controlplane.v1.ListConfigOverlayRevisionsResponse
-	715,  // 2426: controlplane.v1.PlatformQueryService.GetConfigOverlayRevision:output_type -> controlplane.v1.GetConfigOverlayRevisionResponse
-	717,  // 2427: controlplane.v1.PlatformQueryService.ListAgentRuntimeConfigurationVersions:output_type -> controlplane.v1.ListAgentRuntimeConfigurationVersionsResponse
-	719,  // 2428: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentSets:output_type -> controlplane.v1.ListRuntimeEnvironmentSetsResponse
-	721,  // 2429: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentSet:output_type -> controlplane.v1.GetRuntimeEnvironmentSetResponse
-	723,  // 2430: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentVersions:output_type -> controlplane.v1.ListRuntimeEnvironmentVersionsResponse
-	870,  // 2431: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentReadiness:output_type -> controlplane.v1.GetRuntimeEnvironmentReadinessResponse
-	872,  // 2432: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentAgents:output_type -> controlplane.v1.ListRuntimeEnvironmentAgentsResponse
-	725,  // 2433: controlplane.v1.PlatformQueryService.ListTemplateVariables:output_type -> controlplane.v1.ListTemplateVariablesResponse
-	883,  // 2434: controlplane.v1.PlatformQueryService.ListProviderDefinitions:output_type -> controlplane.v1.ListProviderDefinitionsResponse
-	1387, // 2435: controlplane.v1.PlatformQueryService.ListProviderRouteRegistrations:output_type -> controlplane.v1.ListProviderRouteRegistrationsResponse
-	1320, // 2436: controlplane.v1.PlatformQueryService.ListModelDiscovery:output_type -> controlplane.v1.ListModelDiscoveryResponse
-	886,  // 2437: controlplane.v1.PlatformQueryService.ListModelCapabilities:output_type -> controlplane.v1.ListModelCapabilitiesResponse
-	891,  // 2438: controlplane.v1.PlatformQueryService.ListRoleImageRecipeRevisions:output_type -> controlplane.v1.ListRoleImageRecipeRevisionsResponse
-	949,  // 2439: controlplane.v1.PlatformQueryService.ValidatePromptTemplate:output_type -> controlplane.v1.ValidatePromptTemplateResponse
-	956,  // 2440: controlplane.v1.PlatformQueryService.PreviewPromptTemplate:output_type -> controlplane.v1.PreviewPromptTemplateResponse
-	757,  // 2441: controlplane.v1.PlatformQueryService.ListRuntimeSecrets:output_type -> controlplane.v1.ListRuntimeSecretsResponse
-	759,  // 2442: controlplane.v1.PlatformQueryService.ListOrganizationRuntimeSecrets:output_type -> controlplane.v1.ListOrganizationRuntimeSecretsResponse
-	763,  // 2443: controlplane.v1.PlatformQueryService.GetRuntimeSecret:output_type -> controlplane.v1.GetRuntimeSecretResponse
-	1036, // 2444: controlplane.v1.PlatformQueryService.ListManagedConfigurationHistory:output_type -> controlplane.v1.ListManagedConfigurationHistoryResponse
-	1035, // 2445: controlplane.v1.PlatformQueryService.ListManagedConfigurations:output_type -> controlplane.v1.ListManagedConfigurationsResponse
-	1038, // 2446: controlplane.v1.PlatformQueryService.GetManagedConfigurationImpact:output_type -> controlplane.v1.GetManagedConfigurationImpactResponse
-	1012, // 2447: controlplane.v1.PlatformQueryService.GetRoleImageImpactPlan:output_type -> controlplane.v1.GetRoleImageImpactPlanResponse
-	1008, // 2448: controlplane.v1.PlatformQueryService.GetRevisionImpactPlan:output_type -> controlplane.v1.GetRevisionImpactPlanResponse
-	1232, // 2449: controlplane.v1.PlatformQueryService.GetManagedConfigurationGitWriteBack:output_type -> controlplane.v1.GetManagedConfigurationGitWriteBackResponse
-	1234, // 2450: controlplane.v1.PlatformQueryService.ListManagedConfigurationGitWriteBacks:output_type -> controlplane.v1.ListManagedConfigurationGitWriteBacksResponse
-	1153, // 2451: controlplane.v1.PlatformQueryService.GetSystemSTTConfiguration:output_type -> controlplane.v1.GetSystemSTTConfigurationResponse
-	802,  // 2452: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentDraft:output_type -> controlplane.v1.GetRuntimeEnvironmentDraftResponse
-	824,  // 2453: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentImpact:output_type -> controlplane.v1.GetRuntimeEnvironmentImpactResponse
-	843,  // 2454: controlplane.v1.PlatformQueryService.GetRuntimeSecretImpact:output_type -> controlplane.v1.GetRuntimeSecretImpactResponse
-	694,  // 2455: controlplane.v1.PlatformQueryService.ListInteractionIdentities:output_type -> controlplane.v1.ListInteractionIdentitiesResponse
-	1352, // 2456: controlplane.v1.PlatformQueryService.GetBranding:output_type -> controlplane.v1.GetBrandingResponse
-	1361, // 2457: controlplane.v1.PlatformQueryService.PreviewRunFileRead:output_type -> controlplane.v1.PreviewRunFileReadResponse
-	368,  // 2458: controlplane.v1.PlatformCommandService.ReplaceChatPins:output_type -> controlplane.v1.ReplaceChatPinsResponse
-	1365, // 2459: controlplane.v1.PlatformCommandService.SendWorkMessage:output_type -> controlplane.v1.SendWorkMessageResponse
-	1368, // 2460: controlplane.v1.PlatformCommandService.CancelWorkMessage:output_type -> controlplane.v1.CancelWorkMessageResponse
-	1066, // 2461: controlplane.v1.PlatformCommandService.CreateEmailMailboxDraft:output_type -> controlplane.v1.CreateEmailMailboxDraftResponse
-	1068, // 2462: controlplane.v1.PlatformCommandService.SaveEmailMailboxDraft:output_type -> controlplane.v1.SaveEmailMailboxDraftResponse
-	1070, // 2463: controlplane.v1.PlatformCommandService.ValidateEmailMailboxDraft:output_type -> controlplane.v1.ValidateEmailMailboxDraftResponse
-	1072, // 2464: controlplane.v1.PlatformCommandService.PublishEmailMailboxDraft:output_type -> controlplane.v1.PublishEmailMailboxDraftResponse
-	1074, // 2465: controlplane.v1.PlatformCommandService.DiscardEmailMailboxDraft:output_type -> controlplane.v1.DiscardEmailMailboxDraftResponse
-	1076, // 2466: controlplane.v1.PlatformCommandService.BindEmailMailboxConfiguration:output_type -> controlplane.v1.BindEmailMailboxConfigurationResponse
-	1078, // 2467: controlplane.v1.PlatformCommandService.UnbindEmailMailboxConfiguration:output_type -> controlplane.v1.UnbindEmailMailboxConfigurationResponse
-	838,  // 2468: controlplane.v1.PlatformCommandService.PrepareRuntimeSecretDraftImpact:output_type -> controlplane.v1.PrepareRuntimeSecretDraftImpactResponse
-	731,  // 2469: controlplane.v1.PlatformCommandService.PrepareSaveRuntimeSecretDraft:output_type -> controlplane.v1.PrepareSaveRuntimeSecretDraftResponse
-	761,  // 2470: controlplane.v1.PlatformCommandService.PrepareOrganizationRuntimeSecretDraft:output_type -> controlplane.v1.PrepareOrganizationRuntimeSecretDraftResponse
-	733,  // 2471: controlplane.v1.PlatformCommandService.PrepareValidateRuntimeSecretDraft:output_type -> controlplane.v1.PrepareValidateRuntimeSecretDraftResponse
-	735,  // 2472: controlplane.v1.PlatformCommandService.PreparePublishRuntimeSecretDraft:output_type -> controlplane.v1.PreparePublishRuntimeSecretDraftResponse
-	737,  // 2473: controlplane.v1.PlatformCommandService.PrepareDiscardRuntimeSecretDraft:output_type -> controlplane.v1.PrepareDiscardRuntimeSecretDraftResponse
-	556,  // 2474: controlplane.v1.PlatformCommandService.SavePromptTemplateDraft:output_type -> controlplane.v1.SavePromptTemplateDraftResponse
-	558,  // 2475: controlplane.v1.PlatformCommandService.DiscardPromptTemplateDraft:output_type -> controlplane.v1.DiscardPromptTemplateDraftResponse
-	560,  // 2476: controlplane.v1.PlatformCommandService.SaveRoleImageRevisionDraft:output_type -> controlplane.v1.SaveRoleImageRevisionDraftResponse
-	562,  // 2477: controlplane.v1.PlatformCommandService.DiscardRoleImageRevisionDraft:output_type -> controlplane.v1.DiscardRoleImageRevisionDraftResponse
-	564,  // 2478: controlplane.v1.PlatformCommandService.SaveIntegrationDefinitionDraft:output_type -> controlplane.v1.SaveIntegrationDefinitionDraftResponse
-	566,  // 2479: controlplane.v1.PlatformCommandService.DiscardIntegrationDefinitionDraft:output_type -> controlplane.v1.DiscardIntegrationDefinitionDraftResponse
-	568,  // 2480: controlplane.v1.PlatformCommandService.SaveSystemSTTConfigurationDraft:output_type -> controlplane.v1.SaveSystemSTTConfigurationDraftResponse
-	570,  // 2481: controlplane.v1.PlatformCommandService.DiscardSystemSTTConfigurationDraft:output_type -> controlplane.v1.DiscardSystemSTTConfigurationDraftResponse
-	1093, // 2482: controlplane.v1.PlatformCommandService.ReconcileEmailEffect:output_type -> controlplane.v1.ReconcileEmailEffectResponse
-	1083, // 2483: controlplane.v1.PlatformCommandService.ConfigureEmailMailboxCredential:output_type -> controlplane.v1.ConfigureEmailMailboxCredentialResponse
-	1136, // 2484: controlplane.v1.PlatformCommandService.CreateSkillBundleDraft:output_type -> controlplane.v1.CreateSkillBundleDraftResponse
-	1137, // 2485: controlplane.v1.PlatformCommandService.SaveSkillBundleDraft:output_type -> controlplane.v1.SaveSkillBundleDraftResponse
-	1138, // 2486: controlplane.v1.PlatformCommandService.ValidateSkillBundleDraft:output_type -> controlplane.v1.ValidateSkillBundleDraftResponse
-	1139, // 2487: controlplane.v1.PlatformCommandService.ReviewSkillBundleDraft:output_type -> controlplane.v1.ReviewSkillBundleDraftResponse
-	1140, // 2488: controlplane.v1.PlatformCommandService.PublishSkillBundleDraft:output_type -> controlplane.v1.PublishSkillBundleDraftResponse
-	1141, // 2489: controlplane.v1.PlatformCommandService.DiscardSkillBundleDraft:output_type -> controlplane.v1.DiscardSkillBundleDraftResponse
-	1142, // 2490: controlplane.v1.PlatformCommandService.ArchiveSkillBundle:output_type -> controlplane.v1.ArchiveSkillBundleResponse
-	1143, // 2491: controlplane.v1.PlatformCommandService.RestoreSkillBundle:output_type -> controlplane.v1.RestoreSkillBundleResponse
-	1144, // 2492: controlplane.v1.PlatformCommandService.PurgeSkillBundle:output_type -> controlplane.v1.PurgeSkillBundleResponse
-	1126, // 2493: controlplane.v1.PlatformCommandService.BindAgentSkillBundle:output_type -> controlplane.v1.BindAgentSkillBundleResponse
-	1128, // 2494: controlplane.v1.PlatformCommandService.UnbindAgentSkillBundle:output_type -> controlplane.v1.UnbindAgentSkillBundleResponse
-	1145, // 2495: controlplane.v1.PlatformCommandService.CreateMemoryRecord:output_type -> controlplane.v1.CreateMemoryRecordResponse
-	1146, // 2496: controlplane.v1.PlatformCommandService.ReviseMemoryRecord:output_type -> controlplane.v1.ReviseMemoryRecordResponse
-	1147, // 2497: controlplane.v1.PlatformCommandService.ArchiveMemoryRecord:output_type -> controlplane.v1.ArchiveMemoryRecordResponse
-	1148, // 2498: controlplane.v1.PlatformCommandService.RestoreMemoryRecord:output_type -> controlplane.v1.RestoreMemoryRecordResponse
-	1149, // 2499: controlplane.v1.PlatformCommandService.PurgeMemoryRecord:output_type -> controlplane.v1.PurgeMemoryRecordResponse
-	1133, // 2500: controlplane.v1.PlatformCommandService.BindAgentMemoryRecord:output_type -> controlplane.v1.BindAgentMemoryRecordResponse
-	1135, // 2501: controlplane.v1.PlatformCommandService.UnbindAgentMemoryRecord:output_type -> controlplane.v1.UnbindAgentMemoryRecordResponse
-	804,  // 2502: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentDraft:output_type -> controlplane.v1.CreateRuntimeEnvironmentDraftResponse
-	806,  // 2503: controlplane.v1.PlatformCommandService.CreateOrganizationRuntimeEnvironmentDraft:output_type -> controlplane.v1.CreateOrganizationRuntimeEnvironmentDraftResponse
-	808,  // 2504: controlplane.v1.PlatformCommandService.SaveRuntimeEnvironmentDraft:output_type -> controlplane.v1.SaveRuntimeEnvironmentDraftResponse
-	810,  // 2505: controlplane.v1.PlatformCommandService.ValidateRuntimeEnvironmentDraft:output_type -> controlplane.v1.ValidateRuntimeEnvironmentDraftResponse
-	812,  // 2506: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentDraft:output_type -> controlplane.v1.PublishRuntimeEnvironmentDraftResponse
-	814,  // 2507: controlplane.v1.PlatformCommandService.DiscardRuntimeEnvironmentDraft:output_type -> controlplane.v1.DiscardRuntimeEnvironmentDraftResponse
-	826,  // 2508: controlplane.v1.PlatformCommandService.RebindRuntimeEnvironment:output_type -> controlplane.v1.RebindRuntimeEnvironmentResponse
-	846,  // 2509: controlplane.v1.PlatformCommandService.RebindRuntimeSecret:output_type -> controlplane.v1.RebindRuntimeSecretResponse
-	690,  // 2510: controlplane.v1.PlatformCommandService.BindInteractionIdentity:output_type -> controlplane.v1.BindInteractionIdentityResponse
-	692,  // 2511: controlplane.v1.PlatformCommandService.RevokeInteractionIdentity:output_type -> controlplane.v1.RevokeInteractionIdentityResponse
-	522,  // 2512: controlplane.v1.PlatformCommandService.CompleteOnboarding:output_type -> controlplane.v1.CompleteOnboardingResponse
-	285,  // 2513: controlplane.v1.PlatformCommandService.CreateProject:output_type -> controlplane.v1.CreateProjectResponse
-	287,  // 2514: controlplane.v1.PlatformCommandService.UpdateProject:output_type -> controlplane.v1.UpdateProjectResponse
-	289,  // 2515: controlplane.v1.PlatformCommandService.SetProjectIcon:output_type -> controlplane.v1.SetProjectIconResponse
-	291,  // 2516: controlplane.v1.PlatformCommandService.SetWorkflowIcon:output_type -> controlplane.v1.SetWorkflowIconResponse
-	293,  // 2517: controlplane.v1.PlatformCommandService.TrashProject:output_type -> controlplane.v1.TrashProjectResponse
-	295,  // 2518: controlplane.v1.PlatformCommandService.RestoreProject:output_type -> controlplane.v1.RestoreProjectResponse
-	297,  // 2519: controlplane.v1.PlatformCommandService.PurgeProject:output_type -> controlplane.v1.PurgeProjectResponse
-	302,  // 2520: controlplane.v1.PlatformCommandService.ResolveProjectPurgeRecovery:output_type -> controlplane.v1.ResolveProjectPurgeRecoveryResponse
-	308,  // 2521: controlplane.v1.PlatformCommandService.AddPlatformMembership:output_type -> controlplane.v1.AddPlatformMembershipResponse
-	310,  // 2522: controlplane.v1.PlatformCommandService.ChangePlatformMembership:output_type -> controlplane.v1.ChangePlatformMembershipResponse
-	312,  // 2523: controlplane.v1.PlatformCommandService.RemovePlatformMembership:output_type -> controlplane.v1.RemovePlatformMembershipResponse
-	318,  // 2524: controlplane.v1.PlatformCommandService.AddProjectMembership:output_type -> controlplane.v1.AddProjectMembershipResponse
-	320,  // 2525: controlplane.v1.PlatformCommandService.ChangeProjectMembership:output_type -> controlplane.v1.ChangeProjectMembershipResponse
-	322,  // 2526: controlplane.v1.PlatformCommandService.RemoveProjectMembership:output_type -> controlplane.v1.RemoveProjectMembershipResponse
-	328,  // 2527: controlplane.v1.PlatformCommandService.CreateAgent:output_type -> controlplane.v1.CreateAgentResponse
-	330,  // 2528: controlplane.v1.PlatformCommandService.UpdateAgent:output_type -> controlplane.v1.UpdateAgentResponse
-	332,  // 2529: controlplane.v1.PlatformCommandService.SetAgentEnabled:output_type -> controlplane.v1.SetAgentEnabledResponse
-	334,  // 2530: controlplane.v1.PlatformCommandService.ArchiveAgent:output_type -> controlplane.v1.ArchiveAgentResponse
-	944,  // 2531: controlplane.v1.PlatformCommandService.SetAgentAvatar:output_type -> controlplane.v1.SetAgentAvatarResponse
-	946,  // 2532: controlplane.v1.PlatformCommandService.RemoveAgentAvatar:output_type -> controlplane.v1.RemoveAgentAvatarResponse
-	336,  // 2533: controlplane.v1.PlatformCommandService.CreateInstructionDraft:output_type -> controlplane.v1.CreateInstructionDraftResponse
-	338,  // 2534: controlplane.v1.PlatformCommandService.ValidateInstructionDraft:output_type -> controlplane.v1.ValidateInstructionDraftResponse
-	340,  // 2535: controlplane.v1.PlatformCommandService.PublishInstructionDraft:output_type -> controlplane.v1.PublishInstructionDraftResponse
-	342,  // 2536: controlplane.v1.PlatformCommandService.RollbackInstructions:output_type -> controlplane.v1.RollbackInstructionsResponse
-	344,  // 2537: controlplane.v1.PlatformCommandService.ChangeAgentCapability:output_type -> controlplane.v1.ChangeAgentCapabilityResponse
-	346,  // 2538: controlplane.v1.PlatformCommandService.ChangeAgentIntegrationGrant:output_type -> controlplane.v1.ChangeAgentIntegrationGrantResponse
-	352,  // 2539: controlplane.v1.PlatformCommandService.CreateWorkflow:output_type -> controlplane.v1.CreateWorkflowResponse
-	354,  // 2540: controlplane.v1.PlatformCommandService.UpdateWorkflowDraft:output_type -> controlplane.v1.UpdateWorkflowDraftResponse
-	356,  // 2541: controlplane.v1.PlatformCommandService.ValidateWorkflowDraft:output_type -> controlplane.v1.ValidateWorkflowDraftResponse
-	358,  // 2542: controlplane.v1.PlatformCommandService.PublishWorkflowDraft:output_type -> controlplane.v1.PublishWorkflowDraftResponse
-	360,  // 2543: controlplane.v1.PlatformCommandService.ArchiveWorkflow:output_type -> controlplane.v1.ArchiveWorkflowResponse
-	383,  // 2544: controlplane.v1.PlatformCommandService.LaunchRun:output_type -> controlplane.v1.LaunchRunResponse
-	385,  // 2545: controlplane.v1.PlatformCommandService.AddSessionTurn:output_type -> controlplane.v1.AddSessionTurnResponse
-	387,  // 2546: controlplane.v1.PlatformCommandService.CancelRun:output_type -> controlplane.v1.CancelRunResponse
-	389,  // 2547: controlplane.v1.PlatformCommandService.RetryRun:output_type -> controlplane.v1.RetryRunResponse
-	396,  // 2548: controlplane.v1.PlatformCommandService.ResolveOwnerGate:output_type -> controlplane.v1.ResolveOwnerGateResponse
-	1300, // 2549: controlplane.v1.PlatformCommandService.RevokeIntegrationApprovalConsent:output_type -> controlplane.v1.RevokeIntegrationApprovalConsentResponse
-	419,  // 2550: controlplane.v1.PlatformCommandService.UploadAgentAvatar:output_type -> controlplane.v1.UploadAgentAvatarResponse
-	416,  // 2551: controlplane.v1.PlatformCommandService.UploadArtifact:output_type -> controlplane.v1.UploadArtifactResponse
-	421,  // 2552: controlplane.v1.PlatformCommandService.UploadOrganizationArtifact:output_type -> controlplane.v1.UploadOrganizationArtifactResponse
-	423,  // 2553: controlplane.v1.PlatformCommandService.DownloadArtifact:output_type -> controlplane.v1.DownloadArtifactResponse
-	211,  // 2554: controlplane.v1.PlatformCommandService.DownloadArtifactRevision:output_type -> controlplane.v1.DownloadArtifactRevisionResponse
-	425,  // 2555: controlplane.v1.PlatformCommandService.ChangeArtifactBinding:output_type -> controlplane.v1.ChangeArtifactBindingResponse
-	427,  // 2556: controlplane.v1.PlatformCommandService.DeleteArtifact:output_type -> controlplane.v1.DeleteArtifactResponse
-	429,  // 2557: controlplane.v1.PlatformCommandService.RestoreArtifact:output_type -> controlplane.v1.RestoreArtifactResponse
-	431,  // 2558: controlplane.v1.PlatformCommandService.PurgeArtifact:output_type -> controlplane.v1.PurgeArtifactResponse
-	404,  // 2559: controlplane.v1.PlatformCommandService.CreateAttachmentSetDraft:output_type -> controlplane.v1.CreateAttachmentSetDraftResponse
-	406,  // 2560: controlplane.v1.PlatformCommandService.CreateOrganizationAttachmentSetDraft:output_type -> controlplane.v1.CreateOrganizationAttachmentSetDraftResponse
-	408,  // 2561: controlplane.v1.PlatformCommandService.AddAttachmentSetItems:output_type -> controlplane.v1.AddAttachmentSetItemsResponse
-	410,  // 2562: controlplane.v1.PlatformCommandService.RemoveAttachmentSetItems:output_type -> controlplane.v1.RemoveAttachmentSetItemsResponse
-	412,  // 2563: controlplane.v1.PlatformCommandService.FinalizeAttachmentSet:output_type -> controlplane.v1.FinalizeAttachmentSetResponse
-	435,  // 2564: controlplane.v1.PlatformCommandService.CreateSchedule:output_type -> controlplane.v1.CreateScheduleResponse
-	437,  // 2565: controlplane.v1.PlatformCommandService.UpdateSchedule:output_type -> controlplane.v1.UpdateScheduleResponse
-	439,  // 2566: controlplane.v1.PlatformCommandService.SetScheduleEnabled:output_type -> controlplane.v1.SetScheduleEnabledResponse
-	701,  // 2567: controlplane.v1.PlatformCommandService.ArchiveSchedule:output_type -> controlplane.v1.ArchiveScheduleResponse
-	938,  // 2568: controlplane.v1.PlatformCommandService.DeleteSchedule:output_type -> controlplane.v1.DeleteScheduleResponse
-	911,  // 2569: controlplane.v1.PlatformCommandService.CreateProviderAccount:output_type -> controlplane.v1.CreateProviderAccountResponse
-	1389, // 2570: controlplane.v1.PlatformCommandService.SubmitProviderRouteRegistration:output_type -> controlplane.v1.SubmitProviderRouteRegistrationResponse
-	1391, // 2571: controlplane.v1.PlatformCommandService.CancelProviderRouteRegistration:output_type -> controlplane.v1.CancelProviderRouteRegistrationResponse
-	1316, // 2572: controlplane.v1.PlatformCommandService.CreateProviderModelOffer:output_type -> controlplane.v1.CreateProviderModelOfferResponse
-	1318, // 2573: controlplane.v1.PlatformCommandService.UpdateProviderModelOffer:output_type -> controlplane.v1.UpdateProviderModelOfferResponse
-	913,  // 2574: controlplane.v1.PlatformCommandService.StartProviderAccountDeviceAuthorization:output_type -> controlplane.v1.StartProviderAccountDeviceAuthorizationResponse
-	915,  // 2575: controlplane.v1.PlatformCommandService.AuthorizeProviderAccountAPIKey:output_type -> controlplane.v1.AuthorizeProviderAccountAPIKeyResponse
-	917,  // 2576: controlplane.v1.PlatformCommandService.RefreshProviderAccountAuthorization:output_type -> controlplane.v1.RefreshProviderAccountAuthorizationResponse
-	919,  // 2577: controlplane.v1.PlatformCommandService.VerifyProviderAccountAuthorization:output_type -> controlplane.v1.VerifyProviderAccountAuthorizationResponse
-	921,  // 2578: controlplane.v1.PlatformCommandService.ReauthorizeProviderAccountDeviceCode:output_type -> controlplane.v1.ReauthorizeProviderAccountDeviceCodeResponse
-	923,  // 2579: controlplane.v1.PlatformCommandService.RevokeProviderAccount:output_type -> controlplane.v1.RevokeProviderAccountResponse
-	925,  // 2580: controlplane.v1.PlatformCommandService.DeleteProviderAccount:output_type -> controlplane.v1.DeleteProviderAccountResponse
-	928,  // 2581: controlplane.v1.PlatformCommandService.CancelProviderAccountQueuedWork:output_type -> controlplane.v1.CancelProviderAccountQueuedWorkResponse
-	932,  // 2582: controlplane.v1.PlatformCommandService.SetProviderAccountEnabled:output_type -> controlplane.v1.SetProviderAccountEnabledResponse
-	930,  // 2583: controlplane.v1.PlatformCommandService.SetProviderAccountConcurrency:output_type -> controlplane.v1.SetProviderAccountConcurrencyResponse
-	461,  // 2584: controlplane.v1.PlatformCommandService.CreateIntegrationConnection:output_type -> controlplane.v1.CreateIntegrationConnectionResponse
-	463,  // 2585: controlplane.v1.PlatformCommandService.UpdateIntegrationConnection:output_type -> controlplane.v1.UpdateIntegrationConnectionResponse
-	467,  // 2586: controlplane.v1.PlatformCommandService.SetIntegrationOperationApprovals:output_type -> controlplane.v1.SetIntegrationOperationApprovalsResponse
-	1323, // 2587: controlplane.v1.PlatformCommandService.ConfigureTelegramSubscription:output_type -> controlplane.v1.ConfigureTelegramSubscriptionResponse
-	1330, // 2588: controlplane.v1.PlatformCommandService.ConfigureMattermostSubscription:output_type -> controlplane.v1.ConfigureMattermostSubscriptionResponse
-	1338, // 2589: controlplane.v1.PlatformCommandService.ConfigurePersonalTelegramDestination:output_type -> controlplane.v1.ConfigurePersonalTelegramDestinationResponse
-	1340, // 2590: controlplane.v1.PlatformCommandService.RevokePersonalTelegramDestination:output_type -> controlplane.v1.RevokePersonalTelegramDestinationResponse
-	469,  // 2591: controlplane.v1.PlatformCommandService.DeleteIntegrationConnection:output_type -> controlplane.v1.DeleteIntegrationConnectionResponse
-	471,  // 2592: controlplane.v1.PlatformCommandService.ConfigureIntegrationConnectionCredential:output_type -> controlplane.v1.ConfigureIntegrationConnectionCredentialResponse
-	473,  // 2593: controlplane.v1.PlatformCommandService.TestIntegrationConnection:output_type -> controlplane.v1.TestIntegrationConnectionResponse
-	475,  // 2594: controlplane.v1.PlatformCommandService.SetIntegrationConnectionEnabled:output_type -> controlplane.v1.SetIntegrationConnectionEnabledResponse
-	477,  // 2595: controlplane.v1.PlatformCommandService.ChangeIntegrationGrant:output_type -> controlplane.v1.ChangeIntegrationGrantResponse
-	479,  // 2596: controlplane.v1.PlatformCommandService.ChangeSystemAssistantIntegrationGrant:output_type -> controlplane.v1.ChangeSystemAssistantIntegrationGrantResponse
-	789,  // 2597: controlplane.v1.PlatformCommandService.PublishAgentRuntimeConfiguration:output_type -> controlplane.v1.PublishAgentRuntimeConfigurationResponse
-	791,  // 2598: controlplane.v1.PlatformCommandService.CreateConfigOverlayDraft:output_type -> controlplane.v1.CreateConfigOverlayDraftResponse
-	793,  // 2599: controlplane.v1.PlatformCommandService.ValidateConfigOverlayDraft:output_type -> controlplane.v1.ValidateConfigOverlayDraftResponse
-	795,  // 2600: controlplane.v1.PlatformCommandService.PublishConfigOverlayDraft:output_type -> controlplane.v1.PublishConfigOverlayDraftResponse
-	797,  // 2601: controlplane.v1.PlatformCommandService.RollbackConfigOverlay:output_type -> controlplane.v1.RollbackConfigOverlayResponse
-	815,  // 2602: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentSet:output_type -> controlplane.v1.CreateRuntimeEnvironmentSetResponse
-	817,  // 2603: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentVersion:output_type -> controlplane.v1.PublishRuntimeEnvironmentVersionResponse
-	819,  // 2604: controlplane.v1.PlatformCommandService.RollbackRuntimeEnvironment:output_type -> controlplane.v1.RollbackRuntimeEnvironmentResponse
-	874,  // 2605: controlplane.v1.PlatformCommandService.SetRuntimeEnvironmentEnabled:output_type -> controlplane.v1.SetRuntimeEnvironmentEnabledResponse
-	876,  // 2606: controlplane.v1.PlatformCommandService.DeleteRuntimeEnvironment:output_type -> controlplane.v1.DeleteRuntimeEnvironmentResponse
-	821,  // 2607: controlplane.v1.PlatformCommandService.BindAgentRuntimeEnvironment:output_type -> controlplane.v1.BindAgentRuntimeEnvironmentResponse
-	894,  // 2608: controlplane.v1.PlatformCommandService.PromoteRoleImage:output_type -> controlplane.v1.PromoteRoleImageResponse
-	765,  // 2609: controlplane.v1.PlatformCommandService.PrepareCreateRuntimeSecret:output_type -> controlplane.v1.PrepareCreateRuntimeSecretResponse
-	767,  // 2610: controlplane.v1.PlatformCommandService.PrepareRotateRuntimeSecret:output_type -> controlplane.v1.PrepareRotateRuntimeSecretResponse
-	769,  // 2611: controlplane.v1.PlatformCommandService.PrepareRevealRuntimeSecret:output_type -> controlplane.v1.PrepareRevealRuntimeSecretResponse
-	771,  // 2612: controlplane.v1.PlatformCommandService.PrepareRevokeRuntimeSecret:output_type -> controlplane.v1.PrepareRevokeRuntimeSecretResponse
-	982,  // 2613: controlplane.v1.PlatformCommandService.CreatePromptTemplateDraft:output_type -> controlplane.v1.CreatePromptTemplateDraftResponse
-	984,  // 2614: controlplane.v1.PlatformCommandService.ValidatePromptTemplateDraft:output_type -> controlplane.v1.ValidatePromptTemplateDraftResponse
-	986,  // 2615: controlplane.v1.PlatformCommandService.PublishPromptTemplateDraft:output_type -> controlplane.v1.PublishPromptTemplateDraftResponse
-	988,  // 2616: controlplane.v1.PlatformCommandService.RebindPromptTemplateConsumers:output_type -> controlplane.v1.RebindPromptTemplateConsumersResponse
-	990,  // 2617: controlplane.v1.PlatformCommandService.CreateRoleImageRevisionDraft:output_type -> controlplane.v1.CreateRoleImageRevisionDraftResponse
-	992,  // 2618: controlplane.v1.PlatformCommandService.ValidateRoleImageRevisionDraft:output_type -> controlplane.v1.ValidateRoleImageRevisionDraftResponse
-	994,  // 2619: controlplane.v1.PlatformCommandService.PublishRoleImageRevisionDraft:output_type -> controlplane.v1.PublishRoleImageRevisionDraftResponse
-	996,  // 2620: controlplane.v1.PlatformCommandService.RebindRoleImageConsumers:output_type -> controlplane.v1.RebindRoleImageConsumersResponse
-	1010, // 2621: controlplane.v1.PlatformCommandService.PrepareRoleImageImpactPlan:output_type -> controlplane.v1.PrepareRoleImageImpactPlanResponse
-	1002, // 2622: controlplane.v1.PlatformCommandService.PrepareEnvironmentDraftImpact:output_type -> controlplane.v1.PrepareEnvironmentDraftImpactResponse
-	1004, // 2623: controlplane.v1.PlatformCommandService.PrepareInstructionsImpact:output_type -> controlplane.v1.PrepareInstructionsImpactResponse
-	1006, // 2624: controlplane.v1.PlatformCommandService.PreparePromptTemplateImpact:output_type -> controlplane.v1.PreparePromptTemplateImpactResponse
-	1014, // 2625: controlplane.v1.PlatformCommandService.CreateIntegrationDefinitionDraft:output_type -> controlplane.v1.CreateIntegrationDefinitionDraftResponse
-	1016, // 2626: controlplane.v1.PlatformCommandService.ValidateIntegrationDefinitionDraft:output_type -> controlplane.v1.ValidateIntegrationDefinitionDraftResponse
-	1018, // 2627: controlplane.v1.PlatformCommandService.PublishIntegrationDefinitionDraft:output_type -> controlplane.v1.PublishIntegrationDefinitionDraftResponse
-	1020, // 2628: controlplane.v1.PlatformCommandService.RebindIntegrationDefinitionConsumers:output_type -> controlplane.v1.RebindIntegrationDefinitionConsumersResponse
-	1022, // 2629: controlplane.v1.PlatformCommandService.CreateSystemSTTConfigurationDraft:output_type -> controlplane.v1.CreateSystemSTTConfigurationDraftResponse
-	1024, // 2630: controlplane.v1.PlatformCommandService.ValidateSystemSTTConfigurationDraft:output_type -> controlplane.v1.ValidateSystemSTTConfigurationDraftResponse
-	1026, // 2631: controlplane.v1.PlatformCommandService.PublishSystemSTTConfigurationDraft:output_type -> controlplane.v1.PublishSystemSTTConfigurationDraftResponse
-	1028, // 2632: controlplane.v1.PlatformCommandService.RebindSystemSTTConsumers:output_type -> controlplane.v1.RebindSystemSTTConsumersResponse
-	1030, // 2633: controlplane.v1.PlatformCommandService.DetachGitManagedConfiguration:output_type -> controlplane.v1.DetachGitManagedConfigurationResponse
-	1032, // 2634: controlplane.v1.PlatformCommandService.CopyGitManagedConfiguration:output_type -> controlplane.v1.CopyGitManagedConfigurationResponse
-	966,  // 2635: controlplane.v1.PlatformCommandService.CopyRoleImageConfiguration:output_type -> controlplane.v1.CopyRoleImageConfigurationResponse
-	969,  // 2636: controlplane.v1.PlatformCommandService.CopyIntegrationDefinitionConfiguration:output_type -> controlplane.v1.CopyIntegrationDefinitionConfigurationResponse
-	971,  // 2637: controlplane.v1.PlatformCommandService.ArchiveRoleImageConfiguration:output_type -> controlplane.v1.ArchiveRoleImageConfigurationResponse
-	973,  // 2638: controlplane.v1.PlatformCommandService.ArchiveIntegrationDefinitionConfiguration:output_type -> controlplane.v1.ArchiveIntegrationDefinitionConfigurationResponse
-	1200, // 2639: controlplane.v1.PlatformCommandService.ConfigureRoleImageGitSource:output_type -> controlplane.v1.ConfigureRoleImageGitSourceResponse
-	1204, // 2640: controlplane.v1.PlatformCommandService.ConfigureIntegrationDefinitionGitSource:output_type -> controlplane.v1.ConfigureIntegrationDefinitionGitSourceResponse
-	1206, // 2641: controlplane.v1.PlatformCommandService.RefreshRoleImageGitSource:output_type -> controlplane.v1.RefreshRoleImageGitSourceResponse
-	1208, // 2642: controlplane.v1.PlatformCommandService.RefreshIntegrationDefinitionGitSource:output_type -> controlplane.v1.RefreshIntegrationDefinitionGitSourceResponse
-	1203, // 2643: controlplane.v1.PlatformCommandService.ApplyIntegrationDefinitionGitSourcePreview:output_type -> controlplane.v1.ApplyIntegrationDefinitionGitSourcePreviewResponse
-	1222, // 2644: controlplane.v1.PlatformCommandService.PrepareRoleImageGitWriteBack:output_type -> controlplane.v1.PrepareRoleImageGitWriteBackResponse
-	1224, // 2645: controlplane.v1.PlatformCommandService.PrepareIntegrationDefinitionGitWriteBack:output_type -> controlplane.v1.PrepareIntegrationDefinitionGitWriteBackResponse
-	1226, // 2646: controlplane.v1.PlatformCommandService.ApproveManagedConfigurationGitWriteBack:output_type -> controlplane.v1.ApproveManagedConfigurationGitWriteBackResponse
-	1228, // 2647: controlplane.v1.PlatformCommandService.RejectManagedConfigurationGitWriteBack:output_type -> controlplane.v1.RejectManagedConfigurationGitWriteBackResponse
-	1230, // 2648: controlplane.v1.PlatformCommandService.CancelManagedConfigurationGitWriteBack:output_type -> controlplane.v1.CancelManagedConfigurationGitWriteBackResponse
-	1354, // 2649: controlplane.v1.PlatformCommandService.UpdateBranding:output_type -> controlplane.v1.UpdateBrandingResponse
-	1356, // 2650: controlplane.v1.PlatformCommandService.SetMaintenanceMode:output_type -> controlplane.v1.SetMaintenanceModeResponse
-	1383, // 2651: controlplane.v1.PlatformCommandService.SetArtifactScanning:output_type -> controlplane.v1.SetArtifactScanningResponse
-	1238, // 2652: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.ClaimManagedConfigurationGitWriteBackWork:output_type -> controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkResponse
-	1240, // 2653: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.RenewManagedConfigurationGitWriteBackWork:output_type -> controlplane.v1.RenewManagedConfigurationGitWriteBackWorkResponse
-	1242, // 2654: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.BeginManagedConfigurationGitWriteBackEffect:output_type -> controlplane.v1.BeginManagedConfigurationGitWriteBackEffectResponse
-	1244, // 2655: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.CompleteManagedConfigurationGitWriteBackEffect:output_type -> controlplane.v1.CompleteManagedConfigurationGitWriteBackEffectResponse
-	1246, // 2656: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.FailManagedConfigurationGitWriteBackWork:output_type -> controlplane.v1.FailManagedConfigurationGitWriteBackWorkResponse
-	1212, // 2657: controlplane.v1.ManagedConfigurationSourceWorkService.ClaimManagedConfigurationSourceWork:output_type -> controlplane.v1.ClaimManagedConfigurationSourceWorkResponse
-	1214, // 2658: controlplane.v1.ManagedConfigurationSourceWorkService.RenewManagedConfigurationSourceWork:output_type -> controlplane.v1.RenewManagedConfigurationSourceWorkResponse
-	1216, // 2659: controlplane.v1.ManagedConfigurationSourceWorkService.CompleteManagedConfigurationSourceWork:output_type -> controlplane.v1.CompleteManagedConfigurationSourceWorkResponse
-	1218, // 2660: controlplane.v1.ManagedConfigurationSourceWorkService.FailManagedConfigurationSourceWork:output_type -> controlplane.v1.FailManagedConfigurationSourceWorkResponse
-	741,  // 2661: controlplane.v1.RuntimeSecretDraftWorkService.CheckRuntimeSecretDraftWorkReadiness:output_type -> controlplane.v1.CheckRuntimeSecretDraftWorkReadinessResponse
-	743,  // 2662: controlplane.v1.RuntimeSecretDraftWorkService.ConsumeRuntimeSecretDraftOperation:output_type -> controlplane.v1.ConsumeRuntimeSecretDraftOperationResponse
-	745,  // 2663: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftOperation:output_type -> controlplane.v1.CompleteRuntimeSecretDraftOperationResponse
-	747,  // 2664: controlplane.v1.RuntimeSecretDraftWorkService.FailRuntimeSecretDraftOperation:output_type -> controlplane.v1.FailRuntimeSecretDraftOperationResponse
-	749,  // 2665: controlplane.v1.RuntimeSecretDraftWorkService.ListRuntimeSecretDraftRecoveryWork:output_type -> controlplane.v1.ListRuntimeSecretDraftRecoveryWorkResponse
-	751,  // 2666: controlplane.v1.RuntimeSecretDraftWorkService.RecoverRuntimeSecretDraftMaterialization:output_type -> controlplane.v1.RecoverRuntimeSecretDraftMaterializationResponse
-	753,  // 2667: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftCleanup:output_type -> controlplane.v1.CompleteRuntimeSecretDraftCleanupResponse
-	1163, // 2668: controlplane.v1.ProviderCredentialRenewalWorkService.CheckProviderCredentialRenewalWorkReadiness:output_type -> controlplane.v1.CheckProviderCredentialRenewalWorkReadinessResponse
-	1165, // 2669: controlplane.v1.ProviderCredentialRenewalWorkService.AuthorizeProviderCredentialRenewal:output_type -> controlplane.v1.AuthorizeProviderCredentialRenewalResponse
-	1167, // 2670: controlplane.v1.ProviderCredentialRenewalWorkService.ValidateProviderCredentialRenewalObservation:output_type -> controlplane.v1.ValidateProviderCredentialRenewalObservationResponse
-	774,  // 2671: controlplane.v1.RuntimeSecretWorkService.CheckRuntimeSecretWorkReadiness:output_type -> controlplane.v1.CheckRuntimeSecretWorkReadinessResponse
-	1188, // 2672: controlplane.v1.RuntimeSecretWorkService.CheckCredentialProjectionWorkReadiness:output_type -> controlplane.v1.CheckCredentialProjectionWorkReadinessResponse
-	777,  // 2673: controlplane.v1.RuntimeSecretWorkService.ListRuntimeSecretRecoveryWork:output_type -> controlplane.v1.ListRuntimeSecretRecoveryWorkResponse
-	779,  // 2674: controlplane.v1.RuntimeSecretWorkService.ConsumeRuntimeSecretOperation:output_type -> controlplane.v1.ConsumeRuntimeSecretOperationResponse
-	783,  // 2675: controlplane.v1.RuntimeSecretWorkService.CompleteRuntimeSecretOperation:output_type -> controlplane.v1.CompleteRuntimeSecretOperationResponse
-	785,  // 2676: controlplane.v1.RuntimeSecretWorkService.FailRuntimeSecretOperation:output_type -> controlplane.v1.FailRuntimeSecretOperationResponse
-	787,  // 2677: controlplane.v1.RuntimeSecretWorkService.RecoverRuntimeSecretMaterialization:output_type -> controlplane.v1.RecoverRuntimeSecretMaterializationResponse
-	1190, // 2678: controlplane.v1.RuntimeSecretWorkService.ResolveRuntimeCredentialProjection:output_type -> controlplane.v1.ResolveRuntimeCredentialProjectionResponse
-	1192, // 2679: controlplane.v1.RuntimeSecretWorkService.ValidateRuntimeCredentialProjection:output_type -> controlplane.v1.ValidateRuntimeCredentialProjectionResponse
-	1194, // 2680: controlplane.v1.RuntimeSecretWorkService.ResolveTranscriptionCredentialProjection:output_type -> controlplane.v1.ResolveTranscriptionCredentialProjectionResponse
-	1265, // 2681: controlplane.v1.RuntimeSecretWorkService.ResolveSSHComposeCredentialProjection:output_type -> controlplane.v1.ResolveSSHComposeCredentialProjectionResponse
-	486,  // 2682: controlplane.v1.SystemAssistantService.GetSystemAssistant:output_type -> controlplane.v1.GetSystemAssistantResponse
-	488,  // 2683: controlplane.v1.SystemAssistantService.CreateProjectAssistant:output_type -> controlplane.v1.CreateProjectAssistantResponse
-	490,  // 2684: controlplane.v1.SystemAssistantService.GetProjectAssistant:output_type -> controlplane.v1.GetProjectAssistantResponse
-	492,  // 2685: controlplane.v1.SystemAssistantService.ListAssistantConversations:output_type -> controlplane.v1.ListAssistantConversationsResponse
-	494,  // 2686: controlplane.v1.SystemAssistantService.CreateAssistantConversation:output_type -> controlplane.v1.CreateAssistantConversationResponse
-	504,  // 2687: controlplane.v1.SystemAssistantService.UpdateAssistantConversationTitle:output_type -> controlplane.v1.UpdateAssistantConversationTitleResponse
-	496,  // 2688: controlplane.v1.SystemAssistantService.ArchiveAssistantConversation:output_type -> controlplane.v1.ArchiveAssistantConversationResponse
-	498,  // 2689: controlplane.v1.SystemAssistantService.RestoreAssistantConversation:output_type -> controlplane.v1.RestoreAssistantConversationResponse
-	500,  // 2690: controlplane.v1.SystemAssistantService.PurgeAssistantConversation:output_type -> controlplane.v1.PurgeAssistantConversationResponse
-	502,  // 2691: controlplane.v1.SystemAssistantService.MoveAssistantConversationToProject:output_type -> controlplane.v1.MoveAssistantConversationToProjectResponse
-	506,  // 2692: controlplane.v1.SystemAssistantService.AddAssistantTurn:output_type -> controlplane.v1.AddAssistantTurnResponse
-	508,  // 2693: controlplane.v1.SystemAssistantService.CancelAssistantTurn:output_type -> controlplane.v1.CancelAssistantTurnResponse
-	510,  // 2694: controlplane.v1.SystemAssistantService.UpdateAssistantPlanDraft:output_type -> controlplane.v1.UpdateAssistantPlanDraftResponse
-	512,  // 2695: controlplane.v1.SystemAssistantService.ValidateAssistantPlan:output_type -> controlplane.v1.ValidateAssistantPlanResponse
-	514,  // 2696: controlplane.v1.SystemAssistantService.ApplyAssistantPlan:output_type -> controlplane.v1.ApplyAssistantPlanResponse
-	516,  // 2697: controlplane.v1.SystemAssistantService.RejectAssistantPlan:output_type -> controlplane.v1.RejectAssistantPlanResponse
-	518,  // 2698: controlplane.v1.SystemAssistantService.UpdateAssistantOwnerInstructions:output_type -> controlplane.v1.UpdateAssistantOwnerInstructionsResponse
-	520,  // 2699: controlplane.v1.SystemAssistantService.RecoverSystemAssistant:output_type -> controlplane.v1.RecoverSystemAssistantResponse
-	1080, // 2700: controlplane.v1.RuntimeWorkService.ReportEmailConfigurationReadback:output_type -> controlplane.v1.ReportEmailConfigurationReadbackResponse
-	1087, // 2701: controlplane.v1.RuntimeWorkService.ResolveEmailAuthorization:output_type -> controlplane.v1.ResolveEmailAuthorizationResponse
-	1090, // 2702: controlplane.v1.RuntimeWorkService.ReportEmailEffectReceipt:output_type -> controlplane.v1.ReportEmailEffectReceiptResponse
-	1095, // 2703: controlplane.v1.RuntimeWorkService.ResolveEmailReconciliation:output_type -> controlplane.v1.ResolveEmailReconciliationResponse
-	585,  // 2704: controlplane.v1.RuntimeWorkService.ClaimExecution:output_type -> controlplane.v1.ClaimExecutionResponse
-	978,  // 2705: controlplane.v1.RuntimeWorkService.GetRuntimeEnvironmentRoleImageConfiguration:output_type -> controlplane.v1.GetRuntimeEnvironmentRoleImageConfigurationResponse
-	590,  // 2706: controlplane.v1.RuntimeWorkService.ReadExecutionArtifact:output_type -> controlplane.v1.ReadExecutionArtifactResponse
-	592,  // 2707: controlplane.v1.RuntimeWorkService.StreamExecutionArtifact:output_type -> controlplane.v1.StreamExecutionArtifactResponse
-	548,  // 2708: controlplane.v1.RuntimeWorkService.SearchExecutionFiles:output_type -> controlplane.v1.SearchExecutionFilesResponse
-	257,  // 2709: controlplane.v1.RuntimeWorkService.SearchAssistantResources:output_type -> controlplane.v1.SearchAssistantResourcesResponse
-	550,  // 2710: controlplane.v1.RuntimeWorkService.GetExecutionFileMetadata:output_type -> controlplane.v1.GetExecutionFileMetadataResponse
-	552,  // 2711: controlplane.v1.RuntimeWorkService.PreviewExecutionFile:output_type -> controlplane.v1.PreviewExecutionFileResponse
-	554,  // 2712: controlplane.v1.RuntimeWorkService.GetExecutionFileManifest:output_type -> controlplane.v1.GetExecutionFileManifestResponse
-	595,  // 2713: controlplane.v1.RuntimeWorkService.RenewExecution:output_type -> controlplane.v1.RenewExecutionResponse
-	1372, // 2714: controlplane.v1.RuntimeWorkService.ClaimSessionDelivery:output_type -> controlplane.v1.ClaimSessionDeliveryResponse
-	1374, // 2715: controlplane.v1.RuntimeWorkService.AuthorizeSessionDeliveries:output_type -> controlplane.v1.AuthorizeSessionDeliveriesResponse
-	1376, // 2716: controlplane.v1.RuntimeWorkService.AuthorizeRuntimeWebRead:output_type -> controlplane.v1.AuthorizeRuntimeWebReadResponse
-	1380, // 2717: controlplane.v1.RuntimeWorkService.RecordSessionDelivery:output_type -> controlplane.v1.RecordSessionDeliveryResponse
-	598,  // 2718: controlplane.v1.RuntimeWorkService.ReportExecutionProgress:output_type -> controlplane.v1.ReportExecutionProgressResponse
-	1182, // 2719: controlplane.v1.RuntimeWorkService.CommitProviderCredentialRefresh:output_type -> controlplane.v1.CommitProviderCredentialRefreshResponse
-	601,  // 2720: controlplane.v1.RuntimeWorkService.CompleteExecution:output_type -> controlplane.v1.CompleteExecutionResponse
-	603,  // 2721: controlplane.v1.RuntimeWorkService.ObserveWorkspace:output_type -> controlplane.v1.ObserveWorkspaceResponse
-	622,  // 2722: controlplane.v1.RuntimeWorkService.DelegateExecution:output_type -> controlplane.v1.DelegateExecutionResponse
-	635,  // 2723: controlplane.v1.RuntimeWorkService.LaunchWorkflowExecution:output_type -> controlplane.v1.LaunchWorkflowExecutionResponse
-	634,  // 2724: controlplane.v1.RuntimeWorkService.GetExecutionWorkflowCatalog:output_type -> controlplane.v1.GetExecutionWorkflowCatalogResponse
-	625,  // 2725: controlplane.v1.RuntimeWorkService.GetExecutionIntegrationOutcomes:output_type -> controlplane.v1.GetExecutionIntegrationOutcomesResponse
-	637,  // 2726: controlplane.v1.RuntimeWorkService.ProposeAssistantPlan:output_type -> controlplane.v1.ProposeAssistantPlanResponse
-	639,  // 2727: controlplane.v1.RuntimeWorkService.ProposeAssistantMetadata:output_type -> controlplane.v1.ProposeAssistantMetadataResponse
-	641,  // 2728: controlplane.v1.RuntimeWorkService.ProposeRunMetadata:output_type -> controlplane.v1.ProposeRunMetadataResponse
-	643,  // 2729: controlplane.v1.RuntimeWorkService.RecordRunToolCall:output_type -> controlplane.v1.RecordRunToolCallResponse
-	645,  // 2730: controlplane.v1.RuntimeWorkService.ReconcileWarmRuntime:output_type -> controlplane.v1.ReconcileWarmRuntimeResponse
-	647,  // 2731: controlplane.v1.RuntimeWorkService.ReportWarmRuntime:output_type -> controlplane.v1.ReportWarmRuntimeResponse
-	650,  // 2732: controlplane.v1.RuntimeWorkService.ClaimDueSchedules:output_type -> controlplane.v1.ClaimDueSchedulesResponse
-	654,  // 2733: controlplane.v1.RuntimeWorkService.RenewScheduleOccurrence:output_type -> controlplane.v1.RenewScheduleOccurrenceResponse
-	652,  // 2734: controlplane.v1.RuntimeWorkService.MaterializeScheduleOccurrence:output_type -> controlplane.v1.MaterializeScheduleOccurrenceResponse
-	656,  // 2735: controlplane.v1.RuntimeWorkService.FailScheduleOccurrence:output_type -> controlplane.v1.FailScheduleOccurrenceResponse
-	663,  // 2736: controlplane.v1.RuntimeWorkService.ClaimIntegrationConnectionTests:output_type -> controlplane.v1.ClaimIntegrationConnectionTestsResponse
-	980,  // 2737: controlplane.v1.RuntimeWorkService.GetIntegrationConnectionDefinitionConfiguration:output_type -> controlplane.v1.GetIntegrationConnectionDefinitionConfigurationResponse
-	665,  // 2738: controlplane.v1.RuntimeWorkService.CompleteIntegrationConnectionTest:output_type -> controlplane.v1.CompleteIntegrationConnectionTestResponse
-	667,  // 2739: controlplane.v1.RuntimeWorkService.ResolveIntegrationInvocation:output_type -> controlplane.v1.ResolveIntegrationInvocationResponse
-	673,  // 2740: controlplane.v1.RuntimeWorkService.ClaimIntegrationInvocations:output_type -> controlplane.v1.ClaimIntegrationInvocationsResponse
-	670,  // 2741: controlplane.v1.RuntimeWorkService.ClaimSSHComposeInvocations:output_type -> controlplane.v1.ClaimSSHComposeInvocationsResponse
-	1263, // 2742: controlplane.v1.RuntimeWorkService.RenewSSHComposeInvocation:output_type -> controlplane.v1.RenewSSHComposeInvocationResponse
-	675,  // 2743: controlplane.v1.RuntimeWorkService.GetIntegrationInvocation:output_type -> controlplane.v1.GetIntegrationInvocationResponse
-	678,  // 2744: controlplane.v1.RuntimeWorkService.CompleteIntegrationInvocation:output_type -> controlplane.v1.CompleteIntegrationInvocationResponse
-	608,  // 2745: controlplane.v1.SessionArchiveWorkService.ClaimSessionArchiveTasks:output_type -> controlplane.v1.ClaimSessionArchiveTasksResponse
-	610,  // 2746: controlplane.v1.SessionArchiveWorkService.RenewSessionArchiveTask:output_type -> controlplane.v1.RenewSessionArchiveTaskResponse
-	616,  // 2747: controlplane.v1.SessionArchiveWorkService.CompleteSessionSnapshot:output_type -> controlplane.v1.CompleteSessionSnapshotResponse
-	617,  // 2748: controlplane.v1.SessionArchiveWorkService.CompleteSessionRestore:output_type -> controlplane.v1.CompleteSessionRestoreResponse
-	618,  // 2749: controlplane.v1.SessionArchiveWorkService.CompleteSessionPVCDeletion:output_type -> controlplane.v1.CompleteSessionPVCDeletionResponse
-	619,  // 2750: controlplane.v1.SessionArchiveWorkService.CompleteSessionObjectDeletion:output_type -> controlplane.v1.CompleteSessionObjectDeletionResponse
-	620,  // 2751: controlplane.v1.SessionArchiveWorkService.FailSessionArchiveTask:output_type -> controlplane.v1.FailSessionArchiveTaskResponse
-	681,  // 2752: controlplane.v1.InteractionWorkService.ListInteractionSources:output_type -> controlplane.v1.ListInteractionSourcesResponse
-	684,  // 2753: controlplane.v1.InteractionWorkService.ClaimInteractionDeliveries:output_type -> controlplane.v1.ClaimInteractionDeliveriesResponse
-	686,  // 2754: controlplane.v1.InteractionWorkService.CompleteInteractionDelivery:output_type -> controlplane.v1.CompleteInteractionDeliveryResponse
-	1348, // 2755: controlplane.v1.InteractionWorkService.BeginInteractionDelivery:output_type -> controlplane.v1.BeginInteractionDeliveryResponse
-	695,  // 2756: controlplane.v1.InteractionWorkService.AcceptInteractionMessage:output_type -> controlplane.v1.AcceptInteractionMessageResponse
-	1159, // 2757: controlplane.v1.ProviderCredentialMaterializerService.RenewManagedProviderCredential:output_type -> controlplane.v1.RenewManagedProviderCredentialResponse
-	1161, // 2758: controlplane.v1.ProviderCredentialMaterializerService.ObserveManagedProviderCredentialRenewal:output_type -> controlplane.v1.ObserveManagedProviderCredentialRenewalResponse
-	1169, // 2759: controlplane.v1.ProviderCredentialMaterializerService.ObserveProviderModelCatalog:output_type -> controlplane.v1.ObserveProviderModelCatalogResponse
-	1170, // 2760: controlplane.v1.ProviderCredentialMaterializerService.CheckProviderCredentialMaterializerReadiness:output_type -> controlplane.v1.CheckProviderCredentialMaterializerReadinessResponse
-	1172, // 2761: controlplane.v1.ProviderCredentialMaterializerService.StartDeviceAuthorization:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceStartDeviceAuthorizationResponse
-	1176, // 2762: controlplane.v1.ProviderCredentialMaterializerService.ObserveDeviceAuthorization:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationResponse
-	1178, // 2763: controlplane.v1.ProviderCredentialMaterializerService.MaterializeAPIKey:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceMaterializeAPIKeyResponse
-	1180, // 2764: controlplane.v1.ProviderCredentialMaterializerService.DiscardProviderCredentialMaterialization:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceDiscardMaterializationResponse
-	1185, // 2765: controlplane.v1.ProviderCredentialMaterializerService.CleanupProviderCredential:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialResponse
-	1285, // 2766: controlplane.v1.PersonalIntegrationCredentialService.ListPersonalIntegrationConnections:output_type -> controlplane.v1.ListPersonalIntegrationConnectionsResponse
-	1274, // 2767: controlplane.v1.PersonalIntegrationCredentialService.GetPersonalIntegrationCredential:output_type -> controlplane.v1.GetPersonalIntegrationCredentialResponse
-	1276, // 2768: controlplane.v1.PersonalIntegrationCredentialService.CreatePersonalIntegrationCredential:output_type -> controlplane.v1.CreatePersonalIntegrationCredentialResponse
-	1278, // 2769: controlplane.v1.PersonalIntegrationCredentialService.ConfigurePersonalIntegrationCredential:output_type -> controlplane.v1.ConfigurePersonalIntegrationCredentialResponse
-	1280, // 2770: controlplane.v1.PersonalIntegrationCredentialService.RevokePersonalIntegrationCredential:output_type -> controlplane.v1.RevokePersonalIntegrationCredentialResponse
-	1282, // 2771: controlplane.v1.PersonalIntegrationCredentialService.SetIntegrationCredentialPolicy:output_type -> controlplane.v1.SetIntegrationCredentialPolicyResponse
-	1287, // 2772: controlplane.v1.PersonalIntegrationCredentialService.TestPersonalIntegrationCredential:output_type -> controlplane.v1.TestPersonalIntegrationCredentialResponse
-	1289, // 2773: controlplane.v1.PersonalIntegrationCredentialService.ClaimPersonalIntegrationCredentialTests:output_type -> controlplane.v1.ClaimPersonalIntegrationCredentialTestsResponse
-	1291, // 2774: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationCredentialProbe:output_type -> controlplane.v1.BeginPersonalIntegrationCredentialProbeResponse
-	1293, // 2775: controlplane.v1.PersonalIntegrationCredentialService.CompletePersonalIntegrationCredentialTest:output_type -> controlplane.v1.CompletePersonalIntegrationCredentialTestResponse
-	1271, // 2776: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationInvocation:output_type -> controlplane.v1.BeginPersonalIntegrationInvocationResponse
-	2345, // [2345:2777] is the sub-list for method output_type
-	1913, // [1913:2345] is the sub-list for method input_type
-	1913, // [1913:1913] is the sub-list for extension type_name
-	1913, // [1913:1913] is the sub-list for extension extendee
-	0,    // [0:1913] is the sub-list for field type_name
+	1392, // 1910: controlplane.v1.ListSearchServicesResponse.items:type_name -> controlplane.v1.SearchServiceStatus
+	158,  // 1911: controlplane.v1.SetSearchServiceRequest.mutation:type_name -> controlplane.v1.MutationContext
+	1392, // 1912: controlplane.v1.SetSearchServiceResponse.status:type_name -> controlplane.v1.SearchServiceStatus
+	219,  // 1913: controlplane.v1.IntegrationConfigurationField.LocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
+	219,  // 1914: controlplane.v1.IntegrationDefinition.CredentialLocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
+	219,  // 1915: controlplane.v1.IntegrationConnection.CredentialLocalizedEntry.value:type_name -> controlplane.v1.IntegrationFieldDisplay
+	1055, // 1916: controlplane.v1.PlatformQueryService.ListEmailMailboxConfigurations:input_type -> controlplane.v1.ListEmailMailboxConfigurationsRequest
+	1057, // 1917: controlplane.v1.PlatformQueryService.GetEmailMailboxConfiguration:input_type -> controlplane.v1.GetEmailMailboxConfigurationRequest
+	1059, // 1918: controlplane.v1.PlatformQueryService.ListEmailMailboxCredentials:input_type -> controlplane.v1.ListEmailMailboxCredentialsRequest
+	1061, // 1919: controlplane.v1.PlatformQueryService.GetEmailMailboxCredentialReceipt:input_type -> controlplane.v1.GetEmailMailboxCredentialReceiptRequest
+	1063, // 1920: controlplane.v1.PlatformQueryService.PreviewEmailMailboxConfiguration:input_type -> controlplane.v1.PreviewEmailMailboxConfigurationRequest
+	839,  // 1921: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraftImpact:input_type -> controlplane.v1.GetRuntimeSecretDraftImpactRequest
+	728,  // 1922: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraft:input_type -> controlplane.v1.GetRuntimeSecretDraftRequest
+	530,  // 1923: controlplane.v1.PlatformQueryService.GetRuntimeRevisionDiff:input_type -> controlplane.v1.GetRuntimeRevisionDiffRequest
+	1096, // 1924: controlplane.v1.PlatformQueryService.GetEmailEffectReceipt:input_type -> controlplane.v1.GetEmailEffectReceiptRequest
+	1102, // 1925: controlplane.v1.PlatformQueryService.ListSkillBundles:input_type -> controlplane.v1.ListSkillBundlesRequest
+	1104, // 1926: controlplane.v1.PlatformQueryService.GetSkillBundle:input_type -> controlplane.v1.GetSkillBundleRequest
+	1106, // 1927: controlplane.v1.PlatformQueryService.ListSkillBundleRevisions:input_type -> controlplane.v1.ListSkillBundleRevisionsRequest
+	1108, // 1928: controlplane.v1.PlatformQueryService.ListMemoryRecords:input_type -> controlplane.v1.ListMemoryRecordsRequest
+	1110, // 1929: controlplane.v1.PlatformQueryService.GetMemoryRecord:input_type -> controlplane.v1.GetMemoryRecordRequest
+	1112, // 1930: controlplane.v1.PlatformQueryService.ListMemoryRecordRevisions:input_type -> controlplane.v1.ListMemoryRecordRevisionsRequest
+	243,  // 1931: controlplane.v1.PlatformQueryService.GetBootstrapState:input_type -> controlplane.v1.GetBootstrapStateRequest
+	245,  // 1932: controlplane.v1.PlatformQueryService.GetPlatformEventCursor:input_type -> controlplane.v1.GetPlatformEventCursorRequest
+	247,  // 1933: controlplane.v1.PlatformQueryService.GetOverview:input_type -> controlplane.v1.GetOverviewRequest
+	249,  // 1934: controlplane.v1.PlatformQueryService.ListPlatformCapabilities:input_type -> controlplane.v1.ListPlatformCapabilitiesRequest
+	251,  // 1935: controlplane.v1.PlatformQueryService.ListRuntimeSelections:input_type -> controlplane.v1.ListRuntimeSelectionsRequest
+	254,  // 1936: controlplane.v1.PlatformQueryService.SearchPlatform:input_type -> controlplane.v1.SearchPlatformRequest
+	273,  // 1937: controlplane.v1.PlatformQueryService.ListVFSNodes:input_type -> controlplane.v1.ListVFSNodesRequest
+	276,  // 1938: controlplane.v1.PlatformQueryService.SearchVFS:input_type -> controlplane.v1.SearchVFSRequest
+	278,  // 1939: controlplane.v1.PlatformQueryService.ListProjects:input_type -> controlplane.v1.ListProjectsRequest
+	280,  // 1940: controlplane.v1.PlatformQueryService.ListTrashedProjects:input_type -> controlplane.v1.ListTrashedProjectsRequest
+	299,  // 1941: controlplane.v1.PlatformQueryService.GetProjectPurgeRecovery:input_type -> controlplane.v1.GetProjectPurgeRecoveryRequest
+	282,  // 1942: controlplane.v1.PlatformQueryService.GetProject:input_type -> controlplane.v1.GetProjectRequest
+	303,  // 1943: controlplane.v1.PlatformQueryService.ListPlatformMemberships:input_type -> controlplane.v1.ListPlatformMembershipsRequest
+	305,  // 1944: controlplane.v1.PlatformQueryService.ListPlatformMembershipCandidates:input_type -> controlplane.v1.ListPlatformMembershipCandidatesRequest
+	313,  // 1945: controlplane.v1.PlatformQueryService.ListProjectMemberships:input_type -> controlplane.v1.ListProjectMembershipsRequest
+	315,  // 1946: controlplane.v1.PlatformQueryService.ListProjectMembershipCandidates:input_type -> controlplane.v1.ListProjectMembershipCandidatesRequest
+	323,  // 1947: controlplane.v1.PlatformQueryService.ListAgents:input_type -> controlplane.v1.ListAgentsRequest
+	325,  // 1948: controlplane.v1.PlatformQueryService.GetAgent:input_type -> controlplane.v1.GetAgentRequest
+	696,  // 1949: controlplane.v1.PlatformQueryService.ListAgentInstructionVersions:input_type -> controlplane.v1.ListAgentInstructionVersionsRequest
+	347,  // 1950: controlplane.v1.PlatformQueryService.ListWorkflows:input_type -> controlplane.v1.ListWorkflowsRequest
+	349,  // 1951: controlplane.v1.PlatformQueryService.GetWorkflow:input_type -> controlplane.v1.GetWorkflowRequest
+	361,  // 1952: controlplane.v1.PlatformQueryService.ListRuns:input_type -> controlplane.v1.ListRunsRequest
+	365,  // 1953: controlplane.v1.PlatformQueryService.ListChatPins:input_type -> controlplane.v1.ListChatPinsRequest
+	1362, // 1954: controlplane.v1.PlatformQueryService.ListWorkMessages:input_type -> controlplane.v1.ListWorkMessagesRequest
+	372,  // 1955: controlplane.v1.PlatformQueryService.GetRun:input_type -> controlplane.v1.GetRunRequest
+	374,  // 1956: controlplane.v1.PlatformQueryService.GetRunGraph:input_type -> controlplane.v1.GetRunGraphRequest
+	376,  // 1957: controlplane.v1.PlatformQueryService.ListRunEvents:input_type -> controlplane.v1.ListRunEventsRequest
+	377,  // 1958: controlplane.v1.PlatformQueryService.GetRunModelInputs:input_type -> controlplane.v1.GetRunModelInputsRequest
+	390,  // 1959: controlplane.v1.PlatformQueryService.ListOwnerGates:input_type -> controlplane.v1.ListOwnerGatesRequest
+	1297, // 1960: controlplane.v1.PlatformQueryService.ListIntegrationApprovalConsents:input_type -> controlplane.v1.ListIntegrationApprovalConsentsRequest
+	392,  // 1961: controlplane.v1.PlatformQueryService.GetOwnerGate:input_type -> controlplane.v1.GetOwnerGateRequest
+	397,  // 1962: controlplane.v1.PlatformQueryService.ListArtifacts:input_type -> controlplane.v1.ListArtifactsRequest
+	399,  // 1963: controlplane.v1.PlatformQueryService.GetArtifact:input_type -> controlplane.v1.GetArtifactRequest
+	206,  // 1964: controlplane.v1.PlatformQueryService.ListArtifactRevisions:input_type -> controlplane.v1.ListArtifactRevisionsRequest
+	208,  // 1965: controlplane.v1.PlatformQueryService.GetArtifactRevision:input_type -> controlplane.v1.GetArtifactRevisionRequest
+	941,  // 1966: controlplane.v1.PlatformQueryService.GetArtifactImpact:input_type -> controlplane.v1.GetArtifactImpactRequest
+	401,  // 1967: controlplane.v1.PlatformQueryService.GetAttachmentSet:input_type -> controlplane.v1.GetAttachmentSetRequest
+	432,  // 1968: controlplane.v1.PlatformQueryService.ListSchedules:input_type -> controlplane.v1.ListSchedulesRequest
+	698,  // 1969: controlplane.v1.PlatformQueryService.GetSchedule:input_type -> controlplane.v1.GetScheduleRequest
+	933,  // 1970: controlplane.v1.PlatformQueryService.ListScheduleRevisions:input_type -> controlplane.v1.ListScheduleRevisionsRequest
+	935,  // 1971: controlplane.v1.PlatformQueryService.ListScheduleRuns:input_type -> controlplane.v1.ListScheduleRunsRequest
+	657,  // 1972: controlplane.v1.PlatformQueryService.PreviewSchedule:input_type -> controlplane.v1.PreviewScheduleRequest
+	906,  // 1973: controlplane.v1.PlatformQueryService.ListProviderAccounts:input_type -> controlplane.v1.ListProviderAccountsRequest
+	1313, // 1974: controlplane.v1.PlatformQueryService.ListProviderModelOffers:input_type -> controlplane.v1.ListProviderModelOffersRequest
+	908,  // 1975: controlplane.v1.PlatformQueryService.GetProviderAccount:input_type -> controlplane.v1.GetProviderAccountRequest
+	901,  // 1976: controlplane.v1.PlatformQueryService.ListProviderAccountBlockers:input_type -> controlplane.v1.ListProviderAccountBlockersRequest
+	440,  // 1977: controlplane.v1.PlatformQueryService.ListIntegrationDefinitions:input_type -> controlplane.v1.ListIntegrationDefinitionsRequest
+	442,  // 1978: controlplane.v1.PlatformQueryService.ListIntegrationConnections:input_type -> controlplane.v1.ListIntegrationConnectionsRequest
+	450,  // 1979: controlplane.v1.PlatformQueryService.ListIntegrationGrantConnectionCandidates:input_type -> controlplane.v1.ListIntegrationGrantConnectionCandidatesRequest
+	452,  // 1980: controlplane.v1.PlatformQueryService.ListIntegrationGrantProjectCandidates:input_type -> controlplane.v1.ListIntegrationGrantProjectCandidatesRequest
+	454,  // 1981: controlplane.v1.PlatformQueryService.ListIntegrationGrantRecipientCandidates:input_type -> controlplane.v1.ListIntegrationGrantRecipientCandidatesRequest
+	456,  // 1982: controlplane.v1.PlatformQueryService.ListIntegrationGrantCapabilityCandidates:input_type -> controlplane.v1.ListIntegrationGrantCapabilityCandidatesRequest
+	480,  // 1983: controlplane.v1.PlatformQueryService.GetSystemAssistantIntegrationGrantCandidates:input_type -> controlplane.v1.GetSystemAssistantIntegrationGrantCandidatesRequest
+	481,  // 1984: controlplane.v1.PlatformQueryService.GetProjectAssistantIntegrationGrantCandidates:input_type -> controlplane.v1.GetProjectAssistantIntegrationGrantCandidatesRequest
+	458,  // 1985: controlplane.v1.PlatformQueryService.GetIntegrationConnection:input_type -> controlplane.v1.GetIntegrationConnectionRequest
+	1324, // 1986: controlplane.v1.PlatformQueryService.GetTelegramSubscription:input_type -> controlplane.v1.GetTelegramSubscriptionRequest
+	1327, // 1987: controlplane.v1.PlatformQueryService.GetMattermostSubscription:input_type -> controlplane.v1.GetMattermostSubscriptionRequest
+	1335, // 1988: controlplane.v1.PlatformQueryService.GetPersonalTelegramDestination:input_type -> controlplane.v1.GetPersonalTelegramDestinationRequest
+	1343, // 1989: controlplane.v1.PlatformQueryService.ListInteractionDeliveries:input_type -> controlplane.v1.ListInteractionDeliveriesRequest
+	1393, // 1990: controlplane.v1.PlatformQueryService.ListSearchServices:input_type -> controlplane.v1.ListSearchServicesRequest
+	523,  // 1991: controlplane.v1.PlatformQueryService.GetAdministration:input_type -> controlplane.v1.GetAdministrationRequest
+	525,  // 1992: controlplane.v1.PlatformQueryService.ListAuditEvents:input_type -> controlplane.v1.ListAuditEventsRequest
+	702,  // 1993: controlplane.v1.PlatformQueryService.GetAgentRuntimeConfiguration:input_type -> controlplane.v1.GetAgentRuntimeConfigurationRequest
+	704,  // 1994: controlplane.v1.PlatformQueryService.GetAgentEffectiveCapabilities:input_type -> controlplane.v1.GetAgentEffectiveCapabilitiesRequest
+	706,  // 1995: controlplane.v1.PlatformQueryService.ListArtifactBindingTargets:input_type -> controlplane.v1.ListArtifactBindingTargetsRequest
+	708,  // 1996: controlplane.v1.PlatformQueryService.GetRunAttachmentEligibility:input_type -> controlplane.v1.GetRunAttachmentEligibilityRequest
+	712,  // 1997: controlplane.v1.PlatformQueryService.ListConfigOverlayRevisions:input_type -> controlplane.v1.ListConfigOverlayRevisionsRequest
+	714,  // 1998: controlplane.v1.PlatformQueryService.GetConfigOverlayRevision:input_type -> controlplane.v1.GetConfigOverlayRevisionRequest
+	716,  // 1999: controlplane.v1.PlatformQueryService.ListAgentRuntimeConfigurationVersions:input_type -> controlplane.v1.ListAgentRuntimeConfigurationVersionsRequest
+	718,  // 2000: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentSets:input_type -> controlplane.v1.ListRuntimeEnvironmentSetsRequest
+	720,  // 2001: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentSet:input_type -> controlplane.v1.GetRuntimeEnvironmentSetRequest
+	722,  // 2002: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentVersions:input_type -> controlplane.v1.ListRuntimeEnvironmentVersionsRequest
+	869,  // 2003: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentReadiness:input_type -> controlplane.v1.GetRuntimeEnvironmentReadinessRequest
+	871,  // 2004: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentAgents:input_type -> controlplane.v1.ListRuntimeEnvironmentAgentsRequest
+	724,  // 2005: controlplane.v1.PlatformQueryService.ListTemplateVariables:input_type -> controlplane.v1.ListTemplateVariablesRequest
+	882,  // 2006: controlplane.v1.PlatformQueryService.ListProviderDefinitions:input_type -> controlplane.v1.ListProviderDefinitionsRequest
+	1386, // 2007: controlplane.v1.PlatformQueryService.ListProviderRouteRegistrations:input_type -> controlplane.v1.ListProviderRouteRegistrationsRequest
+	1319, // 2008: controlplane.v1.PlatformQueryService.ListModelDiscovery:input_type -> controlplane.v1.ListModelDiscoveryRequest
+	885,  // 2009: controlplane.v1.PlatformQueryService.ListModelCapabilities:input_type -> controlplane.v1.ListModelCapabilitiesRequest
+	890,  // 2010: controlplane.v1.PlatformQueryService.ListRoleImageRecipeRevisions:input_type -> controlplane.v1.ListRoleImageRecipeRevisionsRequest
+	948,  // 2011: controlplane.v1.PlatformQueryService.ValidatePromptTemplate:input_type -> controlplane.v1.ValidatePromptTemplateRequest
+	950,  // 2012: controlplane.v1.PlatformQueryService.PreviewPromptTemplate:input_type -> controlplane.v1.PreviewPromptTemplateRequest
+	756,  // 2013: controlplane.v1.PlatformQueryService.ListRuntimeSecrets:input_type -> controlplane.v1.ListRuntimeSecretsRequest
+	758,  // 2014: controlplane.v1.PlatformQueryService.ListOrganizationRuntimeSecrets:input_type -> controlplane.v1.ListOrganizationRuntimeSecretsRequest
+	762,  // 2015: controlplane.v1.PlatformQueryService.GetRuntimeSecret:input_type -> controlplane.v1.GetRuntimeSecretRequest
+	1033, // 2016: controlplane.v1.PlatformQueryService.ListManagedConfigurationHistory:input_type -> controlplane.v1.ListManagedConfigurationHistoryRequest
+	1034, // 2017: controlplane.v1.PlatformQueryService.ListManagedConfigurations:input_type -> controlplane.v1.ListManagedConfigurationsRequest
+	1037, // 2018: controlplane.v1.PlatformQueryService.GetManagedConfigurationImpact:input_type -> controlplane.v1.GetManagedConfigurationImpactRequest
+	1011, // 2019: controlplane.v1.PlatformQueryService.GetRoleImageImpactPlan:input_type -> controlplane.v1.GetRoleImageImpactPlanRequest
+	1007, // 2020: controlplane.v1.PlatformQueryService.GetRevisionImpactPlan:input_type -> controlplane.v1.GetRevisionImpactPlanRequest
+	1231, // 2021: controlplane.v1.PlatformQueryService.GetManagedConfigurationGitWriteBack:input_type -> controlplane.v1.GetManagedConfigurationGitWriteBackRequest
+	1233, // 2022: controlplane.v1.PlatformQueryService.ListManagedConfigurationGitWriteBacks:input_type -> controlplane.v1.ListManagedConfigurationGitWriteBacksRequest
+	1152, // 2023: controlplane.v1.PlatformQueryService.GetSystemSTTConfiguration:input_type -> controlplane.v1.GetSystemSTTConfigurationRequest
+	801,  // 2024: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentDraft:input_type -> controlplane.v1.GetRuntimeEnvironmentDraftRequest
+	823,  // 2025: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentImpact:input_type -> controlplane.v1.GetRuntimeEnvironmentImpactRequest
+	842,  // 2026: controlplane.v1.PlatformQueryService.GetRuntimeSecretImpact:input_type -> controlplane.v1.GetRuntimeSecretImpactRequest
+	693,  // 2027: controlplane.v1.PlatformQueryService.ListInteractionIdentities:input_type -> controlplane.v1.ListInteractionIdentitiesRequest
+	1351, // 2028: controlplane.v1.PlatformQueryService.GetBranding:input_type -> controlplane.v1.GetBrandingRequest
+	1360, // 2029: controlplane.v1.PlatformQueryService.PreviewRunFileRead:input_type -> controlplane.v1.PreviewRunFileReadRequest
+	367,  // 2030: controlplane.v1.PlatformCommandService.ReplaceChatPins:input_type -> controlplane.v1.ReplaceChatPinsRequest
+	1364, // 2031: controlplane.v1.PlatformCommandService.SendWorkMessage:input_type -> controlplane.v1.SendWorkMessageRequest
+	1367, // 2032: controlplane.v1.PlatformCommandService.CancelWorkMessage:input_type -> controlplane.v1.CancelWorkMessageRequest
+	1065, // 2033: controlplane.v1.PlatformCommandService.CreateEmailMailboxDraft:input_type -> controlplane.v1.CreateEmailMailboxDraftRequest
+	1067, // 2034: controlplane.v1.PlatformCommandService.SaveEmailMailboxDraft:input_type -> controlplane.v1.SaveEmailMailboxDraftRequest
+	1069, // 2035: controlplane.v1.PlatformCommandService.ValidateEmailMailboxDraft:input_type -> controlplane.v1.ValidateEmailMailboxDraftRequest
+	1071, // 2036: controlplane.v1.PlatformCommandService.PublishEmailMailboxDraft:input_type -> controlplane.v1.PublishEmailMailboxDraftRequest
+	1073, // 2037: controlplane.v1.PlatformCommandService.DiscardEmailMailboxDraft:input_type -> controlplane.v1.DiscardEmailMailboxDraftRequest
+	1075, // 2038: controlplane.v1.PlatformCommandService.BindEmailMailboxConfiguration:input_type -> controlplane.v1.BindEmailMailboxConfigurationRequest
+	1077, // 2039: controlplane.v1.PlatformCommandService.UnbindEmailMailboxConfiguration:input_type -> controlplane.v1.UnbindEmailMailboxConfigurationRequest
+	837,  // 2040: controlplane.v1.PlatformCommandService.PrepareRuntimeSecretDraftImpact:input_type -> controlplane.v1.PrepareRuntimeSecretDraftImpactRequest
+	730,  // 2041: controlplane.v1.PlatformCommandService.PrepareSaveRuntimeSecretDraft:input_type -> controlplane.v1.PrepareSaveRuntimeSecretDraftRequest
+	760,  // 2042: controlplane.v1.PlatformCommandService.PrepareOrganizationRuntimeSecretDraft:input_type -> controlplane.v1.PrepareOrganizationRuntimeSecretDraftRequest
+	732,  // 2043: controlplane.v1.PlatformCommandService.PrepareValidateRuntimeSecretDraft:input_type -> controlplane.v1.PrepareValidateRuntimeSecretDraftRequest
+	734,  // 2044: controlplane.v1.PlatformCommandService.PreparePublishRuntimeSecretDraft:input_type -> controlplane.v1.PreparePublishRuntimeSecretDraftRequest
+	736,  // 2045: controlplane.v1.PlatformCommandService.PrepareDiscardRuntimeSecretDraft:input_type -> controlplane.v1.PrepareDiscardRuntimeSecretDraftRequest
+	555,  // 2046: controlplane.v1.PlatformCommandService.SavePromptTemplateDraft:input_type -> controlplane.v1.SavePromptTemplateDraftRequest
+	557,  // 2047: controlplane.v1.PlatformCommandService.DiscardPromptTemplateDraft:input_type -> controlplane.v1.DiscardPromptTemplateDraftRequest
+	559,  // 2048: controlplane.v1.PlatformCommandService.SaveRoleImageRevisionDraft:input_type -> controlplane.v1.SaveRoleImageRevisionDraftRequest
+	561,  // 2049: controlplane.v1.PlatformCommandService.DiscardRoleImageRevisionDraft:input_type -> controlplane.v1.DiscardRoleImageRevisionDraftRequest
+	563,  // 2050: controlplane.v1.PlatformCommandService.SaveIntegrationDefinitionDraft:input_type -> controlplane.v1.SaveIntegrationDefinitionDraftRequest
+	565,  // 2051: controlplane.v1.PlatformCommandService.DiscardIntegrationDefinitionDraft:input_type -> controlplane.v1.DiscardIntegrationDefinitionDraftRequest
+	567,  // 2052: controlplane.v1.PlatformCommandService.SaveSystemSTTConfigurationDraft:input_type -> controlplane.v1.SaveSystemSTTConfigurationDraftRequest
+	569,  // 2053: controlplane.v1.PlatformCommandService.DiscardSystemSTTConfigurationDraft:input_type -> controlplane.v1.DiscardSystemSTTConfigurationDraftRequest
+	1092, // 2054: controlplane.v1.PlatformCommandService.ReconcileEmailEffect:input_type -> controlplane.v1.ReconcileEmailEffectRequest
+	1082, // 2055: controlplane.v1.PlatformCommandService.ConfigureEmailMailboxCredential:input_type -> controlplane.v1.ConfigureEmailMailboxCredentialRequest
+	1114, // 2056: controlplane.v1.PlatformCommandService.CreateSkillBundleDraft:input_type -> controlplane.v1.CreateSkillBundleDraftRequest
+	1115, // 2057: controlplane.v1.PlatformCommandService.SaveSkillBundleDraft:input_type -> controlplane.v1.SaveSkillBundleDraftRequest
+	1119, // 2058: controlplane.v1.PlatformCommandService.ValidateSkillBundleDraft:input_type -> controlplane.v1.ValidateSkillBundleDraftRequest
+	1116, // 2059: controlplane.v1.PlatformCommandService.ReviewSkillBundleDraft:input_type -> controlplane.v1.ReviewSkillBundleDraftRequest
+	1120, // 2060: controlplane.v1.PlatformCommandService.PublishSkillBundleDraft:input_type -> controlplane.v1.PublishSkillBundleDraftRequest
+	1121, // 2061: controlplane.v1.PlatformCommandService.DiscardSkillBundleDraft:input_type -> controlplane.v1.DiscardSkillBundleDraftRequest
+	1122, // 2062: controlplane.v1.PlatformCommandService.ArchiveSkillBundle:input_type -> controlplane.v1.ArchiveSkillBundleRequest
+	1123, // 2063: controlplane.v1.PlatformCommandService.RestoreSkillBundle:input_type -> controlplane.v1.RestoreSkillBundleRequest
+	1124, // 2064: controlplane.v1.PlatformCommandService.PurgeSkillBundle:input_type -> controlplane.v1.PurgeSkillBundleRequest
+	1125, // 2065: controlplane.v1.PlatformCommandService.BindAgentSkillBundle:input_type -> controlplane.v1.BindAgentSkillBundleRequest
+	1127, // 2066: controlplane.v1.PlatformCommandService.UnbindAgentSkillBundle:input_type -> controlplane.v1.UnbindAgentSkillBundleRequest
+	1117, // 2067: controlplane.v1.PlatformCommandService.CreateMemoryRecord:input_type -> controlplane.v1.CreateMemoryRecordRequest
+	1118, // 2068: controlplane.v1.PlatformCommandService.ReviseMemoryRecord:input_type -> controlplane.v1.ReviseMemoryRecordRequest
+	1129, // 2069: controlplane.v1.PlatformCommandService.ArchiveMemoryRecord:input_type -> controlplane.v1.ArchiveMemoryRecordRequest
+	1130, // 2070: controlplane.v1.PlatformCommandService.RestoreMemoryRecord:input_type -> controlplane.v1.RestoreMemoryRecordRequest
+	1131, // 2071: controlplane.v1.PlatformCommandService.PurgeMemoryRecord:input_type -> controlplane.v1.PurgeMemoryRecordRequest
+	1132, // 2072: controlplane.v1.PlatformCommandService.BindAgentMemoryRecord:input_type -> controlplane.v1.BindAgentMemoryRecordRequest
+	1134, // 2073: controlplane.v1.PlatformCommandService.UnbindAgentMemoryRecord:input_type -> controlplane.v1.UnbindAgentMemoryRecordRequest
+	803,  // 2074: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentDraft:input_type -> controlplane.v1.CreateRuntimeEnvironmentDraftRequest
+	805,  // 2075: controlplane.v1.PlatformCommandService.CreateOrganizationRuntimeEnvironmentDraft:input_type -> controlplane.v1.CreateOrganizationRuntimeEnvironmentDraftRequest
+	807,  // 2076: controlplane.v1.PlatformCommandService.SaveRuntimeEnvironmentDraft:input_type -> controlplane.v1.SaveRuntimeEnvironmentDraftRequest
+	809,  // 2077: controlplane.v1.PlatformCommandService.ValidateRuntimeEnvironmentDraft:input_type -> controlplane.v1.ValidateRuntimeEnvironmentDraftRequest
+	811,  // 2078: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentDraft:input_type -> controlplane.v1.PublishRuntimeEnvironmentDraftRequest
+	813,  // 2079: controlplane.v1.PlatformCommandService.DiscardRuntimeEnvironmentDraft:input_type -> controlplane.v1.DiscardRuntimeEnvironmentDraftRequest
+	825,  // 2080: controlplane.v1.PlatformCommandService.RebindRuntimeEnvironment:input_type -> controlplane.v1.RebindRuntimeEnvironmentRequest
+	845,  // 2081: controlplane.v1.PlatformCommandService.RebindRuntimeSecret:input_type -> controlplane.v1.RebindRuntimeSecretRequest
+	689,  // 2082: controlplane.v1.PlatformCommandService.BindInteractionIdentity:input_type -> controlplane.v1.BindInteractionIdentityRequest
+	691,  // 2083: controlplane.v1.PlatformCommandService.RevokeInteractionIdentity:input_type -> controlplane.v1.RevokeInteractionIdentityRequest
+	521,  // 2084: controlplane.v1.PlatformCommandService.CompleteOnboarding:input_type -> controlplane.v1.CompleteOnboardingRequest
+	284,  // 2085: controlplane.v1.PlatformCommandService.CreateProject:input_type -> controlplane.v1.CreateProjectRequest
+	286,  // 2086: controlplane.v1.PlatformCommandService.UpdateProject:input_type -> controlplane.v1.UpdateProjectRequest
+	288,  // 2087: controlplane.v1.PlatformCommandService.SetProjectIcon:input_type -> controlplane.v1.SetProjectIconRequest
+	290,  // 2088: controlplane.v1.PlatformCommandService.SetWorkflowIcon:input_type -> controlplane.v1.SetWorkflowIconRequest
+	292,  // 2089: controlplane.v1.PlatformCommandService.TrashProject:input_type -> controlplane.v1.TrashProjectRequest
+	294,  // 2090: controlplane.v1.PlatformCommandService.RestoreProject:input_type -> controlplane.v1.RestoreProjectRequest
+	296,  // 2091: controlplane.v1.PlatformCommandService.PurgeProject:input_type -> controlplane.v1.PurgeProjectRequest
+	301,  // 2092: controlplane.v1.PlatformCommandService.ResolveProjectPurgeRecovery:input_type -> controlplane.v1.ResolveProjectPurgeRecoveryRequest
+	307,  // 2093: controlplane.v1.PlatformCommandService.AddPlatformMembership:input_type -> controlplane.v1.AddPlatformMembershipRequest
+	309,  // 2094: controlplane.v1.PlatformCommandService.ChangePlatformMembership:input_type -> controlplane.v1.ChangePlatformMembershipRequest
+	311,  // 2095: controlplane.v1.PlatformCommandService.RemovePlatformMembership:input_type -> controlplane.v1.RemovePlatformMembershipRequest
+	317,  // 2096: controlplane.v1.PlatformCommandService.AddProjectMembership:input_type -> controlplane.v1.AddProjectMembershipRequest
+	319,  // 2097: controlplane.v1.PlatformCommandService.ChangeProjectMembership:input_type -> controlplane.v1.ChangeProjectMembershipRequest
+	321,  // 2098: controlplane.v1.PlatformCommandService.RemoveProjectMembership:input_type -> controlplane.v1.RemoveProjectMembershipRequest
+	327,  // 2099: controlplane.v1.PlatformCommandService.CreateAgent:input_type -> controlplane.v1.CreateAgentRequest
+	329,  // 2100: controlplane.v1.PlatformCommandService.UpdateAgent:input_type -> controlplane.v1.UpdateAgentRequest
+	331,  // 2101: controlplane.v1.PlatformCommandService.SetAgentEnabled:input_type -> controlplane.v1.SetAgentEnabledRequest
+	333,  // 2102: controlplane.v1.PlatformCommandService.ArchiveAgent:input_type -> controlplane.v1.ArchiveAgentRequest
+	943,  // 2103: controlplane.v1.PlatformCommandService.SetAgentAvatar:input_type -> controlplane.v1.SetAgentAvatarRequest
+	945,  // 2104: controlplane.v1.PlatformCommandService.RemoveAgentAvatar:input_type -> controlplane.v1.RemoveAgentAvatarRequest
+	335,  // 2105: controlplane.v1.PlatformCommandService.CreateInstructionDraft:input_type -> controlplane.v1.CreateInstructionDraftRequest
+	337,  // 2106: controlplane.v1.PlatformCommandService.ValidateInstructionDraft:input_type -> controlplane.v1.ValidateInstructionDraftRequest
+	339,  // 2107: controlplane.v1.PlatformCommandService.PublishInstructionDraft:input_type -> controlplane.v1.PublishInstructionDraftRequest
+	341,  // 2108: controlplane.v1.PlatformCommandService.RollbackInstructions:input_type -> controlplane.v1.RollbackInstructionsRequest
+	343,  // 2109: controlplane.v1.PlatformCommandService.ChangeAgentCapability:input_type -> controlplane.v1.ChangeAgentCapabilityRequest
+	345,  // 2110: controlplane.v1.PlatformCommandService.ChangeAgentIntegrationGrant:input_type -> controlplane.v1.ChangeAgentIntegrationGrantRequest
+	351,  // 2111: controlplane.v1.PlatformCommandService.CreateWorkflow:input_type -> controlplane.v1.CreateWorkflowRequest
+	353,  // 2112: controlplane.v1.PlatformCommandService.UpdateWorkflowDraft:input_type -> controlplane.v1.UpdateWorkflowDraftRequest
+	355,  // 2113: controlplane.v1.PlatformCommandService.ValidateWorkflowDraft:input_type -> controlplane.v1.ValidateWorkflowDraftRequest
+	357,  // 2114: controlplane.v1.PlatformCommandService.PublishWorkflowDraft:input_type -> controlplane.v1.PublishWorkflowDraftRequest
+	359,  // 2115: controlplane.v1.PlatformCommandService.ArchiveWorkflow:input_type -> controlplane.v1.ArchiveWorkflowRequest
+	382,  // 2116: controlplane.v1.PlatformCommandService.LaunchRun:input_type -> controlplane.v1.LaunchRunRequest
+	384,  // 2117: controlplane.v1.PlatformCommandService.AddSessionTurn:input_type -> controlplane.v1.AddSessionTurnRequest
+	386,  // 2118: controlplane.v1.PlatformCommandService.CancelRun:input_type -> controlplane.v1.CancelRunRequest
+	388,  // 2119: controlplane.v1.PlatformCommandService.RetryRun:input_type -> controlplane.v1.RetryRunRequest
+	394,  // 2120: controlplane.v1.PlatformCommandService.ResolveOwnerGate:input_type -> controlplane.v1.ResolveOwnerGateRequest
+	1299, // 2121: controlplane.v1.PlatformCommandService.RevokeIntegrationApprovalConsent:input_type -> controlplane.v1.RevokeIntegrationApprovalConsentRequest
+	418,  // 2122: controlplane.v1.PlatformCommandService.UploadAgentAvatar:input_type -> controlplane.v1.UploadAgentAvatarRequest
+	415,  // 2123: controlplane.v1.PlatformCommandService.UploadArtifact:input_type -> controlplane.v1.UploadArtifactRequest
+	420,  // 2124: controlplane.v1.PlatformCommandService.UploadOrganizationArtifact:input_type -> controlplane.v1.UploadOrganizationArtifactRequest
+	422,  // 2125: controlplane.v1.PlatformCommandService.DownloadArtifact:input_type -> controlplane.v1.DownloadArtifactRequest
+	210,  // 2126: controlplane.v1.PlatformCommandService.DownloadArtifactRevision:input_type -> controlplane.v1.DownloadArtifactRevisionRequest
+	424,  // 2127: controlplane.v1.PlatformCommandService.ChangeArtifactBinding:input_type -> controlplane.v1.ChangeArtifactBindingRequest
+	426,  // 2128: controlplane.v1.PlatformCommandService.DeleteArtifact:input_type -> controlplane.v1.DeleteArtifactRequest
+	428,  // 2129: controlplane.v1.PlatformCommandService.RestoreArtifact:input_type -> controlplane.v1.RestoreArtifactRequest
+	430,  // 2130: controlplane.v1.PlatformCommandService.PurgeArtifact:input_type -> controlplane.v1.PurgeArtifactRequest
+	403,  // 2131: controlplane.v1.PlatformCommandService.CreateAttachmentSetDraft:input_type -> controlplane.v1.CreateAttachmentSetDraftRequest
+	405,  // 2132: controlplane.v1.PlatformCommandService.CreateOrganizationAttachmentSetDraft:input_type -> controlplane.v1.CreateOrganizationAttachmentSetDraftRequest
+	407,  // 2133: controlplane.v1.PlatformCommandService.AddAttachmentSetItems:input_type -> controlplane.v1.AddAttachmentSetItemsRequest
+	409,  // 2134: controlplane.v1.PlatformCommandService.RemoveAttachmentSetItems:input_type -> controlplane.v1.RemoveAttachmentSetItemsRequest
+	411,  // 2135: controlplane.v1.PlatformCommandService.FinalizeAttachmentSet:input_type -> controlplane.v1.FinalizeAttachmentSetRequest
+	434,  // 2136: controlplane.v1.PlatformCommandService.CreateSchedule:input_type -> controlplane.v1.CreateScheduleRequest
+	436,  // 2137: controlplane.v1.PlatformCommandService.UpdateSchedule:input_type -> controlplane.v1.UpdateScheduleRequest
+	438,  // 2138: controlplane.v1.PlatformCommandService.SetScheduleEnabled:input_type -> controlplane.v1.SetScheduleEnabledRequest
+	700,  // 2139: controlplane.v1.PlatformCommandService.ArchiveSchedule:input_type -> controlplane.v1.ArchiveScheduleRequest
+	937,  // 2140: controlplane.v1.PlatformCommandService.DeleteSchedule:input_type -> controlplane.v1.DeleteScheduleRequest
+	910,  // 2141: controlplane.v1.PlatformCommandService.CreateProviderAccount:input_type -> controlplane.v1.CreateProviderAccountRequest
+	1388, // 2142: controlplane.v1.PlatformCommandService.SubmitProviderRouteRegistration:input_type -> controlplane.v1.SubmitProviderRouteRegistrationRequest
+	1390, // 2143: controlplane.v1.PlatformCommandService.CancelProviderRouteRegistration:input_type -> controlplane.v1.CancelProviderRouteRegistrationRequest
+	1315, // 2144: controlplane.v1.PlatformCommandService.CreateProviderModelOffer:input_type -> controlplane.v1.CreateProviderModelOfferRequest
+	1317, // 2145: controlplane.v1.PlatformCommandService.UpdateProviderModelOffer:input_type -> controlplane.v1.UpdateProviderModelOfferRequest
+	912,  // 2146: controlplane.v1.PlatformCommandService.StartProviderAccountDeviceAuthorization:input_type -> controlplane.v1.StartProviderAccountDeviceAuthorizationRequest
+	914,  // 2147: controlplane.v1.PlatformCommandService.AuthorizeProviderAccountAPIKey:input_type -> controlplane.v1.AuthorizeProviderAccountAPIKeyRequest
+	916,  // 2148: controlplane.v1.PlatformCommandService.RefreshProviderAccountAuthorization:input_type -> controlplane.v1.RefreshProviderAccountAuthorizationRequest
+	918,  // 2149: controlplane.v1.PlatformCommandService.VerifyProviderAccountAuthorization:input_type -> controlplane.v1.VerifyProviderAccountAuthorizationRequest
+	920,  // 2150: controlplane.v1.PlatformCommandService.ReauthorizeProviderAccountDeviceCode:input_type -> controlplane.v1.ReauthorizeProviderAccountDeviceCodeRequest
+	922,  // 2151: controlplane.v1.PlatformCommandService.RevokeProviderAccount:input_type -> controlplane.v1.RevokeProviderAccountRequest
+	924,  // 2152: controlplane.v1.PlatformCommandService.DeleteProviderAccount:input_type -> controlplane.v1.DeleteProviderAccountRequest
+	926,  // 2153: controlplane.v1.PlatformCommandService.CancelProviderAccountQueuedWork:input_type -> controlplane.v1.CancelProviderAccountQueuedWorkRequest
+	931,  // 2154: controlplane.v1.PlatformCommandService.SetProviderAccountEnabled:input_type -> controlplane.v1.SetProviderAccountEnabledRequest
+	929,  // 2155: controlplane.v1.PlatformCommandService.SetProviderAccountConcurrency:input_type -> controlplane.v1.SetProviderAccountConcurrencyRequest
+	460,  // 2156: controlplane.v1.PlatformCommandService.CreateIntegrationConnection:input_type -> controlplane.v1.CreateIntegrationConnectionRequest
+	462,  // 2157: controlplane.v1.PlatformCommandService.UpdateIntegrationConnection:input_type -> controlplane.v1.UpdateIntegrationConnectionRequest
+	466,  // 2158: controlplane.v1.PlatformCommandService.SetIntegrationOperationApprovals:input_type -> controlplane.v1.SetIntegrationOperationApprovalsRequest
+	1322, // 2159: controlplane.v1.PlatformCommandService.ConfigureTelegramSubscription:input_type -> controlplane.v1.ConfigureTelegramSubscriptionRequest
+	1329, // 2160: controlplane.v1.PlatformCommandService.ConfigureMattermostSubscription:input_type -> controlplane.v1.ConfigureMattermostSubscriptionRequest
+	1337, // 2161: controlplane.v1.PlatformCommandService.ConfigurePersonalTelegramDestination:input_type -> controlplane.v1.ConfigurePersonalTelegramDestinationRequest
+	1339, // 2162: controlplane.v1.PlatformCommandService.RevokePersonalTelegramDestination:input_type -> controlplane.v1.RevokePersonalTelegramDestinationRequest
+	468,  // 2163: controlplane.v1.PlatformCommandService.DeleteIntegrationConnection:input_type -> controlplane.v1.DeleteIntegrationConnectionRequest
+	470,  // 2164: controlplane.v1.PlatformCommandService.ConfigureIntegrationConnectionCredential:input_type -> controlplane.v1.ConfigureIntegrationConnectionCredentialRequest
+	472,  // 2165: controlplane.v1.PlatformCommandService.TestIntegrationConnection:input_type -> controlplane.v1.TestIntegrationConnectionRequest
+	474,  // 2166: controlplane.v1.PlatformCommandService.SetIntegrationConnectionEnabled:input_type -> controlplane.v1.SetIntegrationConnectionEnabledRequest
+	476,  // 2167: controlplane.v1.PlatformCommandService.ChangeIntegrationGrant:input_type -> controlplane.v1.ChangeIntegrationGrantRequest
+	478,  // 2168: controlplane.v1.PlatformCommandService.ChangeSystemAssistantIntegrationGrant:input_type -> controlplane.v1.ChangeSystemAssistantIntegrationGrantRequest
+	788,  // 2169: controlplane.v1.PlatformCommandService.PublishAgentRuntimeConfiguration:input_type -> controlplane.v1.PublishAgentRuntimeConfigurationRequest
+	790,  // 2170: controlplane.v1.PlatformCommandService.CreateConfigOverlayDraft:input_type -> controlplane.v1.CreateConfigOverlayDraftRequest
+	792,  // 2171: controlplane.v1.PlatformCommandService.ValidateConfigOverlayDraft:input_type -> controlplane.v1.ValidateConfigOverlayDraftRequest
+	794,  // 2172: controlplane.v1.PlatformCommandService.PublishConfigOverlayDraft:input_type -> controlplane.v1.PublishConfigOverlayDraftRequest
+	796,  // 2173: controlplane.v1.PlatformCommandService.RollbackConfigOverlay:input_type -> controlplane.v1.RollbackConfigOverlayRequest
+	798,  // 2174: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentSet:input_type -> controlplane.v1.CreateRuntimeEnvironmentSetRequest
+	816,  // 2175: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentVersion:input_type -> controlplane.v1.PublishRuntimeEnvironmentVersionRequest
+	818,  // 2176: controlplane.v1.PlatformCommandService.RollbackRuntimeEnvironment:input_type -> controlplane.v1.RollbackRuntimeEnvironmentRequest
+	873,  // 2177: controlplane.v1.PlatformCommandService.SetRuntimeEnvironmentEnabled:input_type -> controlplane.v1.SetRuntimeEnvironmentEnabledRequest
+	875,  // 2178: controlplane.v1.PlatformCommandService.DeleteRuntimeEnvironment:input_type -> controlplane.v1.DeleteRuntimeEnvironmentRequest
+	820,  // 2179: controlplane.v1.PlatformCommandService.BindAgentRuntimeEnvironment:input_type -> controlplane.v1.BindAgentRuntimeEnvironmentRequest
+	892,  // 2180: controlplane.v1.PlatformCommandService.PromoteRoleImage:input_type -> controlplane.v1.PromoteRoleImageRequest
+	764,  // 2181: controlplane.v1.PlatformCommandService.PrepareCreateRuntimeSecret:input_type -> controlplane.v1.PrepareCreateRuntimeSecretRequest
+	766,  // 2182: controlplane.v1.PlatformCommandService.PrepareRotateRuntimeSecret:input_type -> controlplane.v1.PrepareRotateRuntimeSecretRequest
+	768,  // 2183: controlplane.v1.PlatformCommandService.PrepareRevealRuntimeSecret:input_type -> controlplane.v1.PrepareRevealRuntimeSecretRequest
+	770,  // 2184: controlplane.v1.PlatformCommandService.PrepareRevokeRuntimeSecret:input_type -> controlplane.v1.PrepareRevokeRuntimeSecretRequest
+	981,  // 2185: controlplane.v1.PlatformCommandService.CreatePromptTemplateDraft:input_type -> controlplane.v1.CreatePromptTemplateDraftRequest
+	983,  // 2186: controlplane.v1.PlatformCommandService.ValidatePromptTemplateDraft:input_type -> controlplane.v1.ValidatePromptTemplateDraftRequest
+	985,  // 2187: controlplane.v1.PlatformCommandService.PublishPromptTemplateDraft:input_type -> controlplane.v1.PublishPromptTemplateDraftRequest
+	987,  // 2188: controlplane.v1.PlatformCommandService.RebindPromptTemplateConsumers:input_type -> controlplane.v1.RebindPromptTemplateConsumersRequest
+	989,  // 2189: controlplane.v1.PlatformCommandService.CreateRoleImageRevisionDraft:input_type -> controlplane.v1.CreateRoleImageRevisionDraftRequest
+	991,  // 2190: controlplane.v1.PlatformCommandService.ValidateRoleImageRevisionDraft:input_type -> controlplane.v1.ValidateRoleImageRevisionDraftRequest
+	993,  // 2191: controlplane.v1.PlatformCommandService.PublishRoleImageRevisionDraft:input_type -> controlplane.v1.PublishRoleImageRevisionDraftRequest
+	995,  // 2192: controlplane.v1.PlatformCommandService.RebindRoleImageConsumers:input_type -> controlplane.v1.RebindRoleImageConsumersRequest
+	1009, // 2193: controlplane.v1.PlatformCommandService.PrepareRoleImageImpactPlan:input_type -> controlplane.v1.PrepareRoleImageImpactPlanRequest
+	1001, // 2194: controlplane.v1.PlatformCommandService.PrepareEnvironmentDraftImpact:input_type -> controlplane.v1.PrepareEnvironmentDraftImpactRequest
+	1003, // 2195: controlplane.v1.PlatformCommandService.PrepareInstructionsImpact:input_type -> controlplane.v1.PrepareInstructionsImpactRequest
+	1005, // 2196: controlplane.v1.PlatformCommandService.PreparePromptTemplateImpact:input_type -> controlplane.v1.PreparePromptTemplateImpactRequest
+	1013, // 2197: controlplane.v1.PlatformCommandService.CreateIntegrationDefinitionDraft:input_type -> controlplane.v1.CreateIntegrationDefinitionDraftRequest
+	1015, // 2198: controlplane.v1.PlatformCommandService.ValidateIntegrationDefinitionDraft:input_type -> controlplane.v1.ValidateIntegrationDefinitionDraftRequest
+	1017, // 2199: controlplane.v1.PlatformCommandService.PublishIntegrationDefinitionDraft:input_type -> controlplane.v1.PublishIntegrationDefinitionDraftRequest
+	1019, // 2200: controlplane.v1.PlatformCommandService.RebindIntegrationDefinitionConsumers:input_type -> controlplane.v1.RebindIntegrationDefinitionConsumersRequest
+	1021, // 2201: controlplane.v1.PlatformCommandService.CreateSystemSTTConfigurationDraft:input_type -> controlplane.v1.CreateSystemSTTConfigurationDraftRequest
+	1023, // 2202: controlplane.v1.PlatformCommandService.ValidateSystemSTTConfigurationDraft:input_type -> controlplane.v1.ValidateSystemSTTConfigurationDraftRequest
+	1025, // 2203: controlplane.v1.PlatformCommandService.PublishSystemSTTConfigurationDraft:input_type -> controlplane.v1.PublishSystemSTTConfigurationDraftRequest
+	1027, // 2204: controlplane.v1.PlatformCommandService.RebindSystemSTTConsumers:input_type -> controlplane.v1.RebindSystemSTTConsumersRequest
+	1029, // 2205: controlplane.v1.PlatformCommandService.DetachGitManagedConfiguration:input_type -> controlplane.v1.DetachGitManagedConfigurationRequest
+	1031, // 2206: controlplane.v1.PlatformCommandService.CopyGitManagedConfiguration:input_type -> controlplane.v1.CopyGitManagedConfigurationRequest
+	965,  // 2207: controlplane.v1.PlatformCommandService.CopyRoleImageConfiguration:input_type -> controlplane.v1.CopyRoleImageConfigurationRequest
+	968,  // 2208: controlplane.v1.PlatformCommandService.CopyIntegrationDefinitionConfiguration:input_type -> controlplane.v1.CopyIntegrationDefinitionConfigurationRequest
+	970,  // 2209: controlplane.v1.PlatformCommandService.ArchiveRoleImageConfiguration:input_type -> controlplane.v1.ArchiveRoleImageConfigurationRequest
+	972,  // 2210: controlplane.v1.PlatformCommandService.ArchiveIntegrationDefinitionConfiguration:input_type -> controlplane.v1.ArchiveIntegrationDefinitionConfigurationRequest
+	1199, // 2211: controlplane.v1.PlatformCommandService.ConfigureRoleImageGitSource:input_type -> controlplane.v1.ConfigureRoleImageGitSourceRequest
+	1201, // 2212: controlplane.v1.PlatformCommandService.ConfigureIntegrationDefinitionGitSource:input_type -> controlplane.v1.ConfigureIntegrationDefinitionGitSourceRequest
+	1205, // 2213: controlplane.v1.PlatformCommandService.RefreshRoleImageGitSource:input_type -> controlplane.v1.RefreshRoleImageGitSourceRequest
+	1207, // 2214: controlplane.v1.PlatformCommandService.RefreshIntegrationDefinitionGitSource:input_type -> controlplane.v1.RefreshIntegrationDefinitionGitSourceRequest
+	1202, // 2215: controlplane.v1.PlatformCommandService.ApplyIntegrationDefinitionGitSourcePreview:input_type -> controlplane.v1.ApplyIntegrationDefinitionGitSourcePreviewRequest
+	1221, // 2216: controlplane.v1.PlatformCommandService.PrepareRoleImageGitWriteBack:input_type -> controlplane.v1.PrepareRoleImageGitWriteBackRequest
+	1223, // 2217: controlplane.v1.PlatformCommandService.PrepareIntegrationDefinitionGitWriteBack:input_type -> controlplane.v1.PrepareIntegrationDefinitionGitWriteBackRequest
+	1225, // 2218: controlplane.v1.PlatformCommandService.ApproveManagedConfigurationGitWriteBack:input_type -> controlplane.v1.ApproveManagedConfigurationGitWriteBackRequest
+	1227, // 2219: controlplane.v1.PlatformCommandService.RejectManagedConfigurationGitWriteBack:input_type -> controlplane.v1.RejectManagedConfigurationGitWriteBackRequest
+	1229, // 2220: controlplane.v1.PlatformCommandService.CancelManagedConfigurationGitWriteBack:input_type -> controlplane.v1.CancelManagedConfigurationGitWriteBackRequest
+	1353, // 2221: controlplane.v1.PlatformCommandService.UpdateBranding:input_type -> controlplane.v1.UpdateBrandingRequest
+	1355, // 2222: controlplane.v1.PlatformCommandService.SetMaintenanceMode:input_type -> controlplane.v1.SetMaintenanceModeRequest
+	1395, // 2223: controlplane.v1.PlatformCommandService.SetSearchService:input_type -> controlplane.v1.SetSearchServiceRequest
+	1382, // 2224: controlplane.v1.PlatformCommandService.SetArtifactScanning:input_type -> controlplane.v1.SetArtifactScanningRequest
+	1237, // 2225: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.ClaimManagedConfigurationGitWriteBackWork:input_type -> controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkRequest
+	1239, // 2226: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.RenewManagedConfigurationGitWriteBackWork:input_type -> controlplane.v1.RenewManagedConfigurationGitWriteBackWorkRequest
+	1241, // 2227: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.BeginManagedConfigurationGitWriteBackEffect:input_type -> controlplane.v1.BeginManagedConfigurationGitWriteBackEffectRequest
+	1243, // 2228: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.CompleteManagedConfigurationGitWriteBackEffect:input_type -> controlplane.v1.CompleteManagedConfigurationGitWriteBackEffectRequest
+	1245, // 2229: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.FailManagedConfigurationGitWriteBackWork:input_type -> controlplane.v1.FailManagedConfigurationGitWriteBackWorkRequest
+	1211, // 2230: controlplane.v1.ManagedConfigurationSourceWorkService.ClaimManagedConfigurationSourceWork:input_type -> controlplane.v1.ClaimManagedConfigurationSourceWorkRequest
+	1213, // 2231: controlplane.v1.ManagedConfigurationSourceWorkService.RenewManagedConfigurationSourceWork:input_type -> controlplane.v1.RenewManagedConfigurationSourceWorkRequest
+	1215, // 2232: controlplane.v1.ManagedConfigurationSourceWorkService.CompleteManagedConfigurationSourceWork:input_type -> controlplane.v1.CompleteManagedConfigurationSourceWorkRequest
+	1217, // 2233: controlplane.v1.ManagedConfigurationSourceWorkService.FailManagedConfigurationSourceWork:input_type -> controlplane.v1.FailManagedConfigurationSourceWorkRequest
+	740,  // 2234: controlplane.v1.RuntimeSecretDraftWorkService.CheckRuntimeSecretDraftWorkReadiness:input_type -> controlplane.v1.CheckRuntimeSecretDraftWorkReadinessRequest
+	742,  // 2235: controlplane.v1.RuntimeSecretDraftWorkService.ConsumeRuntimeSecretDraftOperation:input_type -> controlplane.v1.ConsumeRuntimeSecretDraftOperationRequest
+	744,  // 2236: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftOperation:input_type -> controlplane.v1.CompleteRuntimeSecretDraftOperationRequest
+	746,  // 2237: controlplane.v1.RuntimeSecretDraftWorkService.FailRuntimeSecretDraftOperation:input_type -> controlplane.v1.FailRuntimeSecretDraftOperationRequest
+	748,  // 2238: controlplane.v1.RuntimeSecretDraftWorkService.ListRuntimeSecretDraftRecoveryWork:input_type -> controlplane.v1.ListRuntimeSecretDraftRecoveryWorkRequest
+	750,  // 2239: controlplane.v1.RuntimeSecretDraftWorkService.RecoverRuntimeSecretDraftMaterialization:input_type -> controlplane.v1.RecoverRuntimeSecretDraftMaterializationRequest
+	752,  // 2240: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftCleanup:input_type -> controlplane.v1.CompleteRuntimeSecretDraftCleanupRequest
+	1162, // 2241: controlplane.v1.ProviderCredentialRenewalWorkService.CheckProviderCredentialRenewalWorkReadiness:input_type -> controlplane.v1.CheckProviderCredentialRenewalWorkReadinessRequest
+	1164, // 2242: controlplane.v1.ProviderCredentialRenewalWorkService.AuthorizeProviderCredentialRenewal:input_type -> controlplane.v1.AuthorizeProviderCredentialRenewalRequest
+	1166, // 2243: controlplane.v1.ProviderCredentialRenewalWorkService.ValidateProviderCredentialRenewalObservation:input_type -> controlplane.v1.ValidateProviderCredentialRenewalObservationRequest
+	773,  // 2244: controlplane.v1.RuntimeSecretWorkService.CheckRuntimeSecretWorkReadiness:input_type -> controlplane.v1.CheckRuntimeSecretWorkReadinessRequest
+	1187, // 2245: controlplane.v1.RuntimeSecretWorkService.CheckCredentialProjectionWorkReadiness:input_type -> controlplane.v1.CheckCredentialProjectionWorkReadinessRequest
+	775,  // 2246: controlplane.v1.RuntimeSecretWorkService.ListRuntimeSecretRecoveryWork:input_type -> controlplane.v1.ListRuntimeSecretRecoveryWorkRequest
+	778,  // 2247: controlplane.v1.RuntimeSecretWorkService.ConsumeRuntimeSecretOperation:input_type -> controlplane.v1.ConsumeRuntimeSecretOperationRequest
+	782,  // 2248: controlplane.v1.RuntimeSecretWorkService.CompleteRuntimeSecretOperation:input_type -> controlplane.v1.CompleteRuntimeSecretOperationRequest
+	784,  // 2249: controlplane.v1.RuntimeSecretWorkService.FailRuntimeSecretOperation:input_type -> controlplane.v1.FailRuntimeSecretOperationRequest
+	786,  // 2250: controlplane.v1.RuntimeSecretWorkService.RecoverRuntimeSecretMaterialization:input_type -> controlplane.v1.RecoverRuntimeSecretMaterializationRequest
+	1189, // 2251: controlplane.v1.RuntimeSecretWorkService.ResolveRuntimeCredentialProjection:input_type -> controlplane.v1.ResolveRuntimeCredentialProjectionRequest
+	1191, // 2252: controlplane.v1.RuntimeSecretWorkService.ValidateRuntimeCredentialProjection:input_type -> controlplane.v1.ValidateRuntimeCredentialProjectionRequest
+	1193, // 2253: controlplane.v1.RuntimeSecretWorkService.ResolveTranscriptionCredentialProjection:input_type -> controlplane.v1.ResolveTranscriptionCredentialProjectionRequest
+	1264, // 2254: controlplane.v1.RuntimeSecretWorkService.ResolveSSHComposeCredentialProjection:input_type -> controlplane.v1.ResolveSSHComposeCredentialProjectionRequest
+	485,  // 2255: controlplane.v1.SystemAssistantService.GetSystemAssistant:input_type -> controlplane.v1.GetSystemAssistantRequest
+	487,  // 2256: controlplane.v1.SystemAssistantService.CreateProjectAssistant:input_type -> controlplane.v1.CreateProjectAssistantRequest
+	489,  // 2257: controlplane.v1.SystemAssistantService.GetProjectAssistant:input_type -> controlplane.v1.GetProjectAssistantRequest
+	491,  // 2258: controlplane.v1.SystemAssistantService.ListAssistantConversations:input_type -> controlplane.v1.ListAssistantConversationsRequest
+	493,  // 2259: controlplane.v1.SystemAssistantService.CreateAssistantConversation:input_type -> controlplane.v1.CreateAssistantConversationRequest
+	503,  // 2260: controlplane.v1.SystemAssistantService.UpdateAssistantConversationTitle:input_type -> controlplane.v1.UpdateAssistantConversationTitleRequest
+	495,  // 2261: controlplane.v1.SystemAssistantService.ArchiveAssistantConversation:input_type -> controlplane.v1.ArchiveAssistantConversationRequest
+	497,  // 2262: controlplane.v1.SystemAssistantService.RestoreAssistantConversation:input_type -> controlplane.v1.RestoreAssistantConversationRequest
+	499,  // 2263: controlplane.v1.SystemAssistantService.PurgeAssistantConversation:input_type -> controlplane.v1.PurgeAssistantConversationRequest
+	501,  // 2264: controlplane.v1.SystemAssistantService.MoveAssistantConversationToProject:input_type -> controlplane.v1.MoveAssistantConversationToProjectRequest
+	505,  // 2265: controlplane.v1.SystemAssistantService.AddAssistantTurn:input_type -> controlplane.v1.AddAssistantTurnRequest
+	507,  // 2266: controlplane.v1.SystemAssistantService.CancelAssistantTurn:input_type -> controlplane.v1.CancelAssistantTurnRequest
+	509,  // 2267: controlplane.v1.SystemAssistantService.UpdateAssistantPlanDraft:input_type -> controlplane.v1.UpdateAssistantPlanDraftRequest
+	511,  // 2268: controlplane.v1.SystemAssistantService.ValidateAssistantPlan:input_type -> controlplane.v1.ValidateAssistantPlanRequest
+	513,  // 2269: controlplane.v1.SystemAssistantService.ApplyAssistantPlan:input_type -> controlplane.v1.ApplyAssistantPlanRequest
+	515,  // 2270: controlplane.v1.SystemAssistantService.RejectAssistantPlan:input_type -> controlplane.v1.RejectAssistantPlanRequest
+	517,  // 2271: controlplane.v1.SystemAssistantService.UpdateAssistantOwnerInstructions:input_type -> controlplane.v1.UpdateAssistantOwnerInstructionsRequest
+	519,  // 2272: controlplane.v1.SystemAssistantService.RecoverSystemAssistant:input_type -> controlplane.v1.RecoverSystemAssistantRequest
+	1079, // 2273: controlplane.v1.RuntimeWorkService.ReportEmailConfigurationReadback:input_type -> controlplane.v1.ReportEmailConfigurationReadbackRequest
+	1086, // 2274: controlplane.v1.RuntimeWorkService.ResolveEmailAuthorization:input_type -> controlplane.v1.ResolveEmailAuthorizationRequest
+	1089, // 2275: controlplane.v1.RuntimeWorkService.ReportEmailEffectReceipt:input_type -> controlplane.v1.ReportEmailEffectReceiptRequest
+	1094, // 2276: controlplane.v1.RuntimeWorkService.ResolveEmailReconciliation:input_type -> controlplane.v1.ResolveEmailReconciliationRequest
+	583,  // 2277: controlplane.v1.RuntimeWorkService.ClaimExecution:input_type -> controlplane.v1.ClaimExecutionRequest
+	977,  // 2278: controlplane.v1.RuntimeWorkService.GetRuntimeEnvironmentRoleImageConfiguration:input_type -> controlplane.v1.GetRuntimeEnvironmentRoleImageConfigurationRequest
+	589,  // 2279: controlplane.v1.RuntimeWorkService.ReadExecutionArtifact:input_type -> controlplane.v1.ReadExecutionArtifactRequest
+	591,  // 2280: controlplane.v1.RuntimeWorkService.StreamExecutionArtifact:input_type -> controlplane.v1.StreamExecutionArtifactRequest
+	547,  // 2281: controlplane.v1.RuntimeWorkService.SearchExecutionFiles:input_type -> controlplane.v1.SearchExecutionFilesRequest
+	256,  // 2282: controlplane.v1.RuntimeWorkService.SearchAssistantResources:input_type -> controlplane.v1.SearchAssistantResourcesRequest
+	549,  // 2283: controlplane.v1.RuntimeWorkService.GetExecutionFileMetadata:input_type -> controlplane.v1.GetExecutionFileMetadataRequest
+	551,  // 2284: controlplane.v1.RuntimeWorkService.PreviewExecutionFile:input_type -> controlplane.v1.PreviewExecutionFileRequest
+	553,  // 2285: controlplane.v1.RuntimeWorkService.GetExecutionFileManifest:input_type -> controlplane.v1.GetExecutionFileManifestRequest
+	594,  // 2286: controlplane.v1.RuntimeWorkService.RenewExecution:input_type -> controlplane.v1.RenewExecutionRequest
+	1371, // 2287: controlplane.v1.RuntimeWorkService.ClaimSessionDelivery:input_type -> controlplane.v1.ClaimSessionDeliveryRequest
+	1373, // 2288: controlplane.v1.RuntimeWorkService.AuthorizeSessionDeliveries:input_type -> controlplane.v1.AuthorizeSessionDeliveriesRequest
+	1375, // 2289: controlplane.v1.RuntimeWorkService.AuthorizeRuntimeWebRead:input_type -> controlplane.v1.AuthorizeRuntimeWebReadRequest
+	1379, // 2290: controlplane.v1.RuntimeWorkService.RecordSessionDelivery:input_type -> controlplane.v1.RecordSessionDeliveryRequest
+	596,  // 2291: controlplane.v1.RuntimeWorkService.ReportExecutionProgress:input_type -> controlplane.v1.ReportExecutionProgressRequest
+	1181, // 2292: controlplane.v1.RuntimeWorkService.CommitProviderCredentialRefresh:input_type -> controlplane.v1.CommitProviderCredentialRefreshRequest
+	600,  // 2293: controlplane.v1.RuntimeWorkService.CompleteExecution:input_type -> controlplane.v1.CompleteExecutionRequest
+	602,  // 2294: controlplane.v1.RuntimeWorkService.ObserveWorkspace:input_type -> controlplane.v1.ObserveWorkspaceRequest
+	621,  // 2295: controlplane.v1.RuntimeWorkService.DelegateExecution:input_type -> controlplane.v1.DelegateExecutionRequest
+	623,  // 2296: controlplane.v1.RuntimeWorkService.LaunchWorkflowExecution:input_type -> controlplane.v1.LaunchWorkflowExecutionRequest
+	626,  // 2297: controlplane.v1.RuntimeWorkService.GetExecutionWorkflowCatalog:input_type -> controlplane.v1.GetExecutionWorkflowCatalogRequest
+	624,  // 2298: controlplane.v1.RuntimeWorkService.GetExecutionIntegrationOutcomes:input_type -> controlplane.v1.GetExecutionIntegrationOutcomesRequest
+	636,  // 2299: controlplane.v1.RuntimeWorkService.ProposeAssistantPlan:input_type -> controlplane.v1.ProposeAssistantPlanRequest
+	638,  // 2300: controlplane.v1.RuntimeWorkService.ProposeAssistantMetadata:input_type -> controlplane.v1.ProposeAssistantMetadataRequest
+	640,  // 2301: controlplane.v1.RuntimeWorkService.ProposeRunMetadata:input_type -> controlplane.v1.ProposeRunMetadataRequest
+	642,  // 2302: controlplane.v1.RuntimeWorkService.RecordRunToolCall:input_type -> controlplane.v1.RecordRunToolCallRequest
+	644,  // 2303: controlplane.v1.RuntimeWorkService.ReconcileWarmRuntime:input_type -> controlplane.v1.ReconcileWarmRuntimeRequest
+	646,  // 2304: controlplane.v1.RuntimeWorkService.ReportWarmRuntime:input_type -> controlplane.v1.ReportWarmRuntimeRequest
+	649,  // 2305: controlplane.v1.RuntimeWorkService.ClaimDueSchedules:input_type -> controlplane.v1.ClaimDueSchedulesRequest
+	653,  // 2306: controlplane.v1.RuntimeWorkService.RenewScheduleOccurrence:input_type -> controlplane.v1.RenewScheduleOccurrenceRequest
+	651,  // 2307: controlplane.v1.RuntimeWorkService.MaterializeScheduleOccurrence:input_type -> controlplane.v1.MaterializeScheduleOccurrenceRequest
+	655,  // 2308: controlplane.v1.RuntimeWorkService.FailScheduleOccurrence:input_type -> controlplane.v1.FailScheduleOccurrenceRequest
+	662,  // 2309: controlplane.v1.RuntimeWorkService.ClaimIntegrationConnectionTests:input_type -> controlplane.v1.ClaimIntegrationConnectionTestsRequest
+	979,  // 2310: controlplane.v1.RuntimeWorkService.GetIntegrationConnectionDefinitionConfiguration:input_type -> controlplane.v1.GetIntegrationConnectionDefinitionConfigurationRequest
+	664,  // 2311: controlplane.v1.RuntimeWorkService.CompleteIntegrationConnectionTest:input_type -> controlplane.v1.CompleteIntegrationConnectionTestRequest
+	666,  // 2312: controlplane.v1.RuntimeWorkService.ResolveIntegrationInvocation:input_type -> controlplane.v1.ResolveIntegrationInvocationRequest
+	672,  // 2313: controlplane.v1.RuntimeWorkService.ClaimIntegrationInvocations:input_type -> controlplane.v1.ClaimIntegrationInvocationsRequest
+	669,  // 2314: controlplane.v1.RuntimeWorkService.ClaimSSHComposeInvocations:input_type -> controlplane.v1.ClaimSSHComposeInvocationsRequest
+	1262, // 2315: controlplane.v1.RuntimeWorkService.RenewSSHComposeInvocation:input_type -> controlplane.v1.RenewSSHComposeInvocationRequest
+	674,  // 2316: controlplane.v1.RuntimeWorkService.GetIntegrationInvocation:input_type -> controlplane.v1.GetIntegrationInvocationRequest
+	677,  // 2317: controlplane.v1.RuntimeWorkService.CompleteIntegrationInvocation:input_type -> controlplane.v1.CompleteIntegrationInvocationRequest
+	607,  // 2318: controlplane.v1.SessionArchiveWorkService.ClaimSessionArchiveTasks:input_type -> controlplane.v1.ClaimSessionArchiveTasksRequest
+	609,  // 2319: controlplane.v1.SessionArchiveWorkService.RenewSessionArchiveTask:input_type -> controlplane.v1.RenewSessionArchiveTaskRequest
+	611,  // 2320: controlplane.v1.SessionArchiveWorkService.CompleteSessionSnapshot:input_type -> controlplane.v1.CompleteSessionSnapshotRequest
+	612,  // 2321: controlplane.v1.SessionArchiveWorkService.CompleteSessionRestore:input_type -> controlplane.v1.CompleteSessionRestoreRequest
+	613,  // 2322: controlplane.v1.SessionArchiveWorkService.CompleteSessionPVCDeletion:input_type -> controlplane.v1.CompleteSessionPVCDeletionRequest
+	614,  // 2323: controlplane.v1.SessionArchiveWorkService.CompleteSessionObjectDeletion:input_type -> controlplane.v1.CompleteSessionObjectDeletionRequest
+	615,  // 2324: controlplane.v1.SessionArchiveWorkService.FailSessionArchiveTask:input_type -> controlplane.v1.FailSessionArchiveTaskRequest
+	680,  // 2325: controlplane.v1.InteractionWorkService.ListInteractionSources:input_type -> controlplane.v1.ListInteractionSourcesRequest
+	683,  // 2326: controlplane.v1.InteractionWorkService.ClaimInteractionDeliveries:input_type -> controlplane.v1.ClaimInteractionDeliveriesRequest
+	685,  // 2327: controlplane.v1.InteractionWorkService.CompleteInteractionDelivery:input_type -> controlplane.v1.CompleteInteractionDeliveryRequest
+	1347, // 2328: controlplane.v1.InteractionWorkService.BeginInteractionDelivery:input_type -> controlplane.v1.BeginInteractionDeliveryRequest
+	687,  // 2329: controlplane.v1.InteractionWorkService.AcceptInteractionMessage:input_type -> controlplane.v1.AcceptInteractionMessageRequest
+	1158, // 2330: controlplane.v1.ProviderCredentialMaterializerService.RenewManagedProviderCredential:input_type -> controlplane.v1.RenewManagedProviderCredentialRequest
+	1160, // 2331: controlplane.v1.ProviderCredentialMaterializerService.ObserveManagedProviderCredentialRenewal:input_type -> controlplane.v1.ObserveManagedProviderCredentialRenewalRequest
+	1168, // 2332: controlplane.v1.ProviderCredentialMaterializerService.ObserveProviderModelCatalog:input_type -> controlplane.v1.ObserveProviderModelCatalogRequest
+	1155, // 2333: controlplane.v1.ProviderCredentialMaterializerService.CheckProviderCredentialMaterializerReadiness:input_type -> controlplane.v1.CheckProviderCredentialMaterializerReadinessRequest
+	1171, // 2334: controlplane.v1.ProviderCredentialMaterializerService.StartDeviceAuthorization:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceStartDeviceAuthorizationRequest
+	1175, // 2335: controlplane.v1.ProviderCredentialMaterializerService.ObserveDeviceAuthorization:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationRequest
+	1177, // 2336: controlplane.v1.ProviderCredentialMaterializerService.MaterializeAPIKey:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceMaterializeAPIKeyRequest
+	1179, // 2337: controlplane.v1.ProviderCredentialMaterializerService.DiscardProviderCredentialMaterialization:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceDiscardMaterializationRequest
+	1184, // 2338: controlplane.v1.ProviderCredentialMaterializerService.CleanupProviderCredential:input_type -> controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialRequest
+	1284, // 2339: controlplane.v1.PersonalIntegrationCredentialService.ListPersonalIntegrationConnections:input_type -> controlplane.v1.ListPersonalIntegrationConnectionsRequest
+	1273, // 2340: controlplane.v1.PersonalIntegrationCredentialService.GetPersonalIntegrationCredential:input_type -> controlplane.v1.GetPersonalIntegrationCredentialRequest
+	1275, // 2341: controlplane.v1.PersonalIntegrationCredentialService.CreatePersonalIntegrationCredential:input_type -> controlplane.v1.CreatePersonalIntegrationCredentialRequest
+	1277, // 2342: controlplane.v1.PersonalIntegrationCredentialService.ConfigurePersonalIntegrationCredential:input_type -> controlplane.v1.ConfigurePersonalIntegrationCredentialRequest
+	1279, // 2343: controlplane.v1.PersonalIntegrationCredentialService.RevokePersonalIntegrationCredential:input_type -> controlplane.v1.RevokePersonalIntegrationCredentialRequest
+	1281, // 2344: controlplane.v1.PersonalIntegrationCredentialService.SetIntegrationCredentialPolicy:input_type -> controlplane.v1.SetIntegrationCredentialPolicyRequest
+	1286, // 2345: controlplane.v1.PersonalIntegrationCredentialService.TestPersonalIntegrationCredential:input_type -> controlplane.v1.TestPersonalIntegrationCredentialRequest
+	1288, // 2346: controlplane.v1.PersonalIntegrationCredentialService.ClaimPersonalIntegrationCredentialTests:input_type -> controlplane.v1.ClaimPersonalIntegrationCredentialTestsRequest
+	1290, // 2347: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationCredentialProbe:input_type -> controlplane.v1.BeginPersonalIntegrationCredentialProbeRequest
+	1292, // 2348: controlplane.v1.PersonalIntegrationCredentialService.CompletePersonalIntegrationCredentialTest:input_type -> controlplane.v1.CompletePersonalIntegrationCredentialTestRequest
+	1270, // 2349: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationInvocation:input_type -> controlplane.v1.BeginPersonalIntegrationInvocationRequest
+	1056, // 2350: controlplane.v1.PlatformQueryService.ListEmailMailboxConfigurations:output_type -> controlplane.v1.ListEmailMailboxConfigurationsResponse
+	1058, // 2351: controlplane.v1.PlatformQueryService.GetEmailMailboxConfiguration:output_type -> controlplane.v1.GetEmailMailboxConfigurationResponse
+	1060, // 2352: controlplane.v1.PlatformQueryService.ListEmailMailboxCredentials:output_type -> controlplane.v1.ListEmailMailboxCredentialsResponse
+	1062, // 2353: controlplane.v1.PlatformQueryService.GetEmailMailboxCredentialReceipt:output_type -> controlplane.v1.GetEmailMailboxCredentialReceiptResponse
+	1064, // 2354: controlplane.v1.PlatformQueryService.PreviewEmailMailboxConfiguration:output_type -> controlplane.v1.PreviewEmailMailboxConfigurationResponse
+	840,  // 2355: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraftImpact:output_type -> controlplane.v1.GetRuntimeSecretDraftImpactResponse
+	729,  // 2356: controlplane.v1.PlatformQueryService.GetRuntimeSecretDraft:output_type -> controlplane.v1.GetRuntimeSecretDraftResponse
+	531,  // 2357: controlplane.v1.PlatformQueryService.GetRuntimeRevisionDiff:output_type -> controlplane.v1.GetRuntimeRevisionDiffResponse
+	1097, // 2358: controlplane.v1.PlatformQueryService.GetEmailEffectReceipt:output_type -> controlplane.v1.GetEmailEffectReceiptResponse
+	1103, // 2359: controlplane.v1.PlatformQueryService.ListSkillBundles:output_type -> controlplane.v1.ListSkillBundlesResponse
+	1105, // 2360: controlplane.v1.PlatformQueryService.GetSkillBundle:output_type -> controlplane.v1.GetSkillBundleResponse
+	1107, // 2361: controlplane.v1.PlatformQueryService.ListSkillBundleRevisions:output_type -> controlplane.v1.ListSkillBundleRevisionsResponse
+	1109, // 2362: controlplane.v1.PlatformQueryService.ListMemoryRecords:output_type -> controlplane.v1.ListMemoryRecordsResponse
+	1111, // 2363: controlplane.v1.PlatformQueryService.GetMemoryRecord:output_type -> controlplane.v1.GetMemoryRecordResponse
+	1113, // 2364: controlplane.v1.PlatformQueryService.ListMemoryRecordRevisions:output_type -> controlplane.v1.ListMemoryRecordRevisionsResponse
+	244,  // 2365: controlplane.v1.PlatformQueryService.GetBootstrapState:output_type -> controlplane.v1.GetBootstrapStateResponse
+	246,  // 2366: controlplane.v1.PlatformQueryService.GetPlatformEventCursor:output_type -> controlplane.v1.GetPlatformEventCursorResponse
+	248,  // 2367: controlplane.v1.PlatformQueryService.GetOverview:output_type -> controlplane.v1.GetOverviewResponse
+	250,  // 2368: controlplane.v1.PlatformQueryService.ListPlatformCapabilities:output_type -> controlplane.v1.ListPlatformCapabilitiesResponse
+	252,  // 2369: controlplane.v1.PlatformQueryService.ListRuntimeSelections:output_type -> controlplane.v1.ListRuntimeSelectionsResponse
+	255,  // 2370: controlplane.v1.PlatformQueryService.SearchPlatform:output_type -> controlplane.v1.SearchPlatformResponse
+	275,  // 2371: controlplane.v1.PlatformQueryService.ListVFSNodes:output_type -> controlplane.v1.ListVFSNodesResponse
+	277,  // 2372: controlplane.v1.PlatformQueryService.SearchVFS:output_type -> controlplane.v1.SearchVFSResponse
+	279,  // 2373: controlplane.v1.PlatformQueryService.ListProjects:output_type -> controlplane.v1.ListProjectsResponse
+	281,  // 2374: controlplane.v1.PlatformQueryService.ListTrashedProjects:output_type -> controlplane.v1.ListTrashedProjectsResponse
+	300,  // 2375: controlplane.v1.PlatformQueryService.GetProjectPurgeRecovery:output_type -> controlplane.v1.GetProjectPurgeRecoveryResponse
+	283,  // 2376: controlplane.v1.PlatformQueryService.GetProject:output_type -> controlplane.v1.GetProjectResponse
+	304,  // 2377: controlplane.v1.PlatformQueryService.ListPlatformMemberships:output_type -> controlplane.v1.ListPlatformMembershipsResponse
+	306,  // 2378: controlplane.v1.PlatformQueryService.ListPlatformMembershipCandidates:output_type -> controlplane.v1.ListPlatformMembershipCandidatesResponse
+	314,  // 2379: controlplane.v1.PlatformQueryService.ListProjectMemberships:output_type -> controlplane.v1.ListProjectMembershipsResponse
+	316,  // 2380: controlplane.v1.PlatformQueryService.ListProjectMembershipCandidates:output_type -> controlplane.v1.ListProjectMembershipCandidatesResponse
+	324,  // 2381: controlplane.v1.PlatformQueryService.ListAgents:output_type -> controlplane.v1.ListAgentsResponse
+	326,  // 2382: controlplane.v1.PlatformQueryService.GetAgent:output_type -> controlplane.v1.GetAgentResponse
+	697,  // 2383: controlplane.v1.PlatformQueryService.ListAgentInstructionVersions:output_type -> controlplane.v1.ListAgentInstructionVersionsResponse
+	348,  // 2384: controlplane.v1.PlatformQueryService.ListWorkflows:output_type -> controlplane.v1.ListWorkflowsResponse
+	350,  // 2385: controlplane.v1.PlatformQueryService.GetWorkflow:output_type -> controlplane.v1.GetWorkflowResponse
+	362,  // 2386: controlplane.v1.PlatformQueryService.ListRuns:output_type -> controlplane.v1.ListRunsResponse
+	366,  // 2387: controlplane.v1.PlatformQueryService.ListChatPins:output_type -> controlplane.v1.ListChatPinsResponse
+	1363, // 2388: controlplane.v1.PlatformQueryService.ListWorkMessages:output_type -> controlplane.v1.ListWorkMessagesResponse
+	373,  // 2389: controlplane.v1.PlatformQueryService.GetRun:output_type -> controlplane.v1.GetRunResponse
+	375,  // 2390: controlplane.v1.PlatformQueryService.GetRunGraph:output_type -> controlplane.v1.GetRunGraphResponse
+	380,  // 2391: controlplane.v1.PlatformQueryService.ListRunEvents:output_type -> controlplane.v1.ListRunEventsResponse
+	379,  // 2392: controlplane.v1.PlatformQueryService.GetRunModelInputs:output_type -> controlplane.v1.GetRunModelInputsResponse
+	391,  // 2393: controlplane.v1.PlatformQueryService.ListOwnerGates:output_type -> controlplane.v1.ListOwnerGatesResponse
+	1298, // 2394: controlplane.v1.PlatformQueryService.ListIntegrationApprovalConsents:output_type -> controlplane.v1.ListIntegrationApprovalConsentsResponse
+	393,  // 2395: controlplane.v1.PlatformQueryService.GetOwnerGate:output_type -> controlplane.v1.GetOwnerGateResponse
+	398,  // 2396: controlplane.v1.PlatformQueryService.ListArtifacts:output_type -> controlplane.v1.ListArtifactsResponse
+	400,  // 2397: controlplane.v1.PlatformQueryService.GetArtifact:output_type -> controlplane.v1.GetArtifactResponse
+	207,  // 2398: controlplane.v1.PlatformQueryService.ListArtifactRevisions:output_type -> controlplane.v1.ListArtifactRevisionsResponse
+	209,  // 2399: controlplane.v1.PlatformQueryService.GetArtifactRevision:output_type -> controlplane.v1.GetArtifactRevisionResponse
+	942,  // 2400: controlplane.v1.PlatformQueryService.GetArtifactImpact:output_type -> controlplane.v1.GetArtifactImpactResponse
+	402,  // 2401: controlplane.v1.PlatformQueryService.GetAttachmentSet:output_type -> controlplane.v1.GetAttachmentSetResponse
+	433,  // 2402: controlplane.v1.PlatformQueryService.ListSchedules:output_type -> controlplane.v1.ListSchedulesResponse
+	699,  // 2403: controlplane.v1.PlatformQueryService.GetSchedule:output_type -> controlplane.v1.GetScheduleResponse
+	934,  // 2404: controlplane.v1.PlatformQueryService.ListScheduleRevisions:output_type -> controlplane.v1.ListScheduleRevisionsResponse
+	936,  // 2405: controlplane.v1.PlatformQueryService.ListScheduleRuns:output_type -> controlplane.v1.ListScheduleRunsResponse
+	660,  // 2406: controlplane.v1.PlatformQueryService.PreviewSchedule:output_type -> controlplane.v1.PreviewScheduleResponse
+	907,  // 2407: controlplane.v1.PlatformQueryService.ListProviderAccounts:output_type -> controlplane.v1.ListProviderAccountsResponse
+	1314, // 2408: controlplane.v1.PlatformQueryService.ListProviderModelOffers:output_type -> controlplane.v1.ListProviderModelOffersResponse
+	909,  // 2409: controlplane.v1.PlatformQueryService.GetProviderAccount:output_type -> controlplane.v1.GetProviderAccountResponse
+	902,  // 2410: controlplane.v1.PlatformQueryService.ListProviderAccountBlockers:output_type -> controlplane.v1.ListProviderAccountBlockersResponse
+	441,  // 2411: controlplane.v1.PlatformQueryService.ListIntegrationDefinitions:output_type -> controlplane.v1.ListIntegrationDefinitionsResponse
+	443,  // 2412: controlplane.v1.PlatformQueryService.ListIntegrationConnections:output_type -> controlplane.v1.ListIntegrationConnectionsResponse
+	451,  // 2413: controlplane.v1.PlatformQueryService.ListIntegrationGrantConnectionCandidates:output_type -> controlplane.v1.ListIntegrationGrantConnectionCandidatesResponse
+	453,  // 2414: controlplane.v1.PlatformQueryService.ListIntegrationGrantProjectCandidates:output_type -> controlplane.v1.ListIntegrationGrantProjectCandidatesResponse
+	455,  // 2415: controlplane.v1.PlatformQueryService.ListIntegrationGrantRecipientCandidates:output_type -> controlplane.v1.ListIntegrationGrantRecipientCandidatesResponse
+	457,  // 2416: controlplane.v1.PlatformQueryService.ListIntegrationGrantCapabilityCandidates:output_type -> controlplane.v1.ListIntegrationGrantCapabilityCandidatesResponse
+	484,  // 2417: controlplane.v1.PlatformQueryService.GetSystemAssistantIntegrationGrantCandidates:output_type -> controlplane.v1.GetSystemAssistantIntegrationGrantCandidatesResponse
+	482,  // 2418: controlplane.v1.PlatformQueryService.GetProjectAssistantIntegrationGrantCandidates:output_type -> controlplane.v1.GetProjectAssistantIntegrationGrantCandidatesResponse
+	459,  // 2419: controlplane.v1.PlatformQueryService.GetIntegrationConnection:output_type -> controlplane.v1.GetIntegrationConnectionResponse
+	1325, // 2420: controlplane.v1.PlatformQueryService.GetTelegramSubscription:output_type -> controlplane.v1.GetTelegramSubscriptionResponse
+	1328, // 2421: controlplane.v1.PlatformQueryService.GetMattermostSubscription:output_type -> controlplane.v1.GetMattermostSubscriptionResponse
+	1336, // 2422: controlplane.v1.PlatformQueryService.GetPersonalTelegramDestination:output_type -> controlplane.v1.GetPersonalTelegramDestinationResponse
+	1344, // 2423: controlplane.v1.PlatformQueryService.ListInteractionDeliveries:output_type -> controlplane.v1.ListInteractionDeliveriesResponse
+	1394, // 2424: controlplane.v1.PlatformQueryService.ListSearchServices:output_type -> controlplane.v1.ListSearchServicesResponse
+	524,  // 2425: controlplane.v1.PlatformQueryService.GetAdministration:output_type -> controlplane.v1.GetAdministrationResponse
+	526,  // 2426: controlplane.v1.PlatformQueryService.ListAuditEvents:output_type -> controlplane.v1.ListAuditEventsResponse
+	703,  // 2427: controlplane.v1.PlatformQueryService.GetAgentRuntimeConfiguration:output_type -> controlplane.v1.GetAgentRuntimeConfigurationResponse
+	711,  // 2428: controlplane.v1.PlatformQueryService.GetAgentEffectiveCapabilities:output_type -> controlplane.v1.GetAgentEffectiveCapabilitiesResponse
+	707,  // 2429: controlplane.v1.PlatformQueryService.ListArtifactBindingTargets:output_type -> controlplane.v1.ListArtifactBindingTargetsResponse
+	709,  // 2430: controlplane.v1.PlatformQueryService.GetRunAttachmentEligibility:output_type -> controlplane.v1.GetRunAttachmentEligibilityResponse
+	713,  // 2431: controlplane.v1.PlatformQueryService.ListConfigOverlayRevisions:output_type -> controlplane.v1.ListConfigOverlayRevisionsResponse
+	715,  // 2432: controlplane.v1.PlatformQueryService.GetConfigOverlayRevision:output_type -> controlplane.v1.GetConfigOverlayRevisionResponse
+	717,  // 2433: controlplane.v1.PlatformQueryService.ListAgentRuntimeConfigurationVersions:output_type -> controlplane.v1.ListAgentRuntimeConfigurationVersionsResponse
+	719,  // 2434: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentSets:output_type -> controlplane.v1.ListRuntimeEnvironmentSetsResponse
+	721,  // 2435: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentSet:output_type -> controlplane.v1.GetRuntimeEnvironmentSetResponse
+	723,  // 2436: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentVersions:output_type -> controlplane.v1.ListRuntimeEnvironmentVersionsResponse
+	870,  // 2437: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentReadiness:output_type -> controlplane.v1.GetRuntimeEnvironmentReadinessResponse
+	872,  // 2438: controlplane.v1.PlatformQueryService.ListRuntimeEnvironmentAgents:output_type -> controlplane.v1.ListRuntimeEnvironmentAgentsResponse
+	725,  // 2439: controlplane.v1.PlatformQueryService.ListTemplateVariables:output_type -> controlplane.v1.ListTemplateVariablesResponse
+	883,  // 2440: controlplane.v1.PlatformQueryService.ListProviderDefinitions:output_type -> controlplane.v1.ListProviderDefinitionsResponse
+	1387, // 2441: controlplane.v1.PlatformQueryService.ListProviderRouteRegistrations:output_type -> controlplane.v1.ListProviderRouteRegistrationsResponse
+	1320, // 2442: controlplane.v1.PlatformQueryService.ListModelDiscovery:output_type -> controlplane.v1.ListModelDiscoveryResponse
+	886,  // 2443: controlplane.v1.PlatformQueryService.ListModelCapabilities:output_type -> controlplane.v1.ListModelCapabilitiesResponse
+	891,  // 2444: controlplane.v1.PlatformQueryService.ListRoleImageRecipeRevisions:output_type -> controlplane.v1.ListRoleImageRecipeRevisionsResponse
+	949,  // 2445: controlplane.v1.PlatformQueryService.ValidatePromptTemplate:output_type -> controlplane.v1.ValidatePromptTemplateResponse
+	956,  // 2446: controlplane.v1.PlatformQueryService.PreviewPromptTemplate:output_type -> controlplane.v1.PreviewPromptTemplateResponse
+	757,  // 2447: controlplane.v1.PlatformQueryService.ListRuntimeSecrets:output_type -> controlplane.v1.ListRuntimeSecretsResponse
+	759,  // 2448: controlplane.v1.PlatformQueryService.ListOrganizationRuntimeSecrets:output_type -> controlplane.v1.ListOrganizationRuntimeSecretsResponse
+	763,  // 2449: controlplane.v1.PlatformQueryService.GetRuntimeSecret:output_type -> controlplane.v1.GetRuntimeSecretResponse
+	1036, // 2450: controlplane.v1.PlatformQueryService.ListManagedConfigurationHistory:output_type -> controlplane.v1.ListManagedConfigurationHistoryResponse
+	1035, // 2451: controlplane.v1.PlatformQueryService.ListManagedConfigurations:output_type -> controlplane.v1.ListManagedConfigurationsResponse
+	1038, // 2452: controlplane.v1.PlatformQueryService.GetManagedConfigurationImpact:output_type -> controlplane.v1.GetManagedConfigurationImpactResponse
+	1012, // 2453: controlplane.v1.PlatformQueryService.GetRoleImageImpactPlan:output_type -> controlplane.v1.GetRoleImageImpactPlanResponse
+	1008, // 2454: controlplane.v1.PlatformQueryService.GetRevisionImpactPlan:output_type -> controlplane.v1.GetRevisionImpactPlanResponse
+	1232, // 2455: controlplane.v1.PlatformQueryService.GetManagedConfigurationGitWriteBack:output_type -> controlplane.v1.GetManagedConfigurationGitWriteBackResponse
+	1234, // 2456: controlplane.v1.PlatformQueryService.ListManagedConfigurationGitWriteBacks:output_type -> controlplane.v1.ListManagedConfigurationGitWriteBacksResponse
+	1153, // 2457: controlplane.v1.PlatformQueryService.GetSystemSTTConfiguration:output_type -> controlplane.v1.GetSystemSTTConfigurationResponse
+	802,  // 2458: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentDraft:output_type -> controlplane.v1.GetRuntimeEnvironmentDraftResponse
+	824,  // 2459: controlplane.v1.PlatformQueryService.GetRuntimeEnvironmentImpact:output_type -> controlplane.v1.GetRuntimeEnvironmentImpactResponse
+	843,  // 2460: controlplane.v1.PlatformQueryService.GetRuntimeSecretImpact:output_type -> controlplane.v1.GetRuntimeSecretImpactResponse
+	694,  // 2461: controlplane.v1.PlatformQueryService.ListInteractionIdentities:output_type -> controlplane.v1.ListInteractionIdentitiesResponse
+	1352, // 2462: controlplane.v1.PlatformQueryService.GetBranding:output_type -> controlplane.v1.GetBrandingResponse
+	1361, // 2463: controlplane.v1.PlatformQueryService.PreviewRunFileRead:output_type -> controlplane.v1.PreviewRunFileReadResponse
+	368,  // 2464: controlplane.v1.PlatformCommandService.ReplaceChatPins:output_type -> controlplane.v1.ReplaceChatPinsResponse
+	1365, // 2465: controlplane.v1.PlatformCommandService.SendWorkMessage:output_type -> controlplane.v1.SendWorkMessageResponse
+	1368, // 2466: controlplane.v1.PlatformCommandService.CancelWorkMessage:output_type -> controlplane.v1.CancelWorkMessageResponse
+	1066, // 2467: controlplane.v1.PlatformCommandService.CreateEmailMailboxDraft:output_type -> controlplane.v1.CreateEmailMailboxDraftResponse
+	1068, // 2468: controlplane.v1.PlatformCommandService.SaveEmailMailboxDraft:output_type -> controlplane.v1.SaveEmailMailboxDraftResponse
+	1070, // 2469: controlplane.v1.PlatformCommandService.ValidateEmailMailboxDraft:output_type -> controlplane.v1.ValidateEmailMailboxDraftResponse
+	1072, // 2470: controlplane.v1.PlatformCommandService.PublishEmailMailboxDraft:output_type -> controlplane.v1.PublishEmailMailboxDraftResponse
+	1074, // 2471: controlplane.v1.PlatformCommandService.DiscardEmailMailboxDraft:output_type -> controlplane.v1.DiscardEmailMailboxDraftResponse
+	1076, // 2472: controlplane.v1.PlatformCommandService.BindEmailMailboxConfiguration:output_type -> controlplane.v1.BindEmailMailboxConfigurationResponse
+	1078, // 2473: controlplane.v1.PlatformCommandService.UnbindEmailMailboxConfiguration:output_type -> controlplane.v1.UnbindEmailMailboxConfigurationResponse
+	838,  // 2474: controlplane.v1.PlatformCommandService.PrepareRuntimeSecretDraftImpact:output_type -> controlplane.v1.PrepareRuntimeSecretDraftImpactResponse
+	731,  // 2475: controlplane.v1.PlatformCommandService.PrepareSaveRuntimeSecretDraft:output_type -> controlplane.v1.PrepareSaveRuntimeSecretDraftResponse
+	761,  // 2476: controlplane.v1.PlatformCommandService.PrepareOrganizationRuntimeSecretDraft:output_type -> controlplane.v1.PrepareOrganizationRuntimeSecretDraftResponse
+	733,  // 2477: controlplane.v1.PlatformCommandService.PrepareValidateRuntimeSecretDraft:output_type -> controlplane.v1.PrepareValidateRuntimeSecretDraftResponse
+	735,  // 2478: controlplane.v1.PlatformCommandService.PreparePublishRuntimeSecretDraft:output_type -> controlplane.v1.PreparePublishRuntimeSecretDraftResponse
+	737,  // 2479: controlplane.v1.PlatformCommandService.PrepareDiscardRuntimeSecretDraft:output_type -> controlplane.v1.PrepareDiscardRuntimeSecretDraftResponse
+	556,  // 2480: controlplane.v1.PlatformCommandService.SavePromptTemplateDraft:output_type -> controlplane.v1.SavePromptTemplateDraftResponse
+	558,  // 2481: controlplane.v1.PlatformCommandService.DiscardPromptTemplateDraft:output_type -> controlplane.v1.DiscardPromptTemplateDraftResponse
+	560,  // 2482: controlplane.v1.PlatformCommandService.SaveRoleImageRevisionDraft:output_type -> controlplane.v1.SaveRoleImageRevisionDraftResponse
+	562,  // 2483: controlplane.v1.PlatformCommandService.DiscardRoleImageRevisionDraft:output_type -> controlplane.v1.DiscardRoleImageRevisionDraftResponse
+	564,  // 2484: controlplane.v1.PlatformCommandService.SaveIntegrationDefinitionDraft:output_type -> controlplane.v1.SaveIntegrationDefinitionDraftResponse
+	566,  // 2485: controlplane.v1.PlatformCommandService.DiscardIntegrationDefinitionDraft:output_type -> controlplane.v1.DiscardIntegrationDefinitionDraftResponse
+	568,  // 2486: controlplane.v1.PlatformCommandService.SaveSystemSTTConfigurationDraft:output_type -> controlplane.v1.SaveSystemSTTConfigurationDraftResponse
+	570,  // 2487: controlplane.v1.PlatformCommandService.DiscardSystemSTTConfigurationDraft:output_type -> controlplane.v1.DiscardSystemSTTConfigurationDraftResponse
+	1093, // 2488: controlplane.v1.PlatformCommandService.ReconcileEmailEffect:output_type -> controlplane.v1.ReconcileEmailEffectResponse
+	1083, // 2489: controlplane.v1.PlatformCommandService.ConfigureEmailMailboxCredential:output_type -> controlplane.v1.ConfigureEmailMailboxCredentialResponse
+	1136, // 2490: controlplane.v1.PlatformCommandService.CreateSkillBundleDraft:output_type -> controlplane.v1.CreateSkillBundleDraftResponse
+	1137, // 2491: controlplane.v1.PlatformCommandService.SaveSkillBundleDraft:output_type -> controlplane.v1.SaveSkillBundleDraftResponse
+	1138, // 2492: controlplane.v1.PlatformCommandService.ValidateSkillBundleDraft:output_type -> controlplane.v1.ValidateSkillBundleDraftResponse
+	1139, // 2493: controlplane.v1.PlatformCommandService.ReviewSkillBundleDraft:output_type -> controlplane.v1.ReviewSkillBundleDraftResponse
+	1140, // 2494: controlplane.v1.PlatformCommandService.PublishSkillBundleDraft:output_type -> controlplane.v1.PublishSkillBundleDraftResponse
+	1141, // 2495: controlplane.v1.PlatformCommandService.DiscardSkillBundleDraft:output_type -> controlplane.v1.DiscardSkillBundleDraftResponse
+	1142, // 2496: controlplane.v1.PlatformCommandService.ArchiveSkillBundle:output_type -> controlplane.v1.ArchiveSkillBundleResponse
+	1143, // 2497: controlplane.v1.PlatformCommandService.RestoreSkillBundle:output_type -> controlplane.v1.RestoreSkillBundleResponse
+	1144, // 2498: controlplane.v1.PlatformCommandService.PurgeSkillBundle:output_type -> controlplane.v1.PurgeSkillBundleResponse
+	1126, // 2499: controlplane.v1.PlatformCommandService.BindAgentSkillBundle:output_type -> controlplane.v1.BindAgentSkillBundleResponse
+	1128, // 2500: controlplane.v1.PlatformCommandService.UnbindAgentSkillBundle:output_type -> controlplane.v1.UnbindAgentSkillBundleResponse
+	1145, // 2501: controlplane.v1.PlatformCommandService.CreateMemoryRecord:output_type -> controlplane.v1.CreateMemoryRecordResponse
+	1146, // 2502: controlplane.v1.PlatformCommandService.ReviseMemoryRecord:output_type -> controlplane.v1.ReviseMemoryRecordResponse
+	1147, // 2503: controlplane.v1.PlatformCommandService.ArchiveMemoryRecord:output_type -> controlplane.v1.ArchiveMemoryRecordResponse
+	1148, // 2504: controlplane.v1.PlatformCommandService.RestoreMemoryRecord:output_type -> controlplane.v1.RestoreMemoryRecordResponse
+	1149, // 2505: controlplane.v1.PlatformCommandService.PurgeMemoryRecord:output_type -> controlplane.v1.PurgeMemoryRecordResponse
+	1133, // 2506: controlplane.v1.PlatformCommandService.BindAgentMemoryRecord:output_type -> controlplane.v1.BindAgentMemoryRecordResponse
+	1135, // 2507: controlplane.v1.PlatformCommandService.UnbindAgentMemoryRecord:output_type -> controlplane.v1.UnbindAgentMemoryRecordResponse
+	804,  // 2508: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentDraft:output_type -> controlplane.v1.CreateRuntimeEnvironmentDraftResponse
+	806,  // 2509: controlplane.v1.PlatformCommandService.CreateOrganizationRuntimeEnvironmentDraft:output_type -> controlplane.v1.CreateOrganizationRuntimeEnvironmentDraftResponse
+	808,  // 2510: controlplane.v1.PlatformCommandService.SaveRuntimeEnvironmentDraft:output_type -> controlplane.v1.SaveRuntimeEnvironmentDraftResponse
+	810,  // 2511: controlplane.v1.PlatformCommandService.ValidateRuntimeEnvironmentDraft:output_type -> controlplane.v1.ValidateRuntimeEnvironmentDraftResponse
+	812,  // 2512: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentDraft:output_type -> controlplane.v1.PublishRuntimeEnvironmentDraftResponse
+	814,  // 2513: controlplane.v1.PlatformCommandService.DiscardRuntimeEnvironmentDraft:output_type -> controlplane.v1.DiscardRuntimeEnvironmentDraftResponse
+	826,  // 2514: controlplane.v1.PlatformCommandService.RebindRuntimeEnvironment:output_type -> controlplane.v1.RebindRuntimeEnvironmentResponse
+	846,  // 2515: controlplane.v1.PlatformCommandService.RebindRuntimeSecret:output_type -> controlplane.v1.RebindRuntimeSecretResponse
+	690,  // 2516: controlplane.v1.PlatformCommandService.BindInteractionIdentity:output_type -> controlplane.v1.BindInteractionIdentityResponse
+	692,  // 2517: controlplane.v1.PlatformCommandService.RevokeInteractionIdentity:output_type -> controlplane.v1.RevokeInteractionIdentityResponse
+	522,  // 2518: controlplane.v1.PlatformCommandService.CompleteOnboarding:output_type -> controlplane.v1.CompleteOnboardingResponse
+	285,  // 2519: controlplane.v1.PlatformCommandService.CreateProject:output_type -> controlplane.v1.CreateProjectResponse
+	287,  // 2520: controlplane.v1.PlatformCommandService.UpdateProject:output_type -> controlplane.v1.UpdateProjectResponse
+	289,  // 2521: controlplane.v1.PlatformCommandService.SetProjectIcon:output_type -> controlplane.v1.SetProjectIconResponse
+	291,  // 2522: controlplane.v1.PlatformCommandService.SetWorkflowIcon:output_type -> controlplane.v1.SetWorkflowIconResponse
+	293,  // 2523: controlplane.v1.PlatformCommandService.TrashProject:output_type -> controlplane.v1.TrashProjectResponse
+	295,  // 2524: controlplane.v1.PlatformCommandService.RestoreProject:output_type -> controlplane.v1.RestoreProjectResponse
+	297,  // 2525: controlplane.v1.PlatformCommandService.PurgeProject:output_type -> controlplane.v1.PurgeProjectResponse
+	302,  // 2526: controlplane.v1.PlatformCommandService.ResolveProjectPurgeRecovery:output_type -> controlplane.v1.ResolveProjectPurgeRecoveryResponse
+	308,  // 2527: controlplane.v1.PlatformCommandService.AddPlatformMembership:output_type -> controlplane.v1.AddPlatformMembershipResponse
+	310,  // 2528: controlplane.v1.PlatformCommandService.ChangePlatformMembership:output_type -> controlplane.v1.ChangePlatformMembershipResponse
+	312,  // 2529: controlplane.v1.PlatformCommandService.RemovePlatformMembership:output_type -> controlplane.v1.RemovePlatformMembershipResponse
+	318,  // 2530: controlplane.v1.PlatformCommandService.AddProjectMembership:output_type -> controlplane.v1.AddProjectMembershipResponse
+	320,  // 2531: controlplane.v1.PlatformCommandService.ChangeProjectMembership:output_type -> controlplane.v1.ChangeProjectMembershipResponse
+	322,  // 2532: controlplane.v1.PlatformCommandService.RemoveProjectMembership:output_type -> controlplane.v1.RemoveProjectMembershipResponse
+	328,  // 2533: controlplane.v1.PlatformCommandService.CreateAgent:output_type -> controlplane.v1.CreateAgentResponse
+	330,  // 2534: controlplane.v1.PlatformCommandService.UpdateAgent:output_type -> controlplane.v1.UpdateAgentResponse
+	332,  // 2535: controlplane.v1.PlatformCommandService.SetAgentEnabled:output_type -> controlplane.v1.SetAgentEnabledResponse
+	334,  // 2536: controlplane.v1.PlatformCommandService.ArchiveAgent:output_type -> controlplane.v1.ArchiveAgentResponse
+	944,  // 2537: controlplane.v1.PlatformCommandService.SetAgentAvatar:output_type -> controlplane.v1.SetAgentAvatarResponse
+	946,  // 2538: controlplane.v1.PlatformCommandService.RemoveAgentAvatar:output_type -> controlplane.v1.RemoveAgentAvatarResponse
+	336,  // 2539: controlplane.v1.PlatformCommandService.CreateInstructionDraft:output_type -> controlplane.v1.CreateInstructionDraftResponse
+	338,  // 2540: controlplane.v1.PlatformCommandService.ValidateInstructionDraft:output_type -> controlplane.v1.ValidateInstructionDraftResponse
+	340,  // 2541: controlplane.v1.PlatformCommandService.PublishInstructionDraft:output_type -> controlplane.v1.PublishInstructionDraftResponse
+	342,  // 2542: controlplane.v1.PlatformCommandService.RollbackInstructions:output_type -> controlplane.v1.RollbackInstructionsResponse
+	344,  // 2543: controlplane.v1.PlatformCommandService.ChangeAgentCapability:output_type -> controlplane.v1.ChangeAgentCapabilityResponse
+	346,  // 2544: controlplane.v1.PlatformCommandService.ChangeAgentIntegrationGrant:output_type -> controlplane.v1.ChangeAgentIntegrationGrantResponse
+	352,  // 2545: controlplane.v1.PlatformCommandService.CreateWorkflow:output_type -> controlplane.v1.CreateWorkflowResponse
+	354,  // 2546: controlplane.v1.PlatformCommandService.UpdateWorkflowDraft:output_type -> controlplane.v1.UpdateWorkflowDraftResponse
+	356,  // 2547: controlplane.v1.PlatformCommandService.ValidateWorkflowDraft:output_type -> controlplane.v1.ValidateWorkflowDraftResponse
+	358,  // 2548: controlplane.v1.PlatformCommandService.PublishWorkflowDraft:output_type -> controlplane.v1.PublishWorkflowDraftResponse
+	360,  // 2549: controlplane.v1.PlatformCommandService.ArchiveWorkflow:output_type -> controlplane.v1.ArchiveWorkflowResponse
+	383,  // 2550: controlplane.v1.PlatformCommandService.LaunchRun:output_type -> controlplane.v1.LaunchRunResponse
+	385,  // 2551: controlplane.v1.PlatformCommandService.AddSessionTurn:output_type -> controlplane.v1.AddSessionTurnResponse
+	387,  // 2552: controlplane.v1.PlatformCommandService.CancelRun:output_type -> controlplane.v1.CancelRunResponse
+	389,  // 2553: controlplane.v1.PlatformCommandService.RetryRun:output_type -> controlplane.v1.RetryRunResponse
+	396,  // 2554: controlplane.v1.PlatformCommandService.ResolveOwnerGate:output_type -> controlplane.v1.ResolveOwnerGateResponse
+	1300, // 2555: controlplane.v1.PlatformCommandService.RevokeIntegrationApprovalConsent:output_type -> controlplane.v1.RevokeIntegrationApprovalConsentResponse
+	419,  // 2556: controlplane.v1.PlatformCommandService.UploadAgentAvatar:output_type -> controlplane.v1.UploadAgentAvatarResponse
+	416,  // 2557: controlplane.v1.PlatformCommandService.UploadArtifact:output_type -> controlplane.v1.UploadArtifactResponse
+	421,  // 2558: controlplane.v1.PlatformCommandService.UploadOrganizationArtifact:output_type -> controlplane.v1.UploadOrganizationArtifactResponse
+	423,  // 2559: controlplane.v1.PlatformCommandService.DownloadArtifact:output_type -> controlplane.v1.DownloadArtifactResponse
+	211,  // 2560: controlplane.v1.PlatformCommandService.DownloadArtifactRevision:output_type -> controlplane.v1.DownloadArtifactRevisionResponse
+	425,  // 2561: controlplane.v1.PlatformCommandService.ChangeArtifactBinding:output_type -> controlplane.v1.ChangeArtifactBindingResponse
+	427,  // 2562: controlplane.v1.PlatformCommandService.DeleteArtifact:output_type -> controlplane.v1.DeleteArtifactResponse
+	429,  // 2563: controlplane.v1.PlatformCommandService.RestoreArtifact:output_type -> controlplane.v1.RestoreArtifactResponse
+	431,  // 2564: controlplane.v1.PlatformCommandService.PurgeArtifact:output_type -> controlplane.v1.PurgeArtifactResponse
+	404,  // 2565: controlplane.v1.PlatformCommandService.CreateAttachmentSetDraft:output_type -> controlplane.v1.CreateAttachmentSetDraftResponse
+	406,  // 2566: controlplane.v1.PlatformCommandService.CreateOrganizationAttachmentSetDraft:output_type -> controlplane.v1.CreateOrganizationAttachmentSetDraftResponse
+	408,  // 2567: controlplane.v1.PlatformCommandService.AddAttachmentSetItems:output_type -> controlplane.v1.AddAttachmentSetItemsResponse
+	410,  // 2568: controlplane.v1.PlatformCommandService.RemoveAttachmentSetItems:output_type -> controlplane.v1.RemoveAttachmentSetItemsResponse
+	412,  // 2569: controlplane.v1.PlatformCommandService.FinalizeAttachmentSet:output_type -> controlplane.v1.FinalizeAttachmentSetResponse
+	435,  // 2570: controlplane.v1.PlatformCommandService.CreateSchedule:output_type -> controlplane.v1.CreateScheduleResponse
+	437,  // 2571: controlplane.v1.PlatformCommandService.UpdateSchedule:output_type -> controlplane.v1.UpdateScheduleResponse
+	439,  // 2572: controlplane.v1.PlatformCommandService.SetScheduleEnabled:output_type -> controlplane.v1.SetScheduleEnabledResponse
+	701,  // 2573: controlplane.v1.PlatformCommandService.ArchiveSchedule:output_type -> controlplane.v1.ArchiveScheduleResponse
+	938,  // 2574: controlplane.v1.PlatformCommandService.DeleteSchedule:output_type -> controlplane.v1.DeleteScheduleResponse
+	911,  // 2575: controlplane.v1.PlatformCommandService.CreateProviderAccount:output_type -> controlplane.v1.CreateProviderAccountResponse
+	1389, // 2576: controlplane.v1.PlatformCommandService.SubmitProviderRouteRegistration:output_type -> controlplane.v1.SubmitProviderRouteRegistrationResponse
+	1391, // 2577: controlplane.v1.PlatformCommandService.CancelProviderRouteRegistration:output_type -> controlplane.v1.CancelProviderRouteRegistrationResponse
+	1316, // 2578: controlplane.v1.PlatformCommandService.CreateProviderModelOffer:output_type -> controlplane.v1.CreateProviderModelOfferResponse
+	1318, // 2579: controlplane.v1.PlatformCommandService.UpdateProviderModelOffer:output_type -> controlplane.v1.UpdateProviderModelOfferResponse
+	913,  // 2580: controlplane.v1.PlatformCommandService.StartProviderAccountDeviceAuthorization:output_type -> controlplane.v1.StartProviderAccountDeviceAuthorizationResponse
+	915,  // 2581: controlplane.v1.PlatformCommandService.AuthorizeProviderAccountAPIKey:output_type -> controlplane.v1.AuthorizeProviderAccountAPIKeyResponse
+	917,  // 2582: controlplane.v1.PlatformCommandService.RefreshProviderAccountAuthorization:output_type -> controlplane.v1.RefreshProviderAccountAuthorizationResponse
+	919,  // 2583: controlplane.v1.PlatformCommandService.VerifyProviderAccountAuthorization:output_type -> controlplane.v1.VerifyProviderAccountAuthorizationResponse
+	921,  // 2584: controlplane.v1.PlatformCommandService.ReauthorizeProviderAccountDeviceCode:output_type -> controlplane.v1.ReauthorizeProviderAccountDeviceCodeResponse
+	923,  // 2585: controlplane.v1.PlatformCommandService.RevokeProviderAccount:output_type -> controlplane.v1.RevokeProviderAccountResponse
+	925,  // 2586: controlplane.v1.PlatformCommandService.DeleteProviderAccount:output_type -> controlplane.v1.DeleteProviderAccountResponse
+	928,  // 2587: controlplane.v1.PlatformCommandService.CancelProviderAccountQueuedWork:output_type -> controlplane.v1.CancelProviderAccountQueuedWorkResponse
+	932,  // 2588: controlplane.v1.PlatformCommandService.SetProviderAccountEnabled:output_type -> controlplane.v1.SetProviderAccountEnabledResponse
+	930,  // 2589: controlplane.v1.PlatformCommandService.SetProviderAccountConcurrency:output_type -> controlplane.v1.SetProviderAccountConcurrencyResponse
+	461,  // 2590: controlplane.v1.PlatformCommandService.CreateIntegrationConnection:output_type -> controlplane.v1.CreateIntegrationConnectionResponse
+	463,  // 2591: controlplane.v1.PlatformCommandService.UpdateIntegrationConnection:output_type -> controlplane.v1.UpdateIntegrationConnectionResponse
+	467,  // 2592: controlplane.v1.PlatformCommandService.SetIntegrationOperationApprovals:output_type -> controlplane.v1.SetIntegrationOperationApprovalsResponse
+	1323, // 2593: controlplane.v1.PlatformCommandService.ConfigureTelegramSubscription:output_type -> controlplane.v1.ConfigureTelegramSubscriptionResponse
+	1330, // 2594: controlplane.v1.PlatformCommandService.ConfigureMattermostSubscription:output_type -> controlplane.v1.ConfigureMattermostSubscriptionResponse
+	1338, // 2595: controlplane.v1.PlatformCommandService.ConfigurePersonalTelegramDestination:output_type -> controlplane.v1.ConfigurePersonalTelegramDestinationResponse
+	1340, // 2596: controlplane.v1.PlatformCommandService.RevokePersonalTelegramDestination:output_type -> controlplane.v1.RevokePersonalTelegramDestinationResponse
+	469,  // 2597: controlplane.v1.PlatformCommandService.DeleteIntegrationConnection:output_type -> controlplane.v1.DeleteIntegrationConnectionResponse
+	471,  // 2598: controlplane.v1.PlatformCommandService.ConfigureIntegrationConnectionCredential:output_type -> controlplane.v1.ConfigureIntegrationConnectionCredentialResponse
+	473,  // 2599: controlplane.v1.PlatformCommandService.TestIntegrationConnection:output_type -> controlplane.v1.TestIntegrationConnectionResponse
+	475,  // 2600: controlplane.v1.PlatformCommandService.SetIntegrationConnectionEnabled:output_type -> controlplane.v1.SetIntegrationConnectionEnabledResponse
+	477,  // 2601: controlplane.v1.PlatformCommandService.ChangeIntegrationGrant:output_type -> controlplane.v1.ChangeIntegrationGrantResponse
+	479,  // 2602: controlplane.v1.PlatformCommandService.ChangeSystemAssistantIntegrationGrant:output_type -> controlplane.v1.ChangeSystemAssistantIntegrationGrantResponse
+	789,  // 2603: controlplane.v1.PlatformCommandService.PublishAgentRuntimeConfiguration:output_type -> controlplane.v1.PublishAgentRuntimeConfigurationResponse
+	791,  // 2604: controlplane.v1.PlatformCommandService.CreateConfigOverlayDraft:output_type -> controlplane.v1.CreateConfigOverlayDraftResponse
+	793,  // 2605: controlplane.v1.PlatformCommandService.ValidateConfigOverlayDraft:output_type -> controlplane.v1.ValidateConfigOverlayDraftResponse
+	795,  // 2606: controlplane.v1.PlatformCommandService.PublishConfigOverlayDraft:output_type -> controlplane.v1.PublishConfigOverlayDraftResponse
+	797,  // 2607: controlplane.v1.PlatformCommandService.RollbackConfigOverlay:output_type -> controlplane.v1.RollbackConfigOverlayResponse
+	815,  // 2608: controlplane.v1.PlatformCommandService.CreateRuntimeEnvironmentSet:output_type -> controlplane.v1.CreateRuntimeEnvironmentSetResponse
+	817,  // 2609: controlplane.v1.PlatformCommandService.PublishRuntimeEnvironmentVersion:output_type -> controlplane.v1.PublishRuntimeEnvironmentVersionResponse
+	819,  // 2610: controlplane.v1.PlatformCommandService.RollbackRuntimeEnvironment:output_type -> controlplane.v1.RollbackRuntimeEnvironmentResponse
+	874,  // 2611: controlplane.v1.PlatformCommandService.SetRuntimeEnvironmentEnabled:output_type -> controlplane.v1.SetRuntimeEnvironmentEnabledResponse
+	876,  // 2612: controlplane.v1.PlatformCommandService.DeleteRuntimeEnvironment:output_type -> controlplane.v1.DeleteRuntimeEnvironmentResponse
+	821,  // 2613: controlplane.v1.PlatformCommandService.BindAgentRuntimeEnvironment:output_type -> controlplane.v1.BindAgentRuntimeEnvironmentResponse
+	894,  // 2614: controlplane.v1.PlatformCommandService.PromoteRoleImage:output_type -> controlplane.v1.PromoteRoleImageResponse
+	765,  // 2615: controlplane.v1.PlatformCommandService.PrepareCreateRuntimeSecret:output_type -> controlplane.v1.PrepareCreateRuntimeSecretResponse
+	767,  // 2616: controlplane.v1.PlatformCommandService.PrepareRotateRuntimeSecret:output_type -> controlplane.v1.PrepareRotateRuntimeSecretResponse
+	769,  // 2617: controlplane.v1.PlatformCommandService.PrepareRevealRuntimeSecret:output_type -> controlplane.v1.PrepareRevealRuntimeSecretResponse
+	771,  // 2618: controlplane.v1.PlatformCommandService.PrepareRevokeRuntimeSecret:output_type -> controlplane.v1.PrepareRevokeRuntimeSecretResponse
+	982,  // 2619: controlplane.v1.PlatformCommandService.CreatePromptTemplateDraft:output_type -> controlplane.v1.CreatePromptTemplateDraftResponse
+	984,  // 2620: controlplane.v1.PlatformCommandService.ValidatePromptTemplateDraft:output_type -> controlplane.v1.ValidatePromptTemplateDraftResponse
+	986,  // 2621: controlplane.v1.PlatformCommandService.PublishPromptTemplateDraft:output_type -> controlplane.v1.PublishPromptTemplateDraftResponse
+	988,  // 2622: controlplane.v1.PlatformCommandService.RebindPromptTemplateConsumers:output_type -> controlplane.v1.RebindPromptTemplateConsumersResponse
+	990,  // 2623: controlplane.v1.PlatformCommandService.CreateRoleImageRevisionDraft:output_type -> controlplane.v1.CreateRoleImageRevisionDraftResponse
+	992,  // 2624: controlplane.v1.PlatformCommandService.ValidateRoleImageRevisionDraft:output_type -> controlplane.v1.ValidateRoleImageRevisionDraftResponse
+	994,  // 2625: controlplane.v1.PlatformCommandService.PublishRoleImageRevisionDraft:output_type -> controlplane.v1.PublishRoleImageRevisionDraftResponse
+	996,  // 2626: controlplane.v1.PlatformCommandService.RebindRoleImageConsumers:output_type -> controlplane.v1.RebindRoleImageConsumersResponse
+	1010, // 2627: controlplane.v1.PlatformCommandService.PrepareRoleImageImpactPlan:output_type -> controlplane.v1.PrepareRoleImageImpactPlanResponse
+	1002, // 2628: controlplane.v1.PlatformCommandService.PrepareEnvironmentDraftImpact:output_type -> controlplane.v1.PrepareEnvironmentDraftImpactResponse
+	1004, // 2629: controlplane.v1.PlatformCommandService.PrepareInstructionsImpact:output_type -> controlplane.v1.PrepareInstructionsImpactResponse
+	1006, // 2630: controlplane.v1.PlatformCommandService.PreparePromptTemplateImpact:output_type -> controlplane.v1.PreparePromptTemplateImpactResponse
+	1014, // 2631: controlplane.v1.PlatformCommandService.CreateIntegrationDefinitionDraft:output_type -> controlplane.v1.CreateIntegrationDefinitionDraftResponse
+	1016, // 2632: controlplane.v1.PlatformCommandService.ValidateIntegrationDefinitionDraft:output_type -> controlplane.v1.ValidateIntegrationDefinitionDraftResponse
+	1018, // 2633: controlplane.v1.PlatformCommandService.PublishIntegrationDefinitionDraft:output_type -> controlplane.v1.PublishIntegrationDefinitionDraftResponse
+	1020, // 2634: controlplane.v1.PlatformCommandService.RebindIntegrationDefinitionConsumers:output_type -> controlplane.v1.RebindIntegrationDefinitionConsumersResponse
+	1022, // 2635: controlplane.v1.PlatformCommandService.CreateSystemSTTConfigurationDraft:output_type -> controlplane.v1.CreateSystemSTTConfigurationDraftResponse
+	1024, // 2636: controlplane.v1.PlatformCommandService.ValidateSystemSTTConfigurationDraft:output_type -> controlplane.v1.ValidateSystemSTTConfigurationDraftResponse
+	1026, // 2637: controlplane.v1.PlatformCommandService.PublishSystemSTTConfigurationDraft:output_type -> controlplane.v1.PublishSystemSTTConfigurationDraftResponse
+	1028, // 2638: controlplane.v1.PlatformCommandService.RebindSystemSTTConsumers:output_type -> controlplane.v1.RebindSystemSTTConsumersResponse
+	1030, // 2639: controlplane.v1.PlatformCommandService.DetachGitManagedConfiguration:output_type -> controlplane.v1.DetachGitManagedConfigurationResponse
+	1032, // 2640: controlplane.v1.PlatformCommandService.CopyGitManagedConfiguration:output_type -> controlplane.v1.CopyGitManagedConfigurationResponse
+	966,  // 2641: controlplane.v1.PlatformCommandService.CopyRoleImageConfiguration:output_type -> controlplane.v1.CopyRoleImageConfigurationResponse
+	969,  // 2642: controlplane.v1.PlatformCommandService.CopyIntegrationDefinitionConfiguration:output_type -> controlplane.v1.CopyIntegrationDefinitionConfigurationResponse
+	971,  // 2643: controlplane.v1.PlatformCommandService.ArchiveRoleImageConfiguration:output_type -> controlplane.v1.ArchiveRoleImageConfigurationResponse
+	973,  // 2644: controlplane.v1.PlatformCommandService.ArchiveIntegrationDefinitionConfiguration:output_type -> controlplane.v1.ArchiveIntegrationDefinitionConfigurationResponse
+	1200, // 2645: controlplane.v1.PlatformCommandService.ConfigureRoleImageGitSource:output_type -> controlplane.v1.ConfigureRoleImageGitSourceResponse
+	1204, // 2646: controlplane.v1.PlatformCommandService.ConfigureIntegrationDefinitionGitSource:output_type -> controlplane.v1.ConfigureIntegrationDefinitionGitSourceResponse
+	1206, // 2647: controlplane.v1.PlatformCommandService.RefreshRoleImageGitSource:output_type -> controlplane.v1.RefreshRoleImageGitSourceResponse
+	1208, // 2648: controlplane.v1.PlatformCommandService.RefreshIntegrationDefinitionGitSource:output_type -> controlplane.v1.RefreshIntegrationDefinitionGitSourceResponse
+	1203, // 2649: controlplane.v1.PlatformCommandService.ApplyIntegrationDefinitionGitSourcePreview:output_type -> controlplane.v1.ApplyIntegrationDefinitionGitSourcePreviewResponse
+	1222, // 2650: controlplane.v1.PlatformCommandService.PrepareRoleImageGitWriteBack:output_type -> controlplane.v1.PrepareRoleImageGitWriteBackResponse
+	1224, // 2651: controlplane.v1.PlatformCommandService.PrepareIntegrationDefinitionGitWriteBack:output_type -> controlplane.v1.PrepareIntegrationDefinitionGitWriteBackResponse
+	1226, // 2652: controlplane.v1.PlatformCommandService.ApproveManagedConfigurationGitWriteBack:output_type -> controlplane.v1.ApproveManagedConfigurationGitWriteBackResponse
+	1228, // 2653: controlplane.v1.PlatformCommandService.RejectManagedConfigurationGitWriteBack:output_type -> controlplane.v1.RejectManagedConfigurationGitWriteBackResponse
+	1230, // 2654: controlplane.v1.PlatformCommandService.CancelManagedConfigurationGitWriteBack:output_type -> controlplane.v1.CancelManagedConfigurationGitWriteBackResponse
+	1354, // 2655: controlplane.v1.PlatformCommandService.UpdateBranding:output_type -> controlplane.v1.UpdateBrandingResponse
+	1356, // 2656: controlplane.v1.PlatformCommandService.SetMaintenanceMode:output_type -> controlplane.v1.SetMaintenanceModeResponse
+	1396, // 2657: controlplane.v1.PlatformCommandService.SetSearchService:output_type -> controlplane.v1.SetSearchServiceResponse
+	1383, // 2658: controlplane.v1.PlatformCommandService.SetArtifactScanning:output_type -> controlplane.v1.SetArtifactScanningResponse
+	1238, // 2659: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.ClaimManagedConfigurationGitWriteBackWork:output_type -> controlplane.v1.ClaimManagedConfigurationGitWriteBackWorkResponse
+	1240, // 2660: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.RenewManagedConfigurationGitWriteBackWork:output_type -> controlplane.v1.RenewManagedConfigurationGitWriteBackWorkResponse
+	1242, // 2661: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.BeginManagedConfigurationGitWriteBackEffect:output_type -> controlplane.v1.BeginManagedConfigurationGitWriteBackEffectResponse
+	1244, // 2662: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.CompleteManagedConfigurationGitWriteBackEffect:output_type -> controlplane.v1.CompleteManagedConfigurationGitWriteBackEffectResponse
+	1246, // 2663: controlplane.v1.ManagedConfigurationGitWriteBackWorkService.FailManagedConfigurationGitWriteBackWork:output_type -> controlplane.v1.FailManagedConfigurationGitWriteBackWorkResponse
+	1212, // 2664: controlplane.v1.ManagedConfigurationSourceWorkService.ClaimManagedConfigurationSourceWork:output_type -> controlplane.v1.ClaimManagedConfigurationSourceWorkResponse
+	1214, // 2665: controlplane.v1.ManagedConfigurationSourceWorkService.RenewManagedConfigurationSourceWork:output_type -> controlplane.v1.RenewManagedConfigurationSourceWorkResponse
+	1216, // 2666: controlplane.v1.ManagedConfigurationSourceWorkService.CompleteManagedConfigurationSourceWork:output_type -> controlplane.v1.CompleteManagedConfigurationSourceWorkResponse
+	1218, // 2667: controlplane.v1.ManagedConfigurationSourceWorkService.FailManagedConfigurationSourceWork:output_type -> controlplane.v1.FailManagedConfigurationSourceWorkResponse
+	741,  // 2668: controlplane.v1.RuntimeSecretDraftWorkService.CheckRuntimeSecretDraftWorkReadiness:output_type -> controlplane.v1.CheckRuntimeSecretDraftWorkReadinessResponse
+	743,  // 2669: controlplane.v1.RuntimeSecretDraftWorkService.ConsumeRuntimeSecretDraftOperation:output_type -> controlplane.v1.ConsumeRuntimeSecretDraftOperationResponse
+	745,  // 2670: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftOperation:output_type -> controlplane.v1.CompleteRuntimeSecretDraftOperationResponse
+	747,  // 2671: controlplane.v1.RuntimeSecretDraftWorkService.FailRuntimeSecretDraftOperation:output_type -> controlplane.v1.FailRuntimeSecretDraftOperationResponse
+	749,  // 2672: controlplane.v1.RuntimeSecretDraftWorkService.ListRuntimeSecretDraftRecoveryWork:output_type -> controlplane.v1.ListRuntimeSecretDraftRecoveryWorkResponse
+	751,  // 2673: controlplane.v1.RuntimeSecretDraftWorkService.RecoverRuntimeSecretDraftMaterialization:output_type -> controlplane.v1.RecoverRuntimeSecretDraftMaterializationResponse
+	753,  // 2674: controlplane.v1.RuntimeSecretDraftWorkService.CompleteRuntimeSecretDraftCleanup:output_type -> controlplane.v1.CompleteRuntimeSecretDraftCleanupResponse
+	1163, // 2675: controlplane.v1.ProviderCredentialRenewalWorkService.CheckProviderCredentialRenewalWorkReadiness:output_type -> controlplane.v1.CheckProviderCredentialRenewalWorkReadinessResponse
+	1165, // 2676: controlplane.v1.ProviderCredentialRenewalWorkService.AuthorizeProviderCredentialRenewal:output_type -> controlplane.v1.AuthorizeProviderCredentialRenewalResponse
+	1167, // 2677: controlplane.v1.ProviderCredentialRenewalWorkService.ValidateProviderCredentialRenewalObservation:output_type -> controlplane.v1.ValidateProviderCredentialRenewalObservationResponse
+	774,  // 2678: controlplane.v1.RuntimeSecretWorkService.CheckRuntimeSecretWorkReadiness:output_type -> controlplane.v1.CheckRuntimeSecretWorkReadinessResponse
+	1188, // 2679: controlplane.v1.RuntimeSecretWorkService.CheckCredentialProjectionWorkReadiness:output_type -> controlplane.v1.CheckCredentialProjectionWorkReadinessResponse
+	777,  // 2680: controlplane.v1.RuntimeSecretWorkService.ListRuntimeSecretRecoveryWork:output_type -> controlplane.v1.ListRuntimeSecretRecoveryWorkResponse
+	779,  // 2681: controlplane.v1.RuntimeSecretWorkService.ConsumeRuntimeSecretOperation:output_type -> controlplane.v1.ConsumeRuntimeSecretOperationResponse
+	783,  // 2682: controlplane.v1.RuntimeSecretWorkService.CompleteRuntimeSecretOperation:output_type -> controlplane.v1.CompleteRuntimeSecretOperationResponse
+	785,  // 2683: controlplane.v1.RuntimeSecretWorkService.FailRuntimeSecretOperation:output_type -> controlplane.v1.FailRuntimeSecretOperationResponse
+	787,  // 2684: controlplane.v1.RuntimeSecretWorkService.RecoverRuntimeSecretMaterialization:output_type -> controlplane.v1.RecoverRuntimeSecretMaterializationResponse
+	1190, // 2685: controlplane.v1.RuntimeSecretWorkService.ResolveRuntimeCredentialProjection:output_type -> controlplane.v1.ResolveRuntimeCredentialProjectionResponse
+	1192, // 2686: controlplane.v1.RuntimeSecretWorkService.ValidateRuntimeCredentialProjection:output_type -> controlplane.v1.ValidateRuntimeCredentialProjectionResponse
+	1194, // 2687: controlplane.v1.RuntimeSecretWorkService.ResolveTranscriptionCredentialProjection:output_type -> controlplane.v1.ResolveTranscriptionCredentialProjectionResponse
+	1265, // 2688: controlplane.v1.RuntimeSecretWorkService.ResolveSSHComposeCredentialProjection:output_type -> controlplane.v1.ResolveSSHComposeCredentialProjectionResponse
+	486,  // 2689: controlplane.v1.SystemAssistantService.GetSystemAssistant:output_type -> controlplane.v1.GetSystemAssistantResponse
+	488,  // 2690: controlplane.v1.SystemAssistantService.CreateProjectAssistant:output_type -> controlplane.v1.CreateProjectAssistantResponse
+	490,  // 2691: controlplane.v1.SystemAssistantService.GetProjectAssistant:output_type -> controlplane.v1.GetProjectAssistantResponse
+	492,  // 2692: controlplane.v1.SystemAssistantService.ListAssistantConversations:output_type -> controlplane.v1.ListAssistantConversationsResponse
+	494,  // 2693: controlplane.v1.SystemAssistantService.CreateAssistantConversation:output_type -> controlplane.v1.CreateAssistantConversationResponse
+	504,  // 2694: controlplane.v1.SystemAssistantService.UpdateAssistantConversationTitle:output_type -> controlplane.v1.UpdateAssistantConversationTitleResponse
+	496,  // 2695: controlplane.v1.SystemAssistantService.ArchiveAssistantConversation:output_type -> controlplane.v1.ArchiveAssistantConversationResponse
+	498,  // 2696: controlplane.v1.SystemAssistantService.RestoreAssistantConversation:output_type -> controlplane.v1.RestoreAssistantConversationResponse
+	500,  // 2697: controlplane.v1.SystemAssistantService.PurgeAssistantConversation:output_type -> controlplane.v1.PurgeAssistantConversationResponse
+	502,  // 2698: controlplane.v1.SystemAssistantService.MoveAssistantConversationToProject:output_type -> controlplane.v1.MoveAssistantConversationToProjectResponse
+	506,  // 2699: controlplane.v1.SystemAssistantService.AddAssistantTurn:output_type -> controlplane.v1.AddAssistantTurnResponse
+	508,  // 2700: controlplane.v1.SystemAssistantService.CancelAssistantTurn:output_type -> controlplane.v1.CancelAssistantTurnResponse
+	510,  // 2701: controlplane.v1.SystemAssistantService.UpdateAssistantPlanDraft:output_type -> controlplane.v1.UpdateAssistantPlanDraftResponse
+	512,  // 2702: controlplane.v1.SystemAssistantService.ValidateAssistantPlan:output_type -> controlplane.v1.ValidateAssistantPlanResponse
+	514,  // 2703: controlplane.v1.SystemAssistantService.ApplyAssistantPlan:output_type -> controlplane.v1.ApplyAssistantPlanResponse
+	516,  // 2704: controlplane.v1.SystemAssistantService.RejectAssistantPlan:output_type -> controlplane.v1.RejectAssistantPlanResponse
+	518,  // 2705: controlplane.v1.SystemAssistantService.UpdateAssistantOwnerInstructions:output_type -> controlplane.v1.UpdateAssistantOwnerInstructionsResponse
+	520,  // 2706: controlplane.v1.SystemAssistantService.RecoverSystemAssistant:output_type -> controlplane.v1.RecoverSystemAssistantResponse
+	1080, // 2707: controlplane.v1.RuntimeWorkService.ReportEmailConfigurationReadback:output_type -> controlplane.v1.ReportEmailConfigurationReadbackResponse
+	1087, // 2708: controlplane.v1.RuntimeWorkService.ResolveEmailAuthorization:output_type -> controlplane.v1.ResolveEmailAuthorizationResponse
+	1090, // 2709: controlplane.v1.RuntimeWorkService.ReportEmailEffectReceipt:output_type -> controlplane.v1.ReportEmailEffectReceiptResponse
+	1095, // 2710: controlplane.v1.RuntimeWorkService.ResolveEmailReconciliation:output_type -> controlplane.v1.ResolveEmailReconciliationResponse
+	585,  // 2711: controlplane.v1.RuntimeWorkService.ClaimExecution:output_type -> controlplane.v1.ClaimExecutionResponse
+	978,  // 2712: controlplane.v1.RuntimeWorkService.GetRuntimeEnvironmentRoleImageConfiguration:output_type -> controlplane.v1.GetRuntimeEnvironmentRoleImageConfigurationResponse
+	590,  // 2713: controlplane.v1.RuntimeWorkService.ReadExecutionArtifact:output_type -> controlplane.v1.ReadExecutionArtifactResponse
+	592,  // 2714: controlplane.v1.RuntimeWorkService.StreamExecutionArtifact:output_type -> controlplane.v1.StreamExecutionArtifactResponse
+	548,  // 2715: controlplane.v1.RuntimeWorkService.SearchExecutionFiles:output_type -> controlplane.v1.SearchExecutionFilesResponse
+	257,  // 2716: controlplane.v1.RuntimeWorkService.SearchAssistantResources:output_type -> controlplane.v1.SearchAssistantResourcesResponse
+	550,  // 2717: controlplane.v1.RuntimeWorkService.GetExecutionFileMetadata:output_type -> controlplane.v1.GetExecutionFileMetadataResponse
+	552,  // 2718: controlplane.v1.RuntimeWorkService.PreviewExecutionFile:output_type -> controlplane.v1.PreviewExecutionFileResponse
+	554,  // 2719: controlplane.v1.RuntimeWorkService.GetExecutionFileManifest:output_type -> controlplane.v1.GetExecutionFileManifestResponse
+	595,  // 2720: controlplane.v1.RuntimeWorkService.RenewExecution:output_type -> controlplane.v1.RenewExecutionResponse
+	1372, // 2721: controlplane.v1.RuntimeWorkService.ClaimSessionDelivery:output_type -> controlplane.v1.ClaimSessionDeliveryResponse
+	1374, // 2722: controlplane.v1.RuntimeWorkService.AuthorizeSessionDeliveries:output_type -> controlplane.v1.AuthorizeSessionDeliveriesResponse
+	1376, // 2723: controlplane.v1.RuntimeWorkService.AuthorizeRuntimeWebRead:output_type -> controlplane.v1.AuthorizeRuntimeWebReadResponse
+	1380, // 2724: controlplane.v1.RuntimeWorkService.RecordSessionDelivery:output_type -> controlplane.v1.RecordSessionDeliveryResponse
+	598,  // 2725: controlplane.v1.RuntimeWorkService.ReportExecutionProgress:output_type -> controlplane.v1.ReportExecutionProgressResponse
+	1182, // 2726: controlplane.v1.RuntimeWorkService.CommitProviderCredentialRefresh:output_type -> controlplane.v1.CommitProviderCredentialRefreshResponse
+	601,  // 2727: controlplane.v1.RuntimeWorkService.CompleteExecution:output_type -> controlplane.v1.CompleteExecutionResponse
+	603,  // 2728: controlplane.v1.RuntimeWorkService.ObserveWorkspace:output_type -> controlplane.v1.ObserveWorkspaceResponse
+	622,  // 2729: controlplane.v1.RuntimeWorkService.DelegateExecution:output_type -> controlplane.v1.DelegateExecutionResponse
+	635,  // 2730: controlplane.v1.RuntimeWorkService.LaunchWorkflowExecution:output_type -> controlplane.v1.LaunchWorkflowExecutionResponse
+	634,  // 2731: controlplane.v1.RuntimeWorkService.GetExecutionWorkflowCatalog:output_type -> controlplane.v1.GetExecutionWorkflowCatalogResponse
+	625,  // 2732: controlplane.v1.RuntimeWorkService.GetExecutionIntegrationOutcomes:output_type -> controlplane.v1.GetExecutionIntegrationOutcomesResponse
+	637,  // 2733: controlplane.v1.RuntimeWorkService.ProposeAssistantPlan:output_type -> controlplane.v1.ProposeAssistantPlanResponse
+	639,  // 2734: controlplane.v1.RuntimeWorkService.ProposeAssistantMetadata:output_type -> controlplane.v1.ProposeAssistantMetadataResponse
+	641,  // 2735: controlplane.v1.RuntimeWorkService.ProposeRunMetadata:output_type -> controlplane.v1.ProposeRunMetadataResponse
+	643,  // 2736: controlplane.v1.RuntimeWorkService.RecordRunToolCall:output_type -> controlplane.v1.RecordRunToolCallResponse
+	645,  // 2737: controlplane.v1.RuntimeWorkService.ReconcileWarmRuntime:output_type -> controlplane.v1.ReconcileWarmRuntimeResponse
+	647,  // 2738: controlplane.v1.RuntimeWorkService.ReportWarmRuntime:output_type -> controlplane.v1.ReportWarmRuntimeResponse
+	650,  // 2739: controlplane.v1.RuntimeWorkService.ClaimDueSchedules:output_type -> controlplane.v1.ClaimDueSchedulesResponse
+	654,  // 2740: controlplane.v1.RuntimeWorkService.RenewScheduleOccurrence:output_type -> controlplane.v1.RenewScheduleOccurrenceResponse
+	652,  // 2741: controlplane.v1.RuntimeWorkService.MaterializeScheduleOccurrence:output_type -> controlplane.v1.MaterializeScheduleOccurrenceResponse
+	656,  // 2742: controlplane.v1.RuntimeWorkService.FailScheduleOccurrence:output_type -> controlplane.v1.FailScheduleOccurrenceResponse
+	663,  // 2743: controlplane.v1.RuntimeWorkService.ClaimIntegrationConnectionTests:output_type -> controlplane.v1.ClaimIntegrationConnectionTestsResponse
+	980,  // 2744: controlplane.v1.RuntimeWorkService.GetIntegrationConnectionDefinitionConfiguration:output_type -> controlplane.v1.GetIntegrationConnectionDefinitionConfigurationResponse
+	665,  // 2745: controlplane.v1.RuntimeWorkService.CompleteIntegrationConnectionTest:output_type -> controlplane.v1.CompleteIntegrationConnectionTestResponse
+	667,  // 2746: controlplane.v1.RuntimeWorkService.ResolveIntegrationInvocation:output_type -> controlplane.v1.ResolveIntegrationInvocationResponse
+	673,  // 2747: controlplane.v1.RuntimeWorkService.ClaimIntegrationInvocations:output_type -> controlplane.v1.ClaimIntegrationInvocationsResponse
+	670,  // 2748: controlplane.v1.RuntimeWorkService.ClaimSSHComposeInvocations:output_type -> controlplane.v1.ClaimSSHComposeInvocationsResponse
+	1263, // 2749: controlplane.v1.RuntimeWorkService.RenewSSHComposeInvocation:output_type -> controlplane.v1.RenewSSHComposeInvocationResponse
+	675,  // 2750: controlplane.v1.RuntimeWorkService.GetIntegrationInvocation:output_type -> controlplane.v1.GetIntegrationInvocationResponse
+	678,  // 2751: controlplane.v1.RuntimeWorkService.CompleteIntegrationInvocation:output_type -> controlplane.v1.CompleteIntegrationInvocationResponse
+	608,  // 2752: controlplane.v1.SessionArchiveWorkService.ClaimSessionArchiveTasks:output_type -> controlplane.v1.ClaimSessionArchiveTasksResponse
+	610,  // 2753: controlplane.v1.SessionArchiveWorkService.RenewSessionArchiveTask:output_type -> controlplane.v1.RenewSessionArchiveTaskResponse
+	616,  // 2754: controlplane.v1.SessionArchiveWorkService.CompleteSessionSnapshot:output_type -> controlplane.v1.CompleteSessionSnapshotResponse
+	617,  // 2755: controlplane.v1.SessionArchiveWorkService.CompleteSessionRestore:output_type -> controlplane.v1.CompleteSessionRestoreResponse
+	618,  // 2756: controlplane.v1.SessionArchiveWorkService.CompleteSessionPVCDeletion:output_type -> controlplane.v1.CompleteSessionPVCDeletionResponse
+	619,  // 2757: controlplane.v1.SessionArchiveWorkService.CompleteSessionObjectDeletion:output_type -> controlplane.v1.CompleteSessionObjectDeletionResponse
+	620,  // 2758: controlplane.v1.SessionArchiveWorkService.FailSessionArchiveTask:output_type -> controlplane.v1.FailSessionArchiveTaskResponse
+	681,  // 2759: controlplane.v1.InteractionWorkService.ListInteractionSources:output_type -> controlplane.v1.ListInteractionSourcesResponse
+	684,  // 2760: controlplane.v1.InteractionWorkService.ClaimInteractionDeliveries:output_type -> controlplane.v1.ClaimInteractionDeliveriesResponse
+	686,  // 2761: controlplane.v1.InteractionWorkService.CompleteInteractionDelivery:output_type -> controlplane.v1.CompleteInteractionDeliveryResponse
+	1348, // 2762: controlplane.v1.InteractionWorkService.BeginInteractionDelivery:output_type -> controlplane.v1.BeginInteractionDeliveryResponse
+	695,  // 2763: controlplane.v1.InteractionWorkService.AcceptInteractionMessage:output_type -> controlplane.v1.AcceptInteractionMessageResponse
+	1159, // 2764: controlplane.v1.ProviderCredentialMaterializerService.RenewManagedProviderCredential:output_type -> controlplane.v1.RenewManagedProviderCredentialResponse
+	1161, // 2765: controlplane.v1.ProviderCredentialMaterializerService.ObserveManagedProviderCredentialRenewal:output_type -> controlplane.v1.ObserveManagedProviderCredentialRenewalResponse
+	1169, // 2766: controlplane.v1.ProviderCredentialMaterializerService.ObserveProviderModelCatalog:output_type -> controlplane.v1.ObserveProviderModelCatalogResponse
+	1170, // 2767: controlplane.v1.ProviderCredentialMaterializerService.CheckProviderCredentialMaterializerReadiness:output_type -> controlplane.v1.CheckProviderCredentialMaterializerReadinessResponse
+	1172, // 2768: controlplane.v1.ProviderCredentialMaterializerService.StartDeviceAuthorization:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceStartDeviceAuthorizationResponse
+	1176, // 2769: controlplane.v1.ProviderCredentialMaterializerService.ObserveDeviceAuthorization:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceObserveDeviceAuthorizationResponse
+	1178, // 2770: controlplane.v1.ProviderCredentialMaterializerService.MaterializeAPIKey:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceMaterializeAPIKeyResponse
+	1180, // 2771: controlplane.v1.ProviderCredentialMaterializerService.DiscardProviderCredentialMaterialization:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceDiscardMaterializationResponse
+	1185, // 2772: controlplane.v1.ProviderCredentialMaterializerService.CleanupProviderCredential:output_type -> controlplane.v1.ProviderCredentialMaterializerServiceCleanupProviderCredentialResponse
+	1285, // 2773: controlplane.v1.PersonalIntegrationCredentialService.ListPersonalIntegrationConnections:output_type -> controlplane.v1.ListPersonalIntegrationConnectionsResponse
+	1274, // 2774: controlplane.v1.PersonalIntegrationCredentialService.GetPersonalIntegrationCredential:output_type -> controlplane.v1.GetPersonalIntegrationCredentialResponse
+	1276, // 2775: controlplane.v1.PersonalIntegrationCredentialService.CreatePersonalIntegrationCredential:output_type -> controlplane.v1.CreatePersonalIntegrationCredentialResponse
+	1278, // 2776: controlplane.v1.PersonalIntegrationCredentialService.ConfigurePersonalIntegrationCredential:output_type -> controlplane.v1.ConfigurePersonalIntegrationCredentialResponse
+	1280, // 2777: controlplane.v1.PersonalIntegrationCredentialService.RevokePersonalIntegrationCredential:output_type -> controlplane.v1.RevokePersonalIntegrationCredentialResponse
+	1282, // 2778: controlplane.v1.PersonalIntegrationCredentialService.SetIntegrationCredentialPolicy:output_type -> controlplane.v1.SetIntegrationCredentialPolicyResponse
+	1287, // 2779: controlplane.v1.PersonalIntegrationCredentialService.TestPersonalIntegrationCredential:output_type -> controlplane.v1.TestPersonalIntegrationCredentialResponse
+	1289, // 2780: controlplane.v1.PersonalIntegrationCredentialService.ClaimPersonalIntegrationCredentialTests:output_type -> controlplane.v1.ClaimPersonalIntegrationCredentialTestsResponse
+	1291, // 2781: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationCredentialProbe:output_type -> controlplane.v1.BeginPersonalIntegrationCredentialProbeResponse
+	1293, // 2782: controlplane.v1.PersonalIntegrationCredentialService.CompletePersonalIntegrationCredentialTest:output_type -> controlplane.v1.CompletePersonalIntegrationCredentialTestResponse
+	1271, // 2783: controlplane.v1.PersonalIntegrationCredentialService.BeginPersonalIntegrationInvocation:output_type -> controlplane.v1.BeginPersonalIntegrationInvocationResponse
+	2350, // [2350:2784] is the sub-list for method output_type
+	1916, // [1916:2350] is the sub-list for method input_type
+	1916, // [1916:1916] is the sub-list for extension type_name
+	1916, // [1916:1916] is the sub-list for extension extendee
+	0,    // [0:1916] is the sub-list for field type_name
 }
 
 func init() { file_controlplane_v1_control_plane_proto_init() }
@@ -115088,13 +115380,14 @@ func file_controlplane_v1_control_plane_proto_init() {
 	file_controlplane_v1_control_plane_proto_msgTypes[1179].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1197].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[1199].OneofWrappers = []any{}
+	file_controlplane_v1_control_plane_proto_msgTypes[1237].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_controlplane_v1_control_plane_proto_rawDesc), len(file_controlplane_v1_control_plane_proto_rawDesc)),
 			NumEnums:      158,
-			NumMessages:   1242,
+			NumMessages:   1247,
 			NumExtensions: 0,
 			NumServices:   13,
 		},

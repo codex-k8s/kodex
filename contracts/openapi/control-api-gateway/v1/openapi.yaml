@@ -7504,6 +7504,44 @@ paths:
                 properties:
                   version: { type: integer, format: int64, minimum: 1 }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/search-services:
+    get:
+      tags: [Administration]
+      operationId: listSearchServices
+      responses:
+        "200":
+          description: Состояние служб поиска и чтения страниц для всей установки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    minItems: 2
+                    maxItems: 2
+                    items: { $ref: "#/components/schemas/SearchServiceStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Administration]
+      operationId: setSearchService
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetSearchServiceRequest" }
+      responses:
+        "200":
+          description: Наблюдаемое состояние службы после команды
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchServiceStatus" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration/artifact-scanning:
     put:
       tags: [Administration]
@@ -25448,6 +25486,23 @@ components:
         maintenance: { $ref: "#/components/schemas/MaintenanceState" }
         artifactScanning: { $ref: "#/components/schemas/ArtifactScanningSettings" }
 
+    SearchServiceStatus:
+      type: object
+      additionalProperties: false
+      required: [service, state]
+      properties:
+        service: { type: string, enum: [searxng, crawl4ai] }
+        state: { type: string, enum: [UNAVAILABLE, UNMANAGED, STOPPED, STARTING, READY, STOPPING, FAILED] }
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        revision: { type: string, pattern: "^[a-f0-9]{64}$" }
+    SetSearchServiceRequest:
+      type: object
+      additionalProperties: false
+      required: [service, enabled, revision]
+      properties:
+        service: { type: string, enum: [searxng, crawl4ai] }
+        enabled: { type: boolean, x-go-type: "*bool" }
+        revision: { type: string, pattern: "^[a-f0-9]{64}$" }
     ArtifactScanningSettings:
       type: object
       additionalProperties: false

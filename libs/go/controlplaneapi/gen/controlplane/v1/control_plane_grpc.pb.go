@@ -93,6 +93,7 @@ const (
 	PlatformQueryService_GetMattermostSubscription_FullMethodName                     = "/controlplane.v1.PlatformQueryService/GetMattermostSubscription"
 	PlatformQueryService_GetPersonalTelegramDestination_FullMethodName                = "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"
 	PlatformQueryService_ListInteractionDeliveries_FullMethodName                     = "/controlplane.v1.PlatformQueryService/ListInteractionDeliveries"
+	PlatformQueryService_ListSearchServices_FullMethodName                            = "/controlplane.v1.PlatformQueryService/ListSearchServices"
 	PlatformQueryService_GetAdministration_FullMethodName                             = "/controlplane.v1.PlatformQueryService/GetAdministration"
 	PlatformQueryService_ListAuditEvents_FullMethodName                               = "/controlplane.v1.PlatformQueryService/ListAuditEvents"
 	PlatformQueryService_GetAgentRuntimeConfiguration_FullMethodName                  = "/controlplane.v1.PlatformQueryService/GetAgentRuntimeConfiguration"
@@ -216,6 +217,7 @@ type PlatformQueryServiceClient interface {
 	GetMattermostSubscription(ctx context.Context, in *GetMattermostSubscriptionRequest, opts ...grpc.CallOption) (*GetMattermostSubscriptionResponse, error)
 	GetPersonalTelegramDestination(ctx context.Context, in *GetPersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*GetPersonalTelegramDestinationResponse, error)
 	ListInteractionDeliveries(ctx context.Context, in *ListInteractionDeliveriesRequest, opts ...grpc.CallOption) (*ListInteractionDeliveriesResponse, error)
+	ListSearchServices(ctx context.Context, in *ListSearchServicesRequest, opts ...grpc.CallOption) (*ListSearchServicesResponse, error)
 	GetAdministration(ctx context.Context, in *GetAdministrationRequest, opts ...grpc.CallOption) (*GetAdministrationResponse, error)
 	ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error)
 	GetAgentRuntimeConfiguration(ctx context.Context, in *GetAgentRuntimeConfigurationRequest, opts ...grpc.CallOption) (*GetAgentRuntimeConfigurationResponse, error)
@@ -1006,6 +1008,16 @@ func (c *platformQueryServiceClient) ListInteractionDeliveries(ctx context.Conte
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) ListSearchServices(ctx context.Context, in *ListSearchServicesRequest, opts ...grpc.CallOption) (*ListSearchServicesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSearchServicesResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListSearchServices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformQueryServiceClient) GetAdministration(ctx context.Context, in *GetAdministrationRequest, opts ...grpc.CallOption) (*GetAdministrationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetAdministrationResponse)
@@ -1478,6 +1490,7 @@ type PlatformQueryServiceServer interface {
 	GetMattermostSubscription(context.Context, *GetMattermostSubscriptionRequest) (*GetMattermostSubscriptionResponse, error)
 	GetPersonalTelegramDestination(context.Context, *GetPersonalTelegramDestinationRequest) (*GetPersonalTelegramDestinationResponse, error)
 	ListInteractionDeliveries(context.Context, *ListInteractionDeliveriesRequest) (*ListInteractionDeliveriesResponse, error)
+	ListSearchServices(context.Context, *ListSearchServicesRequest) (*ListSearchServicesResponse, error)
 	GetAdministration(context.Context, *GetAdministrationRequest) (*GetAdministrationResponse, error)
 	ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error)
 	GetAgentRuntimeConfiguration(context.Context, *GetAgentRuntimeConfigurationRequest) (*GetAgentRuntimeConfigurationResponse, error)
@@ -1749,6 +1762,9 @@ func (UnimplementedPlatformQueryServiceServer) GetPersonalTelegramDestination(co
 }
 func (UnimplementedPlatformQueryServiceServer) ListInteractionDeliveries(context.Context, *ListInteractionDeliveriesRequest) (*ListInteractionDeliveriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInteractionDeliveries not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListSearchServices(context.Context, *ListSearchServicesRequest) (*ListSearchServicesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSearchServices not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) GetAdministration(context.Context, *GetAdministrationRequest) (*GetAdministrationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAdministration not implemented")
@@ -3220,6 +3236,24 @@ func _PlatformQueryService_ListInteractionDeliveries_Handler(srv interface{}, ct
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_ListSearchServices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSearchServicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListSearchServices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListSearchServices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListSearchServices(ctx, req.(*ListSearchServicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformQueryService_GetAdministration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAdministrationRequest)
 	if err := dec(in); err != nil {
@@ -4226,6 +4260,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListInteractionDeliveries_Handler,
 		},
 		{
+			MethodName: "ListSearchServices",
+			Handler:    _PlatformQueryService_ListSearchServices_Handler,
+		},
+		{
 			MethodName: "GetAdministration",
 			Handler:    _PlatformQueryService_GetAdministration_Handler,
 		},
@@ -4580,6 +4618,7 @@ const (
 	PlatformCommandService_CancelManagedConfigurationGitWriteBack_FullMethodName     = "/controlplane.v1.PlatformCommandService/CancelManagedConfigurationGitWriteBack"
 	PlatformCommandService_UpdateBranding_FullMethodName                             = "/controlplane.v1.PlatformCommandService/UpdateBranding"
 	PlatformCommandService_SetMaintenanceMode_FullMethodName                         = "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"
+	PlatformCommandService_SetSearchService_FullMethodName                           = "/controlplane.v1.PlatformCommandService/SetSearchService"
 	PlatformCommandService_SetArtifactScanning_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SetArtifactScanning"
 )
 
@@ -4787,6 +4826,7 @@ type PlatformCommandServiceClient interface {
 	CancelManagedConfigurationGitWriteBack(ctx context.Context, in *CancelManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error)
 	SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error)
+	SetSearchService(ctx context.Context, in *SetSearchServiceRequest, opts ...grpc.CallOption) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(ctx context.Context, in *SetArtifactScanningRequest, opts ...grpc.CallOption) (*SetArtifactScanningResponse, error)
 }
 
@@ -6755,6 +6795,16 @@ func (c *platformCommandServiceClient) SetMaintenanceMode(ctx context.Context, i
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) SetSearchService(ctx context.Context, in *SetSearchServiceRequest, opts ...grpc.CallOption) (*SetSearchServiceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetSearchServiceResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetSearchService_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) SetArtifactScanning(ctx context.Context, in *SetArtifactScanningRequest, opts ...grpc.CallOption) (*SetArtifactScanningResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetArtifactScanningResponse)
@@ -6969,6 +7019,7 @@ type PlatformCommandServiceServer interface {
 	CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error)
 	SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error)
+	SetSearchService(context.Context, *SetSearchServiceRequest) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(context.Context, *SetArtifactScanningRequest) (*SetArtifactScanningResponse, error)
 	mustEmbedUnimplementedPlatformCommandServiceServer()
 }
@@ -7558,6 +7609,9 @@ func (UnimplementedPlatformCommandServiceServer) UpdateBranding(context.Context,
 }
 func (UnimplementedPlatformCommandServiceServer) SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetMaintenanceMode not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetSearchService(context.Context, *SetSearchServiceRequest) (*SetSearchServiceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSearchService not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) SetArtifactScanning(context.Context, *SetArtifactScanningRequest) (*SetArtifactScanningResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetArtifactScanning not implemented")
@@ -11011,6 +11065,24 @@ func _PlatformCommandService_SetMaintenanceMode_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_SetSearchService_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetSearchServiceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetSearchService(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetSearchService_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetSearchService(ctx, req.(*SetSearchServiceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_SetArtifactScanning_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetArtifactScanningRequest)
 	if err := dec(in); err != nil {
@@ -11787,6 +11859,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetMaintenanceMode",
 			Handler:    _PlatformCommandService_SetMaintenanceMode_Handler,
+		},
+		{
+			MethodName: "SetSearchService",
+			Handler:    _PlatformCommandService_SetSearchService_Handler,
 		},
 		{
 			MethodName: "SetArtifactScanning",

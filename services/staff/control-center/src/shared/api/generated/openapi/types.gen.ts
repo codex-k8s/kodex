@@ -6406,6 +6406,19 @@ export type AdministrationState = {
     artifactScanning?: ArtifactScanningSettings;
 };
 
+export type SearchServiceStatus = {
+    service: 'searxng' | 'crawl4ai';
+    state: 'UNAVAILABLE' | 'UNMANAGED' | 'STOPPED' | 'STARTING' | 'READY' | 'STOPPING' | 'FAILED';
+    version?: number;
+    revision?: string;
+};
+
+export type SetSearchServiceRequest = {
+    service: 'searxng' | 'crawl4ai';
+    enabled: boolean;
+    revision: string;
+};
+
 export type ArtifactScanningSettings = {
     mirrorUrl?: string;
     artifactMode?: 'required' | 'disabled';
@@ -16647,6 +16660,66 @@ export type SetMaintenanceModeResponses = {
 };
 
 export type SetMaintenanceModeResponse = SetMaintenanceModeResponses[keyof SetMaintenanceModeResponses];
+
+export type ListSearchServicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/search-services';
+};
+
+export type ListSearchServicesErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListSearchServicesError = ListSearchServicesErrors[keyof ListSearchServicesErrors];
+
+export type ListSearchServicesResponses = {
+    /**
+     * Состояние служб поиска и чтения страниц для всей установки
+     */
+    200: {
+        items: [
+            SearchServiceStatus,
+            SearchServiceStatus
+        ];
+    };
+};
+
+export type ListSearchServicesResponse = ListSearchServicesResponses[keyof ListSearchServicesResponses];
+
+export type SetSearchServiceData = {
+    body: SetSearchServiceRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/search-services';
+};
+
+export type SetSearchServiceErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetSearchServiceError = SetSearchServiceErrors[keyof SetSearchServiceErrors];
+
+export type SetSearchServiceResponses = {
+    /**
+     * Наблюдаемое состояние службы после команды
+     */
+    200: SearchServiceStatus;
+};
+
+export type SetSearchServiceResponse = SetSearchServiceResponses[keyof SetSearchServiceResponses];
 
 export type SetArtifactScanningData = {
     body: SetArtifactScanningRequest;

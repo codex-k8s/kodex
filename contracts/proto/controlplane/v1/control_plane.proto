@@ -98,6 +98,7 @@ service PlatformQueryService {
   rpc GetMattermostSubscription(GetMattermostSubscriptionRequest) returns (GetMattermostSubscriptionResponse);
   rpc GetPersonalTelegramDestination(GetPersonalTelegramDestinationRequest) returns (GetPersonalTelegramDestinationResponse);
   rpc ListInteractionDeliveries(ListInteractionDeliveriesRequest) returns (ListInteractionDeliveriesResponse);
+  rpc ListSearchServices(ListSearchServicesRequest) returns (ListSearchServicesResponse);
   rpc GetAdministration(GetAdministrationRequest) returns (GetAdministrationResponse);
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
   rpc GetAgentRuntimeConfiguration(GetAgentRuntimeConfigurationRequest) returns (GetAgentRuntimeConfigurationResponse);
@@ -341,6 +342,7 @@ service PlatformCommandService {
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
   rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
+  rpc SetSearchService(SetSearchServiceRequest) returns (SetSearchServiceResponse);
   rpc SetArtifactScanning(SetArtifactScanningRequest) returns (SetArtifactScanningResponse);
 }
 
@@ -11122,4 +11124,28 @@ message CancelProviderRouteRegistrationRequest {
 
 message CancelProviderRouteRegistrationResponse {
   ProviderRouteRegistration registration = 1;
+}
+
+// Состояние двух служб установки без объектов Kubernetes и реквизитов.
+message SearchServiceStatus {
+  string service = 1;
+  string state = 2;
+  int64 version = 3;
+  string revision = 4;
+}
+
+message ListSearchServicesRequest {}
+message ListSearchServicesResponse {
+  repeated SearchServiceStatus items = 1;
+}
+
+message SetSearchServiceRequest {
+  MutationContext mutation = 1;
+  string service = 2;
+  optional bool enabled = 3;
+  string revision = 4;
+}
+
+message SetSearchServiceResponse {
+  SearchServiceStatus status = 1;
 }

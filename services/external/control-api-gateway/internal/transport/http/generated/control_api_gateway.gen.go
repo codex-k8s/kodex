@@ -8619,31 +8619,31 @@ func (e RepositoryBundlePublicationContinuationState) Valid() bool {
 
 // Defines values for RepositoryBundlePublicationFailureCode.
 const (
-	AUTHORITYCHANGED   RepositoryBundlePublicationFailureCode = "AUTHORITY_CHANGED"
-	BASEINVALID        RepositoryBundlePublicationFailureCode = "BASE_INVALID"
-	BRANCHCONFLICT     RepositoryBundlePublicationFailureCode = "BRANCH_CONFLICT"
-	CONTENTINVALID     RepositoryBundlePublicationFailureCode = "CONTENT_INVALID"
-	DEADLINEEXCEEDED   RepositoryBundlePublicationFailureCode = "DEADLINE_EXCEEDED"
-	OUTCOMEUNCONFIRMED RepositoryBundlePublicationFailureCode = "OUTCOME_UNCONFIRMED"
-	UNAVAILABLE        RepositoryBundlePublicationFailureCode = "UNAVAILABLE"
+	RepositoryBundlePublicationFailureCodeAUTHORITYCHANGED   RepositoryBundlePublicationFailureCode = "AUTHORITY_CHANGED"
+	RepositoryBundlePublicationFailureCodeBASEINVALID        RepositoryBundlePublicationFailureCode = "BASE_INVALID"
+	RepositoryBundlePublicationFailureCodeBRANCHCONFLICT     RepositoryBundlePublicationFailureCode = "BRANCH_CONFLICT"
+	RepositoryBundlePublicationFailureCodeCONTENTINVALID     RepositoryBundlePublicationFailureCode = "CONTENT_INVALID"
+	RepositoryBundlePublicationFailureCodeDEADLINEEXCEEDED   RepositoryBundlePublicationFailureCode = "DEADLINE_EXCEEDED"
+	RepositoryBundlePublicationFailureCodeOUTCOMEUNCONFIRMED RepositoryBundlePublicationFailureCode = "OUTCOME_UNCONFIRMED"
+	RepositoryBundlePublicationFailureCodeUNAVAILABLE        RepositoryBundlePublicationFailureCode = "UNAVAILABLE"
 )
 
 // Valid indicates whether the value is a known member of the RepositoryBundlePublicationFailureCode enum.
 func (e RepositoryBundlePublicationFailureCode) Valid() bool {
 	switch e {
-	case AUTHORITYCHANGED:
+	case RepositoryBundlePublicationFailureCodeAUTHORITYCHANGED:
 		return true
-	case BASEINVALID:
+	case RepositoryBundlePublicationFailureCodeBASEINVALID:
 		return true
-	case BRANCHCONFLICT:
+	case RepositoryBundlePublicationFailureCodeBRANCHCONFLICT:
 		return true
-	case CONTENTINVALID:
+	case RepositoryBundlePublicationFailureCodeCONTENTINVALID:
 		return true
-	case DEADLINEEXCEEDED:
+	case RepositoryBundlePublicationFailureCodeDEADLINEEXCEEDED:
 		return true
-	case OUTCOMEUNCONFIRMED:
+	case RepositoryBundlePublicationFailureCodeOUTCOMEUNCONFIRMED:
 		return true
-	case UNAVAILABLE:
+	case RepositoryBundlePublicationFailureCodeUNAVAILABLE:
 		return true
 	default:
 		return false
@@ -11410,6 +11410,57 @@ func (e SearchResultKind) Valid() bool {
 	}
 }
 
+// Defines values for SearchServiceStatusService.
+const (
+	SearchServiceStatusServiceCrawl4ai SearchServiceStatusService = "crawl4ai"
+	SearchServiceStatusServiceSearxng  SearchServiceStatusService = "searxng"
+)
+
+// Valid indicates whether the value is a known member of the SearchServiceStatusService enum.
+func (e SearchServiceStatusService) Valid() bool {
+	switch e {
+	case SearchServiceStatusServiceCrawl4ai:
+		return true
+	case SearchServiceStatusServiceSearxng:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SearchServiceStatusState.
+const (
+	SearchServiceStatusStateFAILED      SearchServiceStatusState = "FAILED"
+	SearchServiceStatusStateREADY       SearchServiceStatusState = "READY"
+	SearchServiceStatusStateSTARTING    SearchServiceStatusState = "STARTING"
+	SearchServiceStatusStateSTOPPED     SearchServiceStatusState = "STOPPED"
+	SearchServiceStatusStateSTOPPING    SearchServiceStatusState = "STOPPING"
+	SearchServiceStatusStateUNAVAILABLE SearchServiceStatusState = "UNAVAILABLE"
+	SearchServiceStatusStateUNMANAGED   SearchServiceStatusState = "UNMANAGED"
+)
+
+// Valid indicates whether the value is a known member of the SearchServiceStatusState enum.
+func (e SearchServiceStatusState) Valid() bool {
+	switch e {
+	case SearchServiceStatusStateFAILED:
+		return true
+	case SearchServiceStatusStateREADY:
+		return true
+	case SearchServiceStatusStateSTARTING:
+		return true
+	case SearchServiceStatusStateSTOPPED:
+		return true
+	case SearchServiceStatusStateSTOPPING:
+		return true
+	case SearchServiceStatusStateUNAVAILABLE:
+		return true
+	case SearchServiceStatusStateUNMANAGED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetArtifactScanningRequestArtifactMode.
 const (
 	SetArtifactScanningRequestArtifactModeDisabled SetArtifactScanningRequestArtifactMode = "disabled"
@@ -11422,6 +11473,24 @@ func (e SetArtifactScanningRequestArtifactMode) Valid() bool {
 	case SetArtifactScanningRequestArtifactModeDisabled:
 		return true
 	case SetArtifactScanningRequestArtifactModeRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SetSearchServiceRequestService.
+const (
+	SetSearchServiceRequestServiceCrawl4ai SetSearchServiceRequestService = "crawl4ai"
+	SetSearchServiceRequestServiceSearxng  SetSearchServiceRequestService = "searxng"
+)
+
+// Valid indicates whether the value is a known member of the SetSearchServiceRequestService enum.
+func (e SetSearchServiceRequestService) Valid() bool {
+	switch e {
+	case SetSearchServiceRequestServiceCrawl4ai:
+		return true
+	case SetSearchServiceRequestServiceSearxng:
 		return true
 	default:
 		return false
@@ -21495,6 +21564,20 @@ type SearchResultPage struct {
 	Total         int64          `json:"total"`
 }
 
+// SearchServiceStatus defines model for SearchServiceStatus.
+type SearchServiceStatus struct {
+	Revision *string                    `json:"revision,omitempty"`
+	Service  SearchServiceStatusService `json:"service"`
+	State    SearchServiceStatusState   `json:"state"`
+	Version  *int64                     `json:"version,omitempty"`
+}
+
+// SearchServiceStatusService defines model for SearchServiceStatus.Service.
+type SearchServiceStatusService string
+
+// SearchServiceStatusState defines model for SearchServiceStatus.State.
+type SearchServiceStatusState string
+
 // SetArtifactScanningRequest defines model for SetArtifactScanningRequest.
 type SetArtifactScanningRequest struct {
 	ArtifactMode       SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
@@ -21509,6 +21592,16 @@ type SetArtifactScanningRequestArtifactMode string
 type SetMaintenanceModeRequest struct {
 	Enabled *bool `json:"enabled"`
 }
+
+// SetSearchServiceRequest defines model for SetSearchServiceRequest.
+type SetSearchServiceRequest struct {
+	Enabled  *bool                          `json:"enabled"`
+	Revision string                         `json:"revision"`
+	Service  SetSearchServiceRequestService `json:"service"`
+}
+
+// SetSearchServiceRequestService defines model for SetSearchServiceRequest.Service.
+type SetSearchServiceRequestService string
 
 // ShippedIntegrationDefinitionCopySource defines model for ShippedIntegrationDefinitionCopySource.
 type ShippedIntegrationDefinitionCopySource struct {
@@ -22826,6 +22919,13 @@ type ListPlatformMembershipCandidatesParams struct {
 	Query     *Query     `form:"query,omitempty" json:"query,omitempty"`
 	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// SetSearchServiceParams defines parameters for SetSearchService.
+type SetSearchServiceParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
 }
 
 // ListOrganizationAgentsParams defines parameters for ListOrganizationAgents.
@@ -25621,6 +25721,9 @@ type AddPlatformMembershipJSONRequestBody = PlatformMembershipCreateInput
 // ChangePlatformMembershipJSONRequestBody defines body for ChangePlatformMembership for application/json ContentType.
 type ChangePlatformMembershipJSONRequestBody = PlatformMembershipChangeInput
 
+// SetSearchServiceJSONRequestBody defines body for SetSearchService for application/json ContentType.
+type SetSearchServiceJSONRequestBody = SetSearchServiceRequest
+
 // UpdateAgentJSONRequestBody defines body for UpdateAgent for application/json ContentType.
 type UpdateAgentJSONRequestBody = AgentInput
 
@@ -27748,6 +27851,12 @@ type ServerInterface interface {
 
 	// (GET /api/v1/administration/membership-candidates)
 	ListPlatformMembershipCandidates(w http.ResponseWriter, r *http.Request, params ListPlatformMembershipCandidatesParams)
+
+	// (GET /api/v1/administration/search-services)
+	ListSearchServices(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/administration/search-services)
+	SetSearchService(w http.ResponseWriter, r *http.Request, params SetSearchServiceParams)
 
 	// (GET /api/v1/agents)
 	ListOrganizationAgents(w http.ResponseWriter, r *http.Request, params ListOrganizationAgentsParams)
@@ -30601,6 +30710,123 @@ func (siw *ServerInterfaceWrapper) ListPlatformMembershipCandidates(w http.Respo
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListPlatformMembershipCandidates(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSearchServices operation middleware
+func (siw *ServerInterfaceWrapper) ListSearchServices(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSearchServices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetSearchService operation middleware
+func (siw *ServerInterfaceWrapper) SetSearchService(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetSearchServiceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetSearchService(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -65038,6 +65264,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/administration/members/{membershipRef}", wrapper.RemovePlatformMembership)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/administration/members/{membershipRef}", wrapper.ChangePlatformMembership)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/membership-candidates", wrapper.ListPlatformMembershipCandidates)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/search-services", wrapper.ListSearchServices)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/search-services", wrapper.SetSearchService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agents", wrapper.ListOrganizationAgents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agents/{agentRef}", wrapper.GetAgent)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/agents/{agentRef}", wrapper.UpdateAgent)
