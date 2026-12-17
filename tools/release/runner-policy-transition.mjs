@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { migrationOwnerDatabase, validateMigrationDatabaseIdentity } from "./migration-owner-database.mjs";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
 import { fingerprint } from "./scoped-release.mjs";
+import { bootstrapDigests, contractAnnotation, publishedState, verifyPublishedState } from "./runner-policy-model.mjs";
 import { namespace, applyIssuerAdmissionTransition, preparePolicy, pinRuntimeContract, requireIdle, requireStaging, buildKitDeploymentName, builderRuntimeConfigName, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue, toolsDigestAnnotation } from "./runner-policy-model.mjs";
 
 const requireValue = (value, code) => { if (!value) throw new Error(code); };
@@ -33,7 +34,9 @@ function env(deployment, key) {
 }
 function content(resource) {
   return resource.kind === "ConfigMap" ? { data: resource.data, immutable: resource.immutable === true,
-    toolsDigest: resource.metadata.annotations?.[toolsDigestAnnotation] } : resource.kind === "Role" ? resource.rules : resource.spec;
+    toolsDigest: resource.metadata.annotations?.[toolsDigestAnnotation],
+    ...(resource.metadata.annotations?.[contractAnnotation] !== undefined ?
+      {contract:resource.metadata.annotations[contractAnnotation]} : {}) } : resource.kind === "Role" ? resource.rules : resource.spec;
 }
 
 export function samePlan(saved, current) {
@@ -147,6 +150,8 @@ function main(args) {
     return { pod: pod.metadata.name, uid: pod.metadata.uid, ownerUID: owners[0].uid };
   };
   const ownerDatabase = migrationOwnerDatabase(kubectl, postgresIdentity);
+  const ownerState = (pod, backend) => ownerDatabase.read(
+    readFileSync(new URL("./runner-policy-readback.sql", import.meta.url), "utf8"), pod, backend);
   const readerImage = options["--reader-image"];
   const portableTarget = options["--portable-target"] ? portableRunnerTarget(privateRead(options["--portable-target"]),
     { context, clusterUID, namespaceUID, installation: get("configmap", "kodex-installation-profile") }) : undefined;
@@ -205,6 +210,16 @@ function main(args) {
         get("deployment", "role-image-builder"), buildKitImage, roleBuilderImage, get("configmap", builderRuntimeConfigName), portableTarget);
     }
     const postgres = postgresIdentity(), postgresBackend = ownerDatabase.identity(postgres);
+    if (withContract) {
+      const state = ownerState(postgres, postgresBackend);
+      requireIdle(state);
+      bundle.previous.publications = publishedState(state);
+      if (state.assistantBootstrap) {
+        const old = bootstrapDigests(previousPolicy.data);
+        requireValue(state.assistantBootstrap.image === old.image && state.assistantBootstrap.contract === old.contract,
+          "SYSTEM_ASSISTANT_PREDECESSOR_MISMATCH");
+      }
+    }
     record(options["--output"], { ...bundle, kubeconfig, postgres, postgresBackend, clusterUID, namespaceUID, ...targetPin });
     process.stdout.write(`${JSON.stringify({ status: "PREPARED", policy: bundle.resources[0].metadata.name, digest: bundle.resources[0].data.policySHA256 })}\n`);
     return;
@@ -229,13 +244,22 @@ function main(args) {
     [cp, builder, runtime].find(item => item?.metadata.name === name) : get(kind, name);
   pinRuntimeContract(recomputed, currentResource, portableTarget, bundle.previous.roleRuntimeContractSources,
     command === "inspect" ? "inspect" : phase);
+  if (withContract) {
+    requireValue(bundle.previous.publications, "CONTRACT_PUBLICATION_BASELINE_REQUIRED");
+    recomputed.previous.publications = bundle.previous.publications;
+  }
   if (bundle.buildKit) {
     requireValue(bundle.buildKit.previousBuilderSHA256 === previousPolicy.data.builderSHA256, "BUILDKIT_PREDECESSOR_POLICY_CHANGED");
     recomputed.buildKit = bundle.buildKit;
   }
   requireValue(fingerprint({ ...recomputed, kubeconfig, postgres:bundle.postgres, postgresBackend:bundle.postgresBackend, clusterUID, namespaceUID, ...targetPin }) === fingerprint(bundle), "BUNDLE_OR_PREDECESSOR_CHANGED");
-  const readDB = () => ownerDatabase.read(readFileSync(new URL("./runner-policy-readback.sql", import.meta.url), "utf8"), bundle.postgres, bundle.postgresBackend);
+  const readDB = () => ownerState(bundle.postgres, bundle.postgresBackend);
   const database = readDB();
+  const initialPublications = publishedState(database);
+  const afterControlPlane = ["role-image-builder", "controller", "resume", "open"].includes(phase);
+  if (withContract && command !== "inspect") {
+    verifyPublishedState(database, bundle.previous.publications, nextPolicy, afterControlPlane);
+  }
   const buildkit = get("deployment", buildKitDeploymentName);
   const confirmLegacyBuilderConfig = () => {
     const pin = bundle.buildKit?.legacyConfig;
@@ -275,7 +299,8 @@ function main(args) {
     controller: { uid: controller.metadata.uid, spec: fingerprint(controller.spec) }, binding: { uid: binding.metadata.uid, spec: fingerprint(binding.spec) },
     role: { uid: role.metadata.uid, rules: fingerprint(role.rules) }, admission: { uid: admission.metadata.uid, spec: fingerprint(admission.spec) },
     gateway: { uid: gateway.metadata.uid, spec: fingerprint(gateway.spec), annotations: fingerprint(gateway.metadata.annotations ?? {}) },
-    promotedArtifactCount: database.promotedArtifactCount, promotedPinsSHA256: database.promotedPinsSHA256 };
+    promotedArtifactCount: database.promotedArtifactCount, promotedPinsSHA256: database.promotedPinsSHA256,
+    promotedRecordsSHA256: database.promotedRecordsSHA256, publicationSHA256: fingerprint(initialPublications) };
   if (command === "inspect") {
     requireValue(options["--output"] && !options["--confirm"], "INSPECTION_OUTPUT_REQUIRED");
     record(options["--output"], { at: new Date().toISOString(), clusterUID, namespaceUID, guards, database,
@@ -398,7 +423,9 @@ function main(args) {
   try {
     journal({ status: "STARTED", bundleSHA256: current.bundleSHA256, guards });
     for (const operation of operations) {
-      requireIdle(readDB());
+      const before = readDB();
+      requireIdle(before);
+      verifyPublishedState(before, initialPublications, nextPolicy, false);
       confirmContract();
       confirmLegacyBuilderConfig();
       if (needsSwitchedBuilders || operation.name === "role-image-builder") {
@@ -424,8 +451,14 @@ function main(args) {
       confirmedRoleBuilder(get("deployment", "role-image-builder"));
     }
     const finalDB = readDB();
-    requireValue(finalDB.promotedArtifactCount === guards.promotedArtifactCount && finalDB.promotedPinsSHA256 === guards.promotedPinsSHA256, "PUBLISHED_ARTIFACTS_CHANGED");
-    journal({ status: "PASS", promotedPinsSHA256: finalDB.promotedPinsSHA256 });
+    requireIdle(finalDB);
+    const switched = withContract && phase === "control-plane";
+    if (switched) pinRuntimeContract(recomputed, get, portableTarget, bundle.previous.roleRuntimeContractSources, "role-image-builder");
+    verifyPublishedState(finalDB, initialPublications, nextPolicy, switched);
+    if (withContract) verifyPublishedState(finalDB, bundle.previous.publications, nextPolicy, afterControlPlane || switched);
+    journal({ status: "PASS", promotedPinsSHA256: finalDB.promotedPinsSHA256,
+      promotedRecordsSHA256: finalDB.promotedRecordsSHA256, promotedArtifactCount: finalDB.promotedArtifactCount,
+      publicationSHA256: fingerprint(publishedState(finalDB)) });
     process.stdout.write(`${JSON.stringify({ status: "PASS", phase, id: saved.id })}\n`);
   } catch (error) {
     journal({ status: attempted ? "UNKNOWN" : "FAIL", code: "RUNNER_POLICY_TRANSITION_FAILED" }); throw error;

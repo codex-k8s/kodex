@@ -4,6 +4,7 @@ import { fingerprint } from "./scoped-release.mjs";
 export const policyBase = "kodex-image-admission-policy";
 export const namespace = "kodex-system";
 export const toolsDigestAnnotation = "kodex.dev/admission-tools-sha256";
+export const contractAnnotation = "kodex.dev/runner-contract-upgrade-sha256";
 export const buildKitDeploymentName = "kodex-buildkit";
 export const builderRuntimeConfigName = "role-image-builder-runtime";
 const builderDigestKey = "ROLE_IMAGE_BUILDER_EXPECTED_BUILDER_SHA256";
@@ -63,6 +64,55 @@ export function requireIdle(state, now = Date.now()) {
   requireValue(Number.isFinite(Date.parse(state?.at)) && now - Date.parse(state.at) >= -5000 && now - Date.parse(state.at) < 30_000 &&
     ["openBuilds", "pendingAdmissions", "pendingPromotions", "activeRuntimeRuns", "claimedRuntimeLeases"].every((key) => state[key] === 0) &&
     Number.isSafeInteger(state.promotedArtifactCount) && state.promotedArtifactCount >= 0 && /^[a-f0-9]{64}$/.test(state.promotedPinsSHA256 ?? ""), "FRESH_IDLE_OWNER_STATE_REQUIRED");
+}
+
+const sha = value => createHash("sha256").update(value).digest("hex");
+const publicationError = "PUBLISHED_ARTIFACTS_CHANGED";
+
+// Порядок полей соответствует json.Marshal(RoleImageRecipeInput) в CP.
+// digestBytes добавляет нулевой байт после каждой части, включая последнюю.
+export function bootstrapSpecification(data) {
+  const image = data.nodeReadbackImage, digest = data.trustedRoleBaseDigest, contract = data.roleRuntimeContractSHA256;
+  return JSON.stringify({ BaseImageReference: image.split("@")[0], BaseImageDigest: digest,
+    SourceRef: "platform-owned:default-role-image", SourceRevision: digest, SourceSHA256: digest.slice(7),
+    ContextRef: image, ContextSHA256: digest.slice(7), BuilderSHA256: contract, FrontendSHA256: contract,
+    InstallationBlock: "", ToolchainSHA256: contract, EnvironmentKey: "system-base", PackageKeys: null, ToolKeys: null,
+    Platforms: [{ OS: "linux", Architecture: "amd64", Variant: "" }], Packages: null, Tools: null, Dockerfile: "FROM " + image + "\n" });
+}
+
+export function bootstrapDigests(data) {
+  const image = data.nodeReadbackImage, digest = data.trustedRoleBaseDigest, contract = data.roleRuntimeContractSHA256;
+  const spec = bootstrapSpecification(data);
+  return { image: sha(image), contract, policy: data.policySHA256, revision: Number(data.policyRevision),
+    spec: sha(spec), build: sha(spec + "\0" + contract + "\0"), provenance: sha("platform-owned-bootstrap\0" + image + "\0"),
+    evidence: sha("platform-owned-bootstrap-evidence\0" + digest + "\0") };
+}
+
+export function publishedState(database) {
+  const { promotedArtifactCount: count, promotedPinsSHA256: pins, promotedRecordsSHA256: records,
+    assistantBootstrap: assistant } = database;
+  requireValue(Number.isSafeInteger(count) && count >= 0 &&
+    [pins, records].every(value => /^[a-f0-9]{64}$/.test(value ?? "")) &&
+    (assistant === null || /^[a-f0-9]{64}$/.test(assistant?.owner ?? "") &&
+      [assistant.version, assistant.generation, assistant.recipeVersion].every(value => Number.isSafeInteger(value) && value > 0)),
+  publicationError);
+  return { count, pins, records, assistant };
+}
+
+// Не исключаем исторические системные записи. Убирается только текущая
+// подтверждённая активация, и остаток совпадает со всем исходным множеством.
+export function verifyPublishedState(database, baseline, successor, switched) {
+  const current = publishedState(database);
+  if (!switched || !baseline.assistant) {
+    requireValue(fingerprint(current) === fingerprint(baseline), publicationError);
+    return;
+  }
+  const old = baseline.assistant;
+  const expected = { ...bootstrapDigests(successor), owner: old.owner, created: true,
+    version: old.version + 1, generation: old.generation + 1, recipeVersion: old.recipeVersion + 2 };
+  requireValue(current.count === baseline.count + 1 && database.priorPinsSHA256 === baseline.pins &&
+    database.priorRecordsSHA256 === baseline.records && fingerprint(current.assistant) === fingerprint(expected),
+  publicationError);
 }
 
 // Конфигурационная фаза сохраняет прежнюю policy и опубликованные привязки.
@@ -133,10 +183,12 @@ export function preparePolicy(policy, parameters, catalog, runnerDigest, authori
   const catalogName = runnerDigest === policy.data.trustedRoleBaseDigest ? catalog.metadata.name : `kodex-role-environments-${fingerprint(catalogData).slice(0, 32)}`;
   const metadata = (original, nextName) => ({ name: nextName, namespace, labels: { ...original.metadata.labels, "kodex.dev/owner-intent": "true" } });
   return { version: 1, previous: { policyName: policy.metadata.name, policyUID: policy.metadata.uid, policySHA256: policy.data.policySHA256,
-    ...(contractSHA256 ? {roleRuntimeContractSHA256: policy.data.roleRuntimeContractSHA256} : {}),
+    ...(contractSHA256 ? {roleRuntimeContractSHA256: policy.data.roleRuntimeContractSHA256,
+      nodeReadbackImage: policy.data.nodeReadbackImage} : {}),
     catalogName: catalog.metadata.name, catalogUID: catalog.metadata.uid, catalogSHA256: fingerprint(catalog.data) },
   resources: [
-    { apiVersion: "v1", kind: "ConfigMap", metadata: { ...metadata(policy, name), annotations: { [toolsDigestAnnotation]: toolsDigest } }, immutable: true, data },
+    { apiVersion: "v1", kind: "ConfigMap", metadata: { ...metadata(policy, name), annotations: { [toolsDigestAnnotation]: toolsDigest,
+      ...(contractSHA256 ? {[contractAnnotation]: contractSHA256} : {}) } }, immutable: true, data },
     { apiVersion: parameters.apiVersion, kind: parameters.kind, metadata: metadata(parameters, name), spec: data },
     { apiVersion: "v1", kind: "ConfigMap", metadata: metadata(catalog, catalogName), immutable: true, data: catalogData },
   ] };
@@ -255,7 +307,7 @@ function contractState(app, previous, source, successor, expected) {
   const current = fingerprint(entries);
   requireValue((expected !== "after" && current === fingerprint(before)) ||
     (expected !== "before" && current === fingerprint(after)), "RUNNER_CONTRACT_ENV_DRIFT");
-  return { entries, after };
+  return { entries, after, switched: current === fingerprint(after) };
 }
 
 // Старая ссылка может пережить несколько смен образа. Сверяем её UID и значения
@@ -289,7 +341,29 @@ export function pinRuntimeContract(bundle, get, target, saved, phase) {
     if (phase === "open" || index < 2 && ["controller", "resume"].includes(phase) ||
         index === 0 && phase === "role-image-builder") expected = "after";
     else if (phase === "inspect" || phase === name) expected = "either";
-    contractState(app, previous, source, bundle.resources[0], expected);
+    const { switched } = contractState(app, previous, source, bundle.resources[0], expected);
+    if (switched && name !== "runtime-controller") {
+      const policy = bundle.resources[0], template = deployment.spec.template;
+      const annotations = template.metadata.annotations;
+      const catalogs = template.spec.volumes?.filter(volume => volume.name === "role-environments") ?? [];
+      requireValue(annotations?.["kodex.dev/runtime-admission-policy-sha256"] === policy.data.policySHA256 &&
+        catalogs.length === 1 && catalogs[0].configMap?.name === bundle.resources[2].metadata.name &&
+        (name === "role-image-builder"
+          ? annotations["kodex.dev/trusted-role-base-digest"] === policy.data.trustedRoleBaseDigest
+          : policyEnvironmentValue(app, "CONTROL_PLANE_TRUSTED_ROLE_BASE_DIGEST", policy) === policy.data.trustedRoleBaseDigest &&
+            policyEnvironmentValue(app, "CONTROL_PLANE_IMAGE_POLICY_REVISION", policy) === policy.data.policyRevision &&
+            policyEnvironmentValue(app, "CONTROL_PLANE_IMAGE_POLICY_SHA256", policy) === policy.data.policySHA256),
+      "RUNNER_POLICY_CONSUMER_DRIFT");
+    }
+    if (name !== "role-image-builder") {
+      const key = name.toUpperCase().replaceAll("-", "_") + "_DEFAULT_ROLE_IMAGE_REFERENCE";
+      const policyName = switched ? bundle.resources[0].metadata.name : previous.policyName;
+      const image = switched ? bundle.resources[0].data.nodeReadbackImage : previous.nodeReadbackImage;
+      const entries = app.env.filter(item => item.name === key);
+      requireValue(entries.length === 1 && [fingerprint({name:key, value:image}),
+        fingerprint({name:key, valueFrom:{configMapKeyRef:{name:policyName, key:"nodeReadbackImage"}}})]
+        .includes(fingerprint(entries[0])), "RUNNER_DEFAULT_CONTRACT_MISMATCH");
+    }
     return source;
   });
 }
@@ -363,6 +437,10 @@ export function planDeployment(deployment, bundle, phase, readerImage, target) {
       switchPolicyEnvironment(app, "CONTROL_PLANE_IMAGE_POLICY_REVISION", "policyRevision", bundle, String(Number(policy.data.policyRevision) - 1));
       switchPolicyEnvironment(app, "CONTROL_PLANE_IMAGE_POLICY_SHA256", "policySHA256", bundle, bundle.previous.policySHA256);
       switchPolicyEnvironment(app, "CONTROL_PLANE_TRUSTED_ROLE_BASE_DIGEST", "trustedRoleBaseDigest", bundle);
+      if (bundle.previous.roleRuntimeContractSHA256) {
+        switchPolicyEnvironment(app, "CONTROL_PLANE_DEFAULT_ROLE_IMAGE_REFERENCE", "nodeReadbackImage", bundle,
+          bundle.previous.nodeReadbackImage);
+      }
     } else {
       requireValue(next.template.metadata.annotations["kodex.dev/trusted-role-base-repository"] === policy.data.trustedRoleBaseRepository, "BUILDER_BASE_REPOSITORY_MISMATCH");
       requireValue(annotations?.["kodex.dev/frontend-sha256"] === policy.data.frontendSHA256, "BUILDER_FRONTEND_MISMATCH");

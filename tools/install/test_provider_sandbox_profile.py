@@ -167,6 +167,30 @@ class Tests(unittest.TestCase):
                     continue
                 profile.reconcile_policy(previous)
 
+    def test_default_and_contract_move_together_for_enabled_and_disabled_preparation(self):
+        for enabled in ('false', 'true'):
+            for literal in (True, False):
+                with self.subTest(enabled=enabled, literal=literal):
+                    previous, new = self.contract_transition(not literal)
+                    env = previous[1]['spec']['template']['spec']['containers'][0]['env']
+                    env[-4]['value'] = enabled
+                    if literal:
+                        env[-3] = {'name': profile.DEFAULT_RUNNER_ENV, 'value': previous[0]['data']['nodeReadbackImage']}
+                    desired = profile.reconcile_policy(previous)
+                    _, _, controller = profile.transition(previous, desired, reconcile=True)
+                    after = controller['spec']['template']['spec']['containers'][0]['env']
+                    self.assertEqual(after[-4]['value'], enabled)
+                    if literal:
+                        self.assertEqual(after[-3]['value'], new['data']['nodeReadbackImage'])
+                        self.assertEqual(after[-1]['value'], new['data']['roleRuntimeContractSHA256'])
+                        env[-3]['value'] = new['data']['nodeReadbackImage']
+                    else:
+                        self.assertEqual([entry['valueFrom']['configMapKeyRef']['name'] for entry in after[-3:]],
+                                         [new['metadata']['name']]*3)
+                        env[-3]['valueFrom']['configMapKeyRef']['name'] = profile.SOURCE
+                    with self.assertRaises(Rejected):
+                        profile.reconcile_policy(previous)
+
     def test_policy_reconciliation_preserves_profile_and_all_unrelated_resources(self):
         for configured_profile in ('', profile.PROFILE):
             for binding_moved in (False, True):

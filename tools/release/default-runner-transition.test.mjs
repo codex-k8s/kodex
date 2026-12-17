@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { planDefaultRunner as createDefaultRunnerPlan, requirePublishedNodeReadback, requireRuntimeBinding } from "./default-runner-transition.mjs";
+import { planDefaultRunner as createDefaultRunnerPlan, requirePublishedNodeReadback, requireRuntimeBinding, verifyContractWindow } from "./default-runner-transition.mjs";
+import { contractAnnotation, policyDigest } from "./runner-policy-model.mjs";
+import { fingerprint } from "./scoped-release.mjs";
 function publicPolicy(host="pull.kodex.works",digest=`sha256:${"b".repeat(64)}`){return{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"policy-next",namespace:"kodex-system",labels:{"app.kubernetes.io/part-of":"kodex","kodex.dev/owner-intent":"true"}},immutable:true,data:{pullRegistryHost:host,promotedPullRepository:`${host}/kodex/roles`,pullCredentialGeneration:"1",trustedRoleBaseDigest:digest,nodeReadbackImage:`${host}/kodex/agent-runner@${digest}`}};}
 const planDefaultRunner=(values,reference,id,policy=publicPolicy())=>createDefaultRunnerPlan(values,reference,id,policy);
 
@@ -14,6 +16,74 @@ test("план меняет только default runner двух приложе�
 test("план закрыто отклоняет чужой профиль, разные predecessor и недоверенный digest",()=>{for(const mutate of [v=>delete v[0].metadata.labels["kodex.dev/local-profile"],v=>v[0].status.availableReplicas=1,v=>v[1].spec.template.spec.containers[0].env[0].value=nextRef,v=>v[0].spec.template.spec.containers[0].env.find(x=>x.name==="CONTROL_PLANE_TRUSTED_ROLE_BASE_DIGEST").value=`sha256:${"c".repeat(64)}`]){const values=[deployment("control-plane"),deployment("runtime-controller")];mutate(values);assert.throws(()=>planDefaultRunner(values,nextRef,"33333333-3333-4333-8333-333333333333"));}});
 
 test("переход требует опубликованный exact node readback runner",()=>{const policy=publicPolicy();assert.doesNotThrow(()=>requirePublishedNodeReadback(policy,nextRef));policy.data.nodeReadbackImage=oldRef;assert.throws(()=>requirePublishedNodeReadback(policy,nextRef),/NOT_PUBLISHED/);});
+
+test("подтверждение уже согласованного default без записи требует закрытого окна и точных потребителей", () => {
+  const policy = publicPolicy(), contract = "c".repeat(64);
+  policy.data.policyRevision = "26";
+  policy.data.roleRuntimeContractSHA256 = contract;
+  policy.data.roleRuntimeContractRevision = "5";
+  policy.data.policySHA256 = policyDigest(policy.data);
+  policy.metadata.annotations = {[contractAnnotation]:contract};
+  const names = ["control-plane", "role-image-builder", "runtime-controller"];
+  const values = names.map(name => {
+    const value = deployment(name);
+    value.status.readyReplicas = 2;
+    const app = value.spec.template.spec.containers[0];
+    if (name !== "runtime-controller") {
+      value.spec.template.metadata.annotations["kodex.dev/runtime-admission-policy-sha256"] = policy.data.policySHA256;
+      value.spec.template.spec.volumes = [{name:"role-environments",configMap:{name:"catalog"}}];
+    }
+    if (name === "control-plane") {
+      app.env.push({name:"CONTROL_PLANE_IMAGE_POLICY_REVISION",value:"26"},
+        {name:"CONTROL_PLANE_IMAGE_POLICY_SHA256",value:policy.data.policySHA256});
+    } else if (name === "role-image-builder") {
+      value.spec.template.metadata.annotations["kodex.dev/trusted-role-base-digest"] = policy.data.trustedRoleBaseDigest;
+    }
+    if (name === "role-image-builder") app.env = [];
+    else app.env[0].value = nextRef;
+    const prefix = name.toUpperCase().replaceAll("-", "_") + "_ROLE_RUNTIME_CONTRACT_";
+    app.env.push({name:prefix+"REVISION",value:"5"},{name:prefix+"SHA256",value:contract});
+    return value;
+  });
+  const bundle = {previous:{publications:{},roleRuntimeContractSHA256:"d".repeat(64),nodeReadbackImage:oldRef,
+    roleRuntimeContractSources:values.map(item => ({name:item.metadata.name,uid:item.metadata.uid}))},
+    resources:[policy,null,{metadata:{name:"catalog"}}]};
+  const gateway = deployment("control-api-gateway");
+  gateway.spec.replicas = gateway.status.replicas = 0;
+  gateway.metadata.annotations = {"kodex.dev/runner-policy-maintenance":JSON.stringify({bundleSHA256:fingerprint(bundle),replicas:1})};
+  const get = (_,name) => values.find(item => item.metadata.name === name);
+  const verify = () => verifyContractWindow(bundle, policy, gateway, get);
+  const plan = (hash, aligned=true) => createDefaultRunnerPlan([values[0],values[2]],nextRef,undefined,
+    policy,undefined,[],aligned,hash);
+  const hash = verify(), result = plan(hash);
+  assert.equal(result.kind, "DEFAULT_RUNNER_CONTRACT_READBACK");
+  assert.equal(result.contractWindow,fingerprint(bundle));
+  assert.equal(result.operations.length,2);
+  for (const operation of result.operations) {
+    assert.equal(operation.changed,false);
+    assert.deepEqual(operation.patch,[]);
+    assert.equal(operation.beforeSpecSHA256,operation.afterSpecSHA256);
+  }
+  assert.throws(()=>plan(),/EXACT_DEFAULT_CONTRACT_PAIR_REQUIRED/);
+  assert.throws(()=>plan(hash,false),/EXACT_DEFAULT_CONTRACT_PAIR_REQUIRED/);
+  for (const value of values) {
+    const env = value.spec.template.spec.containers[0].env;
+    env.at(-1).value = "d".repeat(64);
+    assert.throws(verify,/RUNNER_CONTRACT_ENV_DRIFT/);
+    env.at(-1).value = contract;
+    if (value.metadata.name !== "role-image-builder") {
+      env[0].value = oldRef;
+      assert.throws(verify,/RUNNER_DEFAULT_CONTRACT_MISMATCH/);
+      assert.throws(()=>plan(hash),/EXACT_DEFAULT_CONTRACT_PAIR_REQUIRED/);
+      env[0].value = nextRef;
+    }
+  }
+  values[0].spec.template.spec.volumes[0].configMap.name = "old";
+  assert.throws(verify,/RUNNER_POLICY_CONSUMER_DRIFT/);
+  values[0].spec.template.spec.volumes[0].configMap.name = "catalog";
+  gateway.spec.replicas = 1;
+  assert.throws(verify,/DEFAULT_CONTRACT_WINDOW_REQUIRED/);
+});
 
 test("переход требует заранее переключённый закрытый runtime binding",()=>{const policy=publicPolicy(),binding={apiVersion:"admissionregistration.k8s.io/v1",kind:"ValidatingAdmissionPolicyBinding",metadata:{name:"runtime-role-pod-exact-secret-projection"},spec:{policyName:"runtime-role-pod-exact-secret-projection",validationActions:["Deny"],paramRef:{name:"policy-next",namespace:"kodex-system",parameterNotFoundAction:"Deny"}}};assert.doesNotThrow(()=>requireRuntimeBinding(policy,binding,nextRef));binding.spec.paramRef.name="policy-old";assert.throws(()=>requireRuntimeBinding(policy,binding,nextRef),/NOT_TRANSITIONED/);});
 

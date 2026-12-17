@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { requireIdle } from './runner-policy-model.mjs';
+import { bootstrapDigests, bootstrapSpecification, publishedState, verifyPublishedState, requireIdle } from './runner-policy-model.mjs';
 const query = readFileSync(new URL('./runner-policy-readback.sql', import.meta.url), 'utf8');
 const diagnosticQuery = readFileSync(new URL('./runner-pending-promotions-readback.sql', import.meta.url), 'utf8');
 const adapter = new URL('../../services/internal/control-plane/internal/repository/postgres/platform/sql/', import.meta.url);
@@ -42,6 +42,73 @@ test('counter remains read-only, pin-complete and failclosed for effect-bearing/
   assert.match(body, /'supersededUnrequestedPromotions', \(SELECT count\(\*\) FROM promotion_candidates WHERE superseded_unrequested\)/);
 });
 const image = 'docker.io/library/postgres:18.3-alpine3.23@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7';
+function publication(n) {
+  const digest = 'sha256:' + String(n).repeat(64);
+  return {nodeReadbackImage:'pull.example.invalid/kodex/agent-runner@'+digest, trustedRoleBaseDigest:digest,
+    roleRuntimeContractSHA256:String(n+2).repeat(64), policyRevision:String(24+n), policySHA256:String(n+4).repeat(64)};
+}
+
+function assistantFixture(n) {
+  const data = publication(n), proof = bootstrapDigests(data);
+  const spec = bootstrapSpecification(data), imageRef=data.nodeReadbackImage, manifest=data.trustedRoleBaseDigest;
+  return `BEGIN;
+INSERT INTO control_plane.role_image_recipes(id,role_definition_id,name,active_image_artifact_id,specification,
+  version,generation,spec_sha256,policy_revision,policy_sha256,role_runtime_contract_revision,role_runtime_contract_sha256)
+VALUES('system','assistant-role','i18n:SYSTEM_BASE_ROLE_IMAGE','system-${n}','${spec}',${2*n},${n},
+  '${proof.spec}',${proof.revision},'${proof.policy}',5,'${proof.contract}')
+ON CONFLICT(id) DO UPDATE SET active_image_artifact_id=excluded.active_image_artifact_id, specification=excluded.specification,
+  version=excluded.version,generation=excluded.generation,spec_sha256=excluded.spec_sha256,policy_revision=excluded.policy_revision,
+  policy_sha256=excluded.policy_sha256,role_runtime_contract_sha256=excluded.role_runtime_contract_sha256;
+INSERT INTO control_plane.image_builds(id,recipe_id,version,recipe_version,recipe_generation,spec_sha256,
+  specification,manifest_digest,staging_reference,provenance_sha256,immutable_build_sha256)
+VALUES('build-${n}','system',1,${2*n-1},${n},'${proof.spec}','${spec}','${manifest}','${imageRef}','${proof.provenance}','${proof.build}');
+INSERT INTO control_plane.image_artifacts(id,recipe_id,build_id,version,recipe_version,recipe_generation,build_version,spec_sha256,
+  specification,manifest_digest,staging_reference,provenance_sha256,immutable_build_sha256,promotion_state,promoted_reference,
+  policy_revision,policy_sha256,role_runtime_contract_revision,role_runtime_contract_sha256,signature_identity,signature_sha256,
+  sbom_sha256,vulnerability_evidence_sha256,admission_receipt_sha256,admission_receipt_oci_manifest_digest,promotion_readback_sha256,promoted_at)
+VALUES('system-${n}','system','build-${n}',1,${2*n-1},${n},1,'${proof.spec}','${spec}','${manifest}','${imageRef}',
+  '${proof.provenance}','${proof.build}','PROMOTED','${imageRef}',${proof.revision},'${proof.policy}',5,'${proof.contract}',
+  'platform-owned-bootstrap','${proof.evidence}','${proof.evidence}','${proof.evidence}','${proof.evidence}','${manifest}',
+  '${proof.evidence}',clock_timestamp());
+INSERT INTO control_plane.runtime_environment_versions VALUES('v${n}','org','env',${n},'v${n-1}','system-${n}','actor');
+UPDATE control_plane.runtime_environment_sets SET current_version_id='v${n}';
+INSERT INTO control_plane.audit_events VALUES('actor','agent','org','system_assistant.runtime_environment_reconciled',
+  'SUCCEEDED','RUNTIME_ENVIRONMENT','env-ref','bootstrap');
+COMMIT;`;
+}
+
+function verifySystemPublication(sql) {
+  sql(`TRUNCATE control_plane.image_artifacts,control_plane.role_image_promotion_requests;
+INSERT INTO control_plane.image_artifacts SELECT * FROM baseline_artifacts WHERE promotion_state='PROMOTED';
+INSERT INTO control_plane.assistant_runtime VALUES('org','agent','system-assistant');
+INSERT INTO control_plane.agents VALUES('agent','org',NULL,'system-assistant','assistant-role');
+INSERT INTO control_plane.agent_runtime_environment_bindings VALUES('agent','env');
+INSERT INTO control_plane.runtime_environment_sets VALUES('env','org',NULL,'ACTIVE',NULL,'env-ref');
+INSERT INTO control_plane.subjects VALUES('actor','org','kodex-system',true);
+${assistantFixture(1)}`);
+  const old = publishedState(JSON.parse(sql(query)));
+  assert.equal(old.count,3); assert.equal(old.assistant.generation,1);
+  sql(assistantFixture(2));
+  const next = JSON.parse(sql(query)), expected = publication(2);
+  assert.equal(next.promotedArtifactCount,4);
+  assert.equal(next.assistantBootstrap.created,true);
+  verifyPublishedState(next,old,expected,true);
+  const reject = (candidate, data=expected, switched=true) =>
+    assert.throws(()=>verifyPublishedState(candidate,old,data,switched),/PUBLISHED_ARTIFACTS_CHANGED/);
+  reject(next,expected,false);
+  reject(next,{...expected,nodeReadbackImage:publication(1).nodeReadbackImage,trustedRoleBaseDigest:publication(1).trustedRoleBaseDigest});
+  for (const field of Object.keys(next.assistantBootstrap)) {
+    reject({...next, assistantBootstrap:{...next.assistantBootstrap,[field]:null}});
+  }
+  sql("UPDATE control_plane.image_artifacts SET provenance_sha256=repeat('9',64) WHERE id='promoted-1'");
+  const stale = JSON.parse(sql(query));
+  assert.equal(stale.priorPinsSHA256,old.pins);
+  reject(stale);
+  sql("UPDATE control_plane.image_artifacts SET provenance_sha256=repeat('a',64) WHERE id='promoted-1'; DELETE FROM control_plane.audit_events");
+  reject(JSON.parse(sql(query)));
+  sql("INSERT INTO control_plane.image_artifacts(id,promotion_state) VALUES('unknown','PROMOTED')");
+  reject(JSON.parse(sql(query)));
+}
 test('canonical admission terminal mappings distinguish technical failure from promotion effect', () => {
   const source = name => readFileSync(new URL(name, adapter), 'utf8');
   const baseline = readFileSync(new URL('../../services/internal/control-plane/cmd/cli/migrations/20260822000100_web_first_baseline.sql', import.meta.url), 'utf8');
@@ -76,6 +143,22 @@ CREATE TABLE control_plane.image_builds(id text PRIMARY KEY,organization_id text
 CREATE TABLE control_plane.image_artifacts(id text PRIMARY KEY,organization_id text DEFAULT 'org',project_id text,scope_kind text DEFAULT 'ORGANIZATION',recipe_id text DEFAULT 'recipe',build_id text DEFAULT 'build',version bigint DEFAULT 2,recipe_version bigint DEFAULT 3,recipe_generation bigint DEFAULT 3,build_version bigint DEFAULT 11,build_attempt integer DEFAULT 1,spec_sha256 text DEFAULT repeat('a',64),policy_revision bigint DEFAULT 1,policy_sha256 text DEFAULT repeat('a',64),role_runtime_contract_revision bigint DEFAULT 1,role_runtime_contract_sha256 text DEFAULT repeat('a',64),admission_state text DEFAULT 'ACCEPTED',admission_verdict text DEFAULT 'ACCEPTED',promotion_state text DEFAULT 'PENDING',promotion_request_id text,promoted_reference text DEFAULT '',promotion_fence bigint DEFAULT 0,promotion_authority_generation bigint DEFAULT 0,promotion_claimant_workload text,promotion_claim_token_sha256 text,promotion_claim_expires_at timestamptz,promotion_authorization_token_sha256 text,promotion_authorization_expires_at timestamptz,manifest_digest text DEFAULT 'sha256:'||repeat('a',64),provenance_sha256 text DEFAULT repeat('a',64),immutable_build_sha256 text DEFAULT repeat('a',64),sbom_sha256 text DEFAULT repeat('a',64),vulnerability_evidence_sha256 text DEFAULT repeat('a',64),signature_identity text DEFAULT 'synthetic-signature',signature_sha256 text DEFAULT repeat('a',64),admission_revision bigint DEFAULT 1,admission_receipt_sha256 text DEFAULT repeat('a',64),admission_receipt_oci_manifest_digest text DEFAULT 'sha256:'||repeat('a',64));
 CREATE TABLE control_plane.role_image_promotion_requests(id text PRIMARY KEY,image_artifact_id text,state text);
 CREATE TABLE control_plane.runs(state text);CREATE TABLE control_plane.runtime_leases(state text);
+CREATE TABLE control_plane.assistant_runtime(organization_id text,agent_id text,stable_key text);
+CREATE TABLE control_plane.agents(id text,organization_id text,project_id text,system_key text,role_definition_id text);
+CREATE TABLE control_plane.agent_runtime_environment_bindings(agent_id text,environment_set_id text);
+CREATE TABLE control_plane.runtime_environment_sets(id text,organization_id text,project_id text,state text,current_version_id text,ref text);
+CREATE TABLE control_plane.runtime_environment_versions(id text,organization_id text,environment_set_id text,version_number integer,parent_version_id text,role_image_artifact_id text,created_by text);
+CREATE TABLE control_plane.subjects(id text,organization_id text,issuer text,active boolean);
+CREATE TABLE control_plane.audit_events(actor_id text,assistant_agent_id text,organization_id text,action text,outcome text,resource_kind text,resource_ref text,correlation_ref text);
+ALTER TABLE control_plane.role_image_recipes ADD COLUMN role_definition_id text, ADD COLUMN name text,
+    ADD COLUMN active_image_artifact_id text, ADD COLUMN specification jsonb;
+ALTER TABLE control_plane.image_builds ADD COLUMN maximum_attempts int DEFAULT 1, ADD COLUMN progress_percent int DEFAULT 100,
+    ADD COLUMN authority_generation int DEFAULT 0, ADD COLUMN fence int DEFAULT 0, ADD COLUMN claimant_workload text,
+    ADD COLUMN lease_token_sha256 text, ADD COLUMN lease_expires_at timestamptz, ADD COLUMN manifest_digest text,
+    ADD COLUMN staging_reference text, ADD COLUMN provenance_sha256 text, ADD COLUMN immutable_build_sha256 text, ADD COLUMN specification jsonb;
+ALTER TABLE control_plane.image_artifacts ADD COLUMN admission_fence int DEFAULT 0, ADD COLUMN admission_authority_generation int DEFAULT 0,
+    ADD COLUMN admission_claimant_workload text, ADD COLUMN admission_claim_token_sha256 text, ADD COLUMN admission_claim_expires_at timestamptz,
+    ADD COLUMN promotion_readback_sha256 text, ADD COLUMN promoted_at timestamptz, ADD COLUMN staging_reference text, ADD COLUMN specification jsonb;
 ALTER TABLE control_plane.organizations ADD COLUMN ref text DEFAULT 'org-ref';
 ALTER TABLE control_plane.projects ADD COLUMN ref text DEFAULT 'project-ref';
 ALTER TABLE control_plane.role_image_recipes ADD COLUMN ref text DEFAULT 'recipe-ref';
@@ -140,6 +223,7 @@ CREATE TABLE baseline_recipes AS TABLE control_plane.role_image_recipes;CREATE T
       assert.equal(state.pendingAdmissions,admissionPending?1:0,name);
       if(pending||admissionPending) assert.throws(()=>requireIdle(state),/FRESH_IDLE_OWNER_STATE_REQUIRED/,name);else assert.doesNotThrow(()=>requireIdle(state),name);
     }
+    verifySystemPublication(sql);
   } finally {
     if (container && /^[a-f0-9]{64}$/.test(container)) docker('stop','--time','5',container);
     rmSync(directory,{recursive:true,force:true});

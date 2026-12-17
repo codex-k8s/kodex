@@ -214,17 +214,23 @@ def align_preparation_runner(resources, deployment, old_source, new_source):
         return
     apps = [c for c in deployment['spec']['template']['spec']['containers'] if c.get('name') == DEPLOYMENT]
     require(len(apps) == 1, 'EXACT_RUNTIME_CONTROLLER_REQUIRED')
-    if not preparation_enabled(resources, deployment['metadata']['namespace'], apps[0]):
+    contract_change = old_source['data'].get('roleRuntimeContractSHA256') != new_source['data'].get('roleRuntimeContractSHA256')
+    if not preparation_enabled(resources, deployment['metadata']['namespace'], apps[0]) and not contract_change:
         return
     entries = apps[0].get('env', [])
     defaults = [entry for entry in entries if entry.get('name') == DEFAULT_RUNNER_ENV]
+    # При смене контракта новая пара должна быть согласована до рестарта RC
+    # даже при выключенной подготовке. Сохраняем исходную форму настройки.
+    if contract_change and defaults == [{'name': DEFAULT_RUNNER_ENV, 'value': old_image}]:
+        defaults[0]['value'] = next_image
+        return
     require(len(defaults) == 1 and set(defaults[0]) == {'name', 'valueFrom'} and
             set(defaults[0]['valueFrom']) == {'configMapKeyRef'}, 'EXACT_PREPARATION_DEFAULT_RUNNER_REQUIRED')
     reference = defaults[0]['valueFrom']['configMapKeyRef']
     require(set(reference) == {'name', 'key'} and reference['key'] == 'nodeReadbackImage',
             'EXACT_PREPARATION_DEFAULT_RUNNER_REQUIRED')
     predecessor = validate_source(one(resources, 'ConfigMap', reference['name']))
-    require(predecessor['data']['nodeReadbackImage'] == old_image and
+    require((not contract_change or predecessor == old_source) and predecessor['data']['nodeReadbackImage'] == old_image and
             old_image.partition('@')[0] == next_image.partition('@')[0], 'PREPARATION_DEFAULT_RUNNER_DRIFT')
     reference['name'] = new_source['metadata']['name']
 

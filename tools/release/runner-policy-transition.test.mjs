@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { fingerprint } from "./scoped-release.mjs";
 import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
+import { bootstrapDigests } from "./runner-policy-model.mjs";
 import { rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -461,6 +462,10 @@ function contractFixture(directory, objects, f) {
   objects.push(historical, deployment("runtime-controller"));
   for (const name of ["control-plane", "role-image-builder", "runtime-controller"]) {
     const app = objects.find(o => o.metadata.name === name).spec.template.spec.containers[0];
+    if (name === "control-plane") app.env = app.env.filter(entry => entry.name !== "CONTROL_PLANE_DEFAULT_ROLE_IMAGE_REFERENCE");
+    if (name !== "role-image-builder") app.env.push({
+      name:name.toUpperCase().replaceAll("-", "_") + "_DEFAULT_ROLE_IMAGE_REFERENCE",
+      valueFrom:{configMapKeyRef:{key:"nodeReadbackImage",name:installed}}});
     for (const [suffix, key] of [["REVISION", "roleRuntimeContractRevision"], ["SHA256", "roleRuntimeContractSHA256"]]) {
       const env = name.toUpperCase().replaceAll("-", "_") + "_ROLE_RUNTIME_CONTRACT_" + suffix;
       app.env.push({name:env, valueFrom:{configMapKeyRef:{key,name:historical.metadata.name}}});
@@ -539,7 +544,21 @@ if(args[0]==='get') {
   const expected=['exec','-i','kodex-postgresql-0','-c','postgresql','--','env','-i','PATH=/usr/local/bin:/usr/bin:/bin','psql','-XqAt','--host=/var/run/postgresql','--port=5432','--username=postgres','--dbname=control_plane','--no-password','-v','ON_ERROR_STOP=1'];
   if(JSON.stringify(args)!==JSON.stringify(expected))process.exit(92);
   if(sql.includes('pg_catalog.pg_control_system()'))output({systemIdentifier:'18446744073709551615',databaseOID:process.env.FIXTURE_DATABASE_MISMATCH==='true'?'999':'16384',database:'control_plane',port:'5432',serverAddress:null,serverPort:null});
-  else output({at:new Date().toISOString(),openBuilds:0,pendingAdmissions:0,pendingPromotions:0,activeRuntimeRuns:0,claimedRuntimeLeases:0,promotedArtifactCount:4,promotedPinsSHA256:'a'.repeat(64)});
+  else {
+    const observed={at:new Date().toISOString(),openBuilds:0,pendingAdmissions:0,pendingPromotions:0,activeRuntimeRuns:0,claimedRuntimeLeases:0,promotedArtifactCount:4,promotedPinsSHA256:'a'.repeat(64),promotedRecordsSHA256:'b'.repeat(64),assistantBootstrap:null};
+    if(process.env.FIXTURE_BOOTSTRAP) {
+      const {before,after,successor}=JSON.parse(fs.readFileSync(process.env.FIXTURE_BOOTSTRAP));
+      const env=find('deployment','control-plane').spec.template.spec.containers[0].env;
+      const current=key=>env.find(item=>item.name==='CONTROL_PLANE_'+key).valueFrom.configMapKeyRef.name;
+      if(successor && current('ROLE_RUNTIME_CONTRACT_SHA256')===successor) {
+        if(current('DEFAULT_ROLE_IMAGE_REFERENCE')!==successor)process.exit(93);
+        Object.assign(observed,{promotedArtifactCount:5,priorPinsSHA256:observed.promotedPinsSHA256,
+          priorRecordsSHA256:observed.promotedRecordsSHA256,promotedPinsSHA256:'c'.repeat(64),
+          promotedRecordsSHA256:'d'.repeat(64),assistantBootstrap:after});
+      } else observed.assistantBootstrap=before;
+    }
+    output(observed);
+  }
 } else if(args[0]==='create') {
   const value=JSON.parse(fs.readFileSync(0)); if(find(value.kind,value.metadata.name))process.exit(4);
   value.metadata.uid='22222222-2222-4222-8222-222222222222';value.metadata.resourceVersion='1';state.push(value);
@@ -566,6 +585,11 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const cli = fixture?.cli ?? fileURLToPath(new URL("./runner-policy-transition.mjs", import.meta.url));
     const kubeconfig=join(directory,"kubeconfig");writeFileSync(kubeconfig,"synthetic config",{mode:0o600});
     const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
+    const bootstrapBefore = { ...bootstrapDigests(f.policy.data), owner:"9".repeat(64), generation:4, recipeVersion:8, version:12, created:true };
+    if (contract) {
+      environment.FIXTURE_BOOTSTRAP = join(directory,"bootstrap.json");
+      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore}));
+    }
     const run = (args) => execFileSync(process.execPath, [cli, ...args, "--kubeconfig",kubeconfig, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: environment, stdio: "pipe" });
     const bundle = join(directory, "bundle.json");
     const change = builderAndAdmission
@@ -579,6 +603,9 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const common = ["--context", "default", "--bundle", bundle, "--reader-image", readerImage];
     if (contract) {
       const prepared = JSON.parse(readFileSync(bundle));
+      const successor = prepared.resources[0].metadata.name;
+      const after = {...bootstrapBefore,...bootstrapDigests(prepared.resources[0].data),generation:5,recipeVersion:10,version:13};
+      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore,after,successor}));
       assert.equal(prepared.previous.roleRuntimeContractSHA256, f.policy.data.roleRuntimeContractSHA256);
       assert.deepEqual(prepared.previous.roleRuntimeContractSources.map(pin => pin.name),
         ["control-plane", "role-image-builder", "runtime-controller"]);
@@ -610,8 +637,14 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
           [policy.metadata.name, policy.metadata.name]);
         assert.deepEqual(env("role-image-builder").map(e => e.valueFrom.configMapKeyRef.name),
           [policy.metadata.name, policy.metadata.name]);
+        const defaults = name => after.find(d => d.metadata.name === name).spec.template.spec.containers[0].env
+          .find(item => item.name.endsWith("_DEFAULT_ROLE_IMAGE_REFERENCE")).valueFrom.configMapKeyRef;
+        assert.equal(defaults("control-plane").name, policy.metadata.name);
         // Отдельная штатная фаза sandbox уже проверена в тестах Python.
         for (const entry of env("runtime-controller")) entry.valueFrom.configMapKeyRef.name = policy.metadata.name;
+        writeFileSync(statePath, JSON.stringify(after));
+        assert.throws(() => run(["plan", ...common, "--phase", phase, "--output", plan]), /RUNNER_DEFAULT_CONTRACT_MISMATCH/);
+        defaults("runtime-controller").name = policy.metadata.name;
         writeFileSync(statePath, JSON.stringify(after));
       }
       if (!issuerOnly && !builderAndAdmission && !portable && phase === "controller") {
