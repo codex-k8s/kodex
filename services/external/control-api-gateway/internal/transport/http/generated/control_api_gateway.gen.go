@@ -9861,13 +9861,15 @@ func (e RunSessionArchiveTaskState) Valid() bool {
 
 // Defines values for RunSessionReadinessReason.
 const (
-	DEFAULTROLEIMAGESTALE     RunSessionReadinessReason = "DEFAULT_ROLE_IMAGE_STALE"
-	EARLIEREXECUTION          RunSessionReadinessReason = "EARLIER_EXECUTION"
-	NOSESSIONBLOCKER          RunSessionReadinessReason = "NO_SESSION_BLOCKER"
-	SESSIONACCOUNTUNAVAILABLE RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
-	STORAGENOTLIVE            RunSessionReadinessReason = "STORAGE_NOT_LIVE"
-	UNSUPPORTEDNATIVEVERSION  RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
-	WORKSPACESNAPSHOTFAILED   RunSessionReadinessReason = "WORKSPACE_SNAPSHOT_FAILED"
+	DEFAULTROLEIMAGESTALE      RunSessionReadinessReason = "DEFAULT_ROLE_IMAGE_STALE"
+	EARLIEREXECUTION           RunSessionReadinessReason = "EARLIER_EXECUTION"
+	NOSESSIONBLOCKER           RunSessionReadinessReason = "NO_SESSION_BLOCKER"
+	SESSIONACCOUNTUNAVAILABLE  RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
+	SESSIONEFFECTPENDING       RunSessionReadinessReason = "SESSION_EFFECT_PENDING"
+	STORAGENOTLIVE             RunSessionReadinessReason = "STORAGE_NOT_LIVE"
+	UNSUPPORTEDNATIVEVERSION   RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
+	WORKSPACESNAPSHOTFAILED    RunSessionReadinessReason = "WORKSPACE_SNAPSHOT_FAILED"
+	WORKSPACEWRITERUNCONFIRMED RunSessionReadinessReason = "WORKSPACE_WRITER_UNCONFIRMED"
 )
 
 // Valid indicates whether the value is a known member of the RunSessionReadinessReason enum.
@@ -9881,11 +9883,15 @@ func (e RunSessionReadinessReason) Valid() bool {
 		return true
 	case SESSIONACCOUNTUNAVAILABLE:
 		return true
+	case SESSIONEFFECTPENDING:
+		return true
 	case STORAGENOTLIVE:
 		return true
 	case UNSUPPORTEDNATIVEVERSION:
 		return true
 	case WORKSPACESNAPSHOTFAILED:
+		return true
+	case WORKSPACEWRITERUNCONFIRMED:
 		return true
 	default:
 		return false
@@ -20032,7 +20038,7 @@ type Run struct {
 	SafeErrorCode    *string         `json:"safeErrorCode,omitempty"`
 	SafeErrorMessage *string         `json:"safeErrorMessage,omitempty"`
 
-	// SessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+	// SessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 	SessionReadiness *RunSessionReadiness `json:"sessionReadiness,omitempty"`
 	SessionRef       OpaqueRef            `json:"sessionRef"`
 	Source           RunSource            `json:"source"`
@@ -20363,7 +20369,7 @@ type RunSessionArchiveTaskSafeErrorCode string
 // RunSessionArchiveTaskState defines model for RunSessionArchiveTask.State.
 type RunSessionArchiveTaskState string
 
-// RunSessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+// RunSessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 type RunSessionReadiness struct {
 	// LatestArchiveTask Последняя задача изменения storage этой exact session, без cleanup DELETE_OBJECT и содержимого архива.
 	LatestArchiveTask *RunSessionArchiveTask          `json:"latestArchiveTask,omitempty"`

@@ -68,6 +68,20 @@ func TestRunSessionReadinessWireClosed(t *testing.T) {
 	if read["storageState"] != "LIVE" || read["reason"] != workspaceSnapshotFailedReason {
 		t.Fatal("workspace snapshot failure incorrectly changed native storage readiness")
 	}
+	for reason, want := range map[cp.RunSessionReadinessReason]string{
+		cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_WRITER_UNCONFIRMED: "WORKSPACE_WRITER_UNCONFIRMED",
+		cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_SESSION_EFFECT_PENDING:       "SESSION_EFFECT_PENDING",
+	} {
+		runFixture.SessionReadiness.Reason = reason
+		value, err = messageMap(&cp.GetRunResponse{Run: runFixture})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
+		if read["storageState"] != "LIVE" || read["reason"] != want || read["sessionRef"] != runFixture.SessionRef {
+			t.Fatal("recovery blocker lost its storage or session binding")
+		}
+	}
 }
 
 // TestRunSessionReadinessWireRejectsUnknownAndLeak checks foreign sessions, unknown states,

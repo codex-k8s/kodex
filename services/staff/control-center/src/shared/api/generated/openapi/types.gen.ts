@@ -3969,12 +3969,12 @@ export type RunGraph = {
 };
 
 /**
- * Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+ * Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
  */
 export type RunSessionReadiness = {
     sessionRef: OpaqueRef;
     storageState: 'INITIALIZING' | 'UNTRACKED' | 'LIVE' | 'SNAPSHOT_READY' | 'SNAPSHOTTING' | 'DELETE_PVC_READY' | 'ARCHIVED' | 'RESTORE_READY' | 'RESTORING' | 'ERROR' | 'PURGED';
-    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE' | 'WORKSPACE_SNAPSHOT_FAILED';
+    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE' | 'WORKSPACE_SNAPSHOT_FAILED' | 'WORKSPACE_WRITER_UNCONFIRMED' | 'SESSION_EFFECT_PENDING';
     latestArchiveTask?: RunSessionArchiveTask;
 };
 
