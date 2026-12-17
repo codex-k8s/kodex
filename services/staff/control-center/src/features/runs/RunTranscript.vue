@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { toolActivityDetails } from "./tool-activity-details";
 import { webReadDetails } from "./public-web-activity";
 import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
@@ -166,6 +167,9 @@ const displayItems = computed(() => {
     .filter((item) => folders?.get(item) !== null)
     .map((item) => {
       const folder = folders?.get(item) ?? undefined;
+      const activity =
+        item.toolCall &&
+        toolActivityDetails(item.toolCall, locale.value, serverMessage);
       const fileRead = item.toolCall && fileReadPage(item.toolCall);
       const catalog =
         item.toolCall && configurationCatalogActivity(item.toolCall);
@@ -174,17 +178,18 @@ const displayItems = computed(() => {
           ? webReadDetails(item.toolCall, locale.value)
           : undefined;
       const metadata =
-        item.toolCall && !fileRead && !catalog && !web
+        item.toolCall && !fileRead && !catalog && !web && !activity
           ? toolMetadata(item.toolCall)
           : undefined;
       const toolResult = item.toolCall
         ? {
             web,
+            activity,
             fileRead,
             catalog,
             metadata,
             response:
-              fileRead || catalog || metadata || web
+              fileRead || catalog || metadata || web || activity
                 ? undefined
                 : toolResponse(item.toolCall),
           }
@@ -312,6 +317,18 @@ function isWorkspaceReceipt(item: RunActivityItem): boolean {
 }
 
 function toolIcon(item: RunActivityItem) {
+  if (
+    item.toolCall?.tool === "CODEX_DYNAMIC_TOOL" &&
+    item.toolCall.safeParameters.namespace === "workspace"
+  )
+    return item.toolCall.safeParameters.tool === "run_workspace_tool"
+      ? Terminal
+      : FileText;
+  if (
+    item.toolCall?.tool === "invoke_integration" &&
+    item.toolCall.safeParameters.searchActivity
+  )
+    return Globe;
   switch (item.toolCall?.tool) {
     case "CODEX_SHELL":
       return Terminal;
@@ -519,7 +536,7 @@ function structuredToolResult(result: string): boolean {
   }
 }
 const protectedToolField =
-  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload/i;
+  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|^input$/i;
 const opaqueToolRef =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 function sanitizeToolValue(value: unknown, depth = 0): unknown {
@@ -1094,7 +1111,8 @@ function time(value: string): string {
                     <div class="chat-message-heading__identity">
                       <strong>{{
                         item.toolCall
-                          ? toolLabel(item.toolCall)
+                          ? (item.toolResult?.activity?.label ??
+                            toolLabel(item.toolCall))
                           : item.actor || $t("runs.platformActor")
                       }}</strong>
                       <span v-if="item.toolCall && item.actor">{{
@@ -1166,7 +1184,9 @@ function time(value: string): string {
                       <summary
                         :aria-label="
                           $t('runs.toolDetailsFor', {
-                            tool: toolLabel(item.toolCall),
+                            tool:
+                              item.toolResult?.activity?.label ??
+                              toolLabel(item.toolCall),
                           })
                         "
                       >
@@ -1201,7 +1221,12 @@ function time(value: string): string {
                             </dl>
                           </template>
                           <pre
-                            v-if="item.toolResult?.web"
+                            v-if="item.toolResult?.activity"
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{ item.toolResult.activity.input || "—" }}</code></pre>
+                          <pre
+                            v-else-if="item.toolResult?.web"
                             class="run-tool-code"
                             tabindex="0"
                           ><code>{{item.toolResult.web.input||"—"}}</code></pre>
@@ -1273,7 +1298,17 @@ function time(value: string): string {
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
-                          <p v-if="item.toolResult?.web">
+                          <template v-if="item.toolResult?.activity">
+                            <pre
+                              v-if="item.toolResult.activity.output"
+                              class="run-tool-code"
+                              tabindex="0"
+                            ><code>{{ item.toolResult.activity.output }}</code></pre>
+                            <p v-else-if="!nativeResultLabel(item.toolCall)">
+                              {{ $t("runs.toolResultUnavailable") }}
+                            </p>
+                          </template>
+                          <p v-else-if="item.toolResult?.web">
                             {{
                               item.toolResult.web.output ??
                               $t("runs.toolResultUnavailable")
@@ -1576,7 +1611,16 @@ function time(value: string): string {
                     >
                       {{ $t("serverMessages.INTEGRATION_ADMISSION_BLOCKED") }}
                     </p>
-                    <p v-if="item.toolResult?.web" class="run-transcript__web">
+                    <p
+                      v-if="item.toolResult?.activity?.summary"
+                      class="run-transcript__web run-transcript__action"
+                    >
+                      {{ item.toolResult.activity.summary }}
+                    </p>
+                    <p
+                      v-else-if="item.toolResult?.web"
+                      class="run-transcript__web"
+                    >
                       <span v-if="item.toolResult.web.input">{{
                         item.toolResult.web.input
                       }}</span>
@@ -1586,6 +1630,7 @@ function time(value: string): string {
                     </p>
                     <SafeMarkdown
                       v-else-if="
+                        !item.toolResult?.activity &&
                         !item.toolResult?.catalog &&
                         !item.toolResult?.response?.truncated &&
                         toolPreview(item.toolCall, item.working)
@@ -1973,6 +2018,12 @@ small {
   margin: 6px 0;
   font-size: 0.875rem;
 }
+.run-transcript__action {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .run-transcript__preview {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -2057,6 +2108,7 @@ small {
 }
 .run-tool-event__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 8px;
   margin-top: 4px;

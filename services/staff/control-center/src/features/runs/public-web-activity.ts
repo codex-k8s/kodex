@@ -2,7 +2,7 @@ import type { RunToolCall } from "@/shared/api/generated/openapi/types.gen";
 
 // Совпадает с закрытой проекцией runtimecontract.ValidPublicWebActivity.
 // URL и поисковая фраза выводятся как текст, без перехода и разбора Markdown.
-const privateField =
+export const privateField =
   /token|secret|passw|authorization|signature|credential|bearer|cookie|api[-_ ]?key|sk-|gh[pousr]_|[a-z0-9_-]{24,}|[=:?#@%]|\p{Cc}/iu;
 const failureMessages = new Map([
   [
@@ -28,7 +28,7 @@ const failureMessages = new Map([
     ["Не удалось прочитать страницу.", "Could not read the page."],
   ],
 ]);
-function address(raw: unknown) {
+export function publicActivityAddress(raw: unknown) {
   if (
     typeof raw !== "string" ||
     !raw.startsWith("https://") ||
@@ -55,7 +55,7 @@ function address(raw: unknown) {
 export function webReadDetails(call: RunToolCall, locale: string) {
   const ru = locale.startsWith("ru");
   const { method, url, search } = call.safeParameters;
-  const source = method === "GET" ? address(url) : undefined;
+  const source = method === "GET" ? publicActivityAddress(url) : undefined;
   const query =
     source &&
     typeof search === "string" &&

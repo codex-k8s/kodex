@@ -1,0 +1,251 @@
+import { isRecord } from "@/shared/lib/exact-object";
+import type { RunToolCall } from "@/shared/api/generated/openapi/types.gen";
+import { privateField, publicActivityAddress } from "./public-web-activity";
+import { integrationToolPresentationState } from "./run-activity";
+
+const privateValue =
+  /\.env|\.ssh|\.netrc|\.pem|\.key|\.p12|id_rsa|id_ed25519|kubeconfig|\.npmrc|private|access[-_ ]?key|passwd|парол|секрет|токен|[0-9]{10,}|[\p{Cf}<>|$;&]/iu;
+const engines = new Set(["bing", "duckduckgo", "wikipedia", "braveapi"]);
+const workspaceNames = new Map<string, [string, string]>([
+  ["run_workspace_tool", ["Работа в терминале", "Terminal action"]],
+  ["list_workspace_files", ["Список файлов", "File list"]],
+  ["read_workspace_file", ["Чтение файла", "Read file"]],
+  ["write_workspace_file", ["Запись файла", "Write file"]],
+  ["checkout_repository", ["Получение репозитория", "Repository checkout"]],
+]);
+function readable(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 512 &&
+    !privateField.test(value) &&
+    !privateValue.test(value)
+  );
+}
+function path(value: unknown) {
+  return readable(value) &&
+    /^(work|outbox)(\/[^/\\]+)*$/u.test(value) &&
+    !value.split("/").some((part) => part === "." || part === "..")
+    ? value
+    : undefined;
+}
+function count(value: unknown, max = 32768): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= max
+  );
+}
+function address(value: unknown) {
+  const url = publicActivityAddress(value);
+  if (!url || url.length > 320) return;
+  const parsed = new URL(url);
+  if (
+    readable(parsed.hostname) &&
+    readable(decodeURIComponent(parsed.pathname))
+  )
+    return url;
+}
+function engineName(name: string) {
+  return name === "bing" ? "Bing" : name;
+}
+function formatLine(label: string, value: string | number) {
+  return label + " · " + String(value);
+}
+function byteCount(value: number, ru: boolean) {
+  return String(value) + (ru ? " байт" : " bytes");
+}
+
+// Только закрытые координаты из нового события. Из текста модели и старых
+// квитанций не извлекаем команды, URL, имена сервисов или источники.
+export function toolActivityDetails(
+  call: RunToolCall,
+  locale: string,
+  serverMessage: (value: string) => string,
+) {
+  const ru = locale.startsWith("ru");
+  const params = call.safeParameters;
+  const input: string[] = [];
+  const output: string[] = [];
+  let label: string;
+  if (
+    call.tool === "invoke_integration" &&
+    isRecord(params.searchActivity) &&
+    params.capability_key === call.capabilityRef
+  ) {
+    const detail = params.searchActivity;
+    const state = integrationToolPresentationState(call);
+    if (call.state === "SUCCEEDED" && !state) return;
+    if (call.capabilityRef === "op.4561657f86a58366") {
+      label = ru ? "Поиск через SearXNG" : "SearXNG search";
+      if (readable(detail.search) && !/[\\/]/u.test(detail.search))
+        input.push(detail.search);
+      const options: string[] = [];
+      if (
+        typeof detail.engines === "string" &&
+        detail.engines.length <= 100 &&
+        detail.engines.split(",").every((name) => engines.has(name))
+      )
+        options.push(detail.engines.split(",").map(engineName).join(", "));
+      if (
+        typeof detail.language === "string" &&
+        ["ru-RU", "ru", "en", "all"].includes(detail.language)
+      )
+        options.push(detail.language);
+      if (count(detail.page, 10) && detail.page > 0)
+        options.push((ru ? "Страница " : "Page ") + String(detail.page));
+      if (detail.format === "json") options.push("JSON");
+      if (options.length) input.push(options.join(" · "));
+      if (state === "SUCCEEDED") {
+        if (count(detail.resultCount))
+          output.push(
+            formatLine(ru ? "Результаты" : "Results", detail.resultCount),
+          );
+        if (count(detail.unresponsiveCount) && detail.unresponsiveCount > 0)
+          output.push(
+            formatLine(
+              ru ? "Не ответили поисковые системы" : "Unresponsive engines",
+              detail.unresponsiveCount,
+            ),
+          );
+        if (Array.isArray(detail.sources))
+          for (const source of detail.sources.slice(0, 5)) {
+            if (!isRecord(source)) continue;
+            const url = address(source.url);
+            if (url)
+              output.push(
+                typeof source.engine === "string" && engines.has(source.engine)
+                  ? formatLine(engineName(source.engine), url)
+                  : url,
+              );
+          }
+      }
+    } else if (call.capabilityRef === "op.52f7ff1b17fb2b34") {
+      label = ru ? "Чтение страницы через Crawl4AI" : "Crawl4AI page read";
+      const url = address(detail.url);
+      if (url) input.push("GET " + url);
+      if (detail.format === "raw") input.push("Markdown · raw");
+      if (state === "SUCCEEDED" && count(detail.bytes))
+        output.push(formatLine("Markdown", byteCount(detail.bytes, ru)));
+    } else return;
+    if (
+      state &&
+      state !== "SUCCEEDED" &&
+      typeof detail.error === "string" &&
+      /^INTEGRATION_[A-Z_]{1,60}$/u.test(detail.error)
+    )
+      output.push(serverMessage("i18n:" + detail.error));
+  } else if (
+    call.tool === "CODEX_DYNAMIC_TOOL" &&
+    params.namespace === "workspace" &&
+    typeof params.tool === "string" &&
+    isRecord(params.workspaceActivity)
+  ) {
+    const name = workspaceNames.get(params.tool);
+    if (!name) return;
+    label = name[ru ? 0 : 1];
+    const detail = params.workspaceActivity;
+    const terminal = call.state !== "RUNNING";
+    if (params.tool === "run_workspace_tool") {
+      if (
+        readable(detail.command) &&
+        /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/u.test(detail.command)
+      ) {
+        const argv = Array.isArray(detail.argv)
+          ? detail.argv
+              .slice(0, 64)
+              .map((arg: unknown) =>
+                readable(arg) &&
+                arg.length <= 160 &&
+                /^[\p{L}0-9_./+ -]+$/u.test(arg)
+                  ? arg.includes(" ")
+                    ? JSON.stringify(arg)
+                    : arg
+                  : "…",
+              )
+          : [];
+        input.push([detail.command, ...argv].join(" "));
+        if (argv.includes("…"))
+          input.push(
+            ru ? "Часть аргументов скрыта" : "Some arguments are hidden",
+          );
+      }
+      const directory = path(detail.directory);
+      if (directory)
+        input.push(
+          formatLine(ru ? "Рабочая папка" : "Working directory", directory),
+        );
+      if (count(detail.timeoutSeconds, 86400))
+        input.push(
+          formatLine(
+            ru ? "Лимит времени" : "Timeout",
+            String(detail.timeoutSeconds) + (ru ? " с" : " s"),
+          ),
+        );
+      if (terminal) {
+        if (detail.status === "TIMED_OUT")
+          output.push(ru ? "Истёк лимит времени" : "Timed out");
+        if (detail.status === "CANCELLED")
+          output.push(ru ? "Команда отменена" : "Command cancelled");
+        if (count(detail.exitCode, 255))
+          output.push(
+            formatLine(ru ? "Код завершения" : "Exit code", detail.exitCode),
+          );
+        if (count(detail.outputBytes, 65536))
+          output.push(
+            formatLine(
+              ru ? "Вывод" : "Output",
+              byteCount(detail.outputBytes, ru),
+            ) +
+              (detail.truncated === true
+                ? ru
+                  ? " · сокращён"
+                  : " · truncated"
+                : ""),
+          );
+      }
+    } else {
+      const target = path(detail.path);
+      const source =
+        params.tool === "write_workspace_file"
+          ? path(detail.sourcePath)
+          : undefined;
+      if (target) input.push(source ? source + " → " + target : target);
+      if (count(detail.offsetBytes, 1 << 20))
+        input.push(
+          formatLine(
+            ru ? "Смещение" : "Offset",
+            byteCount(detail.offsetBytes, ru),
+          ),
+        );
+      if (count(detail.maximumBytes))
+        input.push(
+          formatLine(
+            ru ? "Лимит чтения" : "Read limit",
+            byteCount(detail.maximumBytes, ru),
+          ),
+        );
+      if (call.state === "SUCCEEDED") {
+        if (count(detail.files, 10000))
+          output.push(formatLine(ru ? "Записи" : "Entries", detail.files));
+        if (count(detail.bytes, 8 << 20))
+          output.push(byteCount(detail.bytes, ru));
+        if (detail.more === true)
+          output.push(ru ? "Есть продолжение" : "More available");
+        if (detail.status === "STAGED")
+          output.push(
+            ru ? "Подготовлено к публикации" : "Staged for publication",
+          );
+      }
+      if (call.state === "FAILED" && detail.error === "INVALID_RANGE")
+        output.push(ru ? "Недопустимый диапазон чтения" : "Invalid read range");
+    }
+  } else return;
+  return {
+    label,
+    input: input.join("\n"),
+    output: output.join("\n"),
+    summary: [input[0], output[0]].filter(Boolean).join(" · "),
+  };
+}

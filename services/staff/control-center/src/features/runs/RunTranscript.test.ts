@@ -2347,3 +2347,233 @@ it("скрывает недопустимые параметры и произв
   );
   expect(malformed).not.toContain("NOT_FOR_OUTPUT");
 });
+
+describe("Проверенные действия сотрудника в обычной переписке", () => {
+  const execution = {
+    runRef: "run_activity",
+    nodeRef: "nod_activity",
+    turnRef: "trn_activity",
+    sessionRef: "ses_activity",
+    turnNumber: 1,
+    attempt: 1,
+  };
+  function activity(
+    id: string,
+    tool: string,
+    safeParameters: Record<string, unknown>,
+    capabilityRef?: string,
+  ): RunActivityItem {
+    return {
+      id,
+      kind: "tool",
+      actor: "Сотрудник",
+      historical: false,
+      eventType: "TOOL_CALL_RECORDED",
+      messageKind: "TOOL_CALL",
+      occurredAt: "2026-12-17T12:05:00Z",
+      execution,
+      toolCall: {
+        ref: id,
+        tool,
+        revision: 2,
+        state: "SUCCEEDED",
+        durationMs: 345,
+        safeParameters,
+        capabilityRef,
+        safeResult: capabilityRef
+          ? JSON.stringify({
+              version: 1,
+              invocationRef: "inv_fixture123",
+              state: "SUCCEEDED",
+              inputSHA256: "b".repeat(64),
+            })
+          : "COMPLETED",
+      },
+    };
+  }
+  function search(key: string, fields: Record<string, unknown>) {
+    return activity(
+      "tcl_" + key,
+      "invoke_integration",
+      {
+        capability_key: key,
+        connection_ref: "icn_fixture123",
+        searchActivity: {
+          grantVersion: "1",
+          connectionVersion: "2",
+          ...fields,
+        },
+      },
+      key,
+    );
+  }
+  function workspace(tool: string, fields: Record<string, unknown>) {
+    return activity("tcl_" + tool, "CODEX_DYNAMIC_TOOL", {
+      namespace: "workspace",
+      tool,
+      argument_count: 4,
+      argument_shape: "OBJECT",
+      workspaceActivity: fields,
+    });
+  }
+  async function chat(items: RunActivityItem[]) {
+    return renderToString(
+      createSSRApp({
+        render: () =>
+          h(RunTranscript, {
+            items,
+            conversation: true,
+            debug: false,
+            activeItemId: null,
+          }),
+      }).use(i18n),
+    );
+  }
+  it("оставляет действия и параметры внутри раскрытия даже при группировке", async () => {
+    const html = await chat([
+      search("op.4561657f86a58366", {
+        search: "Что такое орбита",
+        engines: "bing",
+        language: "ru-RU",
+        page: 1,
+        format: "json",
+        resultCount: 12,
+        unresponsiveCount: 1,
+        sources: [
+          {
+            url: "https://example.org/article",
+            engine: "bing",
+            snippet: "NEVER",
+          },
+          { url: "https://example.org/?token=NEVER" },
+        ],
+      }),
+      search("op.52f7ff1b17fb2b34", {
+        url: "https://example.org/article",
+        format: "raw",
+        bytes: 711,
+        markdown: "NEVER",
+      }),
+      workspace("run_workspace_tool", {
+        command: "python3",
+        argv: ["convert.py", "image.png", "…"],
+        directory: "work/docs",
+        timeoutSeconds: 40,
+        exitCode: 0,
+        outputBytes: 516,
+        truncated: true,
+        output: "NEVER",
+      }),
+      workspace("write_workspace_file", {
+        sourcePath: "work/table.csv",
+        path: "outbox/table.csv",
+        status: "STAGED",
+        text: "NEVER",
+      }),
+      workspace("read_workspace_file", {
+        path: "work/test.txt",
+        offsetBytes: 5,
+        bytes: 46,
+        more: true,
+      }),
+      workspace("list_workspace_files", {
+        path: "work/test",
+        files: 2,
+        more: false,
+      }),
+    ]);
+    expect(html).toContain("run-transcript__tool-group");
+    for (const expected of [
+      "Что такое орбита",
+      "Bing · ru-RU · Страница 1 · JSON",
+      "Результаты · 12",
+      "Не ответили поисковые системы · 1",
+      "Bing · https://example.org/article",
+      "Чтение страницы через Crawl4AI",
+      "GET https://example.org/article",
+      "Markdown · 711 байт",
+      "python3 convert.py image.png …",
+      "Рабочая папка · work/docs",
+      "Лимит времени · 40 с",
+      "Код завершения · 0",
+      "Вывод · 516 байт · сокращён",
+      "work/table.csv → outbox/table.csv",
+      "Подготовлено к публикации",
+      "Смещение · 5 байт",
+      "46 байт",
+      "Есть продолжение",
+      "Записи · 2",
+      "345",
+    ])
+      expect(html).toContain(expected);
+    expect(html).not.toMatch(
+      /NEVER|href="https:\/\/example.org|inputSHA256|searchActivity|workspaceActivity|<details\b[^>]*\bopen\b/,
+    );
+  });
+  it("не выводит контекст другого инструмента, старые параметры, секреты и ложное завершение", async () => {
+    const current = workspace("run_workspace_tool", {
+      command: "bash",
+      argv: ["-lc", "--token=NEVER"],
+      directory: "work/.env",
+      exitCode: 0,
+      outputBytes: 50,
+    });
+    if (!current.toolCall) throw new Error("Missing synthetic tool");
+    Object.assign(current.toolCall, {
+      revision: 1,
+      state: "RUNNING",
+      safeResult: "",
+    });
+    const html = await chat([
+      current,
+      search("op.52f7ff1b17fb2b34", {
+        url: "https://example.org/?token=NEVER",
+        secret: "NEVER",
+      }),
+      search("unknown", { search: "NEVER" }),
+      activity("old", "CODEX_DYNAMIC_TOOL", {
+        namespace: "workspace",
+        tool: "write_workspace_file",
+        argument_count: 3,
+        argument_shape: "OBJECT",
+      }),
+    ]);
+    expect(html).toContain("bash -lc …");
+    expect(html).not.toMatch(
+      /NEVER|Код завершения|Вывод ·|\.env|Подготовлено к публикации/,
+    );
+  });
+  it("различает ошибку интеграции, таймаут команды и локальную запись", async () => {
+    const call = search("op.4561657f86a58366", {
+      search: "Погода",
+      error: "INTEGRATION_RATE_LIMITED",
+      resultCount: 13,
+    });
+    const timedOut = workspace("run_workspace_tool", {
+      command: "bash",
+      argv: [],
+      status: "TIMED_OUT",
+      exitCode: -1,
+    });
+    if (!call.toolCall || !timedOut.toolCall)
+      throw new Error("Missing synthetic call");
+    call.toolCall.safeResult = call.toolCall.safeResult.replace(
+      "SUCCEEDED",
+      "FAILED",
+    );
+    Object.assign(timedOut.toolCall, { state: "FAILED", safeResult: "FAILED" });
+    const html = await chat([
+      call,
+      timedOut,
+      workspace("write_workspace_file", { path: "work/notes.txt" }),
+    ]);
+    expect(html).toContain(
+      i18n.global.t("serverMessages.INTEGRATION_RATE_LIMITED"),
+    );
+    expect(html).toContain("Истёк лимит времени");
+    expect(html).toContain("work/notes.txt");
+    expect(html).not.toMatch(
+      /Результаты · 13|Код завершения · -1|Подготовлено к публикации/,
+    );
+  });
+});
