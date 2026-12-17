@@ -66,7 +66,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, node := range graph.Nodes {
-			if node.Type == "AGENT_EXECUTION" && node.State == "QUEUED" && node.ProgressSummary == "i18n:RUNTIME_WAITING_"+reason {
+			if node.Type == "AGENT_EXECUTION" && node.State == "QUEUED" && node.ProgressSummary == reason {
 				return
 			}
 		}
@@ -81,7 +81,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err != nil || noNodes.QueueReason != "WAITING_RESOURCES" {
 		t.Fatal("temporary lack of eligible nodes misclassified as oversized request")
 	}
-	verifyReason("NODES")
+	verifyReason("i18n:RUNTIME_WAITING_NODES")
 	if len(claim("first-wait", 1<<30)) != 0 {
 		t.Fatal("large demand admitted without headroom")
 	}
@@ -89,7 +89,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err != nil || read.QueueReason != "WAITING_RESOURCES" || read.State != "QUEUED" || read.StartedAt != nil {
 		t.Fatal("authoritative queue reason missing")
 	}
-	verifyReason("MEMORY")
+	verifyReason("i18n:RUNTIME_WAITING_MEMORY")
 	peer, err := service.GetRun(ctx, owner, waitingPeer.Ref)
 	if err != nil || peer.State != "QUEUED" || peer.QueueReason != "WAITING_RESOURCES" {
 		t.Fatal("later blocked run was left falsely running")
@@ -99,9 +99,9 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 		name  string
 		limit func(*command.RuntimeNodeCapacity)
 	}{
-		{"SLOTS", func(node *command.RuntimeNodeCapacity) { node.Pods = 0 }},
-		{"CPU", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
-		{"DISK", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
+		{"i18n:RUNTIME_WAITING_SLOTS", func(node *command.RuntimeNodeCapacity) { node.Pods = 0 }},
+		{"i18n:RUNTIME_WAITING_CPU", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
+		{"i18n:RUNTIME_WAITING_DISK", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
 	} {
 		blocked := capacity(8 << 30)
 		shortage.limit(&blocked.Nodes[0])
@@ -130,7 +130,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if len(claim("return-to-memory", 1<<30)) != 0 {
 		t.Fatal("waiting demand claimed")
 	}
-	verifyReason("MEMORY")
+	verifyReason("i18n:RUNTIME_WAITING_MEMORY")
 	read, err = service.GetRun(ctx, owner, bigRun.Ref)
 	if err != nil {
 		t.Fatal(err)

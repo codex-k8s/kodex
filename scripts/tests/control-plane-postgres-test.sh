@@ -111,6 +111,10 @@ if [[ "$test_pattern" == --workflow-queued-initial-step-upgrade ]]; then
   upgrade_test='^TestWorkflowQueuedInitialStepUpgrade$'
   test_pattern=--review-qa-upgrade
 fi
+if [[ "$test_pattern" == --runtime-capacity-pause-upgrade ]]; then
+  upgrade_test='^TestRuntimeCapacityPauseUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
 if [[ "$test_pattern" == --workspace-snapshot-failed-upgrade ]]; then
   upgrade_test='^TestWorkspaceSnapshotFailedUpgrade$'
   test_pattern=--review-qa-upgrade
