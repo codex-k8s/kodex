@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
 )
@@ -390,20 +391,20 @@ func TestWorkingCopiesRequireBoundExecution(t *testing.T) {
 	input.ProjectRef, input.AgentRef, input.SessionRef, input.OrganizationRef = binding.ProjectRef, binding.AgentRef, binding.SessionRef, binding.OrganizationRef
 	input.RoleRuntimeContractRevision = binding.RoleRuntimeContractRevision
 	input.WorkspaceStorage = binding.WorkspaceStorage
-	if useWorkingCopies(input) {
+	if filetransfer.UseWorkingCopies(input) {
 		t.Fatal("corporate profile lost its attachments")
 	}
 	input.EnvironmentPolicy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
-	if !useWorkingCopies(input) {
+	if !filetransfer.UseWorkingCopies(input) {
 		t.Fatal("managed workspace forced conversion")
 	}
 	input.WorkMessagePump = true
-	if useWorkingCopies(input) {
+	if filetransfer.UseWorkingCopies(input) {
 		t.Fatal("inbox delivery assumed a materialized copy")
 	}
 	input.WorkMessagePump = false
 	input.AgentRef = "other"
-	if useWorkingCopies(input) {
+	if filetransfer.UseWorkingCopies(input) {
 		t.Fatal("foreign workspace accepted")
 	}
 }

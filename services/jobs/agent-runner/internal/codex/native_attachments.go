@@ -35,7 +35,7 @@ func readNativeAttachments(ctx context.Context, input model.Input, bridgeURL, lo
 	defer client.CloseIdleConnections()
 	var attachments []native.Attachment
 	var total int64
-	workspace := useWorkingCopies(input)
+	workspace := filetransfer.UseWorkingCopies(input)
 	for _, artifact := range input.InputArtifacts {
 		if artifact.Scope != runtimecontract.AttachmentScopeInput || artifact.AttachmentSetRef != input.AttachmentSetRef {
 			continue
@@ -68,17 +68,17 @@ func fetchNativeAttachment(client *http.Client, request *http.Request, artifact 
 		return nil, errOpenCodeAttachment
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != artifact.MediaType ||
-		response.Header.Get("X-Kodex-Artifact-Digest") != artifact.Digest || response.ContentLength != artifact.SizeBytes {
+	if response.Header.Get("X-Kodex-Artifact-Digest") != artifact.Digest {
 		return nil, errOpenCodeAttachment
 	}
 	if workspace {
-		digest := sha256.New()
-		written, err := io.Copy(digest, io.LimitReader(response.Body, artifact.SizeBytes+1))
-		if err != nil || written != artifact.SizeBytes || "sha256:"+hex.EncodeToString(digest.Sum(nil)) != artifact.Digest {
+		if response.StatusCode != http.StatusNoContent {
 			return nil, errOpenCodeAttachment
 		}
 		return nil, nil
+	}
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != artifact.MediaType || response.ContentLength != artifact.SizeBytes {
+		return nil, errOpenCodeAttachment
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, artifact.SizeBytes+1))
 	defer clear(data)
@@ -87,13 +87,4 @@ func fetchNativeAttachment(client *http.Client, request *http.Request, artifact 
 		return nil, errOpenCodeAttachment
 	}
 	return materializeDocument(request.Context(), artifact.FileName, artifact.MediaType, data, vision)
-}
-
-// useWorkingCopies avoids converting files into model input only for a bound persistent workspace
-// with verified editable copies, command execution and an explicit expanded policy.
-// useWorkingCopies исключает преобразование файлов во вход модели лишь при закреплённой рабочей
-// области с проверенными копиями, доступным исполнителем и явно расширенным режимом команд.
-func useWorkingCopies(input model.Input) bool {
-	return !input.WorkMessagePump && input.WorkspaceStorage != nil && input.WorkspaceStorage.ValidateForInput(input) == nil &&
-		input.EnvironmentPolicy.Resources.WorkspaceCommands.Expanded() && runtimecontract.RuntimeWorkspaceExecutorAvailable(input)
 }

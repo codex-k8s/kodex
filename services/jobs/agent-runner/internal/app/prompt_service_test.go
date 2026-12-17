@@ -65,3 +65,29 @@ func TestSemanticContinuationUsesPlatformSectionsOnly(t *testing.T) {
 		t.Fatal("untyped JSON accepted as semantic prompt")
 	}
 }
+
+// TestTaskPositionPreservesLiteralInput checks both sides of the first task and an independent follow-up.
+// TestTaskPositionPreservesLiteralInput проверяет обе стороны первой вставки и независимое продолжение.
+func TestTaskPositionPreservesLiteralInput(t *testing.T) {
+	for _, kind := range []string{"AGENT", "SESSION_CONTINUATION"} {
+		input := semanticRunnerFixture(kind)
+		input.Task = "literal {{task_message}}"
+		envelope, err := runtimecontract.DecodePromptService(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		envelope.Sections[0].Content = "before("
+		envelope.Sections[1].Content = input.Task
+		envelope.Sections = append(envelope.Sections, runtimecontract.PromptServiceSection{Source: "USER_TEMPLATE", Content: ")after"})
+		raw, _ := json.Marshal(envelope)
+		input.Instructions = string(raw)
+		got, err := buildPrompt(input)
+		want := input.Task
+		if kind == "AGENT" {
+			want = "before(" + want + ")after"
+		}
+		if err != nil || string(got) != want {
+			t.Fatalf("invalid task projection for %s: %v", kind, err)
+		}
+	}
+}

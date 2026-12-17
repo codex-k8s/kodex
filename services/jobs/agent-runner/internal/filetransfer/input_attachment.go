@@ -33,3 +33,12 @@ func NativeAttachmentRequest(input runtimecontract.RunnerInput, request *http.Re
 	}
 	return runtimecontract.RunnerInputArtifact{}, errDescriptor
 }
+
+// UseWorkingCopies avoids converting files into model input only for a bound persistent workspace
+// with verified editable copies, command execution and an explicit expanded policy.
+// UseWorkingCopies исключает преобразование файлов во вход модели лишь при закреплённой рабочей
+// области с проверенными копиями, доступным исполнителем и явно расширенным режимом команд.
+func UseWorkingCopies(input runtimecontract.RunnerInput) bool {
+	return !input.WorkMessagePump && input.WorkspaceStorage != nil && input.WorkspaceStorage.ValidateForInput(input) == nil &&
+		input.EnvironmentPolicy.Resources.WorkspaceCommands.Expanded() && runtimecontract.RuntimeWorkspaceExecutorAvailable(input)
+}

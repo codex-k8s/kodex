@@ -74,7 +74,8 @@ func (client *Client) ServeCatalogFile(writer http.ResponseWriter, request *http
 // ServeNativeAttachment передаёт вложение после повторной проверки владельцем. Байты выдаются после проверки digest.
 func (client *Client) ServeNativeAttachment(writer http.ResponseWriter, request *http.Request, input model.Input) {
 	artifact, err := filetransfer.NativeAttachmentRequest(input, request)
-	if err != nil || artifact.SizeBytes < 1 || artifact.SizeBytes > native.MaximumAttachmentBytes {
+	workspace := filetransfer.UseWorkingCopies(input)
+	if err != nil || artifact.SizeBytes < 1 || artifact.SizeBytes > runtimecontract.MaximumInputArtifactBytes || !workspace && artifact.SizeBytes > native.MaximumAttachmentBytes {
 		http.NotFound(writer, request)
 		return
 	}
@@ -87,6 +88,18 @@ func (client *Client) ServeNativeAttachment(writer http.ResponseWriter, request 
 		return
 	}
 	defer control.SetWriteDeadline(time.Time{})
+	if workspace {
+		// Recheck the version and access without retaining another copy of a potentially large file.
+		// Повторно проверяем версию и доступ, не сохраняя ещё одну копию большого файла.
+		if err := client.WriteArtifact(ctx, input, artifact, io.Discard); err != nil {
+			http.Error(writer, "workspace attachment validation failed", http.StatusBadGateway)
+			return
+		}
+		writer.Header().Set("X-Kodex-Artifact-Digest", artifact.Digest)
+		writer.Header().Set("Cache-Control", "no-store")
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	}
 	var bytesRead bytes.Buffer
 	defer func() { clear(bytesRead.Bytes()) }()
 	if err := client.WriteArtifact(ctx, input, artifact, &bytesRead); err != nil {

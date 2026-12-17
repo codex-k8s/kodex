@@ -682,17 +682,22 @@ func buildPrompt(input model.Input) ([]byte, error) {
 	if input.Mode != runtimecontract.RunnerModeTurn {
 		return nil, errors.New("turn prompt is unavailable")
 	}
-	if input.PromptServiceTemplateRevision != "" || input.PromptServiceTemplateDigest != "" || input.PromptTargetKind != "" {
-		if err := validateMaterializedInstructions(input); err != nil {
+	task := input.Task
+	if input.PromptServiceTemplateRevision != "" {
+		envelope, err := runtimecontract.DecodePromptService(input)
+		if err != nil {
 			return nil, err
 		}
+		task, _ = model.FirstMessage(input, envelope)
+	} else if input.PromptServiceTemplateDigest != "" || input.PromptTargetKind != "" {
+		return nil, errors.New("runtime prompt service provenance is invalid")
 	}
 	var builder strings.Builder
 	_, err := appendSessionContext(&builder, input)
 	if err != nil {
 		return nil, err
 	}
-	builder.WriteString(input.Task)
+	builder.WriteString(task)
 
 	result := []byte(builder.String())
 	if len(result) == 0 || len(result) > 1<<20 || !utf8.Valid(result) {
