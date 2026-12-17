@@ -1759,6 +1759,7 @@ const turnAttachmentScopeKey = computed(() =>
   turnAttachmentScope.value ? JSON.stringify(turnAttachmentScope.value) : "",
 );
 const eligibleTurnAttachmentScope = ref("");
+const canRetryTurnAttachments = ref(false);
 const canAttachToTurn = computed(() =>
   canDeliverWorkMessage.value
     ? canAttachDuringWork.value
@@ -1780,10 +1781,12 @@ const attachmentStatusKey = computed(() => {
 watch(
   [
     turnAttachmentScopeKey,
+    retryAttachmentAccess,
     () => realtime.platformSequence,
     () => realtime.platformState.state,
   ],
   async ([scopeKey], previous, onCleanup) => {
+    canRetryTurnAttachments.value = false;
     if (scopeKey !== previous[0]) eligibleTurnAttachmentScope.value = "";
     const scope = turnAttachmentScope.value;
     if (!scope?.actor || !scope.organization || !scopeKey) return;
@@ -1797,8 +1800,11 @@ watch(
         controller.signal,
       );
       eligible = result.eligible && result.runVersion === scope.runVersion;
-    } catch {
-      // Пропущенное или отклонённое чтение блокирует вложения, сохраняя текст.
+    } catch (error) {
+      // Повторяем только проверку доступа. Текст остаётся в черновике,
+      // а явный отказ сервера не предлагает бессмысленную повторную проверку.
+      if (!controller.signal.aborted)
+        canRetryTurnAttachments.value = asProblem(error).retryable;
     }
     if (!controller.signal.aborted)
       eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
@@ -2888,7 +2894,6 @@ onBeforeUnmount(() => {
                   graphTargetProblem ??
                   defaultRecipientProblem
                 "
-                compact
                 @retry="retryActivityRead"
               />
               <p
@@ -2905,7 +2910,6 @@ onBeforeUnmount(() => {
               <ProblemNotice
                 v-if="workMessages.problem.value"
                 :problem="workMessages.problem.value"
-                compact
                 @retry="workMessages.refresh"
               />
               <p
@@ -3216,7 +3220,8 @@ onBeforeUnmount(() => {
                       <button
                         v-if="
                           attachmentStatusKey ===
-                          'runs.delivery.attachmentSessionPreparing'
+                            'runs.delivery.attachmentSessionPreparing' ||
+                          (!canDeliverWorkMessage && canRetryTurnAttachments)
                         "
                         type="button"
                         class="button button--ghost"

@@ -158,6 +158,8 @@ async function page(
     setRecipients(refs: string[]): void;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    canRetryTurnAttachments: Ref<boolean>;
+    retryAttachmentAccess: Ref<number>;
     selectedContinuationNotificationRefs: Ref<string[]>;
     canAttachDuringWork: Ref<boolean>;
     canDeliverWorkMessage: Ref<boolean>;
@@ -1048,6 +1050,33 @@ it("не отправляет continuation после смены Run во вре
   await saving;
   expect(send).not.toHaveBeenCalled();
   expect(state.turn.value).toBe("Новый контекст");
+});
+
+it("после 429 позволяет повторить проверку файлов без отправки черновика", async () => {
+  const { state, send, realtime } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  state.turn.value = "Сохранить текст";
+  loadAttachmentEligibility.mockRejectedValueOnce(
+    new AppProblem({
+      code: "RATE_LIMITED",
+      retryable: true,
+      status: 429,
+      kind: "unavailable",
+    }),
+  );
+  realtime.platformSequence++;
+  await vi.waitFor(() =>
+    expect(state.canRetryTurnAttachments.value).toBe(true),
+  );
+  expect(state.canAttachToTurn.value).toBe(false);
+  const count = loadAttachmentEligibility.mock.calls.length;
+  state.retryAttachmentAccess.value++;
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  expect(state.canRetryTurnAttachments.value).toBe(false);
+  expect(loadAttachmentEligibility).toHaveBeenCalledTimes(count + 1);
+  expect(state.turn.value).toBe("Сохранить текст");
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("после отзыва права сбрасывает вложения и оставляет отправку текста", async () => {

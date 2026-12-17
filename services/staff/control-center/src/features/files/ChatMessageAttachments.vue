@@ -94,7 +94,7 @@ onScopeDispose(reset);
   <details class="work-message-files" :open="opened" @toggle="toggle">
     <summary>{{ $t("runs.inputFiles") }}</summary>
     <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
-    <ProblemNotice v-if="problem" :problem="problem" compact @retry="load" />
+    <ProblemNotice v-if="problem" :problem="problem" @retry="load" />
     <ResultFileCard
       v-for="artifact in files"
       :key="artifact.currentRevisionRef"
