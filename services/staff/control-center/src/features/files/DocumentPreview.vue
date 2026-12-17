@@ -450,7 +450,9 @@ onBeforeUnmount(() => {
         <button
           class="button"
           type="button"
-          :disabled="searching || !search.trim()"
+          :disabled="!search.trim()"
+          :aria-disabled="searching || undefined"
+          :aria-busy="searching || undefined"
           @click="find"
         >
           {{ t("common.search") }}
