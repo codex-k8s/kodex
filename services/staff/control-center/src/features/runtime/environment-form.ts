@@ -11,9 +11,10 @@ import type {
   RuntimeWebAccessMode,
   RuntimeWebAccessRule,
   RuntimeWorkspaceCommands,
+  RuntimeWorkspaceLimits,
 } from "@/shared/api/generated/openapi/types.gen";
 
-import { isRecord } from "@/shared/lib/exact-object";
+import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 
 export function toolDescriptionProblem(description: string) {
   const trimmed = description.trim();
@@ -398,28 +399,54 @@ export function runtimeResourceProblems(
   return problems;
 }
 
+export function validWorkspaceLimits(
+  value: unknown,
+): value is RuntimeWorkspaceLimits {
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ["maxBytes", "maxFiles"]) &&
+    typeof value.maxBytes === "number" &&
+    Number.isSafeInteger(value.maxBytes) &&
+    value.maxBytes >= 1 &&
+    value.maxBytes <= 1_073_741_824 &&
+    typeof value.maxFiles === "number" &&
+    Number.isSafeInteger(value.maxFiles) &&
+    value.maxFiles >= 1 &&
+    value.maxFiles <= 100_000
+  );
+}
+
+export function workspaceCommandDraft(
+  value: unknown,
+): value is RuntimeWorkspaceCommands {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every(
+      (key) => key === "mode" || key === "deniedCommands",
+    ) &&
+    (value.mode === "CORPORATE" ||
+      value.mode === "YOLO" ||
+      value.mode === "DENYLIST") &&
+    (!("deniedCommands" in value) ||
+      (Array.isArray(value.deniedCommands) &&
+        value.deniedCommands.every(
+          (item: unknown) => typeof item === "string",
+        )))
+  );
+}
+
 export function validWorkspaceCommands(
   value: unknown,
 ): value is RuntimeWorkspaceCommands {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).some((key) => key !== "mode" && key !== "deniedCommands")
-  )
-    return false;
-  const names: unknown = "deniedCommands" in value ? value.deniedCommands : [];
-  if (
-    !Array.isArray(names) ||
-    names.length > 128 ||
-    names.some(
-      (name: unknown) => typeof name !== "string" || !toolCommand.test(name),
-    ) ||
-    new Set(names).size !== names.length
-  )
-    return false;
-  return value.mode === "DENYLIST"
-    ? names.length > 0
-    : (value.mode === "CORPORATE" || value.mode === "YOLO") &&
-        names.length === 0;
+  if (!workspaceCommandDraft(value)) return false;
+  const names = value.deniedCommands ?? [];
+  if (value.mode !== "DENYLIST") return names.length === 0;
+  return (
+    names.length > 0 &&
+    names.length <= 128 &&
+    names.every((name) => toolCommand.test(name)) &&
+    new Set(names).size === names.length
+  );
 }
 
 function validateRuntimePolicy(

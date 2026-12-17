@@ -71,6 +71,26 @@ function readOnlyPolicy(): RuntimeEnvironmentPolicyInput {
 }
 
 describe("Компактная политика плана окружения", () => {
+  it("сохраняет квоты и запрещённые команды, позволяет дописать имя программы", async () => {
+    const before = readOnlyPolicy();
+    before.managedWorkspace = true;
+    before.resources.workspaceCommands = {
+      mode: "DENYLIST",
+      deniedCommands: ["git", "wget"],
+    };
+    before.resources.workspaceLimits = { maxBytes: 4096, maxFiles: 18 };
+    const value = await state(undefined, before);
+    expect(value.problems.value).toEqual([]);
+    expect(value.policy.value).toEqual(before);
+    const draft = structuredClone(before);
+    draft.resources.workspaceCommands = {
+      mode: "DENYLIST",
+      deniedCommands: ["git", ""],
+    };
+    const edited = await state(draft, before);
+    expect(edited.policy.value).toEqual(draft);
+    expect(edited.problems.value).toContain("runtime.errors.workspaceCommands");
+  });
   it("сворачивает неизменённую проверенную политику с десятью read-only правилами", async () => {
     const before = readOnlyPolicy();
     const value = await state(undefined, before);

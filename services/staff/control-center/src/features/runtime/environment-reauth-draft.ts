@@ -15,6 +15,7 @@ import {
   runtimeResourceBounds,
   validateEnvironmentInput,
   validWorkspaceCommands,
+  validWorkspaceLimits,
 } from "./environment-form";
 
 const opaqueReferencePattern = /^[A-Za-z0-9_-]{8,128}$/;
@@ -121,21 +122,6 @@ function parseVolumes(value: unknown): RuntimeVolumeInput[] | undefined {
   )
     return undefined;
   return value as RuntimeVolumeInput[];
-}
-
-function validWorkspaceLimits(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    hasExactKeys(value, ["maxBytes", "maxFiles"]) &&
-    typeof value.maxBytes === "number" &&
-    Number.isSafeInteger(value.maxBytes) &&
-    value.maxBytes >= 1 &&
-    value.maxBytes <= 1_073_741_824 &&
-    typeof value.maxFiles === "number" &&
-    Number.isSafeInteger(value.maxFiles) &&
-    value.maxFiles >= 1 &&
-    value.maxFiles <= 100_000
-  );
 }
 
 function parsePolicy(

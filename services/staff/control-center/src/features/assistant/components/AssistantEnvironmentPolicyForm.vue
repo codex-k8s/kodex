@@ -8,7 +8,8 @@ import {
 import {
   defaultRuntimeEnvironmentPolicy,
   validateEnvironmentInput,
-  validWorkspaceCommands,
+  workspaceCommandDraft,
+  validWorkspaceLimits,
 } from "@/features/runtime/environment-form";
 import RuntimeEnvironmentPolicyFields from "@/features/runtime/RuntimeEnvironmentPolicyFields.vue";
 import type {
@@ -75,10 +76,13 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
     !resources ||
     !exactKeys(resources, [
       ...resourceKeys,
+      ...("workspaceLimits" in resources ? ["workspaceLimits"] : []),
       ...("workspaceCommands" in resources ? ["workspaceCommands"] : []),
     ]) ||
+    ("workspaceLimits" in resources &&
+      !validWorkspaceLimits(resources.workspaceLimits)) ||
     ("workspaceCommands" in resources &&
-      !validWorkspaceCommands(resources.workspaceCommands)) ||
+      !workspaceCommandDraft(resources.workspaceCommands)) ||
     resourceKeys.some((key) => typeof resources[key] !== "number")
   )
     return undefined;
@@ -127,7 +131,10 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       ? { managedWorkspace: value.managedWorkspace as boolean }
       : {}),
     resources: {
-      ...(validWorkspaceCommands(resources.workspaceCommands)
+      ...(validWorkspaceLimits(resources.workspaceLimits)
+        ? { workspaceLimits: resources.workspaceLimits }
+        : {}),
+      ...(workspaceCommandDraft(resources.workspaceCommands)
         ? { workspaceCommands: resources.workspaceCommands }
         : {}),
       cpuRequestMilli: resources.cpuRequestMilli as number,

@@ -403,3 +403,42 @@ func TestAssistantEnvironmentHTTPMethodsRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectWorkspacePolicyScopeAndDraft checks fresh project defaults, unchanged legacy
+// behavior and lossless assistant draft conversion. Organization scope cannot opt in.
+// TestProjectWorkspacePolicyScopeAndDraft проверяет штатное окружение нового проекта,
+// прежнее поведение и перенос правил в черновик. У организации такого допуска нет.
+func TestProjectWorkspacePolicyScopeAndDraft(t *testing.T) {
+	t.Parallel()
+	legacy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	policy, err := projectWorkspaceDefaults()
+	if err != nil || legacy.ManagedWorkspace || legacy.Resources.WorkspaceCommands != nil || !policy.ManagedWorkspace || !policy.Resources.WorkspaceCommands.Expanded() || policy.Resources.WorkspaceCommands.Mode != runtimecontract.WorkspaceCommandsYOLO || policy.ResourcesDigest == legacy.ResourcesDigest || policy.NetworkDigest != legacy.NetworkDigest || policy.RBACDigest != legacy.RBACDigest {
+		t.Fatal("unexpected project defaults", err)
+	}
+	repository := &Repository{}
+	if _, err := repository.admitRuntimeEnvironmentPolicy(t.Context(), nil, scope{}, "", "renv_synthetic", policy); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatal("organization environment acquired project commands", err)
+	}
+	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsDenylist, DeniedCommands: []string{"wget", "curl"}}
+	policy.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 4096, MaxFiles: 24}
+	policy, err = runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(assistantEnvironmentPolicyInput(policy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input map[string]any
+	if err := json.Unmarshal(encoded, &input); err != nil {
+		t.Fatal(err)
+	}
+	actual, valid := assistantEnvironmentPolicy(map[string]any{"policy": input})
+	if !valid || actual.ResourcesDigest != policy.ResourcesDigest || !reflect.DeepEqual(actual.Resources, policy.Resources) {
+		t.Fatal("draft lost workspace limits or command restrictions")
+	}
+	input["managedWorkspace"] = false
+	if _, valid := assistantEnvironmentPolicy(map[string]any{"policy": input}); valid {
+		t.Fatal("draft retained commands without managed access")
+	}
+}
