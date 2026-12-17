@@ -220,13 +220,18 @@ WITH projects AS (
     WHERE artifact.lifecycle_state = @lifecycle_state AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
     UNION ALL
     SELECT 'artifact-result:' || run.ref || ':' || artifact.ref,
-           '/projects/' || project.ref || '/runs/' || run.ref || '/workspace/results/' || artifact.ref,
-           '/projects/' || project.ref || '/runs/' || run.ref || '/workspace/results',
+           location.parent_path || '/' || artifact.ref,
+           location.parent_path,
            artifact.file_name, 'RESULT', false, project.ref, artifact.ref, run.ref,
            artifact.size_bytes, artifact.digest, artifact.created_at, 'ARTIFACT', artifact.ref,artifact.revision
     FROM control_plane.artifacts AS artifact
     JOIN control_plane.runs AS run ON run.id = artifact.run_id
     JOIN projects AS project ON project.id = artifact.project_id
+    LEFT JOIN control_plane.vfs_result_files folder ON folder.artifact_id=artifact.id
+    CROSS JOIN LATERAL (
+        SELECT '/projects/'||project.ref||'/runs/'||run.ref||'/workspace/results'
+            ||COALESCE('/dir:'||replace(folder.folder_path,'/','/dir:'),'') AS parent_path
+    ) location
     WHERE artifact.lifecycle_state = @lifecycle_state
       AND artifact.source IN ('AGENT_RESULT', 'INTEGRATION_RESULT')
     UNION ALL
@@ -331,8 +336,24 @@ WITH projects AS (
     WHERE parent.kind='SKILL' AND artifact.lifecycle_state='ACTIVE' AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
       AND control_plane.catalog_resource_visible(@organization_id::uuid,@actor_id::uuid,'artifact.view','ARTIFACT',
           target.id,target.project_id,target.owner_id,target.related_ids,@evaluated_at)
+), result_directories AS (
+    -- Сначала проверены права на файл и запуск. Имя каталога не переживает отзыв последнего доступа.
+    SELECT file.project_ref,file.run_ref,file.modified_at,
+           array_to_string(parts.items[1:depth.level],'/') AS path,
+           array_to_string(parts.items[1:depth.level-1],'/') AS parent_path,
+           substr(parts.items[depth.level],5) AS name
+    FROM visible file
+    CROSS JOIN LATERAL (SELECT string_to_array(file.parent_path,'/') AS items) parts
+    CROSS JOIN LATERAL generate_series(8,cardinality(parts.items)) depth(level)
+    WHERE file.kind='RESULT'
 ), expanded AS MATERIALIZED (
     SELECT * FROM visible
+    UNION ALL
+    SELECT 'result-dir:'||encode(sha256(convert_to(folder.path,'UTF8')),'hex'),
+           folder.path,folder.parent_path,folder.name,'DIRECTORY',true,folder.project_ref,'',
+           folder.run_ref,0,'',max(folder.modified_at),'RUN',folder.run_ref,0::bigint
+    FROM result_directories folder
+    GROUP BY folder.path,folder.parent_path,folder.name,folder.project_ref,folder.run_ref
     UNION ALL
     SELECT 'skill-file:'||file.parent_ref||':'||file.file_path,
            file.source_path||'/'||file.file_path,

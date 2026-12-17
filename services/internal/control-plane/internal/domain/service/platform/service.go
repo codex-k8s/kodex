@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -204,8 +205,8 @@ func (service *Service) Search(ctx context.Context, p value.Principal, filter qu
 	return service.repository.Search(ctx, p, filter)
 }
 
-// ListVFSNodes resolves the principal, trims search text and defaults an empty path to /projects. It requires an absolute-looking path without any double-dot substring and at most one thousand bytes before repository listing; it does not traverse a host filesystem.
-// ListVFSNodes разрешает субъекта, обрезает внешние пробелы поиска и заменяет пустой путь на /projects. До чтения репозитория требуется путь с начальным слешем, без любой подстроки из двух точек и длиной не более тысячи байт; файловая система хоста не обходится.
+// ListVFSNodes resolves the principal, trims search text and defaults an empty path to /projects. It requires an absolute-looking path without parent segments and at most one thousand bytes before repository listing; it does not traverse a host filesystem.
+// ListVFSNodes разрешает субъекта, обрезает внешние пробелы поиска и заменяет пустой путь на /projects. До чтения репозитория требуется путь с начальным слешем, без перехода к родительской папке и длиной не более тысячи байт; файловая система хоста не обходится.
 func (service *Service) ListVFSNodes(ctx context.Context, p value.Principal, filter query.Filter) ([]entity.VFSNode, int64, string, error) {
 	p, err := service.principal(ctx, p)
 	if err != nil {
@@ -215,7 +216,7 @@ func (service *Service) ListVFSNodes(ctx context.Context, p value.Principal, fil
 	if filter.ResourceRef == "" {
 		filter.ResourceRef = "/projects"
 	}
-	if !strings.HasPrefix(filter.ResourceRef, "/") || strings.Contains(filter.ResourceRef, "..") || len(filter.ResourceRef) > 1000 {
+	if !strings.HasPrefix(filter.ResourceRef, "/") || slices.Contains(strings.Split(filter.ResourceRef, "/"), "..") || len(filter.ResourceRef) > 1000 {
 		return nil, 0, "", errs.ErrInvalid
 	}
 	return service.repository.ListVFSNodes(ctx, p, filter)

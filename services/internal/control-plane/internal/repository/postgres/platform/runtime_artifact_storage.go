@@ -114,17 +114,15 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 	if json.Unmarshal(rawLimits, &limits) != nil {
 		return nil, errs.ErrUnavailable
 	}
-	if limits != nil {
-		if len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles {
-			return nil, errs.ErrInvalid
-		}
-		files := make([]runtimecontract.RunnerArtifact, len(payload.Artifacts))
-		for i, a := range payload.Artifacts {
-			files[i] = runtimecontract.RunnerArtifact{FileName: a.FileName, Content: a.Content}
-		}
-		if limits.ValidateResults(files) != nil {
-			return nil, errs.ErrInvalid
-		}
+	if len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles {
+		return nil, errs.ErrInvalid
+	}
+	files := make([]runtimecontract.RunnerArtifact, len(payload.Artifacts))
+	for i, a := range payload.Artifacts {
+		files[i] = runtimecontract.RunnerArtifact{FolderPath: a.FolderPath, FileName: a.FileName, Content: a.Content}
+	}
+	if runtimecontract.ValidateResultTree(files, payload.Success, payload.ResultSummary) != nil || limits.ValidateResults(files) != nil {
+		return nil, errs.ErrInvalid
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errs.ErrConflict

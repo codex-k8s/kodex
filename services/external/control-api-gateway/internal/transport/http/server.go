@@ -1081,7 +1081,7 @@ func normalize(value any) {
 			}
 			// A reference is literal owner data even when it matches an enum prefix.
 			// Ссылка — literal data владельца даже при совпадении с enum-префиксом.
-			if key == "currentRunRef" {
+			if key == "currentRunRef" || key == "folderPath" || key == "fileName" {
 				continue
 			}
 			// The typed intent was already checked against Proto; its owner data is not an enum.

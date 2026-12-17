@@ -469,11 +469,11 @@ func (store *fileStore) totalUsage(ctx context.Context, root int) (files, bytes 
 	return files, bytes, nil
 }
 
-// stageResult pins one regular file under the workspace writer lock and creates the result
+// stageResult pins one regular file or a complete folder under the workspace writer lock and creates the result
 // with no-overwrite semantics. No user-controlled link or path crosses the mount boundary.
-// stageResult фиксирует обычный файл под блокировкой рабочей области и создаёт результат
+// stageResult фиксирует обычный файл или полную папку под блокировкой рабочей области и создаёт результат
 // без перезаписи. Ссылки и пути пользователя не пересекают границу монтирования.
-func (store *fileStore) stageResult(ctx context.Context, source, target, expected string) (string, error) {
+func (store *fileStore) stageResult(ctx context.Context, source, target, expected, explanation string) (string, error) {
 	if !strings.HasPrefix(source, "work/") || !strings.HasPrefix(target, "outbox/") || expected != "ABSENT" || target == "outbox/result.md" || target == "outbox/workspace-write-result.json" {
 		return "", errFiles
 	}
@@ -483,6 +483,12 @@ func (store *fileStore) stageResult(ctx context.Context, source, target, expecte
 	lock, base, relative, err := store.lock(ctx, source)
 	if err != nil {
 		return "", err
+	}
+	if fd, openErr := store.openDirectory(int(base.Fd()), relative); openErr == nil {
+		unix.Close(fd)
+		defer lock.Close()
+		defer base.Close()
+		return store.stageFolder(ctx, int(lock.Fd()), int(base.Fd()), relative, path.Base(target), explanation)
 	}
 	data, err := store.readAt(int(base.Fd()), relative)
 	base.Close()

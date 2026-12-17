@@ -2,6 +2,7 @@ package httptransport
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -147,15 +148,15 @@ func vfsProjectPage(nodes []*controlplanev1.VFSNode, project string, limit int) 
 	return true
 }
 
-// validVFSPath requires a bounded UTF-8 absolute virtual path without any double-dot substring,
+// validVFSPath requires a bounded UTF-8 absolute virtual path without parent segments,
 // NUL, line breaks or backslashes. It does not resolve a filesystem path, normalize segments or
 // provide host filesystem access.
-// validVFSPath требует ограниченный UTF-8 абсолютный виртуальный путь без любого
-// двойного-точечного фрагмента, NUL, переводов строк и обратных слешей. Путь файловой системы не
+// validVFSPath требует ограниченный UTF-8 абсолютный виртуальный путь без сегментов
+// перехода к родительской папке, NUL, переводов строк и обратных слешей. Путь файловой системы не
 // разрешается, сегменты не нормализуются и доступ к хосту не выдаётся.
 func validVFSPath(value string) bool {
 	return len(value) <= 1000 && utf8.ValidString(value) && strings.HasPrefix(value, "/") &&
-		!strings.Contains(value, "..") && !strings.ContainsAny(value, "\x00\r\n\\")
+		!slices.Contains(strings.Split(value, "/"), "..") && !strings.ContainsAny(value, "\x00\r\n\\")
 }
 
 // writeVFSPage validates total/cursor bounds, every node path/text/size/kind and public descriptor

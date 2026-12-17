@@ -2,6 +2,8 @@ package callback
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -23,7 +25,7 @@ import (
 // при отказах payload, происхождения и owner RPC, отсутствии авторизации, успехе
 // и повторе: точные безопасные поля лога и отсутствие очистки при отказе.
 func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
-	for _, scenario := range []string{"malformed", "unknown field", "invalid payload", "revision", "attempt", "provider binding", "owner unavailable", "owner permission", "unauthorized", "header mismatch", "success", "replay"} {
+	for _, scenario := range []string{"malformed", "unknown field", "invalid payload", "revision", "attempt", "provider binding", "owner unavailable", "owner permission", "unauthorized", "header mismatch", "success", "replay", "folder", "invalid folder"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, kube, input, _, ticket := providerCredentialRefreshRouteFixture(t)
 			var logs bytes.Buffer
@@ -55,7 +57,7 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 				wantStage, wantCode, calls = "OWNER_RPC", code.String(), 1
 			case "unauthorized", "header mismatch":
 				wantStatus, wantStage = http.StatusNotFound, ""
-			case "success", "replay":
+			case "success", "replay", "folder", "invalid folder":
 				payload.Success, payload.SafeErrorCode = true, ""
 				path, _ := runtimecontract.NativeSessionExportPath("ses_synthetic", 1)
 				payload.NativeSession = &runtimecontract.NativeSessionCheckpoint{SessionID: "ses_synthetic", Version: runtimecontract.OpenCodeVersion, Generation: 1, RelativePath: path, SHA256: strings.Repeat("a", 64), SizeBytes: 800}
@@ -64,6 +66,15 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 					payload.NativeSession.WorkspaceGeneration = input.WorkspaceStorage.Generation
 				}
 				wantStatus, wantStage, calls = http.StatusNoContent, "", 1
+				if scenario == "folder" || scenario == "invalid folder" {
+					content := []byte{0, 255}
+					digest := sha256.Sum256(content)
+					payload.Artifacts = []runtimecontract.RunnerArtifact{{FolderPath: "PRIVATE_PAYLOAD_SENTINEL/Итог", FileName: "file.bin", MediaType: "application/octet-stream", Content: content, SHA256: hex.EncodeToString(digest[:])}}
+					if scenario == "invalid folder" {
+						payload.Artifacts[0].FolderPath += "/.."
+						wantStatus, wantStage, calls = http.StatusBadRequest, "PAYLOAD", 0
+					}
+				}
 				if scenario == "replay" {
 					client.err = status.Error(codes.AlreadyExists, "PRIVATE_OWNER_SENTINEL")
 				}
@@ -90,6 +101,12 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 			if response.Code != wantStatus || len(client.requests) != calls {
 				t.Fatalf("status=%d calls=%d", response.Code, len(client.requests))
 			}
+			if scenario == "folder" {
+				files := client.requests[0].GetArtifacts()
+				if len(files) != 1 || files[0].GetFolderPath() != payload.Artifacts[0].FolderPath || files[0].GetFileName() != payload.Artifacts[0].FileName || !bytes.Equal(files[0].GetContent(), payload.Artifacts[0].Content) {
+					t.Fatal("completion lost original folder or bytes")
+				}
+			}
 			if wantStage == "" {
 				if logs.Len() != 0 {
 					t.Fatal("non-rejection acquired diagnostic")
@@ -111,7 +128,7 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 				switch scenario {
 				case "malformed", "unknown field":
 					wantReason = "DECODE"
-				case "invalid payload":
+				case "invalid payload", "invalid folder":
 					wantReason = "VALIDATE"
 				case "provider binding":
 					wantReason = "PROVIDER_DIAGNOSTIC"

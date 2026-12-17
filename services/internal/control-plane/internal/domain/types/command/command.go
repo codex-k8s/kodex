@@ -1719,6 +1719,7 @@ type WorkspaceObservationInput struct {
 // исполнением. Владелец связывает материал с исполнением и проверяет подготовку и свидетельства
 // сканирования, прежде чем считать содержимое допущенным.
 type CompletedArtifact struct {
+	FolderPath                  string `json:",omitempty"`
 	FileName, MediaType, SHA256 string
 	SizeBytes                   int64
 	Content                     []byte

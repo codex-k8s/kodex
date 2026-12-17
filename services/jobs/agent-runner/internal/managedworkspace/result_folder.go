@@ -1,0 +1,235 @@
+package managedworkspace
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"mime"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"golang.org/x/sys/unix"
+)
+
+// stagingPrefix marks incomplete private trees that must never enter a completion after interruption.
+// stagingPrefix отмечает незавершённые приватные деревья, исключённые из результата после прерывания.
+const stagingPrefix = ".kodex-folder-"
+
+// resultSnapshot retains exact bounded bytes and metadata until a final check against the same root.
+// resultSnapshot удерживает ограниченные байты и метаданные до последней сверки с тем же корнем.
+type resultSnapshot struct {
+	files     []runtimecontract.RunnerArtifact
+	pins      map[string]unix.Stat_t
+	remaining int64
+	maximum   int
+	published bool
+}
+
+// snapshotDirectory reads every leaf through confined descriptors and rejects empty branches, links,
+// foreign owners and changes observed between listing and opening. Collection also checks runner modes.
+// snapshotDirectory читает файлы через ограниченные дескрипторы, отклоняет пустые ветки, ссылки,
+// чужих владельцев и подмену после перечисления. При выдаче также проверяет права исполнителя.
+func (store *fileStore) snapshotDirectory(ctx context.Context, parent int, relative, folder string, snapshot *resultSnapshot) error {
+	if ctx.Err() != nil || !runtimecontract.ValidResultFolder(folder) {
+		return errFiles
+	}
+	fd, err := store.openDirectory(parent, relative)
+	if err != nil {
+		return errFiles
+	}
+	dir := os.NewFile(uintptr(fd), "result-folder")
+	defer dir.Close()
+	var before unix.Stat_t
+	if unix.Fstat(fd, &before) != nil || snapshot.published && (before.Uid != store.runnerUID || before.Mode&0o7777 != 0o2750) {
+		return errFiles
+	}
+	snapshot.pins[relative] = before
+	count := int(store.input.WorkspacePolicy.MaximumFileCount) - len(snapshot.pins)
+	if count < 1 {
+		return errFiles
+	}
+	entries, err := dir.ReadDir(count + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) == 0 || len(entries) > count {
+		return errFiles
+	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, entry := range entries {
+		name := entry.Name()
+		var info unix.Stat_t
+		if ctx.Err() != nil || int64(len(snapshot.pins)) >= store.input.WorkspacePolicy.MaximumFileCount ||
+			unix.Fstatat(fd, name, &info, unix.AT_SYMLINK_NOFOLLOW) != nil {
+			return errFiles
+		}
+		key := relative + "/" + name
+		if info.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if store.snapshotDirectory(ctx, parent, key, folder+"/"+name, snapshot) != nil || !sameFileMetadata(info, snapshot.pins[key]) {
+				return errFiles
+			}
+			continue
+		}
+		if info.Mode&unix.S_IFMT != unix.S_IFREG || info.Nlink != 1 || info.Size < 1 || info.Size > snapshot.remaining || len(snapshot.files) >= snapshot.maximum ||
+			snapshot.published && (info.Uid != store.runnerUID || info.Mode&0o7777 != 0o640) {
+			return errFiles
+		}
+		data, err := store.readAt(fd, name)
+		if err != nil || int64(len(data)) != info.Size {
+			return errFiles
+		}
+		media := mime.TypeByExtension(path.Ext(name))
+		if media == "" {
+			media = "application/octet-stream"
+		}
+		sum := sha256.Sum256(data)
+		snapshot.files = append(snapshot.files, runtimecontract.RunnerArtifact{FolderPath: folder, FileName: name, MediaType: media, Content: data, SHA256: hex.EncodeToString(sum[:])})
+		snapshot.remaining -= info.Size
+		snapshot.pins[key] = info
+	}
+	return nil
+}
+
+// unchanged reopens every pinned inode beneath the original directory without traversing links or mounts.
+// unchanged повторно открывает каждый закреплённый узел от исходного каталога без перехода по ссылкам и монтированиям.
+func (snapshot *resultSnapshot) unchanged(ctx context.Context, parent int) bool {
+	for key, before := range snapshot.pins {
+		if ctx.Err() != nil {
+			return false
+		}
+		fd, err := unix.Openat2(parent, key, &unix.OpenHow{Flags: unix.O_PATH | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+		if err != nil {
+			return false
+		}
+		var after unix.Stat_t
+		err = unix.Fstat(fd, &after)
+		unix.Close(fd)
+		if err != nil || !sameFileMetadata(before, after) {
+			return false
+		}
+	}
+	return true
+}
+
+// CollectResultFolder accepts only managed runner-owned trees after writer join and never returns a partial set.
+// CollectResultFolder допускает только деревья управляемого исполнителя после остановки записи и исключает частичную выдачу.
+func CollectResultFolder(ctx context.Context, input runtimecontract.RunnerInput, outbox int, name string, remaining int64, maximum int) ([]runtimecontract.RunnerArtifact, error) {
+	if !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || strings.HasPrefix(name, stagingPrefix) || strings.Contains(name, "/") {
+		return nil, errFiles
+	}
+	store := fileStore{input: input, runnerUID: 10001, writerUID: 10001, group: 29000}
+	snapshot := resultSnapshot{remaining: remaining, maximum: maximum, pins: make(map[string]unix.Stat_t), published: true}
+	if store.snapshotDirectory(ctx, outbox, name, name, &snapshot) != nil || !snapshot.unchanged(ctx, outbox) {
+		return nil, errFiles
+	}
+	return snapshot.files, nil
+}
+
+// stageFolder installs a full immutable copy with a single no-replace rename under the caller's lock.
+// A digest commits to ordered relative paths and content digests. It confirms staging only.
+// stageFolder устанавливает полную копию одним переименованием без замены под блокировкой вызывающего.
+// Хеш связывает упорядоченные пути и хеши содержимого. Подтверждается только локальная подготовка.
+func (store *fileStore) stageFolder(ctx context.Context, root, work int, relative, target, explanation string) (string, error) {
+	if strings.TrimSpace(explanation) == "" || len(explanation) > 2048 || strings.HasPrefix(target, stagingPrefix) {
+		return "", errFiles
+	}
+	outbox, err := store.openBaseUnderLock(root, "outbox")
+	if err != nil {
+		return "", errFiles
+	}
+	defer outbox.Close()
+	parent := int(outbox.Fd())
+	files, used, err := store.totalUsage(ctx, root)
+	if err != nil {
+		return "", errFiles
+	}
+	snapshot := resultSnapshot{remaining: min(store.input.WorkspacePolicy.MaximumWritableBytes-used, runtimecontract.MaximumCompletionBytes), maximum: runtimecontract.MaximumCompletionFiles - 2, pins: make(map[string]unix.Stat_t)}
+	defer func() {
+		for _, file := range snapshot.files {
+			clear(file.Content)
+		}
+	}()
+	if store.snapshotDirectory(ctx, work, relative, target, &snapshot) != nil || files+int64(len(snapshot.pins)) > store.input.WorkspacePolicy.MaximumFileCount ||
+		runtimecontract.ValidateResultTree(snapshot.files, true, explanation) != nil || store.input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(snapshot.files) != nil {
+		return "", errFiles
+	}
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return "", errFiles
+	}
+	temp := stagingPrefix + hex.EncodeToString(random)
+	if unix.Mkdirat(parent, temp, 0o700) != nil {
+		return "", errFiles
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			if base, e := os.OpenRoot(store.root); e == nil {
+				defer base.Close()
+				_ = base.RemoveAll(".kodex/outbox/" + temp)
+			}
+		}
+	}()
+	digest := sha256.New()
+	for _, file := range snapshot.files {
+		if ctx.Err() != nil {
+			return "", errFiles
+		}
+		folder := temp + strings.TrimPrefix(file.FolderPath, target)
+		if store.stageLeaf(parent, folder, file) != nil {
+			return "", errFiles
+		}
+		_, _ = io.WriteString(digest, file.FolderPath+"/"+file.FileName+"\x00"+file.SHA256)
+	}
+	if !snapshot.unchanged(ctx, work) || ctx.Err() != nil || unix.Renameat2(parent, temp, parent, target, unix.RENAME_NOREPLACE) != nil {
+		return "", errFiles
+	}
+	installed = true
+	if unix.Fsync(parent) != nil {
+		return "", errFiles
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// stageLeaf syncs one exclusive regular file and its runner-owned ancestors in a private staging tree.
+// stageLeaf синхронизирует новый обычный файл и его родительские каталоги исполнителя во временном дереве.
+func (store *fileStore) stageLeaf(parent int, folder string, file runtimecontract.RunnerArtifact) error {
+	first, rest, nested := strings.Cut(folder, "/")
+	fd, err := store.openDirectory(parent, first)
+	if err != nil {
+		return errFiles
+	}
+	defer unix.Close(fd)
+	if unix.Fchmod(fd, 0o2750) != nil {
+		return errFiles
+	}
+	if nested {
+		next, _, _ := strings.Cut(rest, "/")
+		if e := unix.Mkdirat(fd, next, 0o700); e != nil && !errors.Is(e, unix.EEXIST) {
+			return errFiles
+		}
+		if store.stageLeaf(fd, rest, file) != nil {
+			return errFiles
+		}
+	} else {
+		leaf, e := unix.Openat(fd, file.FileName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o640)
+		if e != nil {
+			return errFiles
+		}
+		output := os.NewFile(uintptr(leaf), "result-file")
+		_, writeErr := output.Write(file.Content)
+		modeErr := output.Chmod(0o640)
+		syncErr := output.Sync()
+		closeErr := output.Close()
+		if errors.Join(writeErr, modeErr, syncErr, closeErr) != nil {
+			return errFiles
+		}
+	}
+	if unix.Fsync(fd) != nil {
+		return errFiles
+	}
+	return nil
+}

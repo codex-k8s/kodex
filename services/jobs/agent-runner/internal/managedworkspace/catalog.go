@@ -18,7 +18,7 @@ func textSchema(maximum int) map[string]any {
 // workspacePathSchema описывает действующую границу путей без нормализации ввода вызывающего.
 func workspacePathSchema() map[string]any {
 	value := textSchema(1024)
-	value["description"] = "Canonical relative path in this session's workspace: work, work/subdirectory/file, outbox, or outbox/file. Outbox is flat. Absolute paths (including /workspace/work/file), trailing slashes, dot or parent components and backslashes are rejected. Another session's workspace is not accessible through this tool."
+	value["description"] = "Canonical relative path in this session's workspace: work, work/subdirectory/file, outbox, or outbox/file. Only top-level outbox entries can be selected. Absolute paths (including /workspace/work/file), trailing slashes, dot or parent components and backslashes are rejected. Another session's workspace is not accessible through this tool."
 	return value
 }
 
@@ -39,7 +39,7 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 		var arguments, output map[string]any
 		switch name {
 		case runtimecontract.WorkspaceToolList:
-			description = "List one work or flat outbox directory; follow next_after only when has_more is true. No private state or platform input paths."
+			description = "List one work directory or the outbox root; follow next_after only when has_more is true. No private state or platform input paths."
 			arguments = objectSchema([]string{"path"}, map[string]any{"path": workspacePathSchema(), "after": textSchema(255)})
 			entry := objectSchema([]string{"path", "kind", "size_bytes"}, map[string]any{"path": textSchema(1280), "kind": map[string]any{"enum": []string{"FILE", "DIRECTORY"}}, "size_bytes": integerSchema(0, 1<<40)})
 			output = objectSchema([]string{"entries", "has_more", "next_after"}, map[string]any{"entries": map[string]any{"type": "array", "maxItems": 200, "items": entry}, "has_more": map[string]any{"type": "boolean"}, "next_after": textSchema(255)})
@@ -48,9 +48,9 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			arguments = objectSchema([]string{"path"}, map[string]any{"path": workspacePathSchema(), "offset_bytes": integerSchema(0, maximumFileBytes), "maximum_bytes": integerSchema(4, 32768)})
 			output = objectSchema([]string{"text", "sha256", "size_bytes", "offset_bytes", "next_offset_bytes"}, map[string]any{"text": textSchema(32768), "sha256": textSchema(64), "size_bytes": integerSchema(0, maximumFileBytes), "offset_bytes": integerSchema(0, maximumFileBytes), "next_offset_bytes": integerSchema(0, maximumFileBytes)})
 		case runtimecontract.WorkspaceToolWrite:
-			description = "Supply exactly one of text (UTF-8) or source_path (existing binary or text file under work, copied to outbox/name with ABSENT). Explain what you prepared. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
-			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "source_path": workspacePathSchema(), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
-			output = objectSchema([]string{"sha256"}, map[string]any{"sha256": textSchema(64)})
+			description = "Supply exactly one of text (UTF-8) or source_path (existing file or folder under work, copied to outbox/name with ABSENT). For a folder supply explanation describing its purpose. Include only nonempty files and folders, no links. Explain the result to the user in your final answer. STAGED confirms the local snapshot only. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
+			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "source_path": workspacePathSchema(), "explanation": textSchema(2048), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
+			output = objectSchema([]string{"sha256"}, map[string]any{"sha256": textSchema(64), "staged_path": textSchema(1024), "status": map[string]any{"enum": []string{"STAGED"}}})
 		case runtimecontract.WorkspaceToolExecute:
 			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."
 			directory := textSchema(1024)

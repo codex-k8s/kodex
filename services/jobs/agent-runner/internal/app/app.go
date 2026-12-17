@@ -470,7 +470,7 @@ func completeExecutedTurn(ctx context.Context, input model.Input, client *callba
 			return completeExecutedFailure(ctx, input, client, result, "RUNTIME_WORKSPACE_INVALID", "i18n:RUNTIME_WORKSPACE_INVALID")
 		}
 	}
-	artifacts, err := completionArtifacts(input, result.FinalMessage)
+	artifacts, err := completionArtifacts(ctx, input, result.FinalMessage)
 	if err != nil {
 		logWorkspaceCompletionDenial(ctx, logger, workspaceCompletionPublish, err)
 		result = result.WithWorkspaceDiagnostic(input, workspaceCompletionPublish, workspaceCompletionDenialReason(err))
@@ -538,11 +538,11 @@ func providerCompletionFailureCode(outcome, code string, diagnostic *runtimecont
 
 // completionArtifacts returns no project artifacts for assistant scopes or missing artifact capability; otherwise it delegates outbox collection without enlarging capabilities.
 // completionArtifacts не создаёт проектных артефактов для областей помощника или без artifact capability; иначе передаёт сбор outbox без расширения capabilities.
-func completionArtifacts(input model.Input, finalMessage string) ([]runtimecontract.RunnerArtifact, error) {
+func completionArtifacts(ctx context.Context, input model.Input, finalMessage string) ([]runtimecontract.RunnerArtifact, error) {
 	if input.IsAssistant() || !hasCapability(input, runtimecontract.ArtifactCapability) {
 		return nil, nil
 	}
-	return collectArtifacts(input, finalMessage)
+	return collectArtifacts(ctx, input, finalMessage)
 }
 
 // hasCapability checks exact membership in the input's already materialized capability list; matching a string is not independent server authorization.
@@ -1099,7 +1099,7 @@ func writeWorkspaceFile(root, relative string, payload []byte) error {
 // The aggregate transport budget is checked before reading bytes, with no silent truncation.
 // collectArtifacts включает каждый допустимый файл или отклоняет весь результат.
 // Общий предел передачи проверяется до чтения байтов без молчаливого усечения.
-func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.RunnerArtifact, error) {
+func collectArtifacts(ctx context.Context, input model.Input, markdown string) ([]runtimecontract.RunnerArtifact, error) {
 	artifacts := []runtimecontract.RunnerArtifact{artifact("result.md", "text/markdown", []byte(markdown))}
 	directory, err := workspacepolicy.OpenOutbox(input.WorkspaceRoot)
 	if err != nil {
@@ -1125,7 +1125,18 @@ func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.Run
 		if name == "result.md" {
 			continue
 		}
-		if entry.IsDir() || safeFileName(name) != name || len(artifacts) >= runtimecontract.MaximumCompletionFiles {
+		if entry.IsDir() {
+			files, folderErr := managedworkspace.CollectResultFolder(ctx, input, int(directory.Fd()), name, remaining, runtimecontract.MaximumCompletionFiles-len(artifacts))
+			if folderErr != nil {
+				return nil, denyCompletionArtifact(nil)
+			}
+			for _, file := range files {
+				remaining -= int64(len(file.Content))
+			}
+			artifacts = append(artifacts, files...)
+			continue
+		}
+		if safeFileName(name) != name || len(artifacts) >= runtimecontract.MaximumCompletionFiles {
 			return nil, denyCompletionArtifact(nil)
 		}
 		descriptor, err := unix.Openat(int(directory.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)

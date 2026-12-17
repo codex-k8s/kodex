@@ -723,7 +723,7 @@ func (server *Server) complete(writer http.ResponseWriter, request *http.Request
 	}
 	artifacts := make([]*controlplanev1.CompletedArtifactInput, 0, len(payload.Artifacts))
 	for _, artifact := range payload.Artifacts {
-		artifacts = append(artifacts, &controlplanev1.CompletedArtifactInput{FileName: artifact.FileName, MediaType: artifact.MediaType, SizeBytes: int64(len(artifact.Content)), Content: artifact.Content, Sha256: artifact.SHA256})
+		artifacts = append(artifacts, &controlplanev1.CompletedArtifactInput{FolderPath: artifact.FolderPath, FileName: artifact.FileName, MediaType: artifact.MediaType, SizeBytes: int64(len(artifact.Content)), Content: artifact.Content, Sha256: artifact.SHA256})
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), server.config.RequestTimeout)
 	defer cancel()

@@ -248,7 +248,7 @@ func (limits *RuntimeWorkspaceLimits) ValidateResults(artifacts []RunnerArtifact
 	}
 	var count, total int64
 	for _, file := range artifacts {
-		if file.FileName == "result.md" || file.FileName == "workspace-write-result.json" {
+		if file.FolderPath == "" && (file.FileName == "result.md" || file.FileName == "workspace-write-result.json") {
 			continue
 		}
 		count++

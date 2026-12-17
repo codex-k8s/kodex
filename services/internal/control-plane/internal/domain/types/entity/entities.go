@@ -1100,6 +1100,7 @@ type IntegrationIntent struct {
 // ссылками запуска, сессии, узла и сроками корзины, не байты, storage locator или разрешение чтения
 // карантина.
 type Artifact struct {
+	FolderPath                                                                string `json:",omitempty"`
 	Ref, ProjectRef, RunRef, SessionRef, NodeRef, FileName, MediaType, Digest string
 	CurrentRevisionRef                                                        string
 	ScanState, PreviewState, Source, LifecycleState                           string

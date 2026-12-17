@@ -120,7 +120,7 @@ func heavyWorkspaceRunnerChild(t *testing.T, stage string) {
 	if workspacepolicy.PublishResult(ctx, root, runtimecontract.RuntimeWorkspacePolicyV1(), provenance) != nil {
 		t.Fatal("heavy fixture provenance publication failed")
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "synthetic heavy result")
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "synthetic heavy result")
 	if err != nil || len(artifacts) != 9 {
 		t.Fatal("heavy fixture seven files or service artifacts were not collected")
 	}

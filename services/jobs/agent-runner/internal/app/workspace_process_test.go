@@ -53,7 +53,7 @@ func TestWorkspaceCanaryPublicationAndResetCoordinate(t *testing.T) {
 	if err := workspace.PublishResult(t.Context(), root, policy, provenance); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "synthetic result")
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "synthetic result")
 	if err != nil || len(artifacts) != 2 {
 		t.Fatal("coordinated workspace publication is incomplete")
 	}
@@ -147,7 +147,7 @@ func TestWorkspaceSubprocessWriteAndCompletionProvenance(t *testing.T) {
 	if err := workspace.PublishResult(t.Context(), root, runtimecontract.RuntimeWorkspacePolicyV1(), provenance); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := completionArtifacts(input, "Completed.")
+	artifacts, err := completionArtifacts(t.Context(), input, "Completed.")
 	if err != nil || len(artifacts) != 3 {
 		t.Fatalf("completion artifacts: count=%d error=%v", len(artifacts), err)
 	}
@@ -217,7 +217,7 @@ func TestCompletionKeepsProvenanceAtArtifactLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".kodex/outbox", "wide.txt"), make([]byte, 2<<20), 0600); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done")
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done")
 	if err != nil || len(artifacts) != 23 || artifacts[1].FileName != "workspace-write-result.json" {
 		t.Fatalf("bounded completion lost provenance: count=%d error=%v", len(artifacts), err)
 	}
@@ -290,7 +290,7 @@ func TestCollectArtifactsDoesNotBlockOnFIFO(t *testing.T) {
 	if err := unix.Mkfifo(filepath.Join(root, ".kodex/outbox/pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done")
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done")
 	if err == nil || len(artifacts) != 0 {
 		t.Fatalf("FIFO collection: count=%d error=%v", len(artifacts), err)
 	}

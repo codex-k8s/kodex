@@ -2253,6 +2253,11 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			prepared.ScanState, receiptRef, prepared.PreviewState).Scan(&artifactID); err != nil {
 			return commandOutcome{}, mapWriteError(err)
 		}
+		if artifact.FolderPath != "" {
+			if _, err := tx.Exec(ctx, queryVFSResultFileCreate, artifactID, artifact.FolderPath); err != nil {
+				return commandOutcome{}, mapWriteError(err)
+			}
+		}
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionInsertArtifactContentArtifactId,
 			artifactID, prepared.ObjectKey, prepared.ObjectVersion, prepared.ObjectETag,
 			prepared.Digest, prepared.SizeBytes, scanJSON); err != nil {

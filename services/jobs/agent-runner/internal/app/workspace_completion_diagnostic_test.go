@@ -137,7 +137,7 @@ func TestWorkspaceArtifactCollectionReportsActualFileGuards(t *testing.T) {
 			if err != nil {
 				t.Fatal("prepare rejected artifact inode")
 			}
-			artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "synthetic result")
+			artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "synthetic result")
 			var guard *completionArtifactDenial
 			if len(artifacts) != 0 || !errors.As(err, &guard) || guard.reason != want || strings.Contains(err.Error(), "PRIVATE_") {
 				t.Fatal("actual artifact guard lost its closed reason or disclosed private content")

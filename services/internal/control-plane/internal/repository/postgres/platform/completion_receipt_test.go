@@ -198,7 +198,7 @@ func completionPayloadFromWire(t *testing.T, wire []byte) (value command.Complet
 		value.NativeSession = &runtimecontract.NativeSessionCheckpoint{SessionID: n.GetSessionId(), Version: n.GetVersion(), Generation: n.GetGeneration(), RelativePath: n.GetRelativePath(), SHA256: n.GetSha256(), SizeBytes: n.GetSizeBytes(), WorkspaceRef: n.GetWorkspaceRef(), WorkspaceGeneration: n.GetWorkspaceGeneration()}
 	}
 	for _, artifact := range request.GetArtifacts() {
-		value.Artifacts = append(value.Artifacts, command.CompletedArtifact{FileName: artifact.GetFileName(), MediaType: artifact.GetMediaType(), SizeBytes: artifact.GetSizeBytes(), SHA256: artifact.GetSha256(), Content: artifact.GetContent()})
+		value.Artifacts = append(value.Artifacts, command.CompletedArtifact{FolderPath: artifact.GetFolderPath(), FileName: artifact.GetFileName(), MediaType: artifact.GetMediaType(), SizeBytes: artifact.GetSizeBytes(), SHA256: artifact.GetSha256(), Content: artifact.GetContent()})
 	}
 	return value, request.GetMutation().GetIdempotencyKey()
 }

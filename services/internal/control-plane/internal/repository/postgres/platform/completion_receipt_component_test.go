@@ -16,6 +16,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -113,7 +114,7 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
 	usage := turnUsageFixture()
-	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "completion-receipt-exact"}, LeaseRef: stringMap(claimed, "leaseRef"), Fence: stringMap(claimed, "fence"), Generation: runtimeRevisionMapInt64(claimed, "generation"), Success: true, ResultSummary: "Verified completion fixture", Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "report.md", MediaType: "text/markdown", SizeBytes: int64(len(body)), Content: body, Sha256: digest}}, Usage: &controlplanev1.TokenUsage{TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}}
+	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "completion-receipt-exact"}, LeaseRef: stringMap(claimed, "leaseRef"), Fence: stringMap(claimed, "fence"), Generation: runtimeRevisionMapInt64(claimed, "generation"), Success: true, ResultSummary: "Verified completion fixture", Artifacts: []*controlplanev1.CompletedArtifactInput{{FolderPath: "Папка №1/Часть..2", FileName: "report.md", MediaType: "text/markdown", SizeBytes: int64(len(body)), Content: body, Sha256: digest}}, Usage: &controlplanev1.TokenUsage{TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}}
 	checkpoint := nativeCheckpointForClaimFixture(claimed)
 	request.NativeSession = &controlplanev1.NativeSessionCheckpoint{SessionId: checkpoint.SessionID, Version: checkpoint.Version, Generation: checkpoint.Generation, RelativePath: checkpoint.RelativePath, Sha256: checkpoint.SHA256, SizeBytes: checkpoint.SizeBytes}
 	wire, err := proto.Marshal(request)
@@ -182,6 +183,33 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	if stored.RootState != "SUCCEEDED" || stored.LeaseState != "COMPLETED" || stored.Artifacts != 1 || stored.Revisions != 1 || stored.Content != 1 || stored.Receipts != 1 || stored.Audit != 1 || stored.Turns != 1 || stored.ArtifactEvents != 1 || stored.Callbacks != 0 || stored.Invocations != 0 || !stored.AgentCapability || !stored.RevisionCapability || !stored.ActorActive || !stored.FenceMatches || !stored.GenerationMatches || store.puts.Load() != 1 || store.insideTx.Load() {
 		t.Fatal("completion receipt cardinality, pins or external-effect transaction boundary changed")
 	}
+	filter := query.Filter{ProjectRef: project.Ref, ResourceRef: run.Ref, Page: query.Page{Size: 10}}
+	itemsList, _, _, listErr := service.ListArtifacts(ctx, owner, filter)
+	if listErr != nil || len(itemsList) != 1 || itemsList[0].FolderPath != request.Artifacts[0].FolderPath {
+		t.Fatalf("missing result folder in list: %v", listErr)
+	}
+	document, getErr := service.GetArtifact(ctx, owner, itemsList[0].Ref)
+	if getErr != nil || document.FolderPath != itemsList[0].FolderPath || document.CurrentRevisionRef == "" {
+		t.Fatalf("missing result metadata: %v", getErr)
+	}
+	filter.ResourceRef = "/projects/" + project.Ref + "/runs/" + run.Ref + "/workspace/results"
+	for _, name := range []string{"Папка №1", "Часть..2"} {
+		nodes, total, _, err := service.ListVFSNodes(ctx, owner, filter)
+		if err != nil || total != 1 || len(nodes) != 1 || nodes[0].Name != name || !nodes[0].Directory || nodes[0].Path != filter.ResourceRef+"/dir:"+name {
+			t.Fatalf("missing result directory: %v %v", nodes, err)
+		}
+		filter.ResourceRef = nodes[0].Path
+	}
+	children, total, _, listErr := service.ListVFSNodes(ctx, owner, filter)
+	if listErr != nil || total != 1 || len(children) != 1 || children[0].EntityRef != document.Ref {
+		t.Fatalf("missing folder content: %v %v", children, listErr)
+	}
+	filter.Query = "report"
+	filter.VFSKinds = []string{"RESULT"}
+	nodes, total, _, findErr := service.SearchVFS(ctx, owner, filter)
+	if findErr != nil || total != 1 || len(nodes) != 1 || nodes[0].EntityRef != document.Ref || nodes[0].ParentPath != filter.ResourceRef || nodes[0].RevisionRef != document.CurrentRevisionRef || nodes[0].Digest != document.Digest {
+		t.Fatalf("lost published version: %v %v", nodes, findErr)
+	}
 	// Lost ACK: ещё один независимо decoded запрос того же intent не повторяет persistence/PUT.
 	replayed, key := completionPayloadFromWire(t, wire)
 	replay := call("REPLAY", replayed, key, worker)
@@ -189,6 +217,11 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		t.Fatal("fresh sequential receipt replay duplicated or lost committed outcome")
 	}
 	changed, key := completionPayloadFromWire(t, wire)
+	changed.Artifacts[0].FolderPath = "Другая"
+	if got := call("NEGATIVE", changed, key, worker); !errors.Is(got.err, errs.ErrIdempotencyReuse) {
+		t.Fatal("receipt did not bind folder")
+	}
+	changed, key = completionPayloadFromWire(t, wire)
 	changed.ResultSummary = "Different semantic completion"
 	if got := call("NEGATIVE", changed, key, worker); !errors.Is(got.err, errs.ErrIdempotencyReuse) {
 		t.Fatal("same receipt key accepted another semantic intent")
@@ -211,4 +244,49 @@ func TestCompletionReceiptComponent(t *testing.T) {
 	if err != nil || read.Usage != usage {
 		t.Fatal("receipt replay lost the original usage")
 	}
+
+	t.Run("folder transaction", func(t *testing.T) {
+		next := execute(command.LaunchRun, "folder-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Опубликовать две части.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+		rows := execute(command.ClaimExecution, "folder-claim", nil, command.LeaseInput{WorkloadInstance: "completion-folder-fixture", Limit: 1}).RuntimeItems
+		if len(rows) != 1 || stringMap(rows[0], "runRef") != next.Ref {
+			t.Fatal("missing second claim")
+		}
+		lease := rows[0]
+		publish := func(key, secondName string) error {
+			firstFile := workflowCaptureProgressArtifact("report.md", []byte("first"))
+			secondFile := workflowCaptureProgressArtifact(secondName, []byte("second"))
+			firstFile.FolderPath, secondFile.FolderPath = "Сводка/A", "Сводка/B"
+			payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Сводка по группам", Artifacts: []command.CompletedArtifact{firstFile, secondFile}}
+			return call("FOLDER", payload, key, worker).err
+		}
+		tree := query.Filter{ProjectRef: project.Ref, ResourceRef: "/projects/" + project.Ref + "/runs/" + next.Ref + "/workspace/results", Page: query.Page{Size: 1}}
+		if err := publish("quarantine", "active.html"); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("unsafe second file: %v", err)
+		}
+		if nodes, total, _, err := service.ListVFSNodes(ctx, owner, tree); err != nil || total != 0 || len(nodes) != 0 {
+			t.Fatalf("partial folder exposed: %v %v", nodes, err)
+		}
+		if err := publish("two-files", "report.md"); err != nil {
+			t.Fatal(err)
+		}
+		reader := contextProjectReader(t, ctx, repository, service, owner, project.Ref, "RESULT")
+		if nodes, total, _, err := service.ListVFSNodes(ctx, reader, tree); err != nil || total != 0 || len(nodes) != 0 {
+			t.Fatalf("unauthorized folder exposed: %v %v", nodes, err)
+		}
+		tree.ResourceRef += "/dir:Сводка"
+		for i, name := range []string{"A", "B"} {
+			nodes, total, token, err := service.ListVFSNodes(ctx, owner, tree)
+			if err != nil || total != 2 || len(nodes) != 1 || nodes[0].Name != name || (token == "") != (i == 1) {
+				t.Fatalf("folder pagination lost a branch: %v %v", nodes, err)
+			}
+			tree.Page.Token = token
+		}
+		tree.Query = "report"
+		tree.VFSKinds = []string{"RESULT"}
+		tree.Page.Size = 10
+		leaves, total, _, err := service.SearchVFS(ctx, owner, tree)
+		if err != nil || total != 2 || len(leaves) != 2 || leaves[0].EntityRef == leaves[1].EntityRef || leaves[0].Name != leaves[1].Name || leaves[0].ParentPath == leaves[1].ParentPath || leaves[0].Digest == leaves[1].Digest {
+			t.Fatalf("sibling leaves collapsed: %v %v", leaves, err)
+		}
+	})
 }

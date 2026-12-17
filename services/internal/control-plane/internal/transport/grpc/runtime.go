@@ -682,8 +682,14 @@ func (server *Server) CompleteExecution(ctx context.Context, request *controlpla
 		return nil, transportError(errs.ErrInvalid)
 	}
 	payload.NativeSession = native
+	if len(request.GetArtifacts()) > runtimecontract.MaximumCompletionFiles {
+		return nil, transportError(errs.ErrInvalid)
+	}
 	for _, item := range request.GetArtifacts() {
-		payload.Artifacts = append(payload.Artifacts, command.CompletedArtifact{FileName: item.GetFileName(), MediaType: item.GetMediaType(), SizeBytes: item.GetSizeBytes(), Content: item.GetContent(), SHA256: item.GetSha256()})
+		if folder := item.GetFolderPath(); folder != "" && (!request.GetSuccess() || strings.TrimSpace(request.GetResultSummary()) == "" || !runtimecontract.ValidResultFolder(folder)) {
+			return nil, transportError(errs.ErrInvalid)
+		}
+		payload.Artifacts = append(payload.Artifacts, command.CompletedArtifact{FolderPath: item.GetFolderPath(), FileName: item.GetFileName(), MediaType: item.GetMediaType(), SizeBytes: item.GetSizeBytes(), Content: item.GetContent(), SHA256: item.GetSha256()})
 	}
 	return executeResponse(ctx, server.service, controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName, command.CompleteExecution, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CompleteExecutionResponse {
 		return &controlplanev1.CompleteExecutionResponse{Run: castRun(*result.Run), Graph: castGraph(*result.Graph)}

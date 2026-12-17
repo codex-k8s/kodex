@@ -801,10 +801,11 @@ type RunnerProgressRequest struct {
 // RunnerArtifact carries one inline completion artifact with a basename, media type, and exact content digest.
 // RunnerArtifact содержит встроенный артефакт завершения с базовым именем, типом и точным дайджестом содержимого.
 type RunnerArtifact struct {
-	FileName  string `json:"file_name"`
-	MediaType string `json:"media_type"`
-	SHA256    string `json:"sha256"`
-	Content   []byte `json:"content"`
+	FolderPath string `json:"folder_path,omitempty"`
+	FileName   string `json:"file_name"`
+	MediaType  string `json:"media_type"`
+	SHA256     string `json:"sha256"`
+	Content    []byte `json:"content"`
 }
 
 // TokenUsage records measured per-turn provider usage; cached/cache-write input and reasoning output
@@ -873,6 +874,9 @@ func (request RunnerCompletionRequest) Validate() error {
 	}
 	if request.NativeSession != nil && request.NativeSession.Validate() != nil {
 		return ErrNativeSession
+	}
+	if err := ValidateResultTree(request.Artifacts, request.Success, request.ResultSummary); err != nil {
+		return err
 	}
 	total := 0
 	for _, artifact := range request.Artifacts {
