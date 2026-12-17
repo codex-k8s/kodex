@@ -21,6 +21,11 @@ it.each([
   "смена пользователя",
   "отмена загрузки",
   "уход из чата",
+  "архив готов, подтверждение",
+  "архив готов, отмена",
+  "архив готов, отзыв прав",
+  "архив готов, смена пользователя",
+  "архив готов, уход из чата",
 ])(
   "управляет загрузкой архива из чата при изменении состояния — %s",
   async (action) => {
@@ -55,6 +60,9 @@ it.each([
       ): {
         download(): Promise<void>;
         cancelDownload(): void;
+        prepared: { value: { body: Blob } | undefined };
+        savePrepared(): void;
+        clearPrepared(): void;
         preview(): Promise<void>;
       };
     };
@@ -68,7 +76,12 @@ it.each([
     app.use(createI18n({ legacy: false }));
     app.provide(ssrContextKey, {});
     app.mount({});
+    const waitForClick = action.startsWith("архив готов");
+    let unmounted = false;
     try {
+      vi.stubGlobal("navigator", {
+        userActivation: { isActive: !waitForClick },
+      });
       const transfer = card.download();
       const signal = await started.promise;
       if (action === "открытие папки") await card.preview();
@@ -76,16 +89,43 @@ it.each([
       if (action === "отмена загрузки") card.cancelDownload();
       if (action === "смена папки") props.folder.path = "Другой отчёт";
       if (action === "отзыв прав") props.artifact.nextActions = [];
-      if (action === "уход из чата") app.unmount();
+      if (action === "уход из чата") {
+        app.unmount();
+        unmounted = true;
+      }
       const bytes = new Blob(["архив"]);
       archive.resolve(bytes);
       await transfer;
+      if (waitForClick) {
+        expect(files.downloadBlob).not.toHaveBeenCalled();
+        expect(card.prepared.value?.body).toBe(bytes);
+        if (action === "архив готов, отмена") card.clearPrepared();
+        if (action === "архив готов, отзыв прав")
+          props.artifact.nextActions = [];
+        if (action === "архив готов, смена пользователя") resetOwnerRequests();
+        if (action === "архив готов, уход из чата") {
+          app.unmount();
+          unmounted = true;
+        }
+        if (action !== "архив готов, подтверждение")
+          expect(card.prepared.value).toBeUndefined();
+        card.savePrepared();
+        card.savePrepared();
+        expect(card.prepared.value).toBeUndefined();
+        expect(files.downloadBlob).toHaveBeenCalledTimes(
+          action === "архив готов, подтверждение" ? 1 : 0,
+        );
+        if (action === "архив готов, подтверждение")
+          expect(files.downloadBlob).toHaveBeenCalledWith(bytes, "Отчёт.zip");
+        return;
+      }
       expect(signal.aborted).toBe(action !== "открытие папки");
       if (action === "открытие папки")
         expect(files.downloadBlob).toHaveBeenCalledWith(bytes, "Отчёт.zip");
       else expect(files.downloadBlob).not.toHaveBeenCalled();
     } finally {
-      if (action !== "уход из чата") app.unmount();
+      vi.unstubAllGlobals();
+      if (!unmounted) app.unmount();
     }
   },
 );

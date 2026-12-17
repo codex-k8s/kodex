@@ -3336,6 +3336,7 @@ const ru = {
     previewReady: "Предпросмотр готов к безопасной загрузке.",
     resultCard: {
       folder: "Папка",
+      readyDownload: "Файл готов к скачиванию",
       cancelDownload: "Отменить скачивание «{name}»",
       archive: "Скачать папку «{name}» в ZIP",
       added: "Добавлен",
@@ -9420,6 +9421,7 @@ const en = {
     previewReady: "Preview is ready for secure loading.",
     resultCard: {
       folder: "Folder",
+      readyDownload: "File ready to download",
       cancelDownload: "Cancel download of “{name}”",
       archive: "Download “{name}” as ZIP",
       added: "Added",

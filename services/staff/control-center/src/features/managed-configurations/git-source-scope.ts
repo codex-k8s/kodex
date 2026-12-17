@@ -21,7 +21,12 @@ export function gitSourceScope({
       (item) => item.fullName,
     );
   }
-  if (config.owner && config.repository)
+  if (
+    typeof config.owner === "string" &&
+    config.owner &&
+    typeof config.repository === "string" &&
+    config.repository
+  )
     return [`${config.owner}/${config.repository}`];
   return undefined;
 }

@@ -48,5 +48,6 @@ describe("область источника Git перед чтением пак
   });
   it("не объявляет отсутствие доступа при неполной проекции", () => {
     expect(check({})).toBeUndefined();
+    expect(check({ owner: {}, repository: "app" })).toBeUndefined();
   });
 });

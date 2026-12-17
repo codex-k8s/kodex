@@ -5,6 +5,7 @@ import {
   defineAsyncComponent,
   onBeforeUnmount,
   ref,
+  shallowRef,
   useId,
   watch,
 } from "vue";
@@ -17,6 +18,7 @@ import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { formatFileSize } from "@/shared/lib/file-size";
 import { downloadBlob } from "@/shared/ui/download-blob";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { readArtifactPreview } from "./api";
@@ -92,7 +94,34 @@ function size(value: number): string {
 function date(value: string): string {
   return new Date(value).toLocaleString(locale.value);
 }
+// После долгой сборки ZIP браузер может отклонить автоматическое скачивание.
+// Сохраняем только в памяти карточки до явного клика, отмены или смены прав.
+const prepared = shallowRef<{
+  body: Blob;
+  name: string;
+  signal: AbortSignal;
+}>();
+function clearPrepared(): void {
+  prepared.value?.signal.removeEventListener("abort", clearPrepared);
+  prepared.value = undefined;
+}
+function offerDownload(body: Blob, name: string, signal: AbortSignal): void {
+  signal.throwIfAborted();
+  if (globalThis.navigator?.userActivation?.isActive !== false) {
+    downloadBlob(body, name);
+    return;
+  }
+  prepared.value = { body, name, signal };
+  signal.addEventListener("abort", clearPrepared, { once: true });
+}
+function savePrepared(): void {
+  const file = prepared.value;
+  clearPrepared();
+  if (file && !file.signal.aborted && downloadAllowed.value)
+    downloadBlob(file.body, file.name);
+}
 function cancelDownload(): void {
+  clearPrepared();
   downloadRequest?.abort();
   downloadRequest = undefined;
   downloading.value = false;
@@ -160,7 +189,7 @@ async function preview(): Promise<void> {
   }
 }
 async function download(): Promise<void> {
-  if (!downloadAllowed.value || downloading.value) return;
+  if (!downloadAllowed.value || downloading.value || prepared.value) return;
   const artifact = props.artifact;
   const request = new AbortController();
   // Область пользователя фиксируется до импорта ZIP и действует до сохранения файла.
@@ -174,8 +203,7 @@ async function download(): Promise<void> {
       const { resultArchive } = await import("./result-archive");
       signal.throwIfAborted();
       const archive = await resultArchive(folder, signal);
-      signal.throwIfAborted();
-      downloadBlob(archive, folder.name + ".zip");
+      offerDownload(archive, folder.name + ".zip", signal);
       return;
     }
     const data = await downloadRevisionContent(
@@ -187,8 +215,7 @@ async function download(): Promise<void> {
       "DOWNLOAD",
       signal,
     );
-    signal.throwIfAborted();
-    downloadBlob(data, artifact.fileName);
+    offerDownload(data, artifact.fileName, signal);
   } catch (error) {
     if (signal.aborted) return;
     const failure = asProblem(error);
@@ -357,6 +384,30 @@ onBeforeUnmount(resetCard);
     :initial-view="manager"
     @close="manager = undefined"
   />
+  <ModalDialog
+    v-if="prepared"
+    size="sm"
+    :title="$t('files.resultCard.readyDownload')"
+    @close="clearPrepared"
+  >
+    <p class="result-file__prepared">
+      {{ prepared.name }} · {{ size(prepared.body.size) }}
+    </p>
+    <template #actions>
+      <button type="button" class="button" @click="clearPrepared">
+        {{ $t("common.cancel") }}
+      </button>
+      <button
+        type="button"
+        class="button button--primary"
+        data-dialog-initial-focus
+        @click="savePrepared"
+      >
+        <Download :size="17" aria-hidden="true" />
+        {{ labels.download }}
+      </button>
+    </template>
+  </ModalDialog>
 </template>
 
 <style scoped>
@@ -393,6 +444,9 @@ onBeforeUnmount(resetCard);
 }
 .result-file--chat > .status-badge {
   margin-inline-start: auto;
+}
+.result-file__prepared {
+  overflow-wrap: anywhere;
 }
 .result-file__folder {
   flex-shrink: 0;
