@@ -443,6 +443,22 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if tag, err := administrator.Exec(ctx, pauseImagePreparationFixtureTime, delayed.TaskRef, delayed.DeadlineUnix, string(snapshot)); err != nil || tag.RowsAffected() != 1 {
 		t.Fatal("failed to advance scheduler fixture")
 	}
+
+	// После задержки планировщика квитанции уже нет. Новый опрос без
+	// свободного места не должен подменять остановленные часы дедлайном.
+	pressure := lastSlot
+	pressure.WorkloadInstance = successor
+	pressure.SchedulingCapacity.ObservedAt = time.Now()
+	pressure.SchedulingCapacity.Nodes[0].Pods = 1
+	pressure.SchedulingCapacity.Nodes[0].Memory = 0
+	pausedAgain := execute(command.ClaimExecution, worker, "pressure-after-scheduler-refusal", nil, pressure)
+	if pausedAgain.ImagePreparation != nil || len(pausedAgain.RuntimeItems) != 0 || !pausedAgain.PreviousImagePreparationRetired {
+		t.Fatal("fresh pressure revived a suspended preparation")
+	}
+	afterPressure, err := service.GetRun(ctx, owner, schedulerRun.Ref)
+	if err != nil || afterPressure.EventSequence != read.EventSequence || afterPressure.QueueReason != "WAITING_RESOURCES" {
+		t.Fatal("capacity observation replaced a suspended scheduling budget")
+	}
 	next := claim("scheduler-recovered", successor, "", nil)
 	if next.ImagePreparation == nil || next.ImagePreparation.TaskRef == delayed.TaskRef || next.ImagePreparation.TaskAttempt != delayed.TaskAttempt || next.ImagePreparation.ActiveBudgetSeconds != budget || len(next.RuntimeItems) != 0 {
 		t.Fatal("scheduler wait consumed the active preparation budget")

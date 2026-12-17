@@ -791,7 +791,9 @@ WHERE n.organization_id = $1::uuid
       SELECT 1 FROM control_plane.runtime_image_preparations suspended
       WHERE suspended.organization_id=n.organization_id AND suspended.node_id=n.id
         AND suspended.execution_attempt=n.attempt AND suspended.state='SUSPENDED'
-        AND suspended.updated_at > statement_timestamp() - interval '30 seconds'
+        -- Планировщик ещё не назначал Pod. Сохраняем исходную паузу
+        -- и весь остаток до размещения, пока исполнение не помещается.
+        AND (NOT scheduling.fits OR suspended.updated_at > statement_timestamp() - interval '30 seconds')
   ))
   AND NOT EXISTS (SELECT 1 FROM control_plane.work_message_pauses pause WHERE pause.session_id=s.id)
   AND r.state IN ('RUNNING', 'QUEUED')
