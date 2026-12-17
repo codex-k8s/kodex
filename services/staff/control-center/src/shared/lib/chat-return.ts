@@ -26,8 +26,12 @@ export function appendChatReturn(
     const session = field("sessionRef");
     if (session && /^ses_[A-Za-z0-9_-]{1,124}$/.test(session))
       result.set("sessionRef", session);
+    const node = field("nodeRef");
+    if (node && /^nod_[A-Za-z0-9_-]{1,124}$/.test(node))
+      result.set("nodeRef", node);
     return;
   }
+  if (!path.startsWith("/projects/")) return;
   const type = field("targetType");
   const ref = field("targetRef");
   if (

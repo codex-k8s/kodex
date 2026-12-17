@@ -61,6 +61,34 @@ describe("Путь после входа", () => {
     );
   });
 
+  it.each([
+    ["/projects/prj_fixture/runs/run_fixture?chat=1", "sessionRef=agt_fixture"],
+    ["/runs/run_fixture?chat=1", "nodeRef=ses_fixture"],
+    [
+      "/projects/prj_fixture/runs/new?chat=1",
+      "sessionRef=ses_fixture&nodeRef=nod_fixture",
+    ],
+    ["/chats/kodex", "sessionRef=ses_fixture&nodeRef=nod_fixture"],
+    ["/projects", "sessionRef=ses_fixture&nodeRef=nod_fixture"],
+    ["/runs/new", "targetType=AGENT&targetRef=agt_fixture"],
+  ])("не восстанавливает параметры вне маршрута %s (%s)", (path, extra) => {
+    expect(
+      safeLoginReturnPath(path + (path.includes("?") ? "&" : "?") + extra),
+    ).toBe(path);
+  });
+
+  it("две вкладки после входа возвращаются независимо к сессии и шагу графа", () => {
+    const first = storageFixture();
+    const second = storageFixture();
+    const session = "/runs/run_fixture?chat=1&sessionRef=ses_fixture";
+    const node =
+      "/projects/prj_fixture/runs/run_fixture?chat=1&nodeRef=nod_fixture";
+    recordLoginReturnPath(first, { state: "first", path: session });
+    recordLoginReturnPath(second, { state: "second", path: node });
+    expect(takeLoginReturnPath(second, "second")).toBe(node);
+    expect(takeLoginReturnPath(first, "first")).toBe(session);
+  });
+
   it("восстанавливает точный диалог помощника после свежего входа", () => {
     const storage = storageFixture();
     for (const path of [

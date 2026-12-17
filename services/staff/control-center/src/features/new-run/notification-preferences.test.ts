@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   notificationPreferenceKey,
+  notificationSelectionAtSend,
   readNotificationPreference,
   saveNotificationPreference,
 } from "./notification-preferences";
@@ -47,4 +48,21 @@ describe("предпочтения каналов уведомлений", () =>
     expect(readNotificationPreference(explicit)).toEqual(["tgs_personal"]);
     expect(readNotificationPreference(key)).toEqual([]);
   });
+});
+
+it("после подготовки вложений сохраняет только выбранные и всё ещё разрешённые каналы", () => {
+  const requested = {
+    channelRefs: ["first", "second"],
+    explicitPersonal: true,
+  };
+  expect(notificationSelectionAtSend(requested, ["second", "new"])).toEqual({
+    channelRefs: ["second"],
+    explicitPersonal: true,
+  });
+  expect(notificationSelectionAtSend(requested, [])).toEqual({
+    channelRefs: [],
+    explicitPersonal: true,
+  });
+  expect(notificationSelectionAtSend(undefined, ["new"])).toBeUndefined();
+  expect(requested.channelRefs).toEqual(["first", "second"]);
 });

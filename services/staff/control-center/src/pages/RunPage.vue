@@ -39,7 +39,10 @@ import { useRealtimeStore } from "@/features/realtime/store";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
-import { decodeNotificationRefs } from "@/features/new-run/notification-preferences";
+import {
+  decodeNotificationRefs,
+  notificationSelectionAtSend,
+} from "@/features/new-run/notification-preferences";
 import { useRunNotificationChannels } from "@/features/telegram-notifications/run-selection";
 import {
   openAssistantWorkspace,
@@ -1931,6 +1934,7 @@ async function continueRun() {
   const anchor = runRef.value;
   const sessionRef = current.sessionRef;
   const recipientKey = workspaceRecipientKey.value;
+  const stillAllowed = () => canContinueDirectly.value;
   const stillSelected = () =>
     mutationCurrent(generation, anchor) &&
     activityTarget.value?.ref === current.ref &&
@@ -1943,12 +1947,12 @@ async function continueRun() {
     runRef: current.ref,
     task: turn.value.trim(),
   };
-  const notificationSelection = continuationNotificationSelection.value;
+  const requestedNotifications = continuationNotificationSelection.value;
   busy.value = true;
   problem.value = undefined;
   try {
     const attachmentSetRef = await composer?.finalize();
-    if (!stillSelected()) return;
+    if (!stillSelected() || !stillAllowed()) return;
     if (
       attachmentSetRef &&
       (!canAttachToTurn.value ||
@@ -1963,6 +1967,10 @@ async function continueRun() {
       )
     )
       return;
+    const notificationSelection = notificationSelectionAtSend(
+      requestedNotifications,
+      selectedContinuationNotificationRefs.value,
+    );
     const submission = {
       ...input,
       ...(attachmentSetRef ? { attachmentSetRef } : {}),

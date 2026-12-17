@@ -1,3 +1,5 @@
+import type { RunNotificationSelection } from "@/shared/api/generated/openapi/types.gen";
+
 const opaqueRef = /^[A-Za-z0-9_-]{8,128}$/;
 
 export function notificationPreferenceKey(
@@ -39,4 +41,17 @@ export function saveNotificationPreference(key: string, refs: string[]): void {
   } catch {
     // При недоступном хранилище текущий выбор остаётся применим к запуску.
   }
+}
+
+// Во время подготовки вложений доступ может измениться. Новый канал не получает
+// уже отправляемый текст, а отказ от личной доставки не превращается в подписку.
+export function notificationSelectionAtSend(
+  requested: RunNotificationSelection | undefined,
+  available: readonly string[],
+): RunNotificationSelection | undefined {
+  if (!requested) return;
+  return {
+    ...requested,
+    channelRefs: requested.channelRefs.filter((ref) => available.includes(ref)),
+  };
 }

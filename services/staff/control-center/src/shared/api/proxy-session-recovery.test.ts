@@ -181,6 +181,7 @@ it.each([
   "/chats/kodex?conversationRef=cnv_fixture",
   "/projects/prj_fixture/chats/assistant?conversationRef=cnv_fixture",
   "/runs/run_fixture?chat=1&sessionRef=ses_fixture",
+  "/projects/prj_fixture/runs/run_fixture?chat=1&nodeRef=nod_fixture",
 ])("возвращает в чат после 401 (%s)", (path) => {
   const url = new URL(path, "https://kodex.fixture");
   const current = context(url.pathname);

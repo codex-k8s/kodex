@@ -39,6 +39,7 @@ import NewRunSessionPicker, {
 import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
 import {
   notificationPreferenceKey,
+  notificationSelectionAtSend,
   readNotificationPreference,
   saveNotificationPreference,
 } from "@/features/new-run/notification-preferences";
@@ -789,7 +790,7 @@ async function submit(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    const notificationSelection = notificationChannels.value
+    const requestedNotifications = notificationChannels.value
       ? {
           channelRefs: selectedNotificationRefs.value,
           ...(explicitPersonalSelection.value
@@ -800,10 +801,17 @@ async function submit(): Promise<void> {
     const attachmentSetRef = await attachmentComposer.value?.finalize();
     if (
       !current() ||
+      !canLaunch.value ||
+      (attachmentSetRef && !targetSupportsFiles.value) ||
+      savedNotificationChoiceUnavailable.value ||
       targetRef !== form.targetRef ||
       targetType !== form.targetType
     )
       return;
+    const notificationSelection = notificationSelectionAtSend(
+      requestedNotifications,
+      selectedNotificationRefs.value,
+    );
     const attachmentsAndNotifications = {
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(notificationSelection ? { notificationSelection } : {}),

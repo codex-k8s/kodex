@@ -12,11 +12,9 @@ const queryPatterns = {
   connectionRef: reference,
   draftRef: reference,
   gateRef: reference,
-  nodeRef: reference,
   planRef: reference,
   projectRef: reference,
   scheduleRef: reference,
-  sessionRef: reference,
 };
 
 export function safeLoginReturnPath(value?: string): string | undefined {

@@ -22,6 +22,8 @@ import { AppProblem } from "@/shared/api/problem";
 import RunPage from "./RunPage.vue";
 
 const {
+  readSubscription,
+  readMattermostSubscription,
   loadAssignedAgent,
   loadAttachmentEligibility,
   readLogicalChat,
@@ -29,6 +31,8 @@ const {
   preflightWorkMessages,
   sendWorkMessage,
 } = vi.hoisted(() => ({
+  readSubscription: vi.fn().mockResolvedValue({ canManage: false }),
+  readMattermostSubscription: vi.fn().mockResolvedValue({ canManage: false }),
   loadAssignedAgent: vi.fn(),
   loadAttachmentEligibility: vi.fn(),
   readLogicalChat: vi.fn(),
@@ -39,6 +43,10 @@ const {
 vi.mock("@/shared/locale", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/locale")>()),
   currentLocale: () => "ru",
+}));
+vi.mock("@/features/telegram-notifications/api", () => ({ readSubscription }));
+vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
+  readMattermostSubscription,
 }));
 vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
@@ -78,9 +86,11 @@ async function page(
 ) {
   preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
   sendWorkMessage.mockReset().mockResolvedValue(undefined);
+  const events = new EventTarget();
   vi.stubGlobal("window", {
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
     setTimeout,
     clearTimeout,
   });
@@ -141,6 +151,7 @@ async function page(
     turn: Ref<string>;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    selectedContinuationNotificationRefs: Ref<string[]>;
     canAttachDuringWork: Ref<boolean>;
     canDeliverWorkMessage: Ref<boolean>;
     broadcastSessionLimitExceeded: Ref<boolean>;
@@ -927,6 +938,78 @@ it("фиксирует текст до ожидания вложений и от
     },
     expect.any(String),
   );
+});
+
+it("при отзыве каналов во время подготовки вложений не отправляет старые ссылки и не добавляет новые", async () => {
+  readSubscription.mockResolvedValueOnce({
+    launchChannels: [{ ref: "tgs_fixture", kind: "TELEGRAM" }],
+    personalLaunchSelectionSupported: true,
+  });
+  readMattermostSubscription.mockResolvedValueOnce({
+    channel: { ref: "mms_fixture", kind: "MATTERMOST" },
+  });
+  const { state, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => {
+    expect(state.canAttachToTurn.value).toBe(true);
+    expect(state.selectedContinuationNotificationRefs.value).toEqual([
+      "tgs_fixture",
+      "mms_fixture",
+    ]);
+  });
+  let finish!: (value: string) => void;
+  state.turnAttachmentComposer.value = {
+    finalize: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    clear: vi.fn(),
+  };
+  state.turn.value = "Первый текст";
+  const saving = state.continueRun();
+  readSubscription.mockRejectedValueOnce({ status: 403 });
+  readMattermostSubscription.mockResolvedValueOnce({
+    channel: { ref: "mms_new", kind: "MATTERMOST" },
+  });
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() =>
+    expect(state.selectedContinuationNotificationRefs.value).toEqual([
+      "mms_new",
+    ]),
+  );
+  finish("attachments_one");
+  await saving;
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "session_one",
+    {
+      runRef: "run_one",
+      task: "Первый текст",
+      attachmentSetRef: "attachments_one",
+      notificationSelection: { channelRefs: [], explicitPersonal: true },
+    },
+    expect.any(String),
+  );
+});
+
+it("при отзыве ADD_TURN во время подготовки вложений оставляет черновик", async () => {
+  const { state, send, platform } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const clear = vi.fn();
+  state.turnAttachmentComposer.value = {
+    finalize: () => {
+      const current = platform.runs.run_one;
+      if (!current) throw new Error("Missing run fixture");
+      current.nextActions = [];
+      return Promise.resolve("attachments_one");
+    },
+    clear,
+  };
+  state.turn.value = "Оставить черновик";
+  await state.continueRun();
+  expect(send).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  expect(state.turn.value).toBe("Оставить черновик");
 });
 
 it("не отправляет continuation после смены Run во время finalize", async () => {
