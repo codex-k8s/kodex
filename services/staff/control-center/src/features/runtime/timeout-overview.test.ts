@@ -373,11 +373,11 @@ it("выбирает точные единицы для многодневной
     ["turnSeconds", 3, 86400],
     ["imagePreparationSeconds", 1, 3600],
     ["modelRequestSeconds", 3599, 1],
-  ]) {
+  ] as const) {
     const row = html
       .split('name="runtime-timeout-' + field + '"')[1]
       ?.split("</select>")[0];
-    expect(row?.split(">")[0]).toContain('value="' + count + '"');
-    expect(row).toContain('<option value="' + unit + '"');
+    expect(row?.split(">")[0]).toContain('value="' + String(count) + '"');
+    expect(row).toContain('<option value="' + String(unit) + '"');
   }
 });

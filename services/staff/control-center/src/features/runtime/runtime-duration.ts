@@ -16,6 +16,9 @@ export function unitLabel(unit: DurationUnit, locale: string) {
 export function durationDays(seconds: number, locale: string) {
   if (seconds < 86400 || seconds % 86400 !== 0) return "";
   return (
-    " (" + seconds / 86400 + (locale.startsWith("ru") ? " сут." : " d") + ")"
+    " (" +
+    String(seconds / 86400) +
+    (locale.startsWith("ru") ? " сут." : " d") +
+    ")"
   );
 }
