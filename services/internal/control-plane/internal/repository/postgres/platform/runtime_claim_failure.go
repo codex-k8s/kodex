@@ -137,6 +137,10 @@ const runtimeClaimEligibilityChanged = "i18n:RUNTIME_CLAIM_ELIGIBILITY_CHANGED"
 // runtimeInputInvalidCode обозначает закрытый отказ доступности без раскрытия изменённых прав или входа.
 const runtimeInputInvalidCode = "RUNTIME_INPUT_INVALID"
 
+// runtimeCheckpointMissing identifies an expired first writer released after main without a native checkpoint.
+// runtimeCheckpointMissing обозначает освобождённого после старта исполнителя с истёкшей арендой без первого снимка сессии.
+const runtimeCheckpointMissing = "RUNTIME_CHECKPOINT_MISSING"
+
 // runtimeLeaseExpiredSummary is the audit summary key for a persistently expired claim lease, including cycles that acquire no new candidate.
 // runtimeLeaseExpiredSummary задаёт ключ сводки аудита устойчивого истечения аренды захвата, включая циклы без нового кандидата.
 const runtimeLeaseExpiredSummary = "i18n:RUNTIME_LEASE_EXPIRED"
@@ -289,7 +293,8 @@ func (repository *Repository) failRuntimeGraphWithGateExpiry(ctx context.Context
 	}
 	evidenceBudget := expiredGateID == "" && input.Kind == command.CompleteIntegrationInvocation && code == workflowEvidenceDeliveryLimit && summary == "i18n:"+workflowEvidenceDeliveryLimit
 	imagePreparation := expiredGateID == "" && runtimeImagePreparationFailure(input, code, summary)
-	if !ordinary && !expiry && !ownerRejected && !ownedReadBudget && !evidenceBudget && !imagePreparation {
+	missingCheckpoint := expiredGateID == "" && input.Kind == command.ClaimExecution && code == runtimeCheckpointMissing && summary == "i18n:"+runtimeCheckpointMissing
+	if !ordinary && !missingCheckpoint && !expiry && !ownerRejected && !ownedReadBudget && !evidenceBudget && !imagePreparation {
 		return errs.ErrInvalid
 	}
 	rows, err := tx.Query(ctx, queryRuntimeClaimFailGraph, pgx.StrictNamedArgs{

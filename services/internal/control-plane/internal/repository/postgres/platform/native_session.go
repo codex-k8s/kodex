@@ -139,7 +139,11 @@ func nativeSessionSource(ctx context.Context, tx pgx.Tx, current scope, snapshot
 		return nil, errs.ErrConflict
 	}
 	var unresolved bool
-	if err := tx.QueryRow(ctx, queryNativeSessionUnresolvedEffects, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": stringMap(snapshot, "sessionRef")}).Scan(&unresolved); err != nil {
+	var checkedRef string
+	sessionRef := stringMap(snapshot, "sessionRef")
+	if err := tx.QueryRow(ctx, queryNativeSessionUnresolvedEffects, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "session_refs": []string{sessionRef},
+	}).Scan(&checkedRef, &unresolved); err != nil || checkedRef != sessionRef {
 		return nil, errs.ErrUnavailable
 	}
 	if unresolved {

@@ -239,10 +239,65 @@ it.each([true, false])(
   },
 );
 
-it("при недоступной рабочей области не ставит повтор в очередь прежней сессии", async () => {
+it.each([true, false])(
+  "при недоступной рабочей области не запускает повтор, RETRY от сервера %s",
+  async (legacyRetry) => {
+    const { state, platform } = await page("FAILED", {
+      prepare(run) {
+        run.nextActions = legacyRetry ? ["RETRY"] : ["OPEN"];
+        run.sessionReadiness = {
+          sessionRef: "session_one",
+          reason: "STORAGE_NOT_LIVE",
+          storageState: "INITIALIZING",
+        };
+      },
+    });
+    const command = vi.spyOn(platform, "changeRun");
+    await state.command("RETRY");
+    expect(command).not.toHaveBeenCalled();
+    expect(state.retryAlternative.value?.path).toEqual({
+      name: "new-run",
+      params: { projectRef: "project_one" },
+      query: { chat: "1", targetType: "AGENT", targetRef: "agent_one" },
+    });
+  },
+);
+
+it.each(["WORKSPACE_WRITER_UNCONFIRMED", "SESSION_EFFECT_PENDING"] as const)(
+  "отклоняет старые подсказки повтора и нового хода при %s",
+  async (reason) => {
+    const { state, platform, send } = await page("FAILED", {
+      prepare(run) {
+        run.nextActions = ["RETRY", "ADD_TURN"];
+        run.sessionReadiness = {
+          sessionRef: "session_one",
+          reason,
+          storageState: "LIVE",
+        };
+      },
+    });
+    const change = vi.spyOn(platform, "changeRun");
+    state.openActivity();
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value?.message).toBe(
+        `serverMessages.${reason}`,
+      ),
+    );
+    state.turn.value = "Сохранённый черновик";
+    await state.command("RETRY");
+    await state.continueRun();
+    expect(state.turn.value).toBe("Сохранённый черновик");
+    expect(change).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+  },
+);
+
+it("после потери первого снимка показывает причину и новый чат без пересылки запроса", async () => {
   const { state, platform } = await page("FAILED", {
     prepare(run) {
-      run.nextActions = ["RETRY"];
+      run.safeErrorCode = "RUNTIME_CHECKPOINT_MISSING";
+      run.nextActions = ["OPEN"];
       run.sessionReadiness = {
         sessionRef: "session_one",
         reason: "STORAGE_NOT_LIVE",
@@ -250,14 +305,19 @@ it("при недоступной рабочей области не стави�
       };
     },
   });
-  const command = vi.spyOn(platform, "changeRun");
-  await state.command("RETRY");
-  expect(command).not.toHaveBeenCalled();
-  expect(state.retryAlternative.value?.path).toEqual({
-    name: "new-run",
-    params: { projectRef: "project_one" },
-    query: { chat: "1", targetType: "AGENT", targetRef: "agent_one" },
-  });
+  const change = vi.spyOn(platform, "changeRun");
+  state.openActivity();
+  await vi.waitFor(() =>
+    expect(state.continuationNotice.value).toEqual({
+      message: "serverMessages.RUNTIME_CHECKPOINT_MISSING",
+      action: "START_NEW",
+    }),
+  );
+  expect(state.startAgain.value?.path).toEqual(
+    state.retryAlternative.value?.path,
+  );
+  expect(change).not.toHaveBeenCalled();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
 });
 
 it("обновляет авторитетные nextActions при открытии хода работы", async () => {
@@ -497,6 +557,18 @@ it.each([true, false])(
 );
 
 it.each([
+  [
+    "WORKSPACE_WRITER_UNCONFIRMED",
+    "LIVE",
+    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+    "START_NEW",
+  ],
+  [
+    "SESSION_EFFECT_PENDING",
+    "LIVE",
+    "serverMessages.SESSION_EFFECT_PENDING",
+    "REFRESH",
+  ],
   ["STORAGE_NOT_LIVE", "ARCHIVED", "runs.chatStorageArchived", "REFRESH"],
   ["STORAGE_NOT_LIVE", "PURGED", "runs.chatStoragePurged", "START_NEW"],
   [

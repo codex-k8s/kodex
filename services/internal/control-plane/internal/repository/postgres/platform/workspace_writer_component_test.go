@@ -169,6 +169,37 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	if err != nil || ack.Scope != binding.Scope || ack.Generation != binding.Generation {
 		t.Fatal("bound writer receipt lost exact scope", err)
 	}
+	if preMain == "startup-timeout" {
+		mutation := value.Mutation{IdempotencyKey: "startup-durable-queue"}
+		message := port.WorkMessageInput{RunRef: run.Ref, SessionRefs: []string{run.SessionRef}, Mode: "QUEUE", Text: "Preserve the accepted request."}
+		queued, err := service.SendWorkMessage(ctx, owner, mutation, message)
+		if err != nil || len(queued.Recipients) != 1 || queued.Recipients[0].State != "ACCEPTED" {
+			t.Fatal("could not queue input during startup", err)
+		}
+		result := execute(command.CompleteExecution, worker, "startup-timeout", command.CompleteExecutionInput{
+			LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation,
+			SafeErrorCode: "RUNTIME_UNAVAILABLE", ResultSummary: "i18n:RUNTIME_STARTUP_TIMEOUT",
+		})
+		if result.Run == nil || result.Run.State != "FAILED" {
+			t.Fatal("startup timeout did not close the run")
+		}
+		block := payload
+		block.Phase, block.PodUID, block.PVCUID = runtimecontract.WorkspaceObserveBlocked, "", ""
+		block.BlockReason = "WRITER_JOIN_UNCONFIRMED"
+		if observed := execute(command.ObserveWorkspace, observer, "unconfirmed-stop", block); observed.Runtime["workspaceStorageState"] != "BLOCKED" {
+			t.Fatal("unconfirmed stop did not block the workspace")
+		}
+		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run)
+		replay, err := service.SendWorkMessage(ctx, owner, mutation, message)
+		if err != nil || replay.Ref != queued.Ref || replay.Version != queued.Version || len(replay.Recipients) != 1 || replay.Recipients[0].State != "ACCEPTED" {
+			t.Fatal("startup timeout changed the queued request", err)
+		}
+		return
+	}
+	if preMain == "expired-before-checkpoint" {
+		testExpiredWorkspaceWriter(t, ctx, repository, service, pool, owner, worker, observer, payload, ack, item, binding, *run, execute)
+		return
+	}
 	if preMain != "" && preMain != "snapshot-exhausted" {
 		var existingCompletion *runtimecontract.NativeSessionCheckpoint
 		if preMain == "checkpoint-already-saved" {
@@ -224,6 +255,9 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	blockResult := execute(command.ObserveWorkspace, observer, "blocked", blocked)
 	if stringMap(blockResult.Runtime, "workspaceStorageState") != "BLOCKED" {
 		t.Fatal("unknown writer was not retained")
+	}
+	if preMain == "" {
+		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run)
 	}
 	released := blocked
 	released.Phase, released.BlockReason = runtimecontract.WorkspaceObserveReleased, ""

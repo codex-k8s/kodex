@@ -1471,6 +1471,11 @@ func (repository *Repository) addAssistantTurnWithAttachmentPolicy(ctx context.C
 	if err := tx.QueryRow(ctx, queryConfigurationAddassistantturncommandSelectSessionsId, sessionID).Scan(&turnNumber); err != nil {
 		return commandOutcome{}, fmt.Errorf("lock system assistant session: %w", errs.ErrUnavailable)
 	}
+	if reuseAttachmentSnapshot {
+		if err := checkLockedContinuationSession(ctx, tx, scope.organizationID, sessionID); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	runRef, _ := newRef("run")
 	var runID string
 	if err := tx.QueryRow(ctx, queryConfigurationAddassistantturncommandInsertRunsRefProjectIdTargetType,

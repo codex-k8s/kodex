@@ -1392,21 +1392,13 @@ func scanRunWithPrefix(row rowScanner, actorScoped bool, prefix ...any) (entity.
 	return item, nil
 }
 
-// runActions returns OPEN with CANCEL for cancellable live states, RETRY for failed/cancelled
-// states using the same supplied cancel flag, or ADD_TURN for successful launchable runs. All
-// other cases retain OPEN; this is an action hint, not continuation eligibility.
-// runActions возвращает OPEN с CANCEL для отменяемых живых состояний, RETRY для failed/cancelled
-// по тому же cancel flag либо ADD_TURN для successful при launch flag. Остальные случаи сохраняют
-// OPEN; это подсказка, не проверка допустимости продолжения.
+// runActions supplies basic hints. Only projectSessionAdmission can grant a retry hint.
+// runActions возвращает базовые действия. Повтор добавляет только projectSessionAdmission.
 func runActions(state string, canCancel, canLaunch bool) []string {
 	switch state {
 	case "QUEUED", "RUNNING", "WAITING_HUMAN":
 		if canCancel {
 			return []string{"OPEN", "CANCEL"}
-		}
-	case "FAILED", "CANCELLED":
-		if canCancel {
-			return []string{"OPEN", "RETRY"}
 		}
 	case "SUCCEEDED":
 		if canLaunch {
@@ -1683,9 +1675,9 @@ func (repository *Repository) applyResultActionPermissions(
 	return nil
 }
 
-// filterNodeActions copies only OPEN and permission-allowed CANCEL/RETRY/RESOLVE_GATE hints in
+// filterNodeActions copies only OPEN and permission-allowed CANCEL/RESOLVE_GATE hints in
 // original order, dropping all unrecognized actions without mutating the source slice.
-// filterNodeActions копирует только OPEN и разрешённые CANCEL/RETRY/RESOLVE_GATE в исходном
+// filterNodeActions копирует только OPEN и разрешённые CANCEL/RESOLVE_GATE в исходном
 // порядке, отбрасывая неизвестные действия без изменения исходного среза.
 func filterNodeActions(actions []string, permissions actorActionPermissions) []string {
 	result := make([]string, 0, len(actions))
@@ -1693,7 +1685,7 @@ func filterNodeActions(actions []string, permissions actorActionPermissions) []s
 		switch action {
 		case "OPEN":
 			result = append(result, action)
-		case "CANCEL", "RETRY":
+		case "CANCEL":
 			if permissions.canCancelRuns {
 				result = append(result, action)
 			}
@@ -2089,6 +2081,9 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 			delta := result[index].Delta.Run
 			canContinue := slices.Contains(run.NextActions, "ADD_TURN")
 			delta.NextActions = runActions(delta.State, permissions.canCancelRuns, canContinue)
+			if delta.Ref == run.Ref && delta.State == run.State && slices.Contains(run.NextActions, "RETRY") {
+				delta.NextActions = append(delta.NextActions, "RETRY")
+			}
 			if delta.State == "FAILED" && run.State == "FAILED" && canContinue {
 				delta.NextActions = append(delta.NextActions, "ADD_TURN")
 			}

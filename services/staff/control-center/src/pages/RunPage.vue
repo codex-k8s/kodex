@@ -65,6 +65,7 @@ import type { PresentedRunEvent } from "@/features/runs/run-activity";
 import {
   runNodeExecutionLabels,
   runRetryStorageUnavailable,
+  runSessionRecoveryBlocked,
   runSessionStorageBlocker,
   runWorkspaceSnapshotFailed,
   workspaceSnapshotFailedReason,
@@ -604,6 +605,10 @@ const actionRun = computed(() =>
 const retryStorageUnavailable = computed(() =>
   runRetryStorageUnavailable(actionRun.value),
 );
+const retryBlocked = computed(
+  () =>
+    retryStorageUnavailable.value || runSessionRecoveryBlocked(actionRun.value),
+);
 const chatState = computed(() => {
   const state = chatHeader.value?.state;
   const current = actionRun.value;
@@ -798,6 +803,7 @@ const canContinueDirectly = computed(() => {
     target?.target.type !== "WORKFLOW" &&
     Boolean(target?.nextActions.includes("ADD_TURN")) &&
     !sessionStorageBlocker.value &&
+    !runSessionRecoveryBlocked(target) &&
     !workspaceReadinessFailures.value.has(target?.sessionRef ?? "")
   );
 });
@@ -1052,13 +1058,20 @@ const continuationNotice = computed<
           action: "START_NEW",
         };
       case "SESSION_EFFECT_PENDING":
-        return { message: "serverMessages.SESSION_EFFECT_PENDING", action: "REFRESH" };
+        return {
+          message: "serverMessages.SESSION_EFFECT_PENDING",
+          action: "REFRESH",
+        };
       case "STORAGE_NOT_LIVE":
-        if (readiness.storageState === "INITIALIZING" && runRetryStorageUnavailable(target))
+        if (
+          readiness.storageState === "INITIALIZING" &&
+          runRetryStorageUnavailable(target)
+        )
           return {
-            message: target.safeErrorCode === "RUNTIME_CHECKPOINT_MISSING"
-              ? "serverMessages.RUNTIME_CHECKPOINT_MISSING"
-              : "runs.retryStorageUnavailable",
+            message:
+              target.safeErrorCode === "RUNTIME_CHECKPOINT_MISSING"
+                ? "serverMessages.RUNTIME_CHECKPOINT_MISSING"
+                : "runs.retryStorageUnavailable",
             action: "START_NEW",
           };
         if (readiness.storageState === "PURGED")
@@ -1850,7 +1863,7 @@ async function command(action: "CANCEL" | "RETRY") {
   if (
     busy.value ||
     !current?.nextActions.includes(action) ||
-    (action === "RETRY" && retryStorageUnavailable.value)
+    (action === "RETRY" && retryBlocked.value)
   )
     return;
   const generation = mutationGeneration;
@@ -2449,9 +2462,7 @@ onBeforeUnmount(() => {
           $t("runs.delegateDiagnostics")
         }}</template></button
       ><button
-        v-if="
-          actionRun?.nextActions.includes('RETRY') && !retryStorageUnavailable
-        "
+        v-if="actionRun?.nextActions.includes('RETRY') && !retryBlocked"
         :class="fullChat ? 'icon-button' : 'button button--primary'"
         :aria-label="$t('runs.retry')"
         :title="$t('runs.retry')"

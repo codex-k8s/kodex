@@ -160,7 +160,7 @@ func TestRunSessionReadinessEnumsPinned(t *testing.T) {
 		actual int
 	}{
 		{12, cp.RunSessionStorageState(0).Descriptor().Values().Len()},
-		{8, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
+		{10, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
 		{6, cp.RunSessionArchiveTaskState(0).Descriptor().Values().Len()},
 		{5, cp.SessionArchiveTaskKind(0).Descriptor().Values().Len()},
 	} {

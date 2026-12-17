@@ -14,6 +14,18 @@ export const serverTokenTranslations = {
     "В очереди: запрос ресурсов превышает ёмкость любого доступного узла. Измените окружение или добавьте ресурсы.",
     "Queued: the resource request exceeds every eligible node. Adjust the environment or add capacity.",
   ],
+  RUNTIME_CHECKPOINT_MISSING: [
+    "Исполнитель остановился до сохранения первого хода. Запуск завершён, запрос автоматически не повторялся.",
+    "The runtime stopped before saving the first turn. The run ended without automatically repeating the request.",
+  ],
+  WORKSPACE_WRITER_UNCONFIRMED: [
+    "Не удалось подтвердить, что рабочая область снова доступна для записи. История сохранена.",
+    "The workspace could not be confirmed safe for writing. The history is preserved.",
+  ],
+  SESSION_EFFECT_PENDING: [
+    "Результат внешнего действия ещё не подтверждён. Дождитесь сверки перед повтором.",
+    "The external action is still unconfirmed. Wait for reconciliation before retrying.",
+  ],
   RUNTIME_STARTUP_TIMEOUT: [
     "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
     "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry.",

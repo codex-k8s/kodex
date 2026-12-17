@@ -85,16 +85,20 @@ func (repository *Repository) applyContinuationAction(ctx context.Context, runne
 	if run == nil {
 		return nil
 	}
-	run.NextActions = slices.DeleteFunc(run.NextActions, func(action string) bool { return action == "ADD_TURN" })
-	if run.State != "SUCCEEDED" && run.State != "FAILED" {
+	run.NextActions = slices.DeleteFunc(run.NextActions, func(action string) bool { return action == "ADD_TURN" || action == "RETRY" })
+	if run.State != "SUCCEEDED" && run.State != "FAILED" && run.State != "CANCELLED" {
 		return nil
 	}
 	tx, ok := runner.(pgx.Tx)
 	if !ok {
 		return errs.ErrUnavailable
 	}
+	allowed, err := repository.projectSessionAdmission(ctx, tx, current, run)
+	if err != nil || !allowed || run.State == "CANCELLED" {
+		return err
+	}
 	var item resumableSessionCandidate
-	err := tx.QueryRow(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
+	err = tx.QueryRow(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "actor_id": current.actorID,
 		"authority_project_id": current.authorityProjectID, "run_ref": run.Ref, "native_version": runtimecontract.OpenCodeVersion,
 	}).Scan(&item.RunRef, &item.Version, &item.SessionID, &item.SessionRef, &item.ProjectID, &item.ProjectRef, &item.TargetType, &item.TargetRef, &item.AccountRef, &item.InputJSON)
@@ -103,17 +107,6 @@ func (repository *Repository) applyContinuationAction(ctx context.Context, runne
 	}
 	if err != nil {
 		return errs.ErrUnavailable
-	}
-	if run.State == "FAILED" {
-		var unresolved bool
-		if err := tx.QueryRow(ctx, queryNativeSessionUnresolvedEffects, pgx.StrictNamedArgs{
-			"organization_id": current.organizationID, "session_ref": item.SessionRef,
-		}).Scan(&unresolved); err != nil {
-			return errs.ErrUnavailable
-		}
-		if unresolved {
-			return nil
-		}
 	}
 	readBlocker := run.SessionReadiness != nil && run.SessionReadiness.SessionRef == item.SessionRef &&
 		run.SessionReadiness.Reason == "NO_SESSION_BLOCKER"
@@ -293,7 +286,18 @@ func (repository *Repository) listResumableSessions(ctx context.Context, current
 	if rows.Err() != nil || len(batch) > maximumResumableSessionCandidates {
 		return nil, 0, "", errs.ErrUnavailable
 	}
+	sessionIDs := make([]string, 0, len(batch))
 	for _, item := range batch {
+		sessionIDs = append(sessionIDs, item.SessionID)
+	}
+	admissions, err := readSessionAdmissions(ctx, tx, current.organizationID, sessionIDs, "")
+	if err != nil {
+		return nil, 0, "", err
+	}
+	for _, item := range batch {
+		if admissions[item.SessionRef].check() != nil {
+			continue
+		}
 		if err := repository.validatePreparedContinuationSnapshot(ctx, tx, current, item, &validationCache); err != nil {
 			if continuationIneligible(err) {
 				continue
@@ -323,7 +327,9 @@ func (repository *Repository) listResumableSessions(ctx context.Context, current
 		if err != nil {
 			return nil, 0, "", err
 		}
-		item.NextActions = []string{"OPEN", "ADD_TURN"}
+		if !slices.Contains(item.NextActions, "ADD_TURN") {
+			return nil, 0, "", errs.ErrUnavailable
+		}
 		items = append(items, item)
 	}
 	if ctx.Err() != nil {
