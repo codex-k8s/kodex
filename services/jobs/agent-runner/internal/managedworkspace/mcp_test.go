@@ -310,3 +310,58 @@ func TestWorkspaceActivitySnapshots(t *testing.T) {
 		t.Fatal("file coordinates or command masking invalid")
 	}
 }
+
+// TestCommandDeadlineMatchesCatalog pins the smaller of the command limit and the remaining tool
+// budget to the local executor. A model cannot request an extra second beyond that advertised limit.
+// TestCommandDeadlineMatchesCatalog закрепляет меньший из предела команды и остатка срока инструмента
+// в исполнителе. Модель не может добавить секунду сверх указанного в каталоге срока.
+func TestCommandDeadlineMatchesCatalog(t *testing.T) {
+	for _, test := range []struct {
+		name                   string
+		tool, command, maximum int64
+	}{{"tool", 4, 15, 3}, {"command", 20, 3, 3}} {
+		t.Run(test.name, func(t *testing.T) {
+			handler, _ := handlerFixture(t)
+			input := &handler.store.input
+			input.EnvironmentTools = []runtimecontract.RuntimeEnvironmentTool{{Name: "Bash", Command: "bash"}}
+			input.EnvironmentPolicy.Resources.ToolSeconds = &test.tool
+			input.EnvironmentPolicy.Resources.CommandSeconds = &test.command
+			found := false
+			for _, tool := range Tools(*input) {
+				if tool["name"] != runtimecontract.WorkspaceToolExecute {
+					continue
+				}
+				schema := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["timeout_seconds"].(map[string]any)
+				found = schema["maximum"] == test.maximum
+			}
+			if !found {
+				t.Fatal("wrong timeout schema")
+			}
+			initialized, executions := false, 0
+			handler.execute = func(ctx context.Context, request ExecutorRequest) (CommandResult, error) {
+				if request.Action == "INITIALIZE" {
+					initialized = request.CommandLimitSeconds == int(test.maximum)
+					return CommandResult{Status: "READY"}, nil
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > time.Duration(test.tool)*time.Second || time.Until(deadline) <= 0 || request.TimeoutSeconds != 3 {
+					t.Fatal("wrong execution deadline")
+				}
+				executions++
+				return CommandResult{Status: "SUCCEEDED"}, nil
+			}
+			if err := handler.Ready(t.Context()); err != nil || !initialized {
+				t.Fatal("initial deadline not pinned", err)
+			}
+			rejected := json.RawMessage(`{"command":"bash","arguments":[],"directory":"work","timeout_seconds":4}`)
+			if _, err := handler.call(t.Context(), "request-too-long", runtimecontract.WorkspaceToolExecute, rejected); !errors.Is(err, errExecutor) {
+				t.Fatal("long command accepted", err)
+			}
+			writer := httptest.NewRecorder()
+			handler.ServeHTTP(writer, httptest.NewRequest("POST", "http://workspace/workspace/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"run_workspace_tool","arguments":{"command":"bash","arguments":[],"directory":"work","timeout_seconds":3}}}`)))
+			if executions != 1 || writer.Code != 200 || !strings.Contains(writer.Body.String(), `"isError":false`) {
+				t.Fatal("authorized command failed")
+			}
+		})
+	}
+}

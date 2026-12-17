@@ -15116,6 +15116,15 @@ components:
         imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 1800 }
         podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
         turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 14400 }
+        imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 14400 }
+        toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
+        commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
+        stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
+        checkpointSeconds: { type: integer, format: int64, minimum: 3, maximum: 20 }
+        resultTransferSeconds: { type: integer, format: int64, minimum: 5, maximum: 120 }
+        terminalReportSeconds: { type: integer, format: int64, minimum: 10, maximum: 120 }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
         cpuLimitMilli:
@@ -15163,6 +15172,15 @@ components:
         imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 1800 }
         podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
         turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 14400 }
+        imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 14400 }
+        toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
+        commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
+        stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
+        checkpointSeconds: { type: integer, format: int64, minimum: 3, maximum: 20 }
+        resultTransferSeconds: { type: integer, format: int64, minimum: 5, maximum: 120 }
+        terminalReportSeconds: { type: integer, format: int64, minimum: 10, maximum: 120 }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
         cpuLimitMilli:

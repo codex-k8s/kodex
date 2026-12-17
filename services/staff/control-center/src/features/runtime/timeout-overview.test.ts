@@ -2,7 +2,13 @@ import { createSSRApp } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { describe, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
-import { defaultRuntimeEnvironmentPolicy } from "./environment-form";
+import {
+  defaultRuntimeEnvironmentPolicy,
+  runtimeTimeoutFields,
+  runtimeResourceBounds,
+  runtimeResourceProblems,
+  normalizeRuntimeEnvironmentInput,
+} from "./environment-form";
 import RuntimeEnvironmentPolicyFields from "./RuntimeEnvironmentPolicyFields.vue";
 import { readFileSync } from "node:fs";
 import {
@@ -174,19 +180,63 @@ describe("Обзор таймаутов", () => {
 });
 
 describe("Поиск по таймаутам", () => {
-  it("отделяет три изменяемых в окружении поля от общих сроков и подэтапов", () => {
+  it.each(runtimeTimeoutFields)(
+    "сохраняет %s и отличает значение версии от справочного",
+    (key) => {
+      const policy = defaultRuntimeEnvironmentPolicy();
+      const { min, max } = runtimeResourceBounds[key];
+      for (const seconds of [min - 1, max + 1, 0, 1.5]) {
+        expect(runtimeResourceProblems({ [key]: seconds })).toContainEqual({
+          field: "policy.resources." + key,
+          message: "runtime.timeoutRangeError",
+        });
+      }
+      for (const seconds of [min, max]) {
+        policy.resources[key] = seconds;
+        const input = normalizeRuntimeEnvironmentInput({
+          name: "Проверка",
+          description: "",
+          imageArtifactRef: "img_fixture",
+          values: [],
+          secretBindings: [],
+          tools: [],
+          policy,
+        });
+        const snapshot = sample();
+        Object.assign(
+          snapshot.environment.currentVersion.policy.resources,
+          input.policy.resources,
+        );
+        const selected = timeoutGroups("en", snapshot)
+          .flatMap((group) => group.rows)
+          .filter((row) => row.setting === key);
+        expect(selected.map((row) => row.value)).toEqual([
+          new Intl.NumberFormat("en").format(seconds) +
+            " s · environment version",
+        ]);
+      }
+    },
+  );
+  it("отделяет все изменяемые в окружении поля от общих сроков", () => {
     for (const locale of ["ru", "en"]) {
       const groups = timeoutGroups(locale, sample());
       const rows = filterTimeoutGroups(groups, "", true).flatMap(
         (group) => group.rows,
       );
-      expect(rows.map((row) => row.setting)).toEqual([
-        "imagePreparationSeconds",
-        "podStartupSeconds",
-        "turnSeconds",
-      ]);
+      expect(rows.map((row) => row.setting)).toEqual(runtimeTimeoutFields);
       expect(
-        filterTimeoutGroups(groups, "WORKLOAD_WAITING_REGISTRY", true),
+        filterTimeoutGroups(
+          groups,
+          "WORKLOAD_WAITING_REGISTRY",
+          true,
+        )[0]?.rows.map((row) => row.setting),
+      ).toEqual(["imagePullSeconds"]);
+      expect(
+        filterTimeoutGroups(
+          groups,
+          "RUNTIME_CONTROLLER_FILE_TRANSFER_TIMEOUT",
+          true,
+        ),
       ).toEqual([]);
       expect(
         filterTimeoutGroups(

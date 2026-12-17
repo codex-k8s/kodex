@@ -62714,6 +62714,15 @@ type RuntimeResourcePolicy struct {
 	ImagePreparationSeconds    *int64                    `protobuf:"varint,9,opt,name=image_preparation_seconds,json=imagePreparationSeconds,proto3,oneof" json:"image_preparation_seconds,omitempty"`
 	PodStartupSeconds          *int64                    `protobuf:"varint,10,opt,name=pod_startup_seconds,json=podStartupSeconds,proto3,oneof" json:"pod_startup_seconds,omitempty"`
 	TurnSeconds                *int64                    `protobuf:"varint,11,opt,name=turn_seconds,json=turnSeconds,proto3,oneof" json:"turn_seconds,omitempty"`
+	ImagePullSeconds           *int64                    `protobuf:"varint,12,opt,name=image_pull_seconds,json=imagePullSeconds,proto3,oneof" json:"image_pull_seconds,omitempty"`
+	WorkspaceInitSeconds       *int64                    `protobuf:"varint,13,opt,name=workspace_init_seconds,json=workspaceInitSeconds,proto3,oneof" json:"workspace_init_seconds,omitempty"`
+	ModelRequestSeconds        *int64                    `protobuf:"varint,14,opt,name=model_request_seconds,json=modelRequestSeconds,proto3,oneof" json:"model_request_seconds,omitempty"`
+	ToolSeconds                *int64                    `protobuf:"varint,15,opt,name=tool_seconds,json=toolSeconds,proto3,oneof" json:"tool_seconds,omitempty"`
+	CommandSeconds             *int64                    `protobuf:"varint,16,opt,name=command_seconds,json=commandSeconds,proto3,oneof" json:"command_seconds,omitempty"`
+	StopSeconds                *int64                    `protobuf:"varint,17,opt,name=stop_seconds,json=stopSeconds,proto3,oneof" json:"stop_seconds,omitempty"`
+	CheckpointSeconds          *int64                    `protobuf:"varint,18,opt,name=checkpoint_seconds,json=checkpointSeconds,proto3,oneof" json:"checkpoint_seconds,omitempty"`
+	ResultTransferSeconds      *int64                    `protobuf:"varint,19,opt,name=result_transfer_seconds,json=resultTransferSeconds,proto3,oneof" json:"result_transfer_seconds,omitempty"`
+	TerminalReportSeconds      *int64                    `protobuf:"varint,20,opt,name=terminal_report_seconds,json=terminalReportSeconds,proto3,oneof" json:"terminal_report_seconds,omitempty"`
 	CpuRequestMilli            int64                     `protobuf:"varint,1,opt,name=cpu_request_milli,json=cpuRequestMilli,proto3" json:"cpu_request_milli,omitempty"`
 	CpuLimitMilli              int64                     `protobuf:"varint,2,opt,name=cpu_limit_milli,json=cpuLimitMilli,proto3" json:"cpu_limit_milli,omitempty"`
 	MemoryRequestMib           int64                     `protobuf:"varint,3,opt,name=memory_request_mib,json=memoryRequestMib,proto3" json:"memory_request_mib,omitempty"`
@@ -62789,6 +62798,69 @@ func (x *RuntimeResourcePolicy) GetTurnSeconds() int64 {
 	return 0
 }
 
+func (x *RuntimeResourcePolicy) GetImagePullSeconds() int64 {
+	if x != nil && x.ImagePullSeconds != nil {
+		return *x.ImagePullSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetWorkspaceInitSeconds() int64 {
+	if x != nil && x.WorkspaceInitSeconds != nil {
+		return *x.WorkspaceInitSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetModelRequestSeconds() int64 {
+	if x != nil && x.ModelRequestSeconds != nil {
+		return *x.ModelRequestSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetToolSeconds() int64 {
+	if x != nil && x.ToolSeconds != nil {
+		return *x.ToolSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetCommandSeconds() int64 {
+	if x != nil && x.CommandSeconds != nil {
+		return *x.CommandSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetStopSeconds() int64 {
+	if x != nil && x.StopSeconds != nil {
+		return *x.StopSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetCheckpointSeconds() int64 {
+	if x != nil && x.CheckpointSeconds != nil {
+		return *x.CheckpointSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetResultTransferSeconds() int64 {
+	if x != nil && x.ResultTransferSeconds != nil {
+		return *x.ResultTransferSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicy) GetTerminalReportSeconds() int64 {
+	if x != nil && x.TerminalReportSeconds != nil {
+		return *x.TerminalReportSeconds
+	}
+	return 0
+}
+
 func (x *RuntimeResourcePolicy) GetCpuRequestMilli() int64 {
 	if x != nil {
 		return x.CpuRequestMilli
@@ -62845,6 +62917,15 @@ type RuntimeResourcePolicyInput struct {
 	ImagePreparationSeconds    *int64                    `protobuf:"varint,9,opt,name=image_preparation_seconds,json=imagePreparationSeconds,proto3,oneof" json:"image_preparation_seconds,omitempty"`
 	PodStartupSeconds          *int64                    `protobuf:"varint,10,opt,name=pod_startup_seconds,json=podStartupSeconds,proto3,oneof" json:"pod_startup_seconds,omitempty"`
 	TurnSeconds                *int64                    `protobuf:"varint,11,opt,name=turn_seconds,json=turnSeconds,proto3,oneof" json:"turn_seconds,omitempty"`
+	ImagePullSeconds           *int64                    `protobuf:"varint,12,opt,name=image_pull_seconds,json=imagePullSeconds,proto3,oneof" json:"image_pull_seconds,omitempty"`
+	WorkspaceInitSeconds       *int64                    `protobuf:"varint,13,opt,name=workspace_init_seconds,json=workspaceInitSeconds,proto3,oneof" json:"workspace_init_seconds,omitempty"`
+	ModelRequestSeconds        *int64                    `protobuf:"varint,14,opt,name=model_request_seconds,json=modelRequestSeconds,proto3,oneof" json:"model_request_seconds,omitempty"`
+	ToolSeconds                *int64                    `protobuf:"varint,15,opt,name=tool_seconds,json=toolSeconds,proto3,oneof" json:"tool_seconds,omitempty"`
+	CommandSeconds             *int64                    `protobuf:"varint,16,opt,name=command_seconds,json=commandSeconds,proto3,oneof" json:"command_seconds,omitempty"`
+	StopSeconds                *int64                    `protobuf:"varint,17,opt,name=stop_seconds,json=stopSeconds,proto3,oneof" json:"stop_seconds,omitempty"`
+	CheckpointSeconds          *int64                    `protobuf:"varint,18,opt,name=checkpoint_seconds,json=checkpointSeconds,proto3,oneof" json:"checkpoint_seconds,omitempty"`
+	ResultTransferSeconds      *int64                    `protobuf:"varint,19,opt,name=result_transfer_seconds,json=resultTransferSeconds,proto3,oneof" json:"result_transfer_seconds,omitempty"`
+	TerminalReportSeconds      *int64                    `protobuf:"varint,20,opt,name=terminal_report_seconds,json=terminalReportSeconds,proto3,oneof" json:"terminal_report_seconds,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -62952,6 +63033,69 @@ func (x *RuntimeResourcePolicyInput) GetPodStartupSeconds() int64 {
 func (x *RuntimeResourcePolicyInput) GetTurnSeconds() int64 {
 	if x != nil && x.TurnSeconds != nil {
 		return *x.TurnSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetImagePullSeconds() int64 {
+	if x != nil && x.ImagePullSeconds != nil {
+		return *x.ImagePullSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetWorkspaceInitSeconds() int64 {
+	if x != nil && x.WorkspaceInitSeconds != nil {
+		return *x.WorkspaceInitSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetModelRequestSeconds() int64 {
+	if x != nil && x.ModelRequestSeconds != nil {
+		return *x.ModelRequestSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetToolSeconds() int64 {
+	if x != nil && x.ToolSeconds != nil {
+		return *x.ToolSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetCommandSeconds() int64 {
+	if x != nil && x.CommandSeconds != nil {
+		return *x.CommandSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetStopSeconds() int64 {
+	if x != nil && x.StopSeconds != nil {
+		return *x.StopSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetCheckpointSeconds() int64 {
+	if x != nil && x.CheckpointSeconds != nil {
+		return *x.CheckpointSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetResultTransferSeconds() int64 {
+	if x != nil && x.ResultTransferSeconds != nil {
+		return *x.ResultTransferSeconds
+	}
+	return 0
+}
+
+func (x *RuntimeResourcePolicyInput) GetTerminalReportSeconds() int64 {
+	if x != nil && x.TerminalReportSeconds != nil {
+		return *x.TerminalReportSeconds
 	}
 	return 0
 }
@@ -106381,14 +106525,25 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05image\x18\b \x01(\v2(.controlplane.v1.RuntimeEnvironmentImageR\x05image\x12=\n" +
 	"\x05tools\x18\t \x03(\v2'.controlplane.v1.RuntimeEnvironmentToolR\x05tools\x12A\n" +
 	"\x06policy\x18\n" +
-	" \x01(\v2).controlplane.v1.RuntimeEnvironmentPolicyR\x06policy\"\xd8\x05\n" +
+	" \x01(\v2).controlplane.v1.RuntimeEnvironmentPolicyR\x06policy\"\xfc\n" +
+	"\n" +
 	"\x15RuntimeResourcePolicy\x12R\n" +
 	"\x10workspace_limits\x18\a \x01(\v2'.controlplane.v1.RuntimeWorkspaceLimitsR\x0fworkspaceLimits\x12X\n" +
 	"\x12workspace_commands\x18\b \x01(\v2).controlplane.v1.RuntimeWorkspaceCommandsR\x11workspaceCommands\x12?\n" +
 	"\x19image_preparation_seconds\x18\t \x01(\x03H\x00R\x17imagePreparationSeconds\x88\x01\x01\x123\n" +
 	"\x13pod_startup_seconds\x18\n" +
 	" \x01(\x03H\x01R\x11podStartupSeconds\x88\x01\x01\x12&\n" +
-	"\fturn_seconds\x18\v \x01(\x03H\x02R\vturnSeconds\x88\x01\x01\x12*\n" +
+	"\fturn_seconds\x18\v \x01(\x03H\x02R\vturnSeconds\x88\x01\x01\x121\n" +
+	"\x12image_pull_seconds\x18\f \x01(\x03H\x03R\x10imagePullSeconds\x88\x01\x01\x129\n" +
+	"\x16workspace_init_seconds\x18\r \x01(\x03H\x04R\x14workspaceInitSeconds\x88\x01\x01\x127\n" +
+	"\x15model_request_seconds\x18\x0e \x01(\x03H\x05R\x13modelRequestSeconds\x88\x01\x01\x12&\n" +
+	"\ftool_seconds\x18\x0f \x01(\x03H\x06R\vtoolSeconds\x88\x01\x01\x12,\n" +
+	"\x0fcommand_seconds\x18\x10 \x01(\x03H\aR\x0ecommandSeconds\x88\x01\x01\x12&\n" +
+	"\fstop_seconds\x18\x11 \x01(\x03H\bR\vstopSeconds\x88\x01\x01\x122\n" +
+	"\x12checkpoint_seconds\x18\x12 \x01(\x03H\tR\x11checkpointSeconds\x88\x01\x01\x12;\n" +
+	"\x17result_transfer_seconds\x18\x13 \x01(\x03H\n" +
+	"R\x15resultTransferSeconds\x88\x01\x01\x12;\n" +
+	"\x17terminal_report_seconds\x18\x14 \x01(\x03H\vR\x15terminalReportSeconds\x88\x01\x01\x12*\n" +
 	"\x11cpu_request_milli\x18\x01 \x01(\x03R\x0fcpuRequestMilli\x12&\n" +
 	"\x0fcpu_limit_milli\x18\x02 \x01(\x03R\rcpuLimitMilli\x12,\n" +
 	"\x12memory_request_mib\x18\x03 \x01(\x03R\x10memoryRequestMib\x12(\n" +
@@ -106397,7 +106552,16 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1bephemeral_storage_limit_mib\x18\x06 \x01(\x03R\x18ephemeralStorageLimitMibB\x1c\n" +
 	"\x1a_image_preparation_secondsB\x16\n" +
 	"\x14_pod_startup_secondsB\x0f\n" +
-	"\r_turn_seconds\"\x93\a\n" +
+	"\r_turn_secondsB\x15\n" +
+	"\x13_image_pull_secondsB\x19\n" +
+	"\x17_workspace_init_secondsB\x18\n" +
+	"\x16_model_request_secondsB\x0f\n" +
+	"\r_tool_secondsB\x12\n" +
+	"\x10_command_secondsB\x0f\n" +
+	"\r_stop_secondsB\x15\n" +
+	"\x13_checkpoint_secondsB\x1a\n" +
+	"\x18_result_transfer_secondsB\x1a\n" +
+	"\x18_terminal_report_seconds\"\xb7\f\n" +
 	"\x1aRuntimeResourcePolicyInput\x12/\n" +
 	"\x11cpu_request_milli\x18\x01 \x01(\x03H\x00R\x0fcpuRequestMilli\x88\x01\x01\x12+\n" +
 	"\x0fcpu_limit_milli\x18\x02 \x01(\x03H\x01R\rcpuLimitMilli\x88\x01\x01\x121\n" +
@@ -106410,7 +106574,17 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x19image_preparation_seconds\x18\t \x01(\x03H\x06R\x17imagePreparationSeconds\x88\x01\x01\x123\n" +
 	"\x13pod_startup_seconds\x18\n" +
 	" \x01(\x03H\aR\x11podStartupSeconds\x88\x01\x01\x12&\n" +
-	"\fturn_seconds\x18\v \x01(\x03H\bR\vturnSeconds\x88\x01\x01B\x14\n" +
+	"\fturn_seconds\x18\v \x01(\x03H\bR\vturnSeconds\x88\x01\x01\x121\n" +
+	"\x12image_pull_seconds\x18\f \x01(\x03H\tR\x10imagePullSeconds\x88\x01\x01\x129\n" +
+	"\x16workspace_init_seconds\x18\r \x01(\x03H\n" +
+	"R\x14workspaceInitSeconds\x88\x01\x01\x127\n" +
+	"\x15model_request_seconds\x18\x0e \x01(\x03H\vR\x13modelRequestSeconds\x88\x01\x01\x12&\n" +
+	"\ftool_seconds\x18\x0f \x01(\x03H\fR\vtoolSeconds\x88\x01\x01\x12,\n" +
+	"\x0fcommand_seconds\x18\x10 \x01(\x03H\rR\x0ecommandSeconds\x88\x01\x01\x12&\n" +
+	"\fstop_seconds\x18\x11 \x01(\x03H\x0eR\vstopSeconds\x88\x01\x01\x122\n" +
+	"\x12checkpoint_seconds\x18\x12 \x01(\x03H\x0fR\x11checkpointSeconds\x88\x01\x01\x12;\n" +
+	"\x17result_transfer_seconds\x18\x13 \x01(\x03H\x10R\x15resultTransferSeconds\x88\x01\x01\x12;\n" +
+	"\x17terminal_report_seconds\x18\x14 \x01(\x03H\x11R\x15terminalReportSeconds\x88\x01\x01B\x14\n" +
 	"\x12_cpu_request_milliB\x12\n" +
 	"\x10_cpu_limit_milliB\x15\n" +
 	"\x13_memory_request_mibB\x13\n" +
@@ -106419,7 +106593,16 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x1c_ephemeral_storage_limit_mibB\x1c\n" +
 	"\x1a_image_preparation_secondsB\x16\n" +
 	"\x14_pod_startup_secondsB\x0f\n" +
-	"\r_turn_seconds\"W\n" +
+	"\r_turn_secondsB\x15\n" +
+	"\x13_image_pull_secondsB\x19\n" +
+	"\x17_workspace_init_secondsB\x18\n" +
+	"\x16_model_request_secondsB\x0f\n" +
+	"\r_tool_secondsB\x12\n" +
+	"\x10_command_secondsB\x0f\n" +
+	"\r_stop_secondsB\x15\n" +
+	"\x13_checkpoint_secondsB\x1a\n" +
+	"\x18_result_transfer_secondsB\x1a\n" +
+	"\x18_terminal_report_seconds\"W\n" +
 	"\x18RuntimeWorkspaceCommands\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12'\n" +
 	"\x0fdenied_commands\x18\x02 \x03(\tR\x0edeniedCommands\"\xfc\x01\n" +

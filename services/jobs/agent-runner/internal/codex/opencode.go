@@ -77,7 +77,7 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		{"action": "tool.use", "resource": "kodex_*:*", "effect": "allow"},
 		{"action": "experimental.server.pair", "resource": "*", "effect": "deny"},
 	}
-	serverTimeout := runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds * 1000
+	serverTimeout := int(runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, input.EnvironmentPolicy.Resources.ToolSeconds) / time.Millisecond)
 	mcpServers := map[string]any{
 		"kodex": map[string]any{"type": "remote", "url": bridgeURL, "oauth": false, "protocol": "legacy", "codemode": false,
 			"timeout": map[string]int{"execution": serverTimeout}, "headers": map[string]string{"Authorization": "Bearer {env:KODEX_MCP_PROXY_TOKEN}"}},
@@ -271,6 +271,9 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	measurementURL, _ := url.Parse(bridgeURL)
 	measurementURL.Path = "/model-measurements"
 	environment = append(environment, "KODEX_MODEL_MEASUREMENT_URL="+measurementURL.String())
+	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
+		environment = append(environment, "KODEX_MODEL_REQUEST_SECONDS="+strconv.FormatInt(*seconds, 10))
+	}
 	accessURL := *measurementURL
 	accessURL.Path = "/v1/executions/" + input.LeaseRef + "/delivery-access"
 	environment = append(environment, "KODEX_MODEL_FILE_ACCESS_URL="+accessURL.String())
@@ -321,7 +324,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 			}
 			return
 		}
-		checkpointContext, stop := context.WithTimeout(context.WithoutCancel(ctx), nativeCheckpointTimeout)
+		checkpointContext, stop := nativeCheckpointContext(ctx, input)
 		defer stop()
 		proof, captureErr := captureNativeCheckpoint(checkpointContext, input, server, sessionID, generation, string(key), mcpToken, namespace)
 		if captureErr != nil {

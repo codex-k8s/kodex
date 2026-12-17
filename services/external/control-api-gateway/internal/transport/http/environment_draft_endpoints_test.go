@@ -389,6 +389,15 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 		}, KubernetesAccess: controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE,
 		WebAccess: &controlplanev1.RuntimeWebAccess{Mode: controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_NONE},
 	}
+	input.Resources.ImagePullSeconds = proto.Int64(25)
+	input.Resources.WorkspaceInitSeconds = proto.Int64(22)
+	input.Resources.ModelRequestSeconds = proto.Int64(360)
+	input.Resources.ToolSeconds = proto.Int64(57)
+	input.Resources.CommandSeconds = proto.Int64(38)
+	input.Resources.StopSeconds = proto.Int64(4)
+	input.Resources.CheckpointSeconds = proto.Int64(19)
+	input.Resources.ResultTransferSeconds = proto.Int64(114)
+	input.Resources.TerminalReportSeconds = proto.Int64(118)
 	view, ok := environmentDraftPolicyView(input)
 	if !ok || view == nil {
 		t.Fatal("valid draft policy was rejected")
@@ -408,7 +417,17 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 	if !ok || defaultedView.Resources.CpuLimitMilli != nil || defaultedView.Resources.MemoryRequestMib != nil || defaultedView.Resources.CpuRequestMilli == nil {
 		t.Fatal("draft response filled explicitly omitted HTTP fields")
 	}
+	sparse, valid := runtimeEnvironmentPolicyInput(*defaultedView)
+	expected := proto.Clone(input.Resources).(*controlplanev1.RuntimeResourcePolicy)
+	expected.MemoryRequestMib = 4096
+	if !valid || !proto.Equal(sparse, defaulted) || !proto.Equal(sparse.Resources, expected) {
+		t.Fatal("draft round trip lost optional stage timeouts")
+	}
 	zero := int64(0)
+	defaultedView.Resources.ToolSeconds = &zero
+	if _, ok := runtimeEnvironmentPolicyInput(*defaultedView); ok {
+		t.Fatal("zero tool timeout accepted")
+	}
 	view.Resources.MemoryRequestMib = &zero
 	explicitZero, ok := runtimeEnvironmentPolicyInput(*view)
 	if !ok || explicitZero.GetResourceOverrides().MemoryRequestMib == nil || explicitZero.GetResources().GetMemoryRequestMib() != 0 {

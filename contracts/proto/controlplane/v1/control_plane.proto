@@ -6807,6 +6807,15 @@ message RuntimeResourcePolicy {
   optional int64 image_preparation_seconds = 9;
   optional int64 pod_startup_seconds = 10;
   optional int64 turn_seconds = 11;
+  optional int64 image_pull_seconds = 12;
+  optional int64 workspace_init_seconds = 13;
+  optional int64 model_request_seconds = 14;
+  optional int64 tool_seconds = 15;
+  optional int64 command_seconds = 16;
+  optional int64 stop_seconds = 17;
+  optional int64 checkpoint_seconds = 18;
+  optional int64 result_transfer_seconds = 19;
+  optional int64 terminal_report_seconds = 20;
   int64 cpu_request_milli = 1;
   int64 cpu_limit_milli = 2;
   int64 memory_request_mib = 3;
@@ -6828,6 +6837,15 @@ message RuntimeResourcePolicyInput {
   optional int64 image_preparation_seconds = 9;
   optional int64 pod_startup_seconds = 10;
   optional int64 turn_seconds = 11;
+  optional int64 image_pull_seconds = 12;
+  optional int64 workspace_init_seconds = 13;
+  optional int64 model_request_seconds = 14;
+  optional int64 tool_seconds = 15;
+  optional int64 command_seconds = 16;
+  optional int64 stop_seconds = 17;
+  optional int64 checkpoint_seconds = 18;
+  optional int64 result_transfer_seconds = 19;
+  optional int64 terminal_report_seconds = 20;
 }
 
 // Режим запуска в контейнере команд. При отсутствии поля действует прежний список.

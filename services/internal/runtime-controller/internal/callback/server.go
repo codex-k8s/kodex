@@ -932,6 +932,12 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		server.writeMCPError(writer, rpc.ID, -32602, "Invalid params")
 		return
 	}
+	reportContext := request.Context()
+	if seconds := input.EnvironmentPolicy.Resources.ToolSeconds; seconds != nil {
+		bounded, cancel := context.WithTimeout(request.Context(), runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, seconds))
+		defer cancel()
+		request = request.WithContext(bounded)
+	}
 	if params.Name == runtimecontract.FileToolRead {
 		bounded, cancel := context.WithTimeout(request.Context(), maximumFileReadDuration)
 		defer cancel()
@@ -1007,7 +1013,7 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		err = errors.New("tool is not available")
 	}
 	invocationInputInvalid := params.Name == "invoke_integration" && status.Code(err) == codes.InvalidArgument
-	projectionErr := server.recordToolCall(request.Context(), input, params.Name, params.Arguments, result, err, rpc.ID, time.Since(startedAt))
+	projectionErr := server.recordToolCall(reportContext, input, params.Name, params.Arguments, result, err, rpc.ID, time.Since(startedAt))
 	if err != nil {
 		failureClass := controlFailureClass(err)
 		var planInputErr *assistantPlanInputError

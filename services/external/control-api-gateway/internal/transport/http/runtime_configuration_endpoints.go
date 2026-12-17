@@ -319,7 +319,16 @@ func runtimeEnvironmentTools(input []generated.RuntimeEnvironmentTool) []*contro
 // количества передаётся отдельно, а прежнее сообщение содержит defaults для поэтапного обновления.
 // Владелец проверяет действующую политику перед сохранением или публикацией.
 func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput) (*controlplanev1.RuntimeEnvironmentPolicyInput, bool) {
-	if !input.KubernetesAccess.Valid() || !runtimecontract.ValidResourceTimeouts(input.Resources.ImagePreparationSeconds, input.Resources.PodStartupSeconds, input.Resources.TurnSeconds) {
+	if !input.KubernetesAccess.Valid() || !(runtimecontract.RuntimeResourcePolicy{ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
+		ImagePullSeconds:      input.Resources.ImagePullSeconds,
+		WorkspaceInitSeconds:  input.Resources.WorkspaceInitSeconds,
+		ModelRequestSeconds:   input.Resources.ModelRequestSeconds,
+		ToolSeconds:           input.Resources.ToolSeconds,
+		CommandSeconds:        input.Resources.CommandSeconds,
+		StopSeconds:           input.Resources.StopSeconds,
+		CheckpointSeconds:     input.Resources.CheckpointSeconds,
+		ResultTransferSeconds: input.Resources.ResultTransferSeconds,
+		TerminalReportSeconds: input.Resources.TerminalReportSeconds}).ValidTimeouts() {
 		return nil, false
 	}
 	defaults := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests().Resources
@@ -333,7 +342,16 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 	}
 	result := &controlplanev1.RuntimeEnvironmentPolicyInput{ManagedWorkspace: input.ManagedWorkspace != nil && *input.ManagedWorkspace, Resources: &controlplanev1.RuntimeResourcePolicy{
 		ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
-		CpuRequestMilli: value(input.Resources.CpuRequestMilli, defaults.CPURequestMilli), CpuLimitMilli: value(input.Resources.CpuLimitMilli, defaults.CPULimitMilli),
+		ImagePullSeconds:      input.Resources.ImagePullSeconds,
+		WorkspaceInitSeconds:  input.Resources.WorkspaceInitSeconds,
+		ModelRequestSeconds:   input.Resources.ModelRequestSeconds,
+		ToolSeconds:           input.Resources.ToolSeconds,
+		CommandSeconds:        input.Resources.CommandSeconds,
+		StopSeconds:           input.Resources.StopSeconds,
+		CheckpointSeconds:     input.Resources.CheckpointSeconds,
+		ResultTransferSeconds: input.Resources.ResultTransferSeconds,
+		TerminalReportSeconds: input.Resources.TerminalReportSeconds,
+		CpuRequestMilli:       value(input.Resources.CpuRequestMilli, defaults.CPURequestMilli), CpuLimitMilli: value(input.Resources.CpuLimitMilli, defaults.CPULimitMilli),
 		MemoryRequestMib: value(input.Resources.MemoryRequestMib, defaults.MemoryRequestMiB), MemoryLimitMib: value(input.Resources.MemoryLimitMib, defaults.MemoryLimitMiB),
 		EphemeralStorageRequestMib: value(input.Resources.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
 		EphemeralStorageLimitMib:   value(input.Resources.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
@@ -386,7 +404,16 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 	if usingDefaults {
 		result.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
 			ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
-			CpuRequestMilli: input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
+			ImagePullSeconds:      input.Resources.ImagePullSeconds,
+			WorkspaceInitSeconds:  input.Resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:   input.Resources.ModelRequestSeconds,
+			ToolSeconds:           input.Resources.ToolSeconds,
+			CommandSeconds:        input.Resources.CommandSeconds,
+			StopSeconds:           input.Resources.StopSeconds,
+			CheckpointSeconds:     input.Resources.CheckpointSeconds,
+			ResultTransferSeconds: input.Resources.ResultTransferSeconds,
+			TerminalReportSeconds: input.Resources.TerminalReportSeconds,
+			CpuRequestMilli:       input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
 			MemoryRequestMib: input.Resources.MemoryRequestMib, MemoryLimitMib: input.Resources.MemoryLimitMib,
 			EphemeralStorageRequestMib: input.Resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: input.Resources.EphemeralStorageLimitMib,
 			WorkspaceLimits: result.Resources.WorkspaceLimits, WorkspaceCommands: result.Resources.WorkspaceCommands,

@@ -1,10 +1,12 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
@@ -173,6 +175,20 @@ func TestOpenCodeWorkspaceIsExplicitAndKeepsNativeToolsDenied(t *testing.T) {
 	if workspace["url"] != "http://127.0.0.1:12345/workspace/mcp" || workspace["timeout"].(map[string]any)["execution"] != float64(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*1000) {
 		t.Fatal("local catalog or timeout lost")
 	}
+	toolLimit := int64(7)
+	input.EnvironmentPolicy.Resources.ToolSeconds = &toolLimit
+	limited, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+	var bound map[string]any
+	if err != nil || json.Unmarshal(limited, &bound) != nil {
+		t.Fatal("invalid limited config", err)
+	}
+	for _, name := range []string{"workspace", "kodex"} {
+		server := bound["mcp"].(map[string]any)["servers"].(map[string]any)[name].(map[string]any)
+		if server["timeout"].(map[string]any)["execution"] != float64(7000) {
+			t.Fatal("MCP deadline not applied", name)
+		}
+	}
+	input.EnvironmentPolicy.Resources.ToolSeconds = nil
 	permission := nativeTestPermissions(config)
 	if permission["*"] != "deny" || permission["workspace_*"] != nil || permission["bash"] != nil {
 		t.Fatal("native/wildcard local authority enabled")
@@ -406,5 +422,29 @@ func TestWorkingCopiesRequireBoundExecution(t *testing.T) {
 	input.AgentRef = "other"
 	if filetransfer.UseWorkingCopies(input) {
 		t.Fatal("foreign workspace accepted")
+	}
+}
+
+// TestCheckpointBudgetAfterCancellation ensures the optional limit shortens the offline writer deadline.
+// TestCheckpointBudgetAfterCancellation проверяет сокращение срока локальной записи после остановки.
+func TestCheckpointBudgetAfterCancellation(t *testing.T) {
+	parent, stop := context.WithCancel(t.Context())
+	stop()
+	short := int64(3)
+	for _, limit := range []*int64{nil, &short} {
+		input := openCodeInputFixture()
+		input.EnvironmentPolicy.Resources.CheckpointSeconds = limit
+		want := 20 * time.Second
+		if limit != nil {
+			want = 3 * time.Second
+		}
+		before := time.Now()
+		ctx, cancel := nativeCheckpointContext(parent, input)
+		deadline, ok := ctx.Deadline()
+		if !ok || ctx.Err() != nil || deadline.Before(before.Add(want)) || deadline.After(time.Now().Add(want)) {
+			cancel()
+			t.Fatal("unexpected checkpoint budget")
+		}
+		cancel()
 	}
 }

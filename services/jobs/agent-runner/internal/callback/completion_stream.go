@@ -35,7 +35,7 @@ func (client *Client) deliverCompletion(ctx context.Context, input model.Input, 
 	}
 	budget := callbackDeliveryTimeout
 	if len(payload.Artifacts) > 0 {
-		budget += runtimecontract.CompletionStreamTimeout
+		budget = runtimecontract.ShorterTimeout(budget+runtimecontract.CompletionStreamTimeout, input.EnvironmentPolicy.Resources.ResultTransferSeconds)
 	} else if !payload.Success {
 		ctx = context.WithoutCancel(ctx)
 	}

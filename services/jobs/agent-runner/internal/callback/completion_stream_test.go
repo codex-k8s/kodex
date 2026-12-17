@@ -43,9 +43,14 @@ func TestCompletionStreamRetriesLargeFile(t *testing.T) {
 	if n, err := io.Copy(digest, file); err != nil || n != size || file.Close() != nil {
 		t.Fatal("fixture hash")
 	}
-	input := validWarmTurnFixture()
 	for _, mode := range []string{"retry", "early", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
+			input := validWarmTurnFixture()
+			seconds := int64(7)
+			if mode == "retry" {
+				input.EnvironmentPolicy.Resources.ResultTransferSeconds = &seconds
+			}
+			var firstDeadline time.Time
 			var opened, closed atomic.Int32
 			payload := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Attempt: input.Attempt, Success: true, ResultSummary: "done", Artifacts: []runtimecontract.RunnerArtifact{{
 				FileName: "out.bin", MediaType: "application/octet-stream", SizeBytes: size, SHA256: hex.EncodeToString(digest.Sum(nil)), Open: func() (io.ReadCloser, error) {
@@ -62,6 +67,20 @@ func TestCompletionStreamRetriesLargeFile(t *testing.T) {
 			defer cancel()
 			transport := completionExchange(func(req *http.Request) (*http.Response, error) {
 				attempts++
+				deadline, ok := req.Context().Deadline()
+				if !ok {
+					t.Fatal("transfer has no deadline")
+				}
+				if mode == "retry" {
+					if attempts == 1 {
+						firstDeadline = deadline
+					}
+					if !firstDeadline.Equal(deadline) || time.Until(deadline) > 7*time.Second || time.Until(deadline) <= 0 {
+						t.Fatal("retry renewed the transfer budget")
+					}
+				} else if time.Until(deadline) > runtimecontract.CompletionStreamTimeout || time.Until(deadline) < time.Minute {
+					t.Fatal("default attempt budget changed")
+				}
 				defer req.Body.Close()
 				if req.Header.Get("Content-Type") != runtimecontract.CompletionMediaType || req.Header.Get("Authorization") != "Bearer ticket" || req.Header.Get("X-Kodex-Callback-Method") != "complete" || req.Header.Get("X-Kodex-Runtime-Revision-Digest") != input.RuntimeRevisionDigest {
 					t.Error("wrong callback binding")

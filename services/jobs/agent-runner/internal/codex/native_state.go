@@ -19,6 +19,12 @@ import (
 // nativeCheckpointTimeout ограничивает offline state operations после отмены; inference не разрешается.
 const nativeCheckpointTimeout = 20 * time.Second
 
+// nativeCheckpointContext reserves a bounded offline export after interruption without resuming inference.
+// nativeCheckpointContext выделяет ограниченное время на локальный экспорт после остановки без возобновления запросов модели.
+func nativeCheckpointContext(ctx context.Context, input model.Input) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), runtimecontract.ShorterTimeout(nativeCheckpointTimeout, input.EnvironmentPolicy.Resources.CheckpointSeconds))
+}
+
 // openNativeStateRoot requires the runner-created shared root and retains its exact inode.
 // The command executor never mounts this provider-state tree; user repository paths cannot select it.
 // openNativeStateRoot требует shared root, созданный runner, и закрепляет его точный inode.

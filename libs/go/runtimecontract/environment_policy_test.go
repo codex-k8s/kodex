@@ -332,7 +332,16 @@ func TestRuntimeResourceTimeouts(t *testing.T) {
 	for _, test := range []struct {
 		field     **int64
 		low, high int64
-	}{{&policy.Resources.ImagePreparationSeconds, 30, 1800}, {&policy.Resources.PodStartupSeconds, 10, 300}, {&policy.Resources.TurnSeconds, 60, 14400}} {
+	}{{&policy.Resources.ImagePreparationSeconds, 30, 1800}, {&policy.Resources.PodStartupSeconds, 10, 300}, {&policy.Resources.TurnSeconds, 60, 14400},
+		{&policy.Resources.ImagePullSeconds, 5, 300},
+		{&policy.Resources.WorkspaceInitSeconds, 5, 300},
+		{&policy.Resources.ModelRequestSeconds, 5, 14400},
+		{&policy.Resources.ToolSeconds, 2, 60},
+		{&policy.Resources.CommandSeconds, 1, 45},
+		{&policy.Resources.StopSeconds, 1, 10},
+		{&policy.Resources.CheckpointSeconds, 3, 20},
+		{&policy.Resources.ResultTransferSeconds, 5, 120},
+		{&policy.Resources.TerminalReportSeconds, 10, 120}} {
 		for _, seconds := range []int64{0, test.low - 1, test.high + 1, test.low, test.high} {
 			*test.field = &seconds
 			result, err := NormalizeRuntimeEnvironmentPolicy(policy)
@@ -344,6 +353,11 @@ func TestRuntimeResourceTimeouts(t *testing.T) {
 			}
 			if err != nil || result.ResourcesDigest == previous || result.Resources.ImagePreparationSeconds == policy.Resources.ImagePreparationSeconds || result.Resources.TurnSeconds != nil && result.Resources.TurnSeconds == policy.Resources.TurnSeconds || result.Resources.PodStartupSeconds != nil && result.Resources.PodStartupSeconds == policy.Resources.PodStartupSeconds {
 				t.Fatal("deadline not bound independently", seconds, err)
+			}
+			for _, bound := range result.Resources.stageTimeouts() {
+				if bound.seconds != nil && bound.seconds == *test.field {
+					t.Fatal("deadline pointer aliased", bound.key)
+				}
 			}
 			previous = result.ResourcesDigest
 		}

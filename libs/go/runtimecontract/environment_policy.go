@@ -100,6 +100,15 @@ var reservedRuntimeVolumeNames = map[string]struct{}{
 // RuntimeResourcePolicy использует целые milli-CPU и MiB и необязательные меньшие квоты workspace,
 // сохраняя типизированный browser-контракт без неоднозначного разбора Kubernetes quantities.
 type RuntimeResourcePolicy struct {
+	ImagePullSeconds           *int64                    `json:"image_pull_seconds,omitempty"`
+	WorkspaceInitSeconds       *int64                    `json:"workspace_init_seconds,omitempty"`
+	ModelRequestSeconds        *int64                    `json:"model_request_seconds,omitempty"`
+	ToolSeconds                *int64                    `json:"tool_seconds,omitempty"`
+	CommandSeconds             *int64                    `json:"command_seconds,omitempty"`
+	StopSeconds                *int64                    `json:"stop_seconds,omitempty"`
+	CheckpointSeconds          *int64                    `json:"checkpoint_seconds,omitempty"`
+	ResultTransferSeconds      *int64                    `json:"result_transfer_seconds,omitempty"`
+	TerminalReportSeconds      *int64                    `json:"terminal_report_seconds,omitempty"`
 	ImagePreparationSeconds    *int64                    `json:"image_preparation_seconds,omitempty"`
 	PodStartupSeconds          *int64                    `json:"pod_startup_seconds,omitempty"`
 	TurnSeconds                *int64                    `json:"turn_seconds,omitempty"`
@@ -237,7 +246,20 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 		return RuntimeEnvironmentPolicy{}, err
 	}
 	input.Resources.WorkspaceCommands = commands
-	for _, bound := range []**int64{&input.Resources.ImagePreparationSeconds, &input.Resources.PodStartupSeconds, &input.Resources.TurnSeconds} {
+	for _, bound := range []**int64{
+		&input.Resources.ImagePreparationSeconds,
+		&input.Resources.PodStartupSeconds,
+		&input.Resources.TurnSeconds,
+		&input.Resources.ImagePullSeconds,
+		&input.Resources.WorkspaceInitSeconds,
+		&input.Resources.ModelRequestSeconds,
+		&input.Resources.ToolSeconds,
+		&input.Resources.CommandSeconds,
+		&input.Resources.StopSeconds,
+		&input.Resources.CheckpointSeconds,
+		&input.Resources.ResultTransferSeconds,
+		&input.Resources.TerminalReportSeconds,
+	} {
 		if *bound != nil {
 			seconds := **bound
 			*bound = &seconds
@@ -451,7 +473,7 @@ func ValidResourceTimeouts(preparation, startup, turn *int64) bool {
 // validateRuntimeResources enforces fixed CPU, memory, and storage admission bounds with limits at least requests.
 // validateRuntimeResources проверяет фиксированные пределы CPU, памяти и диска и требует limits не ниже requests.
 func validateRuntimeResources(value RuntimeResourcePolicy) error {
-	if !ValidResourceTimeouts(value.ImagePreparationSeconds, value.PodStartupSeconds, value.TurnSeconds) ||
+	if !value.ValidTimeouts() ||
 		value.CPURequestMilli < 100 || value.CPURequestMilli > 8000 || value.CPULimitMilli < value.CPURequestMilli || value.CPULimitMilli > 16000 ||
 		value.MemoryRequestMiB < 128 || value.MemoryRequestMiB > 32768 || value.MemoryLimitMiB < value.MemoryRequestMiB || value.MemoryLimitMiB > 65536 ||
 		value.EphemeralStorageRequestMiB < 256 || value.EphemeralStorageRequestMiB > 20480 ||
@@ -595,6 +617,11 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 	}
 	if value.TurnSeconds != nil {
 		parts = append(parts, "turn-seconds-v1", strconv.FormatInt(*value.TurnSeconds, 10))
+	}
+	for _, bound := range value.stageTimeouts() {
+		if bound.seconds != nil {
+			parts = append(parts, bound.key, strconv.FormatInt(*bound.seconds, 10))
+		}
 	}
 	if value.WorkspaceLimits != nil {
 		parts = append(parts, "workspace-limits-v1", strconv.FormatInt(value.WorkspaceLimits.MaxBytes, 10), strconv.FormatInt(value.WorkspaceLimits.MaxFiles, 10))

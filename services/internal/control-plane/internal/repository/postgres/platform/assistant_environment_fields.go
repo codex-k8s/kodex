@@ -105,11 +105,21 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	resources, ok := item["resources"].(map[string]any)
 	fields := []string{"cpuRequestMilli", "cpuLimitMilli", "memoryRequestMib", "memoryLimitMib", "ephemeralStorageRequestMib", "ephemeralStorageLimitMib"}
-	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits", "workspaceCommands", "imagePreparationSeconds", "podStartupSeconds", "turnSeconds")...) || !hasAssistantFields(resources, fields...) {
+	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits", "workspaceCommands", "imagePreparationSeconds", "podStartupSeconds", "turnSeconds", "imagePullSeconds", "workspaceInitSeconds", "modelRequestSeconds", "toolSeconds", "commandSeconds", "stopSeconds", "checkpointSeconds", "resultTransferSeconds", "terminalReportSeconds")...) || !hasAssistantFields(resources, fields...) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, false
 	}
 	var preparation, startup, turn *int64
-	for key, dst := range map[string]**int64{"imagePreparationSeconds": &preparation, "podStartupSeconds": &startup, "turnSeconds": &turn} {
+	var extra runtimecontract.RuntimeResourcePolicy
+	for key, dst := range map[string]**int64{"imagePreparationSeconds": &preparation, "podStartupSeconds": &startup, "turnSeconds": &turn,
+		"imagePullSeconds":      &extra.ImagePullSeconds,
+		"workspaceInitSeconds":  &extra.WorkspaceInitSeconds,
+		"modelRequestSeconds":   &extra.ModelRequestSeconds,
+		"toolSeconds":           &extra.ToolSeconds,
+		"commandSeconds":        &extra.CommandSeconds,
+		"stopSeconds":           &extra.StopSeconds,
+		"checkpointSeconds":     &extra.CheckpointSeconds,
+		"resultTransferSeconds": &extra.ResultTransferSeconds,
+		"terminalReportSeconds": &extra.TerminalReportSeconds} {
 		if _, supplied := resources[key]; supplied {
 			seconds, valid := assistantInt64(resources, key)
 			if !valid {
@@ -256,7 +266,16 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 		Resources: runtimecontract.RuntimeResourcePolicy{
 			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
 			ImagePreparationSeconds: preparation, PodStartupSeconds: startup, TurnSeconds: turn,
-			CPURequestMilli: numbers[0], CPULimitMilli: numbers[1], MemoryRequestMiB: numbers[2], MemoryLimitMiB: numbers[3],
+			ImagePullSeconds:      extra.ImagePullSeconds,
+			WorkspaceInitSeconds:  extra.WorkspaceInitSeconds,
+			ModelRequestSeconds:   extra.ModelRequestSeconds,
+			ToolSeconds:           extra.ToolSeconds,
+			CommandSeconds:        extra.CommandSeconds,
+			StopSeconds:           extra.StopSeconds,
+			CheckpointSeconds:     extra.CheckpointSeconds,
+			ResultTransferSeconds: extra.ResultTransferSeconds,
+			TerminalReportSeconds: extra.TerminalReportSeconds,
+			CPURequestMilli:       numbers[0], CPULimitMilli: numbers[1], MemoryRequestMiB: numbers[2], MemoryLimitMiB: numbers[3],
 			EphemeralStorageRequestMiB: numbers[4], EphemeralStorageLimitMiB: numbers[5],
 		},
 		Volumes: volumes, NetworkDestinations: destinations,

@@ -43,7 +43,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
   const version = snapshot?.environment.currentVersion;
   const readiness = snapshot?.readiness;
   const unknown = text("Нет данных", "Unavailable");
-  const configured = (key: ResourceKey) => {
+  const configured = (key: ResourceKey, defaultValue?: string) => {
     const value = version?.policy.resources[key];
     if (value !== undefined) {
       const { min, max } = runtimeResourceBounds[key];
@@ -52,6 +52,7 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
             text(" · в версии окружения", " · environment version")
         : unknown;
     }
+    if (defaultValue !== undefined) return defaultValue;
     if (!version) return text("Выберите окружение", "Select an environment");
     if (key === "imagePreparationSeconds") {
       const fallback = readiness?.defaultImagePreparationSeconds;
@@ -184,21 +185,29 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
         ),
         row(
           text("Загрузка образа при запуске", "Image pull during startup"),
-          text("В пределах запуска Pod", "Within Pod startup"),
-          text(
-            "Если узлу снова нужен образ, ожидание реестра расходует время запуска. При повторяющихся ошибках проверьте доступ к реестру с рабочего узла.",
-            "A new pull on the worker node uses the startup budget. For repeated failures check registry access from the node.",
+          configured(
+            "imagePullSeconds",
+            text("В пределах запуска Pod", "Within Pod startup"),
           ),
-          "runtime-controller · podStartupProgress · WORKLOAD_WAITING_REGISTRY",
+          text(
+            "При ошибках загрузки на узле отсчёт начинается с первого сообщения Pod об ожидании реестра. До этого действует общий срок запуска.",
+            "The limit starts when the Pod first reports a registry pull failure. The overall startup deadline applies before then.",
+          ),
+          "policy.resources.imagePullSeconds · runtime-controller · podStartupProgress · WORKLOAD_WAITING_REGISTRY",
+          "imagePullSeconds",
         ),
         row(
           text("Подготовка рабочей области", "Workspace initialization"),
-          text("В пределах запуска Pod", "Within Pod startup"),
-          text(
-            "Ожидание тома и запуск контейнера подготовки входят в срок запуска. Одна блокировка рабочей области может ждать до 1 с.",
-            "Waiting for a volume and starting the init container share the startup budget. A workspace lock may wait up to 1 s.",
+          configured(
+            "workspaceInitSeconds",
+            text("В пределах запуска Pod", "Within Pod startup"),
           ),
-          "runtime-controller · runtime.track · agent-runner · workspaceLockBudget",
+          text(
+            "Отдельный срок действует, пока работает контейнер подготовки. Ожидание тома входит в общий срок запуска.",
+            "The limit applies while the workspace init container runs. The startup budget includes waiting for the volume.",
+          ),
+          "policy.resources.workspaceInitSeconds · runtime-controller · runtime.track · agent-runner · workspaceLockBudget",
+          "workspaceInitSeconds",
         ),
       ],
     },
@@ -226,39 +235,67 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
         ),
         row(
           text("Ответ модели", "Model response"),
-          text("В пределах хода", "Within the turn"),
-          text(
-            "Раннюю остановку может вызвать сам провайдер. Отдельный срок ответа модели сервер не передаёт.",
-            "The provider may stop sooner. No separate model response timeout is exposed.",
+          configured(
+            "modelRequestSeconds",
+            text("В пределах хода", "Within the turn"),
           ),
-          "agent-runner · RunnerInput.BoundExecutionDeadline",
+          text(
+            "Каждый запрос к модели получает свой срок в пределах хода. Провайдер может завершить поток раньше.",
+            "Each model request has its own limit within the turn. The provider may close the stream sooner.",
+          ),
+          "policy.resources.modelRequestSeconds · agent-runner · RunnerInput.BoundExecutionDeadline",
+          "modelRequestSeconds",
         ),
         row(
           text("Синхронный инструмент MCP", "Synchronous MCP tool"),
-          text("До 60 с · предел в коде", "Up to 60 s · code limit"),
+          configured(
+            "toolSeconds",
+            text("До 60 с · предел в коде", "Up to 60 s · code limit"),
+          ),
           text(
             "Верхняя граница одного вызова в управляемой рабочей области. Отмена хода может завершить его раньше.",
             "Upper bound for a single managed workspace call. Cancelling the turn may end it sooner.",
           ),
-          "runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds",
+          "policy.resources.toolSeconds · runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds",
+          "toolSeconds",
         ),
         row(
           text("Команда в рабочей области", "Workspace command"),
-          text("1–45 с · диапазон в коде", "1–45 s · code range"),
-          text(
-            "Длительность задаётся при вызове команды внутри срока инструмента.",
-            "The command sets its duration within the tool budget.",
+          configured(
+            "commandSeconds",
+            text("1–45 с · диапазон в коде", "1–45 s · code range"),
           ),
-          "agent-runner · timeout_seconds · managedworkspace.maximumCommandSeconds",
+          text(
+            "Действует меньший из сроков команды и инструмента с резервом в одну секунду на возврат результата.",
+            "The command is limited by its own timeout and the tool budget minus one second for output.",
+          ),
+          "policy.resources.commandSeconds · agent-runner · timeout_seconds · managedworkspace.maximumCommandSeconds",
+          "commandSeconds",
         ),
         row(
-          text("Передача файлов", "File transfer"),
+          text("Передача входных файлов", "Input file transfer"),
           baseline(120),
           text(
             "Отдельная настройка контроллера для передачи файлов.",
             "The controller has a separate limit for file transfer.",
           ) + installationNote,
           "runtime-controller · RUNTIME_CONTROLLER_FILE_TRANSFER_TIMEOUT",
+        ),
+        row(
+          text("Передача результатов", "Result transfer"),
+          configured(
+            "resultTransferSeconds",
+            text(
+              "До 120 с на попытку, до 180 с с повторами",
+              "Up to 120 s per attempt, 180 s including retries",
+            ),
+          ),
+          text(
+            "Указанный в окружении срок включает передачу файлов и все повторы до подтверждения публикации.",
+            "File transfer and retries share a single deadline until publication is acknowledged.",
+          ),
+          "policy.resources.resultTransferSeconds · runtimecontract.CompletionStreamTimeout · callbackDeliveryTimeout",
+          "resultTransferSeconds",
         ),
       ],
     },
@@ -267,30 +304,39 @@ export function timeoutGroups(locale: string, snapshot?: TimeoutSnapshot) {
       rows: [
         row(
           text("Остановка хода", "Stop request"),
-          baseline(5),
+          configured("stopSeconds", baseline(5)),
           text(
             "Срок одного запроса контроллера на остановку. Время работы модели при этом не увеличивается.",
             "One controller request to stop the turn. It does not extend model execution.",
           ) + installationNote,
-          "runtime-controller · RUNTIME_CONTROLLER_REQUEST_TIMEOUT",
+          "policy.resources.stopSeconds · runtime-controller · RUNTIME_CONTROLLER_REQUEST_TIMEOUT",
+          "stopSeconds",
         ),
         row(
           text("Контрольная точка OpenCode", "OpenCode checkpoint"),
-          text("До 20 с · предел в коде", "Up to 20 s · code limit"),
+          configured(
+            "checkpointSeconds",
+            text("До 20 с · предел в коде", "Up to 20 s · code limit"),
+          ),
           text(
             "После отмены исполнитель может сохранить локальное состояние без новых запросов к модели.",
             "After cancellation the runner may save offline state without further model requests.",
           ),
-          "agent-runner · codex.nativeCheckpointTimeout",
+          "policy.resources.checkpointSeconds · agent-runner · codex.nativeCheckpointTimeout",
+          "checkpointSeconds",
         ),
         row(
           text("Ожидание итога", "Terminal report"),
-          text("До 120 с · предел в коде", "Up to 120 s · code limit"),
+          configured(
+            "terminalReportSeconds",
+            text("До 120 с · предел в коде", "Up to 120 s · code limit"),
+          ),
           text(
             "После остановки контроллер ждёт подтверждения итогового состояния.",
             "The controller waits for a final status report after stopping.",
           ),
-          "runtime-controller · defaultTerminalCallbackGrace",
+          "policy.resources.terminalReportSeconds · runtime-controller · defaultTerminalCallbackGrace",
+          "terminalReportSeconds",
         ),
       ],
     },

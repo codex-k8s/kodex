@@ -20826,36 +20826,54 @@ type RuntimeNetworkProtocol string
 
 // RuntimeResourcePolicy defines model for RuntimeResourcePolicy.
 type RuntimeResourcePolicy struct {
+	CheckpointSeconds          *int64 `json:"checkpointSeconds,omitempty"`
+	CommandSeconds             *int64 `json:"commandSeconds,omitempty"`
 	CpuLimitMilli              int64  `json:"cpuLimitMilli"`
 	CpuRequestMilli            int64  `json:"cpuRequestMilli"`
 	EphemeralStorageLimitMib   int64  `json:"ephemeralStorageLimitMib"`
 	EphemeralStorageRequestMib int64  `json:"ephemeralStorageRequestMib"`
 	ImagePreparationSeconds    *int64 `json:"imagePreparationSeconds,omitempty"`
+	ImagePullSeconds           *int64 `json:"imagePullSeconds,omitempty"`
 	MemoryLimitMib             int64  `json:"memoryLimitMib"`
 	MemoryRequestMib           int64  `json:"memoryRequestMib"`
+	ModelRequestSeconds        *int64 `json:"modelRequestSeconds,omitempty"`
 	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
+	ResultTransferSeconds      *int64 `json:"resultTransferSeconds,omitempty"`
+	StopSeconds                *int64 `json:"stopSeconds,omitempty"`
+	TerminalReportSeconds      *int64 `json:"terminalReportSeconds,omitempty"`
+	ToolSeconds                *int64 `json:"toolSeconds,omitempty"`
 	TurnSeconds                *int64 `json:"turnSeconds,omitempty"`
 
 	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
-	WorkspaceCommands *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
-	WorkspaceLimits   *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
+	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
+	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
 }
 
 // RuntimeResourcePolicyInput Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
 type RuntimeResourcePolicyInput struct {
+	CheckpointSeconds          *int64 `json:"checkpointSeconds,omitempty"`
+	CommandSeconds             *int64 `json:"commandSeconds,omitempty"`
 	CpuLimitMilli              *int64 `json:"cpuLimitMilli,omitempty"`
 	CpuRequestMilli            *int64 `json:"cpuRequestMilli,omitempty"`
 	EphemeralStorageLimitMib   *int64 `json:"ephemeralStorageLimitMib,omitempty"`
 	EphemeralStorageRequestMib *int64 `json:"ephemeralStorageRequestMib,omitempty"`
 	ImagePreparationSeconds    *int64 `json:"imagePreparationSeconds,omitempty"`
+	ImagePullSeconds           *int64 `json:"imagePullSeconds,omitempty"`
 	MemoryLimitMib             *int64 `json:"memoryLimitMib,omitempty"`
 	MemoryRequestMib           *int64 `json:"memoryRequestMib,omitempty"`
+	ModelRequestSeconds        *int64 `json:"modelRequestSeconds,omitempty"`
 	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
+	ResultTransferSeconds      *int64 `json:"resultTransferSeconds,omitempty"`
+	StopSeconds                *int64 `json:"stopSeconds,omitempty"`
+	TerminalReportSeconds      *int64 `json:"terminalReportSeconds,omitempty"`
+	ToolSeconds                *int64 `json:"toolSeconds,omitempty"`
 	TurnSeconds                *int64 `json:"turnSeconds,omitempty"`
 
 	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
-	WorkspaceCommands *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
-	WorkspaceLimits   *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
+	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
+	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
 }
 
 // RuntimeResourceScopeKind defines model for RuntimeResourceScopeKind.

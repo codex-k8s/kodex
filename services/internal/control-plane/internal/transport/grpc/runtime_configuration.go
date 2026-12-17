@@ -249,7 +249,16 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	if overrides := input.GetResourceOverrides(); overrides != nil {
 		if resources != nil && (!proto.Equal(resources.GetWorkspaceCommands(), overrides.GetWorkspaceCommands()) ||
 			!reflect.DeepEqual(resources.ImagePreparationSeconds, overrides.ImagePreparationSeconds) ||
-			!reflect.DeepEqual(resources.PodStartupSeconds, overrides.PodStartupSeconds) || !reflect.DeepEqual(resources.TurnSeconds, overrides.TurnSeconds)) {
+			!reflect.DeepEqual(resources.PodStartupSeconds, overrides.PodStartupSeconds) || !reflect.DeepEqual(resources.TurnSeconds, overrides.TurnSeconds) ||
+			!reflect.DeepEqual(resources.ImagePullSeconds, overrides.ImagePullSeconds) ||
+			!reflect.DeepEqual(resources.WorkspaceInitSeconds, overrides.WorkspaceInitSeconds) ||
+			!reflect.DeepEqual(resources.ModelRequestSeconds, overrides.ModelRequestSeconds) ||
+			!reflect.DeepEqual(resources.ToolSeconds, overrides.ToolSeconds) ||
+			!reflect.DeepEqual(resources.CommandSeconds, overrides.CommandSeconds) ||
+			!reflect.DeepEqual(resources.StopSeconds, overrides.StopSeconds) ||
+			!reflect.DeepEqual(resources.CheckpointSeconds, overrides.CheckpointSeconds) ||
+			!reflect.DeepEqual(resources.ResultTransferSeconds, overrides.ResultTransferSeconds) ||
+			!reflect.DeepEqual(resources.TerminalReportSeconds, overrides.TerminalReportSeconds)) {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
 		}
 		resources, _ = resolveEnvironmentResourceOverrides(overrides)
@@ -283,7 +292,16 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 		ManagedWorkspace: input.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
 			ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
-			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
+			ImagePullSeconds:      resources.ImagePullSeconds,
+			WorkspaceInitSeconds:  resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:   resources.ModelRequestSeconds,
+			ToolSeconds:           resources.ToolSeconds,
+			CommandSeconds:        resources.CommandSeconds,
+			StopSeconds:           resources.StopSeconds,
+			CheckpointSeconds:     resources.CheckpointSeconds,
+			ResultTransferSeconds: resources.ResultTransferSeconds,
+			TerminalReportSeconds: resources.TerminalReportSeconds,
+			WorkspaceLimits:       workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
 			EphemeralStorageRequestMiB: resources.GetEphemeralStorageRequestMib(),
@@ -309,6 +327,15 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 	}
 	resources := &controlplanev1.RuntimeResourcePolicy{
 		ImagePreparationSeconds: input.ImagePreparationSeconds, PodStartupSeconds: input.PodStartupSeconds, TurnSeconds: input.TurnSeconds,
+		ImagePullSeconds:           input.ImagePullSeconds,
+		WorkspaceInitSeconds:       input.WorkspaceInitSeconds,
+		ModelRequestSeconds:        input.ModelRequestSeconds,
+		ToolSeconds:                input.ToolSeconds,
+		CommandSeconds:             input.CommandSeconds,
+		StopSeconds:                input.StopSeconds,
+		CheckpointSeconds:          input.CheckpointSeconds,
+		ResultTransferSeconds:      input.ResultTransferSeconds,
+		TerminalReportSeconds:      input.TerminalReportSeconds,
 		CpuRequestMilli:            resolve("cpuRequestMilli", input.CpuRequestMilli, defaults.CPURequestMilli),
 		CpuLimitMilli:              resolve("cpuLimitMilli", input.CpuLimitMilli, defaults.CPULimitMilli),
 		MemoryRequestMib:           resolve("memoryRequestMib", input.MemoryRequestMib, defaults.MemoryRequestMiB),

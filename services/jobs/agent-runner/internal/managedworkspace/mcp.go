@@ -230,7 +230,7 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid workspace MCP id", http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds)*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, handler.store.input.EnvironmentPolicy.Resources.ToolSeconds))
 		handler.calls.Lock()
 		if handler.pending == nil {
 			handler.pending = map[string]context.CancelFunc{}
@@ -390,7 +390,7 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errExecutor
 		}
 		request := ExecutorRequest{Action: "RUN", Binding: handler.store.input.InputDigest, Command: params.Command, Arguments: params.Arguments, Directory: params.Directory, TimeoutSeconds: params.Timeout}
-		if !validCommandArguments(request) {
+		if !validCommandArguments(request) || request.TimeoutSeconds > handler.store.input.EnvironmentPolicy.Resources.CommandTimeoutSeconds() {
 			return nil, errExecutor
 		}
 		commandResult, commandErr := handler.execute(ctx, request)
@@ -446,7 +446,14 @@ func (handler *Handler) Ready(ctx context.Context) error {
 	if !policy.Expanded() {
 		commands = runtimecontract.RuntimeWorkspaceSelectedCommands(handler.store.input)
 	}
-	result, err := handler.execute(ctx, ExecutorRequest{Action: "INITIALIZE", Binding: handler.store.input.InputDigest, Commands: commands, Policy: policy})
+	init := ExecutorRequest{Action: "INITIALIZE", Binding: handler.store.input.InputDigest, Commands: commands, Policy: policy}
+	if limit := handler.store.input.EnvironmentPolicy.Resources.CommandTimeoutSeconds(); limit < maximumCommandSeconds {
+		if limit < 1 {
+			return errExecutor
+		}
+		init.CommandLimitSeconds = limit
+	}
+	result, err := handler.execute(ctx, init)
 	if err != nil || result.Status != "READY" {
 		return errExecutor
 	}

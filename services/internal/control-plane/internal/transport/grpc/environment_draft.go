@@ -171,6 +171,15 @@ func castEnvironmentDraft(input *entity.RuntimeEnvironmentDraft) *controlplanev1
 			}
 			specification.Policy.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
 				ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
+				ImagePullSeconds:           resources.ImagePullSeconds,
+				WorkspaceInitSeconds:       resources.WorkspaceInitSeconds,
+				ModelRequestSeconds:        resources.ModelRequestSeconds,
+				ToolSeconds:                resources.ToolSeconds,
+				CommandSeconds:             resources.CommandSeconds,
+				StopSeconds:                resources.StopSeconds,
+				CheckpointSeconds:          resources.CheckpointSeconds,
+				ResultTransferSeconds:      resources.ResultTransferSeconds,
+				TerminalReportSeconds:      resources.TerminalReportSeconds,
 				CpuRequestMilli:            present("cpuRequestMilli", &resources.CpuRequestMilli),
 				CpuLimitMilli:              present("cpuLimitMilli", &resources.CpuLimitMilli),
 				MemoryRequestMib:           present("memoryRequestMib", &resources.MemoryRequestMib),

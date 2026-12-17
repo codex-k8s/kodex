@@ -142,7 +142,16 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 		"ephemeralStorageRequestMib": resources.EphemeralStorageRequestMiB,
 		"ephemeralStorageLimitMib":   resources.EphemeralStorageLimitMiB,
 	}
-	for key, seconds := range map[string]*int64{"imagePreparationSeconds": resources.ImagePreparationSeconds, "podStartupSeconds": resources.PodStartupSeconds, "turnSeconds": resources.TurnSeconds} {
+	for key, seconds := range map[string]*int64{"imagePreparationSeconds": resources.ImagePreparationSeconds, "podStartupSeconds": resources.PodStartupSeconds, "turnSeconds": resources.TurnSeconds,
+		"imagePullSeconds":      resources.ImagePullSeconds,
+		"workspaceInitSeconds":  resources.WorkspaceInitSeconds,
+		"modelRequestSeconds":   resources.ModelRequestSeconds,
+		"toolSeconds":           resources.ToolSeconds,
+		"commandSeconds":        resources.CommandSeconds,
+		"stopSeconds":           resources.StopSeconds,
+		"checkpointSeconds":     resources.CheckpointSeconds,
+		"resultTransferSeconds": resources.ResultTransferSeconds,
+		"terminalReportSeconds": resources.TerminalReportSeconds} {
 		if seconds != nil {
 			resourceInput[key] = *seconds
 		}

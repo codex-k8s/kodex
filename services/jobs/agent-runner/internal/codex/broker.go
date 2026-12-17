@@ -684,6 +684,14 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 			http.Error(writer, "invalid managed native tool identity", http.StatusBadRequest)
 			return
 		}
+		// Только подтверждённый вызов инструмента имеет привязку nativeMCPResponse.
+		// Сроки инициализации, чтения каталога и доступа к документам остаются отдельными.
+		if _, tool := request.Context().Value(nativeMCPResponseKey{}).(nativeMCPResponse); tool && input.EnvironmentPolicy.Resources.ToolSeconds != nil {
+			limit := runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, input.EnvironmentPolicy.Resources.ToolSeconds)
+			call, cancel := context.WithTimeout(request.Context(), limit)
+			defer cancel()
+			request = request.WithContext(call)
+		}
 		if request.URL.Path == "/workspace/mcp" && runtimecontract.RuntimeWorkspaceToolsAvailable(input) &&
 			request.Method == http.MethodPost && request.URL.RawQuery == "" && subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) == 1 {
 			reverse.ServeHTTP(writer, request)

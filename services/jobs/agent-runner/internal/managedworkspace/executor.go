@@ -49,14 +49,17 @@ var errExecutor = errors.New("managed workspace command is unavailable")
 // ExecutorRequest — закрытый role-to-executor protocol. Initialization и quiescence принадлежат
 // доверенному lifecycle; model data ограничены аргументами RUN.
 type ExecutorRequest struct {
-	Policy         *runtimecontract.RuntimeWorkspaceCommands `json:"policy,omitempty"`
-	Action         string                                    `json:"action"`
-	Binding        string                                    `json:"binding"`
-	Commands       []string                                  `json:"commands,omitempty"`
-	Command        string                                    `json:"command,omitempty"`
-	Arguments      []string                                  `json:"arguments,omitempty"`
-	Directory      string                                    `json:"directory,omitempty"`
-	TimeoutSeconds int                                       `json:"timeout_seconds,omitempty"`
+	// CommandLimitSeconds pins a narrower ceiling only on trusted initialization. Zero preserves the existing cap.
+	// CommandLimitSeconds закрепляет сниженный предел только при доверенной инициализации. Ноль сохраняет исходный предел.
+	CommandLimitSeconds int                                       `json:"command_limit_seconds,omitempty"`
+	Policy              *runtimecontract.RuntimeWorkspaceCommands `json:"policy,omitempty"`
+	Action              string                                    `json:"action"`
+	Binding             string                                    `json:"binding"`
+	Commands            []string                                  `json:"commands,omitempty"`
+	Command             string                                    `json:"command,omitempty"`
+	Arguments           []string                                  `json:"arguments,omitempty"`
+	Directory           string                                    `json:"directory,omitempty"`
+	TimeoutSeconds      int                                       `json:"timeout_seconds,omitempty"`
 }
 
 // CommandResult distinguishes observed exit, timeout and unknown outcomes. It never implies
@@ -96,14 +99,15 @@ func (output *cappedOutput) Write(value []byte) (int, error) {
 // commandExecutor сериализует команды и владеет одной immutable initialization. Production
 // instance — PID 1 собственного container PID namespace без credential mounts.
 type commandExecutor struct {
-	mu        sync.Mutex
-	lifecycle context.Context
-	binding   string
-	commands  []string
-	policy    *runtimecontract.RuntimeWorkspaceCommands
-	closed    bool
-	cleanup   func() error
-	probe     func(context.Context) error
+	commandLimitSeconds int
+	mu                  sync.Mutex
+	lifecycle           context.Context
+	binding             string
+	commands            []string
+	policy              *runtimecontract.RuntimeWorkspaceCommands
+	closed              bool
+	cleanup             func() error
+	probe               func(context.Context) error
 }
 
 // executorIdentity verifies the private PID-1/UID/GID boundary before any namespace-wide kill.
@@ -371,7 +375,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "INITIALIZE" {
-		if !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
+		if request.CommandLimitSeconds < 0 || request.CommandLimitSeconds > maximumCommandSeconds || !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
 			return CommandResult{}, errExecutor
 		}
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -382,7 +386,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 				return CommandResult{}, errExecutor
 			}
 		}
-		if executor.binding != "" && (executor.binding != request.Binding || !slices.Equal(executor.commands, request.Commands) || !sameCommandPolicy(executor.policy, request.Policy)) {
+		if executor.binding != "" && (executor.binding != request.Binding || executor.commandLimitSeconds != request.CommandLimitSeconds || !slices.Equal(executor.commands, request.Commands) || !sameCommandPolicy(executor.policy, request.Policy)) {
 			return CommandResult{}, errExecutor
 		}
 		if executor.binding == "" && (executor.probe == nil || executor.probe(ctx) != nil) {
@@ -390,13 +394,14 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 			return CommandResult{}, errExecutor
 		}
 		executor.binding = request.Binding
+		executor.commandLimitSeconds = request.CommandLimitSeconds
 		executor.commands = slices.Clone(request.Commands)
 		if request.Policy != nil {
 			executor.policy = &runtimecontract.RuntimeWorkspaceCommands{Mode: request.Policy.Mode, DeniedCommands: slices.Clone(request.Policy.DeniedCommands)}
 		}
 		return CommandResult{Status: "READY", ExitCode: 0}, nil
 	}
-	if request.Policy != nil || len(request.Commands) != 0 {
+	if request.CommandLimitSeconds != 0 || request.Policy != nil || len(request.Commands) != 0 {
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" && executor.binding == "" {
@@ -418,7 +423,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		}
 		return CommandResult{}, errExecutor
 	}
-	if request.Action != "RUN" || !executor.policy.Allows(request.Command, executor.commands) || !validCommandArguments(request) {
+	if request.Action != "RUN" || executor.commandLimitSeconds > 0 && request.TimeoutSeconds > executor.commandLimitSeconds || !executor.policy.Allows(request.Command, executor.commands) || !validCommandArguments(request) {
 		return CommandResult{}, errExecutor
 	}
 	request.Policy = executor.policy

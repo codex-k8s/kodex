@@ -418,14 +418,32 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	managedWorkspace := input.GetManagedWorkspace()
 	result := &generated.RuntimeEnvironmentPolicyInput{ManagedWorkspace: &managedWorkspace, Resources: generated.RuntimeResourcePolicyInput{
 		ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
-		CpuRequestMilli: &resources.CpuRequestMilli, CpuLimitMilli: &resources.CpuLimitMilli, MemoryRequestMib: &resources.MemoryRequestMib, MemoryLimitMib: &resources.MemoryLimitMib,
+		ImagePullSeconds:      resources.ImagePullSeconds,
+		WorkspaceInitSeconds:  resources.WorkspaceInitSeconds,
+		ModelRequestSeconds:   resources.ModelRequestSeconds,
+		ToolSeconds:           resources.ToolSeconds,
+		CommandSeconds:        resources.CommandSeconds,
+		StopSeconds:           resources.StopSeconds,
+		CheckpointSeconds:     resources.CheckpointSeconds,
+		ResultTransferSeconds: resources.ResultTransferSeconds,
+		TerminalReportSeconds: resources.TerminalReportSeconds,
+		CpuRequestMilli:       &resources.CpuRequestMilli, CpuLimitMilli: &resources.CpuLimitMilli, MemoryRequestMib: &resources.MemoryRequestMib, MemoryLimitMib: &resources.MemoryLimitMib,
 		EphemeralStorageRequestMib: &resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: &resources.EphemeralStorageLimitMib,
 	}, Volumes: []generated.RuntimeVolumeInput{}, NetworkDestinations: []generated.RuntimeNetworkDestination{},
 		WebAccess: generated.RuntimeWebAccess{Mode: generated.RuntimeWebAccessMode("NONE"), Rules: []generated.RuntimeWebAccessRule{}}}
 	if overrides := input.GetResourceOverrides(); overrides != nil {
 		result.Resources = generated.RuntimeResourcePolicyInput{
 			ImagePreparationSeconds: overrides.ImagePreparationSeconds, PodStartupSeconds: overrides.PodStartupSeconds, TurnSeconds: overrides.TurnSeconds,
-			CpuRequestMilli: overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
+			ImagePullSeconds:      overrides.ImagePullSeconds,
+			WorkspaceInitSeconds:  overrides.WorkspaceInitSeconds,
+			ModelRequestSeconds:   overrides.ModelRequestSeconds,
+			ToolSeconds:           overrides.ToolSeconds,
+			CommandSeconds:        overrides.CommandSeconds,
+			StopSeconds:           overrides.StopSeconds,
+			CheckpointSeconds:     overrides.CheckpointSeconds,
+			ResultTransferSeconds: overrides.ResultTransferSeconds,
+			TerminalReportSeconds: overrides.TerminalReportSeconds,
+			CpuRequestMilli:       overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
 			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
 			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,
 		}

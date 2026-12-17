@@ -574,6 +574,8 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 		displayStartupDeadline = turnDeadline
 	}
 	startupPhase := "WORKLOAD_STARTING"
+	substeps := startupClock{remaining: make(map[string]time.Duration)}
+	resources := input.EnvironmentPolicy.Resources
 	admission := execution
 	if waitingPod != nil {
 		startupPhase = waitingSchedulerPhase
@@ -603,7 +605,7 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 		case <-startupExpired:
 			// The original projection deadline cannot be renewed into permission to wait indefinitely.
 			// Исходный срок проекции не продлевается в разрешение на бесконечное ожидание.
-			stop, stopCancel := context.WithTimeout(context.WithoutCancel(parent), runtime.config.RequestTimeout)
+			stop, stopCancel := context.WithTimeout(context.WithoutCancel(parent), runtimecontract.ShorterTimeout(runtime.config.RequestTimeout, resources.StopSeconds))
 			stopErr := runtime.turns.StopTurn(stop, input.LeaseRef)
 			stopCancel()
 			if stopErr != nil {
@@ -680,14 +682,22 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 			request, cancelRequest := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 			observation, err := runtime.turns.ObserveTurnPod(request, input, warmExecution)
 			cancelRequest()
+			if startupExpired != nil && substeps.expired(time.Now()) {
+				continue
+			}
 			if err == nil && observation.State == "STARTING" && startupExpired != nil {
 				phase := observation.DiagnosticCode
 				if phase == "" {
 					phase = "WORKLOAD_STARTING"
 				}
+				changed := substeps.phase != phase
+				phaseDeadline := substeps.observe(phase, time.Now(), displayStartupDeadline, resources)
+				if changed {
+					startup.Reset(max(time.Until(phaseDeadline), time.Nanosecond))
+				}
 				if phase != startupPhase {
 					progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
-					if runtime.progress(progress, input, phase, displayStartupDeadline) == nil {
+					if runtime.progress(progress, input, phase, phaseDeadline) == nil {
 						startupPhase = phase
 					}
 					cancelProgress()
@@ -727,7 +737,7 @@ func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.R
 				runtime.deliverFailureCompletion(context.WithoutCancel(parent), input, runtimecontract.InitializationFailureCode, terminalDiagnostic, terminalInitialization)
 				return
 			}
-			if time.Since(terminalObservedAt) < runtime.terminalGrace {
+			if time.Since(terminalObservedAt) < runtimecontract.ShorterTimeout(runtime.terminalGrace, resources.TerminalReportSeconds) {
 				if observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic ||
 					(observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic && terminalDiagnostic != workload.TurnPodMemoryDiagnostic) {
 					terminalDiagnostic = observation.DiagnosticCode
@@ -771,20 +781,21 @@ func (runtime *runtime) drainTurn(parent context.Context, input runtimecontract.
 	default:
 	}
 	base := context.WithoutCancel(parent)
-	stop, cancelStop := context.WithTimeout(base, runtime.config.RequestTimeout)
+	stop, cancelStop := context.WithTimeout(base, runtimecontract.ShorterTimeout(runtime.config.RequestTimeout, input.EnvironmentPolicy.Resources.StopSeconds))
 	err := runtime.turns.StopTurn(stop, input.LeaseRef)
 	cancelStop()
 	if err != nil {
 		runtime.logger.WarnContext(base, "runtime graceful stop failed", "error_class", "kubernetes")
 	}
-	timer := time.NewTimer(runtime.terminalGrace)
+	grace := runtimecontract.ShorterTimeout(runtime.terminalGrace, input.EnvironmentPolicy.Resources.TerminalReportSeconds)
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	renew := time.NewTicker(runtime.config.LeaseRenewInterval)
 	defer renew.Stop()
 	expiry := time.NewTimer(time.Hour)
 	defer expiry.Stop()
 	expired := resetLeaseExpiry(expiry, confirmedUntil)
-	drain, cancelDrain := context.WithTimeout(base, runtime.terminalGrace)
+	drain, cancelDrain := context.WithTimeout(base, grace)
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
