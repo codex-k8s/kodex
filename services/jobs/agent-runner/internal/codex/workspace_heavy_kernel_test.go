@@ -78,7 +78,7 @@ func TestProviderHeavyWorkspaceKernel(t *testing.T) {
 		return guard
 	})
 	t.Logf("synthetic kind=%s normalization_ms=%d max_files=%d max_bytes=%d budget_ms=%d", kind, time.Since(started).Milliseconds(), runtimecontract.RuntimeWorkspaceMaximumFiles, runtimecontract.RuntimeWorkspaceWritableBytes, workspaceAccessBudget.Milliseconds())
-	if kind == "clean" {
+	if kind == "clean" || kind == "dependency-link" {
 		if guard != nil || got.Outcome != "SUCCEEDED" || entries < 7000 || entries > runtimecontract.RuntimeWorkspaceMaximumFiles || bytes > runtimecontract.RuntimeWorkspaceWritableBytes {
 			t.Fatal("valid heavy fixture rejected")
 		}
@@ -129,7 +129,7 @@ func buildHeavyWorkspaceFixture(t *testing.T, root, kind string) {
 		t.Fatal("prepare private synthetic dependency cache")
 	}
 	count := 100
-	if kind == "clean" {
+	if kind == "clean" || kind == "dependency-link" {
 		count = 7000
 	} else if kind == "count" {
 		count = 10001
@@ -151,13 +151,24 @@ func buildHeavyWorkspaceFixture(t *testing.T, root, kind string) {
 			t.Fatal("prepare synthetic byte quota overflow")
 		}
 	}
-	if kind == "symlink" && os.Symlink("object-00000.cache", filepath.Join(cache, "dependency-link")) != nil {
-		t.Fatal("prepare synthetic dependency symlink")
-	}
 	for index, size := range []int{899757, 21792, 100000, 60000, 60000, 40000, 20000} {
 		body := []byte(strings.Repeat(string(rune('a'+index)), size))
 		if os.WriteFile(filepath.Join(root, ".kodex/outbox", fmt.Sprintf("output-%d.txt", index)), body, 0o600) != nil {
 			t.Fatal("prepare seven synthetic flat outbox files")
+		}
+	}
+	// Обе цели существуют. Отказ должен зависеть от выхода за пределы work.
+	if kind == "dependency-link" || kind == "symlink" {
+		target := "object-00000.cache"
+		if kind == "symlink" {
+			target = "../../.kodex/outbox/output-0.txt"
+		}
+		link := filepath.Join(cache, "dependency-link")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal("prepare synthetic dependency symlink")
+		}
+		if info, err := os.Stat(link); err != nil || !info.Mode().IsRegular() {
+			t.Fatal("synthetic symlink target is unavailable")
 		}
 	}
 }
