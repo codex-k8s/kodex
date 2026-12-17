@@ -1,3 +1,8 @@
+import {
+  githubConfiguredScope,
+  type GitHubRepositoryChoice,
+  type GitHubScopeKind,
+} from "@/shared/api/github-configured-scope";
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import {
   commandIntegrationConnection,
@@ -11,12 +16,9 @@ import { etag, mutate } from "@/shared/api/mutation";
 import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import { canEditIntegrationConnection } from "./ui/model";
 import {
-  githubConfiguredScope,
   githubDiscoveryView,
   githubScopeConfiguration,
   toggleGitHubRepository,
-  type GitHubRepositoryChoice,
-  type GitHubScopeKind,
 } from "./github-repository-scope";
 
 function waitForTest(signal: AbortSignal): Promise<void> {

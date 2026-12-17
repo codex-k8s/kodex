@@ -45,10 +45,8 @@ import SSHIdentitySetupPanel from "@/features/integrations/ui/SSHIdentitySetupPa
 import IntegrationCredentialField from "@/features/integrations/ui/IntegrationCredentialField.vue";
 import { usesMultilineSSHCredential } from "@/features/integrations/credential-input";
 import { githubSetupText } from "@/features/integrations/github-setup-text";
-import {
-  githubConfiguredScope,
-  isScopedGitHubConnection,
-} from "@/features/integrations/github-repository-scope";
+import { githubConfiguredScope } from "@/shared/api/github-configured-scope";
+import { isScopedGitHubConnection } from "@/features/integrations/github-repository-scope";
 import GitHubRepositoryScopeSelector from "@/features/integrations/ui/GitHubRepositoryScopeSelector.vue";
 import PersonalApprovalConsentsPanel from "@/features/integrations/ui/PersonalApprovalConsentsPanel.vue";
 import { configurableApprovalOperations } from "@/features/integrations/operation-approval";

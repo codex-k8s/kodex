@@ -4,6 +4,8 @@ import { createSSRApp, h, type ComputedRef, type Ref } from "vue";
 import { renderToString } from "@vue/server-renderer";
 import { createI18n } from "vue-i18n";
 import Preview from "./GitSourcePreview.vue";
+import * as git from "./git-source";
+import type { IntegrationConnection } from "@/shared/api/generated/openapi/types.gen";
 import Panel from "./GitSourcePanel.vue";
 
 const preview = {
@@ -93,6 +95,72 @@ describe("проверка внешнего пакета до публикаци
       expect(state.open.value).toBe(false);
       expect(state.problem.value.status).toBe(503);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("перепроверяет область после выбора и не записывает попытку при отзыве доступа", async () => {
+    const setItem = vi.fn();
+    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem });
+    const read = vi.spyOn(git, "gitSourceConnection");
+    const execute = vi.spyOn(git, "executeGitSource");
+    try {
+      const state = (await captureSetupState(
+        Panel,
+        (app) => app.use(translations()),
+        {
+          configuration: {
+            ref: "cfg",
+            kind: "INTEGRATION_DEFINITION",
+            managedBy: "UI",
+            version: 1,
+          },
+        },
+      )) as {
+        repository: Ref<string>;
+        refName: Ref<string>;
+        path: Ref<string>;
+        connectionOption: (item: IntegrationConnection) => {
+          disabled: boolean;
+        };
+        selected: Ref<unknown>;
+        selectionIssue: ComputedRef<string | undefined>;
+        run: (action: "configure") => Promise<void>;
+      };
+      const item = {
+        ref: "connect_one",
+        version: 1,
+        definitionKey: "github",
+        name: "GitHub",
+        credentialPolicy: "PROJECT_SHARED",
+        credentialsConfigured: true,
+        state: "CONNECTED",
+        publicConfiguration: { owner: "team", repository: "packages" },
+      } as IntegrationConnection;
+      state.path.value = "example/package.json";
+      state.refName.value = preview.commitSha;
+      state.repository.value = "team/other";
+      expect(state.connectionOption(item).disabled).toBe(true);
+      state.repository.value = "team/packages";
+      const choice = state.connectionOption(item);
+      expect(choice.disabled).toBe(false);
+      state.selected.value = choice;
+      state.repository.value = "other/packages";
+      await state.run("configure");
+      expect(state.selectionIssue.value).toBe("gitSource.otherRepository");
+      expect(read).not.toHaveBeenCalled();
+      state.repository.value = "team/packages";
+      read.mockResolvedValueOnce({
+        ...item,
+        version: 2,
+        publicConfiguration: { owner: "team", repository: "other" },
+      });
+      await state.run("configure");
+      expect(read).toHaveBeenCalledOnce();
+      expect(state.selectionIssue.value).toBe("gitSource.otherRepository");
+      expect(setItem).not.toHaveBeenCalled();
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
   });

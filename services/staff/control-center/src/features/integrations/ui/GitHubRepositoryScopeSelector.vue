@@ -6,10 +6,8 @@ import type {
   IntegrationConnection,
   PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
-import {
-  githubConfiguredScope,
-  useGitHubRepositoryScope,
-} from "../github-repository-scope";
+import { githubConfiguredScope } from "@/shared/api/github-configured-scope";
+import { useGitHubRepositoryScope } from "../github-repository-scope";
 import { useGitHubSharedRepositoryScope } from "../github-shared-repository-scope";
 import { githubSetupText } from "../github-setup-text";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";

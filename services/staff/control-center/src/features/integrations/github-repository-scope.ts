@@ -1,3 +1,9 @@
+import {
+  githubConfiguredScope,
+  type GitHubRepositoryChoice,
+  type GitHubScopeKind,
+  githubRepositoryNamePattern,
+} from "@/shared/api/github-configured-scope";
 import { computed, onScopeDispose, ref, watch, type Ref } from "vue";
 import {
   getIntegrationConnection,
@@ -18,13 +24,6 @@ import { unwrap, asProblem, type AppProblem } from "@/shared/api/problem";
 import { isRecord } from "@/shared/lib/exact-object";
 import { canEditIntegrationConnection } from "./ui/model";
 
-const namePattern = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
-export type GitHubRepositoryChoice = Pick<
-  GitHubDiscoveredRepository,
-  "id" | "fullName"
->;
-export type GitHubScopeKind = "ALL_ACCESSIBLE" | "SELECTED";
-
 export function isScopedGitHubConnection(
   connection: IntegrationConnection,
 ): boolean {
@@ -33,33 +32,6 @@ export function isScopedGitHubConnection(
     (connection.publicConfiguration.scope_kind === "ALL_ACCESSIBLE" ||
       connection.publicConfiguration.scope_kind === "SELECTED")
   );
-}
-
-export function githubConfiguredScope(configuration: Record<string, unknown>) {
-  const kind: GitHubScopeKind =
-    configuration.scope_kind === "SELECTED" ? "SELECTED" : "ALL_ACCESSIBLE";
-  const repositories: GitHubRepositoryChoice[] = [];
-  if (kind === "SELECTED" && typeof configuration.repositories === "string") {
-    try {
-      const source: unknown = JSON.parse(configuration.repositories);
-      if (Array.isArray(source) && source.length <= 100) {
-        for (const repo of source) {
-          if (
-            isRecord(repo) &&
-            typeof repo.id === "number" &&
-            Number.isSafeInteger(repo.id) &&
-            repo.id > 0 &&
-            typeof repo.full_name === "string" &&
-            namePattern.test(repo.full_name)
-          )
-            repositories.push({ id: repo.id, fullName: repo.full_name });
-        }
-      }
-    } catch {
-      // The exact API still validates scope before accepting writes.
-    }
-  }
-  return { kind, repositories };
 }
 
 export function githubScopeConfiguration(
@@ -100,7 +72,7 @@ export function githubDiscoveryView(
     !Number.isSafeInteger(value.identityId) ||
     value.identityId < 1 ||
     typeof value.login !== "string" ||
-    !namePattern.test(`${value.login}/identity`) ||
+    !githubRepositoryNamePattern.test(`${value.login}/identity`) ||
     typeof value.page !== "number" ||
     !Number.isSafeInteger(value.page) ||
     value.page < 1 ||
@@ -122,7 +94,7 @@ export function githubDiscoveryView(
       !Number.isSafeInteger(repo.id) ||
       repo.id < 1 ||
       typeof repo.fullName !== "string" ||
-      !namePattern.test(repo.fullName) ||
+      !githubRepositoryNamePattern.test(repo.fullName) ||
       repo.fullName.split("/").some((part) => part === "." || part === "..") ||
       (repo.ownerKind !== "User" && repo.ownerKind !== "Organization") ||
       typeof repo.private !== "boolean" ||

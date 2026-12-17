@@ -371,6 +371,8 @@ const ru = {
     resourceScope: "Область доступа",
     defaultApproval: "Согласование по умолчанию",
     externalPackages: "Пакеты из GitHub",
+    otherRepository: "У подключения нет доступа к репозиторию.",
+    explicitScope: "Нужны список репозиториев и служебная запись.",
     requiresGitHub: "Для этого пакета выберите подключение GitHub.",
     packageHelp:
       "Подставить репозиторий codex-k8s/kodex-integrations и путь к файлу. Выберите подключение GitHub и укажите проверенный коммит.",
@@ -6448,6 +6450,8 @@ const en = {
     resourceScope: "Resource scope",
     defaultApproval: "Default approval",
     externalPackages: "Packages from GitHub",
+    otherRepository: "Repository outside the connection scope.",
+    explicitScope: "Select specific repositories and configure a service identity.",
     requiresGitHub: "Select a GitHub connection for this package.",
     packageHelp:
       "Fill in the codex-k8s/kodex-integrations repository and file path. Select a GitHub connection and enter a reviewed commit.",

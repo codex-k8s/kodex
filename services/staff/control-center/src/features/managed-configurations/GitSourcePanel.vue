@@ -10,6 +10,7 @@ import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import GitSourcePreview from "./GitSourcePreview.vue";
+import { gitSourceRestriction, gitSourceScope } from "./git-source-scope";
 import { previewPackagePin } from "./git-package";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import {
@@ -36,7 +37,11 @@ const working = ref(false);
 const awaitingRead = ref(false);
 const problem = ref<AppProblem>();
 const pending = ref<GitSourceAttempt>();
-const selected = ref<AsyncEntityOption>();
+type GitOption = AsyncEntityOption & {
+  repositories?: string[];
+  unavailable?: string;
+};
+const selected = ref<GitOption>();
 const repository = ref("");
 const refName = ref("");
 const path = ref("");
@@ -53,6 +58,11 @@ const selectedGitHubPackage = computed(
     usesPreview.value &&
     repository.value === packageRepository &&
     path.value === presetPath.value,
+);
+const selectionIssue = computed(
+  () =>
+    selected.value?.unavailable ??
+    gitSourceRestriction(selected.value?.repositories, repository.value),
 );
 function selectPackage(packagePath: string): void {
   if (!usesPreview.value || locked.value || props.disabled) return;
@@ -155,6 +165,42 @@ onBeforeUnmount(() => {
   controller.abort();
   emit("busy", false);
 });
+function connectionOption(item: IntegrationConnection): GitOption {
+  const provider = item.definitionKey;
+  const repositories = usesPreview.value ? gitSourceScope(item) : undefined;
+  let unavailable: string | undefined;
+  if (selectedGitHubPackage.value && provider !== "github") {
+    unavailable = "gitSource.requiresGitHub";
+  } else if (provider !== "github" && provider !== "gitlab") {
+    unavailable = "gitSource.providerOnly";
+  } else if (
+    usesPreview.value &&
+    item.credentialPolicy === "INITIATOR_REQUIRED"
+  ) {
+    unavailable = "gitSource.sharedConnectionRequired";
+  } else if (
+    usesPreview.value &&
+    (item.state !== "CONNECTED" || !item.credentialsConfigured)
+  ) {
+    unavailable = "gitSource.connectionUnavailable";
+  }
+  const issue =
+    unavailable ?? gitSourceRestriction(repositories, repository.value);
+  return {
+    ref: item.ref,
+    title: item.name,
+    description:
+      provider === "github"
+        ? "GitHub"
+        : provider === "gitlab"
+          ? "GitLab"
+          : provider,
+    repositories,
+    unavailable,
+    disabled: !!issue,
+    disabledReason: issue && t(issue),
+  };
+}
 async function connections(
   query: string,
   cursor: string | undefined,
@@ -163,38 +209,7 @@ async function connections(
 ) {
   const result = await gitSourceConnections(query, cursor, signal, pageSize);
   return {
-    items: result.items.map((item) => {
-      const provider = item.definitionKey;
-      const supported = provider === "github" || provider === "gitlab";
-      let disabledReason: string | undefined;
-      if (selectedGitHubPackage.value && provider !== "github") {
-        disabledReason = t("gitSource.requiresGitHub");
-      } else if (!supported) {
-        disabledReason = t("gitSource.providerOnly");
-      } else if (
-        usesPreview.value &&
-        item.credentialPolicy === "INITIATOR_REQUIRED"
-      ) {
-        disabledReason = t("gitSource.sharedConnectionRequired");
-      } else if (
-        usesPreview.value &&
-        (item.state !== "CONNECTED" || !item.credentialsConfigured)
-      ) {
-        disabledReason = t("gitSource.connectionUnavailable");
-      }
-      return {
-        ref: item.ref,
-        title: item.name,
-        description:
-          provider === "github"
-            ? "GitHub"
-            : provider === "gitlab"
-              ? "GitLab"
-              : provider,
-        disabled: !!disabledReason,
-        disabledReason,
-      };
-    }),
+    items: result.items.map(connectionOption),
     nextPageToken: result.nextPageToken,
   };
 }
@@ -210,18 +225,14 @@ async function run(
       if (action === "apply") {
         attempt = prepareGitSourceApply(props.configuration);
       } else if (action === "configure") {
-        if (!selected.value)
-          throw new Error("Git source connection is required");
+        if (!selected.value || selectionIssue.value) return;
         const connection = await gitSourceConnection(
           selected.value.ref,
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        if (
-          selectedGitHubPackage.value &&
-          connection.definitionKey !== "github"
-        )
-          throw new Error("Package requires a GitHub connection");
+        selected.value = connectionOption(connection);
+        if (selectionIssue.value) return;
         attempt = prepareGitSource(props.configuration, {
           connectionRef: connection.ref,
           expectedConnectionVersion: connection.version,
@@ -438,16 +449,7 @@ async function run(
           @select="selected = $event"
           @update:model-value="!$event && (selected = undefined)"
         />
-        <p
-          v-if="
-            selectedGitHubPackage &&
-            selected &&
-            selected.description !== 'GitHub'
-          "
-          role="status"
-        >
-          {{ t("gitSource.requiresGitHub") }}
-        </p>
+        <p v-if="selectionIssue" role="status">{{ t(selectionIssue) }}</p>
         <label
           >{{ t("gitSource.repository")
           }}<input
@@ -505,7 +507,7 @@ async function run(
             disabled ||
             !selected ||
             !previewCommitValid ||
-            (selectedGitHubPackage && selected.description !== 'GitHub')
+            !!selectionIssue
           "
         >
           {{ configureLabel }}
