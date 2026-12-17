@@ -1,0 +1,248 @@
+import { effectScope, reactive, ref } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  RunEvent,
+  RunGraph,
+} from "@/shared/api/generated/openapi/types.gen";
+import {
+  runActivityFixture,
+  runActivityNodeFixture,
+} from "@/test-utils/run-activity-fixture";
+import { useLogicalRunChat } from "./logical-chat-state";
+import { workCatalogKey } from "./logical-chat-progress";
+
+const api = vi.hoisted(() => ({
+  listRuns: vi.fn(),
+  getRunGraph: vi.fn(),
+  listRunEvents:
+    vi.fn<
+      (request: {
+        query: { afterSequence: number; debug?: boolean };
+      }) => unknown
+    >(),
+}));
+const stores = vi.hoisted(() => ({ platform: vi.fn(), realtime: vi.fn() }));
+vi.mock("@/shared/api/generated/openapi/sdk.gen", () => api);
+vi.mock("@/shared/api/client", () => ({
+  requestSignal: (signal: AbortSignal) => signal,
+}));
+vi.mock("@/features/platform/store", () => ({
+  usePlatformStore: stores.platform,
+}));
+vi.mock("@/features/realtime/store", () => ({
+  useRealtimeStore: stores.realtime,
+}));
+
+function openedChat(debug = false) {
+  const anchor = runActivityFixture({
+    activitySummary: "Ход работы",
+    lastEventSequence: 0,
+  });
+  const node = runActivityNodeFixture(anchor.ref);
+  const graph: RunGraph = {
+    runRef: anchor.ref,
+    revision: 1,
+    sequence: 0,
+    nodes: [node],
+    edges: [],
+  };
+  const stream = reactive({
+    platformState: { state: "live" },
+    platformSequence: 1,
+    acquireRun: vi.fn(() => vi.fn()),
+  });
+  const page = ref([anchor]);
+  const bucket = reactive<Record<number, RunEvent>>({});
+  const cursor = reactive({ ...graph });
+  stores.platform.mockReturnValue({
+    realtimeRuns: (project?: string) => (project ? [] : page.value),
+    graphs: { [anchor.ref]: cursor },
+    events: { [anchor.ref]: bucket },
+  });
+  stores.realtime.mockReturnValue(stream);
+  const events: RunEvent[] = [];
+  const response = (data: unknown) => ({
+    data,
+    response: new Response(null, { status: 200 }),
+  });
+  api.listRuns.mockImplementation(() =>
+    response({
+      works: [
+        {
+          rootRunRef: anchor.ref,
+          latestRunRef: anchor.ref,
+          executionRootRefs: [anchor.ref],
+          projectRef: anchor.projectRef,
+          sessions: [],
+          state: anchor.state,
+        },
+      ],
+    }),
+  );
+  api.getRunGraph.mockImplementation(() =>
+    response({
+      run: { ...anchor, lastEventSequence: cursor.sequence },
+      graph: { ...cursor },
+    }),
+  );
+  api.listRunEvents.mockImplementation(
+    ({ query }: { query: { afterSequence: number } }) =>
+      response({ items: events.slice(query.afterSequence), complete: true }),
+  );
+  const active = ref(true);
+  const scope = effectScope();
+  const chat = scope.run(() =>
+    useLogicalRunChat(() =>
+      active.value
+        ? { anchor, organizationRef: "org_synthetic", ownerKey: "owner", debug }
+        : undefined,
+    ),
+  );
+  if (!chat) throw new Error("Chat scope is missing");
+  function append(type: RunEvent["type"], skip = false) {
+    const sequence = events.length + 1;
+    const event: RunEvent = {
+      ref: "evt_" + String(sequence),
+      runRef: anchor.ref,
+      sequence,
+      graphRevision: sequence + 1,
+      run: {
+        ref: anchor.ref,
+        version: sequence + 1,
+        state: "RUNNING",
+        lastEventSequence: sequence,
+        graphRevision: sequence + 1,
+        usage: anchor.usage,
+        nextActions: [],
+        gateRefs: [],
+        artifactRefs: [],
+      },
+      summary: "Текущее действие",
+      type,
+      occurredAt: anchor.createdAt,
+      node,
+      nodeRef: node.ref,
+      nodeState: node.state,
+    };
+    events.push(event);
+    if (!skip) bucket[sequence] = event;
+    cursor.sequence = sequence;
+    cursor.revision = sequence + 1;
+    stream.platformSequence++;
+    page.value = [
+      { ...anchor, version: sequence + 1, lastEventSequence: sequence },
+    ];
+  }
+  return { chat, scope, stream, append, active, anchor, page };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers();
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), { visibilityState: "visible" }),
+  );
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("Сверка истории активного чата", () => {
+  it("доставляет 25 пар событий инструмента и хода без перечитывания работы и графа", async () => {
+    const { scope, chat, append, stream } = openedChat();
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      for (let index = 0; index < 25; index++) {
+        append("TOOL_CALL_RECORDED");
+        await vi.advanceTimersByTimeAsync(4000);
+        append("TURN_PROGRESS");
+        await vi.advanceTimersByTimeAsync(4000);
+      }
+      stream.platformSequence += 50;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(chat.snapshot.value?.executions[0]?.events).toHaveLength(50);
+      expect(chat.snapshot.value?.executions[0]?.graph.sequence).toBe(50);
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      expect(api.listRunEvents).not.toHaveBeenCalled();
+      expect(stream.acquireRun).toHaveBeenCalledTimes(1);
+    } finally {
+      scope.stop();
+    }
+  });
+  it("дочитывает пропуск с последнего курсора и сверяет переходы", async () => {
+    const { scope, chat, append } = openedChat();
+    try {
+      await vi.advanceTimersByTimeAsync(20);
+      append("TURN_PROGRESS");
+      await vi.advanceTimersByTimeAsync(20);
+      append("TURN_PROGRESS", true);
+      append("TOOL_CALL_RECORDED");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRunEvents).toHaveBeenCalledTimes(1);
+      expect(api.listRunEvents.mock.calls[0]?.[0].query.afterSequence).toBe(1);
+      expect(chat.snapshot.value?.executions[0]?.events).toHaveLength(3);
+      append("DELEGATION_CREATED");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRuns).toHaveBeenCalledTimes(3);
+      expect(chat.snapshot.value?.executions[0]?.events).toHaveLength(4);
+    } finally {
+      scope.stop();
+    }
+  });
+  it("сверяет возврат и восстановление связи один раз, не обновляет закрытый чат", async () => {
+    const { scope, stream, active, page, anchor } = openedChat();
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      stream.platformState.state = "recovering";
+      await vi.advanceTimersByTimeAsync(10);
+      stream.platformState.state = "live";
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRuns).toHaveBeenCalledTimes(2);
+      page.value = [{ ...anchor, state: "SUCCEEDED" }];
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRuns).toHaveBeenCalledTimes(3);
+      window.dispatchEvent(new Event("focus"));
+      active.value = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRuns).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+    }
+  });
+  it("для отладки оставляет отдельное чтение с debug", async () => {
+    const { scope, append } = openedChat(true);
+    try {
+      await vi.advanceTimersByTimeAsync(50);
+      append("TURN_PROGRESS");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRunEvents.mock.calls[0]?.[0].query.debug).toBe(true);
+    } finally {
+      scope.stop();
+    }
+  });
+  it("ключ навигации не меняется от прогресса и событий соседнего проекта", () => {
+    const run = runActivityFixture({
+      activitySummary: "Работа",
+      lastEventSequence: 0,
+    });
+    const initial = workCatalogKey(run.projectRef, [run]);
+    expect(
+      workCatalogKey(run.projectRef, [
+        { ...run, version: 35, lastEventSequence: 33 },
+        { ...run, projectRef: "prj_other" },
+      ]),
+    ).toBe(initial);
+    expect(
+      workCatalogKey(run.projectRef, [{ ...run, title: "Новая тема" }]),
+    ).not.toBe(initial);
+    expect(
+      workCatalogKey(run.projectRef, [{ ...run, state: "CANCELLED" }]),
+    ).not.toBe(initial);
+  });
+});

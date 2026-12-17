@@ -6,6 +6,7 @@ import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { readLogicalChat, type LogicalChatSnapshot } from "./logical-chat";
+import { advanceChatProgress, workCatalogKey } from "./logical-chat-progress";
 
 interface ChatReadContext {
   anchor: Run;
@@ -30,12 +31,15 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   let request: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshPending = false;
+  let disposed = false;
   const readers = new Map<string, () => void>();
 
   async function refresh(): Promise<void> {
     const active = context.value;
     const expectedKey = key.value;
-    if (!active || !expectedKey) return;
+    if (disposed || !active || !expectedKey) return;
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     if (request) {
       refreshPending = true;
       return;
@@ -73,7 +77,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   }
 
   function scheduleRefresh(): void {
-    if (!key.value || refreshTimer) return;
+    if (disposed || !key.value || refreshTimer) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
       void refresh();
@@ -99,7 +103,20 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     },
     { immediate: true, flush: "sync" },
   );
-  watch(() => realtime.platformSequence, scheduleRefresh);
+  watch(
+    () => {
+      const active = context.value;
+      if (!active) return "";
+      const project = active.anchor.projectRef;
+      return workCatalogKey(project, [
+        ...platform.realtimeRuns(),
+        ...(project ? platform.realtimeRuns(project) : []),
+      ]);
+    },
+    (next, previous) => {
+      if (previous && next && snapshot.value) scheduleRefresh();
+    },
+  );
   watch(
     () => realtime.platformState.state,
     (state) => {
@@ -130,14 +147,53 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   );
   watch(
     () =>
-      snapshot.value?.work.executionRootRefs
-        .map((ref) => platform.graphs[ref]?.sequence)
+      snapshot.value?.executions
+        .map(({ run, graph }) =>
+          [run.ref, graph.sequence, platform.graphs[run.ref]?.sequence].join(
+            ":",
+          ),
+        )
         .join(","),
-    (next, previous) => {
-      if (next !== previous) scheduleRefresh();
+    () => {
+      const current = snapshot.value;
+      if (!current) return;
+      const executions = current.executions.map((execution) => {
+        const ref = execution.run.ref;
+        const through = platform.graphs[ref]?.sequence;
+        if (through === undefined || through <= execution.graph.sequence)
+          return execution;
+        const progress =
+          !context.value?.debug &&
+          advanceChatProgress(execution, through, platform.events[ref]);
+        if (!progress) {
+          scheduleRefresh();
+          return execution;
+        }
+        return progress;
+      });
+      if (
+        executions.some((entry, index) => entry !== current.executions[index])
+      )
+        snapshot.value = { work: current.work, executions };
     },
   );
+
+  const returned = () => {
+    if (
+      typeof document === "undefined" ||
+      document.visibilityState !== "hidden"
+    )
+      scheduleRefresh();
+  };
+  if (typeof window !== "undefined") window.addEventListener("focus", returned);
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", returned);
   onScopeDispose(() => {
+    disposed = true;
+    if (typeof window !== "undefined")
+      window.removeEventListener("focus", returned);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", returned);
     cancelReads();
     for (const release of readers.values()) release();
     readers.clear();

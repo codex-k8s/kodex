@@ -17,7 +17,9 @@ import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 
 const pageSize = 200;
-const refreshIntervalMs = 4000;
+// Ждём квитанции чаще, чем проверяем возможные сообщения с другого устройства.
+const pendingIntervalMs = 4000;
+const activeIntervalMs = 30000;
 const modes = new Set<string>([
   "STEER",
   "QUEUE",
@@ -164,18 +166,20 @@ export function useWorkMessages(
 
   function schedule(): void {
     clearTimeout(timer);
-    if (
-      disposed ||
-      forbidden ||
-      !key() ||
-      !(activeWork() || items.value.some(pendingMessage))
-    )
-      return;
-    timer = setTimeout(() => {
-      timer = undefined;
-      if (document.visibilityState === "hidden") schedule();
-      else void refresh();
-    }, refreshIntervalMs);
+    const pending = items.value.some(pendingMessage);
+    if (disposed || forbidden || !key() || !(activeWork() || pending)) return;
+    timer = setTimeout(
+      () => {
+        timer = undefined;
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        )
+          schedule();
+        else void refresh();
+      },
+      pending || readProblem.value ? pendingIntervalMs : activeIntervalMs,
+    );
   }
 
   async function refresh(): Promise<void> {
@@ -365,13 +369,24 @@ export function useWorkMessages(
     },
     { immediate: true, flush: "sync" },
   );
-  watch(activeWork, schedule);
+  watch(activeWork, (active, previous) => {
+    if (previous && !active) void refresh();
+    else schedule();
+  });
   const focus = () => {
-    void refresh();
+    if (
+      typeof document === "undefined" ||
+      document.visibilityState !== "hidden"
+    )
+      void refresh();
   };
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", focus);
   if (typeof window !== "undefined") window.addEventListener("focus", focus);
   onScopeDispose(() => {
     disposed = true;
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", focus);
     reading?.abort();
     clearTimeout(timer);
     if (typeof window !== "undefined")

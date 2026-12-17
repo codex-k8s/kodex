@@ -12,6 +12,7 @@ import {
 } from "vue";
 import { useI18n } from "vue-i18n";
 import { loadProject, searchProjects } from "@/features/projects/api";
+import { workCatalogKey } from "@/features/runs/logical-chat-progress";
 import { usePlatformStore } from "@/features/platform/store";
 import {
   logicalWorkPath,
@@ -172,12 +173,11 @@ function ensureProjectWorks(projectRef: string): void {
       () => 20,
     );
     watch(
-      () => [
-        platform.realtimeSnapshot("RUN", projectRef),
-        ...platform
-          .realtimeRuns(projectRef)
-          .map((run) => `${run.ref}:${run.state}`),
-      ],
+      () =>
+        workCatalogKey(projectRef, [
+          ...platform.realtimeRuns(),
+          ...platform.realtimeRuns(projectRef),
+        ]),
       () => current.invalidate(),
     );
     return current;
