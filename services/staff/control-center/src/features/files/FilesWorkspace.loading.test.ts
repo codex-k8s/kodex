@@ -18,6 +18,9 @@ import type { UploadQueueItem } from "./model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 
 const api = vi.hoisted(() => ({
+  readArtifactPreview: vi.fn(),
+  downloadRevisionContent: vi.fn(),
+  downloadBlob: vi.fn(),
   loadArtifactPage: vi.fn(),
   uploadArtifactItem: vi.fn(),
 }));
@@ -27,6 +30,8 @@ const platform = vi.hoisted(() => ({
   realtimeSnapshot: vi.fn(),
   readArtifact: vi.fn(),
 }));
+vi.mock("@/shared/api/artifact-revisions", () => api);
+vi.mock("@/shared/ui/download-blob", () => api);
 vi.mock("./api", () => ({
   ...api,
   deleteArtifactItem: vi.fn(),
@@ -69,6 +74,10 @@ const unavailable = new AppProblem({
 });
 
 type State = {
+  openPreview: (file: Artifact) => Promise<void>;
+  download: (file: Artifact) => Promise<void>;
+  previewOpen: Ref<boolean>;
+  previewText: Ref<string | undefined>;
   uploadQueue: Ref<UploadQueueItem[]>;
   uploadQueueItem: (item: UploadQueueItem) => Promise<void>;
   items: Ref<{ artifact: Artifact }[]>;
@@ -124,6 +133,81 @@ afterEach(() => {
   platform.artifacts = {};
   vi.resetAllMocks();
   vi.useRealTimers();
+});
+
+describe("защищённый просмотр файла", () => {
+  function prepare() {
+    const file: Artifact = { ...artifact, nextActions: ["DOWNLOAD"] };
+    platform.artifacts[file.ref] = file;
+    platform.realtimeSnapshot.mockReturnValue({ scopeKey: file.projectRef });
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    return { file, state: mount() };
+  }
+
+  it.each([
+    { currentRevisionRef: "arv_replaced" },
+    { scanState: "QUARANTINED" },
+    { previewAvailable: false },
+    { nextActions: [] },
+  ] satisfies Partial<Artifact>[])(
+    "закрывает данные при изменении версии или прав %j",
+    async (change) => {
+      const { state, file } = prepare();
+      await state.openPreview(file);
+      expect(state.previewText.value).toBe("abc");
+      platform.artifacts[file.ref] = { ...file };
+      expect(state.previewOpen.value).toBe(true);
+      platform.artifacts[file.ref] = { ...file, ...change };
+      expect(state.previewOpen.value).toBe(false);
+      expect(state.previewText.value).toBeUndefined();
+    },
+  );
+
+  it("закрепляет скачивание за показанной версией и отменяет запоздалый результат", async () => {
+    const { state, file } = prepare();
+    await state.openPreview(file);
+    let resolve!: (body: Blob) => void;
+    api.downloadRevisionContent.mockImplementationOnce(
+      () =>
+        new Promise<Blob>((finish) => {
+          resolve = finish;
+        }),
+    );
+    const pending = state.download(file);
+    expect(api.downloadRevisionContent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        artifactRef: file.ref,
+        ref: file.currentRevisionRef,
+      }),
+      "DOWNLOAD",
+      expect.any(AbortSignal),
+    );
+    platform.artifacts[file.ref] = {
+      ...file,
+      currentRevisionRef: "arv_replaced",
+    };
+    resolve(new Blob(["abc"]));
+    await pending;
+    expect(api.downloadBlob).not.toHaveBeenCalled();
+  });
+
+  it("при отказе скачивания закрывает ранее показанное содержимое", async () => {
+    const { state, file } = prepare();
+    await state.openPreview(file);
+    api.downloadRevisionContent.mockRejectedValueOnce(
+      new AppProblem({
+        kind: "forbidden",
+        status: 403,
+        code: "FORBIDDEN",
+        retryable: false,
+      }),
+    );
+    await state.download(file);
+    expect(state.previewOpen.value).toBe(false);
+    expect(state.previewText.value).toBeUndefined();
+    expect(api.downloadBlob).not.toHaveBeenCalled();
+    expect(state.operationProblem.value?.status).toBe(403);
+  });
 });
 
 describe("FilesWorkspace initial loading and retry", () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import {
   Download,
@@ -47,6 +48,7 @@ import ArtifactRevisionHistory from "@/features/files/ArtifactRevisionHistory.vu
 import { bindingTargetEditable } from "@/features/files/binding-targets";
 import TrashBulkDialog from "@/features/files/TrashBulkDialog.vue";
 import {
+  artifactContentKey,
   artifactLifecycleState,
   artifactLifecycleAnnounced,
   artifactSourceKinds,
@@ -134,6 +136,7 @@ const previewImage = ref("");
 const previewDocument = shallowRef<Blob>();
 const previewArtifact = shallowRef<Artifact>();
 let previewRequest: AbortController | undefined;
+let downloadRequest: AbortController | undefined;
 const previewUnavailable = ref(false);
 const lifecycleDialog = ref<{
   action: ArtifactLifecycleAction;
@@ -1090,7 +1093,31 @@ async function changeBinding(
   }
 }
 
+watch(
+  () => {
+    const file = previewArtifact.value;
+    if (!file) return;
+    return JSON.stringify([
+      props.projectRef,
+      props.mode,
+      artifactContentKey(file),
+      artifactContentKey(platform.artifacts[file.ref]),
+      artifactContentKey(
+        loadedArtifacts.value.find((item) => item.ref === file.ref),
+      ),
+    ]);
+  },
+  (current, previous) => {
+    if (previous && current) closePreview();
+  },
+  { flush: "sync" },
+);
+
 function clearPreview(): void {
+  previewArtifact.value = undefined;
+  downloadRequest?.abort();
+  downloadRequest = undefined;
+  contentBusy.value = false;
   previewRequest?.abort();
   previewRequest = undefined;
   previewText.value = undefined;
@@ -1144,26 +1171,39 @@ async function openPreview(artifact: Artifact): Promise<void> {
 }
 
 async function download(artifact: Artifact): Promise<void> {
+  if (contentBusy.value || !artifact.nextActions.includes("DOWNLOAD")) return;
+  const request = new AbortController();
+  downloadRequest = request;
   contentBusy.value = true;
   operationProblem.value = undefined;
   try {
-    const body = await platform.downloadArtifactContent(
-      artifact.ref,
+    const body = await downloadRevisionContent(
+      {
+        ...artifact,
+        artifactRef: artifact.ref,
+        ref: artifact.currentRevisionRef,
+      },
       "DOWNLOAD",
+      request.signal,
     );
+    request.signal.throwIfAborted();
     downloadBlob(body, artifact.fileName);
   } catch (error) {
-    operationProblem.value = asProblem(error);
+    if (request.signal.aborted) return;
+    const failure = asProblem(error);
+    if ([401, 403, 404].includes(failure.status)) closePreview();
+    operationProblem.value = failure;
   } finally {
-    contentBusy.value = false;
+    if (downloadRequest === request) {
+      downloadRequest = undefined;
+      contentBusy.value = false;
+    }
   }
 }
 
 function closePreview(): void {
   previewOpen.value = false;
   clearPreview();
-  previewArtifact.value = undefined;
-  contentBusy.value = false;
 }
 
 onMounted(() => {

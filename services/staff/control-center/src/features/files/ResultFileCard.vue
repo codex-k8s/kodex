@@ -23,7 +23,11 @@ import { readArtifactPreview } from "./api";
 import { documentPreviewKind } from "@/shared/lib/document-preview";
 import FilePreviewDialog from "./FilePreviewDialog.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
-import { supportsInlinePreview, type FilePreviewLabels } from "./model";
+import {
+  artifactContentKey,
+  supportsInlinePreview,
+  type FilePreviewLabels,
+} from "./model";
 
 const ChatFileManager = defineAsyncComponent(
   () => import("./ChatFileManager.vue"),
@@ -113,6 +117,7 @@ async function preview(): Promise<void> {
   loading.value = true;
   try {
     const body = await readArtifactPreview(artifact, request.signal);
+    request.signal.throwIfAborted();
     if (
       artifact.mediaType.startsWith("text/") ||
       artifact.mediaType === "application/json"
@@ -171,7 +176,10 @@ async function download(): Promise<void> {
       throw new Error("Missing file version content");
     downloadBlob(data, artifact.fileName);
   } catch (error) {
-    if (!request.signal.aborted) problem.value = asProblem(error);
+    if (request.signal.aborted) return;
+    const failure = asProblem(error);
+    if ([401, 403, 404].includes(failure.status)) close();
+    problem.value = failure;
   } finally {
     if (downloadRequest === request) downloading.value = false;
   }
@@ -189,14 +197,9 @@ async function copyLocation(): Promise<void> {
   }
 }
 watch(
-  () => [
-    props.artifact.ref,
-    props.artifact.currentRevisionRef,
-    props.artifact.scanState,
-    props.folder?.path,
-    downloadAllowed.value,
-  ],
+  [() => artifactContentKey(props.artifact), () => props.folder?.path],
   close,
+  { flush: "sync" },
 );
 onBeforeUnmount(close);
 </script>

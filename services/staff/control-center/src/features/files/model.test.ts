@@ -262,6 +262,8 @@ describe("files model", () => {
 
   it("показывает inline preview только для допущенных ревизий", () => {
     expect(supportsInlinePreview(artifact())).toBe(true);
+    for (const scanState of ["FAILED", "QUARANTINED", "SCANNING"] as const)
+      expect(supportsInlinePreview(artifact({ scanState }))).toBe(false);
     expect(supportsInlinePreview(artifact({ previewAvailable: false }))).toBe(
       false,
     );

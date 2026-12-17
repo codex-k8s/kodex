@@ -80,9 +80,11 @@ async function load(): Promise<void> {
   const { attachmentSetRef, projectRef, purpose } = props;
   const current = () => controller === read && !read.signal.aborted;
   loading.value = true;
+  files.value = [];
   problem.value = undefined;
   try {
     const set = await readAttachmentSet(attachmentSetRef, read.signal);
+    if (!current()) return;
     if (
       set.ref !== attachmentSetRef ||
       set.projectRef !== projectRef ||

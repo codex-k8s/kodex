@@ -82,12 +82,16 @@ it("показывает три отправленные версии с тек�
     return input.inputFiles;
   });
   const component = ChatMessageAttachments as unknown as {
-    setup(props: object, context: SetupContext): { files: Ref<Artifact[]> };
+    setup(
+      props: object,
+      context: SetupContext,
+    ): { files: Ref<Artifact[]>; load(): Promise<void> };
   };
   let loaded!: Ref<Artifact[]>;
+  let retry!: () => Promise<void>;
   const app = createNoopRenderer().createApp({
     setup(_props, context) {
-      loaded = component.setup(
+      const state = component.setup(
         reactive({
           attachmentSetRef: computed(() => files.value.attachmentSetRef),
           projectRef: run.projectRef,
@@ -95,7 +99,9 @@ it("показывает три отправленные версии с тек�
           expanded: true,
         }),
         context,
-      ).files;
+      );
+      loaded = state.files;
+      retry = () => state.load();
       return () => null;
     },
   });
@@ -112,11 +118,17 @@ it("показывает три отправленные версии с тек�
     await nextTick();
     expect(api.readAttachmentSet).toHaveBeenCalledTimes(1);
     expect(api.readProjectArtifact).toHaveBeenCalledTimes(3);
+    // После частичной выдачи повторная проверка всего набора может быть запрещена.
+    api.readProjectArtifact.mockRejectedValueOnce({ status: 403 });
     attachments.value = "aset_continuation";
     await vi.waitFor(() =>
       expect(api.readProjectArtifact).toHaveBeenCalledTimes(6),
     );
     expect(api.readAttachmentSet).toHaveBeenCalledTimes(2);
+    expect(loaded.value).toHaveLength(2);
+    api.readAttachmentSet.mockRejectedValueOnce({ status: 403 });
+    await retry();
+    expect(loaded.value).toEqual([]);
   } finally {
     app.unmount();
   }
