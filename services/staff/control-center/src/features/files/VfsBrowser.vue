@@ -28,6 +28,7 @@ import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { loadVfsPage, vfsEntityRoute } from "./vfs";
 import {
   parseVfsTrail,
+  resultFolderLabel,
   type VfsFolderLocation,
   vfsKinds as availableKinds,
   vfsLifecycleStates as availableStates,
@@ -195,6 +196,23 @@ const folders = ref(
     : parseVfsTrail(initialQuery.vfsTrail),
 );
 const path = computed(() => folders.value.at(-1)?.path ?? "/projects");
+const trail = ref<HTMLElement>();
+watch(
+  [trail, path],
+  ([nav], _, cleanup) => {
+    if (!nav) return;
+    const showCurrent = () => {
+      if (!nav.contains(document.activeElement))
+        nav.scrollLeft = nav.scrollWidth;
+    };
+    showCurrent();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(showCurrent);
+    observer.observe(nav);
+    cleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
 const query = ref(
   typeof initialQuery.vfsQuery === "string"
     ? initialQuery.vfsQuery.slice(0, 200)
@@ -485,7 +503,7 @@ onBeforeUnmount(() => {
       >
         <ArrowLeft :size="18" />
       </button>
-      <nav :aria-label="$t('vfs.folders')">
+      <nav ref="trail" :aria-label="$t('vfs.folders')">
         <button
           class="button button--ghost"
           @click="
@@ -499,6 +517,13 @@ onBeforeUnmount(() => {
           <span class="vfs-breadcrumb-separator" aria-hidden="true">&gt;</span>
           <button
             class="button button--ghost"
+            :title="
+              folderLabel(
+                folder.path,
+                folder.name,
+                props.projectRef ?? folder.path.split('/')[2] ?? '',
+              )
+            "
             :aria-current="
               index === folders.length - 1 ? 'location' : undefined
             "
@@ -703,6 +728,15 @@ onBeforeUnmount(() => {
             <span
               ><strong>{{ nodeLabel(node) }}</strong
               ><small>{{ $t(`vfs.kind.${node.kind}`) }}</small>
+              <small
+                v-if="
+                  query.trim() &&
+                  node.kind === 'RESULT' &&
+                  resultFolderLabel(node.parentPath)
+                "
+              >
+                {{ resultFolderLabel(node.parentPath) }}
+              </small>
               <small v-if="!node.selectable && !node.directory">{{
                 $t(`vfs.selectionReason.${node.selectionReason}`)
               }}</small></span
@@ -889,13 +923,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  scroll-padding-inline: 8px;
+  padding-block: 3px;
 }
 .vfs-breadcrumb-separator {
   flex: none;
   color: var(--muted);
 }
 .vfs-toolbar nav button {
+  display: block;
+  flex: none;
+  max-width: min(16rem, 100%);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -99,3 +99,14 @@ export const vfsKinds: VfsKind[] = [
   "AVATAR",
 ];
 export const vfsLifecycleStates = ["ACTIVE", "DELETED"] as const;
+
+// Показываем только имена подкаталогов. Для переходов и действий остаётся исходный путь VFS.
+export function resultFolderLabel(parent: string): string {
+  const match =
+    /^\/projects\/[^/]+\/runs\/[^/]+\/workspace\/results\/(.+)$/u.exec(parent);
+  if (!match?.[1]) return "";
+  const parts = match[1].split("/");
+  if (!parts.every((part) => part.startsWith("dir:") && part.length > 4))
+    return "";
+  return parts.map((part) => part.slice(4)).join(" / ");
+}

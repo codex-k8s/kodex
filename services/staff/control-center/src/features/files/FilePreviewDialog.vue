@@ -393,14 +393,13 @@ const textChunks = computed(() => {
 }
 @media (max-width: 760px) {
   .file-preview-dialog {
-    display: block;
-    width: 100%;
-    height: auto;
-    min-height: 60vh;
+    display: flex;
+    flex-direction: column;
+    min-height: min(60vh, 23rem);
+    overflow: auto;
   }
   .file-preview-dialog__viewer {
-    min-height: 54vh;
-    height: max(54dvh, 23rem);
+    flex: 1 0 19rem;
     border-right: 0;
   }
   .file-preview-dialog__details {
@@ -408,6 +407,7 @@ const textChunks = computed(() => {
   }
   .file-preview-dialog__details--with-location {
     display: block;
+    flex: none;
     padding: 0 12px;
     border-top: 1px solid var(--border);
   }
@@ -417,6 +417,7 @@ const textChunks = computed(() => {
     > div:not(.file-preview-dialog__location) {
     display: none;
   }
+  .file-preview-dialog__toolbar:not(:has(label)),
   .file-preview-dialog__safe {
     display: none;
   }
