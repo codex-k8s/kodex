@@ -71,3 +71,15 @@ spec:
       ports:
         - {protocol: TCP, port: 8080}
         - {protocol: TCP, port: 8443}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kodex-integrations
+              integrations.kodex.io/managed: search
+          podSelector:
+            matchLabels:
+              integrations.kodex.io/managed: search
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [searxng, crawl4ai]}
+      ports:
+        - {protocol: TCP, port: 8443}

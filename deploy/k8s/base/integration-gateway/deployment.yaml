@@ -67,6 +67,9 @@ spec:
               cpu: "2"
               memory: 512Mi
           volumeMounts:
+            - name: search-ca
+              mountPath: /var/run/config/kodex/integration-gateway/search
+              readOnly: true
             - name: configuration-writeback-scratch
               mountPath: /tmp
             - name: workload-tls
@@ -88,6 +91,12 @@ spec:
               mountPath: /var/run/secrets/kodex/integration-gateway/observability
               readOnly: true
       volumes:
+        - name: search-ca
+          configMap:
+            name: search-integrations-ca
+            optional: true
+            defaultMode: 0440
+            items: [{key: ca.crt, path: ca.crt}]
         - name: configuration-writeback-scratch
           emptyDir: {medium: Memory, sizeLimit: 64Mi}
         - name: workload-tls

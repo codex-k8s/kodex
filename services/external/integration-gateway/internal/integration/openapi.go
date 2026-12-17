@@ -37,12 +37,23 @@ func (adapter *Adapter) executeOpenAPI(ctx context.Context, request Request, cap
 	if err != nil {
 		return Result{}, &SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}
 	}
+	client := adapter.openAPIClient(binding.ServerOrigin)
+	if integrationpackage.ManagedSearchOrigin(binding.ServerOrigin) {
+		if request.Credential == nil || !integrationpackage.ManagedSearchOperation(capability) || path != binding.Path {
+			return Result{}, &SafeError{Code: providerConfigurationInvalidCode}
+		}
+		client, err = searchClient(binding.ServerOrigin, managedSearchCA, adapter.timeout)
+		if err != nil {
+			return Result{}, &SafeError{Code: providerConfigurationInvalidCode}
+		}
+		defer client.CloseIdleConnections()
+	}
 	response, err := adapter.callProviderResponse(ctx, providerCall{
 		BaseURL: configuration["base_url"], Method: binding.Method, Path: path,
 		Query: query, Body: input["body"], AuthScheme: binding.AuthScheme, AuthHeader: binding.AuthHeader,
 		Credential: request.Credential, Capability: capability, EffectKey: request.EffectKey,
 		IdempotencyHeader: binding.IdempotencyHeader,
-		Client:            adapter.openAPIClient(configuration["base_url"]),
+		Client:            client,
 	})
 	if err != nil {
 		return Result{}, err

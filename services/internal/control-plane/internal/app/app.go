@@ -9,6 +9,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/observability"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/searchservices"
 	"io"
 	"log/slog"
 	"net"
@@ -227,6 +228,11 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageConstructIntegrationCredentialMaterializer, err)
 	}
+	searchStore, err := searchservices.InCluster(config.KubernetesAPITimeout)
+	if err != nil {
+		return errors.New("configure search services client")
+	}
+	repository.ConfigureSearchServices(searchStore)
 	providerControl, err := controlplaneclient.Dial(startup, controlplaneclient.Config{
 		RPCProfile: config.RPCProfile, CallerWorkload: "control-plane",
 		Target: config.SecretBrokerTarget, TLSServerName: config.SecretBrokerTLSServerName,

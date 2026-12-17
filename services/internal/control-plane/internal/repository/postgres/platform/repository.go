@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/searchservices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ type Repository struct {
 	objects                         objectstorage.Store
 	projectPurgeStorageIdentity     string
 	clamavSettings                  *clamavsettings.Store
+	searchServices                  *searchservices.Store
 	skillScanner                    skillpolicy.Scanner
 	artifactScanner                 artifactpolicy.Scanner
 	artifactAntivirusDisabled       bool

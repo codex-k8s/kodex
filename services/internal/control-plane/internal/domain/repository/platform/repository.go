@@ -1218,6 +1218,12 @@ type Repository interface {
 	// это не команда ремонта инфраструктуры или полное live-доказательство готовности.
 	GetAdministration(context.Context, value.Principal) (Administration, error)
 
+	// ListSearchServices reads readiness for the administrator of this installation.
+	// ListSearchServices читает готовность служб для администратора этой установки.
+	ListSearchServices(context.Context, value.Principal) ([]entity.SearchServiceStatus, error)
+	// SetSearchService admits one conditional change and returns a fresh observation.
+	// SetSearchService допускает одно условное изменение и возвращает свежее наблюдение.
+	SetSearchService(context.Context, value.Principal, value.Mutation, entity.SearchServiceChange) (entity.SearchServiceStatus, error)
 	// UpdateArtifactScanning saves settings as the authorized installation administrator.
 	// UpdateArtifactScanning сохраняет настройки от администратора установки.
 	UpdateArtifactScanning(context.Context, value.Principal, value.Mutation, entity.ArtifactScanningSpec) (entity.ArtifactScanningSettings, error)

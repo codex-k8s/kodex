@@ -132,9 +132,9 @@ func (repository *Repository) IntegrationEgressHostnames(ctx context.Context) ([
 				return nil, errs.ErrUnavailable
 			}
 		}
-		// Точный local-only fixture обслуживается прямым TLS client внутри
+		// Точные адреса тестовой службы и поиска обслуживаются прямым TLS внутри
 		// integration-gateway и никогда не расширяет внешний CONNECT policy.
-		if host == localOpenAPIFixtureHostname {
+		if host == localOpenAPIFixtureHostname || integrationpackage.ManagedSearchOrigin(origin) {
 			continue
 		}
 		hosts[host] = struct{}{}
