@@ -91,14 +91,19 @@ function size(value: number): string {
 function date(value: string): string {
   return new Date(value).toLocaleString(locale.value);
 }
+function resetCard(): void {
+  downloadRequest?.abort();
+  downloadRequest = undefined;
+  downloading.value = false;
+  close();
+}
 function close(): void {
   pending?.abort();
-  downloadRequest?.abort();
+  pending = undefined;
   if (previewImage.value) URL.revokeObjectURL(previewImage.value);
   manager.value = undefined;
   open.value = false;
   loading.value = false;
-  downloading.value = false;
   copied.value = false;
   unavailable.value = false;
   previewText.value = undefined;
@@ -180,10 +185,13 @@ async function download(): Promise<void> {
   } catch (error) {
     if (request.signal.aborted) return;
     const failure = asProblem(error);
-    if ([401, 403, 404].includes(failure.status)) close();
+    if ([401, 403, 404].includes(failure.status)) resetCard();
     problem.value = failure;
   } finally {
-    if (downloadRequest === request) downloading.value = false;
+    if (downloadRequest === request) {
+      downloadRequest = undefined;
+      downloading.value = false;
+    }
   }
 }
 async function copyLocation(): Promise<void> {
@@ -199,11 +207,16 @@ async function copyLocation(): Promise<void> {
   }
 }
 watch(
-  [() => artifactContentKey(props.artifact), () => props.folder?.path],
-  close,
+  [
+    () => artifactContentKey(props.artifact),
+    () => props.folder?.projectRef,
+    () => props.folder?.runRef,
+    () => props.folder?.path,
+  ],
+  resetCard,
   { flush: "sync" },
 );
-onBeforeUnmount(close);
+onBeforeUnmount(resetCard);
 </script>
 
 <template>
