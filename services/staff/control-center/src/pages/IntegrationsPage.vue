@@ -26,6 +26,7 @@ import {
   loadShippedIntegrationDefinitions,
 } from "@/features/integrations/definition-lookup";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
+import SearchServicesDialog from "@/features/integrations/ui/SearchServicesDialog.vue";
 import { useIntegrationPackageDescriptions } from "@/features/integrations/ui/package-description";
 import {
   gitLabScopeForm,
@@ -2092,6 +2093,10 @@ onBeforeUnmount(() => {
               "
             >
               <template #actions>
+                <SearchServicesDialog
+                  v-if="canManageDefinitions"
+                  :key="platform.bootstrap?.organizationRef"
+                />
                 <RouterLink
                   v-if="canManageDefinitions"
                   class="button"

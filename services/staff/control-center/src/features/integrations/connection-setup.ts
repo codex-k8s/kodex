@@ -164,12 +164,20 @@ export function canConfigureCredential(
   connection: IntegrationConnection,
 ): boolean {
   const nextActions = connection.nextActions as readonly string[];
+  // Шаблон OpenAPI не имеет собственного токена. После привязки тип
+  // реквизита и доступность настройки задаёт опубликованная редакция.
+  const boundOpenApi =
+    definition?.key === "openapi-mcp" &&
+    connection.definitionKey === definition.key &&
+    !!connection.definitionDigest &&
+    connection.definitionDigest !== definition.digest &&
+    connection.capabilities.length > 0;
   return (
     !isSSHBrokerDefinition(connection.definitionKey) &&
     readCredentialDelivery(connection.credentialDelivery)?.kind === "TOKEN" &&
     connection.definitionKey !== "email" &&
     definition?.key !== "email" &&
-    definitionRequiresCredential(definition) &&
+    (boundOpenApi || definitionRequiresCredential(definition)) &&
     connection.credentialPolicy === "PROJECT_SHARED" &&
     definition?.available === true &&
     !connection.credentialsConfigured &&
