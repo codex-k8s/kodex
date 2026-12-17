@@ -212,6 +212,12 @@ func bindWorkingContext(snapshot *entity.PromptMaterializationSnapshot, policy r
 			}
 		}
 		metadata["command_policy"] = mode
+		if policy.Resources.WorkspaceCommands.Expanded() {
+			metadata["package_policy"] = "If allowed by the command tool, use verified local pip wheels or npm archives offline, without scripts. Keep temporary environments in /tmp."
+			if snapshot.Locale == "ru" {
+				metadata["package_policy"] = "Если команда разрешена, используй проверенные локальные пакеты pip (wheel) и архивы npm в режиме offline без скриптов. Временные окружения создавай в /tmp."
+			}
+		}
 		metadata["workspace_limits"] = policy.Resources.WorkspaceLimits
 	}
 	if rules := policy.Network.WebAccess.Rules; len(rules) > 0 {

@@ -366,13 +366,19 @@ func TestWorkingContextKeepsBoundedPolicyAndActor(t *testing.T) {
 	policy.Network.WebAccess.Rules[5].DomainPattern = "hidden.example"
 	bindWorkingContext(&snapshot, policy, "agt_example", "coordinator-example", 2)
 	content := snapshot.SemanticValues["CONSTRAINTS"]
-	for _, want := range []string{"staff-example", "project-example", "caller-example", "coordinator-example", "agt_example", "YOLO", "MCP", "FILES", "делегируй"} {
+	for _, want := range []string{"staff-example", "project-example", "caller-example", "coordinator-example", "agt_example", "YOLO", "npm", "pip", "offline", "MCP", "FILES", "делегируй"} {
 		if !strings.Contains(strings.ToLower(content), strings.ToLower(want)) {
 			t.Fatalf("missing %s", want)
 		}
 	}
 	if len(content) > 2500 || strings.Contains(content, "hidden.example") || strings.Contains(content, "task-example") {
 		t.Fatal("unbounded working context")
+	}
+	snapshot.SemanticValues = nil
+	policy.Resources.WorkspaceCommands = nil
+	bindWorkingContext(&snapshot, policy, "", "", 0)
+	if strings.Contains(snapshot.SemanticValues["CONSTRAINTS"], "package_policy") {
+		t.Fatal("corporate policy advertised package installation")
 	}
 }
 
