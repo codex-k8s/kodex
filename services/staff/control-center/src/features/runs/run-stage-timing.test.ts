@@ -13,6 +13,7 @@ import {
 } from "@/test-utils/run-activity-fixture";
 import {
   currentStageTiming,
+  type StageTimerValue,
   remainingTime,
   validStageEvent,
 } from "./run-stage-timing";
@@ -59,7 +60,8 @@ function snapshot(timing: RunStageTiming) {
   return { run, node, event, nodes: [node], events: [event] };
 }
 
-async function render(timing: RunStageTiming) {
+async function render(timing: StageTimerValue | undefined) {
+  if (!timing) throw new Error("Срок этапа отсутствует");
   const app = createSSRApp({ render: () => h(RunStageTimer, { timing }) });
   app.use(
     createI18n({
@@ -72,6 +74,9 @@ async function render(timing: RunStageTiming) {
               IMAGE_PREPARATION: "Подготовка",
               TURN: "Выполнение",
               POD_STARTUP: "Запуск",
+              WORKSPACE: "Запуск · рабочая область",
+              REGISTRY: "Запуск · загрузка образа",
+              PLACEMENT: "Запуск · выбор узла",
               until: "до {time}",
               left: "осталось {remaining}",
               paused: "пауза · осталось {remaining}",
@@ -107,6 +112,38 @@ describe("Срок стадии в чате", () => {
       stage: "IMAGE_PREPARATION",
       deadlineAt,
     });
+  });
+  it("уточняет стадию подготовки без перезапуска отсчёта и не переносит её в ход", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(instant));
+    const source = snapshot({ stage: "POD_STARTUP", deadlineAt });
+    for (const [summary, progress, label] of [
+      ["i18n:WORKLOAD_WAITING_SCHEDULER", "", "выбор узла"],
+      ["", "WORKLOAD_WAITING_REGISTRY", "загрузка образа"],
+      ["Исполнитель готовит рабочую область.", "", "рабочая область"],
+    ] as const) {
+      source.event.summary = summary;
+      source.event.progress = progress;
+      const markup = await render(currentStageTiming(source));
+      expect(markup).toContain(label);
+      expect(markup).toContain("осталось 01:01");
+    }
+    source.events.push({
+      ...source.event,
+      sequence: 2,
+      stageTiming: { stage: "TURN", deadlineAt },
+    });
+    const markup = await render(currentStageTiming(source));
+    expect(markup).toContain("Выполнение");
+    expect(markup).not.toContain("рабочая область");
+  });
+  it("не выводит в таймер произвольный текст и не принимает статус чужого этапа", async () => {
+    const source = snapshot({ stage: "POD_STARTUP", deadlineAt });
+    source.event.summary = "i18n:WORKLOAD_WAITING_SCHEDULER сторонний текст";
+    source.event.progress = "RUNTIME_WAITING_NODES";
+    const markup = await render(currentStageTiming(source));
+    expect(markup).toContain("Запуск");
+    expect(markup).not.toMatch(/сторонний|выбор узла|WAITING/);
   });
   it("использует новый срок хода и ожидает сервер после его истечения", async () => {
     vi.useFakeTimers();

@@ -2,10 +2,9 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
-import type { RunStageTiming } from "@/shared/api/generated/openapi/types.gen";
-import { remainingTime } from "./run-stage-timing";
+import { remainingTime, type StageTimerValue } from "./run-stage-timing";
 
-const props = defineProps<{ timing: RunStageTiming }>();
+const props = defineProps<{ timing: StageTimerValue }>();
 const { t, locale } = useI18n();
 const now = ref(Date.now());
 const deadline = computed(() =>
@@ -42,7 +41,9 @@ onMounted(() => {
 
 <template>
   <div class="run-stage-timer" role="timer" aria-live="off">
-    <span>{{ t(`runs.stageTiming.${timing.stage}`) }}</span>
+    <span>{{
+      t(`runs.stageTiming.${timing.startupStep ?? timing.stage}`)
+    }}</span>
     <template v-if="timing.pausedSeconds !== undefined">
       <span>{{
         t("runs.stageTiming.paused", {

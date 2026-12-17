@@ -6,7 +6,27 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 
 import { isRecord } from "@/shared/lib/exact-object";
+import { preparationProgressKey } from "./runtime-text";
 import { executionKey } from "./run-activity";
+
+export type StageTimerValue = RunStageTiming & {
+  startupStep?: "PLACEMENT" | "REGISTRY" | "WORKSPACE";
+};
+
+// Шаг уточняет подпись общего срока запуска. Смена контейнера не продлевает допуск.
+function startupStep(event: RunEvent): StageTimerValue["startupStep"] {
+  const key =
+    preparationProgressKey(event.summary) ??
+    preparationProgressKey(event.progress);
+  switch (key) {
+    case "serverMessages.WORKLOAD_WAITING_SCHEDULER":
+      return "PLACEMENT";
+    case "serverMessages.WORKLOAD_WAITING_REGISTRY":
+      return "REGISTRY";
+    case "serverMessages.WORKLOAD_PREPARING_WORKSPACE":
+      return "WORKSPACE";
+  }
+}
 
 interface StageSource {
   run: Run;
@@ -68,7 +88,7 @@ export function currentStageTiming(
   { run, nodes, events }: StageSource,
   selectedSession?: string,
   selectedNode?: string,
-): RunStageTiming | undefined {
+): StageTimerValue | undefined {
   if (
     (run.state !== "QUEUED" && run.state !== "RUNNING") ||
     (selectedSession && selectedSession !== run.sessionRef)
@@ -122,7 +142,12 @@ export function currentStageTiming(
     )
       return;
   }
-  return timing;
+  const { stage, deadlineAt, pausedSeconds } = timing;
+  if (stage === "POD_STARTUP")
+    return { stage, deadlineAt, startupStep: startupStep(latest) };
+  return pausedSeconds === undefined
+    ? { stage, deadlineAt }
+    : { stage, pausedSeconds };
 }
 
 export function remainingTime(seconds: number): string {

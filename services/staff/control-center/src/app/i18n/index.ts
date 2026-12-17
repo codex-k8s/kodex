@@ -3204,6 +3204,9 @@ const ru = {
     stageTiming: {
       IMAGE_PREPARATION: "Подготовка образов",
       POD_STARTUP: "Запуск среды",
+      PLACEMENT: "Запуск · выбор узла",
+      REGISTRY: "Запуск · загрузка образа",
+      WORKSPACE: "Запуск · подготовка файлов",
       TURN: "Выполнение хода",
       until: "до {time}",
       left: "осталось {remaining}",
@@ -9272,6 +9275,9 @@ const en = {
     stageTiming: {
       IMAGE_PREPARATION: "Preparing images",
       POD_STARTUP: "Starting environment",
+      PLACEMENT: "Startup · waiting for a node",
+      REGISTRY: "Startup · pulling image",
+      WORKSPACE: "Startup · preparing workspace",
       TURN: "Running turn",
       until: "until {time}",
       left: "{remaining} left",
