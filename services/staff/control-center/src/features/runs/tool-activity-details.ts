@@ -13,6 +13,35 @@ const workspaceNames = new Map<string, [string, string]>([
   ["write_workspace_file", ["Запись файла", "Write file"]],
   ["checkout_repository", ["Получение репозитория", "Repository checkout"]],
 ]);
+// Ключи из runtimecontract/search_activity.go определяют действие. Для старой
+// квитанции они не подтверждают название пакета, поисковую систему или адрес.
+export function integrationOperation(call: RunToolCall) {
+  const key = call.capabilityRef;
+  const params = call.safeParameters;
+  if (
+    call.tool !== "invoke_integration" ||
+    typeof key !== "string" ||
+    (Object.hasOwn(params, "capability_key") &&
+      params.capability_key !== key) ||
+    (Object.hasOwn(params, "operation") &&
+      params.operation !== `openapi.${key}`)
+  )
+    return;
+  if (key === "op.4561657f86a58366") return "search";
+  if (key === "op.52f7ff1b17fb2b34") return "read";
+}
+
+export function workspaceToolLabel(call: RunToolCall, locale: string) {
+  const params = call.safeParameters;
+  if (
+    call.tool !== "CODEX_DYNAMIC_TOOL" ||
+    params.namespace !== "workspace" ||
+    typeof params.tool !== "string"
+  )
+    return;
+  return workspaceNames.get(params.tool)?.[locale.startsWith("ru") ? 0 : 1];
+}
+
 function readable(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -77,7 +106,8 @@ export function toolActivityDetails(
     const detail = params.searchActivity;
     const state = integrationToolPresentationState(call);
     if (call.state === "SUCCEEDED" && !state) return;
-    if (call.capabilityRef === "op.4561657f86a58366") {
+    const operation = integrationOperation(call);
+    if (operation === "search") {
       label = ru ? "Поиск через SearXNG" : "SearXNG search";
       if (readable(detail.search) && !/[\\/]/u.test(detail.search))
         input.push(detail.search);
@@ -121,7 +151,7 @@ export function toolActivityDetails(
               );
           }
       }
-    } else if (call.capabilityRef === "op.52f7ff1b17fb2b34") {
+    } else if (operation === "read") {
       label = ru ? "Чтение страницы через Crawl4AI" : "Crawl4AI page read";
       const url = address(detail.url);
       if (url) input.push("GET " + url);
@@ -142,9 +172,9 @@ export function toolActivityDetails(
     typeof params.tool === "string" &&
     isRecord(params.workspaceActivity)
   ) {
-    const name = workspaceNames.get(params.tool);
+    const name = workspaceToolLabel(call, locale);
     if (!name) return;
-    label = name[ru ? 0 : 1];
+    label = name;
     const detail = params.workspaceActivity;
     const terminal = call.state !== "RUNNING";
     if (params.tool === "run_workspace_tool") {

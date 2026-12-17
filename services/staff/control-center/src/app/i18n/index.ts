@@ -1,3 +1,5 @@
+import { packageFileMessages } from "@/features/managed-configurations/package-file-messages";
+import { searchServicesMessages } from "@/features/integrations/ui/search-services";
 import { kubernetesFileMessages } from "@/features/runs/kubernetes-file-input-messages";
 import { kubernetesCaptureMessages } from "@/features/runs/kubernetes-capture-messages";
 import { kubernetesToolMessages } from "@/features/runs/kubernetes-tool-messages";
@@ -43,6 +45,8 @@ const ru = {
   kubernetesResourceMaterial: kubernetesResourceMaterialMessages.ru,
   personalEmail: personalEmailMessages.ru,
   telegramNotifications: telegramNotificationsMessages.ru,
+  packageFile: packageFileMessages.ru,
+  searchServices: searchServicesMessages.ru,
   modelDiscovery: modelDiscoveryMessages.ru,
   modelMeasurements: modelMeasurementMessages.ru,
   integrationConsents: approvalConsentMessages.ru,
@@ -1324,6 +1328,11 @@ const ru = {
     status: "Состояние",
     unknownStatus: "Статус недоступен",
     structuredResult: "Структурированный результат",
+    version: "Версия",
+    invocationRef: "Идентификатор вызова",
+    inputSHA256: "SHA-256 входных данных",
+    admissionBlocked: "Допуск заблокирован",
+    admissionBlockReason: "Причина блокировки допуска",
     actions: "Действия",
     result: "Результат",
     details: "Подробнее",
@@ -3074,6 +3083,7 @@ const ru = {
       propose_run_metadata: "Описание запуска",
       delegate_agent: "Передача задания",
       invoke_integration: "Вызов интеграции",
+      get_workspace_policy: "Проверка правил рабочей области",
       search_files: "Поиск файлов",
       read_file: "Чтение файла",
       get_file_metadata: "Сведения о файле",
@@ -6038,6 +6048,8 @@ const en = {
   personalEmail: personalEmailMessages.en,
   modelDiscovery: modelDiscoveryMessages.en,
   telegramNotifications: telegramNotificationsMessages.en,
+  packageFile: packageFileMessages.en,
+  searchServices: searchServicesMessages.en,
   modelMeasurements: modelMeasurementMessages.en,
   integrationConsents: approvalConsentMessages.en,
   credentialPolicy: {
@@ -7320,6 +7332,11 @@ const en = {
     status: "Status",
     unknownStatus: "Status unavailable",
     structuredResult: "Structured result",
+    version: "Version",
+    invocationRef: "Invocation ID",
+    inputSHA256: "Input SHA-256",
+    admissionBlocked: "Admission blocked",
+    admissionBlockReason: "Admission block reason",
     actions: "Actions",
     result: "Result",
     details: "Details",
@@ -9081,6 +9098,7 @@ const en = {
       propose_run_metadata: "Run description",
       delegate_agent: "Task delegation",
       invoke_integration: "Integration call",
+      get_workspace_policy: "Workspace policy check",
       search_files: "File search",
       read_file: "File reading",
       get_file_metadata: "File information",

@@ -430,8 +430,12 @@ describe("RunTranscript: результат интеграции, а не усп
           expect(header).toContain("status-badge--danger");
           expect(header).not.toContain('data-state="SUCCEEDED"');
           expect(html).not.toContain("run-transcript__preview");
-          expect(html).toContain("Invocation Ref");
-          expect(html).toContain("Input SHA256");
+          expect(html).toContain(
+            locale === "ru" ? "Идентификатор вызова" : "Invocation ID",
+          );
+          expect(html).toContain(
+            locale === "ru" ? "SHA-256 входных данных" : "Input SHA-256",
+          );
           expect(html).not.toMatch(/<details[^>]*\bopen\b/);
           expect(html).not.toMatch(
             /RAW_COMMAND_SENTINEL|RAW_OUTPUT_SENTINEL|HIDDEN_REASONING_SENTINEL/,
@@ -1035,6 +1039,125 @@ describe("RunTranscript: названия native инструментов", () =
 });
 
 describe("RunTranscript: managed инструменты", () => {
+  it.each([
+    ["op.4561657f86a58366", "Поиск в интернете", "Web search"],
+    ["op.52f7ff1b17fb2b34", "Чтение веб-страницы", "Read web page"],
+  ] as const)(
+    "называет действие старой квитанции %s без догадок о поставщике",
+    async (capability, ru, en) => {
+      const receipt = JSON.stringify({
+        version: 1,
+        invocationRef: "inv_fixture123",
+        state: "SUCCEEDED",
+        inputSHA256: "a".repeat(64),
+      });
+      for (const locale of ["ru", "en"] as const) {
+        for (const params of [{ capability_key: capability }, {}]) {
+          const html = await render(
+            "invoke_integration",
+            params,
+            locale,
+            receipt,
+            "SUCCEEDED",
+            false,
+            capability,
+          );
+          const label = locale === "ru" ? ru : en;
+          expect(title(html)).toBe(label);
+          expect(html).toContain(
+            `aria-label="${locale === "ru" ? "Подробности" : "Details"}: ${label}"`,
+          );
+          expect(html).toContain(capability);
+          expect(html).toContain("inv_fixture123");
+          expect(html).toContain("a".repeat(64));
+          expect(html).toContain(locale === "ru" ? "Версия" : "Version");
+          expect(html).not.toMatch(
+            /SearXNG|Crawl4AI|Bing|GET https|Результаты ·|Markdown ·/,
+          );
+          if (locale === "ru")
+            expect(html).not.toMatch(/Version|Invocation Ref|Input SHA256/);
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["op.4561657f86a58366", { capability_key: "op.52f7ff1b17fb2b34" }],
+    ["op.4561657f86a58366", { operation: "openapi.op.52f7ff1b17fb2b34" }],
+    ["op.4561657f86a58366.post", {}],
+    [undefined, { capability_key: "op.4561657f86a58366" }],
+  ] as const)(
+    "не определяет операцию по частичному или противоречивому ключу %s",
+    async (capability, params) => {
+      const html = await render(
+        "invoke_integration",
+        params,
+        "ru",
+        "",
+        "RUNNING",
+        true,
+        capability,
+      );
+      expect(title(html)).toMatch(/^Вызов интеграции/);
+    },
+  );
+
+  it.each([
+    ["run_workspace_tool", "Работа в терминале", "Terminal action"],
+    ["read_workspace_file", "Чтение файла", "Read file"],
+    ["write_workspace_file", "Запись файла", "Write file"],
+    ["list_workspace_files", "Список файлов", "File list"],
+    ["checkout_repository", "Получение репозитория", "Repository checkout"],
+  ])(
+    "подписывает прежнее действие рабочей области %s и сохраняет технические поля",
+    async (tool, ru, en) => {
+      for (const locale of ["ru", "en"] as const) {
+        const params = {
+          namespace: "workspace",
+          tool,
+          argument_count: 3,
+          argument_shape: "OBJECT",
+        };
+        const html = await render(
+          "CODEX_DYNAMIC_TOOL",
+          params,
+          locale,
+          "COMPLETED",
+        );
+        expect(title(html)).toBe(locale === "ru" ? ru : en);
+        expect(html).toContain(tool);
+        expect(html).toContain("argument_count");
+        expect(html).toContain("OBJECT");
+        expect(html).not.toMatch(
+          /Код завершения|Подготовлено к публикации|Exit code|Staged for publication/,
+        );
+        const other = await render(
+          "CODEX_DYNAMIC_TOOL",
+          { ...params, namespace: "other" },
+          locale,
+          "COMPLETED",
+        );
+        expect(title(other)).toContain("other." + tool);
+      }
+    },
+  );
+
+  it("оставляет исключение из маски run_* только имени инструмента рабочей области", async () => {
+    const html = await render(
+      "CODEX_DYNAMIC_TOOL",
+      {
+        namespace: "workspace",
+        tool: "run_workspace_tool",
+        reference: "run_workspace_tool",
+        another: "run_workspace_tool_other",
+      },
+      "ru",
+      "COMPLETED",
+    );
+    expect(html.match(/run_workspace_tool/g)).toHaveLength(1);
+    expect(html).not.toContain("run_workspace_tool_other");
+  });
+
   it.each(["ru", "en"] as const)(
     "называет действие интеграции по опубликованной capability, без input (%s)",
     async (locale) => {
@@ -1244,11 +1367,11 @@ describe("RunTranscript: managed инструменты", () => {
       });
       const html = await render(tool, {}, "ru", receipt);
       expect(html).not.toContain("run-transcript__preview");
-      expect(html).toContain("Invocation Ref");
-      expect(html).toContain("Input SHA256");
+      expect(html).toContain("Идентификатор вызова");
+      expect(html).toContain("SHA-256 входных данных");
       expect(html).not.toMatch(/<details[^>]*\bopen\b/);
       expect(html).toMatch(
-        /<details[^>]*><summary[^>]*>Подробности[^]*?Безопасный результат[^]*?Invocation Ref/,
+        /<details[^>]*><summary[^>]*>Подробности[^]*?Безопасный результат[^]*?Идентификатор вызова/,
       );
     },
   );
@@ -1288,6 +1411,11 @@ describe("RunTranscript: managed инструменты", () => {
     ["propose_run_metadata", "Описание запуска", "Run description"],
     ["delegate_agent", "Передача задания", "Task delegation"],
     ["invoke_integration", "Вызов интеграции", "Integration call"],
+    [
+      "get_workspace_policy",
+      "Проверка правил рабочей области",
+      "Workspace policy check",
+    ],
     ["search_files", "Поиск файлов", "File search"],
     ["read_file", "Чтение файла", "File reading"],
     ["get_file_metadata", "Сведения о файле", "File information"],

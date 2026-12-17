@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onScopeDispose, ref } from "vue";
-import { useI18n } from "vue-i18n";
 import { Globe } from "@lucide/vue";
 import { requestSignal } from "@/shared/api/client";
 import {
@@ -13,9 +12,8 @@ import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import { searchServiceAction, searchServicesMessages } from "./search-services";
+import { searchServiceAction } from "./search-services";
 
-const { t } = useI18n({ useScope: "local", messages: searchServicesMessages });
 const names = { searxng: "SearXNG", crawl4ai: "Crawl4AI" };
 const opened = ref(false);
 const writing = ref(false);
@@ -114,29 +112,31 @@ async function change(item: SearchServiceStatus) {
 
 <template>
   <button type="button" class="button" @click="read()">
-    <Globe :size="16" aria-hidden="true" />{{ t("title") }}
+    <Globe :size="16" aria-hidden="true" />{{ $t("searchServices.title") }}
   </button>
   <Teleport to="body">
     <ModalDialog
       v-if="opened"
-      :title="t('title')"
+      :title="$t('searchServices.title')"
       :busy="writing"
       @close="close"
     >
       <div class="stack">
-        <p>{{ t("purpose") }}</p>
+        <p>{{ $t("searchServices.purpose") }}</p>
         <ProblemNotice v-if="problem" :problem="problem" />
         <p v-if="loading && !services.length" role="status">
-          {{ t("loading") }}
+          {{ $t("searchServices.loading") }}
         </p>
         <article v-for="item in services" :key="item.service" class="service">
           <div>
             <strong>{{ names[item.service] }}</strong>
-            <p>{{ t(item.service) }}</p>
+            <p>{{ $t(`searchServices.${item.service}`) }}</p>
             <code>https://{{ item.service }}.kodex-integrations.svc</code>
           </div>
           <div class="controls">
-            <span role="status">{{ t(`state.${item.state}`) }}</span>
+            <span role="status">{{
+              $t(`searchServices.state.${item.state}`)
+            }}</span>
             <button
               v-if="searchServiceAction(item)"
               type="button"
@@ -149,7 +149,13 @@ async function change(item: SearchServiceStatus) {
               "
               @click="change(item)"
             >
-              {{ t(item.state === "STOPPED" ? "start" : "stop") }}
+              {{
+                $t(
+                  item.state === "STOPPED"
+                    ? "searchServices.start"
+                    : "searchServices.stop",
+                )
+              }}
               {{ names[item.service] }}
             </button>
             <button
@@ -165,7 +171,7 @@ async function change(item: SearchServiceStatus) {
             </button>
           </div>
           <p v-if="confirmStop === item.service" role="alert">
-            {{ t("shutdown") }}
+            {{ $t("searchServices.shutdown") }}
           </p>
         </article>
         <p
@@ -175,10 +181,10 @@ async function change(item: SearchServiceStatus) {
             )
           "
         >
-          {{ t("setup") }}
+          {{ $t("searchServices.setup") }}
         </p>
-        <p>{{ t("instructions") }}</p>
-        <p>{{ t("check") }}</p>
+        <p>{{ $t("searchServices.instructions") }}</p>
+        <p>{{ $t("searchServices.check") }}</p>
       </div>
       <template #actions>
         <button
@@ -190,7 +196,7 @@ async function change(item: SearchServiceStatus) {
             read();
           "
         >
-          {{ t("refresh") }}
+          {{ $t("searchServices.refresh") }}
         </button>
       </template>
     </ModalDialog>

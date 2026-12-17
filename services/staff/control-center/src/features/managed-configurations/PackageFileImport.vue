@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import { FileUp } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import { useI18n } from "vue-i18n";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import { previewPackageFile, type PackageFilePreview } from "./package-file";
-import { packageFileMessages } from "./package-file-messages";
 
 const props = defineProps<{ disabled: boolean; occupied: boolean }>();
 const emit = defineEmits<{ apply: [name: string, content: string] }>();
-const { t } = useI18n({ useScope: "local", messages: packageFileMessages });
 const picker = ref<HTMLInputElement>();
 const preview = shallowRef<PackageFilePreview>();
 const reading = ref(false);
@@ -89,7 +86,7 @@ function apply(): void {
       :disabled="blocked"
       @click="picker?.click()"
     >
-      <FileUp :size="18" aria-hidden="true" />{{ t("choose") }}
+      <FileUp :size="18" aria-hidden="true" />{{ $t("packageFile.choose") }}
     </button>
     <input
       hidden
@@ -97,16 +94,21 @@ function apply(): void {
       type="file"
       accept=".json,application/json"
       :disabled="blocked"
-      :aria-label="t('choose')"
+      :aria-label="$t('packageFile.choose')"
       @change="selectFile"
     />
-    <p v-if="failed" role="alert">{{ t("invalid") }}</p>
+    <p v-if="failed" role="alert">{{ $t("packageFile.invalid") }}</p>
     <p v-else-if="reading" role="status">{{ $t("common.loading") }}</p>
     <p v-else-if="occupied" role="status">
-      {{ t(applied ? "ready" : "occupied") }}
+      {{ $t(applied ? "packageFile.ready" : "packageFile.occupied") }}
     </p>
-    <p v-else class="muted">{{ t("help") }}</p>
-    <ModalDialog v-if="preview" :title="t('preview')" size="lg" @close="clear">
+    <p v-else class="muted">{{ $t("packageFile.help") }}</p>
+    <ModalDialog
+      v-if="preview"
+      :title="$t('packageFile.preview')"
+      size="lg"
+      @close="clear"
+    >
       <div class="package-file__review">
         <h3>
           {{ preview.spec.name }} · {{ preview.metadata.key }} ·
@@ -150,7 +152,7 @@ function apply(): void {
             </div>
           </dd>
         </dl>
-        <p>{{ t("compare") }}</p>
+        <p>{{ $t("packageFile.compare") }}</p>
         <label
           >{{ $t("gitSource.expectedDigest") }}
           <input
@@ -196,7 +198,7 @@ function apply(): void {
             }}
           </li>
         </ul>
-        <p>{{ t("steps") }}</p>
+        <p>{{ $t("packageFile.steps") }}</p>
       </div>
       <template #actions>
         <button type="button" class="button" @click="clear">
@@ -208,7 +210,7 @@ function apply(): void {
           :disabled="blocked || mismatch"
           @click="apply"
         >
-          {{ t("apply") }}
+          {{ $t("packageFile.apply") }}
         </button>
       </template>
     </ModalDialog>

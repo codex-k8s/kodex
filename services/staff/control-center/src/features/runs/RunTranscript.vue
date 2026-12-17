@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { toolActivityDetails } from "./tool-activity-details";
+import {
+  integrationOperation,
+  toolActivityDetails,
+  workspaceToolLabel,
+} from "./tool-activity-details";
 import { webReadDetails } from "./public-web-activity";
 import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
@@ -324,11 +328,7 @@ function toolIcon(item: RunActivityItem) {
     return item.toolCall.safeParameters.tool === "run_workspace_tool"
       ? Terminal
       : FileText;
-  if (
-    item.toolCall?.tool === "invoke_integration" &&
-    item.toolCall.safeParameters.searchActivity
-  )
-    return Globe;
+  if (item.toolCall && integrationOperation(item.toolCall)) return Globe;
   switch (item.toolCall?.tool) {
     case "CODEX_SHELL":
       return Terminal;
@@ -440,6 +440,7 @@ const managedTools = new Set([
   "get_workflow_catalog",
   "propose_configuration_plan",
   "get_integration_catalog",
+  "get_workspace_policy",
   "find_platform_resources",
   "propose_assistant_metadata",
   "propose_run_metadata",
@@ -548,7 +549,18 @@ function sanitizeToolValue(value: unknown, depth = 0): unknown {
   return Object.fromEntries(
     Object.entries(value)
       .filter(([key]) => !protectedToolField.test(key))
-      .map(([key, field]) => [key, sanitizeToolValue(field, depth + 1)]),
+      .map(([key, field]) => {
+        // Только это имя инструмента рабочей области совпадает с маской run_*.
+        if (
+          depth === 0 &&
+          key === "tool" &&
+          field === "run_workspace_tool" &&
+          "namespace" in value &&
+          value.namespace === "workspace"
+        )
+          return [key, field];
+        return [key, sanitizeToolValue(field, depth + 1)];
+      }),
   );
 }
 function formatToolCode(value: unknown): string {
@@ -709,7 +721,9 @@ function compactServiceRow(item: (typeof displayItems.value)[number]): boolean {
 }
 
 function toolLabel(toolCall: NonNullable<RunActivityItem["toolCall"]>): string {
-  if (toolCall.tool === "read_public_web")
+  const operation = integrationOperation(toolCall);
+  if (operation === "search") return t("runs.nativeToolNames.CODEX_WEB_SEARCH");
+  if (operation === "read" || toolCall.tool === "read_public_web")
     return locale.value.startsWith("ru")
       ? "Чтение веб-страницы"
       : "Read web page";
@@ -734,6 +748,8 @@ function toolLabel(toolCall: NonNullable<RunActivityItem["toolCall"]>): string {
       : t("runs.nativeToolNames.CODEX_DYNAMIC_TOOL");
   const label = t(`runs.nativeToolNames.${toolCall.tool}`);
   if (toolCall.tool === "CODEX_DYNAMIC_TOOL") {
+    const workspaceLabel = workspaceToolLabel(toolCall, locale.value);
+    if (workspaceLabel) return workspaceLabel;
     const { namespace, tool } = toolCall.safeParameters;
     const safeName = (value: unknown): value is string =>
       typeof value === "string" && /^[A-Za-z0-9_.:/-]{1,128}$/.test(value);
@@ -1196,6 +1212,14 @@ function time(value: string): string {
                         <p v-if="managedTools.has(item.toolCall.tool)">
                           {{ $t("runs.toolTechnicalId") }}:
                           <code>{{ item.toolCall.tool }}</code>
+                          <template
+                            v-if="
+                              integrationOperation(item.toolCall) &&
+                              !item.toolCall.safeParameters.capability_key
+                            "
+                          >
+                            · <code>{{ item.toolCall.capabilityRef }}</code>
+                          </template>
                         </p>
                         <section>
                           <strong>{{ $t("runs.toolParameters") }}</strong>

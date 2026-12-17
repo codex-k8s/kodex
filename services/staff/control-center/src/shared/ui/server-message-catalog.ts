@@ -94,6 +94,10 @@ export const serverTokenTranslations = {
     "Не удалось подтвердить, где размещена рабочая папка для запуска.",
     "The placement of the run's workspace could not be verified.",
   ],
+  WORKLOAD_SCHEDULED: [
+    "Задание передано исполнителю",
+    "Task handed to the worker",
+  ],
   WORKLOAD_STARTING: ["Подготовка исполнителя", "Preparing execution runtime"],
   INTEGRATION_APPROVAL_REVOKED: [
     "Временное разрешение отозвано; новые действия требуют согласования",
