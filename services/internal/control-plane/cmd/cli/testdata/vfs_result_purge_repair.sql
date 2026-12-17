@@ -1,0 +1,1 @@
+ALTER TABLE control_plane.vfs_result_files RENAME CONSTRAINT unrelated_result_fk TO vfs_result_files_artifact_id_fkey;

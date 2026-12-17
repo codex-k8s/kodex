@@ -53,6 +53,16 @@ const providerModelProbeFixtureVersion int64 = 20261209001100
 // queuedWorkflowInitialStepFixtureVersion закрепляет схему первого назначения шага при корне в очереди.
 const queuedWorkflowInitialStepFixtureVersion int64 = 20261210000100
 
+// resultPurgeFixtureVersion limits purge checks to the catalog with the exact result folder cascade.
+// resultPurgeFixtureVersion ограничивает проверку удаления каталогом с точным каскадом папок результатов.
+const resultPurgeFixtureVersion int64 = 20261217000400
+
+// resultPurgeCatalogPinJSON identifies the ordered history and both backup profiles after the graph update.
+// resultPurgeCatalogPinJSON закрепляет историю и оба профиля прав резервного копирования после обновления графа.
+//
+//go:embed testdata/vfs_result_purge_catalog.json
+var resultPurgeCatalogPinJSON []byte
+
 // imagePurgeCatalogPinJSON stores the exact catalog and history of the image-preparation predecessor.
 // imagePurgeCatalogPinJSON хранит точные каталог и историю предшествующей схемы подготовки образа.
 //
@@ -146,6 +156,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = providerModelProbeCatalogPinJSON
 	case queuedWorkflowInitialStepFixtureVersion:
 		raw = queuedWorkflowInitialStepCatalogPinJSON
+	case resultPurgeFixtureVersion:
+		raw = resultPurgeCatalogPinJSON
 	default:
 		t.Fatal("workspace catalog fixture version is unknown")
 	}
@@ -171,7 +183,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == workflowConfluenceFixtureVersion || version == chatDeliveryFixtureVersion ||
 		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
-		version == queuedWorkflowInitialStepFixtureVersion
+		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.
