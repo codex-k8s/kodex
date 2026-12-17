@@ -29,7 +29,11 @@ onBeforeUnmount(reset);
 </script>
 
 <template>
-  <span v-if="markdown.trim()" class="chat-reply-copy">
+  <span
+    v-if="markdown.trim()"
+    class="chat-reply-copy"
+    :class="{ 'chat-reply-copy--error': status === 'replyCopyFailed' }"
+  >
     <button
       type="button"
       class="icon-button"
@@ -49,8 +53,30 @@ onBeforeUnmount(reset);
 </template>
 
 <style scoped>
+/* У коротких ответов нет отдельной строки действий. Место кнопки не перекрывает текст и ссылки. */
+:global(
+  article:is(
+      .run-activity-item__content,
+      .assistant-message:not(.assistant-message--with-plan)
+    ):has(> .chat-reply-copy)
+) {
+  position: relative;
+  padding-inline-end: 38px;
+}
+:global(
+  article:is(
+      .run-activity-item__content,
+      .assistant-message:not(.assistant-message--with-plan)
+    )
+    > .chat-reply-copy:not(.chat-reply-copy--error)
+) {
+  position: absolute;
+  inset-inline-end: 2px;
+  inset-block-end: 2px;
+}
 .chat-reply-copy {
-  display: inline-flex;
+  display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 4px;
   color: var(--muted);
@@ -58,6 +84,7 @@ onBeforeUnmount(reset);
 }
 .chat-reply-copy .icon-button {
   flex: none;
+  background: transparent;
   width: 32px;
   height: 32px;
   min-height: 32px;
@@ -71,7 +98,15 @@ onBeforeUnmount(reset);
     opacity: 0;
   }
 }
-@media (any-pointer: coarse) {
+@media (max-width: 900px), (any-pointer: coarse) {
+  :global(
+    article:is(
+        .run-activity-item__content,
+        .assistant-message:not(.assistant-message--with-plan)
+      ):has(> .chat-reply-copy)
+  ) {
+    padding-inline-end: 48px;
+  }
   .chat-reply-copy .icon-button {
     width: 44px;
     height: 44px;

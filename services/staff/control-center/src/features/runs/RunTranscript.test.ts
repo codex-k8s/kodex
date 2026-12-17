@@ -111,6 +111,9 @@ it("показывает в ленте точный аватар сотрудн�
   expect(html.match(/aria-label="Скопировать ответ в Markdown"/g)).toHaveLength(
     1,
   );
+  expect(html.lastIndexOf('class="chat-reply-copy"')).toBeGreaterThan(
+    html.lastIndexOf("</header>"),
+  );
   expect(html).toContain(`src="${image}"`);
   expect(html).not.toContain("run-transcript__phase");
 });

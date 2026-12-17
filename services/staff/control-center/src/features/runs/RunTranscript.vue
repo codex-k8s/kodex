@@ -1111,17 +1111,6 @@ function time(value: string): string {
                     <time :datetime="item.occurredAt">{{
                       time(item.occurredAt)
                     }}</time>
-                    <ChatReplyCopy
-                      v-if="
-                        showMessageSummary(item) &&
-                        !item.toolCall &&
-                        (item.phase === 'FINAL' ||
-                          item.phase === 'COMMENTARY' ||
-                          item.messageKind === 'FINAL_MESSAGE' ||
-                          item.messageKind === 'ASSISTANT_MESSAGE')
-                      "
-                      :markdown="item.summary ?? ''"
-                    />
                     <button
                       v-if="inputScopeForAnswer(item)"
                       class="button button--ghost run-transcript__model-input"
@@ -1665,6 +1654,17 @@ function time(value: string): string {
                       {{ $t("runs.artifactUnavailable") }}
                     </p>
                   </template>
+                  <ChatReplyCopy
+                    v-if="
+                      showMessageSummary(item) &&
+                      !item.toolCall &&
+                      (item.phase === 'FINAL' ||
+                        item.phase === 'COMMENTARY' ||
+                        item.messageKind === 'FINAL_MESSAGE' ||
+                        item.messageKind === 'ASSISTANT_MESSAGE')
+                    "
+                    :markdown="item.summary ?? ''"
+                  />
                 </article>
               </li>
             </template>

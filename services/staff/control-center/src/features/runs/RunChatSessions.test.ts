@@ -16,11 +16,10 @@ const first: LogicalWorkSession = {
   lastUsedAt: "2026-10-04T10:00:00Z",
 };
 
-function render(sessions: LogicalWorkSession[]) {
+function render(sessions: LogicalWorkSession[], selection?: string) {
   return renderToString(
     createSSRApp({
-      render: () =>
-        h(RunChatSessions, { sessions, selection: first.sessionRef }),
+      render: () => h(RunChatSessions, { sessions, selection }),
     }).use(i18n),
   );
 }
@@ -38,13 +37,20 @@ describe("Участники чата запуска", () => {
       [first, second, other],
       [second, other, first],
     ]) {
-      const html = await render(sessions);
+      const html = await render(sessions, first.sessionRef);
       expect(html).toContain("Участники · 2");
       expect(html).toContain("Общий чат");
       expect(html).toContain('title="Сессия 1 · Ревьюер"');
       expect(html).toContain("Сессия 2 · Ревьюер");
       expect(html).toContain(">Редактор</option>");
     }
+  });
+  it("скрывает единственную сессию в общем чате и сохраняет обратный путь по прямой ссылке", async () => {
+    expect(await render([first])).not.toContain("<select");
+    expect(await render([first], first.sessionRef)).toContain("Общий чат");
+    expect(
+      await render([first, { ...first, sessionRef: "session_b" }]),
+    ).toContain("Сессия 2");
   });
   it("не показывает переключатель до получения участников", async () => {
     expect(await render([])).not.toContain("<select");

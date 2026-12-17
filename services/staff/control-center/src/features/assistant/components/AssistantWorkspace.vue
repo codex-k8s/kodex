@@ -2984,10 +2984,6 @@ onBeforeUnmount(() => {
                         <time :datetime="turn.createdAt">{{
                           turnTime(turn.createdAt)
                         }}</time>
-                        <ChatReplyCopy
-                          v-if="turn.role === 'ASSISTANT'"
-                          :markdown="transcriptTurnContent(turn)"
-                        />
                         <RouterLink
                           v-if="turn.runRef"
                           class="button assistant-message__run-link"
@@ -3102,14 +3098,6 @@ onBeforeUnmount(() => {
                             planCardFallbackContent(turn)
                           "
                           :content="planCardFallbackContent(turn)"
-                        />
-                        <ChatReplyCopy
-                          v-if="
-                            turn.role === 'ASSISTANT' &&
-                            turn.plan.state === 'APPLIED' &&
-                            !turnHasPublishedMessage(turn)
-                          "
-                          :markdown="planCardFallbackContent(turn)"
                         />
                         <header>
                           <ListChecks :size="19" aria-hidden="true" />
@@ -3297,8 +3285,18 @@ onBeforeUnmount(() => {
                           }}
                         </button>
                       </AssistantPlanRecord>
-                    </article></template
-                  >
+                      <ChatReplyCopy
+                        v-if="
+                          turn.role === 'ASSISTANT' &&
+                          !turnHasPublishedMessage(turn)
+                        "
+                        :markdown="
+                          turn.plan?.state === 'APPLIED'
+                            ? planCardFallbackContent(turn)
+                            : transcriptTurnContent(turn)
+                        "
+                      /></article
+                  ></template>
                 </template>
               </template>
               <div
