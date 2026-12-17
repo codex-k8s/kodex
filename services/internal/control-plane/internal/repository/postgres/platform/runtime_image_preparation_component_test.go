@@ -419,6 +419,14 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if err != nil || read.State != "QUEUED" || read.QueueReason != "WAITING_RESOURCES" || !waiting.PreviousImagePreparationRetired || len(waiting.RuntimeItems) != 0 {
 		t.Fatal("scheduler refusal was not suspended")
 	}
+	events, _, _, timingErr := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: schedulerRun.Ref, Limit: 100})
+	if timingErr != nil || len(events) == 0 {
+		t.Fatal("scheduler events unavailable", timingErr)
+	}
+	last := events[len(events)-1].Delta.StageTiming
+	if last == nil || last.PausedSeconds == nil || int64(*last.PausedSeconds) != budget || last.DeadlineAt != nil {
+		t.Fatal("scheduler pause did not retain the active preparation budget")
+	}
 	if immediate := claim("scheduler-backoff", successor, "", nil); immediate.ImagePreparation != nil || len(immediate.RuntimeItems) != 0 {
 		t.Fatal("scheduler retry ignored backoff")
 	}
@@ -533,6 +541,10 @@ func verifyPreparationHasNoAuthority(t *testing.T, ctx context.Context, service 
 	}
 	for _, event := range events {
 		if event.Delta.Run != nil && event.Delta.Run.QueueReason == "PREPARING_IMAGES" {
+			timing := event.Delta.StageTiming
+			if timing == nil || timing.Stage != "IMAGE_PREPARATION" || timing.DeadlineAt == nil || timing.PausedSeconds != nil {
+				t.Fatal("active preparation deadline missing from durable event")
+			}
 			return
 		}
 	}

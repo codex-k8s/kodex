@@ -1333,6 +1333,7 @@ components:
         modelMeasurement: { $ref: "#/components/schemas/ModelMeasurement" }
         modelCostEstimate: { $ref: "#/components/schemas/ModelCostEstimate" }
         execution: { $ref: "#/components/schemas/RunEventExecution" }
+        stageTiming: { $ref: "#/components/schemas/RunStageTiming" }
         message: { $ref: "#/components/schemas/RunMessage" }
     RunEventServiceCode:
       description: Необязательный закрытый код служебного события до локализации; не полномочие и не привязка выполнения.
@@ -1381,6 +1382,18 @@ components:
     ModelMeasurementCompleteness:
       type: string
       enum: [COMPLETE, PARTIAL, UNKNOWN]
+    RunStage:
+      type: string
+      enum: [IMAGE_PREPARATION, POD_STARTUP, TURN]
+    RunStageTiming:
+      type: object
+      additionalProperties: false
+      description: Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+      required: [stage]
+      properties:
+        stage: { $ref: "#/components/schemas/RunStage" }
+        deadlineAt: { $ref: "#/components/schemas/Timestamp" }
+        pausedSeconds: { type: integer, format: int32, minimum: 1, maximum: 1800 }
     RunEventExecution:
       type: object
       additionalProperties: false

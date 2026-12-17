@@ -9964,6 +9964,27 @@ func (e RunSessionReadinessStorageState) Valid() bool {
 	}
 }
 
+// Defines values for RunStage.
+const (
+	IMAGEPREPARATION RunStage = "IMAGE_PREPARATION"
+	PODSTARTUP       RunStage = "POD_STARTUP"
+	TURN             RunStage = "TURN"
+)
+
+// Valid indicates whether the value is a known member of the RunStage enum.
+func (e RunStage) Valid() bool {
+	switch e {
+	case IMAGEPREPARATION:
+		return true
+	case PODSTARTUP:
+		return true
+	case TURN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunTargetType.
 const (
 	RunTargetTypeAGENT           RunTargetType = "AGENT"
@@ -20300,9 +20321,12 @@ type RunEvent struct {
 
 	// ServiceCode Необязательный закрытый код служебного события до локализации; не полномочие и не привязка выполнения.
 	ServiceCode *RunEventServiceCode `json:"serviceCode,omitempty"`
-	Summary     string               `json:"summary"`
-	ToolCall    *RunToolCall         `json:"toolCall,omitempty"`
-	Type        RunEventType         `json:"type"`
+
+	// StageTiming Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+	StageTiming *RunStageTiming `json:"stageTiming,omitempty"`
+	Summary     string          `json:"summary"`
+	ToolCall    *RunToolCall    `json:"toolCall,omitempty"`
+	Type        RunEventType    `json:"type"`
 }
 
 // RunEventMessageKind defines model for RunEvent.MessageKind.
@@ -20492,6 +20516,16 @@ type RunSessionReadinessReason string
 
 // RunSessionReadinessStorageState defines model for RunSessionReadiness.StorageState.
 type RunSessionReadinessStorageState string
+
+// RunStage defines model for RunStage.
+type RunStage string
+
+// RunStageTiming Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+type RunStageTiming struct {
+	DeadlineAt    *Timestamp `json:"deadlineAt,omitempty"`
+	PausedSeconds *int32     `json:"pausedSeconds,omitempty"`
+	Stage         RunStage   `json:"stage"`
+}
 
 // RunTarget defines model for RunTarget.
 type RunTarget struct {

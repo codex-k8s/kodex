@@ -2628,6 +2628,7 @@ func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pg
 		if delta.Execution == nil {
 			return entity.RunEvent{}, errs.ErrInvalid
 		}
+		delta.StageTiming = evidence[0].stageTiming
 		delta.ModelMeasurement = evidence[0].modelMeasurement
 		delta.ModelCostEstimate = evidence[0].modelCost
 	}

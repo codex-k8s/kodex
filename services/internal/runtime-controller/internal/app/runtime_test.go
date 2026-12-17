@@ -28,11 +28,12 @@ import (
 // Успешные ответы не означают сетевую доставку или устойчивую фиксацию владельцем.
 type runtimeWorkClientStub struct {
 	controlplanev1.RuntimeWorkServiceClient
-	mu       sync.Mutex
-	requests []*controlplanev1.CompleteExecutionRequest
-	progress []string
-	complete func(int) error
-	renew    func() error
+	mu        sync.Mutex
+	requests  []*controlplanev1.CompleteExecutionRequest
+	progress  []string
+	deadlines []time.Time
+	complete  func(int) error
+	renew     func() error
 }
 
 // claimBatchClient records the requested batch limit and returns no executions, isolating claim-size tests from materialization.
@@ -103,6 +104,7 @@ func (client *runtimeWorkClientStub) ReportExecutionProgress(_ context.Context, 
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	client.progress = append(client.progress, request.GetProgress())
+	client.deadlines = append(client.deadlines, request.GetStageDeadlineAt().AsTime())
 	return &controlplanev1.ReportExecutionProgressResponse{}, nil
 }
 
@@ -656,9 +658,13 @@ func TestRuntimeStartupProgressReportsOnce(t *testing.T) {
 	client := &runtimeWorkClientStub{}
 	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "STARTING", DiagnosticCode: "WORKLOAD_WAITING_SCHEDULER"}}
 	tracker := trackingRuntime(client, turns, coordinator)
-	tracker.track(t.Context(), input, done, false, time.Now().Add(time.Second), time.Now().Add(150*time.Millisecond))
+	deadline := time.Now().Add(150 * time.Millisecond)
+	tracker.track(t.Context(), input, done, false, time.Now().Add(time.Second), deadline)
 	client.mu.Lock()
 	defer client.mu.Unlock()
+	if len(client.deadlines) != 2 || !client.deadlines[0].Equal(deadline) || !client.deadlines[1].Equal(deadline) {
+		t.Fatal("startup progress reset the projection deadline")
+	}
 	if len(client.progress) != 2 || client.progress[0] != "i18n:WORKLOAD_STARTING" || client.progress[1] != "i18n:WORKLOAD_WAITING_SCHEDULER" || len(client.requests) != 1 || client.requests[0].ResultSummary != "i18n:RUNTIME_STARTUP_TIMEOUT" {
 		t.Fatal("scheduler delay changed authority or duplicated progress")
 	}

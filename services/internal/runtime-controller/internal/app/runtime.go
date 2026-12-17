@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -546,8 +547,13 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 	failedBeforeMain := false
 	var terminalInitialization *workload.InitializationObservation
 	progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
+	turnDeadline, _ := execution.Deadline()
+	displayStartupDeadline := startupDeadline
+	if !turnDeadline.IsZero() && turnDeadline.Before(displayStartupDeadline) {
+		displayStartupDeadline = turnDeadline
+	}
 	startupPhase := "WORKLOAD_STARTING"
-	_ = runtime.progress(progress, input, startupPhase)
+	_ = runtime.progress(progress, input, startupPhase, displayStartupDeadline)
 	cancelProgress()
 	for {
 		select {
@@ -608,7 +614,7 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 				}
 				if phase != startupPhase {
 					progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
-					if runtime.progress(progress, input, phase) == nil {
+					if runtime.progress(progress, input, phase, displayStartupDeadline) == nil {
 						startupPhase = phase
 					}
 					cancelProgress()
@@ -618,7 +624,7 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 				startup.Stop()
 				startupExpired = nil
 				started, startedCancel := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
-				_ = runtime.progress(started, input, "WORKLOAD_SCHEDULED")
+				_ = runtime.progress(started, input, "WORKLOAD_SCHEDULED", turnDeadline)
 				startedCancel()
 			}
 			if err != nil || !terminalTurnState(observation.State) {
@@ -781,10 +787,14 @@ func (runtime *runtime) closeRevokedTurn(base context.Context, input runtimecont
 // It returns the RPC error and does not retry or finish the execution.
 // progress передаёт код прогресса с привязками аренды/ограждения/поколения и существующим префиксом i18n в таймауте запроса.
 // Ошибка RPC возвращается без повтора или завершения выполнения.
-func (runtime *runtime) progress(ctx context.Context, input runtimecontract.RunnerInput, code string) error {
+func (runtime *runtime) progress(ctx context.Context, input runtimecontract.RunnerInput, code string, deadline time.Time) error {
 	request, cancel := context.WithTimeout(ctx, runtime.config.RequestTimeout)
 	defer cancel()
-	_, err := runtime.control.ReportExecutionProgress(request, &controlplanev1.ReportExecutionProgressRequest{LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Progress: "i18n:" + code})
+	report := &controlplanev1.ReportExecutionProgressRequest{LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Progress: "i18n:" + code}
+	if !deadline.IsZero() {
+		report.StageDeadlineAt = timestamppb.New(deadline)
+	}
+	_, err := runtime.control.ReportExecutionProgress(request, report)
 	return err
 }
 

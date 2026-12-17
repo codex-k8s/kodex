@@ -3909,6 +3909,7 @@ export type RunEvent = {
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
+    stageTiming?: RunStageTiming;
     message?: RunMessage;
     occurredAt: Timestamp;
     graphRevision: number;
@@ -3945,6 +3946,17 @@ export type ModelMeasurementPhase = 'NORMAL' | 'COMPACTION' | 'AUXILIARY';
 export type ModelMeasurementOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
 export type ModelMeasurementCompleteness = 'COMPLETE' | 'PARTIAL' | 'UNKNOWN';
+
+export type RunStage = 'IMAGE_PREPARATION' | 'POD_STARTUP' | 'TURN';
+
+/**
+ * Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+ */
+export type RunStageTiming = {
+    stage: RunStage;
+    deadlineAt?: Timestamp;
+    pausedSeconds?: number;
+};
 
 export type RunEventExecution = {
     runRef: OpaqueRef;
@@ -6571,6 +6583,7 @@ export type RunEventWritable = {
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
+    stageTiming?: RunStageTiming;
     message?: RunMessage;
     occurredAt: Timestamp;
     graphRevision: number;

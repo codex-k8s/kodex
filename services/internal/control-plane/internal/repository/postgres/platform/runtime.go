@@ -660,7 +660,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, errs.ErrUnavailable
 			}
 			if changed {
-				if _, err := repository.emitRunEvent(ctx, tx, scope, candidate.projectID, candidate.rootRunID, candidate.nodeRef, "NODE_STATE_CHANGED", candidate.nodeRef, "", "", "", reason, queueRunState, "QUEUED"); err != nil {
+				if err := repository.emitPreparationProgress(ctx, tx, scope, candidate, reason, queueRunState); err != nil {
 					return commandOutcome{}, err
 				}
 				capacityWaitingChanged = true
@@ -2080,6 +2080,10 @@ func (repository *Repository) reportProgress(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
+	evidence, err := controllerTiming(payload)
+	if err != nil {
+		return commandOutcome{}, err
+	}
 	if payload.ModelMeasurement != nil {
 		return repository.reportModelMeasurement(ctx, tx, scope, payload, lease)
 	}
@@ -2117,7 +2121,7 @@ func (repository *Repository) reportProgress(ctx context.Context, tx pgx.Tx, sco
 	if _, err := tx.Exec(ctx, queryRuntimeReportprogressUpdateRunNodesProgressSummaryVersion, lease["nodeID"], progress); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	event, err := repository.emitRunEventWithActivity(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_PROGRESS", stringMap(lease, "nodeRef"), "", "", "", nil, payload.Message, progress, "RUNNING", "RUNNING")
+	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_PROGRESS", stringMap(lease, "nodeRef"), "", "", "", nil, payload.Message, progress, "RUNNING", "RUNNING", "", evidence...)
 	if err != nil {
 		return commandOutcome{}, err
 	}

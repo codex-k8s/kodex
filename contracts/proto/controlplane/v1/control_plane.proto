@@ -1403,6 +1403,8 @@ message RunEvent {
   optional string integration_invocation_ref = 26;
   ModelMeasurement model_measurement = 27;
   ModelCostEstimate model_cost_estimate = 28;
+  // Необязательный срок текущей стадии для отображения в истории.
+  RunStageTiming stage_timing = 29;
 }
 
 // Оценка учтённых токенов вычисляется владельцем по закреплённому тарифу, отдельно от списаний.
@@ -4736,6 +4738,8 @@ message ReportExecutionProgressRequest {
   ProviderFinancialObservation financial = 6;
   ModelMeasurement model_measurement = 7;
   ModelInputChunk model_input = 8;
+  // Срок действующего таймера контроллера только для служебных кодов запуска и выполнения.
+  google.protobuf.Timestamp stage_deadline_at = 9;
 }
 // Одна часть санитаризованного входа. Привязка lease разрешается владельцем.
 message ModelInputChunk {
@@ -11148,4 +11152,11 @@ message SetSearchServiceRequest {
 
 message SetSearchServiceResponse {
   SearchServiceStatus status = 1;
+}
+
+// Для активной стадии указан deadline_at, для приостановленной подготовки только paused_seconds.
+message RunStageTiming {
+  string stage = 1;
+  google.protobuf.Timestamp deadline_at = 2;
+  optional int32 paused_seconds = 3;
 }

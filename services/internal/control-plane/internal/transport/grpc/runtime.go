@@ -608,6 +608,13 @@ func (server *Server) RenewExecution(ctx context.Context, request *controlplanev
 // затем возвращает запуск, событие и соответствующий узел команды.
 func (server *Server) ReportExecutionProgress(ctx context.Context, request *controlplanev1.ReportExecutionProgressRequest) (*controlplanev1.ReportExecutionProgressResponse, error) {
 	payload := command.LeaseInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Progress: request.GetProgress(), ModelMeasurement: modelmeasurementwire.FromProto(request.GetModelMeasurement()), ModelInput: modelmeasurementwire.InputFromProto(request.GetModelInput())}
+	if deadline := request.GetStageDeadlineAt(); deadline != nil {
+		if deadline.CheckValid() != nil || request.GetModelInput() != nil || request.GetModelMeasurement() != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid stage deadline")
+		}
+		value := deadline.AsTime()
+		payload.StageDeadlineAt = &value
+	}
 	if financial := request.GetFinancial(); financial != nil {
 		payload.Financial = &entity.ProviderFinancialSummary{Observation: financialObservation(financial)}
 	}

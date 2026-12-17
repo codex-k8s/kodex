@@ -282,10 +282,7 @@ func (repository *Repository) decideRuntimeImagePreparation(
 	} else if row.state == "SUSPENDED" {
 		// Исходная проверка отозвана вместе с барьером. Новый Pod получает
 		// собственную идентичность и только остаток активного времени.
-		remaining := min(row.deadline.Sub(row.updatedAt), budget)
-		if candidate.schedulingBlocked && row.work.ActiveBudgetSeconds > 0 {
-			remaining = min(time.Duration(row.work.ActiveBudgetSeconds)*time.Second, budget)
-		}
+		remaining := suspendedPreparationRemaining(row, candidate.schedulingBlocked, budget)
 		if row.executionGeneration != candidate.generation || row.executionAttempt != candidate.attempt ||
 			remaining <= 0 || row.claimExpiresAt.Valid || row.workload != "" || row.fenceSHA256 != "" {
 			return pending, errs.ErrUnavailable
@@ -366,8 +363,7 @@ func (repository *Repository) recordRuntimeImagePreparationWaiting(ctx context.C
 		return false, errs.ErrUnavailable
 	}
 	if changed {
-		if _, err := repository.emitRunEvent(ctx, tx, current, candidate.projectID, candidate.rootRunID,
-			candidate.nodeRef, "NODE_STATE_CHANGED", candidate.nodeRef, "", "", "", summary, runState, "QUEUED"); err != nil {
+		if err := repository.emitPreparationProgress(ctx, tx, current, candidate, summary, runState); err != nil {
 			return false, err
 		}
 	}

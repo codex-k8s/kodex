@@ -923,6 +923,16 @@ type RunDelta struct {
 	StartedAt, FinishedAt                                      *time.Time
 }
 
+// RunStageTiming describes the current server clock or the frozen remainder of suspended preparation.
+// It is event metadata only and grants no right to continue execution.
+// RunStageTiming хранит срок серверного таймера либо остаток приостановленной подготовки.
+// Это данные события для показа, которые не дают права продолжить выполнение.
+type RunStageTiming struct {
+	Stage         string
+	DeadlineAt    *time.Time `json:",omitempty"`
+	PausedSeconds *int32     `json:",omitempty"`
+}
+
 // RunEventDelta groups optional run/node/edge/gate/artifact/incident/execution/message changes and an
 // optional integration invocation reference. The Go shape does not enforce exclusivity, eligibility or
 // atomic persistence of these fields.
@@ -930,6 +940,7 @@ type RunDelta struct {
 // исполнения и сообщения и ссылку вызова интеграции. Go-форма не обеспечивает взаимоисключение,
 // допустимость или атомарное сохранение полей.
 type RunEventDelta struct {
+	StageTiming              *RunStageTiming `json:",omitempty"`
 	ModelMeasurement         *runtimecontract.ModelMeasurement
 	ModelCostEstimate        *ModelCostEstimate `json:",omitempty"`
 	IntegrationInvocationRef string             `json:",omitempty"`

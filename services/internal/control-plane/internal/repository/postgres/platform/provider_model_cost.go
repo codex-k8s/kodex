@@ -17,6 +17,7 @@ import (
 // runEventEvidence keeps provider measurements and owner-derived estimates distinct at the common event writer.
 // runEventEvidence разделяет измерения провайдера и вычисленные владельцем оценки в общем writer событий.
 type runEventEvidence struct {
+	stageTiming      *entity.RunStageTiming
 	modelMeasurement *runtimecontract.ModelMeasurement
 	modelCost        *entity.ModelCostEstimate
 }
@@ -26,6 +27,15 @@ type runEventEvidence struct {
 func (evidence runEventEvidence) valid(eventType string, message *entity.RunMessage, invocationRef string) bool {
 	if message != nil || invocationRef != "" {
 		return false
+	}
+	if timing := evidence.stageTiming; timing != nil {
+		if evidence.modelMeasurement != nil || evidence.modelCost != nil || (timing.DeadlineAt == nil) == (timing.PausedSeconds == nil) {
+			return false
+		}
+		if timing.Stage == "IMAGE_PREPARATION" {
+			return eventType == "NODE_STATE_CHANGED" && (timing.PausedSeconds == nil || *timing.PausedSeconds > 0 && *timing.PausedSeconds <= 1800)
+		}
+		return eventType == "TURN_PROGRESS" && (timing.Stage == "POD_STARTUP" || timing.Stage == "TURN") && timing.DeadlineAt != nil
 	}
 	if evidence.modelMeasurement != nil {
 		return evidence.modelCost == nil && eventType == "TURN_PROGRESS" && evidence.modelMeasurement.Validate() == nil

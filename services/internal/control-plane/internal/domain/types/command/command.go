@@ -1656,6 +1656,7 @@ type AssistantInstructionsInput struct{ Instructions string }
 // необязательные наблюдения о ходе и финансах. Эти наблюдения не дают права захватить работу,
 // согласовать расходы или обойти истёкшую аренду.
 type LeaseInput struct {
+	StageDeadlineAt                   *time.Time `json:",omitempty"`
 	ModelMeasurement                  *runtimecontract.ModelMeasurement
 	ModelInput                        *runtimecontract.ModelInputChunk
 	SchedulingCapacity                *RuntimeSchedulingCapacity
