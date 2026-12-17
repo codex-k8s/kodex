@@ -177,6 +177,7 @@ func castEnvironmentDraft(input *entity.RuntimeEnvironmentDraft) *controlplanev1
 				EphemeralStorageRequestMib: present("ephemeralStorageRequestMib", &resources.EphemeralStorageRequestMib),
 				EphemeralStorageLimitMib:   present("ephemeralStorageLimitMib", &resources.EphemeralStorageLimitMib),
 				WorkspaceLimits:            resources.WorkspaceLimits,
+				WorkspaceCommands:          resources.WorkspaceCommands,
 			}
 		}
 		for _, volume := range policy.Volumes {

@@ -17,6 +17,7 @@ import (
 func TestWorkspaceLimitsProtoPolicyRoundTripAndBounds(t *testing.T) {
 	base := runtimecontract.DefaultRuntimeEnvironmentPolicy()
 	base.ManagedWorkspace = true
+	base.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsDenylist, DeniedCommands: []string{"wget", "curl"}}
 	base.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: 4096, MaxFiles: 10}
 	policy, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(base)
 	if err != nil {
@@ -33,6 +34,11 @@ func TestWorkspaceLimitsProtoPolicyRoundTripAndBounds(t *testing.T) {
 	if err != nil || !actual.ManagedWorkspace || !reflect.DeepEqual(actual.Resources, policy.Resources) || actual.ResourcesDigest != policy.ResourcesDigest {
 		t.Fatal("typed policy transport lost signed quota")
 	}
+	input.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{WorkspaceCommands: &controlplanev1.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}}
+	if _, err := domainRuntimeEnvironmentPolicy(input); err == nil {
+		t.Fatal("conflicting policy silently expanded command access")
+	}
+	input.ResourceOverrides = nil
 	read.Resources.WorkspaceLimits.MaxBytes = runtimecontract.RuntimeWorkspaceWritableBytes + 1
 	if _, err := domainRuntimeEnvironmentPolicy(input); err == nil {
 		t.Fatal("Proto caller exceeded platform maximum")

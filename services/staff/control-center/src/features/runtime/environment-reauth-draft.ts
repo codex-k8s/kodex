@@ -14,6 +14,7 @@ import {
   normalizeRuntimeEnvironmentInput,
   runtimeResourceBounds,
   validateEnvironmentInput,
+  validWorkspaceCommands,
 } from "./environment-form";
 
 const opaqueReferencePattern = /^[A-Za-z0-9_-]{8,128}$/;
@@ -159,11 +160,13 @@ function parsePolicy(
     !isRecord(value.webAccess) ||
     !Array.isArray(value.webAccess.rules) ||
     !Object.entries(value.resources).every(([key, item]) =>
-      key === "workspaceLimits"
-        ? validWorkspaceLimits(item)
-        : Object.hasOwn(runtimeResourceBounds, key) &&
-          typeof item === "number" &&
-          Number.isSafeInteger(item),
+      key === "workspaceCommands"
+        ? validWorkspaceCommands(item)
+        : key === "workspaceLimits"
+          ? validWorkspaceLimits(item)
+          : Object.hasOwn(runtimeResourceBounds, key) &&
+            typeof item === "number" &&
+            Number.isSafeInteger(item),
     )
   )
     return undefined;

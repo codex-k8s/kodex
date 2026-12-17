@@ -100,13 +100,14 @@ var reservedRuntimeVolumeNames = map[string]struct{}{
 // RuntimeResourcePolicy использует целые milli-CPU и MiB и необязательные меньшие квоты workspace,
 // сохраняя типизированный browser-контракт без неоднозначного разбора Kubernetes quantities.
 type RuntimeResourcePolicy struct {
-	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspace_limits,omitempty"`
-	CPURequestMilli            int64                   `json:"cpu_request_milli"`
-	CPULimitMilli              int64                   `json:"cpu_limit_milli"`
-	MemoryRequestMiB           int64                   `json:"memory_request_mib"`
-	MemoryLimitMiB             int64                   `json:"memory_limit_mib"`
-	EphemeralStorageRequestMiB int64                   `json:"ephemeral_storage_request_mib"`
-	EphemeralStorageLimitMiB   int64                   `json:"ephemeral_storage_limit_mib"`
+	WorkspaceCommands          *RuntimeWorkspaceCommands `json:"workspace_commands,omitempty"`
+	WorkspaceLimits            *RuntimeWorkspaceLimits   `json:"workspace_limits,omitempty"`
+	CPURequestMilli            int64                     `json:"cpu_request_milli"`
+	CPULimitMilli              int64                     `json:"cpu_limit_milli"`
+	MemoryRequestMiB           int64                     `json:"memory_request_mib"`
+	MemoryLimitMiB             int64                     `json:"memory_limit_mib"`
+	EphemeralStorageRequestMiB int64                     `json:"ephemeral_storage_request_mib"`
+	EphemeralStorageLimitMiB   int64                     `json:"ephemeral_storage_limit_mib"`
 }
 
 // RuntimeVolume describes only execution-scoped emptyDir storage; source names, host paths,
@@ -228,6 +229,11 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 	if err := validateRuntimeResources(input.Resources); err != nil {
 		return RuntimeEnvironmentPolicy{}, err
 	}
+	commands, err := normalizedWorkspaceCommands(input.Resources.WorkspaceCommands, input.ManagedWorkspace)
+	if err != nil {
+		return RuntimeEnvironmentPolicy{}, err
+	}
+	input.Resources.WorkspaceCommands = commands
 	if input.Resources.WorkspaceLimits != nil {
 		if err := input.Resources.WorkspaceLimits.Validate(); err != nil {
 			return RuntimeEnvironmentPolicy{}, err
@@ -565,6 +571,10 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 		strconv.FormatInt(value.EphemeralStorageRequestMiB, 10), strconv.FormatInt(value.EphemeralStorageLimitMiB, 10)}
 	if value.WorkspaceLimits != nil {
 		parts = append(parts, "workspace-limits-v1", strconv.FormatInt(value.WorkspaceLimits.MaxBytes, 10), strconv.FormatInt(value.WorkspaceLimits.MaxFiles, 10))
+	}
+	if commands := value.WorkspaceCommands; commands != nil {
+		parts = append(parts, "workspace-commands-v1", commands.Mode)
+		parts = append(parts, commands.DeniedCommands...)
 	}
 	return digestParts(parts...)
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import {
   Layers3,
   Plus,
@@ -626,6 +627,9 @@ onBeforeUnmount(() => {
               {{ $t("runtime.effectivePolicyPreview") }}
             </h3>
             <dl>
+              <WorkspaceCommandSummary
+                :policy="selected.currentVersion.policy"
+              />
               <div>
                 <dt>{{ $t("runtime.resources") }}</dt>
                 <dd>

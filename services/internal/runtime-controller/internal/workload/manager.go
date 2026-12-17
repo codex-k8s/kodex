@@ -984,6 +984,10 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errors.New("runtime environment policy is incomplete")
 	}
 	resources := value.GetResources()
+	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
+	if commands := resources.GetWorkspaceCommands(); commands != nil {
+		workspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}
+	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
 		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles()}
@@ -991,7 +995,7 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 	policy := runtimecontract.RuntimeEnvironmentPolicy{
 		ManagedWorkspace: value.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits,
+			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
 			EphemeralStorageRequestMiB: resources.GetEphemeralStorageRequestMib(),

@@ -71,7 +71,7 @@ type Handler struct {
 // NewHandler требует trusted role UID, полный opted-in immutable turn и явный runtime logger.
 // Каталогов не создаёт, credentials не читает и команд не запускает.
 func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger) (*Handler, error) {
-	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil || (len(input.EnvironmentTools) > 0 && execute == nil) {
+	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil || (runtimecontract.RuntimeWorkspaceExecutorAvailable(input) && execute == nil) {
 		return nil, errFiles
 	}
 	return &Handler{logger: logger, store: &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000}, owner: owner, execute: execute, record: record, gate: make(chan struct{}, 1)}, nil
@@ -85,6 +85,13 @@ func (handler *Handler) authorize(ctx context.Context, id string) error {
 	result, err := handler.owner(ctx, id, runtimecontract.WorkspacePolicyTool, map[string]any{})
 	if err != nil || result["profile"] != "managed-workspace-v1" || result["input_digest"] != handler.store.input.InputDigest {
 		return errFiles
+	}
+	if policy := handler.store.input.EnvironmentPolicy.Resources.WorkspaceCommands; policy != nil || result["command_policy"] != nil {
+		raw, err := json.Marshal(result["command_policy"])
+		var observed runtimecontract.RuntimeWorkspaceCommands
+		if err != nil || internalrpcauth.DecodeStrictJSON(raw, &observed) != nil || !sameCommandPolicy(policy, &observed) {
+			return errFiles
+		}
 	}
 	raw, err := json.Marshal(result["tools"])
 	var tools []string
@@ -114,7 +121,7 @@ func (handler *Handler) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return errExecutor
 	}
-	if len(handler.store.input.EnvironmentTools) == 0 {
+	if !runtimecontract.RuntimeWorkspaceExecutorAvailable(handler.store.input) {
 		handler.quiescent.Store(true)
 		return nil
 	}
@@ -416,14 +423,15 @@ func (handler *Handler) Ready(ctx context.Context) error {
 	}
 	work.Close()
 	lock.Close()
-	if len(handler.store.input.EnvironmentTools) == 0 {
+	if !runtimecontract.RuntimeWorkspaceExecutorAvailable(handler.store.input) {
 		return nil
 	}
-	commands := make([]string, 0, len(handler.store.input.EnvironmentTools))
-	for _, tool := range handler.store.input.EnvironmentTools {
-		commands = append(commands, tool.Command)
+	policy := handler.store.input.EnvironmentPolicy.Resources.WorkspaceCommands
+	var commands []string
+	if !policy.Expanded() {
+		commands = runtimecontract.RuntimeWorkspaceSelectedCommands(handler.store.input)
 	}
-	result, err := handler.execute(ctx, ExecutorRequest{Action: "INITIALIZE", Binding: handler.store.input.InputDigest, Commands: commands})
+	result, err := handler.execute(ctx, ExecutorRequest{Action: "INITIALIZE", Binding: handler.store.input.InputDigest, Commands: commands, Policy: policy})
 	if err != nil || result.Status != "READY" {
 		return errExecutor
 	}

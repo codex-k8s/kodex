@@ -15,9 +15,13 @@ func workspacePolicyTool() map[string]any {
 		"description": "Read this execution's managed workspace policy. Does not execute commands or publish repository changes.",
 		"inputSchema": objectSchema([]string{}, map[string]any{}),
 		"outputSchema": objectSchema([]string{"profile", "input_digest", "tools", "commands", "maximum_bytes", "maximum_files"}, map[string]any{
-			"profile":       map[string]any{"const": "managed-workspace-v1"},
-			"input_digest":  stringSchema(64, 64),
-			"tools":         map[string]any{"type": "array", "maxItems": 5, "items": stringSchema(1, 64)},
+			"profile":      map[string]any{"const": "managed-workspace-v1"},
+			"input_digest": stringSchema(64, 64),
+			"tools":        map[string]any{"type": "array", "maxItems": 5, "items": stringSchema(1, 64)},
+			"command_policy": objectSchema([]string{"mode"}, map[string]any{
+				"mode":            enumSchema(runtimecontract.WorkspaceCommandsCorporate, runtimecontract.WorkspaceCommandsYOLO, runtimecontract.WorkspaceCommandsDenylist),
+				"denied_commands": map[string]any{"type": "array", "maxItems": 128, "items": stringSchema(1, 160)},
+			}),
 			"commands":      map[string]any{"type": "array", "maxItems": 128, "items": stringSchema(1, 160)},
 			"maximum_bytes": map[string]any{"type": "integer", "minimum": 1},
 			"maximum_files": map[string]any{"type": "integer", "minimum": 1},
@@ -33,12 +37,17 @@ func workspacePolicy(input runtimecontract.RunnerInput, arguments map[string]any
 	if len(arguments) != 0 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
 		return nil, errors.New("managed workspace policy is unavailable")
 	}
-	commands := make([]string, 0, len(input.EnvironmentTools))
-	for _, tool := range input.EnvironmentTools {
-		commands = append(commands, tool.Command)
+	commands := runtimecontract.RuntimeWorkspaceSelectedCommands(input)
+	policy := input.EnvironmentPolicy.Resources.WorkspaceCommands
+	if policy.Expanded() {
+		commands = []string{}
 	}
-	return map[string]any{"profile": "managed-workspace-v1", "input_digest": input.InputDigest,
+	result := map[string]any{"profile": "managed-workspace-v1", "input_digest": input.InputDigest,
 		"tools": runtimecontract.RuntimeWorkspaceToolNames(input), "commands": commands,
 		"maximum_bytes": input.WorkspacePolicy.MaximumWritableBytes,
-		"maximum_files": input.WorkspacePolicy.MaximumFileCount}, nil
+		"maximum_files": input.WorkspacePolicy.MaximumFileCount}
+	if policy != nil {
+		result["command_policy"] = policy
+	}
+	return result, nil
 }

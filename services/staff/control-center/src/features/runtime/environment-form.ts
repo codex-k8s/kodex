@@ -10,7 +10,10 @@ import type {
   RuntimeVolumeInput,
   RuntimeWebAccessMode,
   RuntimeWebAccessRule,
+  RuntimeWorkspaceCommands,
 } from "@/shared/api/generated/openapi/types.gen";
+
+import { isRecord } from "@/shared/lib/exact-object";
 
 export function toolDescriptionProblem(description: string) {
   const trimmed = description.trim();
@@ -395,11 +398,45 @@ export function runtimeResourceProblems(
   return problems;
 }
 
+export function validWorkspaceCommands(
+  value: unknown,
+): value is RuntimeWorkspaceCommands {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => key !== "mode" && key !== "deniedCommands")
+  )
+    return false;
+  const names: unknown = "deniedCommands" in value ? value.deniedCommands : [];
+  if (
+    !Array.isArray(names) ||
+    names.length > 128 ||
+    names.some(
+      (name: unknown) => typeof name !== "string" || !toolCommand.test(name),
+    ) ||
+    new Set(names).size !== names.length
+  )
+    return false;
+  return value.mode === "DENYLIST"
+    ? names.length > 0
+    : (value.mode === "CORPORATE" || value.mode === "YOLO") &&
+        names.length === 0;
+}
+
 function validateRuntimePolicy(
   policy: RuntimeEnvironmentPolicyInput,
   problems: EnvironmentFormProblem[],
 ): void {
   problems.push(...runtimeResourceProblems(policy.resources));
+  if (
+    policy.resources.workspaceCommands !== undefined &&
+    (!policy.managedWorkspace ||
+      !validWorkspaceCommands(policy.resources.workspaceCommands))
+  ) {
+    problems.push({
+      field: "policy.resources.workspaceCommands",
+      message: "runtime.errors.workspaceCommands",
+    });
+  }
   if (policy.volumes.length > runtimeVolumeBounds.maxItems)
     problems.push({
       field: "policy.volumes",

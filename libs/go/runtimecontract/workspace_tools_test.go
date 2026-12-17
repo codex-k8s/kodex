@@ -162,3 +162,58 @@ func TestManagedWorkspacePathsNeverResolveProviderStateOrPlatformInputs(t *testi
 		t.Fatal("path syntax granted workspace authority")
 	}
 }
+
+// TestWorkspaceCommandModesPreserveLegacyPinsAndDenyUnknown checks effective selection,
+// digest separation, canonical ordering and the absence of grants for assistants.
+// TestWorkspaceCommandModesPreserveLegacyPinsAndDenyUnknown проверяет выбор команд,
+// разделение дайджестов, порядок запретов и отсутствие полномочий у помощников.
+func TestWorkspaceCommandModesPreserveLegacyPinsAndDenyUnknown(t *testing.T) {
+	input := workspaceToolInputFixture()
+	legacy := input.EnvironmentPolicy
+	if RuntimeWorkspaceExecutorAvailable(input) {
+		t.Fatal("empty historical selection gained command access")
+	}
+	for _, policy := range []*RuntimeWorkspaceCommands{
+		{}, {Mode: "UNKNOWN"}, {Mode: WorkspaceCommandsDenylist},
+		{Mode: WorkspaceCommandsYOLO, DeniedCommands: []string{"git"}},
+		{Mode: WorkspaceCommandsDenylist, DeniedCommands: []string{"git", "git"}},
+		{Mode: WorkspaceCommandsDenylist, DeniedCommands: []string{"git push"}},
+		{Mode: WorkspaceCommandsDenylist, DeniedCommands: []string{"/bin/bash"}},
+	} {
+		input.EnvironmentPolicy.Resources.WorkspaceCommands = policy
+		if _, err := NormalizeRuntimeEnvironmentPolicy(input.EnvironmentPolicy); err == nil || RuntimeWorkspaceToolsAvailable(input) {
+			t.Fatal("malformed policy was accepted")
+		}
+	}
+	yolo := &RuntimeWorkspaceCommands{Mode: WorkspaceCommandsYOLO}
+	input.EnvironmentPolicy.Resources.WorkspaceCommands = yolo
+	normalized, err := NormalizeRuntimeEnvironmentPolicy(input.EnvironmentPolicy)
+	if err != nil || normalized.ResourcesDigest == legacy.ResourcesDigest || !RuntimeWorkspaceExecutorAvailable(input) || !slices.Contains(RuntimeWorkspaceToolNames(input), WorkspaceToolExecute) || !RuntimeWorkspaceCommandAllowed(input, "sha256sum") {
+		t.Fatal("explicit mode was lost", err)
+	}
+	for _, name := range []string{"", "../ls", "/bin/sh", "echo ok", "foo;bar", "x\n", "--help"} {
+		if RuntimeWorkspaceCommandAllowed(input, name) {
+			t.Fatalf("invalid direct name accepted: %q", name)
+		}
+	}
+	input.AssistantScope = AssistantScopeProject
+	if RuntimeWorkspaceCommandAllowed(input, "ls") {
+		t.Fatal("project assistant acquired command access")
+	}
+	input.AssistantScope = AssistantScopeNone
+	input.EnvironmentTools = []RuntimeEnvironmentTool{{Command: "git"}}
+	deny := &RuntimeWorkspaceCommands{Mode: WorkspaceCommandsDenylist, DeniedCommands: []string{"git", "bash"}}
+	input.EnvironmentPolicy.Resources.WorkspaceCommands = deny
+	blocked, err := NormalizeRuntimeEnvironmentPolicy(input.EnvironmentPolicy)
+	if err != nil || blocked.ResourcesDigest == normalized.ResourcesDigest || blocked.Resources.WorkspaceCommands.DeniedCommands[0] != "bash" || deny.DeniedCommands[0] != "git" || RuntimeWorkspaceCommandAllowed(input, "git") || !RuntimeWorkspaceCommandAllowed(input, "ls") {
+		t.Fatal("direct name restriction or policy pin lost")
+	}
+	input.EnvironmentPolicy.Resources.WorkspaceCommands = &RuntimeWorkspaceCommands{Mode: WorkspaceCommandsCorporate}
+	if !RuntimeWorkspaceCommandAllowed(input, "git") || RuntimeWorkspaceCommandAllowed(input, "ls") {
+		t.Fatal("corporate selection drifted")
+	}
+	input.EnvironmentPolicy.ManagedWorkspace = false
+	if _, err := NormalizeRuntimeEnvironmentPolicy(input.EnvironmentPolicy); err == nil {
+		t.Fatal("command settings accepted without managed workspace")
+	}
+}

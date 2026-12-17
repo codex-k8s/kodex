@@ -13,6 +13,7 @@ import {
   runtimeResourceProblems,
   runtimeWebMethodsForMode,
   runtimeVolumeBounds,
+  validWorkspaceCommands,
 } from "@/features/runtime/environment-form";
 import type {
   RuntimeEnvironmentPolicyInput,
@@ -101,7 +102,61 @@ function changeManagedWorkspace(event: Event): void {
     (!props.managedWorkspaceAvailable && target.checked)
   )
     return;
-  emit("update:policy", { ...props.policy, managedWorkspace: target.checked });
+  const resources = { ...props.policy.resources };
+  if (!target.checked) delete resources.workspaceCommands;
+  emit("update:policy", {
+    ...props.policy,
+    resources,
+    managedWorkspace: target.checked,
+  });
+}
+
+const commands = computed(() => props.policy.resources.workspaceCommands);
+const commandMode = computed(() => commands.value?.mode ?? "CORPORATE");
+
+function changeCommandMode(event: Event): void {
+  const target = event.target;
+  if (
+    props.disabled ||
+    !props.managedWorkspaceAvailable ||
+    !props.policy.managedWorkspace ||
+    !(target instanceof HTMLSelectElement)
+  )
+    return;
+  const mode = target.value;
+  if (mode !== "DENYLIST" && mode !== "CORPORATE" && mode !== "YOLO") return;
+  emit("update:policy", {
+    ...props.policy,
+    resources: {
+      ...props.policy.resources,
+      workspaceCommands:
+        mode === "DENYLIST" ? { mode, deniedCommands: [] } : { mode },
+    },
+  });
+}
+
+function changeDeniedCommands(event: Event): void {
+  const target = event.target;
+  if (
+    props.disabled ||
+    !props.managedWorkspaceAvailable ||
+    !props.policy.managedWorkspace ||
+    commandMode.value !== "DENYLIST" ||
+    !(target instanceof HTMLTextAreaElement)
+  )
+    return;
+  const lines = target.value.split("\n");
+  const deniedCommands =
+    event.type === "change"
+      ? lines.map((line) => line.trim()).filter(Boolean)
+      : lines;
+  emit("update:policy", {
+    ...props.policy,
+    resources: {
+      ...props.policy.resources,
+      workspaceCommands: { mode: "DENYLIST", deniedCommands },
+    },
+  });
 }
 
 function changeResource(
@@ -290,6 +345,49 @@ function changeWebRule(index: number, event: Event): void {
           $t("runtime.managedWorkspaceReadOnly")
         }}</small>
       </div>
+      <template v-if="policy.managedWorkspace && managedWorkspaceAvailable">
+        <label class="field">
+          <span>{{ $t("runtime.commandMode") }}</span>
+          <select
+            name="workspace-command-mode"
+            :value="commandMode"
+            :disabled="disabled"
+            @change="changeCommandMode"
+            :aria-describedby="`${fieldPrefix}-commands-help`"
+          >
+            <option
+              v-for="mode in ['CORPORATE', 'YOLO', 'DENYLIST']"
+              :key="mode"
+              :value="mode"
+            >
+              {{ $t(`runtime.commandModes.${mode}`) }}
+            </option>
+          </select>
+        </label>
+        <div
+          :id="`${fieldPrefix}-commands-help`"
+          class="managed-workspace-help"
+        >
+          <p>{{ $t(`runtime.commandModeHelp.${commandMode}`) }}</p>
+          <small>{{ $t("runtime.commandLimits") }}</small>
+        </div>
+        <label v-if="commandMode === 'DENYLIST'" class="field">
+          <span>{{ $t("runtime.deniedCommands") }}</span>
+          <textarea
+            name="workspace-denied-commands"
+            :disabled="disabled"
+            rows="4"
+            spellcheck="false"
+            :value="commands?.deniedCommands?.join('\n') ?? ''"
+            :aria-invalid="!validWorkspaceCommands(commands)"
+            @input="changeDeniedCommands"
+            @change="changeDeniedCommands"
+          />
+          <small v-if="!validWorkspaceCommands(commands)" class="field-error">{{
+            $t("runtime.errors.workspaceCommands")
+          }}</small>
+        </label>
+      </template>
     </section>
     <section class="policy-group">
       <div class="section-header">

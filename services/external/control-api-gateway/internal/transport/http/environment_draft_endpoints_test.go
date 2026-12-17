@@ -378,7 +378,8 @@ func TestEnvironmentDraftPreservesAuthorityFailures(t *testing.T) {
 // policy.
 func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T) {
 	input := &controlplanev1.RuntimeEnvironmentPolicyInput{
-		Resources: &controlplanev1.RuntimeResourcePolicy{CpuRequestMilli: 1000, CpuLimitMilli: 2000, MemoryRequestMib: 1024, MemoryLimitMib: 4096,
+		ManagedWorkspace: true,
+		Resources: &controlplanev1.RuntimeResourcePolicy{WorkspaceCommands: &controlplanev1.RuntimeWorkspaceCommands{Mode: "DENYLIST", DeniedCommands: []string{"git"}}, CpuRequestMilli: 1000, CpuLimitMilli: 2000, MemoryRequestMib: 1024, MemoryLimitMib: 4096,
 			EphemeralStorageRequestMib: 1024, EphemeralStorageLimitMib: 2048},
 		Volumes: []*controlplanev1.RuntimeVolumeInput{{Name: "scratch", Kind: controlplanev1.RuntimeVolumeKind_RUNTIME_VOLUME_KIND_EPHEMERAL_DISK, SizeMib: 256}},
 		NetworkDestinations: []controlplanev1.RuntimeNetworkDestination{
@@ -400,7 +401,7 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 	view.Resources.CpuLimitMilli = nil
 	view.Resources.MemoryRequestMib = nil
 	defaulted, ok := runtimeEnvironmentPolicyInput(*view)
-	if !ok || defaulted.GetResourceOverrides() == nil || defaulted.GetResourceOverrides().CpuLimitMilli != nil || defaulted.GetResourceOverrides().MemoryRequestMib != nil || defaulted.GetResources().GetCpuRequestMilli() != 1000 || defaulted.GetResources().GetCpuLimitMilli() != 2000 || defaulted.GetResources().GetMemoryRequestMib() != 4096 {
+	if !ok || !proto.Equal(defaulted.GetResourceOverrides().GetWorkspaceCommands(), input.GetResources().GetWorkspaceCommands()) || defaulted.GetResourceOverrides() == nil || defaulted.GetResourceOverrides().CpuLimitMilli != nil || defaulted.GetResourceOverrides().MemoryRequestMib != nil || defaulted.GetResources().GetCpuRequestMilli() != 1000 || defaulted.GetResources().GetCpuLimitMilli() != 2000 || defaulted.GetResources().GetMemoryRequestMib() != 4096 {
 		t.Fatal("HTTP omission did not retain markers and legacy effective resources")
 	}
 	defaultedView, ok := environmentDraftPolicyView(defaulted)

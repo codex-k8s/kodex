@@ -8,6 +8,7 @@ import {
 import {
   defaultRuntimeEnvironmentPolicy,
   validateEnvironmentInput,
+  validWorkspaceCommands,
 } from "@/features/runtime/environment-form";
 import RuntimeEnvironmentPolicyFields from "@/features/runtime/RuntimeEnvironmentPolicyFields.vue";
 import type {
@@ -72,7 +73,12 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
   ] as const;
   if (
     !resources ||
-    !exactKeys(resources, resourceKeys) ||
+    !exactKeys(resources, [
+      ...resourceKeys,
+      ...("workspaceCommands" in resources ? ["workspaceCommands"] : []),
+    ]) ||
+    ("workspaceCommands" in resources &&
+      !validWorkspaceCommands(resources.workspaceCommands)) ||
     resourceKeys.some((key) => typeof resources[key] !== "number")
   )
     return undefined;
@@ -121,6 +127,9 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       ? { managedWorkspace: value.managedWorkspace as boolean }
       : {}),
     resources: {
+      ...(validWorkspaceCommands(resources.workspaceCommands)
+        ? { workspaceCommands: resources.workspaceCommands }
+        : {}),
       cpuRequestMilli: resources.cpuRequestMilli as number,
       cpuLimitMilli: resources.cpuLimitMilli as number,
       memoryRequestMib: resources.memoryRequestMib as number,
@@ -234,6 +243,9 @@ function update(value: RuntimeEnvironmentPolicyInput): void {
         :policy="policy ?? defaultRuntimeEnvironmentPolicy()"
         :disabled="disabled || !policy"
         :resource-defaults-available="false"
+        :managed-workspace-available="
+          !operation.value.before.systemAssistantRef
+        "
         @update:policy="update"
       />
     </component>

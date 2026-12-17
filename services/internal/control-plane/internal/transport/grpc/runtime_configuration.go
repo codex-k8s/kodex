@@ -3,6 +3,8 @@ package grpc
 import (
 	"context"
 
+	"google.golang.org/protobuf/proto"
+
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
@@ -244,10 +246,17 @@ func (server *Server) PublishRuntimeEnvironmentVersion(ctx context.Context, requ
 func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPolicyInput) (runtimecontract.RuntimeEnvironmentPolicy, error) {
 	resources := input.GetResources()
 	if overrides := input.GetResourceOverrides(); overrides != nil {
+		if resources != nil && !proto.Equal(resources.GetWorkspaceCommands(), overrides.GetWorkspaceCommands()) {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
+		}
 		resources, _ = resolveEnvironmentResourceOverrides(overrides)
 	}
 	if resources == nil {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
+	}
+	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
+	if commands := resources.GetWorkspaceCommands(); commands != nil {
+		workspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}
 	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
@@ -270,7 +279,7 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	return runtimecontract.RuntimeEnvironmentPolicyFromInput(runtimecontract.RuntimeEnvironmentPolicyInput{
 		ManagedWorkspace: input.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits,
+			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
 			EphemeralStorageRequestMiB: resources.GetEphemeralStorageRequestMib(),
@@ -302,6 +311,7 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 		EphemeralStorageRequestMib: resolve("ephemeralStorageRequestMib", input.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
 		EphemeralStorageLimitMib:   resolve("ephemeralStorageLimitMib", input.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
 		WorkspaceLimits:            input.WorkspaceLimits,
+		WorkspaceCommands:          input.WorkspaceCommands,
 	}
 	return resources, defaulted
 }

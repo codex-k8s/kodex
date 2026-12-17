@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import { Layers3, Save, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -336,6 +337,9 @@ onBeforeUnmount(() => {
           </ul>
         </div>
         <dl class="environment-current__meta">
+          <WorkspaceCommandSummary
+            :policy="view.environment.currentVersion.policy"
+          />
           <div>
             <dt>{{ $t("runtime.managedWorkspace") }}</dt>
             <dd>
@@ -438,7 +442,17 @@ onBeforeUnmount(() => {
             <h3>{{ copy.environment.tools }}</h3>
             <span>{{ view.environment.currentVersion.tools.length }}</span>
           </div>
-          <p v-if="view.environment.currentVersion.tools.length === 0">
+          <p
+            v-if="
+              view.environment.currentVersion.policy.resources.workspaceCommands
+                ?.mode === 'YOLO' ||
+              view.environment.currentVersion.policy.resources.workspaceCommands
+                ?.mode === 'DENYLIST'
+            "
+          >
+            {{ $t("runtime.expandedCommands") }}
+          </p>
+          <p v-else-if="view.environment.currentVersion.tools.length === 0">
             {{ copy.environment.noTools }}
           </p>
           <ul v-else>

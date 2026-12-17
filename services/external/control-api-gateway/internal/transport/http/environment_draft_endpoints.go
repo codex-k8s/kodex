@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
 )
@@ -425,6 +426,16 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 			CpuRequestMilli: overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
 			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
 			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,
+		}
+	}
+	if commands := resources.GetWorkspaceCommands(); commands != nil {
+		policy := runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}
+		if !managedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspaceCommands = &generated.RuntimeWorkspaceCommands{Mode: generated.RuntimeWorkspaceCommandsMode(policy.Mode)}
+		if len(policy.DeniedCommands) != 0 {
+			result.Resources.WorkspaceCommands.DeniedCommands = &policy.DeniedCommands
 		}
 	}
 	if limits := resources.GetWorkspaceLimits(); limits != nil {

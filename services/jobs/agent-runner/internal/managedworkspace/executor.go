@@ -49,13 +49,14 @@ var errExecutor = errors.New("managed workspace command is unavailable")
 // ExecutorRequest — закрытый role-to-executor protocol. Initialization и quiescence принадлежат
 // доверенному lifecycle; model data ограничены аргументами RUN.
 type ExecutorRequest struct {
-	Action         string   `json:"action"`
-	Binding        string   `json:"binding"`
-	Commands       []string `json:"commands,omitempty"`
-	Command        string   `json:"command,omitempty"`
-	Arguments      []string `json:"arguments,omitempty"`
-	Directory      string   `json:"directory,omitempty"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	Policy         *runtimecontract.RuntimeWorkspaceCommands `json:"policy,omitempty"`
+	Action         string                                    `json:"action"`
+	Binding        string                                    `json:"binding"`
+	Commands       []string                                  `json:"commands,omitempty"`
+	Command        string                                    `json:"command,omitempty"`
+	Arguments      []string                                  `json:"arguments,omitempty"`
+	Directory      string                                    `json:"directory,omitempty"`
+	TimeoutSeconds int                                       `json:"timeout_seconds,omitempty"`
 }
 
 // CommandResult distinguishes observed exit, timeout and unknown outcomes. It never implies
@@ -99,6 +100,7 @@ type commandExecutor struct {
 	lifecycle context.Context
 	binding   string
 	commands  []string
+	policy    *runtimecontract.RuntimeWorkspaceCommands
 	closed    bool
 	cleanup   func() error
 	probe     func(context.Context) error
@@ -363,7 +365,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "INITIALIZE" {
-		if request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 {
+		if !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
 			return CommandResult{}, errExecutor
 		}
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -374,7 +376,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 				return CommandResult{}, errExecutor
 			}
 		}
-		if executor.binding != "" && (executor.binding != request.Binding || !slices.Equal(executor.commands, request.Commands)) {
+		if executor.binding != "" && (executor.binding != request.Binding || !slices.Equal(executor.commands, request.Commands) || !sameCommandPolicy(executor.policy, request.Policy)) {
 			return CommandResult{}, errExecutor
 		}
 		if executor.binding == "" && (executor.probe == nil || executor.probe(ctx) != nil) {
@@ -382,8 +384,14 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 			return CommandResult{}, errExecutor
 		}
 		executor.binding = request.Binding
-		executor.commands = append([]string(nil), request.Commands...)
+		executor.commands = slices.Clone(request.Commands)
+		if request.Policy != nil {
+			executor.policy = &runtimecontract.RuntimeWorkspaceCommands{Mode: request.Policy.Mode, DeniedCommands: slices.Clone(request.Policy.DeniedCommands)}
+		}
 		return CommandResult{Status: "READY", ExitCode: 0}, nil
+	}
+	if request.Policy != nil || len(request.Commands) != 0 {
+		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" && executor.binding == "" {
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -391,7 +399,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		}
 		executor.binding = request.Binding
 	}
-	if request.Binding != executor.binding || len(request.Commands) != 0 {
+	if request.Binding != executor.binding {
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" {
@@ -404,14 +412,41 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		}
 		return CommandResult{}, errExecutor
 	}
-	if request.Action != "RUN" || !slices.Contains(executor.commands, request.Command) || !validCommandArguments(request) {
+	if request.Action != "RUN" || !executor.policy.Allows(request.Command, executor.commands) || !validCommandArguments(request) {
 		return CommandResult{}, errExecutor
 	}
+	request.Policy = executor.policy
 	result, err := runCommand(ctx, request, executor.cleanup)
 	if err != nil {
 		executor.closed = true
 	}
 	return result, err
+}
+
+// sameCommandPolicy permits only exact repetition of a trusted initialization.
+// sameCommandPolicy допускает только точный повтор доверенной инициализации.
+func sameCommandPolicy(a, b *runtimecontract.RuntimeWorkspaceCommands) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Mode == b.Mode && slices.Equal(a.DeniedCommands, b.DeniedCommands)
+}
+
+// installedCommand resolves only exact basenames in the immutable image directories.
+// A working-tree script can be invoked as an argument to an admitted interpreter.
+// installedCommand ищет только точное имя в неизменяемых каталогах образа.
+// Скрипт из рабочей области запускается аргументом допустимого интерпретатора.
+func installedCommand(name string) (string, error) {
+	if !runtimecontract.ValidWorkspaceCommandName(name) {
+		return "", errExecutor
+	}
+	for _, dir := range strings.Split(commandSearchPath, ":") {
+		candidate := filepath.Join(dir, name)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", errExecutor
 }
 
 // commandPath resolves only a registered immutable image tool from its fixed absolute candidates.
@@ -467,10 +502,20 @@ func runCommand(parent context.Context, request ExecutorRequest, cleanup func() 
 // runCommandInWork получает доверенный test/production root, не model-selected absolute path.
 // Изоляции не добавляет; production caller обязан подготовить контейнер без секретов.
 func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot string, cleanup func() error) (CommandResult, error) {
-	executable, err := commandPath(request.Command)
+	lookup := commandPath
+	childArguments := []string{CommandChildMode}
+	if request.Policy.Expanded() {
+		lookup = installedCommand
+		childArguments = append(childArguments, installedCommandFlag)
+	}
+	executable, err := lookup(request.Command)
 	if err != nil {
+		if request.Policy.Expanded() {
+			return CommandResult{Status: "FAILED", ExitCode: 127, Output: "command is not installed"}, nil
+		}
 		return CommandResult{}, err
 	}
+	childArguments = append(childArguments, request.Command)
 	root, err := unix.Open(workRoot, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return CommandResult{}, errExecutor
@@ -490,7 +535,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, request.Arguments...)
 	if workRoot == runtimecontract.RuntimeWorkspaceWorkingRoot {
-		command = exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", append([]string{CommandChildMode, request.Command}, request.Arguments...)...)
+		command = exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", append(childArguments, request.Arguments...)...)
 	}
 	command.Env = commandEnvironment()
 	command.Dir = "/proc/self/fd/" + strconv.Itoa(int(cwd.Fd()))

@@ -55,7 +55,7 @@ const (
 // неизменного хода и artifact capability. Это не свежий допуск владельца, файловый handle,
 // sandbox либо разрешение внешней записи; каждый consumer обязан сохранить эти проверки.
 func RuntimeWorkspaceToolsAvailable(input RunnerInput) bool {
-	return input.EnvironmentPolicy.ManagedWorkspace && input.Mode == RunnerModeTurn && input.Provider == "opencode" &&
+	return input.EnvironmentPolicy.ManagedWorkspace && input.EnvironmentPolicy.Resources.WorkspaceCommands.Valid() && input.Mode == RunnerModeTurn && input.Provider == "opencode" &&
 		input.ModelProvider != nil && input.ModelProvider.Validate() == nil &&
 		input.ModelProvider.Engine == "opencode" &&
 		input.AssistantScope == AssistantScopeNone && input.WorkspaceAccess == "workspace-write" && input.ProjectRef != "" &&
@@ -64,19 +64,12 @@ func RuntimeWorkspaceToolsAvailable(input RunnerInput) bool {
 		slices.Contains(input.Capabilities, ArtifactCapability) && input.WorkspacePolicy.Validate() == nil
 }
 
-// RuntimeWorkspaceCommandAllowed matches a single executable identifier from the published
-// environment. Arguments are separate data; this predicate does not resolve PATH, execute code,
-// inherit environment, validate a command's effects or replace process confinement.
-// RuntimeWorkspaceCommandAllowed сопоставляет один executable identifier опубликованного
-// окружения. Аргументы передаются отдельно; функция не разрешает PATH, не исполняет код,
-// не наследует environment, не проверяет effects команды и не заменяет изоляцию процесса.
+// RuntimeWorkspaceCommandAllowed evaluates the owner-issued policy for one executable name,
+// without parsing arguments or granting the subprocess any additional permissions.
+// RuntimeWorkspaceCommandAllowed применяет политику владельца к одному имени программы,
+// не разбирая аргументы и не выдавая дочернему процессу дополнительных прав.
 func RuntimeWorkspaceCommandAllowed(input RunnerInput, command string) bool {
-	if !RuntimeWorkspaceToolsAvailable(input) || !runtimeToolCommandPattern.MatchString(command) {
-		return false
-	}
-	return slices.ContainsFunc(input.EnvironmentTools, func(tool RuntimeEnvironmentTool) bool {
-		return tool.Command == command
-	})
+	return RuntimeWorkspaceExecutorAvailable(input) && input.EnvironmentPolicy.Resources.WorkspaceCommands.Allows(command, RuntimeWorkspaceSelectedCommands(input))
 }
 
 // RuntimeWorkspaceCheckoutAvailable requires a complete tree/file/commit grant trio on the same
@@ -126,7 +119,7 @@ func RuntimeWorkspaceToolNames(input RunnerInput) []string {
 		return nil
 	}
 	names := []string{WorkspaceToolList, WorkspaceToolRead, WorkspaceToolWrite}
-	if len(input.EnvironmentTools) != 0 {
+	if RuntimeWorkspaceExecutorAvailable(input) {
 		names = append(names, WorkspaceToolExecute)
 	}
 	if RuntimeWorkspaceCheckoutAvailable(input) {

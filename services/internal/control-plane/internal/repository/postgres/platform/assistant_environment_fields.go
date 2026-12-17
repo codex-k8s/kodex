@@ -105,8 +105,26 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	resources, ok := item["resources"].(map[string]any)
 	fields := []string{"cpuRequestMilli", "cpuLimitMilli", "memoryRequestMib", "memoryLimitMib", "ephemeralStorageRequestMib", "ephemeralStorageLimitMib"}
-	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits")...) || !hasAssistantFields(resources, fields...) {
+	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits", "workspaceCommands")...) || !hasAssistantFields(resources, fields...) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, false
+	}
+	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
+	if rawCommands, supplied := resources["workspaceCommands"]; supplied {
+		commands, valid := rawCommands.(map[string]any)
+		if !valid || !onlyAssistantFields(commands, "mode", "deniedCommands") {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		mode, valid := commands["mode"].(string)
+		if !valid {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		workspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: mode}
+		if names, ok := commands["deniedCommands"]; ok {
+			raw, err := json.Marshal(names)
+			if err != nil || names == nil || json.Unmarshal(raw, &workspaceCommands.DeniedCommands) != nil {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+		}
 	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if rawLimits, supplied := resources["workspaceLimits"]; supplied {
@@ -210,7 +228,7 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	policy, err := runtimecontract.RuntimeEnvironmentPolicyFromInput(runtimecontract.RuntimeEnvironmentPolicyInput{
 		ManagedWorkspace: managedWorkspace,
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits,
+			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: numbers[0], CPULimitMilli: numbers[1], MemoryRequestMiB: numbers[2], MemoryLimitMiB: numbers[3],
 			EphemeralStorageRequestMiB: numbers[4], EphemeralStorageLimitMiB: numbers[5],
 		},

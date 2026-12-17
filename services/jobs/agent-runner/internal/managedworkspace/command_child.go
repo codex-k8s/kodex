@@ -14,13 +14,26 @@ import (
 // принимает и не заменяет trusted container executor либо owner admission.
 const CommandChildMode = runtimecontract.WorkspaceCommandChildMode
 
+// installedCommandFlag selects exact image basenames after the executor admits the command.
+// installedCommandFlag выбирает точные имена образа после допуска команды исполнителем.
+const installedCommandFlag = "--installed-command"
+
+// commandSearchPath is used for both direct calls and child process lookup.
+// commandSearchPath используется для прямых вызовов и поиска программ дочерним процессом.
+const commandSearchPath = "/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
+
 // RunCommandChild installs irreversible filesystem mutation restrictions before replacing this
-// secret-free child with one registered image tool. A selected shell keeps the same restrictions
+// secret-free child with one authorized image tool. A selected shell keeps the same restrictions
 // across every fork/exec; it cannot unlink/rebind the daemon's authority socket.
 // RunCommandChild ставит необратимые filesystem mutation restrictions перед заменой этого child
-// без секретов выбранным image tool. Shell сохраняет ограничения через каждый fork/exec и не
+// без секретов разрешённой программой образа. Shell сохраняет ограничения через каждый fork/exec и не
 // может удалить либо перепривязать authority socket daemon.
 func RunCommandChild(args []string) error {
+	lookup := commandPath
+	if len(args) > 1 && args[0] == installedCommandFlag {
+		lookup = installedCommand
+		args = args[1:]
+	}
 	if os.Getpid() == 1 || os.Geteuid() != 10002 || os.Getegid() != 29000 || len(args) < 1 || len(args) > 65 || unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0) != nil {
 		return errExecutor
 	}
@@ -28,7 +41,7 @@ func RunCommandChild(args []string) error {
 	executable := ""
 	var err error
 	if !probe {
-		executable, err = commandPath(args[0])
+		executable, err = lookup(args[0])
 		if err != nil {
 			return err
 		}
@@ -58,5 +71,5 @@ func RunCommandChild(args []string) error {
 // commandEnvironment перечисляет лишь fixed public process settings. Provider, callback,
 // integration и user environment variables не наследуются командами репозитория.
 func commandEnvironment() []string {
-	return []string{"PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "GOMAXPROCS=2", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
+	return []string{"PATH=" + commandSearchPath, "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "GOMAXPROCS=2", "GOTOOLCHAIN=local", "GOENV=off", "GOWORK=off", "GOCACHE=/tmp/go-cache", "GOMODCACHE=/tmp/go-mod", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
 }

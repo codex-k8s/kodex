@@ -380,6 +380,9 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 		}, ResourcesDigest: value.ResourcesDigest, VolumesDigest: value.VolumesDigest,
 		NetworkDigest: value.NetworkDigest, RbacDigest: value.RBACDigest,
 	}
+	if commands := value.Resources.WorkspaceCommands; commands != nil {
+		result.Resources.WorkspaceCommands = &controlplanev1.RuntimeWorkspaceCommands{Mode: commands.Mode, DeniedCommands: append([]string(nil), commands.DeniedCommands...)}
+	}
 	if limits := value.Resources.WorkspaceLimits; limits != nil {
 		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
 	}

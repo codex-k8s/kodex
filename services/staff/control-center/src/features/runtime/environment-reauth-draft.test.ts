@@ -135,7 +135,9 @@ describe("runtime environment re-auth draft", () => {
   it("сохраняет пустые ресурсы, явный request и лимиты рабочей области", () => {
     const stateStorage = storage();
     const form = environmentInput();
+    form.policy.managedWorkspace = true;
     form.policy.resources = {
+      workspaceCommands: { mode: "DENYLIST", deniedCommands: ["git"] },
       cpuRequestMilli: 750,
       workspaceLimits: { maxBytes: 1024, maxFiles: 500 },
     };

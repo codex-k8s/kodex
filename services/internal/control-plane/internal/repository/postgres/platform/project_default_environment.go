@@ -28,6 +28,17 @@ type projectDefaultEnvironment struct {
 	EnvironmentVersion                                                           int64
 }
 
+// projectWorkspaceDefaults applies only to initial project environments. Effective tools
+// still require an ordinary OpenCode turn, an artifact grant and a writable workspace.
+// projectWorkspaceDefaults применяется только при создании штатного окружения проекта.
+// Для инструментов нужны обычный ход OpenCode, право на артефакты и запись в рабочую область.
+func projectWorkspaceDefaults() (runtimecontract.RuntimeEnvironmentPolicy, error) {
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
+	policy.ManagedWorkspace = true
+	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
+	return runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+}
+
 // reconcileProjectDefaultEnvironments publishes the installed base for uncustomized project defaults once the release's trust and runtime pins agree. Agent bindings, existing execution revisions, and session storage remain pinned.
 // reconcileProjectDefaultEnvironments публикует установленный базовый образ для стандартных окружений после сверки привязок допуска и runtime. Привязки сотрудников, прежние ревизии исполнения и хранилища сессий сохраняют прежние связи.
 func (repository *Repository) reconcileProjectDefaultEnvironments(ctx context.Context, tx pgx.Tx) error {
@@ -35,7 +46,23 @@ func (repository *Repository) reconcileProjectDefaultEnvironments(ctx context.Co
 	if digest == "" || digest != repository.roleImages.DefaultImageDigest {
 		return nil
 	}
-	policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	defaults, err := projectWorkspaceDefaults()
+	if err != nil {
+		return err
+	}
+	for _, policy := range []runtimecontract.RuntimeEnvironmentPolicy{runtimecontract.DefaultRuntimeEnvironmentPolicy(), defaults} {
+		if err := repository.reconcileDefaultEnvironmentProfile(ctx, tx, digest, policy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reconcileDefaultEnvironmentProfile advances the base image only for this exact historical
+// or current profile, keeping its command policy and all existing agent pins unchanged.
+// reconcileDefaultEnvironmentProfile обновляет образ только для совпавшего прежнего либо
+// текущего профиля, сохраняя режим команд и закреплённые версии сотрудников.
+func (repository *Repository) reconcileDefaultEnvironmentProfile(ctx context.Context, tx pgx.Tx, digest string, policy runtimecontract.RuntimeEnvironmentPolicy) error {
 	rows, err := tx.Query(ctx, queryBootstrapListProjectDefaultEnvironments, pgx.StrictNamedArgs{
 		"default_image_digest": digest, "managed_workspace": policy.ManagedWorkspace,
 		"resource_policy": asJSON(policy.Resources), "volume_policy": asJSON(policy.Volumes),

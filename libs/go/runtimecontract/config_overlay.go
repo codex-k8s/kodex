@@ -37,9 +37,13 @@ var secretNamePattern = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9.]{0,251}[a-z0-9
 // secretKeyPattern принимает ограниченные ключи без разделителей каталогов и произвольных путей.
 var secretKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,253}$`)
 
+// WorkspaceCommandNamePattern is shared by the direct-call schema and the executor validator.
+// WorkspaceCommandNamePattern общий для схемы прямого вызова и проверки в исполнителе.
+const WorkspaceCommandNamePattern = `^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$`
+
 // runtimeToolCommandPattern admits one bounded executable token rather than a shell command line.
 // runtimeToolCommandPattern допускает один ограниченный токен исполняемого файла, а не командную строку shell.
-var runtimeToolCommandPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$`)
+var runtimeToolCommandPattern = regexp.MustCompile(WorkspaceCommandNamePattern)
 
 // ConfigOverlay contains only owner-editable non-authorizing preferences; provider, credentials, sandbox, approvals, permissions, MCP and shell environment remain server materializations.
 // ConfigOverlay содержит только редактируемые владельцем настройки без полномочий; провайдер, реквизиты, sandbox, подтверждения, права, MCP и shell-окружение материализуются сервером.

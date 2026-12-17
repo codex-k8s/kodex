@@ -10,9 +10,51 @@ import {
   runtimeEnvironmentCollectionLimit,
   runtimeResourceProblems,
   validateEnvironmentInput,
+  validWorkspaceCommands,
 } from "@/features/runtime/environment-form";
 
 describe("runtime environment form", () => {
+  it("свободный режим задаётся явно и требует разрешённую рабочую область", () => {
+    const policy = defaultRuntimeEnvironmentPolicy();
+    expect(policy.resources.workspaceCommands).toBeUndefined();
+    policy.resources.workspaceCommands = { mode: "YOLO" };
+    const form = {
+      name: "Проверка",
+      description: "",
+      imageArtifactRef: "img_fixture",
+      values: [],
+      tools: [],
+      secretBindings: [],
+      policy,
+    };
+    expect(validateEnvironmentInput(form)).toContainEqual({
+      field: "policy.resources.workspaceCommands",
+      message: "runtime.errors.workspaceCommands",
+    });
+    policy.managedWorkspace = true;
+    expect(validateEnvironmentInput(form)).toEqual([]);
+    expect(
+      normalizeRuntimeEnvironmentInput(form).policy.resources.workspaceCommands,
+    ).toEqual({ mode: "YOLO" });
+  });
+  it("отклоняет неизвестные режимы, повторы и пути в списке запретов", () => {
+    for (const value of [
+      { mode: "unknown" },
+      { mode: "YOLO", extra: true },
+      { mode: "CORPORATE", deniedCommands: ["git"] },
+      { mode: "DENYLIST" },
+      { mode: "DENYLIST", deniedCommands: [""] },
+      { mode: "DENYLIST", deniedCommands: ["../bin/bash"] },
+      { mode: "DENYLIST", deniedCommands: ["git", "git"] },
+    ])
+      expect(validWorkspaceCommands(value)).toBe(false);
+    expect(
+      validWorkspaceCommands({
+        mode: "DENYLIST",
+        deniedCommands: ["git", "bash"],
+      }),
+    ).toBe(true);
+  });
   it("показывает эффективные ресурсы, сохраняя пропуск и отклоняя явный ноль", () => {
     expect(
       effectiveRuntimeResources({

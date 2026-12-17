@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import EnvironmentImpactDialog from "@/features/runtime/EnvironmentImpactDialog.vue";
 import RuntimeEnvironmentFieldListsEditor from "@/features/runtime/RuntimeEnvironmentFieldListsEditor.vue";
@@ -486,9 +487,13 @@ function resetInput(): void {
     tools: [],
     values: [],
     secretBindings: [],
-    policy: defaultPolicyDraft(),
+    policy: {
+      ...defaultPolicyDraft(),
+      managedWorkspace: true,
+      resources: { workspaceCommands: { mode: "YOLO" } },
+    },
   });
-  policySelected.value = false;
+  policySelected.value = true;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
 }
 
@@ -1826,6 +1831,7 @@ onBeforeUnmount(() => {
                   </div>
                   <template v-if="publishedPolicy">
                     <dl class="policy-summary">
+                      <WorkspaceCommandSummary :policy="publishedPolicy" />
                       <div>
                         <dt>{{ $t("runtime.denyByDefault") }}</dt>
                         <dd>{{ $t("common.yes") }}</dd>
