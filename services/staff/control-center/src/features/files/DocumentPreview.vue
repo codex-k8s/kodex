@@ -564,6 +564,9 @@ onBeforeUnmount(() => {
         <span v-else-if="matched === -1" role="status">{{
           t("files.resultCard.noMatches")
         }}</span>
+        <span v-else-if="matched !== undefined" role="status">{{
+          t("files.resultCard.matchPage", { page: matched + 1 })
+        }}</span>
       </template>
       <output v-if="count > 1">{{ pageLabel }}</output>
     </div>
