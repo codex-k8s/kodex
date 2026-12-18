@@ -546,6 +546,8 @@ func currentSystemText(input model.Input) (string, error) {
 		}
 		if section.Source == "PLATFORM" && section.Slot == "CONSTRAINTS" && filetransfer.UseWorkingCopies(input) {
 			envelope.Sections[i].Content += "\nUse the workspace command tool in /workspace/work. Inspect input/ using ls or find. Files are provided in their original formats. Read working_copy_path in FILES. A previously edited copy can differ from its original. Use the installed Linux, Python or Node.js tools as needed. Do not expect converted attachments in the prompt."
+		} else if section.Source == "PLATFORM" && section.Slot == "CONSTRAINTS" && filetransfer.ExceedsInlineBudget(input) {
+			envelope.Sections[i].Content += "\nThe original input files are too large to embed in this prompt. Discover the exact files in FILES and use the permitted file tools to read relevant ranges. If a format or operation is unavailable, explain this to the user and request a smaller excerpt or a suitable workspace from the administrator. Never infer unseen file contents."
 		}
 	}
 	encoded, err := json.Marshal(envelope)

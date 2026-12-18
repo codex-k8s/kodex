@@ -35,12 +35,12 @@ func readNativeAttachments(ctx context.Context, input model.Input, bridgeURL, lo
 	defer client.CloseIdleConnections()
 	var attachments []native.Attachment
 	var total int64
-	workspace := filetransfer.UseWorkingCopies(input)
+	verifyOnly := filetransfer.UseWorkingCopies(input) || filetransfer.ExceedsInlineBudget(input)
 	for _, artifact := range input.InputArtifacts {
 		if artifact.Scope != runtimecontract.AttachmentScopeInput || artifact.AttachmentSetRef != input.AttachmentSetRef {
 			continue
 		}
-		if artifact.SizeBytes < 1 || !workspace && artifact.SizeBytes > native.MaximumAttachmentBytes-total {
+		if artifact.SizeBytes < 1 || !verifyOnly && artifact.SizeBytes > native.MaximumAttachmentBytes-total {
 			return nil, native.ErrUnsupportedAttachment
 		}
 		total += artifact.SizeBytes
@@ -51,7 +51,7 @@ func readNativeAttachments(ctx context.Context, input model.Input, bridgeURL, lo
 			return nil, errOpenCodeAttachment
 		}
 		request.Header.Set("Authorization", "Bearer "+localToken)
-		attachment, err := fetchNativeAttachment(client, request, artifact, supportsImageInput(input), workspace)
+		attachment, err := fetchNativeAttachment(client, request, artifact, supportsImageInput(input), verifyOnly)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +62,7 @@ func readNativeAttachments(ctx context.Context, input model.Input, bridgeURL, lo
 
 // fetchNativeAttachment verifies owner-returned metadata and content before returning bytes to the model adapter.
 // fetchNativeAttachment проверяет метаданные и байты ответа владельца до передачи их адаптеру модели.
-func fetchNativeAttachment(client *http.Client, request *http.Request, artifact runtimecontract.RunnerInputArtifact, vision, workspace bool) ([]native.Attachment, error) {
+func fetchNativeAttachment(client *http.Client, request *http.Request, artifact runtimecontract.RunnerInputArtifact, vision, verifyOnly bool) ([]native.Attachment, error) {
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, errOpenCodeAttachment
@@ -71,7 +71,7 @@ func fetchNativeAttachment(client *http.Client, request *http.Request, artifact 
 	if response.Header.Get("X-Kodex-Artifact-Digest") != artifact.Digest {
 		return nil, errOpenCodeAttachment
 	}
-	if workspace {
+	if verifyOnly {
 		if response.StatusCode != http.StatusNoContent {
 			return nil, errOpenCodeAttachment
 		}

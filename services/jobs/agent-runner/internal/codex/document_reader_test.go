@@ -6,6 +6,9 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 )
 
 // TestDocumentImageProfile checks opt-in by exact model in the assigned profile and mismatched input.
@@ -44,5 +47,26 @@ func TestDocumentSandboxDoesNotMountRuntime(t *testing.T) {
 	args := strings.Join(c.Args, " ")
 	if c.Path != "/usr/bin/bwrap" || c.Dir != "/" || len(c.Env) != 1 || !strings.Contains(args, "--unshare-all --unshare-user --die-with-parent --new-session --clearenv") || strings.Contains(args, "/proc") || strings.Contains(args, "--disable-userns") || strings.Contains(args, "/workspace") || strings.Contains(args, "/run/secrets") || strings.Contains(args, "should-not-leak") {
 		t.Fatal("unexpected parser isolation")
+	}
+}
+
+// TestLargeInputsUseFileCatalog checks the exact turn boundary, cumulative budget and isolation
+// from other sets. Falling back to file tools must never grant a workspace command.
+// TestLargeInputsUseFileCatalog проверяет общую границу только текущего набора.
+// Переход на файлы из каталога не должен открывать доступ к выполнению команд.
+func TestLargeInputsUseFileCatalog(t *testing.T) {
+	input := openCodeInputFixture()
+	input.AttachmentSetRef = "set_current"
+	input.InputArtifacts = []runtimecontract.RunnerInputArtifact{
+		{Scope: runtimecontract.AttachmentScopeInput, AttachmentSetRef: "set_current", SizeBytes: runtimecontract.MaximumNativeAttachmentBytes - 1},
+		{Scope: runtimecontract.AttachmentScopeInput, AttachmentSetRef: "set_current", SizeBytes: 1},
+		{Scope: runtimecontract.AttachmentScopeInput, AttachmentSetRef: "set_other", SizeBytes: 1},
+	}
+	if filetransfer.ExceedsInlineBudget(input) {
+		t.Fatal("exact budget rejected")
+	}
+	input.InputArtifacts[1].SizeBytes++
+	if !filetransfer.ExceedsInlineBudget(input) || filetransfer.UseWorkingCopies(input) {
+		t.Fatal("large files must use existing authorized tools")
 	}
 }

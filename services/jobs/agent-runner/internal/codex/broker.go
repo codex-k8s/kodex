@@ -497,9 +497,9 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 		return atProviderStage(providerStageBrokerRequest, errProviderBrokerFailed)
 	}
 	scanner := bufio.NewScanner(connection)
-	scanner.Buffer(make([]byte, 64<<10), maximumBrokerBytes)
+	scanner.Buffer(make([]byte, 64<<10), max(maximumBrokerBytes, runtimecontract.MaximumSessionDeliveryWireBytes+1))
 	var request brokerRequest
-	if !scanner.Scan() || rejectDuplicateJSONKeys(scanner.Bytes()) != nil || strictDecode(scanner.Bytes(), &request) != nil || request.Version != providerBrokerVersion || request.Input.Validate() != nil ||
+	if !scanner.Scan() || len(scanner.Bytes()) >= maximumBrokerBytes || rejectDuplicateJSONKeys(scanner.Bytes()) != nil || strictDecode(scanner.Bytes(), &request) != nil || request.Version != providerBrokerVersion || request.Input.Validate() != nil ||
 		(len(request.Prompt) == 0) != request.Input.WorkMessagePump || len(request.Prompt) > 1<<20 {
 		return atProviderStage(providerStageBrokerRequest, errors.New("provider broker request is invalid"))
 	}
