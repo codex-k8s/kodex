@@ -317,7 +317,7 @@ func testManagedImageCollection(t *testing.T, input model.Input) {
 	}}
 	var err error
 	input.EnvironmentPolicy, err = runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
-	if err != nil || !runtimecontract.RuntimeWebImageAvailable(input) {
+	if err != nil || !runtimecontract.RuntimeWebDownloadAvailable(input) {
 		t.Fatal("web image fixture unavailable", err)
 	}
 	owner := func(context.Context, string, string, map[string]any) (map[string]any, error) {
@@ -328,10 +328,10 @@ func testManagedImageCollection(t *testing.T, input model.Input) {
 		t.Fatal("image profile accepted missing callback")
 	}
 	bodies := map[string]string{"a.jpg": "\xff\xd8\xffimage", "b.png": "\x89PNG\r\n\x1a\nimage", "c.gif": "GIF89aimage", "d.webp": "RIFF\x00\x00\x00\x00WEBPVP8 image"}
-	fetch := func(_ context.Context, _ runtimecontract.RunnerInput, raw string) (filetransfer.WebImage, error) {
+	fetch := func(_ context.Context, _ runtimecontract.RunnerInput, raw string) (filetransfer.WebFile, error) {
 		data := bodies[strings.TrimPrefix(raw, "https://example.com/")]
 		sum := sha256.Sum256([]byte(data))
-		return filetransfer.WebImage{Body: io.NopCloser(strings.NewReader(data)), Size: int64(len(data)), MediaType: http.DetectContentType([]byte(data)), Digest: hex.EncodeToString(sum[:])}, nil
+		return filetransfer.WebFile{Body: io.NopCloser(strings.NewReader(data)), Digest: func() string { return hex.EncodeToString(sum[:]) }}, nil
 	}
 	h, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), fetch)
 	if err != nil {
@@ -351,13 +351,13 @@ func testManagedImageCollection(t *testing.T, input model.Input) {
 		}
 		return response.Body.String()
 	}
-	if !strings.Contains(invoke("tools/list", "{}"), `"source_url"`) {
+	if !strings.Contains(invoke("tools/list", "{}"), `"download_public_file"`) {
 		t.Fatal("image selector missing from workspace catalog")
 	}
 	for name, data := range bodies {
 		defer os.Remove(filepath.Join(input.WorkspaceRoot, ".kodex", "outbox", name))
 		sum := sha256.Sum256([]byte(data))
-		if !strings.Contains(invoke("tools/call", `{"name":"write_workspace_file","arguments":{"path":"work/`+name+`","source_url":"https://example.com/`+name+`","expected_sha256":"ABSENT"}}`), hex.EncodeToString(sum[:])) {
+		if !strings.Contains(invoke("tools/call", `{"name":"download_public_file","arguments":{"path":"work/`+name+`","url":"https://example.com/`+name+`"}}`), hex.EncodeToString(sum[:])) {
 			t.Fatal("unexpected saved image digest")
 		}
 		if !strings.Contains(invoke("tools/call", `{"name":"write_workspace_file","arguments":{"path":"outbox/`+name+`","source_path":"work/`+name+`","expected_sha256":"ABSENT","explanation":"Product photo"}}`), `"status":"STAGED"`) {

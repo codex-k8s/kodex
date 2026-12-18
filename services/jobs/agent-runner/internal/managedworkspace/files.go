@@ -358,7 +358,7 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 
 // writeUnderLock keeps the same writer fence through the final source check and no-replace rename.
 // writeUnderLock сохраняет общую блокировку до контрольной сверки источника и установки файла без замены.
-func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, source runtimecontract.RunnerArtifact, expected string, unchanged func() bool, image *pendingImage) (string, error) {
+func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, source runtimecontract.RunnerArtifact, expected string, unchanged func() bool, download *pendingDownload) (string, error) {
 	if relative == "" {
 		return "", errFiles
 	}
@@ -374,10 +374,10 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if err != nil {
 		return "", err
 	}
-	if image == nil {
+	if download == nil {
 		defer parent.Close()
 	} else {
-		image.parent = parent
+		download.parent = parent
 	}
 	var before unix.Stat_t
 	statErr := unix.Fstatat(int(parent.Fd()), name, &before, unix.AT_SYMLINK_NOFOLLOW)
@@ -431,15 +431,24 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if strings.HasPrefix(selector, "outbox/") {
 		mode = 0o640
 	}
-	digest, err := copyResult(ctx, file, source)
+	var digest string
+	if download != nil {
+		if expected != "ABSENT" || !strings.HasPrefix(selector, "work/") {
+			err = errFiles
+		} else {
+			digest, err = download.copy(ctx, file, store.input.WorkspacePolicy.MaximumWritableBytes-bytes)
+		}
+	} else {
+		digest, err = copyResult(ctx, file, source)
+	}
 	if err == nil && source.SHA256 != "" && source.SHA256 != digest {
 		err = errFiles
 	}
-	if err == nil && image != nil {
+	if err == nil && download != nil {
 		if expected != "ABSENT" || unchanged == nil || !unchanged() || ctx.Err() != nil {
 			err = errFiles
 		} else {
-			err = unix.Fstat(fd, &image.identity)
+			err = unix.Fstat(fd, &download.identity)
 		}
 	}
 	if err == nil {
@@ -448,16 +457,19 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if err == nil {
 		err = file.Sync()
 	}
-	if file.Close() != nil || err != nil {
+	if file.Close() != nil {
 		return "", errFiles
+	}
+	if err != nil {
+		return "", err
 	}
 	flags := uint(0)
 	if expected == "ABSENT" {
 		flags = unix.RENAME_NOREPLACE
 	}
-	if image != nil {
+	if download != nil {
 		current, e := resultMetadata(int(parent.Fd()), temporary)
-		if e != nil || !image.sameFile(current) {
+		if e != nil || !download.sameFile(current) {
 			return "", errFiles
 		}
 	} else if unchanged != nil && !unchanged() {
@@ -466,8 +478,8 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if ctx.Err() != nil || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil {
 		return "", errFiles
 	}
-	if image != nil {
-		image.name = name
+	if download != nil {
+		download.name = name
 	}
 	if unix.Fsync(int(parent.Fd())) != nil {
 		return "", errFiles

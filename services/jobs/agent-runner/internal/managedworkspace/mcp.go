@@ -55,34 +55,34 @@ type RecordCall func(context.Context, runtimecontract.NativeToolCall) error
 // Handler обслуживает отдельный явный local MCP catalog и сериализует допущенные filesystem
 // и command operations. Свежая owner policy проверяется до и после каждой операции.
 type Handler struct {
-	logger    *slog.Logger
-	store     *fileStore
-	owner     OwnerCall
-	execute   ExecutorCall
-	openImage WebImageCall
-	record    RecordCall
-	gate      chan struct{}
-	closed    atomic.Bool
-	quiescent atomic.Bool
-	calls     sync.Mutex
-	pending   map[string]context.CancelFunc
+	logger      *slog.Logger
+	store       *fileStore
+	owner       OwnerCall
+	execute     ExecutorCall
+	openWebFile WebFileCall
+	record      RecordCall
+	gate        chan struct{}
+	closed      atomic.Bool
+	quiescent   atomic.Bool
+	calls       sync.Mutex
+	pending     map[string]context.CancelFunc
 }
 
 // NewHandler requires the trusted role UID, complete opted-in immutable turn and explicit runtime
 // logger. It creates no directory, reads no credential and executes no command.
 // NewHandler требует trusted role UID, полный opted-in immutable turn и явный runtime logger.
 // Каталогов не создаёт, credentials не читает и команд не запускает.
-func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger, openImage WebImageCall) (*Handler, error) {
+func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger, openWebFile WebFileCall) (*Handler, error) {
 	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) ||
 		input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil ||
 		(runtimecontract.RuntimeWorkspaceExecutorAvailable(input) && execute == nil) ||
-		(runtimecontract.RuntimeWebImageAvailable(input) && openImage == nil) {
+		(runtimecontract.RuntimeWebDownloadAvailable(input) && openWebFile == nil) {
 		return nil, errFiles
 	}
 	return &Handler{
 		logger: logger,
 		store:  &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000},
-		owner:  owner, execute: execute, openImage: openImage, record: record, gate: make(chan struct{}, 1),
+		owner:  owner, execute: execute, openWebFile: openWebFile, record: record, gate: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -261,10 +261,10 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				failure := checkoutDiagnostic(callErr)
 				message = failure.Error()
 				handler.logger.WarnContext(ctx, checkoutFailureMessage, checkoutStageKey, failure.stage(), checkoutCodeKey, failure.label())
-			} else if errors.Is(callErr, filetransfer.ErrImageDenied) {
-				message = filetransfer.ErrImageDenied.Error()
-			} else if errors.Is(callErr, filetransfer.ErrImageFormat) {
-				message = filetransfer.ErrImageFormat.Error()
+			} else if errors.Is(callErr, filetransfer.ErrDownloadDenied) {
+				message = filetransfer.ErrDownloadDenied.Error()
+			} else if errors.Is(callErr, filetransfer.ErrDownloadContent) {
+				message = filetransfer.ErrDownloadContent.Error()
 			} else if errors.Is(callErr, errReadRange) {
 				message = errReadRange.Error()
 			}
@@ -308,13 +308,13 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	if handler.record(ctx, call) != nil {
 		return nil, errFiles
 	}
-	var image pendingImage
+	var pendingFile pendingDownload
 	defer func() {
-		if image.lock != nil {
+		if pendingFile.lock != nil {
 			if ctx.Err() != nil || handler.closed.Load() {
 				value, resultErr = nil, errFiles
 			}
-			if !image.finish(resultErr == nil) {
+			if !pendingFile.finish(resultErr == nil) {
 				handler.closed.Store(true)
 				value, resultErr = nil, errFiles
 			}
@@ -378,12 +378,22 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errReadRange
 		}
 		result, err = handler.store.read(ctx, params.Path, params.Offset, maximum)
+	case runtimecontract.WorkspaceToolDownload:
+		var params struct {
+			Path string `json:"path"`
+			URL  string `json:"url"`
+		}
+		if argumentCount != 2 || internalrpcauth.DecodeStrictJSON(arguments, &params) != nil {
+			return nil, errFiles
+		}
+		var digest string
+		digest, err = handler.download(ctx, id, params.Path, params.URL, &pendingFile)
+		result = map[string]any{"sha256": digest, "size_bytes": pendingFile.identity.Size}
 	case runtimecontract.WorkspaceToolWrite:
 		var params struct {
 			Path        string  `json:"path"`
 			Text        *string `json:"text"`
 			Source      *string `json:"source_path"`
-			URL         *string `json:"source_url"`
 			Explanation string  `json:"explanation"`
 			Expected    string  `json:"expected_sha256"`
 		}
@@ -391,14 +401,6 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errFiles
 		}
 		var digest string
-		if params.URL != nil {
-			if argumentCount != 3 || params.Expected != "ABSENT" {
-				return nil, errFiles
-			}
-			digest, err = handler.saveImage(ctx, id, params.Path, *params.URL, &image)
-			result = map[string]any{"sha256": digest}
-			break
-		}
 		if (params.Text == nil) == (params.Source == nil) {
 			return nil, errFiles
 		}

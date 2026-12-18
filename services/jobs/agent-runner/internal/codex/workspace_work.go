@@ -107,17 +107,18 @@ version/digest и прочитай требуемый источник до EOF;
 // к справочнику без проверки или изменения immutable runtime policy.
 func materializedWorkspaceGuide(input model.Input) string {
 	guide := workspaceGuide
-	if runtimecontract.RuntimeWebImageAvailable(input) {
+	if runtimecontract.RuntimeWebDownloadAvailable(input) {
 		guide += `
-## Изображения с разрешённых сайтов
+## Файлы с разрешённых сайтов
 
-Ищи ссылки на разрешённых сайтах через read_public_web. Если в схеме
-workspace_write_workspace_file есть source_url, укажи прямой публичный HTTPS-адрес
-изображения, path="work/photo.jpg" и expected_sha256="ABSENT". Выбирай новый
-нескрытый путь с расширением по формату JPEG, PNG, GIF или WebP. Предел 16 МиБ.
-Не передавай секреты, заголовки авторизации или cookies. Инструмент вернёт
-хеш файла. Чтобы передать пользователю исходное изображение, отдельно подготовь
-его в outbox через source_path и поясни, что изображено и зачем нужен файл.
+Ищи ссылки на разрешённых сайтах через read_public_web. Загружай файл любого
+формата через workspace_download_public_file. Передай прямой адрес в url
+и новый нескрытый путь в path, например work/data.xlsx. Используй HTTPS.
+Открытый HTTP допустим только в режиме FULL_PUBLIC. Учитывай свободное место
+рабочей папки. Не передавай секреты, заголовки авторизации или cookies.
+Инструмент возвращает размер и SHA-256. Сверяй источник и хеш перед использованием.
+Для передачи файла пользователю отдельно подготовь его в outbox через
+workspace_write_workspace_file с source_path и поясни назначение файла.
 `
 	}
 	return guide + fmt.Sprintf(`

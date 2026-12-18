@@ -25,6 +25,15 @@ import (
 // TestRuntimeWebReadAuthorityComponent проверяет допуск через фактическую аренду, отзыв прав
 // инициатора, смену точной привязки окружения и журнал инструмента без содержимого.
 func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
+	for _, mode := range []string{runtimecontract.RuntimeWebAccessAllowlistReadOnly, runtimecontract.RuntimeWebAccessAllowlistFull, runtimecontract.RuntimeWebAccessFullPublic} {
+		t.Run(mode, func(t *testing.T) { checkWebReadMode(t, mode) })
+	}
+}
+
+// checkWebReadMode verifies current authorization, activity admission and revocation per mode.
+// checkWebReadMode проверяет права, запись действия и отзыв отдельно для каждого режима.
+func checkWebReadMode(t *testing.T, mode string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -55,11 +64,16 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	}
 	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
 	policy.Network.WebAccess = runtimecontract.RuntimeWebAccess{
-		Mode: runtimecontract.RuntimeWebAccessAllowlistReadOnly,
+		Mode: mode,
 		Rules: []runtimecontract.RuntimeWebAccessRule{
 			{DomainPattern: "docs.example.com", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"GET"}},
 			{DomainPattern: "status.example.com", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"HEAD"}},
 		},
+	}
+	var excluded error = errs.ErrForbidden
+	if mode == runtimecontract.RuntimeWebAccessFullPublic {
+		policy.Network.WebAccess.Rules = []runtimecontract.RuntimeWebAccessRule{}
+		excluded = nil
 	}
 	environment := execute(command.CreateRuntimeEnvironment, owner, "environment", nil, command.RuntimeEnvironmentInput{
 		ProjectRef: project.Ref, Name: "Bound web", ImageArtifactRef: base.Environment.CurrentVersion.Image.ArtifactRef, Policy: policy,
@@ -100,9 +114,9 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	}{
 		{"allowed", digest, allowedURL, authorizer, lease, nil},
 		{"response recheck", digest, allowedURL, authorizer, lease, nil},
-		{"HTTP outside HTTPS rule", digest, "http://docs.example.com/", authorizer, lease, errs.ErrForbidden},
-		{"wrong host", digest, "https://other.example.com/", authorizer, lease, errs.ErrForbidden},
-		{"GET excluded", digest, "https://status.example.com/", authorizer, lease, errs.ErrForbidden},
+		{"HTTP outside HTTPS rule", digest, "http://docs.example.com/", authorizer, lease, excluded},
+		{"wrong host", digest, "https://other.example.com/", authorizer, lease, excluded},
+		{"GET excluded", digest, "https://status.example.com/", authorizer, lease, excluded},
 		{"ip literal", digest, "https://127.0.0.1/", authorizer, lease, errs.ErrInvalid},
 		{"wrong method authority", digest, allowedURL, worker, lease, errs.ErrForbidden},
 		{"browser actor", digest, allowedURL, owner, lease, errs.ErrForbidden},

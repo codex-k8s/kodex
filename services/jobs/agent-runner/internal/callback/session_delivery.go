@@ -144,9 +144,9 @@ func (client *Client) boundCallbackRequest(ctx context.Context, input model.Inpu
 	bindExecutionHeaders(request, input, method)
 	transport := client.http
 	switch binding := payload.(type) {
-	case webImageRequest:
+	case webFileRequest:
 		transport = client.files
-		request.Header.Set("Accept", "image/jpeg, image/png, image/gif, image/webp")
+		request.Header.Set("Accept", "application/octet-stream")
 		request.Header.Set("Accept-Encoding", "identity")
 	case runtimecontract.SessionDeliveryArtifactBinding:
 		transport = client.files
