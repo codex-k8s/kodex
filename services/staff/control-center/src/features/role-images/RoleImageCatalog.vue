@@ -10,7 +10,11 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import RoleImageLineage from "./RoleImageLineage.vue";
 import {
@@ -39,6 +43,7 @@ const platform = usePlatformStore();
 const query = ref("");
 const state = ref<"ALL" | "ACTIVE" | "ARCHIVED">("ALL");
 const items = computed(() => store.catalog(resourceScope.value));
+const rowGroups = computed(() => measuredListPages(items.value));
 const catalogSnapshot = computed(() =>
   props.organizationScope
     ? platform.organizationRoleImagePage
@@ -270,9 +275,15 @@ onBeforeUnmount(() => store.dispose());
               </th>
             </tr>
           </thead>
-          <tbody>
+          <MeasuredListPage
+            v-for="group in rowGroups"
+            :key="group.offset"
+            :enabled="group.enabled"
+            :columns="7"
+          >
             <tr
-              v-for="recipe in items"
+              v-for="(recipe, rowIndex) in group.items"
+              :aria-rowindex="group.offset + rowIndex + 2"
               :key="recipe.ref"
               class="role-image-catalog__row"
             >
@@ -343,7 +354,7 @@ onBeforeUnmount(() => store.dispose());
                 /></RouterLink>
               </td>
             </tr>
-          </tbody>
+          </MeasuredListPage>
         </table>
       </div>
       <p v-if="store.loadingMore" class="catalog-loading" role="status">

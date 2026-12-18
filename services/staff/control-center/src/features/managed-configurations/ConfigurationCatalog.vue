@@ -9,7 +9,11 @@ import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import { loadCatalogProject } from "@/features/catalogs/api";
 import { usePlatformStore } from "@/features/platform/store";
 import { selectedProjectRef } from "@/shared/project-context";
@@ -30,6 +34,7 @@ const platform = usePlatformStore();
 const query = ref("");
 const searchId = useId();
 const items = ref<ManagedConfigurationSummary[]>([]);
+const rowGroups = computed(() => measuredListPages(items.value));
 const projectNames = ref<Record<string, string>>({});
 const list = ref<HTMLElement>();
 const sentinel = ref<HTMLElement>();
@@ -311,9 +316,15 @@ function created(configurationRef: string): void {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <MeasuredListPage
+          v-for="group in rowGroups"
+          :key="group.offset"
+          :enabled="group.enabled"
+          :columns="showProjectColumn ? 6 : 5"
+        >
           <tr
-            v-for="item in items"
+            v-for="(item, rowIndex) in group.items"
+            :aria-rowindex="group.offset + rowIndex + 2"
             :key="item.ref"
             class="configuration-catalog__row"
           >
@@ -386,7 +397,7 @@ function created(configurationRef: string): void {
               /></RouterLink>
             </td>
           </tr>
-        </tbody>
+        </MeasuredListPage>
       </table>
       <div
         v-if="nextPageToken"

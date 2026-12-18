@@ -49,7 +49,12 @@ onScopeDispose(() => {
 
 <template>
   <tbody v-if="columns" ref="element">
-    <tr v-if="height" aria-hidden="true" :style="{ height: `${height}px` }">
+    <tr
+      v-if="height"
+      data-measured-spacer
+      aria-hidden="true"
+      :style="{ height: `${height}px`, padding: 0, border: 0 }"
+    >
       <td :colspan="columns" style="border: 0; padding: 0" />
     </tr>
     <slot v-else />

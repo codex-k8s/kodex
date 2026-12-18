@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { computed } from "vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import "@/shared/ui/settings-table.css";
 import {
   ArrowUpRight,
@@ -15,15 +18,19 @@ import {
 import type { Project } from "@/shared/api/generated/openapi/types.gen";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-withDefaults(defineProps<{ items: Project[]; trashed?: boolean }>(), {
-  trashed: false,
-});
+const props = withDefaults(
+  defineProps<{ items: Project[]; trashed?: boolean }>(),
+  {
+    trashed: false,
+  },
+);
 const emit = defineEmits<{
   trash: [project: Project];
   restore: [project: Project];
   purge: [project: Project];
   recovery: [project: Project];
 }>();
+const rowGroups = computed(() => measuredListPages(props.items));
 </script>
 <template>
   <div v-if="items.length" class="project-list" data-settings-list="actions">
@@ -47,9 +54,15 @@ const emit = defineEmits<{
           <th scope="col">{{ $t("common.actions") }}</th>
         </tr>
       </thead>
-      <tbody>
+      <MeasuredListPage
+        v-for="group in rowGroups"
+        :key="group.offset"
+        :enabled="group.enabled"
+        :columns="trashed ? 4 : 6"
+      >
         <tr
-          v-for="project in items"
+          v-for="(project, rowIndex) in group.items"
+          :aria-rowindex="group.offset + rowIndex + 2"
           :key="project.ref"
           class="project-list__item"
         >
@@ -252,7 +265,7 @@ const emit = defineEmits<{
             </nav>
           </td>
         </tr>
-      </tbody>
+      </MeasuredListPage>
     </table>
   </div>
 </template>

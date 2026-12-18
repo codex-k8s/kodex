@@ -69,6 +69,7 @@ export function useAdaptiveCursorPageSize(
     for (const element of container.querySelectorAll<HTMLElement>(
       options.itemSelector,
     )) {
+      if (element.hasAttribute("data-measured-spacer")) continue;
       const item = element.getBoundingClientRect();
       if (item.width > 0 && item.height > 0) elements.push({ bounds: item });
       if (elements.length === 20) break;

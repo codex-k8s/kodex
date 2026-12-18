@@ -34,7 +34,11 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import "@/shared/ui/settings-table.css";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
 const route = useRoute();
@@ -49,6 +53,7 @@ const searchId = useId();
 const projectRef = computed(() => String(route.params.projectRef));
 const query = ref("");
 const items = ref<RuntimeEnvironmentSet[]>([]);
+const rowGroups = computed(() => measuredListPages(items.value));
 const cursor = ref<string>();
 const loading = ref(true);
 const loadingMore = ref(false);
@@ -469,9 +474,15 @@ onBeforeUnmount(() => {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <MeasuredListPage
+              v-for="group in rowGroups"
+              :key="group.offset"
+              :enabled="group.enabled"
+              :columns="9"
+            >
               <tr
-                v-for="environment in items"
+                v-for="(environment, rowIndex) in group.items"
+                :aria-rowindex="group.offset + rowIndex + 2"
                 :key="environment.ref"
                 @click="clickRow($event, environment.ref)"
                 @dblclick="clickRow($event, environment.ref, true)"
@@ -568,7 +579,7 @@ onBeforeUnmount(() => {
                   </div>
                 </td>
               </tr>
-            </tbody>
+            </MeasuredListPage>
           </table>
           <p v-if="loadingMore" class="environment-loading" role="status">
             {{ $t("common.loading") }}

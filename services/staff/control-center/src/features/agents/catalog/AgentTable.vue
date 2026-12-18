@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import { ArrowRight } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
@@ -9,7 +11,7 @@ import "@/shared/ui/settings-table.css";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
-defineProps<{ items: AgentCatalogItem[]; projectRef: string }>();
+const props = defineProps<{ items: AgentCatalogItem[]; projectRef: string }>();
 const { locale, t } = useI18n();
 const formatter = computed(
   () =>
@@ -25,6 +27,7 @@ function formattedDate(value: string): string {
     ? t("common.noData")
     : formatter.value.format(date);
 }
+const rowGroups = computed(() => measuredListPages(props.items));
 </script>
 
 <template>
@@ -43,8 +46,17 @@ function formattedDate(value: string): string {
           </th>
         </tr>
       </thead>
-      <tbody>
-        <tr v-for="item in items" :key="item.ref">
+      <MeasuredListPage
+        v-for="group in rowGroups"
+        :key="group.offset"
+        :enabled="group.enabled"
+        :columns="7"
+      >
+        <tr
+          v-for="(item, rowIndex) in group.items"
+          :aria-rowindex="group.offset + rowIndex + 2"
+          :key="item.ref"
+        >
           <td>
             <div class="agent-table__identity">
               <AgentAvatar
@@ -108,7 +120,7 @@ function formattedDate(value: string): string {
             </RouterLink>
           </td>
         </tr>
-      </tbody>
+      </MeasuredListPage>
     </table>
   </div>
 </template>
@@ -163,7 +175,7 @@ function formattedDate(value: string): string {
 .agent-table th:last-child {
   width: 6%;
 }
-.agent-table tbody tr:last-child td {
+.agent-table tbody:last-child tr:last-child td {
   border-bottom: 0;
 }
 .agent-table tbody tr:hover {

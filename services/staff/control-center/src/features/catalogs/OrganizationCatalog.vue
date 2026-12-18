@@ -15,7 +15,11 @@ import type { PlatformResourceKind } from "@/shared/api/generated/asyncapi/Platf
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AgentAvatar from "@/features/agents/catalog/AgentAvatar.vue";
 import { toAgentCatalogItem } from "@/features/agents/catalog/model";
@@ -66,6 +70,7 @@ const runtime = useRuntimeStore();
 const searchId = useId();
 const query = ref("");
 const items = ref<CatalogEntry[]>([]);
+const rowGroups = computed(() => measuredListPages(items.value));
 const projects = computed(() => platform.projects);
 const pageToken = ref<string>();
 const loading = ref(false);
@@ -353,9 +358,15 @@ onBeforeUnmount(() => {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <MeasuredListPage
+          v-for="group in rowGroups"
+          :key="group.offset"
+          :enabled="group.enabled"
+          :columns="projectRef ? 5 : 6"
+        >
           <tr
-            v-for="entry in items"
+            v-for="(entry, rowIndex) in group.items"
+            :aria-rowindex="group.offset + rowIndex + 2"
             :key="entry.ref"
             class="organization-catalog__row"
           >
@@ -539,7 +550,7 @@ onBeforeUnmount(() => {
               </nav>
             </td>
           </tr>
-        </tbody>
+        </MeasuredListPage>
       </table>
     </div>
     <div
