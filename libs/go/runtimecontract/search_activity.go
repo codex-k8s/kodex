@@ -56,7 +56,7 @@ func activityURL(raw string) string {
 // searchEngine accepts one published engine identifier without selectors or extra text.
 // searchEngine принимает одно имя источника без списков и дополнительного текста.
 func searchEngine(name string) bool {
-	return closedString(name, "bing", "duckduckgo", "wikipedia", "braveapi")
+	return closedString(name, "bing", "bing images", "yandex", "yandex images", "duckduckgo", "wikipedia", "braveapi")
 }
 
 // searchEngines retains only published engine selectors, without copying free-form strings.

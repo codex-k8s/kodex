@@ -1,6 +1,9 @@
 // Профиль меняет только параметры поиска в Helm. Реплики и сеть задаёт оператор.
 export const searchEngines = {
   bing: "Bing",
+  "bing images": "Bing Images",
+  yandex: "Yandex",
+  "yandex images": "Yandex Images",
   duckduckgo: "DuckDuckGo",
   braveapi: "Brave Search API",
 } as const;

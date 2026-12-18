@@ -39,6 +39,10 @@ describe("Профиль поиска для оператора", () => {
         braveSecret: "",
       },
     });
+    const images = ["bing images", "yandex images", "yandex"] as const;
+    expect(searchProfile(images, "ru-RU", "", "")?.searxng.engines).toEqual(
+      images,
+    );
     expect(searchProfile(["braveapi"], "all", "ru-RU", "12")).toEqual({
       searxng: {
         engines: ["braveapi"],

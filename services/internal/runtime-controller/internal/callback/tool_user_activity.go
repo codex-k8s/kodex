@@ -173,7 +173,7 @@ func integrationActivityOutput(summary string, search bool) string {
 			rows := make([]map[string]any, 0, len(results))
 			for _, raw := range results {
 				if row, ok := raw.(map[string]any); ok {
-					rows = append(rows, activitySelection(row, "title", "content", "url", "engine"))
+					rows = append(rows, activitySelection(row, "title", "content", "url", "img_src", "engine"))
 				}
 			}
 			return runtimecontract.ActivityJSON(rows)

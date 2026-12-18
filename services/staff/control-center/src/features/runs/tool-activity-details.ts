@@ -7,6 +7,9 @@ const privateValue =
   /\.env|\.ssh|\.netrc|\.pem|\.key|\.p12|id_rsa|id_ed25519|kubeconfig|\.npmrc|private|access[-_ ]?key|passwd|парол|секрет|токен|[0-9]{10,}|[\p{Cf}<>|$;&]/iu;
 const engines = new Map([
   ["bing", "Bing"],
+  ["bing images", "Bing Images"],
+  ["yandex", "Yandex"],
+  ["yandex images", "Yandex Images"],
   ["duckduckgo", "DuckDuckGo"],
   ["wikipedia", "Wikipedia"],
   ["braveapi", "Brave Search API"],

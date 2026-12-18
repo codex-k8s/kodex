@@ -37,3 +37,12 @@ func TestGenericIntegrationHistory(t *testing.T) {
 		t.Fatal("invalid integration projection")
 	}
 }
+
+// TestImageSourceProjection keeps the image address distinct from its source page and excludes incidental data.
+// TestImageSourceProjection различает адреса результата и страницы-источника, исключая посторонние данные.
+func TestImageSourceProjection(t *testing.T) {
+	out := integrationActivityOutput(`{"results":[{"engine":"bing images","url":"https://example.org/page","img_src":"https://example.org/photo.jpg","extra":"NEVER"}]}`, true)
+	if !strings.Contains(out, "photo.jpg") || !strings.Contains(out, "/page") || strings.Contains(out, "NEVER") {
+		t.Fatal("invalid image projection")
+	}
+}

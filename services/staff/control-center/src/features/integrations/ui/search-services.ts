@@ -22,7 +22,7 @@ export const searchServicesMessages = {
     title: "Службы веб-поиска",
     profile: "Подготовить настройки SearXNG",
     profileHelp:
-      "При применении файла через Helm список источников будет заменён. Останутся только выбранные здесь. Wikipedia отключится, её контактный адрес будет удалён из настроек. Передайте файл оператору для проверки доступа и применения.",
+      "Поиск по страницам и по изображениям включается отдельно. При применении файла через Helm список источников будет заменён. Останутся только выбранные здесь. Wikipedia отключится, её контактный адрес будет удалён из настроек. Передайте файл оператору для проверки доступа и применения.",
     sources: "Источники поиска",
     choose: "Выберите хотя бы один источник.",
     language: "Язык по умолчанию",
@@ -63,7 +63,7 @@ export const searchServicesMessages = {
     title: "Web search services",
     profile: "Prepare SearXNG settings",
     profileHelp:
-      "Applying this file with Helm replaces the list of sources. Only the sources selected here will remain. Wikipedia will be disabled and its contact URL cleared. Ask the operator to verify access and apply the file.",
+      "Enable web and image search separately. Applying this file with Helm replaces the list of sources. Only the sources selected here will remain. Wikipedia will be disabled and its contact URL cleared. Ask the operator to verify access and apply the file.",
     sources: "Search engines",
     choose: "Select at least one source.",
     language: "Default language",

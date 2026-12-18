@@ -13,12 +13,12 @@ import (
 // сокрытие реквизитов и отклонение лишних полей перед отправкой события владельцу.
 func TestSearchActivityBounds(t *testing.T) {
 	grant := RunnerIntegrationGrant{DefinitionKey: "openapi-mcp", DefinitionVersion: "1.0.0", GrantVersion: 1, ConnectionVersion: 2, DefinitionDigest: "c0618006a05e2044c8d041dfe0e2ad42a0a6642b4ba3fa1afef9044b0313c2d5", Risk: "READ", CapabilityKey: searchCapability, Operation: "openapi." + searchCapability}
-	q := map[string]any{"q": "Планы на 2026", "language": "ru-RU", "engines": "bing", "pageno": 2, "format": "json", "other": "NEVER"}
+	q := map[string]any{"q": "Планы на 2026", "language": "ru-RU", "engines": "bing images,yandex images,yandex", "pageno": 2, "format": "json", "other": "NEVER"}
 	input := map[string]any{"query": q}
 	body, _ := json.Marshal(map[string]string{"body_json": `{"results":[{"engine":"bing","url":"https://example.org/news?key=NEVER","title":"NEVER"},{"url":"https://user:NEVER@example.org/"},{"url":"https://example.org/token/NEVER"}],"unresponsive_engines":[["a","NEVER"]]}`})
 	fields := SearchActivity(grant, input, string(body), "")
 	raw, _ := json.Marshal(fields)
-	if fields["resultCount"] != 3 || fields["unresponsiveCount"] != 1 || fields["search"] != q["q"] || fields["engines"] != "bing" || !strings.Contains(string(raw), "https://example.org/news") || strings.Contains(string(raw), "NEVER") {
+	if fields["resultCount"] != 3 || fields["unresponsiveCount"] != 1 || fields["search"] != q["q"] || fields["engines"] != q["engines"] || !strings.Contains(string(raw), "https://example.org/news") || strings.Contains(string(raw), "NEVER") {
 		t.Fatal("search projection is incomplete or overbroad")
 	}
 	fields["unexpected"] = "NEVER"
