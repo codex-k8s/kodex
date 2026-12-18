@@ -30,13 +30,23 @@ func (server *Server) webFile(writer http.ResponseWriter, request *http.Request,
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	ecosystem, accept := "", "*/*"
+	if raw, supplied := arguments["package"]; supplied {
+		route, _ := raw.(string)
+		ecosystem, accept = runtimecontract.WorkspacePackageRoute(route)
+		if ecosystem == "" {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		delete(arguments, "package")
+	}
 	target, err := publicWebReadTarget(arguments)
 	if err != nil {
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	started := false
-	digest, err := fetchAuthorizedWeb(server, request.Context(), input, target, server.config.FileTransferTimeout, "*/*", func(response *http.Response) (string, error) {
+	digest, err := fetchAuthorizedWeb(server, request.Context(), input, target, server.config.FileTransferTimeout, accept, ecosystem, func(response *http.Response) (string, error) {
 		return streamPublicFile(writer, response, input.WorkspacePolicy.MaximumWritableBytes, &started)
 	})
 	if started {

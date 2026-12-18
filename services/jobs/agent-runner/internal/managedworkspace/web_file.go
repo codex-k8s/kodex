@@ -16,7 +16,7 @@ import (
 
 // WebFileCall hands the private controller stream to one admitted workspace operation.
 // WebFileCall передаёт поток закрытого канала контроллера одной разрешённой операции записи.
-type WebFileCall func(context.Context, runtimecontract.RunnerInput, string) (filetransfer.WebFile, error)
+type WebFileCall func(context.Context, runtimecontract.RunnerInput, string, ...string) (filetransfer.WebFile, error)
 
 // pendingDownload keeps the exact newly created inode fenced until the final owner and activity
 // checks have settled. A failed operation may remove only the file it installed.

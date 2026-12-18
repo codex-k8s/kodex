@@ -13,20 +13,29 @@ import (
 // webFileRequest keeps the untrusted target in the JSON body of the fixed execution callback.
 // webFileRequest передаёт недоверенный адрес только в теле запроса к заданному контроллеру.
 type webFileRequest struct {
-	URL string `json:"url"`
+	URL     string `json:"url"`
+	Package string `json:"package,omitempty"`
 }
 
 // OpenWebFile opens a single execution-bound file stream without forwarding any model
 // headers. A successful response still requires a quota and digest check at the sink.
 // OpenWebFile открывает поток файла текущего исполнения без заголовков модели.
 // После проверки ответа получатель сверяет квоту и хеш при записи.
-func (client *Client) OpenWebFile(ctx context.Context, input model.Input, raw string) (filetransfer.WebFile, error) {
+func (client *Client) OpenWebFile(ctx context.Context, input model.Input, raw string, routes ...string) (filetransfer.WebFile, error) {
 	var empty filetransfer.WebFile
 	target, err := runtimecontract.ParsePublicWebURL(raw)
 	if err != nil || !runtimecontract.RuntimeWebDownloadAvailable(input) || !runtimecontract.RuntimeWebAccessAllowsGET(input.EnvironmentPolicy.Network.WebAccess, target) || client.files == nil {
 		return empty, filetransfer.ErrDownloadDenied
 	}
-	response, err := client.boundCallbackRequest(ctx, input, "web-file", webFileRequest{URL: target.String()})
+	request := webFileRequest{URL: target.String()}
+	if len(routes) > 0 {
+		ecosystem, _ := runtimecontract.WorkspacePackageRoute(routes[0])
+		if len(routes) != 1 || ecosystem == "" || !runtimecontract.RuntimeWorkspacePackageAllowed(input, ecosystem, target) {
+			return empty, filetransfer.ErrDownloadDenied
+		}
+		request.Package = routes[0]
+	}
+	response, err := client.boundCallbackRequest(ctx, input, "web-file", request)
 	if err != nil {
 		return empty, err
 	}

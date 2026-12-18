@@ -328,7 +328,7 @@ func testManagedImageCollection(t *testing.T, input model.Input) {
 		t.Fatal("image profile accepted missing callback")
 	}
 	bodies := map[string]string{"a.jpg": "\xff\xd8\xffimage", "b.png": "\x89PNG\r\n\x1a\nimage", "c.gif": "GIF89aimage", "d.webp": "RIFF\x00\x00\x00\x00WEBPVP8 image"}
-	fetch := func(_ context.Context, _ runtimecontract.RunnerInput, raw string) (filetransfer.WebFile, error) {
+	fetch := func(_ context.Context, _ runtimecontract.RunnerInput, raw string, _ ...string) (filetransfer.WebFile, error) {
 		data := bodies[strings.TrimPrefix(raw, "https://example.com/")]
 		sum := sha256.Sum256([]byte(data))
 		return filetransfer.WebFile{Body: io.NopCloser(strings.NewReader(data)), Digest: func() string { return hex.EncodeToString(sum[:]) }}, nil

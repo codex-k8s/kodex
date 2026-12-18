@@ -110,18 +110,18 @@ func (server *Server) readPublicWeb(ctx context.Context, input runtimecontract.R
 	if err != nil {
 		return publicWebText{}, err
 	}
-	return fetchAuthorizedWeb(server, ctx, input, target, publicWebReadTimeout, "text/plain, text/markdown, text/html, application/json", readPublicWebText)
+	return fetchAuthorizedWeb(server, ctx, input, target, publicWebReadTimeout, "text/plain, text/markdown, text/html, application/json", "", readPublicWebText)
 }
 
 // fetchAuthorizedWeb checks the current lease for each destination and shares one deadline across the chain.
 // fetchAuthorizedWeb проверяет аренду для каждого адреса и ограничивает всю цепочку одним сроком.
 func fetchAuthorizedWeb[T any](server *Server, ctx context.Context, input runtimecontract.RunnerInput, target *url.URL,
-	timeout time.Duration, accept string, consume func(*http.Response) (T, error),
+	timeout time.Duration, accept, ecosystem string, consume func(*http.Response) (T, error),
 ) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	authorize := func(ctx context.Context, destination *url.URL) error {
-		if !runtimecontract.RuntimeWebAccessAllowsGET(input.EnvironmentPolicy.Network.WebAccess, destination) {
+		if !runtimecontract.RuntimeWebAccessAllowsGET(input.EnvironmentPolicy.Network.WebAccess, destination) || ecosystem != "" && !runtimecontract.RuntimeWorkspacePackageAllowed(input, ecosystem, destination) {
 			return errPublicWebDenied
 		}
 		bounded, finish := context.WithTimeout(ctx, server.config.RequestTimeout)

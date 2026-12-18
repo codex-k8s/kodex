@@ -131,3 +131,22 @@ func RuntimeWorkspacePackageAllowed(input RunnerInput, ecosystem string, target 
 	}
 	return target.Scheme == "https" && RuntimeWebAccessAllowsGET(input.EnvironmentPolicy.Network.WebAccess, target) && (p.Mode == WorkspacePackagesPublic || target.Host == root.Host || slices.Contains(p.ArtifactDomains, target.Host))
 }
+
+// WorkspacePackageRoute selects an exact package HTTP representation without allowing
+// callers to supply arbitrary headers, authentication or an alternative network path.
+// WorkspacePackageRoute выбирает конкретное HTTP-представление пакета без выдачи права
+// задавать произвольные заголовки, аутентификацию или другой сетевой маршрут.
+func WorkspacePackageRoute(route string) (ecosystem, accept string) {
+	switch route {
+	case "python-index":
+		return PackagePython, "application/vnd.pypi.simple.v1+json, text/html;q=0.2"
+	case "node-index":
+		return PackageNode, "application/vnd.npm.install-v1+json, application/json;q=0.8"
+	case "python-archive":
+		return PackagePython, "*/*"
+	case "node-archive":
+		return PackageNode, "*/*"
+	default:
+		return "", ""
+	}
+}

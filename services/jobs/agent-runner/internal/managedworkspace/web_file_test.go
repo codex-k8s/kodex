@@ -33,7 +33,7 @@ func downloadFixture(t *testing.T, data []byte) (*Handler, *[]runtimecontract.Na
 	if err != nil || !runtimecontract.RuntimeWebDownloadAvailable(h.store.input) {
 		t.Fatal("web file fixture unavailable", err)
 	}
-	h.openWebFile = func(_ context.Context, input runtimecontract.RunnerInput, raw string) (filetransfer.WebFile, error) {
+	h.openWebFile = func(_ context.Context, input runtimecontract.RunnerInput, raw string, _ ...string) (filetransfer.WebFile, error) {
 		if raw != "https://example.com/image?q=NEVER" || input.InputDigest != h.store.input.InputDigest {
 			t.Fatal("unexpected target or input")
 		}
@@ -94,7 +94,7 @@ func TestWorkspaceWebDownloadRestrictions(t *testing.T) {
 	for _, bad := range []string{"outbox/x.jpg", "work/../x.jpg", "work/.x.jpg", "work/.dir/x.jpg", "work/link/x.jpg", "unauthorized", "mixed", "explanation", "existing", "capability", "disabled", "digest", "read-only", "missing", "invalid URL", "wrong host"} {
 		t.Run(bad, func(t *testing.T) {
 			h, _ := downloadFixture(t, nil)
-			h.openWebFile = func(context.Context, runtimecontract.RunnerInput, string) (filetransfer.WebFile, error) {
+			h.openWebFile = func(context.Context, runtimecontract.RunnerInput, string, ...string) (filetransfer.WebFile, error) {
 				t.Fatal("unexpected controller call")
 				return filetransfer.WebFile{}, errFiles
 			}
@@ -163,7 +163,7 @@ func TestWorkspaceWebDownloadRollback(t *testing.T) {
 				}
 				h.store.input.WorkspacePolicy = quota
 			}
-			h.openWebFile = func(ctx context.Context, input runtimecontract.RunnerInput, target string) (filetransfer.WebFile, error) {
+			h.openWebFile = func(ctx context.Context, input runtimecontract.RunnerInput, target string, _ ...string) (filetransfer.WebFile, error) {
 				image, err := open(ctx, input, target)
 				switch failure {
 				case "digest":
@@ -287,7 +287,7 @@ func TestPublicDownloadModes(t *testing.T) {
 			}
 
 			attempts := 0
-			h.openWebFile = func(_ context.Context, _ runtimecontract.RunnerInput, url string) (filetransfer.WebFile, error) {
+			h.openWebFile = func(_ context.Context, _ runtimecontract.RunnerInput, url string, _ ...string) (filetransfer.WebFile, error) {
 				attempts++
 				if url != raw {
 					t.Fatal("unexpected target")
