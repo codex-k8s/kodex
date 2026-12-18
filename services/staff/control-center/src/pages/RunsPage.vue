@@ -203,7 +203,7 @@ function toggle(ref: string, value: boolean): void {
       :problem="problem"
       :empty="items.length === 0"
       :empty-text="$t('workboard.noRuns')"
-      @retry="reload"
+      @retry="nextPageToken ? loadMore() : reload()"
     >
       <RunsBoard
         :works="items"
@@ -211,7 +211,10 @@ function toggle(ref: string, value: boolean): void {
         :expanded="expanded"
         :project-names="projectNames"
         :query="debouncedQuery"
-        :has-more="Boolean(nextPageToken)"
+        :next-page-token="problem ? undefined : nextPageToken"
+        :context-key="
+          JSON.stringify([owner(), projectRef, filter, mine, debouncedQuery])
+        "
         :loading-more="loadingMore || loading"
         @expand="toggle"
         @more="loadMore"

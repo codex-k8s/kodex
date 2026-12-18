@@ -98,7 +98,7 @@ export async function checkRunsCatalog(
   const rows = board
     .locator(".run-table__row")
     .filter({ hasNot: page.locator(".runs-board__child") });
-  await expect(rows).toHaveCount(8);
+  await expect(rows.nth(7)).toBeAttached();
   await expect(page.locator(".workboard-section__count")).toHaveText("10");
   const first = rows.first();
   const expand = first.getByRole("button", { name: /^Раскрыть:/ });
@@ -113,7 +113,7 @@ export async function checkRunsCatalog(
   );
   await first.getByRole("button", { name: /^Свернуть:/ }).click();
   await expect(session).toHaveCount(0);
-  await board.getByRole("button", { name: "Показать ещё" }).click();
+  await rows.nth(7).scrollIntoViewIfNeeded();
   await expect(rows).toHaveCount(10);
   expect(queries.some((entry) => entry.cursor === "runs_next")).toBe(true);
   const geometry = await page.evaluate(() => ({

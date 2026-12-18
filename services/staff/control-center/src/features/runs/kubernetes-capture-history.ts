@@ -1,3 +1,4 @@
+import { readKubernetesList } from "./kubernetes-list";
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import * as api from "@/shared/api/kubernetes-capture";
 import type { KubernetesCaptureStatus } from "@/shared/api/generated/openapi/types.gen";
@@ -44,6 +45,7 @@ export function useKubernetesCaptureHistory(
   });
   async function refresh(token = "", background = false) {
     if (disposed || owner.aborted) return;
+    if (token && (busy.value || token !== nextPageToken.value)) return;
     cancel();
     const id = generation,
       selected = { ...context.value };
@@ -53,10 +55,13 @@ export function useKubernetesCaptureHistory(
       problem.value = undefined;
     }
     try {
-      const page = await port.listKubernetesCaptures(
-        selected,
-        controller.signal,
+      const signal = controller.signal;
+      const page = await readKubernetesList(
+        items.value,
         token,
+        signal,
+        (item) => item.summary.captureRef,
+        (cursor) => port.listKubernetesCaptures(selected, signal, cursor),
       );
       if (current(id)) {
         setSnapshotValue(items, page.items);
@@ -72,7 +77,8 @@ export function useKubernetesCaptureHistory(
     } finally {
       if (current(id)) {
         busy.value = false;
-        if (!token) timer = setTimeout(() => void refresh("", true), 5000);
+        if (!problem.value)
+          timer = setTimeout(() => void refresh("", true), 5000);
       }
     }
   }

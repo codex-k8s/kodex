@@ -3,7 +3,8 @@ import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
 
 import { downloadBlob } from "@/shared/ui/download-blob";
 import { Download, RefreshCw } from "@lucide/vue";
-import { onBeforeUnmount, watch } from "vue";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import { onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   Artifact,
@@ -17,6 +18,7 @@ import { createRevisionHistory } from "./revision-history";
 const props = defineProps<{ artifact: Artifact }>();
 const { t, locale } = useI18n();
 const history = createRevisionHistory();
+const revisionList = ref<HTMLElement>();
 const { items, loading, loaded, nextPageToken, error, downloading } = history;
 function refresh() {
   history.reset(props.artifact);
@@ -67,7 +69,7 @@ async function download(value: ArtifactRevision) {
       {{ t("common.loading") }}
     </p>
     <p v-else-if="loaded && !items.length">{{ t("fileRevision.empty") }}</p>
-    <ol v-if="items.length" class="artifact-history__list">
+    <ol ref="revisionList" v-if="items.length" class="artifact-history__list">
       <li v-for="revision in items" :key="revision.ref">
         <div class="artifact-history__row">
           <span>
@@ -104,16 +106,16 @@ async function download(value: ArtifactRevision) {
           <code>{{ revision.digest }}</code>
         </details>
       </li>
+      <li v-if="nextPageToken && !error">
+        <ScrollLoader
+          :root="revisionList"
+          :cursor="nextPageToken"
+          :busy="loading"
+          :context-key="JSON.stringify([artifact.ref, artifact.version])"
+          @load="history.load(true)"
+        />
+      </li>
     </ol>
-    <button
-      v-if="nextPageToken"
-      class="button artifact-history__more"
-      type="button"
-      :disabled="loading"
-      @click="history.load(true)"
-    >
-      {{ loading ? t("common.loading") : t("fileRevision.more") }}
-    </button>
   </section>
 </template>
 
@@ -169,9 +171,6 @@ async function download(value: ArtifactRevision) {
 .artifact-history details p,
 .artifact-history code {
   overflow-wrap: anywhere;
-}
-.artifact-history__more {
-  width: 100%;
 }
 @media (max-width: 720px), (pointer: coarse) {
   .artifact-history .button {

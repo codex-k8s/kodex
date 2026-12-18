@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { KubernetesStreamInputView } from "@/shared/api/generated/openapi/types.gen";
@@ -92,15 +93,20 @@ const {
         </button>
       </li>
     </ul>
-    <button
-      v-if="next"
-      type="button"
-      class="button button--ghost"
-      :disabled="busy"
-      @click="model.refresh(next)"
-    >
-      {{ t("kubernetesPortForward.next") }}
-    </button>
+    <ScrollLoader
+      v-if="!problem && next"
+      :cursor="next"
+      :busy="busy"
+      :context-key="
+        JSON.stringify([
+          stream.invocationRef,
+          stream.streamRef,
+          stream.generation,
+        ])
+      "
+      @load="model.refresh(next)"
+    />
+
     <template v-if="selected">
       <p>
         {{ selected.connectionRef }} · {{ selected.generation }} ·

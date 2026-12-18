@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -52,15 +53,6 @@ const draftTooLarge = computed(
       >
         {{ t("kubernetesStreamInput.refresh") }}
       </button>
-      <button
-        v-if="!selected && nextPageToken"
-        type="button"
-        class="button button--ghost"
-        :disabled="busy || writing"
-        @click="model.discover(nextPageToken)"
-      >
-        {{ t("kubernetesStreamInput.next") }}
-      </button>
     </div>
     <p v-if="!items.length && !selected && !busy">
       {{ t("kubernetesStreamInput.empty") }}
@@ -84,6 +76,14 @@ const draftTooLarge = computed(
         </button>
       </li>
     </ul>
+    <ScrollLoader
+      v-if="!selected && !problem && nextPageToken"
+      :cursor="nextPageToken"
+      :busy="busy || writing"
+      :context-key="JSON.stringify([runRef, nodeRef])"
+      @load="model.discover(nextPageToken)"
+    />
+
     <template v-if="selected">
       <button
         type="button"

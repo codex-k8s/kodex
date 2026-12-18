@@ -1,3 +1,4 @@
+import { readKubernetesList } from "./kubernetes-list";
 import {
   computed,
   onScopeDispose,
@@ -80,10 +81,10 @@ export function useKubernetesPortForward(
     dispose();
   });
   watch(
-    () => [
-      context.value.invocationRef,
-      context.value.streamRef,
-      context.value.generation,
+    [
+      () => context.value.invocationRef,
+      () => context.value.streamRef,
+      () => context.value.generation,
     ],
     () => {
       invalidate();
@@ -140,7 +141,8 @@ export function useKubernetesPortForward(
       timer = setTimeout(() => void refresh(), 2000);
   }
   async function refresh(pageToken = "") {
-    if (busy.value || disposed) return;
+    if (busy.value || disposed || (pageToken && pageToken !== next.value))
+      return;
     const scope = start();
     problem.value = undefined;
     try {
@@ -163,10 +165,14 @@ export function useKubernetesPortForward(
         openKey = undefined;
         uncertain.value = result.submission?.state === "UNKNOWN";
       }
-      const page = await port.listPortForwardConnections(
-        input.value,
-        scope.signal,
+      const target = input.value;
+      const page = await readKubernetesList(
+        items.value,
         pageToken,
+        scope.signal,
+        (item) => item.connectionRef,
+        (cursor) =>
+          port.listPortForwardConnections(target, scope.signal, cursor),
       );
       if (!current(scope)) return;
       profile.value = page.profile;

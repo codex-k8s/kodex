@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -26,15 +27,7 @@ const { items, nextPageToken, problem, busy } = model;
     >
       {{ t("kubernetesCapture.historyRefresh") }}
     </button>
-    <button
-      v-if="nextPageToken"
-      type="button"
-      class="button button--ghost"
-      :disabled="busy"
-      @click="model.refresh(nextPageToken)"
-    >
-      {{ t("kubernetesCapture.historyNext") }}
-    </button>
+
     <p v-if="!items.length && !busy && !problem">
       {{ t("kubernetesCapture.historyEmpty") }}
     </p>
@@ -47,6 +40,14 @@ const { items, nextPageToken, problem, busy } = model;
         nodeRef: item.nodeRef,
       }"
       :summary="item.summary"
+    />
+
+    <ScrollLoader
+      v-if="!problem && nextPageToken"
+      :cursor="nextPageToken"
+      :busy="busy"
+      :context-key="JSON.stringify([runRef, nodeRef])"
+      @load="model.refresh(nextPageToken)"
     />
   </section>
 </template>

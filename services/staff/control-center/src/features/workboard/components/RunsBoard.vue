@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, ChevronRight } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import { usePlatformStore } from "@/features/platform/store";
@@ -20,7 +21,8 @@ const props = defineProps<{
   expanded: Readonly<Record<string, boolean>>;
   projectNames?: Readonly<Record<string, string>>;
   query?: string;
-  hasMore?: boolean;
+  nextPageToken?: string;
+  contextKey?: string;
   loadingMore?: boolean;
 }>();
 const emit = defineEmits<{ more: []; expand: [ref: string, value: boolean] }>();
@@ -212,16 +214,12 @@ function formattedDate(value: string): string {
         </template>
       </tbody>
     </table>
-    <div v-if="hasMore || loadingMore" class="runs-board__pagination">
-      <button
-        class="button"
-        type="button"
-        :disabled="loadingMore"
-        @click="emit('more')"
-      >
-        {{ loadingMore ? t("common.loading") : t("chatNavigation.loadMore") }}
-      </button>
-    </div>
+    <ScrollLoader
+      :cursor="nextPageToken"
+      :busy="loadingMore"
+      :context-key="contextKey"
+      @load="emit('more')"
+    />
   </div>
 </template>
 
@@ -373,11 +371,6 @@ function formattedDate(value: string): string {
 }
 .runs-board__action {
   min-width: 32px;
-}
-.runs-board__pagination {
-  display: flex;
-  justify-content: center;
-  padding: 10px;
 }
 .runs-board__action {
   padding: 4px;
