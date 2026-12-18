@@ -1,3 +1,4 @@
+import { validWorkspacePermissions } from "@/features/runtime/workspace-permissions";
 import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 import { runtimeEnvironmentPolicyPath } from "@/features/session/reauth";
 import type {
@@ -146,13 +147,15 @@ function parsePolicy(
     !isRecord(value.webAccess) ||
     !Array.isArray(value.webAccess.rules) ||
     !Object.entries(value.resources).every(([key, item]) =>
-      key === "workspaceCommands"
-        ? validWorkspaceCommands(item)
-        : key === "workspaceLimits"
-          ? validWorkspaceLimits(item)
-          : Object.hasOwn(runtimeResourceBounds, key) &&
-            typeof item === "number" &&
-            Number.isSafeInteger(item),
+      key === "workspacePermissions"
+        ? validWorkspacePermissions(item)
+        : key === "workspaceCommands"
+          ? validWorkspaceCommands(item)
+          : key === "workspaceLimits"
+            ? validWorkspaceLimits(item)
+            : Object.hasOwn(runtimeResourceBounds, key) &&
+              typeof item === "number" &&
+              Number.isSafeInteger(item),
     )
   )
     return undefined;

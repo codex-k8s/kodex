@@ -2403,6 +2403,7 @@ const ru = {
       imageRequired: "Выберите опубликованный образ для окружения.",
       resultLimits:
         "Введите целые значения от 1 до 100 000 для количества и до 1 ГиБ для размера. Проверьте перечень расширений.",
+      workspacePermissions: "Укажите все шесть прав управляемой рабочей папки.",
       workspaceCommands:
         "Укажите от 1 до 128 разных имён программ без путей, пробелов и аргументов.",
       toolNameRequired: "Укажите название инструмента без пробелов по краям.",
@@ -8658,6 +8659,7 @@ const en = {
       imageRequired: "Choose a promoted image for the environment.",
       resultLimits:
         "Enter whole numbers from 1 to 100,000 for the count and up to 1 GiB for sizes. Check the extensions.",
+      workspacePermissions: "Set all six managed workspace permissions.",
       workspaceCommands:
         "Enter 1 to 128 distinct program names without paths, spaces or arguments.",
       toolNameRequired: "Enter a tool name without surrounding whitespace.",
