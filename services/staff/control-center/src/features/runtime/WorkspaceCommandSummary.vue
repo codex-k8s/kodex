@@ -30,7 +30,16 @@ const noPrograms = computed(
         <strong>{{ $t("runtime.noDirectCommands") }}</strong>
         {{ $t("runtime.directCommandsSetup") }}
       </p>
-      <WorkspacePackageHelp v-else />
+      <template v-else>
+        <p>
+          {{
+            $t(
+              `runtime.packages.mode.${policy.resources.workspacePackages?.mode ?? "NONE"}`,
+            )
+          }}
+        </p>
+        <WorkspacePackageHelp />
+      </template>
     </dd>
     <dd v-else>{{ $t("runtime.managedWorkspaceOff") }}</dd>
   </div>

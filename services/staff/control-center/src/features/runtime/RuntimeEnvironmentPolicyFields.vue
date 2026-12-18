@@ -3,6 +3,7 @@ import RuntimeTimeoutField from "./RuntimeTimeoutField.vue";
 import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
 import { computed, ref, useId, watch } from "vue";
+import RuntimeWorkspacePackages from "./RuntimeWorkspacePackages.vue";
 import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
 import {
   isByteQuota,
@@ -138,6 +139,7 @@ function changeManagedWorkspace(event: Event): void {
   if (!target.checked) {
     delete resources.workspaceCommands;
     delete resources.workspacePermissions;
+    delete resources.workspacePackages;
   }
   emit("update:policy", {
     ...props.policy,
@@ -457,12 +459,6 @@ function changeWebRule(index: number, event: Event): void {
           <p>{{ $t(`runtime.commandModeHelp.${commandMode}`) }}</p>
           <small>{{ $t("runtime.commandLimits") }}</small>
         </div>
-        <WorkspacePackageHelp />
-        <RuntimeWorkspacePermissions
-          :policy="policy"
-          :disabled="disabled"
-          @update:policy="emit('update:policy', $event)"
-        />
         <label v-if="commandMode === 'DENYLIST'" class="field">
           <span>{{ $t("runtime.deniedCommands") }}</span>
           <textarea
@@ -479,6 +475,17 @@ function changeWebRule(index: number, event: Event): void {
             $t("runtime.errors.workspaceCommands")
           }}</small>
         </label>
+        <RuntimeWorkspacePermissions
+          :policy="policy"
+          :disabled="disabled"
+          @update:policy="emit('update:policy', $event)"
+        />
+        <RuntimeWorkspacePackages
+          :policy="policy"
+          :disabled="disabled"
+          @update:policy="emit('update:policy', $event)"
+        />
+        <WorkspacePackageHelp />
       </template>
     </section>
     <section class="policy-group">

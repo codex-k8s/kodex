@@ -48,7 +48,7 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			arguments = objectSchema([]string{"path"}, map[string]any{"path": workspacePathSchema(), "offset_bytes": integerSchema(0, maximumFileBytes), "maximum_bytes": integerSchema(4, 32768)})
 			output = objectSchema([]string{"text", "sha256", "size_bytes", "offset_bytes", "next_offset_bytes"}, map[string]any{"text": textSchema(32768), "sha256": textSchema(64), "size_bytes": integerSchema(0, maximumFileBytes), "offset_bytes": integerSchema(0, maximumFileBytes), "next_offset_bytes": integerSchema(0, maximumFileBytes)})
 		case runtimecontract.WorkspaceToolDownload:
-			description = "Download a public file of any type via a permitted GET into a NEW, non-hidden path under work. HTTPS is supported. HTTP requires FULL_PUBLIC. No credentials. Check the returned SHA-256 before use. To deliver, stage separately via write_workspace_file with source_path."
+			description = "Download a public file of any type via a permitted GET into a NEW, non-hidden path under work. HTTPS is supported. HTTP requires PUBLIC_READ_ONLY or FULL_PUBLIC. No credentials. Check the returned SHA-256 before use. To deliver, stage separately via write_workspace_file with source_path."
 			arguments = objectSchema([]string{"path", "url"}, map[string]any{"path": textSchema(1024), "url": textSchema(2048)})
 			output = objectSchema([]string{"sha256", "size_bytes"}, map[string]any{"sha256": textSchema(64), "size_bytes": integerSchema(0, input.WorkspacePolicy.MaximumWritableBytes)})
 		case runtimecontract.WorkspaceToolMkdir:

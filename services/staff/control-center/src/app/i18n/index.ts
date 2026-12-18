@@ -2177,6 +2177,13 @@ const ru = {
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
     packages: {
+      mode: {
+        NONE: "Установка пакетов во время работы отключена.",
+        MIRRORS:
+          "Установка пакетов через одобренные зеркала при наличии сетевого доступа.",
+        PUBLIC:
+          "Установка пакетов из публичных реестров при наличии сетевого доступа.",
+      },
       title: "Каталог Python и Node.js для сборки",
       local:
         "Список остаётся в этой вкладке до смены рецепта или базы. Скачайте его перед выходом. Добавление пакета здесь не меняет образ и не открывает доступ в интернет.",
@@ -2415,6 +2422,8 @@ const ru = {
       resultLimits:
         "Введите целые значения от 1 до 100 000 для количества и до 1 ГиБ для размера. Проверьте перечень расширений.",
       workspacePermissions: "Укажите все шесть прав управляемой рабочей папки.",
+      workspacePackages:
+        "Проверьте режим установки, HTTPS-адреса зеркал и домены архивов.",
       workspaceCommands:
         "Укажите от 1 до 128 разных имён программ без путей, пробелов и аргументов.",
       toolNameRequired: "Укажите название инструмента без пробелов по краям.",
@@ -8444,6 +8453,11 @@ const en = {
     resourcesHelp:
       "Values use integer millicores and MiB within the platform admission policy.",
     packages: {
+      mode: {
+        NONE: "Package installation at runtime is disabled.",
+        MIRRORS: "Packages from approved mirrors require network access.",
+        PUBLIC: "Packages from public registries require network access.",
+      },
       title: "Python and Node.js build catalog",
       local:
         "This list stays in the current tab until you switch recipes or bases. Download it before leaving. Adding a package here does not change the image or enable internet access.",
@@ -8681,6 +8695,8 @@ const en = {
       resultLimits:
         "Enter whole numbers from 1 to 100,000 for the count and up to 1 GiB for sizes. Check the extensions.",
       workspacePermissions: "Set all six managed workspace permissions.",
+      workspacePackages:
+        "Check the install mode, HTTPS mirror URLs and archive domains.",
       workspaceCommands:
         "Enter 1 to 128 distinct program names without paths, spaces or arguments.",
       toolNameRequired: "Enter a tool name without surrounding whitespace.",
