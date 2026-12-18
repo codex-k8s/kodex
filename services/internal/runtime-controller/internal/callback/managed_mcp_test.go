@@ -139,7 +139,7 @@ func TestManagedMCPAliasesResolveExactOwnerConnectionAndProjectSafeActivity(t *t
 			if projection == nil || projection.GrantRef != grant.Ref || projection.CapabilityRef != grant.CapabilityKey || projection.Tool != tool || projection.Revision != 2 || projection.State != controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED {
 				t.Fatal("alias lost its terminal owner activity linkage")
 			}
-			if len(projection.SafeParameters.AsMap()) != 2 || strings.Contains(projection.SafeResult, "private") || strings.Contains(projection.SafeParameters.String(), "private") {
+			if len(projection.SafeParameters.AsMap()) != 3 || !strings.Contains(projection.SafeParameters.String(), library) || strings.Contains(projection.SafeResult, "private") || strings.Contains(projection.SafeParameters.String(), "private") {
 				t.Fatal("documentation input or provider result leaked into safe activity")
 			}
 		})

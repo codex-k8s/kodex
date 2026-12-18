@@ -165,7 +165,7 @@ func TestIntegrationTerminalWireAndOwnerProjection(t *testing.T) {
 			}
 			raw, _ := json.Marshal(arguments["input"])
 			digest := sha256.Sum256(raw)
-			if observed.InputSHA256 != hex.EncodeToString(digest[:]) || strings.Contains(p.SafeResult, "private") || len(p.SafeParameters.AsMap()) != 2 {
+			if observed.InputSHA256 != hex.EncodeToString(digest[:]) || strings.Contains(p.SafeResult, "private") || len(p.SafeParameters.AsMap()) != 3 || strings.Contains(p.SafeParameters.String(), "private") {
 				t.Fatal("input digest or safe projection differs")
 			}
 		})
@@ -358,23 +358,24 @@ func TestIntegrationLegacyLocatorIsRejectedBeforeOwnerMutation(t *testing.T) {
 	}
 }
 
-// TestSearchActivityPhases retains exact GET coordinates but attaches only measured response
-// facts to the final invocation and never copies provider or query-string content.
+// TestSearchActivityPhases keeps the measured page only in the restricted terminal projection.
+// Signed query strings and unknown provider errors must stay out of both phases.
 // TestSearchActivityPhases сохраняет координаты GET, добавляет измеренные сведения только
-// к завершённому вызову и не копирует ответ провайдера и строку параметров адреса.
+// к завершённому вызову и не копирует подписанные параметры адреса и закрытые ошибки.
 func TestSearchActivityPhases(t *testing.T) {
 	client := &integrationResultClient{}
 	server := &Server{config: Config{RequestTimeout: time.Second}, control: &controlplaneclient.Client{Runtime: client}}
 	grant := runtimecontract.RunnerIntegrationGrant{Ref: "grt_fixture", ConnectionRef: "icn_fixture", DefinitionKey: "openapi-mcp", DefinitionVersion: "1.1.0", GrantVersion: 1, ConnectionVersion: 2, DefinitionDigest: "a97ae93ca78e7c0e1b971b29944e2c2580c5ba93d6dfe5c59beaa3e727132ac6", Risk: "READ", CapabilityKey: "op.52f7ff1b17fb2b34", Operation: "openapi.op.52f7ff1b17fb2b34"}
 	input := runtimecontract.RunnerInput{RunRef: "run_fixture", NodeRef: "node_fixture", LeaseRef: "lease_fixture", LeaseFence: "fence_fixture", LeaseGeneration: 2, IntegrationGrants: []runtimecontract.RunnerIntegrationGrant{grant}}
 	args := map[string]any{"grant_ref": grant.Ref, "input": map[string]any{"query": map[string]any{"url": "https://example.org/page?token=NEVER", "f": "raw"}}}
-	result := integrationToolResult{OK: true, InvocationRef: "inv_fixture123", Result: `{"body_json":"{\"markdown\":\"NEVER\"}"}`, state: "SUCCEEDED", inputSHA256: strings.Repeat("a", 64)}
+	result := integrationToolResult{OK: true, InvocationRef: "inv_fixture123", Result: `{"body_json":"{\"markdown\":\"Текст\"}"}`, state: "SUCCEEDED", inputSHA256: strings.Repeat("a", 64)}
 	for _, revision := range []int64{1, 2} {
 		if err := server.recordToolCallPhase(t.Context(), input, "invoke_integration", args, result, nil, json.RawMessage(`"request"`), 0, revision); err != nil {
 			t.Fatal(err)
 		}
 		fields := client.projection.SafeParameters.AsMap()["searchActivity"].(map[string]any)
-		if fields["url"] != "https://example.org/page" || revision == 1 && fields["bytes"] != nil || revision == 2 && fields["bytes"] != float64(5) || strings.Contains(client.projection.String(), "NEVER") {
+		detail := client.projection.SafeParameters.AsMap()[runtimecontract.UserActivityKey].(map[string]any)
+		if fields["url"] != "https://example.org/page" || revision == 1 && (fields["bytes"] != nil || detail["response"] != nil) || revision == 2 && (fields["bytes"] != float64(10) || detail["response"] != "Текст") || strings.Contains(client.projection.String(), "NEVER") {
 			t.Fatal("unexpected search projection")
 		}
 	}

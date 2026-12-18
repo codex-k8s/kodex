@@ -257,7 +257,7 @@ func (fixture *runtimeFilesOwnerFixture) checkFile(exact *cp.ExecutionFileRef) {
 func (fixture *runtimeFilesOwnerFixture) RecordRunToolCall(_ context.Context, request *cp.RecordRunToolCallRequest) (*cp.RecordRunToolCallResponse, error) {
 	if request.GetLeaseRef() != fixture.input.LeaseRef || request.GetFence() != fixture.input.LeaseFence || request.GetGeneration() != fixture.input.LeaseGeneration ||
 		request.GetGrantRef() != fixture.catalog.Ref || request.GetCapabilityRef() != "" || !runtimecontract.IsRuntimeFileTool(request.GetTool()) ||
-		len(request.GetSafeParameters().GetFields()) != 1 || request.GetSafeParameters().GetFields()["purpose"].GetStringValue() != runtimecontract.FilePurposeProject ||
+		len(request.GetSafeParameters().GetFields()) != 2 || strings.Contains(request.GetSafeParameters().String(), runtimeFileFixtureText) || request.GetSafeParameters().GetFields()["purpose"].GetStringValue() != runtimecontract.FilePurposeProject ||
 		strings.Contains(request.GetSafeResult(), runtimeFileFixtureText) {
 		fixture.t.Error("file activity contains payload or lost the readonly catalog grant")
 	}

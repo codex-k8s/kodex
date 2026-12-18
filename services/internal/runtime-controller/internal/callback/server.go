@@ -2354,10 +2354,7 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 			}
 		}
 	}
-	structure, err := structpb.NewStruct(parameters)
-	if err != nil {
-		return errors.New("record tool call projection")
-	}
+	var err error
 	state := controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED
 	if toolErr != nil {
 		state = controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED
@@ -2388,6 +2385,11 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 	}
 	if revision == 1 {
 		state, safeResult = controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING, ""
+	}
+	attachUserActivity(input, tool, grantRef, parameters, arguments, result, toolErr, safeResult, revision)
+	structure, err := structpb.NewStruct(parameters)
+	if err != nil {
+		return errors.New("record tool call projection")
 	}
 	digest := sha256.Sum256([]byte(runtimeToolMutationKey(input, callID)))
 	callRef := "tcl_" + hex.EncodeToString(digest[:16])

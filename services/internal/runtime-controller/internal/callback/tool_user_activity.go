@@ -1,0 +1,177 @@
+package callback
+
+import (
+	"encoding/json"
+	"strconv"
+
+	"github.com/codex-k8s/kodex/libs/go/repositorybundle"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+)
+
+// attachUserActivity selects caller-visible values only after the operation's own evidence checks.
+// Protected catalog pages, audit receipts and raw transport failures retain their separate read paths.
+// attachUserActivity выбирает пользовательские поля после проверки квитанции самой операции.
+// Закрытые каталоги, аудит и ошибки транспорта не копируются в общую историю.
+func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string, parameters, arguments map[string]any, result any, toolErr error, receipt string, revision int64) {
+	detail := map[string]any{}
+	terminal := revision == 2
+	success := terminal && toolErr == nil
+	data, _ := result.(map[string]any)
+	if terminal && toolErr != nil {
+		detail["error"] = controlFailureClass(toolErr)
+	}
+	switch tool {
+	case runtimecontract.PublicWebReadTool:
+		if page, ok := result.(publicWebText); success && ok {
+			detail["response"] = page.Content
+		}
+		if toolErr != nil {
+			detail["error"] = receipt
+		}
+	case "invoke_integration", runtimecontract.Context7ResolveTool, runtimecontract.Context7QueryTool, repositorybundle.ToolName:
+		for _, grant := range input.IntegrationGrants {
+			if grant.Ref != grantRef || grant.ConnectionRef != parameters["connection_ref"] || grant.CapabilityKey != parameters["capability_key"] {
+				continue
+			}
+			if grant.GrantVersion < 1 || grant.ConnectionVersion < 1 {
+				return
+			}
+			detail["grantVersion"] = strconv.FormatInt(grant.GrantVersion, 10)
+			detail["connectionVersion"] = strconv.FormatInt(grant.ConnectionVersion, 10)
+			operation := map[string]any{"connection": grant.ConnectionName, "operation": grant.Operation, "name": grant.CapabilityName}
+			switch tool {
+			case "invoke_integration":
+				operation["parameters"] = arguments["input"]
+			case repositorybundle.ToolName:
+				operation["parameters"] = activitySelection(arguments, "project_path", "branch", "target_branch", "title")
+			default:
+				operation["parameters"] = arguments
+			}
+			if parameters["searchActivity"] != nil {
+				operation["method"] = "GET"
+			}
+			detail["request"] = runtimecontract.ActivityJSON(operation)
+			if value, ok := result.(integrationToolResult); ok && success && receipt != toolProjectionUnavailable {
+				if value.OK && value.state == "SUCCEEDED" {
+					detail["response"] = integrationActivityOutput(value.Result, parameters["searchActivity"] != nil)
+				} else if value.ErrorCode != "" {
+					detail["error"] = value.ErrorCode
+				} else {
+					detail["response"] = value.state
+				}
+			}
+			if tool == repositorybundle.ToolName && success && receipt != toolProjectionUnavailable {
+				detail["response"] = receipt
+			}
+			break
+		}
+		if detail["grantVersion"] == nil {
+			return
+		}
+	case runtimecontract.FileToolRead, runtimecontract.FileToolManifest, runtimecontract.FileToolMetadata, runtimecontract.FileToolSearch, runtimecontract.FileToolPreview:
+		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "purpose", "page_size", "query", "offset_bytes", "maximum_bytes", "revision"))
+		if selected, ok := result.(fileReadToolResult); ok {
+			data = selected.wire
+		}
+		if success {
+			if entry, ok := data["file"].(map[string]any); ok {
+				detail["response"] = runtimecontract.ActivityJSON(activitySelection(entry, "name", "revision", "size_bytes", "media_type"))
+			} else if items, ok := data["items"].([]map[string]any); ok {
+				files := make([]map[string]any, 0, len(items))
+				for _, entry := range items {
+					files = append(files, activitySelection(entry, "name", "revision", "size_bytes", "media_type"))
+				}
+				detail["response"] = runtimecontract.ActivityJSON(map[string]any{"files": files, "total": data["total"]})
+			}
+		}
+	case "delegate_agent", "launch_workflow":
+		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "target_agent_ref", "workflow_step_key", "task", "title", "input", "workflow_ref", "expected_workflow_version"))
+		if success {
+			detail["response"] = runtimecontract.ActivityJSON(activitySelection(data, "ok", "child_run_ref", "workflow_run_ref"))
+		}
+	case "find_platform_resources":
+		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "query"))
+		if items, ok := data["results"].([]map[string]any); ok && success {
+			counts := map[string]int{}
+			for _, item := range items {
+				kind, _ := item["kind"].(string)
+				counts[kind]++
+			}
+			detail["response"] = runtimecontract.ActivityJSON(map[string]any{"results": counts, "truncated": data["truncated"]})
+		}
+	case "get_integration_catalog":
+		if arguments["outcomes_read"] != nil {
+			return
+		}
+		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "query", "offset", "capability_key"))
+		if items, ok := data["grants"].([]map[string]any); ok && success {
+			response := activitySelection(data, "next_offset")
+			response["operations"] = len(items)
+			detail["response"] = runtimecontract.ActivityJSON(response)
+		}
+	case "read_task_session":
+		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "run_ref"))
+		if page, ok := result.(taskSessionToolResult); ok && success {
+			detail["response"] = runtimecontract.ActivityJSON(map[string]any{"messages": len(page.Messages), "truncated": page.Truncated, "state": page.State})
+		}
+	case "propose_configuration_plan":
+		if success {
+			detail["response"] = runtimecontract.ActivityJSON(activitySelection(data, "ok", "plan_version", "plan_revision"))
+		}
+	case "propose_assistant_metadata", "propose_run_metadata":
+		if success {
+			detail["response"] = runtimecontract.ActivityJSON(activitySelection(data, "ok", "title_revision"))
+		}
+	default:
+		// Каталоги конфигурации и процессов уже используют проверенные видовые квитанции.
+		// Служебные проверки рабочей папки и снимка исполнения остаются служебными.
+		return
+	}
+	runtimecontract.AddUserActivity(parameters, detail, 4096)
+}
+
+// activitySelection copies only named values without mutating tool arguments or original results.
+// activitySelection копирует только указанные поля без изменения исходных аргументов и результата.
+func activitySelection(values map[string]any, keys ...string) map[string]any {
+	result := map[string]any{}
+	for _, key := range keys {
+		if value, ok := values[key]; ok {
+			result[key] = value
+		}
+	}
+	return result
+}
+
+// integrationActivityOutput unwraps the admitted JSON body and preserves real search titles and excerpts.
+// integrationActivityOutput извлекает допущенное тело ответа и сохраняет реальные названия и выдержки поиска.
+func integrationActivityOutput(summary string, search bool) string {
+	var decoded any
+	if json.Unmarshal([]byte(summary), &decoded) != nil {
+		return summary
+	}
+	fields, _ := decoded.(map[string]any)
+	if body, ok := fields["body_json"].(string); ok {
+		if json.Unmarshal([]byte(body), &decoded) != nil {
+			return body
+		}
+		fields, _ = decoded.(map[string]any)
+	}
+	if search {
+		if text, ok := fields["markdown"].(string); ok {
+			return text
+		}
+		if results, ok := fields["results"].([]any); ok {
+			rows := make([]map[string]any, 0, len(results))
+			for _, raw := range results {
+				if row, ok := raw.(map[string]any); ok {
+					rows = append(rows, activitySelection(row, "title", "content", "url", "engine"))
+				}
+			}
+			return runtimecontract.ActivityJSON(rows)
+		}
+	}
+	if text, ok := decoded.(string); ok {
+		return text
+	}
+	return runtimecontract.ActivityJSON(decoded)
+}
