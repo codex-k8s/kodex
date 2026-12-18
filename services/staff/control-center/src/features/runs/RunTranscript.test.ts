@@ -75,6 +75,49 @@ function title(html: string): string {
   );
 }
 
+it("считает все вызовы и ошибки группы при подгрузке её внутренней истории", async () => {
+  const items = Array.from(
+    { length: 80 },
+    (_, index): RunActivityItem => ({
+      id: "tool_" + String(index),
+      kind: "tool",
+      historical: false,
+      actor: "Помощник",
+      sequence: index + 1,
+      occurredAt: "2026-10-04T10:00:00Z",
+      execution: {
+        runRef: "run_group",
+        nodeRef: "nod_group",
+        sessionRef: "ses_group",
+        turnRef: "trn_group",
+        turnNumber: 1,
+        attempt: 1,
+      },
+      toolCall: {
+        ref: "tcl_group_" + String(index),
+        tool: "catalog.lookup",
+        safeParameters: {},
+        state: index === 0 ? "FAILED" : "SUCCEEDED",
+        revision: 1,
+        durationMs: 10,
+        safeResult: "Ответ " + String(index),
+        auditRef: "audit_group",
+      },
+    }),
+  );
+  const html = await renderToString(
+    createSSRApp({
+      render: () => h(RunTranscript, { items, chronological: true }),
+    }).use(i18n),
+  );
+  expect(html).toContain("Вызовы инструментов: 80");
+  expect(html).toContain("Ошибок: 1");
+  expect(html).toContain('class="scroll-loader"');
+  expect(html.match(/class="run-activity-item /g)).toHaveLength(50);
+  expect(html).toContain("Ответ 79");
+  expect(html).not.toContain("Ответ 12");
+});
+
 it("показывает в ленте точный аватар сотрудника и инициалы пользователя", async () => {
   const items: RunActivityItem[] = [
     {

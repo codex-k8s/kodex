@@ -16,6 +16,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem } from "@/shared/api/problem";
 import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import ChatNavRow from "./ChatNavRow.vue";
 import { useChatTreePage } from "./catalog";
@@ -227,11 +228,18 @@ watch(
       :extra="dialogDetails(item)"
       :aria-name="item.title || $t('assistant.newConversation')"
     />
-    <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
-    <p v-else-if="loading" role="status">{{ $t("common.loading") }}</p>
-    <button v-else-if="cursor" class="button" type="button" @click="load(true)">
-      {{ $t("common.loadMore") }}
-    </button>
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      @retry="load(Boolean(cursor))"
+    />
+    <ScrollLoader
+      v-else-if="loading || cursor"
+      :cursor="cursor"
+      :busy="loading"
+      :context-key="JSON.stringify([owner(), context(), assistantRef, state])"
+      @load="load(true)"
+    />
     <p v-else-if="!items.length">{{ $t("common.empty") }}</p>
   </div>
 </template>

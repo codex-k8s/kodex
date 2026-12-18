@@ -20,7 +20,7 @@ export function useChatTreePage<T>(
   const cursor = ref<string>();
   const problem = shallowRef<AppProblem>();
   let request: AbortController | undefined;
-  const visited = new Set<string>();
+  let visited = new Set<string>();
 
   async function load(more = false): Promise<void> {
     const currentScope = scope();
@@ -33,27 +33,40 @@ export function useChatTreePage<T>(
     loading.value = true;
     problem.value = undefined;
     try {
-      const page = await read(pageToken, signal);
-      if (!current()) return;
-      if (!more) visited.clear();
-      if (pageToken) visited.add(pageToken);
-      if (page.nextPageToken && visited.has(page.nextPageToken)) {
-        throw new AppProblem({
-          status: 502,
-          code: "INVALID_CATALOG_CURSOR",
-          retryable: true,
-          kind: "unavailable",
-        });
-      }
+      // Обновление дерева после переподключения сохраняет объём открытой
+      // ветки. Заменяем строки только после проверки всех страниц окна.
+      const minimum = more ? 0 : items.value.length;
       const accumulated = new Map(
         (more ? items.value : []).map((item) => [identity(item), item]),
       );
-      for (const item of page.items) accumulated.set(identity(item), item);
+      const seen = new Set<string>(more ? visited : []);
+      let next = pageToken;
+      do {
+        if (next) seen.add(next);
+        const page = await read(next, signal);
+        if (!current()) return;
+        const before = accumulated.size;
+        for (const item of page.items) accumulated.set(identity(item), item);
+        next = page.nextPageToken;
+        if (next && (seen.has(next) || accumulated.size === before)) {
+          throw new AppProblem({
+            status: 502,
+            code: "INVALID_CATALOG_CURSOR",
+            retryable: true,
+            kind: "unavailable",
+          });
+        }
+      } while (next && accumulated.size < minimum);
+      visited = seen;
       items.value = [...accumulated.values()];
-      cursor.value = page.nextPageToken;
+      cursor.value = next;
     } catch (error) {
       if (!current()) return;
       const issue = asProblem(error);
+      if (more && issue.status === 412) {
+        await load();
+        return;
+      }
       if (
         issue.kind === "forbidden" ||
         issue.kind === "not-found" ||

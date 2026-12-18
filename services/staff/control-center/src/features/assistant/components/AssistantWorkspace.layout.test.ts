@@ -417,7 +417,9 @@ describe("AssistantWorkspace layout", () => {
     expect(template).toContain(
       "transcriptSubscriptions.retry(transcriptProblem.runRef)",
     );
-    expect(template).toContain('v-for="(entry, entryIndex) in chatTimeline"');
+    expect(template).toContain('v-for="(entry, entryIndex) in timelineWindow"');
+    expect(template).toContain('@load="showEarlierTurns"');
+    expect(template).toContain(':root="chatLog"');
     expect(template).toContain(':events="entry.events"');
     expect(template).toContain(
       ':active-item-id="entry.isolated ? null : chatActiveItemId"',

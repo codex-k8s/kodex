@@ -10,6 +10,8 @@ import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import { useTranscriptScroll } from "./transcript-scroll";
 import ToolActivityText from "./ToolActivityText.vue";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
 import {
@@ -30,16 +32,7 @@ import {
   UserRound,
   Wrench,
 } from "@lucide/vue";
-import {
-  computed,
-  inject,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  useId,
-  watch,
-} from "vue";
+import { computed, inject, nextTick, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import {
@@ -834,16 +827,19 @@ const sections = computed(() =>
       historical || props.chronological
         ? Math.max(0, entries.length - historicalLimit.value)
         : 0;
+    let hidden = 0;
     const visibleGroups = groups.flatMap((group) => {
       if (remaining >= group.items.length) {
         remaining -= group.items.length;
+        hidden += group.items.length;
         return [];
       }
-      const items = group.items.slice(remaining);
+      // Вложенная лента сама ограничивает число строк. В сводке группы
+      // учитываем все вызовы, даже если на границе страницы есть только часть.
       remaining = 0;
-      return [{ ...group, items, tools: group.items.length >= 4 }];
+      return [{ ...group, tools: group.items.length >= 4 }];
     });
-    return { historical, groups: visibleGroups, total: entries.length };
+    return { historical, groups: visibleGroups, total: entries.length, hidden };
   }),
 );
 
@@ -878,16 +874,21 @@ const showLaunchNotice = computed(() => {
   );
 });
 
+const scroll = useTranscriptScroll(
+  log,
+  following,
+  latest,
+  () => !props.embedded,
+);
+const scrollRoot = computed(() =>
+  props.embedded ? log.value?.closest<HTMLElement>('[role="log"]') : log.value,
+);
 async function showEarlier(): Promise<void> {
-  const element = log.value;
-  const previousHeight = element?.scrollHeight ?? 0;
-  const previousTop = element?.scrollTop ?? 0;
+  if (!props.embedded) scroll.remember();
   historicalLimit.value += 50;
   await nextTick();
-  if (element) {
-    if (!element.contains(document.activeElement))
-      element.focus({ preventScroll: true });
-    element.scrollTop = previousTop + element.scrollHeight - previousHeight;
+  if (!props.embedded) {
+    scroll.adjust();
     saveReadingPosition();
   }
 }
@@ -914,6 +915,7 @@ function onScroll(): void {
   if (!element) return;
   following.value = isTranscriptNearBottom(element);
   if (following.value) unread.value = false;
+  scroll.remember();
   saveReadingPosition();
 }
 function latest(): void {
@@ -937,43 +939,42 @@ function restoreReadingPosition(): boolean {
 }
 watch(
   () =>
-    displayItems.value.map((item) => [
-      item.id,
-      item.revision,
-      item.summary,
-      item.state,
-      item.toolCall?.state,
-    ]),
-  async () => {
+    displayItems.value.map((item) =>
+      JSON.stringify([
+        item.id,
+        item.revision,
+        item.summary,
+        item.state,
+        item.toolCall?.state,
+      ]),
+    ),
+  async (next, previous) => {
+    if (
+      next.length === previous.length &&
+      next.every((value, i) => value === previous[i])
+    )
+      return;
+    if (previous.length && (!following.value || props.embedded)) {
+      // Новое событие не должно вытолкнуть первую видимую запись из окна.
+      historicalLimit.value += Math.max(0, next.length - previous.length);
+    }
     if (props.embedded) return;
-    const follow = following.value;
-    if (!follow) unread.value = true;
+    if (!following.value && previous.length) {
+      const known = new Set(previous);
+      if (next.some((value) => !known.has(value))) unread.value = true;
+    }
     await nextTick();
     if (restoreReadingPosition()) {
       unread.value = false;
-      return;
-    }
-    if (follow && following.value) latest();
+      scroll.remember();
+    } else scroll.adjust();
   },
 );
-let chatResizeObserver: ResizeObserver | undefined;
 onMounted(() => {
   if (props.embedded) return;
   if (!restoreReadingPosition() && following.value) latest();
-  if (
-    !props.conversation ||
-    !log.value ||
-    typeof ResizeObserver === "undefined"
-  )
-    return;
-  // При смене ширины и раскрытии поля ввода оставляем последнее сообщение
-  // видимым, пока пользователь сам не перешёл к более ранним сообщениям.
-  chatResizeObserver = new ResizeObserver(() => {
-    if (following.value) latest();
-  });
-  chatResizeObserver.observe(log.value);
+  else scroll.remember();
 });
-onBeforeUnmount(() => chatResizeObserver?.disconnect());
 
 function time(value: string): string {
   return new Date(value).toLocaleTimeString(locale.value, {
@@ -996,6 +997,7 @@ function time(value: string): string {
     :aria-live="embedded ? undefined : 'polite'"
     tabindex="-1"
     @scroll.passive="onScroll"
+    @click.capture="scroll.inspect"
   >
     <div
       v-if="showLaunchNotice"
@@ -1024,23 +1026,11 @@ function time(value: string): string {
           {{ $t("runs.earlierServiceHistory") }}
           · {{ section.total }}
         </summary>
-        <button
-          v-if="
-            (section.historical || chronological) &&
-            section.total > historicalLimit
-          "
-          type="button"
-          class="button button--ghost"
-          @click="showEarlier"
-        >
-          {{
-            $t(
-              chronological
-                ? "runs.activityOlder"
-                : "runs.earlierServiceHistory",
-            )
-          }}
-        </button>
+        <ScrollLoader
+          :cursor="section.hidden ? String(section.hidden) : undefined"
+          :root="scrollRoot"
+          @load="showEarlier"
+        />
         <ol class="run-activity-list">
           <template
             v-for="(group, groupIndex) in section.groups"
@@ -1085,6 +1075,7 @@ function time(value: string): string {
                   :items="group.items"
                   embedded
                   :group-tools="false"
+                  chronological
                   :active-item-id="null"
                   :conversation="conversation"
                   :debug="debug"
@@ -1891,6 +1882,7 @@ function time(value: string): string {
   background: var(--surface);
 }
 .run-transcript {
+  overflow-anchor: none;
   position: relative;
   min-height: 0;
   overflow: auto;

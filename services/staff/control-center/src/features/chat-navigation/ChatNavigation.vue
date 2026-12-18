@@ -31,6 +31,7 @@ import {
   tabNumberRecord,
   useTabValue,
 } from "@/shared/lib/tab-state";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { useRoute } from "vue-router";
 import {
@@ -783,7 +784,11 @@ function openPin(pin: ChatPin): void {
     <p v-if="unavailableProject && !projectRef" role="status">
       {{ $t("chatNavigation.projectUnavailable") }}
     </p>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      @retry="load(Boolean(cursor))"
+    />
     <p v-else-if="(!canRead || loading) && !projects.length" role="status">
       {{ $t("common.loading") }}
     </p>
@@ -890,15 +895,14 @@ function openPin(pin: ChatPin): void {
         </div>
       </div>
     </template>
-    <button
-      v-if="cursor"
-      class="button button--ghost"
-      type="button"
-      :disabled="loading"
-      @click="load(true)"
-    >
-      {{ $t(loading ? "common.loading" : "chatNavigation.loadMore") }}
-    </button>
+    <ScrollLoader
+      v-if="!problem && cursor"
+      :cursor="cursor"
+      :busy="loading"
+      :context-key="JSON.stringify([readOwner(), projectRef])"
+      :root="navigation?.closest<HTMLElement>('.sidebar')"
+      @load="load(true)"
+    />
   </nav>
 </template>
 

@@ -147,6 +147,8 @@ import type {
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import OverlayPanel from "@/shared/ui/OverlayPanel.vue";
 import { requestConfirmation } from "@/shared/ui/confirmation";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import { useTranscriptScroll } from "@/features/runs/transcript-scroll";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
@@ -704,7 +706,29 @@ function historyMessageCollapsed(turn: AssistantTurn): boolean {
 }
 
 let followLatestAfterLoad = false;
-let chatResizeObserver: ResizeObserver | undefined;
+const timelineLimit = ref(50);
+const timelineWindow = computed(() =>
+  chatTimeline.value.slice(-timelineLimit.value),
+);
+const chatScroll = useTranscriptScroll(
+  chatLog,
+  chatFollowing,
+  scrollToLatest,
+  () => open.value && !openPlanRef.value,
+);
+async function showEarlierTurns() {
+  chatScroll.remember();
+  timelineLimit.value += 50;
+  await nextTick();
+  chatScroll.adjust();
+}
+watch(
+  () => chatTimeline.value.length,
+  (size, previous) => {
+    if (!chatFollowing.value && previous && size > previous)
+      timelineLimit.value += size - previous;
+  },
+);
 let latestRestoreTimer: number | undefined;
 const historyMenu = ref<HTMLElement>();
 const openConversationMenu = ref<string>();
@@ -1717,6 +1741,7 @@ function onChatScroll(): void {
   const log = chatLog.value;
   if (!log) return;
   chatFollowing.value = isTranscriptNearBottom(log);
+  chatScroll.remember();
   if (chatFollowing.value) chatUnread.value = false;
   else cancelLatestRestore();
 }
@@ -2185,29 +2210,11 @@ watch(
   },
 );
 watch(
-  chatLog,
-  (element) => {
-    chatResizeObserver?.disconnect();
-    if (!element || typeof ResizeObserver === "undefined") return;
-    chatResizeObserver ??= new ResizeObserver(() => {
-      const log = chatLog.value;
-      if (
-        open.value &&
-        log &&
-        log.scrollHeight - log.clientHeight - log.scrollTop < 96
-      ) {
-        scrollToLatest();
-      }
-    });
-    chatResizeObserver.observe(element);
-  },
-  { flush: "post" },
-);
-watch(
   () => store.selectedConversation?.ref,
   async () => {
     chatFollowing.value = true;
     chatUnread.value = false;
+    timelineLimit.value = 50;
     expandedHistoryMessages.value = {};
     if (!props.routeScope && store.selectedConversation?.ref)
       persistAssistantConversationRef(
@@ -2232,10 +2239,11 @@ watch(
   },
 );
 watch(
-  () => [
-    store.selectedConversation?.turns.length,
-    ...conversationRunEvents.value.map((event) => event.ref),
-  ],
+  () =>
+    JSON.stringify([
+      store.selectedConversation?.turns.length,
+      ...conversationRunEvents.value.map((event) => event.ref),
+    ]),
   async () => {
     if (!open.value || openPlanRef.value) return;
     if (!chatFollowing.value) {
@@ -2324,7 +2332,6 @@ onBeforeUnmount(() => {
   window.removeEventListener("focus", revalidateHistory);
   document.removeEventListener("visibilitychange", revalidateHistory);
   cancelLatestRestore();
-  chatResizeObserver?.disconnect();
   historyMedia?.removeEventListener("change", syncHistoryViewport);
   store.cancelReads();
   document.removeEventListener("pointerdown", documentPointerDown);
@@ -2899,6 +2906,7 @@ onBeforeUnmount(() => {
               @wheel.passive="cancelLatestRestore"
               @touchstart.passive="cancelLatestRestore"
               @scroll.passive="onChatScroll"
+              @click.capture="chatScroll.inspect"
             >
               <ProblemNotice
                 v-if="store.problem"
@@ -2983,8 +2991,18 @@ onBeforeUnmount(() => {
                     transcriptSubscriptions.retry(transcriptProblem.runRef)
                   "
                 />
+                <ScrollLoader
+                  :root="chatLog"
+                  :context-key="store.selectedConversation.ref"
+                  :cursor="
+                    chatTimeline.length > timelineLimit
+                      ? String(timelineLimit)
+                      : undefined
+                  "
+                  @load="showEarlierTurns"
+                />
                 <template
-                  v-for="(entry, entryIndex) in chatTimeline"
+                  v-for="(entry, entryIndex) in timelineWindow"
                   :key="entry.id"
                 >
                   <RunActivityView
@@ -4414,6 +4432,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .assistant-chat-log {
+  overflow-anchor: none;
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;

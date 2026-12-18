@@ -15,6 +15,7 @@ import type {
   LogicalWork,
   RunEvent,
 } from "@/shared/api/generated/openapi/types.gen";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import AssistantChatBranch from "./AssistantChatBranch.vue";
 import ChatNavRow from "./ChatNavRow.vue";
@@ -367,7 +368,7 @@ onBeforeUnmount(() => clearTimeout(timer));
     <ProblemNotice
       v-if="catalogProblem"
       :problem="catalogProblem"
-      @retry="load()"
+      @retry="load(Boolean(cursor))"
     />
     <div
       v-for="target in targetRows"
@@ -417,17 +418,15 @@ onBeforeUnmount(() => clearTimeout(timer));
     <ProblemNotice
       v-if="workProblem"
       :problem="workProblem"
-      @retry="workCatalog?.reload()"
+      @retry="nextPageToken ? workCatalog?.loadMore() : workCatalog?.reload()"
     />
-    <button
+    <ScrollLoader
       v-else-if="nextPageToken"
-      type="button"
-      class="button button--ghost"
-      :disabled="loadingMore || worksLoading"
-      @click="workCatalog?.loadMore()"
-    >
-      {{ $t(loadingMore ? "common.loading" : "chatNavigation.earlierChats") }}
-    </button>
+      :cursor="nextPageToken"
+      :busy="loadingMore || worksLoading"
+      :context-key="scope()"
+      @load="workCatalog?.loadMore()"
+    />
     <p
       v-if="(catalogLoading || worksLoading) && !targetRows.length"
       role="status"
@@ -437,15 +436,13 @@ onBeforeUnmount(() => clearTimeout(timer));
     <p v-else-if="noTargets">
       {{ $t("common.empty") }}
     </p>
-    <button
-      v-if="cursor"
-      class="button button--ghost"
-      type="button"
-      :disabled="catalogLoading"
-      @click="load(true)"
-    >
-      {{ $t(catalogLoading ? "common.loading" : "chatNavigation.loadMore") }}
-    </button>
+    <ScrollLoader
+      v-if="!catalogProblem && cursor"
+      :cursor="cursor"
+      :busy="catalogLoading"
+      :context-key="scope()"
+      @load="load(true)"
+    />
   </div>
 </template>
 
