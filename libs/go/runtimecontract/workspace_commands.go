@@ -101,12 +101,15 @@ func (policy *RuntimeWorkspaceCommands) Allows(command string, selected []string
 // либо явным расширенным режимом. Определяет состав Pod, готовность и каталог MCP.
 func RuntimeWorkspaceExecutorAvailable(input RunnerInput) bool {
 	policy := input.EnvironmentPolicy.Resources.WorkspaceCommands
-	return RuntimeWorkspaceToolsAvailable(input) && policy.Valid() && (policy.Expanded() || len(input.EnvironmentTools) > 0)
+	return RuntimeWorkspaceToolsAvailable(input) && input.EnvironmentPolicy.Resources.WorkspaceCommandsPermitted() && policy.Valid() && (policy.Expanded() || len(input.EnvironmentTools) > 0)
 }
 
 // RuntimeWorkspaceSelectedCommands copies the ordered tool names without expanding them.
 // RuntimeWorkspaceSelectedCommands копирует имена программ по порядку без расширения списка.
 func RuntimeWorkspaceSelectedCommands(input RunnerInput) []string {
+	if !input.EnvironmentPolicy.Resources.WorkspaceCommandsPermitted() {
+		return []string{}
+	}
 	commands := make([]string, 0, len(input.EnvironmentTools))
 	for _, tool := range input.EnvironmentTools {
 		commands = append(commands, tool.Command)

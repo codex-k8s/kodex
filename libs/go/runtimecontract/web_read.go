@@ -198,5 +198,5 @@ const WebFileDigestTrailer = "X-Kodex-SHA256"
 // RuntimeWebDownloadAvailable requires both workspace writes and current public GET authorization.
 // RuntimeWebDownloadAvailable требует одновременно записи в рабочий каталог и допуска к публичному GET.
 func RuntimeWebDownloadAvailable(input RunnerInput) bool {
-	return RuntimeWorkspaceToolsAvailable(input) && RuntimeWebReaderAvailable(input)
+	return RuntimeWorkspaceToolsAvailable(input) && input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Create && RuntimeWebReaderAvailable(input)
 }

@@ -40,6 +40,12 @@ const (
 	// WorkspaceToolWrite changes local bytes, without publishing an artifact or a repository commit.
 	// WorkspaceToolWrite меняет локальные bytes без публикации артефакта либо commit в репозиторий.
 	WorkspaceToolWrite = "write_workspace_file"
+	// WorkspaceToolMkdir creates a new directory below work, subject to the same entry budget.
+	// WorkspaceToolMkdir создаёт каталог внутри work в пределах общей квоты объектов.
+	WorkspaceToolMkdir = "create_workspace_directory"
+	// WorkspaceToolRemove deletes a single versioned file or empty directory inside work.
+	// WorkspaceToolRemove удаляет одну проверенную версию файла или пустой каталог внутри work.
+	WorkspaceToolRemove = "remove_workspace_entry"
 	// WorkspaceToolDownload saves an authorized public GET into a new local file.
 	// WorkspaceToolDownload сохраняет разрешённый публичный GET в новый локальный файл.
 	WorkspaceToolDownload = "download_public_file"
@@ -82,7 +88,7 @@ func RuntimeWorkspaceCommandAllowed(input RunnerInput, command string) bool {
 // Connection. Неизменный каталог лишь показывает tool: gateway повторно проверяет личные
 // credentials, текущие grants, область репозитория и точный SHA при каждом настоящем чтении.
 func RuntimeWorkspaceCheckoutAvailable(input RunnerInput) bool {
-	if !RuntimeWorkspaceToolsAvailable(input) {
+	if !RuntimeWorkspaceToolsAvailable(input) || !input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Create {
 		return false
 	}
 	connections := map[struct {
@@ -121,7 +127,20 @@ func RuntimeWorkspaceToolNames(input RunnerInput) []string {
 	if !RuntimeWorkspaceToolsAvailable(input) {
 		return nil
 	}
-	names := []string{WorkspaceToolList, WorkspaceToolRead, WorkspaceToolWrite}
+	permissions := input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions()
+	names := []string{}
+	if permissions.Read {
+		names = append(names, WorkspaceToolList, WorkspaceToolRead)
+	}
+	if permissions.Create || permissions.Update || permissions.PublishFiles || permissions.PublishFolders {
+		names = append(names, WorkspaceToolWrite)
+	}
+	if permissions.Create && input.EnvironmentPolicy.Resources.WorkspacePermissions != nil {
+		names = append(names, WorkspaceToolMkdir)
+	}
+	if permissions.Remove {
+		names = append(names, WorkspaceToolRemove)
+	}
 	if RuntimeWebDownloadAvailable(input) {
 		names = append(names, WorkspaceToolDownload)
 	}
