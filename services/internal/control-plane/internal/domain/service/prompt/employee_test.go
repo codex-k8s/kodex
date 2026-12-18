@@ -78,3 +78,15 @@ func TestEmployeeTemplate(t *testing.T) {
 		})
 	}
 }
+
+// TestEmployeeTemplateForActor checks both directions of UI override and the project fallback.
+// TestEmployeeTemplateForActor проверяет оба варианта выбора языка интерфейса и резерв языка проекта.
+func TestEmployeeTemplateForActor(t *testing.T) {
+	for _, test := range []struct{ actor, project, want string }{
+		{"ru", "en", "ru"}, {"en", "ru", "en"}, {"", "ru", "ru"}, {"", "en", "en"}, {"unknown", "ru", "ru"},
+	} {
+		if EmployeeTemplateForActor(test.actor, test.project) != EmployeeTemplate(test.want) {
+			t.Errorf("wrong employee template for %s / %s", test.actor, test.project)
+		}
+	}
+}

@@ -412,6 +412,10 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	if err != nil {
 		return entity.PromptMaterializationSnapshot{}, errs.ErrUnavailable
 	}
+	snapshot.Variables["user.locale"] = ""
+	if execution.actorID == current.actorID && execution.actorRef == current.actorRef {
+		snapshot.Variables["user.locale"] = current.presentationLocale
+	}
 	if err := repository.hydrateAssistantCoreTx(ctx, tx, current, &snapshot); err != nil {
 		return entity.PromptMaterializationSnapshot{}, err
 	}
@@ -427,10 +431,6 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot.Variables["organization.ref"], snapshot.Variables["user.ref"], snapshot.Variables["task"] = current.organizationRef, execution.actorRef, purpose
 	snapshot.Variables["organization.name"] = organizationName
 	snapshot.Variables["user.name"] = execution.actorName
-	snapshot.Variables["user.locale"] = ""
-	if execution.actorID == current.actorID && execution.actorRef == current.actorRef {
-		snapshot.Variables["user.locale"] = current.presentationLocale
-	}
 	snapshot.Variables["environment.ref"] = view.Environment.CurrentVersion.Ref
 	bindWorkingContext(&snapshot, view.Environment.CurrentVersion.Policy, "", "", -1)
 	tools := make([]runtimecontract.RuntimeEnvironmentTool, 0, len(view.Environment.CurrentVersion.Tools))

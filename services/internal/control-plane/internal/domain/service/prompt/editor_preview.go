@@ -40,7 +40,7 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 		"runtime.policy":          `{"managed_workspace":false,"resources":{"cpu_limit_milli":500,"memory_limit_mib":1024},"web_access":{"mode":"NONE"}}`,
 		"runtime.environment.ref": "environment_example", "runtime.environment.image.reference": "image.example/worker",
 		"runtime.delegator": "", "workflow.ref": "", "workflow.name": "", "workflow.purpose": "", "step.key": "", "step.name": "",
-		"runtime.employee_template": EmployeeTemplate(owner.Locale),
+		"runtime.employee_template": EmployeeTemplateForActor(owner.Variables["user.locale"], owner.Locale),
 		"task":                      task, "turn.ref": "trn_example", "node.ref": "nod_example",
 		"automation.ref": "sch_example", "automation.name": automation, "automation.task": task,
 		"automation.scheduled_at": "2030-01-15T10:00:00Z", "automation.timezone": "UTC", "automation.revision": "schrev_example",

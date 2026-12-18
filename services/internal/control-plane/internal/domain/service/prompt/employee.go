@@ -25,3 +25,14 @@ func EmployeeTemplate(locale string) string {
 	}
 	return strings.TrimSpace(employeeEN)
 }
+
+// EmployeeTemplateForActor matches the editable UI draft when the initiator supplied a locale.
+// A background job or an older client uses the project language without persisting a preference.
+// EmployeeTemplateForActor выбирает тот же исходник, что и редактор при известном языке инициатора.
+// Фоновый запуск либо старый клиент использует язык проекта без записи новой настройки.
+func EmployeeTemplateForActor(locale, projectLocale string) string {
+	if locale != "ru" && locale != "en" {
+		locale = projectLocale
+	}
+	return EmployeeTemplate(locale)
+}

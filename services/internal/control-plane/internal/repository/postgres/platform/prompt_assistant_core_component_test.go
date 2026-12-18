@@ -184,7 +184,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			if err != nil || len(decoded.Sections) == 0 {
 				t.Fatal("canonical runtime consumer rejected fresh helper")
 			}
-			if stored.Variables["runtime.employee_template"] != promptservice.EmployeeTemplate(stored.Locale) || !strings.Contains(rendered.Prompt, "workspace_download_public_file") || strings.Contains(rendered.Prompt, "{{ .runtime.employee_template }}") {
+			if prospective.Variables["runtime.employee_template"] != promptservice.EmployeeTemplate("ru") || stored.Variables["runtime.employee_template"] != promptservice.EmployeeTemplate("ru") || !strings.Contains(rendered.Prompt, "workspace_download_public_file") || strings.Contains(rendered.Prompt, "{{ .runtime.employee_template }}") {
 				t.Fatal("assistant lost the editable employee template")
 			}
 			if scopeKind == "PROJECT" && len(rendered.EffectiveCapabilities) != 0 {

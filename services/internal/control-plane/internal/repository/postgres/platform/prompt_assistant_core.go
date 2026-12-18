@@ -64,6 +64,6 @@ func (repository *Repository) hydrateAssistantCoreTx(ctx context.Context, tx pgx
 	if snapshot.Variables == nil {
 		snapshot.Variables = make(map[string]string)
 	}
-	snapshot.Variables["runtime.employee_template"] = promptservice.EmployeeTemplate(snapshot.Locale)
+	snapshot.Variables["runtime.employee_template"] = promptservice.EmployeeTemplateForActor(snapshot.Variables["user.locale"], snapshot.Locale)
 	return nil
 }

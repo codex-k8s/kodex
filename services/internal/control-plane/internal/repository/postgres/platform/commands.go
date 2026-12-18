@@ -1008,7 +1008,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		if err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		input.Instructions = promptservice.EmployeeTemplate(project.Language)
+		input.Instructions = promptservice.EmployeeTemplateForActor(scope.presentationLocale, project.Language)
 	}
 	input.Instructions = promptservice.PrepareInstructions(input.Instructions)
 	if !promptservice.HasTaskMessage(input.Instructions) {
