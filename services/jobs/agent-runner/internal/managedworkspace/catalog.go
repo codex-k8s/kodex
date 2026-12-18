@@ -90,7 +90,7 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 		case runtimecontract.WorkspaceToolExecute:
 			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."
 			directory := textSchema(1024)
-			directory["description"] = "Canonical relative directory: work for the work root, or work/subdirectory. Absolute paths, trailing slashes, dot and parent components are rejected. Command arguments use paths relative to this directory."
+			directory["description"] = "Canonical relative directory: work for /workspace/work, or work/subdirectory. No absolute paths, trailing slashes, dot or parent components in directory. Programs see the work mount, never /workspace/input. For attached files use command_path when present, otherwise the working_copy_path under /workspace/work. Program arguments may also use paths relative to this directory."
 			selector := map[string]any{"type": "string", "enum": runtimecontract.RuntimeWorkspaceSelectedCommands(input)}
 			if policy := input.EnvironmentPolicy.Resources.WorkspaceCommands; policy.Expanded() {
 				selector = map[string]any{"type": "string", "pattern": runtimecontract.WorkspaceCommandNamePattern}
