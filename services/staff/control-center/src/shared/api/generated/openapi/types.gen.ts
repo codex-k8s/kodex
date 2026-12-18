@@ -1901,6 +1901,7 @@ export type RuntimeKubernetesAccessKind = 'NONE';
 
 export type RuntimeResourcePolicy = {
     workspaceCommands?: RuntimeWorkspaceCommands;
+    workspacePermissions?: RuntimeWorkspacePermissions;
     workspaceLimits?: RuntimeWorkspaceLimits;
     imagePreparationSeconds?: number;
     podStartupSeconds?: number;
@@ -1933,6 +1934,18 @@ export type RuntimeWorkspaceCommands = {
     deniedCommands?: Array<string>;
 };
 
+/**
+ * Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+ */
+export type RuntimeWorkspacePermissions = {
+    read: boolean;
+    create: boolean;
+    update: boolean;
+    remove: boolean;
+    publishFiles: boolean;
+    publishFolders: boolean;
+};
+
 export type RuntimeWorkspaceLimits = {
     maxBytes: number;
     maxFiles: number;
@@ -1947,6 +1960,7 @@ export type RuntimeWorkspaceLimits = {
  */
 export type RuntimeResourcePolicyInput = {
     workspaceCommands?: RuntimeWorkspaceCommands;
+    workspacePermissions?: RuntimeWorkspacePermissions;
     workspaceLimits?: RuntimeWorkspaceLimits;
     imagePreparationSeconds?: number;
     podStartupSeconds?: number;

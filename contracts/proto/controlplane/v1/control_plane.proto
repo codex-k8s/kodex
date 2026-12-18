@@ -6821,6 +6821,7 @@ enum RuntimeKubernetesAccessKind {
 message RuntimeResourcePolicy {
   RuntimeWorkspaceLimits workspace_limits = 7;
   RuntimeWorkspaceCommands workspace_commands = 8;
+  RuntimeWorkspacePermissions workspace_permissions = 21;
   optional int64 image_preparation_seconds = 9;
   optional int64 pod_startup_seconds = 10;
   optional int64 turn_seconds = 11;
@@ -6851,6 +6852,7 @@ message RuntimeResourcePolicyInput {
   optional int64 ephemeral_storage_limit_mib = 6;
   RuntimeWorkspaceLimits workspace_limits = 7;
   RuntimeWorkspaceCommands workspace_commands = 8;
+  RuntimeWorkspacePermissions workspace_permissions = 21;
   optional int64 image_preparation_seconds = 9;
   optional int64 pod_startup_seconds = 10;
   optional int64 turn_seconds = 11;
@@ -11228,4 +11230,14 @@ message CompletionChunk {
   uint32 index = 1;
   int64 offset = 2;
   bytes data = 3;
+}
+
+// Без объекта сохраняется прежняя политика. Явное назначение требует всех шести полей.
+message RuntimeWorkspacePermissions {
+  optional bool read = 1;
+  optional bool create = 2;
+  optional bool update = 3;
+  optional bool remove = 4;
+  optional bool publish_files = 5;
+  optional bool publish_folders = 6;
 }

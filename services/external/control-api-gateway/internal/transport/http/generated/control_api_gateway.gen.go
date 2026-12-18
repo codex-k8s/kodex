@@ -20857,6 +20857,9 @@ type RuntimeResourcePolicy struct {
 	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
 	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
 	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+
+	// WorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+	WorkspacePermissions *RuntimeWorkspacePermissions `json:"workspacePermissions,omitempty"`
 }
 
 // RuntimeResourcePolicyInput Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
@@ -20883,6 +20886,9 @@ type RuntimeResourcePolicyInput struct {
 	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
 	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
 	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+
+	// WorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+	WorkspacePermissions *RuntimeWorkspacePermissions `json:"workspacePermissions,omitempty"`
 }
 
 // RuntimeResourceScopeKind defines model for RuntimeResourceScopeKind.
@@ -21212,6 +21218,16 @@ type RuntimeWorkspaceLimits struct {
 	ResultExtensions *string `json:"resultExtensions,omitempty"`
 	ResultFileBytes  *int64  `json:"resultFileBytes,omitempty"`
 	ResultTotalBytes *int64  `json:"resultTotalBytes,omitempty"`
+}
+
+// RuntimeWorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+type RuntimeWorkspacePermissions struct {
+	Create         bool `json:"create"`
+	PublishFiles   bool `json:"publishFiles"`
+	PublishFolders bool `json:"publishFolders"`
+	Read           bool `json:"read"`
+	Remove         bool `json:"remove"`
+	Update         bool `json:"update"`
 }
 
 // SSHComposeResourceValues defines model for SSHComposeResourceValues.

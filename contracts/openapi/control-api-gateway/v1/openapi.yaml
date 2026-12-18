@@ -15134,6 +15134,7 @@ components:
         ]
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
+        workspacePermissions: { $ref: "#/components/schemas/RuntimeWorkspacePermissions" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
         imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
         podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
@@ -15172,6 +15173,18 @@ components:
           maxItems: 128
           uniqueItems: true
           items: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$" }
+    RuntimeWorkspacePermissions:
+      type: object
+      additionalProperties: false
+      required: [read, create, update, remove, publishFiles, publishFolders]
+      description: Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+      properties:
+        read: { type: boolean }
+        create: { type: boolean }
+        update: { type: boolean }
+        remove: { type: boolean }
+        publishFiles: { type: boolean }
+        publishFolders: { type: boolean }
     RuntimeWorkspaceLimits:
       type: object
       additionalProperties: false
@@ -15190,6 +15203,7 @@ components:
       description: Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
+        workspacePermissions: { $ref: "#/components/schemas/RuntimeWorkspacePermissions" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
         imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
         podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
