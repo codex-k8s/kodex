@@ -1288,7 +1288,7 @@ onBeforeUnmount(() => {
       type="file"
       multiple
       :disabled="!canUpload || trashMode"
-      accept=".txt,.md,.markdown,.csv,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.pptx"
+      accept=".txt,.md,.markdown,.csv,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.odt,.xls,.xlsx,.ods,.ppt,.pptx"
       :aria-label="$t('common.upload')"
       @change="upload"
     />

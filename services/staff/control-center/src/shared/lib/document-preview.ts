@@ -7,6 +7,8 @@ const wordNamespace =
 export const documentPreviewKinds = new Map([
   ["application/pdf", "pdf"],
   ["application/msword", "doc"],
+  ["application/vnd.oasis.opendocument.text", "odt"],
+  ["application/vnd.oasis.opendocument.spreadsheet", "spreadsheet"],
   ["application/vnd.ms-powerpoint", "ppt"],
   [
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -23,7 +25,7 @@ export const documentPreviewKinds = new Map([
   ],
 ] as const);
 export type OfficePdfKind = "doc" | "docx" | "ppt" | "pptx";
-export type DocumentPreviewKind = "pdf" | OfficePdfKind | "spreadsheet";
+export type DocumentPreviewKind = "pdf" | "odt" | OfficePdfKind | "spreadsheet";
 export function documentPreviewKind(
   mediaType: string,
 ): DocumentPreviewKind | undefined {
@@ -69,7 +71,10 @@ export type WordBlock =
   | { kind: "table"; rows: WordSpan[][][] };
 
 export function readDocxPages(bytes: Uint8Array): WordBlock[][] {
-  const name = "word/document.xml";
+  return docxPagesFromXml(readOfficeXml(bytes, "word/document.xml"));
+}
+
+function readOfficeXml(bytes: Uint8Array, name: string): XMLDocument {
   const entry = unzipSync(bytes, {
     filter: (file) =>
       file.name === name && file.originalSize <= maximumDocumentPreviewBytes,
@@ -87,8 +92,8 @@ export function readDocxPages(bytes: Uint8Array): WordBlock[][] {
       : entry[0] === 60 && entry[1] === 0
         ? "utf-16le"
         : "utf-8");
-  return docxPagesFromXml(
-    parseDocumentXml(new TextDecoder(encoding).decode(entry)),
+  return parseDocumentXml(
+    new TextDecoder(encoding, { fatal: true }).decode(entry),
   );
 }
 
@@ -218,6 +223,10 @@ export function docxPagesFromXml(document: XMLDocument): WordBlock[][] {
     }
   }
   next();
+  return splitLongDocument(pages);
+}
+
+function splitLongDocument(pages: WordBlock[][]): WordBlock[][] {
   if (pages.length !== 1 || !pages[0]) return pages;
   // Если Word не сохранил разрывы, переносим целые абзацы и таблицы.
   const chunks: WordBlock[][] = [];
@@ -235,6 +244,71 @@ export function docxPagesFromXml(document: XMLDocument): WordBlock[][] {
     chunk.push(block);
   }
   return [...chunks, chunk];
+}
+
+// Для OpenDocument читаем только текстовую часть архива. Внешние ссылки,
+// объекты, обработчики и стили документа в DOM приложения не попадают.
+export function readOdtPages(bytes: Uint8Array): WordBlock[][] {
+  const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+  const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+  const tables = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+  const document = readOfficeXml(bytes, "content.xml");
+  const body = document.getElementsByTagNameNS(office, "body")[0];
+  const root = body?.getElementsByTagNameNS(office, "text")[0];
+  if (!root) throw new Error("Missing OpenDocument text");
+  const page: WordBlock[] = [];
+  let budget = maximumDocumentPreviewBytes;
+  let rows: WordSpan[][][] | undefined;
+  let row: WordSpan[][] | undefined;
+  let cell: WordSpan[] | undefined;
+  let paragraph: WordSpan[] | undefined;
+  function visit(node: Node, depth: number) {
+    if (depth > 128) throw new Error("Document nesting limit exceeded");
+    if (node.nodeType === 3 || node.nodeType === 4) {
+      if (paragraph && node.nodeValue) paragraph.push({ text: node.nodeValue });
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const element = node as Element;
+    const tag = element.localName;
+    const ns = element.namespaceURI;
+    if (ns === office && tag !== "text") return;
+    const outer = { rows, row, cell, paragraph };
+    if (ns === tables) {
+      if (tag === "table") {
+        rows = [];
+        row = cell = paragraph = undefined;
+        page.push({ kind: "table", rows });
+      } else if (tag === "table-row" && rows) {
+        row = [];
+        rows.push(row);
+      } else if (tag === "table-cell" && row) {
+        cell = [];
+        row.push(cell);
+      }
+    } else if (ns === text) {
+      if (tag === "h" || tag === "p") {
+        if (cell) {
+          if (cell.length) cell.push({ text: "\n" });
+          paragraph = cell;
+        } else {
+          paragraph = [];
+          page.push({ kind: "paragraph", spans: paragraph });
+        }
+      } else if (tag === "s" && paragraph) {
+        const spaces = Number(element.getAttributeNS(text, "c") ?? 1);
+        if (!Number.isSafeInteger(spaces) || spaces <= 0 || spaces > budget)
+          throw new Error("Invalid OpenDocument space count");
+        budget -= spaces;
+        paragraph.push({ text: " ".repeat(spaces) });
+      } else if (tag === "line-break" || tag === "tab")
+        paragraph?.push({ text: tag === "tab" ? "\t" : "\n" });
+    }
+    for (const child of element.childNodes) visit(child, depth + 1);
+    ({ rows, row, cell, paragraph } = outer);
+  }
+  visit(root, 0);
+  return splitLongDocument(page.length ? [page] : []);
 }
 
 interface CompoundFile {

@@ -276,6 +276,8 @@ describe("files model", () => {
 
   it.each([
     "application/vnd.ms-powerpoint",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   ])("поддерживает %s только с серверным допуском", (mediaType) => {
     expect(supportsInlinePreview(artifact({ mediaType }))).toBe(true);

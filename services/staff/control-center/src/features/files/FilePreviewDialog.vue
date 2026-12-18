@@ -203,6 +203,7 @@ const textChunks = computed(() => {
               documentBody &&
               previewKind &&
               previewKind !== 'spreadsheet' &&
+              previewKind !== 'odt' &&
               previewKind !== 'pdf'
             "
             :key="artifact.currentRevisionRef + encoding"
@@ -213,7 +214,9 @@ const textChunks = computed(() => {
           <DocumentPreview
             v-else-if="
               documentBody &&
-              (previewKind === 'pdf' || previewKind === 'spreadsheet')
+              (previewKind === 'pdf' ||
+                previewKind === 'odt' ||
+                previewKind === 'spreadsheet')
             "
             :key="artifact.currentRevisionRef + encoding"
             :encoding="encoding || undefined"

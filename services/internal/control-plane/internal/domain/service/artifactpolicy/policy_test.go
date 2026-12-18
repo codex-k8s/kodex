@@ -194,6 +194,10 @@ func TestInspectOpenDocument(t *testing.T) {
 		{"data.ods", "application/vnd.oasis.opendocument.spreadsheet"},
 		{"note.odt", "application/vnd.oasis.opendocument.text"},
 	} {
+		if DocumentPreviewAvailable(item.mediaType, ScanQuarantined, 1) ||
+			DocumentPreviewAvailable(item.mediaType, ScanClean, maximumDocumentPreviewBytes+1) {
+			t.Fatalf("unsafe OpenDocument preview for %s", item.name)
+		}
 		for _, test := range []struct {
 			marker, encryption, script, expected string
 		}{
@@ -225,7 +229,7 @@ func TestInspectOpenDocument(t *testing.T) {
 				t.Fatal(err)
 			}
 			verdict := Inspect(item.name, "application/octet-stream", buffer.Bytes())
-			if verdict.ScanState != test.expected || (test.expected == ScanClean && (verdict.MediaType != item.mediaType || verdict.PreviewState != PreviewUnavailable)) {
+			if verdict.ScanState != test.expected || (test.expected == ScanClean && (verdict.MediaType != item.mediaType || verdict.PreviewState != PreviewAvailable)) {
 				t.Fatalf("unexpected OpenDocument verdict for %s: %#v", item.name, verdict)
 			}
 		}

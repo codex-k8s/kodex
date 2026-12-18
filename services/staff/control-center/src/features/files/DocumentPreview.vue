@@ -11,6 +11,7 @@ import { useI18n } from "vue-i18n";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import {
   readDocxPages,
+  readOdtPages,
   type WordBlock,
   type DocumentPreviewKind,
 } from "@/shared/lib/document-preview";
@@ -250,8 +251,10 @@ onMounted(async () => {
       busy.value = false;
       return;
     }
-    if (props.kind === "docx") {
-      pages.value = readDocxPages(new Uint8Array(bytes));
+    if (props.kind === "docx" || props.kind === "odt") {
+      pages.value = (props.kind === "odt" ? readOdtPages : readDocxPages)(
+        new Uint8Array(bytes),
+      );
       busy.value = false;
       return;
     }

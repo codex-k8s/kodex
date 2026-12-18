@@ -70,7 +70,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mount() {
+async function mount(source: Blob = body) {
   const queue: OfficePreviewRequest[] = [];
   const terminate = vi.fn();
   vi.stubGlobal("self", processor);
@@ -95,7 +95,7 @@ async function mount() {
   const app = createNoopRenderer().createApp(
     defineComponent({
       setup(_, ctx) {
-        preview = component.setup({ kind: "spreadsheet", body }, ctx);
+        preview = component.setup({ kind: "spreadsheet", body: source }, ctx);
         return () => null;
       },
     }),
@@ -286,4 +286,11 @@ it("показывает последний слайд PDF в конце про�
   area.scrollTop = 0;
   state.onScroll();
   expect(state.page.value).toBe(0);
+});
+
+it("открывает книгу OpenDocument с листами и кириллицей в общем окне таблиц", async () => {
+  const data = write(book, { bookType: "ods", type: "array" }) as ArrayBuffer;
+  const { state } = await mount(new Blob([data]));
+  expect(state.names.value).toEqual(["Заказы", "Итоги"]);
+  expect(state.table.value?.rows[0]).toEqual(["1", "Запись 1"]);
 });
