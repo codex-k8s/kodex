@@ -98,6 +98,9 @@ export function needsToolDetails(event: RunEvent): boolean {
 export function withoutToolDetails(event: RunEvent): RunEvent {
   if (!event.toolCall) return event;
   const safeParameters = { ...event.toolCall.safeParameters };
+  // Пока проверяются права, сохраняем только факт отображения строки.
+  // Повторная проверка не должна превращать её в скрытое служебное событие.
+  if (safeParameters.userActivity) safeParameters.activityRefreshing = true;
   delete safeParameters.searchActivity;
   delete safeParameters.workspaceActivity;
   delete safeParameters.userActivity;

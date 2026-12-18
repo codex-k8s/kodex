@@ -3013,6 +3013,7 @@ const ru = {
     toolSummaryOnly:
       "В истории доступна только сводка. Полный вывод не сохранён.",
     toolDetailsRestricted: "Нет доступа к подробностям вызова.",
+    checkingToolDetails: "Подробности скрыты до подтверждения доступа.",
     toolValueMasked: "Часть данных скрыта, чтобы не раскрыть секреты.",
     toolResultUnavailable: "Ответ инструмента не сохранён.",
     toolResultTruncated: "Показана только часть ответа.",
@@ -9201,6 +9202,7 @@ const en = {
     toolSummaryOnly:
       "Only a summary is available in history. Full output was not saved.",
     toolDetailsRestricted: "Tool details are restricted.",
+    checkingToolDetails: "Details are hidden until access is verified.",
     toolValueMasked: "Some content was masked to protect secrets.",
     toolResultUnavailable: "No tool response was saved.",
     toolResultTruncated: "Only part of the tool response is shown.",

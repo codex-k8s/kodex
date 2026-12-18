@@ -224,6 +224,7 @@ export function ordinaryChatItem(item: RunActivityItem): boolean {
       !item.phase &&
       item.toolCall?.state === "SUCCEEDED" &&
       !item.toolCall.safeParameters.userActivity &&
+      item.toolCall.safeParameters.activityRefreshing !== true &&
       chatServiceTools.has(item.toolCall.tool))
   )
     return false;

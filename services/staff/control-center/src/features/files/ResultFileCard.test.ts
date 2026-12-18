@@ -120,9 +120,12 @@ it.each([
         return;
       }
       expect(signal.aborted).toBe(action !== "открытие папки");
-      if (action === "открытие папки")
+      if (action === "открытие папки") {
+        expect(files.downloadBlob).not.toHaveBeenCalled();
+        expect(card.prepared.value?.body).toBe(bytes);
+        card.savePrepared();
         expect(files.downloadBlob).toHaveBeenCalledWith(bytes, "Отчёт.zip");
-      else expect(files.downloadBlob).not.toHaveBeenCalled();
+      } else expect(files.downloadBlob).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
       if (!unmounted) app.unmount();

@@ -2703,6 +2703,38 @@ describe("Проверенные действия сотрудника в обы
       }).use(i18n),
     );
   }
+  it("не меняет размер группы и не показывает технические поля до подтверждения доступа", async () => {
+    const calls = [
+      "delegate_agent",
+      "get_workspace_policy",
+      "get_execution_snapshot",
+      "propose_run_metadata",
+    ].map((tool) =>
+      activity("tcl_" + tool, tool, {
+        activityRefreshing: true,
+        previous: "NEVER",
+      }),
+    );
+    const html = await chat(calls);
+    expect(html).toContain("Вызовы инструментов: 4");
+    expect(html).toContain("Подробности скрыты до подтверждения доступа");
+    expect(html).not.toMatch(/NEVER|activityRefreshing/);
+  });
+  it("объясняет ошибки интеграции и терминала без кодов производителя", async () => {
+    const html = await chat([
+      activity("tcl_search", "invoke_integration", {
+        userActivity: { error: "INTEGRATION_RESPONSE_INVALID" },
+      }),
+      activity("tcl_shell", "CODEX_DYNAMIC_TOOL", {
+        userActivity: { error: "managed workspace command is unavailable" },
+      }),
+    ]);
+    expect(html).toContain("Интеграция вернула некорректный ответ");
+    expect(html).toContain("Команда недоступна");
+    expect(html).not.toMatch(
+      /INTEGRATION_RESPONSE_INVALID|managed workspace command/,
+    );
+  });
   it("показывает вывод, ошибки и полученный текст как текст без отладки", async () => {
     const command = workspace("run_workspace_tool", { exitCode: 7 });
     if (!command.toolCall) throw new Error("Missing synthetic call");

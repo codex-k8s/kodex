@@ -234,7 +234,14 @@ describe("Сверка истории активного чата", () => {
         };
         integrationRevision.value++;
         expect(details()).toBeUndefined();
+        const parameters = () =>
+          chat.snapshot.value?.executions[0]?.events[0]?.toolCall
+            ?.safeParameters;
+        expect(parameters()).toEqual({ activityRefreshing: true });
+        integrationRevision.value++;
+        expect(parameters()).toEqual({ activityRefreshing: true });
         await vi.advanceTimersByTimeAsync(1000);
+        expect(parameters()).toEqual({});
         expect(details()).toBeUndefined();
       } finally {
         scope.stop();

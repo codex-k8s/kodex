@@ -353,7 +353,11 @@ export function toolActivityDetails(
 
 // Текст поступает из авторизованного чтения события. Не интерпретируем HTML,
 // Markdown или ссылки и не пытаемся извлечь ответ из служебной квитанции.
-export function userToolDetails(call: RunToolCall, locale: string) {
+export function userToolDetails(
+  call: RunToolCall,
+  locale: string,
+  serverMessage: (value: string) => string,
+) {
   const fields = call.safeParameters.userActivity;
   if (!isRecord(fields)) return;
   const ru = locale.startsWith("ru");
@@ -382,7 +386,13 @@ export function userToolDetails(call: RunToolCall, locale: string) {
         lines.push(stream + "\n" + (content || (ru ? "Пусто" : "Empty")));
     }
     const error = text(fields.error);
-    if (error) lines.push(formatLine(ru ? "Ошибка" : "Error", error));
+    if (error)
+      lines.push(
+        formatLine(
+          ru ? "Ошибка" : "Error",
+          activityError(error, ru, serverMessage),
+        ),
+      );
   }
   return {
     request: text(fields.request),
@@ -396,4 +406,44 @@ export function userToolDetails(call: RunToolCall, locale: string) {
     output: lines.join("\n"),
     truncated: fields.truncated === true,
   };
+}
+
+function activityError(
+  error: string,
+  ru: boolean,
+  serverMessage: (value: string) => string,
+) {
+  const code = error.replace(/^i18n:/u, "");
+  if (/^[A-Z][A-Z_0-9]{2,100}$/u.test(code))
+    return serverMessage("i18n:" + code);
+  if (
+    code === "control_permissiondenied" ||
+    code === "managed workspace file operation denied"
+  )
+    return ru
+      ? "Нет доступа к операции. Проверьте права сотрудника и путь."
+      : "Access denied. Check the agent's permissions and path.";
+  if (code === "managed workspace command is unavailable")
+    return ru
+      ? "Команда недоступна. Проверьте образ и режим команд окружения."
+      : "Command unavailable. Check the image and command policy.";
+  if (
+    code === "The public download was denied. Check the environment web policy."
+  )
+    return ru
+      ? "Загрузка запрещена. Проверьте сетевые правила окружения."
+      : error;
+  if (code === "Use a complete public file within the workspace quota.")
+    return ru
+      ? "Файл получен не полностью или превышает квоту рабочей области."
+      : error;
+  if (code.startsWith("Workspace read range is invalid:"))
+    return ru
+      ? "Неверно указаны смещение или размер фрагмента. Файл не изменён."
+      : error;
+  if (/^[a-z]+(?:_[a-z0-9]+)+$/u.test(code))
+    return ru
+      ? "Вызов не выполнен. Проверьте параметры и доступность инструмента."
+      : "The call failed. Check the parameters and tool availability.";
+  return error;
 }

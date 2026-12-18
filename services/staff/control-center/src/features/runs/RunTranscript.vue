@@ -200,7 +200,13 @@ const displayItems = computed(() => {
       const toolResult = item.toolCall
         ? {
             web,
-            details: userToolDetails(item.toolCall, locale.value),
+            details: userToolDetails(
+              item.toolCall,
+              locale.value,
+              serverMessage,
+            ),
+            refreshing:
+              item.toolCall.safeParameters.activityRefreshing === true,
             activity,
             fileRead,
             catalog,
@@ -837,7 +843,16 @@ const sections = computed(() =>
       // Вложенная лента сама ограничивает число строк. В сводке группы
       // учитываем все вызовы, даже если на границе страницы есть только часть.
       remaining = 0;
-      return [{ ...group, tools: group.items.length >= 4 }];
+      return [
+        {
+          ...group,
+          tools: Boolean(
+            props.groupTools &&
+            group.items[0]?.toolCall &&
+            executionKey(group.items[0].execution),
+          ),
+        },
+      ];
     });
     return { historical, groups: visibleGroups, total: entries.length, hidden };
   }),
@@ -976,6 +991,46 @@ onMounted(() => {
   else scroll.remember();
 });
 
+// Не держим в DOM прежние параметры при проверке прав. Сохраняем высоту
+// раскрытого блока до ответа, чтобы не сдвигать читаемые сообщения.
+const vToolHeight = {
+  beforeUpdate(
+    el: HTMLDetailsElement,
+    {
+      value,
+      oldValue,
+    }: { value: boolean | undefined; oldValue: boolean | undefined | null },
+  ) {
+    if (value && !oldValue && el.open)
+      el.style.minHeight = String(el.getBoundingClientRect().height) + "px";
+    if (!value) el.style.removeProperty("min-height");
+  },
+};
+function clearClosedHeight(event: Event) {
+  const el = event.currentTarget as HTMLDetailsElement;
+  if (!el.open) el.style.removeProperty("min-height");
+}
+
+// С самого первого вызова у группы один экземпляр вложенной ленты.
+// При появлении сводки не закрываем раскрытую строку и не теряем фокус.
+const vToolGroup = {
+  mounted(el: HTMLDetailsElement, { value }: { value: boolean }) {
+    el.open = !value;
+  },
+  beforeUpdate(
+    el: HTMLDetailsElement,
+    { value, oldValue }: { value: boolean; oldValue: boolean | null },
+  ) {
+    if (!value) el.open = true;
+    else if (
+      !oldValue &&
+      !el.querySelector("details[open]") &&
+      !el.contains(document.activeElement)
+    )
+      el.open = false;
+  },
+};
+
 function time(value: string): string {
   return new Date(value).toLocaleTimeString(locale.value, {
     hour: "2-digit",
@@ -1036,9 +1091,16 @@ function time(value: string): string {
             v-for="(group, groupIndex) in section.groups"
             :key="group.id"
           >
-            <li v-if="group.tools" class="run-transcript__tool-group">
-              <details>
-                <summary>
+            <li
+              v-if="group.tools"
+              :class="
+                group.items.length >= 4
+                  ? 'run-transcript__tool-group'
+                  : 'run-transcript__tool-sequence'
+              "
+            >
+              <details v-tool-group="group.items.length >= 4">
+                <summary v-if="group.items.length >= 4">
                   {{ group.items[0]?.actor || $t("runs.platformActor") }} ·
                   {{ $t("runs.toolGroup", { count: group.items.length }) }}
                   <span
@@ -1071,6 +1133,7 @@ function time(value: string): string {
                     "
                   />
                 </summary>
+                <summary v-else hidden></summary>
                 <RunTranscript
                   :items="group.items"
                   embedded
@@ -1225,6 +1288,8 @@ function time(value: string): string {
                     </button>
                     <details
                       v-if="item.toolCall"
+                      v-tool-height="item.toolResult?.refreshing"
+                      @toggle="clearClosedHeight"
                       class="run-tool-event__details"
                     >
                       <summary
@@ -1238,7 +1303,10 @@ function time(value: string): string {
                       >
                         {{ $t("runs.toolDetails") }}
                       </summary>
-                      <div class="run-tool-event__body">
+                      <p v-if="item.toolResult?.refreshing" role="status">
+                        {{ $t("runs.checkingToolDetails") }}
+                      </p>
+                      <div v-else class="run-tool-event__body">
                         <p v-if="managedTools.has(item.toolCall.tool)">
                           {{ $t("runs.toolTechnicalId") }}:
                           <code>{{ item.toolCall.tool }}</code>
@@ -1717,7 +1785,14 @@ function time(value: string): string {
                       {{ $t("serverMessages.INTEGRATION_ADMISSION_BLOCKED") }}
                     </p>
                     <p
-                      v-if="item.toolResult?.activity?.summary"
+                      v-if="item.toolResult?.refreshing"
+                      class="run-transcript__web"
+                      aria-hidden="true"
+                    >
+                      &nbsp;
+                    </p>
+                    <p
+                      v-else-if="item.toolResult?.activity?.summary"
                       class="run-transcript__web run-transcript__action"
                     >
                       {{ item.toolResult.activity.summary }}

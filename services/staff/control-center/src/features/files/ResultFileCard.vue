@@ -113,10 +113,13 @@ function clearPrepared(): void {
 }
 function offerDownload(body: Blob, name: string, signal: AbortSignal): void {
   signal.throwIfAborted();
+  // Архив собираем асинхронно после обхода вложенных каталогов. Даже
+  // при isActive браузер может не принять отложенное скачивание ZIP.
   if (
-    typeof navigator === "undefined" ||
-    !("userActivation" in navigator) ||
-    navigator.userActivation.isActive
+    !props.folder &&
+    (typeof navigator === "undefined" ||
+      !("userActivation" in navigator) ||
+      navigator.userActivation.isActive)
   ) {
     downloadBlob(body, name);
     return;
