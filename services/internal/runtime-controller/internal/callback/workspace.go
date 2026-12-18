@@ -33,7 +33,9 @@ func (server *Server) observeWorkspace(writer http.ResponseWriter, request *http
 		http.Error(writer, "invalid runtime workspace observation", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(request.Context(), server.config.RequestTimeout)
+	// Reserve time for the runner's dial and ACK inside its 35-second HTTP budget.
+	// Оставляем время на соединение и квитанцию в пределах 35 секунд HTTP-запроса исполнителя.
+	ctx, cancel := context.WithTimeout(request.Context(), min(3*server.config.RequestTimeout, 28*time.Second))
 	defer cancel()
 	// QUIESCENT requires the separate finalizer/positive writer-join path; no phase-only fallback is permitted.
 	// QUIESCENT требует отдельный finalizer/positive writer-join path; phase-only fallback запрещён.
@@ -43,6 +45,10 @@ func (server *Server) observeWorkspace(writer http.ResponseWriter, request *http
 		return
 	}
 	observation, err := server.manager.ObserveWorkspaceBind(ctx, input)
+	if ctx.Err() == context.DeadlineExceeded {
+		writeControlError(writer, status.FromContextError(ctx.Err()).Err())
+		return
+	}
 	if err != nil {
 		server.logWorkspaceRejection(ctx, "STORAGE_OBSERVATION", nil)
 		http.Error(writer, "runtime workspace owned storage is unavailable", http.StatusServiceUnavailable)
@@ -56,8 +62,13 @@ func (server *Server) observeWorkspace(writer http.ResponseWriter, request *http
 		Phase:  controlplanev1.RuntimeWorkspaceObservationPhase_RUNTIME_WORKSPACE_OBSERVATION_PHASE_BIND,
 		PodUid: observation.PodUID, PvcUid: observation.PVCUID,
 	}
-	response, err := confirmWorkspaceBind(ctx, binding, server.control.Runtime.ObserveWorkspace, func() (workload.WorkspacePodObservation, error) {
-		return server.manager.ObserveWorkspaceBind(ctx, input)
+	response, err := confirmWorkspaceBind(ctx, server.config.RequestTimeout, binding, server.control.Runtime.ObserveWorkspace, func() (workload.WorkspacePodObservation, error) {
+		current, authorized := server.authorize(request.WithContext(ctx), leaseRef)
+		if !authorized || current.WorkspaceStorage == nil || payload.ValidateForInput(current) != nil ||
+			current.LeaseFence != input.LeaseFence || current.LeaseGeneration != input.LeaseGeneration {
+			return workload.WorkspacePodObservation{}, status.Error(codes.FailedPrecondition, "workspace bind ticket changed")
+		}
+		return server.manager.ObserveWorkspaceBind(ctx, current)
 	})
 	if err != nil {
 		server.logWorkspaceRejection(ctx, "OWNER_RPC", err)
@@ -92,11 +103,11 @@ func (server *Server) logWorkspaceRejection(ctx context.Context, class string, r
 	server.logger.WarnContext(ctx, "runtime workspace observation rejected", fields...)
 }
 
-// confirmWorkspaceBind re-reads one idempotent BIND after Unavailable within the original request deadline.
+// confirmWorkspaceBind re-reads one idempotent BIND after transport loss or an RPC timeout within the overall deadline.
 // The owner refreshes current tuple eligibility even on a receipt hit. Only the handler validates and returns the ACK.
-// confirmWorkspaceBind повторно запрашивает тот же BIND при Unavailable в пределах исходного срока.
+// confirmWorkspaceBind повторно запрашивает тот же BIND при потере связи или истечении срока отдельного RPC в общем бюджете.
 // Владелец сверяет полномочия даже при наличии квитанции. Проверку и выдачу ответа выполняет обработчик.
-func confirmWorkspaceBind(ctx context.Context, binding *controlplanev1.ObserveWorkspaceRequest,
+func confirmWorkspaceBind(ctx context.Context, rpcTimeout time.Duration, binding *controlplanev1.ObserveWorkspaceRequest,
 	observe func(context.Context, *controlplanev1.ObserveWorkspaceRequest, ...grpc.CallOption) (*controlplanev1.ObserveWorkspaceResponse, error),
 	recheck func() (workload.WorkspacePodObservation, error),
 ) (*controlplanev1.ObserveWorkspaceResponse, error) {
@@ -107,18 +118,31 @@ func confirmWorkspaceBind(ctx context.Context, binding *controlplanev1.ObserveWo
 	delays := [...]time.Duration{100 * time.Millisecond, 300 * time.Millisecond}
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, status.FromContextError(err).Err()
 		}
-		response, err := observe(ctx, proto.Clone(binding).(*controlplanev1.ObserveWorkspaceRequest))
-		if status.Code(err) != codes.Unavailable || attempt == len(delays) {
+		attemptCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+		response, err := observe(attemptCtx, proto.Clone(binding).(*controlplanev1.ObserveWorkspaceRequest))
+		if err == nil && attemptCtx.Err() != nil {
+			err = status.FromContextError(attemptCtx.Err()).Err()
+			response = nil
+		}
+		cancel()
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		code := status.Code(err)
+		if (code != codes.Unavailable && code != codes.DeadlineExceeded) || attempt == len(delays) {
 			return response, err
 		}
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, status.FromContextError(ctx.Err()).Err()
 		case <-time.After(delays[attempt]):
 		}
 		current, err := recheck()
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
 		if err != nil || current.PodUID != binding.PodUid || current.PVCUID != binding.PvcUid {
 			return nil, status.Error(codes.FailedPrecondition, "workspace bind ownership changed")
 		}

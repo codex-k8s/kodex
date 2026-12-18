@@ -1113,7 +1113,7 @@ RUNTIME_INIT_WORKSPACE_LAYOUT_UNKNOWN:
 RUNTIME_INIT_WORKSPACE_LAYOUT_CONTEXT_CANCELLED:
   other: Workspace directory preparation failed. Initialization was cancelled.
 RUNTIME_INIT_WORKSPACE_LAYOUT_DEADLINE_EXCEEDED:
-  other: Workspace directory preparation failed. The initialization deadline expired.
+  other: Workspace preparation timed out. Ask an administrator to check storage and the control plane.
 RUNTIME_INIT_WORKSPACE_LAYOUT_READ_ONLY:
   other: Workspace directory preparation failed. The workspace is read-only.
 RUNTIME_INIT_WORKSPACE_LAYOUT_QUOTA_EXCEEDED:

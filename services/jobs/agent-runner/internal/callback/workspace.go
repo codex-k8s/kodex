@@ -55,12 +55,15 @@ func (client *Client) ObserveWorkspace(ctx context.Context, input model.Input, o
 	if response.StatusCode != http.StatusOK {
 		slog.Warn(workspaceExchangeFailureMessage, "failure_class", "HTTP_REJECTED", "http_status", response.StatusCode)
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, runtimecontract.MaximumWorkspaceQuiescenceBytes+1))
+		if response.StatusCode == http.StatusGatewayTimeout || response.StatusCode == http.StatusRequestTimeout {
+			return empty, context.DeadlineExceeded
+		}
 		return empty, errors.New("runtime workspace owner rejected observation")
 	}
 	ackRaw, err := io.ReadAll(io.LimitReader(response.Body, runtimecontract.MaximumWorkspaceQuiescenceBytes+1))
 	if err != nil {
 		slog.Warn(workspaceExchangeFailureMessage, "failure_class", "ACK_READ")
-		return empty, errors.New("read runtime workspace owner acknowledgement")
+		return empty, workspaceTransportError(err, "read runtime workspace owner acknowledgement")
 	}
 	ack, err := runtimecontract.DecodeWorkspaceWriterAcknowledgement(ackRaw)
 	if err != nil || !ack.Matches(input) {
@@ -102,14 +105,27 @@ func (client *Client) workspaceExchange(ctx context.Context, input model.Input, 
 				failureClass = "DIAL_REFUSED"
 			}
 			slog.Warn(workspaceExchangeFailureMessage, "failure_class", failureClass, "dial_attempts", attempt+1)
-			return nil, errors.New("runtime workspace owner is unavailable")
+			return nil, workspaceTransportError(err, "runtime workspace owner is unavailable")
 		}
 		timer := time.NewTimer(workspaceConnectDelays[attempt])
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, errors.New("runtime workspace owner is unavailable")
+			return nil, ctx.Err()
 		case <-timer.C:
 		}
+	}
+}
+
+// workspaceTransportError preserves cancellation and timeout classes without exposing URLs or transport details.
+// workspaceTransportError сохраняет причины отмены и истечения срока без передачи URL и деталей транспорта.
+func workspaceTransportError(err error, fallback string) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	default:
+		return errors.New(fallback)
 	}
 }

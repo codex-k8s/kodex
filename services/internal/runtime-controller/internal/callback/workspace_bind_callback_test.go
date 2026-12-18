@@ -86,6 +86,7 @@ func TestWorkspaceBindCallback(t *testing.T) {
 		name          string
 		status, calls int
 	}{
+		{"recovered_timeout", 200, 2}, {"timeout", 504, 3}, {"revoked", 409, 1},
 		{"lost", 200, 2}, {"unavailable", 503, 3}, {"canceled", 503, 1}, {"denied", 404, 1}, {"wrong_ticket", 404, 0}, {"foreign_turn", 404, 0},
 		{"pod_changed", 409, 1}, {"pvc_changed", 409, 1}, {"released", 503, 2}, {"stale_generation", 503, 2}, {"stale_lease", 503, 2},
 		{"old_tuple", 503, 2}, {"stale_pod", 503, 2}, {"stale_pvc", 503, 2}, {"wrong_phase", 503, 2}, {"wrong_state", 503, 2},
@@ -107,6 +108,12 @@ func TestWorkspaceBindCallback(t *testing.T) {
 				t.Fatal("invalid current writer fixture")
 			}
 			reads, calls := 0, 0
+			client.PrependReactor("get", "secrets", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+				if calls > 0 && test.name == "revoked" {
+					return true, nil, context.Canceled
+				}
+				return false, nil, nil
+			})
 			client.PrependReactor("get", "pods", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
 				if calls == 0 || test.name != "pod_changed" {
 					return false, nil, nil
@@ -144,6 +151,9 @@ func TestWorkspaceBindCallback(t *testing.T) {
 				}
 				if test.name == "canceled" {
 					cancel()
+				}
+				if test.name == "timeout" || calls == 1 && (test.name == "recovered_timeout" || test.name == "revoked") {
+					return nil, status.Error(codes.DeadlineExceeded, "fixture-owner")
 				}
 				if calls == 1 || test.name == "unavailable" {
 					return nil, status.Error(codes.Unavailable, "fixture-owner")

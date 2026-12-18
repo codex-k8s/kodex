@@ -3,6 +3,7 @@ package callback
 import (
 	"context"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -24,7 +25,7 @@ func TestConfirmWorkspaceBind(t *testing.T) {
 		{"lost", codes.Unavailable, 2, 1}, {"exhausted", codes.Unavailable, 3, 2},
 		{"pod", codes.Unavailable, 1, 1}, {"pvc", codes.Unavailable, 1, 1}, {"read", codes.Unavailable, 1, 1},
 		{"canceled", codes.Unavailable, 1, 0}, {"denied", codes.PermissionDenied, 1, 0},
-		{"deadline", codes.DeadlineExceeded, 1, 0}, {"unknown", codes.Unknown, 1, 0}, {"phase", codes.OK, 0, 0},
+		{"deadline", codes.DeadlineExceeded, 3, 2}, {"unknown", codes.Unknown, 1, 0}, {"phase", codes.OK, 0, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -36,7 +37,7 @@ func TestConfirmWorkspaceBind(t *testing.T) {
 			}
 			calls, reads := 0, 0
 			ack := &controlplanev1.ObserveWorkspaceResponse{CurrentTuple: true}
-			got, err := confirmWorkspaceBind(ctx, req, func(_ context.Context, in *controlplanev1.ObserveWorkspaceRequest, _ ...grpc.CallOption) (*controlplanev1.ObserveWorkspaceResponse, error) {
+			got, err := confirmWorkspaceBind(ctx, time.Second, req, func(_ context.Context, in *controlplanev1.ObserveWorkspaceRequest, _ ...grpc.CallOption) (*controlplanev1.ObserveWorkspaceResponse, error) {
 				calls++
 				if !proto.Equal(in, req) || in.Mutation.IdempotencyKey != "same" {
 					t.Fatal("request changed")
@@ -66,5 +67,35 @@ func TestConfirmWorkspaceBind(t *testing.T) {
 				t.Fatalf("calls=%d reads=%d error=%v", calls, reads, err)
 			}
 		})
+	}
+}
+
+// TestConfirmWorkspaceBindTimeout isolates the owner deadline from the HTTP budget and rejects a late ACK.
+// TestConfirmWorkspaceBindTimeout отделяет срок владельца от срока HTTP и отклоняет опоздавшую квитанцию.
+func TestConfirmWorkspaceBindTimeout(t *testing.T) {
+	for _, outer := range []bool{false, true} {
+		parent, rpc := 5*time.Second, 20*time.Millisecond
+		if outer {
+			parent, rpc = rpc, parent
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), parent)
+		req := &controlplanev1.ObserveWorkspaceRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "same"}, Phase: controlplanev1.RuntimeWorkspaceObservationPhase_RUNTIME_WORKSPACE_OBSERVATION_PHASE_BIND, PodUid: "pod", PvcUid: "pvc"}
+		calls, reads := 0, 0
+		got, err := confirmWorkspaceBind(ctx, rpc, req, func(attempt context.Context, _ *controlplanev1.ObserveWorkspaceRequest, _ ...grpc.CallOption) (*controlplanev1.ObserveWorkspaceResponse, error) {
+			calls++
+			if calls == 1 {
+				<-attempt.Done()
+				return &controlplanev1.ObserveWorkspaceResponse{}, nil
+			}
+			return &controlplanev1.ObserveWorkspaceResponse{CurrentTuple: true}, nil
+		}, func() (workload.WorkspacePodObservation, error) {
+			reads++
+			return workload.WorkspacePodObservation{PodUID: "pod", PVCUID: "pvc"}, nil
+		})
+		cancel()
+		if outer && (calls != 1 || reads != 0 || got != nil || status.Code(err) != codes.DeadlineExceeded) ||
+			!outer && (calls != 2 || reads != 1 || !got.GetCurrentTuple() || err != nil) {
+			t.Fatalf("outer=%t calls=%d reads=%d err=%v", outer, calls, reads, err)
+		}
 	}
 }

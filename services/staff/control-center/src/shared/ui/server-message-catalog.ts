@@ -457,8 +457,8 @@ export const serverTokenTranslations = {
     "Workspace directory preparation failed. Initialization was cancelled.",
   ],
   RUNTIME_INIT_WORKSPACE_LAYOUT_DEADLINE_EXCEEDED: [
-    "Не удалось подготовить рабочие каталоги. Истёк срок подготовки.",
-    "Workspace directory preparation failed. The initialization deadline expired.",
+    "Истекло время подготовки рабочей области. Попросите администратора проверить хранилище и службу управления.",
+    "Workspace preparation timed out. Ask an administrator to check storage and the control plane.",
   ],
   RUNTIME_INIT_WORKSPACE_LAYOUT_READ_ONLY: [
     "Не удалось подготовить рабочие каталоги. Рабочая область доступна только для чтения.",

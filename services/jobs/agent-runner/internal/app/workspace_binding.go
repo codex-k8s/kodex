@@ -90,7 +90,7 @@ func prepareBoundWorkspace(ctx context.Context, input model.Input) error {
 	}
 	ack, err := bindWorkspaceWriter(ctx, input)
 	if err != nil {
-		return runtimecontract.InitializationError("WORKSPACE_LAYOUT", "UNKNOWN", err)
+		return runtimecontract.InitializationError("WORKSPACE_LAYOUT", initializationFilesystemReason(err), err)
 	}
 	if err := security.EnsureSharedWorkspaceDirectory(".kodex"); err != nil {
 		logWorkspaceBindingRejection(ctx, workspaceBindingDirectory)

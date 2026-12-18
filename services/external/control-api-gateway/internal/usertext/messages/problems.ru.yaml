@@ -1113,7 +1113,7 @@ RUNTIME_INIT_WORKSPACE_LAYOUT_UNKNOWN:
 RUNTIME_INIT_WORKSPACE_LAYOUT_CONTEXT_CANCELLED:
   other: Не удалось подготовить рабочие каталоги. Подготовка отменена.
 RUNTIME_INIT_WORKSPACE_LAYOUT_DEADLINE_EXCEEDED:
-  other: Не удалось подготовить рабочие каталоги. Истёк срок подготовки.
+  other: Истекло время подготовки рабочей области. Попросите администратора проверить хранилище и службу управления.
 RUNTIME_INIT_WORKSPACE_LAYOUT_READ_ONLY:
   other: Не удалось подготовить рабочие каталоги. Рабочая область доступна только для чтения.
 RUNTIME_INIT_WORKSPACE_LAYOUT_QUOTA_EXCEEDED:
