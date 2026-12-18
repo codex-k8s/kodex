@@ -58,11 +58,19 @@ func checkWebReadMode(t *testing.T, mode string) {
 	}
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Web read authority", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "web-read-agent", "Web read test")
+	managed := mode == runtimecontract.RuntimeWebAccessFullPublic
+	if managed {
+		agent = *execute(command.ChangeAgentCapability, owner, "workspace-files", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+	}
 	base, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
+	if managed {
+		policy.ManagedWorkspace = true
+		policy.Resources.WorkspacePermissions = &runtimecontract.RuntimeWorkspacePermissions{Read: true, Create: true}
+	}
 	policy.Network.WebAccess = runtimecontract.RuntimeWebAccess{
 		Mode: mode,
 		Rules: []runtimecontract.RuntimeWebAccessRule{
@@ -87,8 +95,12 @@ func checkWebReadMode(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	permissions := []string{"agent.launch", "run.view"}
+	if managed {
+		permissions = append(permissions, "artifact.view", "artifact.download", "artifact.upload", "artifact.bind", "artifact.delete")
+	}
 	role := execute(command.CreateAccessRole, owner, "role", nil, command.AccessRoleInput{
-		Name: "Web read run author", PermissionKeys: []string{"agent.launch", "run.view"},
+		Name: "Web read run author", PermissionKeys: permissions,
 		AllowedScopes: []string{"PROJECT"}, ChangeComment: "Synthetic web owner proof",
 	}).AccessRole
 	readerGrant := execute(command.CreateAccessBinding, owner, "grant", nil, command.AccessBindingInput{
@@ -141,6 +153,17 @@ func checkWebReadMode(t *testing.T, mode string) {
 	auditor := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{
 		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.tool-call.record",
 	}, "runtime-controller")
+	workspacePolicy := func(key string, want error) {
+		t.Helper()
+		if !managed {
+			return
+		}
+		_, err := service.Execute(ctx, command.Command{Kind: command.RecordRunToolCall, Principal: auditor, Mutation: value.Mutation{IdempotencyKey: "workspace-policy-" + key}, Payload: command.RunToolCallInput{LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_workspace_policy_" + key, Tool: runtimecontract.WorkspacePolicyTool, State: "RUNNING", Revision: 1, SafeParameters: map[string]any{}, CapabilityRef: runtimecontract.ArtifactCapability}})
+		if !errors.Is(err, want) {
+			t.Fatalf("workspace policy %s: want %v, got %v", key, want, err)
+		}
+	}
+	workspacePolicy("allowed", nil)
 	call := command.RunToolCallInput{
 		LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_public_web_component",
 		Tool: runtimecontract.PublicWebReadTool, State: "RUNNING", Revision: 1, SafeParameters: runtimecontract.PublicWebParameters("https://search.example.org/search?q=example&token=private"),
@@ -158,6 +181,7 @@ func checkWebReadMode(t *testing.T, mode string) {
 	execute(command.RecordRunToolCall, auditor, "tool-finish", nil, call)
 
 	execute(command.RevokeAccessBinding, owner, "revoke", &readerGrant.Version, command.AccessBindingInput{BindingRef: readerGrant.Ref})
+	workspacePolicy("revoked", errs.ErrForbidden)
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("response after permission revoke: %v", err)
 	}
@@ -168,9 +192,11 @@ func checkWebReadMode(t *testing.T, mode string) {
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); err != nil {
 		t.Fatalf("live execution after fresh grant: %v", err)
 	}
+	workspacePolicy("restored", nil)
 	execute(command.BindAgentRuntimeEnvironment, owner, "rebind", &bound.AgentVersion, command.RuntimeEnvironmentBindingInput{
 		AgentRef: agent.Ref, EnvironmentRef: base.Environment.Ref, VersionRef: base.Environment.CurrentVersion.Ref,
 	})
+	workspacePolicy("rebound", errs.ErrForbidden)
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("response after environment rebind: %v", err)
 	}
