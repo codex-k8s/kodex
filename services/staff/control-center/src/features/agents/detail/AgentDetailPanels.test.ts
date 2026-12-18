@@ -127,7 +127,7 @@ describe("agent detail panels", () => {
     expect(html).not.toContain('type="url"');
     expect(html).toContain('type="file"');
     expect(html).toContain('aria-label="Загрузить изображение"');
-    expect(html).toContain("avatar_asset");
+    expect(html).not.toContain("avatar_asset");
     expect(html).toContain("Операция не представлена API");
     expect(html).toMatch(
       /<button[^>]*disabled[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*Из библиотеки/,

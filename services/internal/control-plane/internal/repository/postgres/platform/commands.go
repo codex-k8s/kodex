@@ -940,7 +940,7 @@ func validProjectPermissions(permissions []string) bool {
 // транзакции; provider execution или runtime Pod не запускаются.
 func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope scope, payload any) (commandOutcome, error) {
 	input, ok := payload.(command.AgentInput)
-	if !ok || strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Instructions) == "" {
+	if !ok || !validAgentFileLimits(input) || strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Instructions) == "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	projectID := mustProjectID(ctx, tx, scope.organizationID, input.ProjectRef)
@@ -985,7 +985,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 	ref, _ := newRef("agt")
 	var agentID string
 	var item entity.Agent
-	err = tx.QueryRow(ctx, queryCommandsCreateagentInsertAgentsRefProjectIdPurpose, ref, scope.organizationID, projectID, roleID, strings.TrimSpace(input.Name), strings.TrimSpace(input.Purpose), strings.TrimSpace(input.RoleDescription), strings.TrimSpace(input.AvatarURL), runtimeKey, scope.actorID, input.InitialCapabilities).Scan(&agentID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+	err = tx.QueryRow(ctx, queryCommandsCreateagentInsertAgentsRefProjectIdPurpose, ref, scope.organizationID, projectID, roleID, strings.TrimSpace(input.Name), strings.TrimSpace(input.Purpose), strings.TrimSpace(input.RoleDescription), strings.TrimSpace(input.AvatarURL), runtimeKey, scope.actorID, input.InitialCapabilities, input.FileSizeLimitMib, input.DeliverySizeLimitMib).Scan(&agentID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.FileSizeLimitMib, &item.DeliverySizeLimitMib)
 	if err != nil {
 		return commandOutcome{}, mapWriteError(err)
 	}
@@ -1103,7 +1103,7 @@ func mustProjectID(ctx context.Context, tx pgx.Tx, organizationID, ref string) s
 // Conflict/VersionMismatch mappings и caller transaction ownership.
 func (repository *Repository) changeAgent(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.AgentInput)
-	if !ok || payload.Ref == "" || input.Mutation.ExpectedVersion == nil {
+	if !ok || !validAgentFileLimits(payload) || payload.Ref == "" || input.Mutation.ExpectedVersion == nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	var item entity.Agent
@@ -1131,7 +1131,7 @@ func (repository *Repository) changeAgent(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, avatarErr
 		}
 		payload.AvatarURL = avatarURL
-		err := tx.QueryRow(ctx, queryCommandsChangeagentUpdateAgentsNamePurposeRoleDescription, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion, payload.Name, payload.Purpose, payload.RoleDescription, payload.AvatarURL, payload.RuntimeRef, payload.RoleDefinitionRef).Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+		err := tx.QueryRow(ctx, queryCommandsChangeagentUpdateAgentsNamePurposeRoleDescription, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion, payload.Name, payload.Purpose, payload.RoleDescription, payload.AvatarURL, payload.RuntimeRef, payload.RoleDefinitionRef, payload.FileSizeLimitMib, payload.DeliverySizeLimitMib).Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.FileSizeLimitMib, &item.DeliverySizeLimitMib)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return commandOutcome{}, errs.ErrVersionMismatch
 		}
@@ -2086,10 +2086,8 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		if !allowed {
 			return commandOutcome{}, errs.ErrCapabilityRequired
 		}
-		// Cap interactive prompts before persisting a run. Storage and knowledge catalog limits are independent.
-		// Ограничиваем интерактивный запрос до записи запуска. Хранилище и каталог знаний имеют свои лимиты.
-		if source == "CONTROL_CENTER" && attachmentSet.TotalSizeBytes > runtimecontract.MaximumNativeAttachmentBytes {
-			return commandOutcome{}, errs.ErrInvalid
+		if err := enforceAgentFileLimit(ctx, tx, scope.organizationID, projectID, targetAgentRefs, attachmentSet.MaxSizeBytes); err != nil {
+			return commandOutcome{}, err
 		}
 	}
 	personalSubjectID := interactiveModelAccountSubject(source, scope.actorID)

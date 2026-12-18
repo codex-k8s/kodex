@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
 
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
+import { presentRuntimeText } from "@/features/runs/runtime-text";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import {
   buildRunActivityItems,
@@ -171,6 +172,62 @@ describe("RunActivityDrawer", () => {
     ref: "nod_root",
     type: "ROOT_PROCESS",
   };
+  it.each(["ru", "en"] as const)(
+    "показывает причину отказа из итоговой сводки в %s и код только в отладке",
+    async (locale) => {
+      const code = "RUNTIME_ARTIFACT_INVALID";
+      const text = serverTokenTranslations[code][locale === "ru" ? 0 : 1];
+      const failure = { state: "FAILED", safeErrorCode: code } as const;
+      const agent = { ...pinnedNode, ...failure };
+      const outcome: PresentedRunEvent = {
+        ...event,
+        type: "TURN_COMPLETED",
+        messageKind: "FINAL_MESSAGE",
+        message: undefined,
+        run: { ...event.run, ...failure },
+        node: agent,
+        runState: "FAILED",
+        nodeState: "FAILED",
+        summary: code,
+        displaySummary: required(
+          presentRuntimeText(code, (value) => value, "FINAL_MESSAGE"),
+        ),
+      };
+      async function chat(entry: PresentedRunEvent, debug = false) {
+        const app = createSSRApp({
+          render: () =>
+            h(RunActivityDrawer, {
+              open: true,
+              debug,
+              run: { ...run, ...failure },
+              nodes: [agent],
+              events: [entry],
+              artifacts: [],
+            }),
+        });
+        return renderToString(app.use(i18n));
+      }
+      const previous = i18n.global.locale.value;
+      i18n.global.locale.value = locale;
+      try {
+        const html = await chat(outcome);
+        expect(html).toContain(text);
+        expect(html).not.toContain(code);
+        const debug = await chat(outcome, true);
+        expect(debug).toContain(text);
+        expect(debug).toContain(code);
+        const comment = await chat({
+          ...event,
+          summary: code,
+          message: { ...required(event.message), text: code },
+        });
+        expect(comment).toContain(code);
+        expect(comment).not.toContain(text);
+      } finally {
+        i18n.global.locale.value = previous;
+      }
+    },
+  );
   it("показывает подготовку образа только для выбранного запуска", async () => {
     const text = serverTokenTranslations.RUNTIME_PREPARING_IMAGES[0];
     const queued = {

@@ -278,6 +278,35 @@ describe("AttachmentSet endpoint routing", () => {
   });
 
   it.each([
+    [413, "PAYLOAD_TOO_LARGE", "FILE_SIZE_LIMIT_EXCEEDED"],
+    [413, "FILE_SIZE_LIMIT_EXCEEDED", "FILE_SIZE_LIMIT_EXCEEDED"],
+    [504, "UNKNOWN", "ARTIFACT_UPLOAD_TIMEOUT"],
+  ] as const)(
+    "преобразует ошибку загрузки %s %s без повтора",
+    async (status, code, expected) => {
+      uploadProjectArtifactMock.mockRejectedValue({ status, code });
+      await expect(
+        uploadCleanAttachmentArtifact(
+          "project_1",
+          "RUN_INPUT",
+          new File(["pdf"], "plan.pdf"),
+          {
+            idempotencyKey: "stable-upload-key",
+            signal: new AbortController().signal,
+            onProgress: vi.fn(),
+            onScanning: vi.fn(),
+          },
+        ),
+      ).rejects.toMatchObject({
+        status,
+        code: expected,
+        retryable: status !== 413,
+      });
+      expect(uploadProjectArtifactMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
     ["Скан.png", "image/png"],
     ["Скан.jpg", "image/jpeg"],
     ["Скан.pdf", "application/pdf"],

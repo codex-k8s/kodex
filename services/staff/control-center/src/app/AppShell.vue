@@ -31,6 +31,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { useRoute, useRouter } from "vue-router";
 
 import { buildBreadcrumbs, type BreadcrumbLabels } from "@/app/breadcrumbs";
@@ -108,6 +109,7 @@ watch(
 
 useSpeechInput();
 const { locale, t } = useI18n();
+const problemMessage = useProblemMessage();
 const serverMessage = useServerMessage();
 const mobileOpen = ref(false);
 const online = ref(navigator.onLine);
@@ -1058,7 +1060,14 @@ onBeforeUnmount(() => {
           class="connection-status"
           :state="realtimeState"
           :labels="realtimeLabels"
-          :detail="realtime.platformState.problemTitle"
+          :detail="
+            realtime.platformState.problemCode
+              ? problemMessage(
+                  realtime.platformState.problemCode,
+                  'errors.PLATFORM_UNAVAILABLE',
+                )
+              : undefined
+          "
         />
         <CurrentUserSummary
           v-if="platform.bootstrap"

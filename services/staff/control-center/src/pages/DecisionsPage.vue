@@ -520,9 +520,7 @@ function decisionQuestion(item: DecisionInboxItem): string {
         : t("decisions.workflowRecovery.attempt", { number: recovery.attempt }),
     reason: i18n.te(reasonKey)
       ? t(reasonKey)
-      : t("decisions.workflowRecovery.unknownReason", {
-          code: recovery.reason,
-        }),
+      : t("decisions.workflowRecovery.unknownReason"),
   });
   return item.gate.allowedDecisions.includes("APPROVE")
     ? `${context} ${t("decisions.workflowRecovery.retry")}`

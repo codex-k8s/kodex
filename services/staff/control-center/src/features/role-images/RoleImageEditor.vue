@@ -24,6 +24,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { useRoute, useRouter } from "vue-router";
 import { environmentImageRevision } from "@/features/runtime/environment-image-editor-link";
 
@@ -87,6 +88,7 @@ const resourceScope = computed<RoleImageResourceScope>(() => {
 const scopeKey = computed(() => roleImageScopeKey(resourceScope.value));
 const catalogPath = computed(() => roleImageCatalogPath(resourceScope.value));
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const localizeServerMessage = useServerMessage();
 const router = useRouter();
 const route = useRoute();
@@ -1402,12 +1404,27 @@ onBeforeUnmount(() => {
                 </div>
                 <span>{{ build.progressPercent }}%</span>
                 <StatusBadge :state="build.stage" />
-                <p v-if="build.diagnosticSummary" class="build-diagnostic">
-                  {{ build.diagnosticSummary }}
-                  <code v-if="build.diagnosticCode">
-                    {{ build.diagnosticCode }}
-                  </code>
+                <p
+                  v-if="build.safeErrorCode || build.diagnosticSummary"
+                  class="build-diagnostic"
+                >
+                  {{
+                    problemMessage(
+                      build.safeErrorCode ?? "",
+                      "errors.buildFailed",
+                    )
+                  }}
                 </p>
+                <details
+                  v-if="build.diagnosticSummary"
+                  class="build-diagnostic"
+                >
+                  <summary>{{ t("roleImages.technicalDetails") }}</summary>
+                  {{ build.diagnosticSummary }}
+                  <code v-if="build.diagnosticCode">{{
+                    build.diagnosticCode
+                  }}</code>
+                </details>
                 <button
                   v-if="
                     ['FAILED', 'EXPIRED', 'DEAD_LETTER'].includes(build.stage)

@@ -15,6 +15,7 @@ import {
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { usePlatformStore } from "@/features/platform/store";
 import type {
   ManagedConfiguration,
@@ -103,6 +104,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ created: [configuration: ManagedConfiguration] }>();
 const i18n = useI18n();
+const problemMessage = useProblemMessage();
 const { t } = i18n;
 const platform = usePlatformStore();
 const fieldPrefix = `configuration-editor-${useId()}`;
@@ -1704,7 +1706,13 @@ watch(
         v-for="(diagnostic, index) in revision.validationDiagnostics"
         :key="index"
       >
-        {{ diagnostic }}
+        {{
+          problemMessage(
+            diagnostic.split(":", 1)[0] ?? "",
+            "errors.validation",
+            "templateAvailability",
+          )
+        }}
       </li>
     </ul>
     <footer class="configuration-editor__toolbar">

@@ -7,6 +7,7 @@ import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.v
 import { LoaderCircle, Save, ShieldCheck } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 
 import { createTemplateVariableLoader } from "@/features/agents/detail/api";
 import {
@@ -57,6 +58,7 @@ const emit = defineEmits<{
   publish: [];
 }>();
 const { locale, t } = useI18n();
+const problemMessage = useProblemMessage();
 const copy = computed(() => agentDetailCopy(locale.value));
 const editor = shallowRef<{
   insertAtCursor(value: string): void;
@@ -78,10 +80,15 @@ const contextKey = computed(() => JSON.stringify(target.value ?? {}));
 let materializedController: AbortController | undefined;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 const taskValid = computed(() => taskPosition(props.modelValue).valid);
-const taskError = computed(() =>
-  locale.value.startsWith("ru")
-    ? "Вставьте задание первого сообщения один раз вне условий и циклов."
-    : "Insert the first message once outside conditions and loops.",
+const taskError = computed(() => t("errors.PROMPT_TASK_MESSAGE_REQUIRED"));
+const validationLabels = computed(() =>
+  props.validationMessages.map((message) =>
+    problemMessage(
+      message,
+      "errors.PROMPT_TEMPLATE_INVALID",
+      "templateAvailability",
+    ),
+  ),
 );
 const usedVariables = computed(() =>
   extractTemplateVariables(props.modelValue),
@@ -112,7 +119,13 @@ function diagnosticLabel(diagnostic: PromptTemplateDiagnostic): string {
   if (diagnostic.code === "PROMPT_TASK_MESSAGE_REQUIRED")
     return taskError.value;
   const key = diagnosticLabels[diagnostic.code];
-  return key ? t(key) : diagnostic.message;
+  return key
+    ? t(key)
+    : problemMessage(
+        diagnostic.code,
+        "errors.PROMPT_TEMPLATE_INVALID",
+        "templateAvailability",
+      );
 }
 
 function insertVariable(item: TemplateVariablePickerItem): void {
@@ -261,11 +274,7 @@ onBeforeUnmount(stopPreview);
           :label="$t('agents.instructions')"
           :description="copy.instructions.markdown"
           :readonly="!canEdit || busy"
-          :validation-messages="
-            validationMessages.map((message) =>
-              message === 'PROMPT_TASK_MESSAGE_REQUIRED' ? taskError : message,
-            )
-          "
+          :validation-messages="validationLabels"
           :min-lines="18"
           :completion-provider="completeVariables"
           @update:model-value="emit('update:modelValue', $event)"
@@ -400,8 +409,8 @@ onBeforeUnmount(stopPreview);
     >
       <h3>{{ copy.instructions.validation }}</h3>
       <ul>
-        <li v-for="message in validationMessages" :key="message">
-          {{ message === "PROMPT_TASK_MESSAGE_REQUIRED" ? taskError : message }}
+        <li v-for="(message, index) in validationLabels" :key="index">
+          {{ message }}
         </li>
       </ul>
     </section>

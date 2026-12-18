@@ -22,6 +22,11 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
+import {
+  artifactProblemKey,
+  maximumUploadBytes,
+} from "@/shared/api/artifact-upload";
 import { RouterLink } from "vue-router";
 
 import {
@@ -94,11 +99,11 @@ const props = defineProps<{
   embedded?: boolean;
 }>();
 const emit = defineEmits<{ selection: [ref: string] }>();
-const maximumUploadBytes = 512 << 20;
 const maximumTextPreviewBytes = 256 << 10;
 const platform = usePlatformStore();
 const fieldId = useId();
 const { locale, t } = useI18n();
+const problemMessage = useProblemMessage();
 const fileInput = ref<HTMLInputElement>();
 const scrollRoot = ref<HTMLElement>();
 const sentinel = ref<HTMLElement>();
@@ -457,7 +462,6 @@ const custom = computed(() =>
         sequentialHint:
           "Files are processed one by one. A failure does not roll back successful operations and is reported separately.",
         uploadMore: "Upload",
-        uploadTooLarge: "The file must not exceed 512 MB.",
         uploading: "Uploading",
         uploadQueue: "Upload queue",
         viewFilter: "Collection",
@@ -573,7 +577,6 @@ const custom = computed(() =>
         sequentialHint:
           "Файлы обрабатываются последовательно. Ошибка одного файла не отменяет успешные операции и показывается отдельно.",
         uploadMore: "Загрузить",
-        uploadTooLarge: "Размер файла не должен превышать 512 МБ.",
         uploading: "Загружается",
         uploadQueue: "Очередь загрузки",
         viewFilter: "Раздел",
@@ -748,7 +751,7 @@ function enqueueFiles(files: readonly File[]): void {
     item.file.size > maximumUploadBytes
       ? {
           ...item,
-          problem: custom.value.uploadTooLarge,
+          problem: t("serverMessages.FILE_SIZE_LIMIT_EXCEEDED"),
           state: "FAILED" as const,
         }
       : item,
@@ -796,8 +799,11 @@ async function uploadQueueItem(item: UploadQueueItem): Promise<void> {
       uploadQueue.value.some((candidate) => candidate.id === item.id)
     ) {
       const problem = asProblem(error);
+      const fileError = artifactProblemKey(problem);
       updateUploadQueueItem(item.id, {
-        problem: problem.detail || problem.title || custom.value.failed,
+        problem: fileError
+          ? t(fileError)
+          : problemMessage(problem.code, "attachments.uploadFailed"),
         progress: undefined,
         state: "FAILED",
       });
@@ -1569,11 +1575,7 @@ onBeforeUnmount(() => {
             }}
           </span>
           <small v-if="receipt.problem">
-            {{
-              receipt.problem.detail ||
-              receipt.problem.title ||
-              custom.bulkFailed
-            }}
+            {{ problemMessage(receipt.problem.code) }}
           </small>
         </li>
       </ul>

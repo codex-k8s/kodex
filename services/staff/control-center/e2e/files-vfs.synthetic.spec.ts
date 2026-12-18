@@ -820,11 +820,11 @@ test.describe("Передача оригиналов вложений", () => {
     expect(uploads).toHaveLength(0);
   });
 
-  test("Продолжение: существующие и локальные файлы вместе не превышают 8 МиБ", async ({
+  test("Для продолжения существующие и локальные файлы вместе не превышают 512 МиБ", async ({
     page,
   }) => {
     const source = storedPdf();
-    source.metadata.sizeBytes = 8 * 1024 * 1024;
+    source.metadata.sizeBytes = 512 * 1024 * 1024;
     const uploads = await setup(page, false, "external=1", source);
     await expect.poll(() => source.added.length).toBe(1);
     await page.locator(selector).setInputFiles({
@@ -832,7 +832,7 @@ test.describe("Передача оригиналов вложений", () => {
       mimeType: "application/pdf",
       buffer: pdf(),
     });
-    await expect(page.getByRole("alert")).toHaveText(/8 МиБ/);
+    await expect(page.getByRole("alert")).toHaveText(/512 МиБ.*администратора/);
     await expect(
       page.getByRole("button", { name: "Отправить" }),
     ).toBeDisabled();
@@ -844,7 +844,7 @@ test.describe("Передача оригиналов вложений", () => {
     await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
   });
 
-  test("Во время работы превышение 64 КиБ или восьми файлов предлагает дождаться окончания", async ({
+  test("Досылка отклоняет больше 8 МиБ или восьми файлов с пояснением", async ({
     page,
   }) => {
     const uploads = await setup(page);
@@ -852,10 +852,10 @@ test.describe("Передача оригиналов вложений", () => {
     await input.setInputFiles({
       name: "large.pdf",
       mimeType: "application/pdf",
-      buffer: Buffer.alloc(64 * 1024 + 1),
+      buffer: Buffer.alloc(8 * 1024 * 1024 + 1),
     });
     const alert = page.getByRole("alert");
-    await expect(alert).toHaveText(/64 КиБ.*дождитесь.*продолжение/);
+    await expect(alert).toHaveText(/8 МиБ.*администратора/);
     await page
       .getByRole("button", { name: /Убрать загруженный файл «large/ })
       .click();

@@ -40,6 +40,7 @@ import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
@@ -61,6 +62,7 @@ const stepControlName = (index: number, control: string) =>
   `${editorId}-step-${String(index)}-${control}`;
 const assistantForm = computed(() => route.query.assistantForm === "1");
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const projectRef = computed(() => String(route.params.projectRef));
 const workflowRef = computed(() => String(route.params.workflowRef));
 const workflow = computed(() => platform.workflows[workflowRef.value]);
@@ -633,7 +635,7 @@ onBeforeUnmount(() => {
               v-for="message in (workflow.draft ?? workflow).validationMessages"
               :key="message"
             >
-              {{ message }}
+              {{ problemMessage(message, "errors.validation") }}
             </li>
           </ul>
           <fieldset

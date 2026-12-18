@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import type { OpenApiInspectionResult } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -15,6 +16,7 @@ import {
 
 const emit = defineEmits<{ close: []; created: [configurationRef: string] }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const source = ref("");
 const inspectedSource = ref("");
 const inspection = ref<OpenApiInspectionResult>();
@@ -256,7 +258,12 @@ async function create(): Promise<void> {
               >{{ operation.serverOrigin
               }}<template v-if="!operation.candidate">
                 · {{ t("managed.openapiImport.unavailable") }}:
-                {{ operation.reason }}</template
+                {{
+                  problemMessage(
+                    operation.reason,
+                    "errors.operationUnsupported",
+                  )
+                }}</template
               ></small
             >
             <div

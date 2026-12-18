@@ -2,6 +2,7 @@
 import { assertActiveRuntimeResourceIdentity } from "@/features/runtime/active-resource-owner";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import type {
   RuntimeEnvironmentDraft,
@@ -58,6 +59,7 @@ const emit = defineEmits<{
 }>();
 const draft = ref<RuntimeEnvironmentDraft>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const plan = ref<RevisionImpactPlan>();
 const problem = ref<AppProblem>();
 const busy = ref(false);
@@ -499,7 +501,9 @@ onBeforeUnmount(() => {
     <StatusBadge v-if="draft" :state="draft.state" />
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <ul v-if="draft?.diagnostics.length" class="field-error">
-      <li v-for="message in draft.diagnostics" :key="message">{{ message }}</li>
+      <li v-for="message in draft.diagnostics" :key="message">
+        {{ problemMessage(message, "errors.validation") }}
+      </li>
     </ul>
     <div class="environment-draft-actions__buttons">
       <button class="button" :disabled="!editable || !dirty" @click="save">

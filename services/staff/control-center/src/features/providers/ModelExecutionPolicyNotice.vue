@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { loadProviderDefinitions } from "./api";
 import type { ProviderDefinition } from "./model";
 
 const props = defineProps<{ definitionKey: string; model: string }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const definition = ref<ProviderDefinition>();
 const loading = ref(false);
 const unavailable = ref(false);
@@ -101,7 +103,10 @@ watch(
         <dd>{{ policy.cache.proxyResponseCache }}</dd>
       </dl>
       <p v-if="!policy.eligible" role="alert">
-        {{ t("providers.runtimePolicy.blocked") }}: {{ policy.cache.reason }}
+        {{ t("providers.runtimePolicy.blocked") }}:
+        {{
+          problemMessage(policy.cache.reason, "providers.runtimePolicy.unknown")
+        }}
       </p>
       <p v-if="policy.cache.mechanism === 'NONE'">
         {{ t("providers.runtimePolicy.noHints") }}

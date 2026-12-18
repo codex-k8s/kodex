@@ -13926,6 +13926,8 @@ components:
           nextActions,
         ]
       properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 512 }
+        deliverySizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 8 }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         version: { type: integer, format: int64, minimum: 1 }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -13986,6 +13988,8 @@ components:
       additionalProperties: false
       required: [name, purpose, roleDescription]
       properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 512 }
+        deliverySizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 8 }
         name: { type: string, minLength: 1, maxLength: 120 }
         purpose: { type: string, minLength: 1, maxLength: 1000 }
         roleDescription: { type: string, minLength: 1, maxLength: 1000 }
@@ -25538,6 +25542,8 @@ components:
       type: object
       additionalProperties: false
       properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 512 }
+        deliverySizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 8 }
         mirrorUrl: { type: string, maxLength: 512 }
         artifactMode: { type: string, enum: [required, disabled] }
         scanTimeoutSeconds: { type: integer, minimum: 1, maximum: 60 }
@@ -25553,6 +25559,8 @@ components:
       additionalProperties: false
       required: [mirrorUrl, artifactMode, scanTimeoutSeconds]
       properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 512 }
+        deliverySizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 8 }
         mirrorUrl: { type: string, maxLength: 512, minLength: 1 }
         artifactMode: { type: string, enum: [required, disabled] }
         scanTimeoutSeconds: { type: integer, minimum: 1, maximum: 60 }

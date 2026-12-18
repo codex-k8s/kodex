@@ -9,6 +9,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import type {
   EmailMailboxCredential,
   EmailMailboxCredentialKind,
@@ -44,6 +45,7 @@ const emit = defineEmits<{
   selected: [configurationRef: string, revisionRef: string];
 }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const editor = reactive(mailboxEditor(props.connection.ref));
 const credentials = ref<EmailMailboxCredential[]>([]);
 const credentialCatalog = ref<HTMLElement>();
@@ -444,12 +446,13 @@ useCursorInfiniteScroll({
     </details>
     <ul v-if="editor.diagnostics.length" class="mailbox-panel__diagnostics">
       <li v-for="(item, index) in editor.diagnostics" :key="index">
-        <code
-          >{{ item.code }} · {{ item.path }} · {{ item.line }}:{{
-            item.column
-          }}</code
-        >
-        {{ item.message }}
+        <code>{{ item.path }} · {{ item.line }}:{{ item.column }}</code>
+        {{
+          problemMessage(
+            item.code,
+            "errors.EMAIL_MAILBOX_CONFIGURATION_INVALID",
+          )
+        }}
       </li>
     </ul>
     <CodeDiff

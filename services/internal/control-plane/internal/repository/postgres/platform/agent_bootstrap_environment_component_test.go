@@ -88,7 +88,19 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	before := snapshot()
 	// Даже совпадающий default image не разрешает служебный UPDATE updated_at.
-	execute(command.CreateAgent, "same-image-role", nil, command.AgentInput{ProjectRef: project.Ref, Name: "Same image", Purpose: "Current preservation", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources."})
+	file, delivery := int32(27), int32(4)
+	created := execute(command.CreateAgent, "same-image-role", nil, command.AgentInput{ProjectRef: project.Ref, FileSizeLimitMib: &file, DeliverySizeLimitMib: &delivery, Name: "Same image", Purpose: "Current preservation", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources."})
+	saved, err := s.GetAgent(ctx, owner, created.Agent.Ref)
+	if err != nil || saved.FileSizeLimitMib != file || saved.DeliverySizeLimitMib != delivery {
+		t.Fatal("agent file limits missing after creation")
+	}
+	reset := int32(0)
+	update := command.AgentInput{Ref: saved.Ref, Name: saved.Name, Purpose: saved.Purpose, RoleDescription: saved.RoleDescription, DeliverySizeLimitMib: &reset}
+	execute(command.UpdateAgent, "reset-delivery", &saved.Version, update)
+	saved, err = s.GetAgent(ctx, owner, created.Agent.Ref)
+	if err != nil || saved.FileSizeLimitMib != file || saved.DeliverySizeLimitMib != 0 {
+		t.Fatal("omitted file limit was lost or delivery limit not reset")
+	}
 	if snapshot() != before {
 		t.Fatal("same-image CREATE_AGENT rewrote the published environment")
 	}

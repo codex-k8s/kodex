@@ -31,6 +31,7 @@ import { fileRevisionMessages } from "@/features/files/revision-messages";
 import { repositoryBundleMessages } from "@/features/workboard/repository-bundle-messages";
 import { workflowResultMessages } from "@/features/workflows/result-messages";
 
+import { problemMessages } from "./problem-messages";
 import { currentLocale } from "@/shared/locale";
 import { serverMessagesFor } from "@/shared/ui/server-message-catalog";
 import { additionalPermissionMessages } from "@/shared/ui/permission-message-catalog";
@@ -2221,7 +2222,7 @@ const ru = {
       title: "Квоты файлов результата",
       help: "Пустое поле снимает отдельную квоту. Укажите расширения через запятую без точек. Файлы внутри папок учитываются по отдельности. Политика применяется ко всем сотрудникам, которым назначена эта версия.",
       transport:
-        "В одном ответе можно передать до 9 998 файлов. Ещё два места занимают сводка и квитанция. Общий предел 16 МиБ включает служебные записи. Проверки безопасности действуют всегда.",
+        "В одном ответе можно передать до 9 998 файлов размером до 512 МиБ каждый. Общий предел 1 ГиБ включает сводку и квитанцию. Проверки безопасности действуют всегда.",
       unit: "Единица измерения для поля «{field}»",
       none: "Отдельные квоты не заданы. Разрешены все расширения.",
       anyFormat: "Все расширения",
@@ -2880,10 +2881,11 @@ const ru = {
       reasons: {
         WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "У участника нет доступа к файлу.",
+        FILE_SIZE_LIMIT_EXCEEDED: "@:serverMessages.FILE_SIZE_LIMIT_EXCEEDED",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "Формат файла недоступен для этой доставки.",
         ATTACHMENT_SESSION_UNAVAILABLE:
-          "Для сессии вложение сейчас недоступно.",
+          "Не удалось передать файл в рабочую папку этой сессии. Проверьте доступ сотрудника к файлам или отправьте сообщение без вложения.",
         SESSION_REQUIRES_CONTINUATION:
           "Выберите сессию участника. Чтобы выполнить процесс заново, создайте новый запуск.",
         SESSION_STOP_PENDING: "Исполнитель ещё не подтвердил остановку.",
@@ -3289,7 +3291,6 @@ const ru = {
     emptyText:
       "Загрузите входной материал или запустите сотрудника, чтобы получить первый результат.",
     uploading: "Загружаем…",
-    uploadTooLarge: "Размер файла не должен превышать 16 МБ.",
     tabs: "Виды файлов",
     tab: {
       FILES: "Файлы",
@@ -3934,7 +3935,7 @@ const ru = {
         "Подтверждение начнёт новую попытку с прежними требованиями к результату.",
       analysis: "Разбор менеджера",
       analysisUnavailable: "Запуск менеджера для разбора не состоялся.",
-      unknownReason: "код {code}",
+      unknownReason: "не удалось определить причину сбоя",
       reasons: {
         RESULT_INVALID: "результат не прошёл проверку",
         ARTIFACT_REQUIRED: "отсутствует обязательный артефакт",
@@ -5019,6 +5020,16 @@ const ru = {
     corePromptProtected:
       "Core prompt поставляется платформой и не может быть заменён.",
     noIncidents: "Активных инцидентов нет.",
+    fileLimits: {
+      title: "Лимиты файлов",
+      system:
+        "Задайте пределы для всей установки. Для каждого сотрудника можно установить более низкие значения.",
+      inherit:
+        "Оставьте поле пустым, чтобы использовать системный лимит. Действует меньшее из двух значений.",
+      automatic: "По настройкам системы",
+      file: "Один файл, МиБ (1–512)",
+      delivery: "Все файлы в досылке, МиБ (1–8)",
+    },
     artifactScanning: {
       title: "Антивирусная проверка",
       artifactMode: "Обычные файлы",
@@ -5173,12 +5184,13 @@ const ru = {
     dropHint: "или перетащите сюда",
     formats:
       "PDF, PNG, JPEG, DOC, DOCX, XLS, XLSX, PPT, PPTX, ODS, ODT, TXT, MD",
-    chatHint: "Добавить оригиналы файлов до 8 МиБ суммарно. {formats}",
+    chatHint: "Добавить оригиналы файлов до 512 МиБ суммарно. {formats}",
     activeHint:
-      "Во время работы можно отправить до 8 файлов общим объёмом до 64 КиБ. {formats}",
-    chatLimit: "Вложения превышают 8 МиБ. Уберите лишние файлы.",
+      "К сообщению можно приложить до 8 файлов общим объёмом до 8 МиБ. {formats}",
     activeLimit:
-      "Во время работы можно отправить до 8 файлов общим объёмом до 64 КиБ. Уберите лишние файлы или дождитесь завершения работы и отправьте файл как продолжение чата.",
+      "К сообщению можно приложить до 8 файлов общим объёмом до 8 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
+    uploadTimeout:
+      "Время ожидания загрузки истекло. Проверьте, появился ли файл, прежде чем отправлять его снова.",
     invalidFile:
       "Проверьте размер и формат файла «{name}». Поддерживаются непустые файлы {formats}.",
     uploadAccess: "Не удалось подтвердить право на загрузку файлов.",
@@ -5195,7 +5207,7 @@ const ru = {
     syncFailed: "Не удалось подготовить набор вложений",
     progress: "Подготовлено {uploaded} из {count}",
     aggregateLimit:
-      "Общий размер вложений не должен превышать 512 МиБ. Уберите лишние файлы.",
+      "Общий размер вложений превышает 512 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
     projectRequired:
       "Для загрузки файлов откройте помощника в контексте Проекта.",
     existing: {
@@ -5727,8 +5739,8 @@ const ru = {
         versionConflict:
           "Версия объекта в операции №{operation} изменилась. Вернитесь в диалог и попросите новый вариант.",
         unknownOperation:
-          "Операцию №{operation} пока нельзя применить. Код проверки: {code}.",
-        unknown: "План пока нельзя применить. Код проверки: {code}.",
+          "Операцию №{operation} пока нельзя применить. Проверьте параметры операции.",
+        unknown: "План пока нельзя применить. Проверьте выбранные операции.",
       },
       integrationPublicationBoundary:
         "Будет опубликована проверенная ревизия определения интеграции. Содержимое OpenAPI и секреты не передаются помощнику и не редактируются в этом плане.",
@@ -6078,6 +6090,7 @@ const ru = {
     DEAD_LETTER: "Требуется вмешательство",
   },
   errors: {
+    ...problemMessages.ru,
     INSTALLATION_MAINTENANCE:
       "Идёт обслуживание. Запустите задачу после его завершения.",
     REALTIME_OFFLINE:
@@ -6098,7 +6111,8 @@ const ru = {
       "Введите название процесса длиной от 1 до 160 символов.",
     WORKFLOW_PURPOSE_INVALID:
       "Введите назначение процесса длиной от 1 до 1 000 символов.",
-    UNAVAILABLE: "Сервис временно недоступен. Core-состояние не потеряно.",
+    UNAVAILABLE:
+      "Сервис временно недоступен. Проверьте результат операции перед повтором.",
     CSRF_REJECTED: "Защитный контекст сессии устарел. Войдите снова.",
     CONTENT_LENGTH_REQUIRED:
       "Не удалось определить размер файла. Выберите файл ещё раз.",
@@ -8460,7 +8474,7 @@ const en = {
       title: "Output file quotas",
       help: "Leave blank to omit a quota. Separate extensions with commas without dots. Each file in a folder counts individually. This policy applies to all employees assigned to this version.",
       transport:
-        "One response can carry up to 9,998 files. Two slots are reserved for the summary and receipt. The 16 MiB total includes internal records. Security checks always apply.",
+        "One response can carry up to 9,998 files of up to 512 MiB each. The 1 GiB total includes the summary and receipt. Security checks always apply.",
       unit: "Unit for {field}",
       none: "No custom quotas. All extensions are allowed.",
       anyFormat: "All extensions",
@@ -8964,10 +8978,11 @@ const en = {
       reasons: {
         WORKSPACE_SNAPSHOT_FAILED: "@:serverMessages.WORKSPACE_SNAPSHOT_FAILED",
         ATTACHMENT_ACCESS_DENIED: "This participant cannot access the file.",
+        FILE_SIZE_LIMIT_EXCEEDED: "@:serverMessages.FILE_SIZE_LIMIT_EXCEEDED",
         ATTACHMENT_FORMAT_UNSUPPORTED:
           "This file format is unavailable for this delivery.",
         ATTACHMENT_SESSION_UNAVAILABLE:
-          "Attachments are currently unavailable for this session.",
+          "Could not deliver the file to this session’s workspace. Check the agent’s file access or send the message without attachments.",
         SESSION_REQUIRES_CONTINUATION:
           "Choose a participant session. To run the process again, start a new run.",
         SESSION_STOP_PENDING: "The worker has not confirmed the stop yet.",
@@ -9377,7 +9392,6 @@ const en = {
     emptyText:
       "Upload source material or run an employee to receive the first result.",
     uploading: "Uploading…",
-    uploadTooLarge: "The file must not exceed 16 MB.",
     tabs: "File views",
     tab: {
       FILES: "Files",
@@ -10017,7 +10031,7 @@ const en = {
         "Approval starts a fresh attempt with the same result requirements.",
       analysis: "Manager analysis",
       analysisUnavailable: "The manager run for this analysis did not start.",
-      unknownReason: "code {code}",
+      unknownReason: "the cause could not be determined",
       reasons: {
         RESULT_INVALID: "the result failed validation",
         ARTIFACT_REQUIRED: "a required artifact is missing",
@@ -11078,6 +11092,16 @@ const en = {
     corePromptProtected:
       "The core prompt is shipped with the platform and cannot be replaced.",
     noIncidents: "No active incidents.",
+    fileLimits: {
+      title: "File limits",
+      system:
+        "Set installation-wide limits. You can set lower limits for individual agents.",
+      inherit:
+        "Leave blank to inherit the system limit. The lower limit applies.",
+      automatic: "Use system limit",
+      file: "Per file, MiB (1–512)",
+      delivery: "Per follow-up message, MiB (1–8)",
+    },
     artifactScanning: {
       title: "Malware scanning",
       artifactMode: "Ordinary files",
@@ -11231,12 +11255,12 @@ const en = {
       "Some attachments could not be restored. Attach those files again.",
     add: "Add files",
     dropHint: "or drag them here",
-    chatHint: "Attach original files up to 8 MiB in total. {formats}",
-    activeHint:
-      "While the agent is working, attach up to 8 files, 64 KiB in total. {formats}",
-    chatLimit: "Attachments exceed 8 MiB. Remove some files.",
+    chatHint: "Attach original files up to 512 MiB in total. {formats}",
+    activeHint: "Attach up to 8 files, 8 MiB in total. {formats}",
     activeLimit:
-      "While the agent is working, attach up to 8 files, 64 KiB in total. Remove some files or wait for the agent to finish, then send the file in a follow-up.",
+      "Attach up to 8 files, 8 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
+    uploadTimeout:
+      "The upload timed out. Check whether the file appeared before sending it again.",
     invalidFile:
       "Check the size and format of “{name}”. Supported non-empty files include {formats}.",
     uploadAccess: "Unable to verify permission to upload files.",
@@ -11252,7 +11276,7 @@ const en = {
     syncFailed: "Failed to prepare the attachment set",
     progress: "Prepared {uploaded} of {count}",
     aggregateLimit:
-      "The total attachment size must not exceed 512 MiB. Remove some files.",
+      "Attachments exceed 512 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
     projectRequired: "Open the assistant in a Project context to upload files.",
     existing: {
       choose: "Choose uploaded files",
@@ -11778,8 +11802,9 @@ const en = {
         versionConflict:
           "The target version for operation {operation} changed. Return to the conversation and request a new variant.",
         unknownOperation:
-          "Operation {operation} cannot be applied yet. Validation code: {code}.",
-        unknown: "This plan cannot be applied yet. Validation code: {code}.",
+          "Operation {operation} cannot be applied yet. Check the operation parameters.",
+        unknown:
+          "This plan cannot be applied yet. Check the selected operations.",
       },
       integrationPublicationBoundary:
         "A validated integration definition revision will be published. OpenAPI content and secrets are not sent to the assistant or edited in this plan.",
@@ -12130,6 +12155,7 @@ const en = {
     DEAD_LETTER: "Needs intervention",
   },
   errors: {
+    ...problemMessages.en,
     INSTALLATION_MAINTENANCE:
       "The platform is under maintenance. Start the task after maintenance ends.",
     REALTIME_OFFLINE:
@@ -12151,7 +12177,8 @@ const en = {
       "Enter a workflow name between 1 and 160 characters.",
     WORKFLOW_PURPOSE_INVALID:
       "Enter a workflow purpose between 1 and 1,000 characters.",
-    UNAVAILABLE: "The service is temporarily unavailable. Core state is safe.",
+    UNAVAILABLE:
+      "The service is temporarily unavailable. Check the outcome before trying again.",
     CSRF_REJECTED: "Session protection context expired. Sign in again.",
     CONTENT_LENGTH_REQUIRED:
       "The file size could not be determined. Select the file again.",

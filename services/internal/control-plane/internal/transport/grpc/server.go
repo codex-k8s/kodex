@@ -356,6 +356,8 @@ func transportError(err error) error {
 			return status.Error(codes.Unavailable, kubernetesApprovalUnavailableMessage)
 		}
 		return withDetails.Err()
+	case errors.Is(err, errs.ErrFileSizeLimitExceeded):
+		return statusErrorWithReason(codes.ResourceExhausted, errs.ErrFileSizeLimitExceeded.Error(), "FILE_SIZE_LIMIT_EXCEEDED")
 	case errors.Is(err, errs.ErrKubernetesStagingQuota):
 		return statusErrorWithReason(codes.ResourceExhausted, errs.ErrKubernetesStagingQuota.Error(), managedkubernetes.ReasonStagingQuotaExceeded)
 	case errors.Is(err, errs.ErrKubernetesConfigurationPlanUnsupported):

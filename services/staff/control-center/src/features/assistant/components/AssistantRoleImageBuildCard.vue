@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 
 import { assistantRoleImageBuildTarget } from "@/features/assistant/model";
 import { usePlatformStore } from "@/features/platform/store";
@@ -34,6 +35,7 @@ import { requestConfirmation } from "@/shared/ui/confirmation";
 const props = defineProps<{ plan: AssistantPlan; operationRef: string }>();
 const emit = defineEmits<{ navigate: []; debug: [prompt: string] }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const platform = usePlatformStore();
 const localizeServerMessage = useServerMessage();
 const target = computed(() =>
@@ -403,29 +405,32 @@ async function promoteCandidate(): Promise<void> {
           <progress :value="build.progressPercent" max="100" />
         </label>
         <p v-if="build.safeErrorCode" class="assistant-build-card__problem">
-          {{ build.safeErrorCode }}
+          {{ problemMessage(build.safeErrorCode, "errors.buildFailed") }}
         </p>
         <p v-if="['FAILED', 'EXPIRED'].includes(build.stage)">
           {{ $t("roleImages.retryPending") }}
         </p>
-        <dl v-if="debuggableFailure" class="assistant-build-card__diagnostics">
-          <div>
-            <dt>{{ $t("assistant.roleImageBuild.buildRef") }}</dt>
-            <dd>{{ build.ref }}</dd>
-          </div>
-          <div>
-            <dt>{{ $t("assistant.roleImageBuild.attempt") }}</dt>
-            <dd>{{ build.attempt }}</dd>
-          </div>
-          <div v-if="build.diagnosticCode">
-            <dt>{{ $t("assistant.roleImageBuild.diagnosticCode") }}</dt>
-            <dd>{{ build.diagnosticCode }}</dd>
-          </div>
-          <div v-if="build.diagnosticSummary">
-            <dt>{{ $t("assistant.roleImageBuild.diagnosticSummary") }}</dt>
-            <dd>{{ build.diagnosticSummary }}</dd>
-          </div>
-        </dl>
+        <details v-if="debuggableFailure">
+          <summary>{{ $t("roleImages.technicalDetails") }}</summary>
+          <dl class="assistant-build-card__diagnostics">
+            <div>
+              <dt>{{ $t("assistant.roleImageBuild.buildRef") }}</dt>
+              <dd>{{ build.ref }}</dd>
+            </div>
+            <div>
+              <dt>{{ $t("assistant.roleImageBuild.attempt") }}</dt>
+              <dd>{{ build.attempt }}</dd>
+            </div>
+            <div v-if="build.diagnosticCode">
+              <dt>{{ $t("assistant.roleImageBuild.diagnosticCode") }}</dt>
+              <dd>{{ build.diagnosticCode }}</dd>
+            </div>
+            <div v-if="build.diagnosticSummary">
+              <dt>{{ $t("assistant.roleImageBuild.diagnosticSummary") }}</dt>
+              <dd>{{ build.diagnosticSummary }}</dd>
+            </div>
+          </dl>
+        </details>
         <p
           v-if="
             build.stage === 'COMPLETED' &&

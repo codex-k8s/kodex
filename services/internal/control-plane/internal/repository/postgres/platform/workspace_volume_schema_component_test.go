@@ -57,6 +57,16 @@ const queuedWorkflowInitialStepFixtureVersion int64 = 20261210000100
 // resultPurgeFixtureVersion ограничивает проверку удаления каталогом с точным каскадом папок результатов.
 const resultPurgeFixtureVersion int64 = 20261217000400
 
+// agentFileLimitsFixtureVersion selects the schema that enforces agent file and delivery limits.
+// agentFileLimitsFixtureVersion указывает версию схемы с пределами файлов и досылок сотрудника.
+const agentFileLimitsFixtureVersion int64 = 20261218000100
+
+// agentFileLimitsCatalogPinJSON pins the ordered history and both privilege profiles for the limits migration.
+// agentFileLimitsCatalogPinJSON закрепляет историю и оба профиля прав для миграции лимитов.
+//
+//go:embed testdata/agent_file_limits_catalog.json
+var agentFileLimitsCatalogPinJSON []byte
+
 // resultPurgeCatalogPinJSON identifies the ordered history and both backup profiles after the graph update.
 // resultPurgeCatalogPinJSON закрепляет историю и оба профиля прав резервного копирования после обновления графа.
 //
@@ -158,6 +168,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = queuedWorkflowInitialStepCatalogPinJSON
 	case resultPurgeFixtureVersion:
 		raw = resultPurgeCatalogPinJSON
+	case agentFileLimitsFixtureVersion:
+		raw = agentFileLimitsCatalogPinJSON
 	default:
 		t.Fatal("workspace catalog fixture version is unknown")
 	}
@@ -183,7 +195,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == workflowConfluenceFixtureVersion || version == chatDeliveryFixtureVersion ||
 		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
-		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion
+		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

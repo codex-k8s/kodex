@@ -1,7 +1,10 @@
 -- name: work_message_attachment_files :many
 SELECT item.artifact_ref, item.file_name, item.media_type, item.digest, item.size_bytes,
-       content.object_key, COALESCE(content.object_version, ''), COALESCE(content.object_etag, '')
+       content.object_key, COALESCE(content.object_version, ''), COALESCE(content.object_etag, ''),
+       recipient.file_size_limit_mib, recipient.delivery_size_limit_mib
 FROM control_plane.attachment_sets attachment_set
+JOIN control_plane.agents recipient ON recipient.id=@agent_id::uuid
+  AND recipient.organization_id=attachment_set.organization_id AND recipient.project_id=attachment_set.project_id
 JOIN control_plane.attachment_set_items item ON item.attachment_set_id=attachment_set.id
 JOIN control_plane.artifact_history artifact
   ON artifact.id=item.artifact_id AND artifact.organization_id=attachment_set.organization_id

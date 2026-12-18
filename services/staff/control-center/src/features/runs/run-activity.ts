@@ -55,6 +55,7 @@ export interface RunActivityItem {
     | "MODEL_CONTEXT_COMPACTING"
     | "NATIVE_SESSION_RECOVERING";
   serviceCancellationCode?: RunEvent["serviceCode"];
+  serviceFailureCode?: string;
   serviceCompletionCode?: "ROOT_PROCESS_COMPLETED";
   executionNodeType?: RunNode["type"];
   executionSafeErrorCode?: RunNode["safeErrorCode"];
@@ -547,6 +548,7 @@ export function buildRunTranscriptItems(
     const previous =
       previousPosition !== undefined ? items[previousPosition] : undefined;
     const presented = event as Partial<PresentedRunEvent>;
+    const state = event.nodeState ?? event.runState;
     // Привязка повторного подтверждения не выводится из текста или aggregateRef.
     const graphExecutionNodes = context.nodes?.filter(
       (node) => node.ref === event.execution?.nodeRef,
@@ -613,7 +615,7 @@ export function buildRunTranscriptItems(
           : undefined,
       occurredAt: previous?.occurredAt ?? event.occurredAt,
       sequence: previous?.sequence ?? event.sequence,
-      state: event.nodeState ?? event.runState,
+      state,
       messageKind: callback ? "INTERMEDIATE_MESSAGE" : event.messageKind,
       toolCall: tool,
       fileReadSource:
@@ -679,6 +681,15 @@ export function buildRunTranscriptItems(
       serviceCancellationCode: transcriptServiceCancellationCode(
         event.serviceCode,
       ),
+      // В displaySummary код уже может быть обёрнут как Markdown или заменён
+      // названием состояния. Берём точный код только из служебного итога.
+      serviceFailureCode:
+        !event.message &&
+        !event.toolCall &&
+        serviceTerminalEvents.has(event.type) &&
+        (event.messageKind === "STATE" || event.messageKind === "FINAL_MESSAGE")
+          ? failureSummaryCode(event.summary, state)
+          : undefined,
       executionNodeType: executionNodeBound ? executionNode?.type : undefined,
       executionSafeErrorCode: executionNodeBound
         ? executionNode?.safeErrorCode
@@ -804,13 +815,22 @@ const serviceProgressCodes = new Set([
   "MODEL_CONTEXT_COMPACTING",
   "NATIVE_SESSION_RECOVERING",
 ]);
-export function assistantFailureMessageKey(
+function failureSummaryCode(
   value: string | undefined,
   state: string | undefined,
 ): string | undefined {
   if (state !== "FAILED") return undefined;
   const code = value?.trim().replace(/^i18n:/, "");
   if (!code || !/^[A-Z][A-Z0-9_]*$/.test(code)) return undefined;
+  return code;
+}
+
+export function assistantFailureMessageKey(
+  value: string | undefined,
+  state: string | undefined,
+): string | undefined {
+  const code = failureSummaryCode(value, state);
+  if (!code) return undefined;
   return serverMessageKey(`i18n:${code}`) ?? "workboard.runFailedSummary";
 }
 

@@ -1,3 +1,4 @@
+import { problemMessages } from "@/app/i18n/problem-messages";
 import { createPinia } from "pinia";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -116,6 +117,7 @@ function messages() {
   return {
     workboard: { projectAssistantCommand: "Команда помощнику проекта" },
     assistant: { open: "Открыть Kodex" },
+    errors: problemMessages.ru,
     serverMessages: {
       RUNTIME_RECIPE_REFRESH_FAILED:
         serverTokenTranslations.RUNTIME_RECIPE_REFRESH_FAILED[0],
@@ -560,7 +562,7 @@ describe("RunPage runtime presentation", () => {
     platform.runProblems[currentRun.ref] = asProblem({
       status: 503,
       code: "RUN_EVENTS_UNAVAILABLE",
-      title: "История событий временно недоступна",
+      title: "RAW_HISTORY_ERROR",
       retryable: true,
     });
 
@@ -581,6 +583,7 @@ describe("RunPage runtime presentation", () => {
     expect(html).toContain("Требует внимания");
     expect(html).toContain("Аналитик");
     expect(html).toContain("История событий временно недоступна");
+    expect(html).not.toContain("RAW_HISTORY_ERROR");
     expect(html).toContain("Граф выполнения");
     expect(html).toContain("run-page-body");
     expect(html).toContain("Ход работы · Аналитик");
@@ -626,7 +629,13 @@ describe("RunPage runtime presentation", () => {
       ["offline", "Обновления недоступны · показаны последние данные"],
       ["live", "Данные поступают в реальном времени"],
     ] as const) {
-      realtime.state[runRef] = { state, attempt: 0 };
+      realtime.state[runRef] = {
+        state,
+        attempt: 0,
+        ...(state === "recovering"
+          ? { problemCode: "RUN_UNAVAILABLE", problemTitle: "RAW_STREAM_ERROR" }
+          : {}),
+      };
       const streamApp = createSSRApp(RunPage);
       streamApp
         .use(pinia)
@@ -640,6 +649,10 @@ describe("RunPage runtime presentation", () => {
         );
       const streamHtml = await renderToString(streamApp);
       expect(streamHtml).toContain(label);
+      if (state === "recovering") {
+        expect(streamHtml).toContain("Не удаётся получить обновления запуска");
+        expect(streamHtml).not.toMatch(/RAW_STREAM_ERROR|RUN_UNAVAILABLE/);
+      }
       expect(streamHtml).not.toContain("История запуска завершена");
       if (state !== "live")
         expect(streamHtml).not.toContain("Данные поступают в реальном времени");

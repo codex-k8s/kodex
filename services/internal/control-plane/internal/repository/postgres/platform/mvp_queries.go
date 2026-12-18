@@ -1099,7 +1099,7 @@ func (repository *Repository) ListRuntimeEnvironmentAgents(ctx context.Context, 
 		var canManage, canLaunch bool
 		scanErr := tx.QueryRow(ctx, queryQueriesGetagentSelectAgentsOrganizationIdRefSystemKey,
 			current.organizationID, ref, current.role, current.actorID).Scan(
-			&item.Ref, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.SystemKey,
+			&item.FileSizeLimitMib, &item.DeliverySizeLimitMib, &item.Ref, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.SystemKey,
 			&item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL,
 			&item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision, &item.State, &item.Enabled,
 			&item.Version, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model,

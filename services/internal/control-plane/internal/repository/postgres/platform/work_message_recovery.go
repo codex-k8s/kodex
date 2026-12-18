@@ -261,7 +261,7 @@ func (repository *Repository) recoverIdleWorkMessage(ctx context.Context, tx pgx
 			return err
 		}
 		if reason == "" {
-			_, reason, err = loadWorkMessageAttachmentPins(ctx, tx, author.organizationID, agentID, set)
+			_, reason, err = repository.loadWorkMessageAttachmentPins(ctx, tx, author.organizationID, agentID, set)
 			if err != nil {
 				return err
 			}

@@ -313,7 +313,7 @@ func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pg
 				return nil, err
 			}
 			if reason == "" && attachments.id != "" {
-				files, pinReason, err := loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, *attachments)
+				files, pinReason, err := repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, *attachments)
 				if err != nil {
 					return nil, err
 				}

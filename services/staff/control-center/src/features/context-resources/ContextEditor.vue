@@ -14,6 +14,7 @@ import {
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import type {
   Artifact,
   SkillBundle,
@@ -60,6 +61,7 @@ const emit = defineEmits<{
   agentSelected: [agentRef: string | undefined];
 }>();
 const i18n = useI18n();
+const problemMessage = useProblemMessage();
 const { t } = i18n;
 const skill = ref<SkillBundle>();
 const memory = ref<KodexMemoryRecord>();
@@ -115,10 +117,6 @@ const currentResourceName = computed(() => {
   if (!current) return item.value?.ref ?? "";
   return "name" in current ? current.name : current.title;
 });
-function diagnosticMessage(code: string): string {
-  const key = `contextResources.diagnostics.${code}`;
-  return i18n.te(key) ? t(key) : code;
-}
 const fingerprint = () =>
   JSON.stringify(
     props.kind === "skills" ? specification.value : memoryInput.value,
@@ -798,10 +796,13 @@ onBeforeUnmount(() => {
       </div>
       <ul v-if="draft.diagnostics.length">
         <li v-for="(diagnostic, index) in draft.diagnostics" :key="index">
-          {{ diagnosticMessage(diagnostic) }}
-          <code v-if="diagnosticMessage(diagnostic) !== diagnostic">{{
-            diagnostic
-          }}</code>
+          {{
+            problemMessage(
+              diagnostic,
+              "errors.validation",
+              "contextResources.diagnostics",
+            )
+          }}
         </li>
       </ul>
     </template>

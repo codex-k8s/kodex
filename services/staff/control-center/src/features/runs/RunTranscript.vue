@@ -217,7 +217,10 @@ const displayItems = computed(() => {
       const summaryText = (entry: RunActivityItem) => {
         const key =
           entry.kind === "system" && !entry.phase
-            ? assistantFailureMessageKey(entry.summary, entry.state)
+            ? assistantFailureMessageKey(
+                entry.serviceFailureCode ?? entry.summary,
+                entry.state,
+              )
             : undefined;
         return key ? t(key) : text(entry.summary, entry.messageKind);
       };
@@ -1730,6 +1733,9 @@ function time(value: string): string {
                       :purpose="item.inputFiles.purpose"
                       expanded
                     />
+                    <code v-if="debug && item.serviceFailureCode">{{
+                      item.serviceFailureCode
+                    }}</code>
                     <SafeMarkdown
                       v-if="
                         item.progress && !item.artifact && !item.serviceHistory

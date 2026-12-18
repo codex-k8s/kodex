@@ -40,6 +40,7 @@ export function workMessageTextAllowed(
     recipient.state === "ACCEPTED" ||
     (recipient.state === "FAILED" &&
       (recipient.reason === "ATTACHMENT_ACCESS_DENIED" ||
+        recipient.reason === "FILE_SIZE_LIMIT_EXCEEDED" ||
         recipient.reason === "ATTACHMENT_FORMAT_UNSUPPORTED" ||
         recipient.reason === "ATTACHMENT_SESSION_UNAVAILABLE"))
   );

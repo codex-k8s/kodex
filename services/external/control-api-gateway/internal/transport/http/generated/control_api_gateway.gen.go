@@ -14583,8 +14583,10 @@ type Agent struct {
 
 	// CurrentRunRef Точный доступный активный запуск сотрудника по owner projection; отсутствует без доступной текущей работы.
 	CurrentRunRef         *OpaqueRef                `json:"currentRunRef,omitempty"`
+	DeliverySizeLimitMib  *int32                    `json:"deliverySizeLimitMib,omitempty"`
 	DraftInstructions     *InstructionVersion       `json:"draftInstructions,omitempty"`
 	Enabled               bool                      `json:"enabled"`
+	FileSizeLimitMib      *int32                    `json:"fileSizeLimitMib,omitempty"`
 	InstructionBinding    *AgentInstructionsBinding `json:"instructionBinding,omitempty"`
 	Integrations          []string                  `json:"integrations"`
 	KnowledgeArtifactRefs []OpaqueRef               `json:"knowledgeArtifactRefs"`
@@ -14699,9 +14701,11 @@ type AgentEffectiveCapabilityPage struct {
 
 // AgentInput defines model for AgentInput.
 type AgentInput struct {
-	InitialInstructions *string `json:"initialInstructions,omitempty"`
-	Name                string  `json:"name"`
-	Purpose             string  `json:"purpose"`
+	DeliverySizeLimitMib *int32  `json:"deliverySizeLimitMib,omitempty"`
+	FileSizeLimitMib     *int32  `json:"fileSizeLimitMib,omitempty"`
+	InitialInstructions  *string `json:"initialInstructions,omitempty"`
+	Name                 string  `json:"name"`
+	Purpose              string  `json:"purpose"`
 
 	// RoleDefinitionRef Непрозрачный ref роли из авторитетного каталога; при отсутствии сервер атомарно создаёт роль агента
 	RoleDefinitionRef *OpaqueRef `json:"roleDefinitionRef,omitempty"`
@@ -14944,13 +14948,15 @@ type ArtifactRevisionPage struct {
 
 // ArtifactScanningSettings defines model for ArtifactScanningSettings.
 type ArtifactScanningSettings struct {
-	AllowedMirrors     *[]string                             `json:"allowedMirrors,omitempty"`
-	ArtifactMode       *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
-	MirrorUrl          *string                               `json:"mirrorUrl,omitempty"`
-	ObservedVersion    *int64                                `json:"observedVersion,omitempty"`
-	ScanTimeoutSeconds *int                                  `json:"scanTimeoutSeconds,omitempty"`
-	Unavailable        *bool                                 `json:"unavailable,omitempty"`
-	Version            *int64                                `json:"version,omitempty"`
+	AllowedMirrors       *[]string                             `json:"allowedMirrors,omitempty"`
+	ArtifactMode         *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
+	DeliverySizeLimitMib *int32                                `json:"deliverySizeLimitMib,omitempty"`
+	FileSizeLimitMib     *int32                                `json:"fileSizeLimitMib,omitempty"`
+	MirrorUrl            *string                               `json:"mirrorUrl,omitempty"`
+	ObservedVersion      *int64                                `json:"observedVersion,omitempty"`
+	ScanTimeoutSeconds   *int                                  `json:"scanTimeoutSeconds,omitempty"`
+	Unavailable          *bool                                 `json:"unavailable,omitempty"`
+	Version              *int64                                `json:"version,omitempty"`
 }
 
 // ArtifactScanningSettingsArtifactMode defines model for ArtifactScanningSettings.ArtifactMode.
@@ -21632,9 +21638,11 @@ type SearchServiceStatusState string
 
 // SetArtifactScanningRequest defines model for SetArtifactScanningRequest.
 type SetArtifactScanningRequest struct {
-	ArtifactMode       SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
-	MirrorUrl          string                                 `json:"mirrorUrl"`
-	ScanTimeoutSeconds int                                    `json:"scanTimeoutSeconds"`
+	ArtifactMode         SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
+	DeliverySizeLimitMib *int32                                 `json:"deliverySizeLimitMib,omitempty"`
+	FileSizeLimitMib     *int32                                 `json:"fileSizeLimitMib,omitempty"`
+	MirrorUrl            string                                 `json:"mirrorUrl"`
+	ScanTimeoutSeconds   int                                    `json:"scanTimeoutSeconds"`
 }
 
 // SetArtifactScanningRequestArtifactMode defines model for SetArtifactScanningRequest.ArtifactMode.

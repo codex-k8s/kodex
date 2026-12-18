@@ -56,3 +56,29 @@ func (repository *Repository) UpdateArtifactScanning(ctx context.Context, princi
 	}
 	return repository.clamavSettings.Update(ctx, spec, *mutation.ExpectedVersion, current.actorID, mutation.IdempotencyKey)
 }
+
+// systemFileLimits reads the authoritative settings on every admission. Only a deployment without the settings store uses fixed defaults.
+// systemFileLimits при каждом допуске читает действующие настройки. Фиксированные значения применяются только без хранилища настроек.
+func (repository *Repository) systemFileLimits(ctx context.Context) (fileMib, deliveryMib int32, err error) {
+	if repository.clamavSettings == nil {
+		return clamavsettings.MaximumFileMib, clamavsettings.MaximumDeliveryMib, nil
+	}
+	settings, err := repository.clamavSettings.Get(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	return settings.FileSizeLimitMib, settings.DeliverySizeLimitMib, nil
+}
+
+// enforceUploadSize checks one verified file before object storage and again before committing a new artifact, preserving authorized receipt replay.
+// enforceUploadSize проверяет размер одного файла до записи объекта и повторно перед созданием артефакта, сохраняя разрешённый повтор квитанции.
+func (repository *Repository) enforceUploadSize(ctx context.Context, size int64) error {
+	fileMib, _, err := repository.systemFileLimits(ctx)
+	if err != nil {
+		return err
+	}
+	if exceedsFileLimit(size, fileMib, 0) {
+		return errs.ErrFileSizeLimitExceeded
+	}
+	return nil
+}

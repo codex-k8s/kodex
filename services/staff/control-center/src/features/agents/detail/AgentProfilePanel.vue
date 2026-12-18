@@ -33,6 +33,7 @@ const emit = defineEmits<{
 }>();
 const { locale } = useI18n();
 const copy = computed(() => agentDetailCopy(locale.value));
+const profileValid = ref(false);
 const avatarInputId = useId();
 const fileInput = ref<HTMLInputElement>();
 const avatarProblem = ref("");
@@ -129,6 +130,8 @@ function confirmAvatarRemoval(): void {
 
     <form class="profile-panel__form" @submit.prevent="emit('save')">
       <AgentProfileFields
+        with-limits
+        @valid="profileValid = $event"
         :model-value="modelValue"
         :disabled="!canEdit || busy"
         @update:model-value="emit('update:modelValue', $event)"
@@ -192,10 +195,10 @@ function confirmAvatarRemoval(): void {
         >
           {{ avatarProblem }}
         </p>
-        <code v-if="avatarAsset.state === 'UNAVAILABLE'">
-          {{ avatarAsset.code }}: {{ $t("states.UNAVAILABLE") }} ·
+        <p v-if="avatarAsset.state === 'UNAVAILABLE'">
+          {{ $t("states.UNAVAILABLE") }} ·
           {{ avatarAsset.reason }}
-        </code>
+        </p>
       </section>
       <div v-if="canEdit" class="profile-panel__actions field--wide">
         <span v-if="dirty" class="profile-panel__dirty">
@@ -204,13 +207,7 @@ function confirmAvatarRemoval(): void {
         <button
           class="button button--primary"
           type="submit"
-          :disabled="
-            busy ||
-            !dirty ||
-            !modelValue.name.trim() ||
-            !modelValue.purpose.trim() ||
-            !modelValue.roleDescription.trim()
-          "
+          :disabled="busy || !dirty || !profileValid"
         >
           {{ copy.profile.save }}
         </button>

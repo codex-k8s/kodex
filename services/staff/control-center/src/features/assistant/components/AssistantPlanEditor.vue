@@ -1404,17 +1404,14 @@ function snapshot(value: string): Record<string, unknown> {
 function validationProblemLabel(problem: string): string {
   const match = /^operation-(\d+)-(.+)$/.exec(problem);
   if (!match) {
-    return t("assistant.planEditor.validationProblems.unknown", {
-      code: problem,
-    });
+    return t("assistant.planEditor.validationProblems.unknown");
   }
   const operation = match[1] ?? "?";
   const reason = match[2] ?? "";
   const key = validationProblemKeys[reason];
-  if (!key) {
+  if (!key || !Object.hasOwn(validationProblemKeys, reason)) {
     return t("assistant.planEditor.validationProblems.unknownOperation", {
       operation,
-      code: problem,
     });
   }
   return t(`assistant.planEditor.validationProblems.${key}`, { operation });

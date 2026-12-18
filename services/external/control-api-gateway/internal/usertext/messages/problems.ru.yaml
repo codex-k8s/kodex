@@ -162,6 +162,8 @@ STOPPING:
   other: Сервис перезапускается; подключитесь снова через несколько секунд
 PAYLOAD_TOO_LARGE:
   other: Загружаемые данные слишком велики
+FILE_SIZE_LIMIT_EXCEEDED:
+  other: Размер файла превышает установленное ограничение
 CONTENT_LENGTH_REQUIRED:
   other: Не удалось определить размер загружаемых данных
 CONTENT_LENGTH_MISMATCH:

@@ -1380,6 +1380,8 @@ export type InstructionVersionPage = {
 };
 
 export type Agent = {
+    fileSizeLimitMib?: number;
+    deliverySizeLimitMib?: number;
     ref: OpaqueRef;
     version: number;
     projectRef: OpaqueRef;
@@ -1422,6 +1424,8 @@ export type AgentInstructionsBinding = {
 };
 
 export type AgentInput = {
+    fileSizeLimitMib?: number;
+    deliverySizeLimitMib?: number;
     name: string;
     purpose: string;
     roleDescription: string;
@@ -6450,6 +6454,8 @@ export type SetSearchServiceRequest = {
 };
 
 export type ArtifactScanningSettings = {
+    fileSizeLimitMib?: number;
+    deliverySizeLimitMib?: number;
     mirrorUrl?: string;
     artifactMode?: 'required' | 'disabled';
     scanTimeoutSeconds?: number;
@@ -6460,6 +6466,8 @@ export type ArtifactScanningSettings = {
 };
 
 export type SetArtifactScanningRequest = {
+    fileSizeLimitMib?: number;
+    deliverySizeLimitMib?: number;
     mirrorUrl: string;
     artifactMode: 'required' | 'disabled';
     scanTimeoutSeconds: number;

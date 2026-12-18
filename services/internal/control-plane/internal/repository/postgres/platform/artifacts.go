@@ -136,6 +136,9 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	} else {
 		runID = nil
 	}
+	if err := repository.enforceUploadSize(ctx, input.SizeBytes); err != nil {
+		return entity.Artifact{}, err
+	}
 	receiptRef, _ := newRef("obj")
 	var item entity.Artifact
 	err = tx.QueryRow(ctx, queryArtifactsUploadartifactInsertArtifactsRefProjectIdFileName, ref, scope.organizationID, projectID, runID, fileName, input.MediaType, input.SizeBytes, input.Digest, input.ScanState, receiptRef, input.PreviewState, scope.actorID).Scan(&item.Ref, &item.FileName, &item.MediaType, &item.SizeBytes, &item.Digest, &item.ScanState, &item.PreviewState, &item.Revision, &item.Version, &item.CreatedAt, &item.CurrentRevisionRef)
@@ -407,6 +410,9 @@ func (repository *Repository) preflightArtifactUpload(
 			scope.organizationID, projectID, input.RunRef).Scan(&runID, &rootRunID, &runRef, &sessionRef); err != nil {
 			return nil, errs.ErrNotFound
 		}
+	}
+	if err := repository.enforceUploadSize(ctx, input.SizeBytes); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, errs.ErrConflict

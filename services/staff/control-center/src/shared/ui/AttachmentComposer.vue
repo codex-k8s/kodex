@@ -19,6 +19,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 
 import {
   createAttachmentArtifactLoader,
@@ -37,6 +38,7 @@ import type {
   AttachmentSetPurpose,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
+import { artifactProblemKey } from "@/shared/api/artifact-upload";
 import { useTabValue } from "@/shared/lib/tab-state";
 import AsyncEntityPicker, {
   type AsyncEntityPickerLabels,
@@ -90,6 +92,7 @@ const emit = defineEmits<{
 }>();
 
 const { locale, t } = useI18n();
+const problemMessage = useProblemMessage();
 const input = ref<HTMLInputElement>();
 const folderInput = ref<HTMLInputElement>();
 const folderSupported =
@@ -211,7 +214,11 @@ const queue = createAttachmentUploadQueue({
     const scanState = attachmentTerminalScanState(error);
     if (scanState === "FAILED") return t("attachments.scanFailed");
     if (scanState === "QUARANTINED") return t("attachments.quarantinedReplace");
-    return asProblem(error).detail || t("attachments.uploadFailed");
+    const problem = asProblem(error);
+    const key = artifactProblemKey(problem);
+    return key
+      ? t(key)
+      : problemMessage(problem.code, "attachments.uploadFailed");
   },
 });
 const { items, state: uploadState } = queue;
@@ -391,11 +398,12 @@ const state = computed<AttachmentComposerState>(() => ({
     ? { attachmentSetRef: draftState.value.attachmentSet.ref }
     : {}),
 }));
-const syncError = computed(() =>
-  draftState.value.error
-    ? asProblem(draftState.value.error).detail || t("attachments.syncFailed")
-    : "",
-);
+const syncError = computed(() => {
+  if (!draftState.value.error) return "";
+  const problem = asProblem(draftState.value.error);
+  const key = artifactProblemKey(problem);
+  return key ? t(key) : problemMessage(problem.code, "attachments.syncFailed");
+});
 const existingPickerLabels = computed<AsyncEntityPickerLabels>(() => ({
   label: t("attachments.existing.label"),
   searchPlaceholder: t("attachments.existing.search"),
@@ -1011,11 +1019,9 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     <p v-if="state.overLimit" class="attachment-composer__limit" role="alert">
       {{
         t(
-          !chat
-            ? "attachments.aggregateLimit"
-            : workMessage
-              ? "attachments.activeLimit"
-              : "attachments.chatLimit",
+          workMessage
+            ? "attachments.activeLimit"
+            : "attachments.aggregateLimit",
         )
       }}
     </p>

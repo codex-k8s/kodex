@@ -16,6 +16,8 @@ SET name = $4,
               AND role.lifecycle = 'ACTIVE'
         )
     END,
+    file_size_limit_mib = COALESCE($10::integer, a.file_size_limit_mib),
+    delivery_size_limit_mib = COALESCE($11::integer, a.delivery_size_limit_mib),
     version = version + 1,
     updated_at = clock_timestamp()
 WHERE a.organization_id = $1::uuid
@@ -23,4 +25,4 @@ WHERE a.organization_id = $1::uuid
   AND a.version = $3
   AND a.system_key IS NULL
 RETURNING a.project_id::text, a.ref, a.name, a.purpose, a.role_description, a.avatar_url,
-          a.state, a.enabled, a.version, a.created_at, a.updated_at
+          a.state, a.enabled, a.version, a.created_at, a.updated_at, file_size_limit_mib, delivery_size_limit_mib

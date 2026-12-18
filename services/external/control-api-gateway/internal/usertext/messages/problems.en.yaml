@@ -162,6 +162,8 @@ STOPPING:
   other: The service is restarting; reconnect shortly
 PAYLOAD_TOO_LARGE:
   other: The uploaded data is too large
+FILE_SIZE_LIMIT_EXCEEDED:
+  other: The file exceeds the configured size limit
 CONTENT_LENGTH_REQUIRED:
   other: The uploaded data size is unavailable
 CONTENT_LENGTH_MISMATCH:

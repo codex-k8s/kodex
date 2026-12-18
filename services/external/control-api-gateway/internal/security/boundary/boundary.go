@@ -384,6 +384,22 @@ func (boundary *Boundary) Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(writer, request.WithContext(ctx))
 			return
 		}
+		if isArtifactUpload(request) {
+			end := time.Now().Add(artifactUploadTimeout)
+			if identity.ExpiresAt.Before(end) {
+				end = identity.ExpiresAt
+			}
+			upload, cancel := context.WithDeadline(ctx, end)
+			defer cancel()
+			end, _ = upload.Deadline()
+			request = request.WithContext(upload)
+			request.Body = &artifactUploadBody{
+				ReadCloser: request.Body, controller: http.NewResponseController(writer),
+				idle: boundary.timeout, deadline: end,
+			}
+			next.ServeHTTP(writer, request)
+			return
+		}
 		deadline, cancel := context.WithTimeout(ctx, boundary.timeout)
 		defer cancel()
 		next.ServeHTTP(writer, request.WithContext(deadline))

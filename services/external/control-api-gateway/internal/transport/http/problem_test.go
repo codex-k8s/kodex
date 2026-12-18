@@ -272,3 +272,43 @@ func rpcStatusWithErrorInfo(t *testing.T, code codes.Code, domain, reason string
 	}
 	return value.Err()
 }
+
+// TestWriteRPCProblemFileSizeLimit verifies that only trusted size errors suppress automatic rate-limit retries.
+// TestWriteRPCProblemFileSizeLimit проверяет, что только доверенный отказ по размеру исключает повтор по ограничению частоты.
+func TestWriteRPCProblemFileSizeLimit(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, domain string
+		code         codes.Code
+		metadata     map[string]string
+		wantStatus   int
+		wantReason   string
+	}{
+		{"configured", controlPlaneErrorDomain, codes.ResourceExhausted, nil, http.StatusRequestEntityTooLarge, "FILE_SIZE_LIMIT_EXCEEDED"},
+		{"wrong-domain", "untrusted.example", codes.ResourceExhausted, nil, http.StatusTooManyRequests, "RATE_LIMITED"},
+		{"wrong-status", controlPlaneErrorDomain, codes.FailedPrecondition, nil, http.StatusConflict, "STATE_CONFLICT"},
+		{"unexpected-metadata", controlPlaneErrorDomain, codes.ResourceExhausted, map[string]string{"extra": "private-input"}, http.StatusTooManyRequests, "RATE_LIMITED"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rpc, err := status.New(test.code, "private-input").WithDetails(&errdetails.ErrorInfo{
+				Domain: test.domain, Reason: fileSizeLimitReason, Metadata: test.metadata,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recorder := httptest.NewRecorder()
+			writeRPCProblem(recorder, rpc.Err())
+			var body struct {
+				Code      string `json:"code"`
+				Retryable bool   `json:"retryable"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			wantRetry := test.wantStatus == http.StatusTooManyRequests
+			if recorder.Code != test.wantStatus || body.Code != test.wantReason || body.Retryable != wantRetry || (recorder.Header().Get("Retry-After") != "") != wantRetry || strings.Contains(recorder.Body.String(), "private-input") {
+				t.Fatalf("unexpected file size error: HTTP %d code %q, retryable %t", recorder.Code, body.Code, body.Retryable)
+			}
+		})
+	}
+}

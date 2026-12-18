@@ -14,6 +14,7 @@ func (server *Server) SetArtifactScanning(ctx context.Context, request *controlp
 	return queryResponse(ctx, controlplanev1.PlatformCommandService_SetArtifactScanning_FullMethodName, func(p value.Principal) (*controlplanev1.SetArtifactScanningResponse, error) {
 		settings, err := server.service.UpdateArtifactScanning(ctx, p, mutation(request.GetMutation()), entity.ArtifactScanningSpec{
 			MirrorURL: request.GetMirrorUrl(), ArtifactMode: request.GetArtifactMode(), ScanTimeoutSeconds: request.GetScanTimeoutSeconds(),
+			FileSizeLimitMib: request.GetFileSizeLimitMib(), DeliverySizeLimitMib: request.GetDeliverySizeLimitMib(),
 		})
 		if err != nil {
 			return nil, err
@@ -30,6 +31,7 @@ func castArtifactScanning(settings entity.ArtifactScanningSettings) *controlplan
 	}
 	return &controlplanev1.ArtifactScanningSettings{
 		MirrorUrl: settings.MirrorURL, ArtifactMode: settings.ArtifactMode, ScanTimeoutSeconds: settings.ScanTimeoutSeconds,
+		FileSizeLimitMib: settings.FileSizeLimitMib, DeliverySizeLimitMib: settings.DeliverySizeLimitMib,
 		Version: settings.Version, ObservedVersion: settings.ObservedVersion, AllowedMirrors: settings.Mirrors,
 	}
 }

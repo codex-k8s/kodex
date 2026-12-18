@@ -197,7 +197,10 @@ func (repository *Repository) resolveWorkMessageAttachmentSet(ctx context.Contex
 	if err != nil || itemCount != set.ItemCount {
 		return output, "", errs.ErrUnavailable
 	}
-	if set.ItemCount > runtimecontract.MaximumSessionDeliveryAttachments || set.TotalSizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes {
+	if set.TotalSizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes {
+		return output, "", errs.ErrFileSizeLimitExceeded
+	}
+	if set.ItemCount > runtimecontract.MaximumSessionDeliveryAttachments {
 		return output, workMessageAttachmentFormatUnsupported, nil
 	}
 	output.id, output.count = set.ID, set.ItemCount
@@ -231,7 +234,7 @@ func resolveWorkMessageAttachmentAgent(ctx context.Context, tx pgx.Tx, organizat
 // immutable versions. A missing item rejects delivery of the entire message to this session.
 // loadWorkMessageAttachmentPins выбирает доступные автору и участнику неизменяемые версии.
 // Отсутствие хотя бы одного файла исключает доставку всего сообщения сессии.
-func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationID, agentID string, set workMessageAttachmentSet) ([]workMessageAttachmentFile, string, error) {
+func (repository *Repository) loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationID, agentID string, set workMessageAttachmentSet) ([]workMessageAttachmentFile, string, error) {
 	if set.id == "" {
 		return nil, "", nil
 	}
@@ -251,6 +254,10 @@ func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationI
 	if set.count <= 0 || set.count > runtimecontract.MaximumSessionDeliveryAttachments {
 		return nil, workMessageAttachmentFormatUnsupported, nil
 	}
+	fileLimit, deliveryLimit, err := repository.systemFileLimits(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	arguments["agent_id"] = agentID
 	rows, err := tx.Query(ctx, workMessageAttachmentFiles, arguments)
 	if err != nil {
@@ -262,7 +269,8 @@ func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationI
 	for rows.Next() {
 		var file workMessageAttachmentFile
 		var digest string
-		if rows.Scan(&file.Ref, &file.Name, &file.MediaType, &digest, &file.SizeBytes, &file.key, &file.version, &file.etag) != nil {
+		var fileMib, deliveryMib int32
+		if rows.Scan(&file.Ref, &file.Name, &file.MediaType, &digest, &file.SizeBytes, &file.key, &file.version, &file.etag, &fileMib, &deliveryMib) != nil {
 			return nil, "", errs.ErrUnavailable
 		}
 		normalized, ok := runtimecontract.NormalizeDocumentMediaType(file.Name, file.MediaType)
@@ -270,6 +278,9 @@ func loadWorkMessageAttachmentPins(ctx context.Context, tx pgx.Tx, organizationI
 			return nil, workMessageAttachmentFormatUnsupported, nil
 		}
 		total += file.SizeBytes
+		if exceedsFileLimit(file.SizeBytes, fileLimit, fileMib) || exceedsFileLimit(total, deliveryLimit, deliveryMib) {
+			return nil, "FILE_SIZE_LIMIT_EXCEEDED", nil
+		}
 		file.MediaType = normalized
 		file.SHA256 = strings.TrimPrefix(digest, "sha256:")
 		files = append(files, file)

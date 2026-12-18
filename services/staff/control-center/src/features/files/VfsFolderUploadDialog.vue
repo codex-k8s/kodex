@@ -7,6 +7,10 @@ import type {
   VfsUploadTarget,
 } from "@/shared/api/generated/openapi/types.gen";
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import {
+  maximumUploadBytes,
+  fileSizeLimitProblem,
+} from "@/shared/api/artifact-upload";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -51,10 +55,15 @@ const targetVersion = ref(props.target.targetVersion);
 let request: AbortController | undefined;
 function selectFiles(event: Event): void {
   const input = event.target as HTMLInputElement;
-  rows.value = Array.from(input.files ?? []).map((file) => ({
-    file,
-    state: "READY",
-  }));
+  rows.value = Array.from(input.files ?? []).map((file) =>
+    file.size > maximumUploadBytes
+      ? {
+          file,
+          state: "FAILED",
+          problem: fileSizeLimitProblem(),
+        }
+      : { file, state: "READY" },
+  );
 }
 function stateLabel(state: State): string {
   const labels = ru.value

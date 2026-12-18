@@ -301,7 +301,7 @@ describe("loadArtifactPage", () => {
     expect(xhr).toMatchObject({
       body: file,
       method: "POST",
-      timeout: 30_000,
+      timeout: 310_000,
       url: "https://kodex.test/api/v1/projects/project_sales/artifacts",
       withCredentials: true,
     });
@@ -321,6 +321,23 @@ describe("loadArtifactPage", () => {
         ["X-Kodex-Project-ID", "project_sales"],
       ]),
     );
+  });
+
+  it("отличает таймаут загрузки от отказа по размеру", async () => {
+    vi.stubGlobal("XMLHttpRequest", FakeXMLHttpRequest);
+    const pending = uploadArtifactItem(
+      "project_sales",
+      new File(["a"], "a.pdf"),
+      {
+        signal: new AbortController().signal,
+        onProgress: vi.fn(),
+      },
+    );
+    FakeXMLHttpRequest.latest?.ontimeout?.();
+    await expect(pending).rejects.toMatchObject({
+      code: "ARTIFACT_UPLOAD_TIMEOUT",
+      retryable: true,
+    });
   });
 
   it("выполняет lifecycle-команды с OCC и mutation headers", async () => {

@@ -1,5 +1,9 @@
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import {
+  artifactUploadProblem,
+  artifactUploadTimeoutMs,
+} from "@/shared/api/artifact-upload";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 import { requestSignal } from "@/shared/api/client";
 import {
@@ -121,6 +125,7 @@ export async function uploadCleanAttachmentArtifact(
   request: AttachmentUploadRequest,
 ): Promise<Artifact> {
   assertAttachmentScope(projectRef, purpose);
+  const signal = requestSignal(request.signal, artifactUploadTimeoutMs);
   const uploaded = (
     await mutate(
       (headers) =>
@@ -134,7 +139,7 @@ export async function uploadCleanAttachmentArtifact(
                 "X-File-Name": utf8HeaderValue(file.name),
                 "Content-Type": file.type || "application/octet-stream",
               },
-              signal: requestSignal(request.signal),
+              signal,
             })
           : uploadOrganizationArtifact({
               body: file,
@@ -144,11 +149,13 @@ export async function uploadCleanAttachmentArtifact(
                 "X-File-Name": utf8HeaderValue(file.name),
                 "Content-Type": file.type || "application/octet-stream",
               },
-              signal: requestSignal(request.signal),
+              signal,
             }),
       undefined,
       request.idempotencyKey,
-    )
+    ).catch((error: unknown) => {
+      throw artifactUploadProblem(error, signal);
+    })
   ).data;
   request.onProgress({ loadedBytes: file.size, totalBytes: file.size });
   if (!artifactContentAdmitted(uploaded.scanState)) request.onScanning();

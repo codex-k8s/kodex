@@ -80,7 +80,7 @@ func (repository *Repository) AuthorizeSessionDeliveries(ctx context.Context, pr
 		if reason != "" {
 			return errs.ErrForbidden
 		}
-		if _, reason, err := loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set); err != nil {
+		if _, reason, err := repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set); err != nil {
 			return err
 		} else if reason != "" {
 			return errs.ErrForbidden

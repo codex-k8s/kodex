@@ -1,4 +1,8 @@
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
+import {
+  artifactUploadProblem,
+  artifactUploadTimeoutMs,
+} from "@/shared/api/artifact-upload";
 import { requestSignal } from "@/shared/api/client";
 import {
   changeArtifactBinding,
@@ -165,7 +169,7 @@ function uploadArtifactRequest(
       url.searchParams.set("folderPath", request.folderPath);
     xhr.open("POST", url.toString());
     xhr.withCredentials = true;
-    xhr.timeout = runtimeConfig().requestTimeoutMs;
+    xhr.timeout = artifactUploadTimeoutMs;
     xhr.setRequestHeader("Accept", "application/json");
     xhr.setRequestHeader("Accept-Language", currentLocale());
     xhr.setRequestHeader(
@@ -209,7 +213,14 @@ function uploadArtifactRequest(
         error: { code: "ARTIFACT_UPLOAD_FAILED", retryable: true, status: 0 },
       });
     };
-    xhr.ontimeout = xhr.onerror;
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(
+        artifactUploadProblem(
+          new DOMException("Artifact upload timed out", "TimeoutError"),
+        ),
+      );
+    };
     xhr.onabort = () => {
       cleanup();
       reject(new DOMException("Artifact upload was cancelled", "AbortError"));
@@ -296,7 +307,9 @@ export async function uploadArtifactItem(
   return (
     await mutate((headers) =>
       uploadArtifactRequest(projectRef, file, headers, request),
-    )
+    ).catch((error: unknown) => {
+      throw artifactUploadProblem(error);
+    })
   ).data;
 }
 

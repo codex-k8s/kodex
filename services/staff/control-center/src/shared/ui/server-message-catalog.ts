@@ -388,6 +388,10 @@ export const serverTokenTranslations = {
     "Входные данные превышают допустимый размер",
     "Runtime input exceeds the size limit",
   ],
+  FILE_SIZE_LIMIT_EXCEEDED: [
+    "Файл слишком большой. Отправьте файл меньшего размера или попросите администратора увеличить лимит.",
+    "The file is too large. Send a smaller file or ask an administrator to raise the limit.",
+  ],
   RUNTIME_ARTIFACT_INVALID: [
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",

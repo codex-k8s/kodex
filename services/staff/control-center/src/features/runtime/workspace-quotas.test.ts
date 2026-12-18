@@ -39,7 +39,8 @@ describe("Настройка квот результатов", () => {
       quotaWarnings({
         ...limits,
         resultCount: 9998,
-        resultTotalBytes: 16 << 20,
+        resultFileBytes: 512 << 20,
+        resultTotalBytes: 1 << 30,
       }),
     ).toEqual([]);
     expect(
@@ -51,7 +52,10 @@ describe("Настройка квот результатов", () => {
       }),
     ).toEqual(["aboveTransport", "aboveTotal"]);
     expect(
-      quotaWarnings({ ...limits, resultFileBytes: (16 << 20) + 1 }),
+      quotaWarnings({ ...limits, resultFileBytes: (512 << 20) + 1 }),
+    ).toEqual(["aboveTransport"]);
+    expect(
+      quotaWarnings({ ...limits, resultTotalBytes: (1 << 30) + 1 }),
     ).toEqual(["aboveTransport"]);
   });
   it("показывает пользователю и настроенные, и отсутствующие квоты", async () => {
@@ -69,7 +73,8 @@ describe("Настройка квот результатов", () => {
       "pdf,xlsx",
       "Без квоты",
       "9 998 файлов",
-      "16 МиБ",
+      "512 МиБ",
+      "1 ГиБ",
     ])
       expect(html).toContain(label);
   });

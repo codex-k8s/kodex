@@ -36,11 +36,9 @@ export function attachmentLimits(
   purpose: AttachmentSetPurpose,
   workMessage: boolean,
 ) {
-  if (purpose === "OWNER_GATE_MESSAGE")
-    return { bytes: attachmentAggregateLimitBytes, count: Infinity };
-  return workMessage
-    ? { bytes: 64 * 1024, count: 8 }
-    : { bytes: 8 * 1024 * 1024, count: Infinity };
+  return purpose === "SESSION_TURN" && workMessage
+    ? { bytes: 8 * 1024 * 1024, count: 8 }
+    : { bytes: attachmentAggregateLimitBytes, count: Infinity };
 }
 
 export type AttachmentUploadState =

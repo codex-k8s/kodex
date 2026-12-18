@@ -10243,6 +10243,8 @@ type Agent struct {
 	Avatar                *AgentAvatar              `protobuf:"bytes,22,opt,name=avatar,proto3" json:"avatar,omitempty"`
 	InstructionBinding    *AgentInstructionsBinding `protobuf:"bytes,23,opt,name=instruction_binding,json=instructionBinding,proto3" json:"instruction_binding,omitempty"`
 	CurrentRunRef         string                    `protobuf:"bytes,24,opt,name=current_run_ref,json=currentRunRef,proto3" json:"current_run_ref,omitempty"`
+	FileSizeLimitMib      int32                     `protobuf:"varint,25,opt,name=file_size_limit_mib,json=fileSizeLimitMib,proto3" json:"file_size_limit_mib,omitempty"`
+	DeliverySizeLimitMib  int32                     `protobuf:"varint,26,opt,name=delivery_size_limit_mib,json=deliverySizeLimitMib,proto3" json:"delivery_size_limit_mib,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -10443,6 +10445,20 @@ func (x *Agent) GetCurrentRunRef() string {
 		return x.CurrentRunRef
 	}
 	return ""
+}
+
+func (x *Agent) GetFileSizeLimitMib() int32 {
+	if x != nil {
+		return x.FileSizeLimitMib
+	}
+	return 0
+}
+
+func (x *Agent) GetDeliverySizeLimitMib() int32 {
+	if x != nil {
+		return x.DeliverySizeLimitMib
+	}
+	return 0
 }
 
 type AgentInstructionsBinding struct {
@@ -25302,18 +25318,20 @@ func (x *GetAgentResponse) GetAgent() *Agent {
 }
 
 type CreateAgentRequest struct {
-	state               protoimpl.MessageState `protogen:"open.v1"`
-	Mutation            *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	ProjectRef          string                 `protobuf:"bytes,2,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
-	Name                string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Purpose             string                 `protobuf:"bytes,4,opt,name=purpose,proto3" json:"purpose,omitempty"`
-	RoleDescription     string                 `protobuf:"bytes,5,opt,name=role_description,json=roleDescription,proto3" json:"role_description,omitempty"`
-	AvatarUrl           string                 `protobuf:"bytes,6,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
-	RuntimeRef          string                 `protobuf:"bytes,7,opt,name=runtime_ref,json=runtimeRef,proto3" json:"runtime_ref,omitempty"`
-	InitialInstructions string                 `protobuf:"bytes,8,opt,name=initial_instructions,json=initialInstructions,proto3" json:"initial_instructions,omitempty"`
-	RoleDefinitionRef   string                 `protobuf:"bytes,9,opt,name=role_definition_ref,json=roleDefinitionRef,proto3" json:"role_definition_ref,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Mutation             *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	ProjectRef           string                 `protobuf:"bytes,2,opt,name=project_ref,json=projectRef,proto3" json:"project_ref,omitempty"`
+	Name                 string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Purpose              string                 `protobuf:"bytes,4,opt,name=purpose,proto3" json:"purpose,omitempty"`
+	RoleDescription      string                 `protobuf:"bytes,5,opt,name=role_description,json=roleDescription,proto3" json:"role_description,omitempty"`
+	AvatarUrl            string                 `protobuf:"bytes,6,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
+	RuntimeRef           string                 `protobuf:"bytes,7,opt,name=runtime_ref,json=runtimeRef,proto3" json:"runtime_ref,omitempty"`
+	InitialInstructions  string                 `protobuf:"bytes,8,opt,name=initial_instructions,json=initialInstructions,proto3" json:"initial_instructions,omitempty"`
+	RoleDefinitionRef    string                 `protobuf:"bytes,9,opt,name=role_definition_ref,json=roleDefinitionRef,proto3" json:"role_definition_ref,omitempty"`
+	FileSizeLimitMib     *int32                 `protobuf:"varint,10,opt,name=file_size_limit_mib,json=fileSizeLimitMib,proto3,oneof" json:"file_size_limit_mib,omitempty"`
+	DeliverySizeLimitMib *int32                 `protobuf:"varint,11,opt,name=delivery_size_limit_mib,json=deliverySizeLimitMib,proto3,oneof" json:"delivery_size_limit_mib,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *CreateAgentRequest) Reset() {
@@ -25409,6 +25427,20 @@ func (x *CreateAgentRequest) GetRoleDefinitionRef() string {
 	return ""
 }
 
+func (x *CreateAgentRequest) GetFileSizeLimitMib() int32 {
+	if x != nil && x.FileSizeLimitMib != nil {
+		return *x.FileSizeLimitMib
+	}
+	return 0
+}
+
+func (x *CreateAgentRequest) GetDeliverySizeLimitMib() int32 {
+	if x != nil && x.DeliverySizeLimitMib != nil {
+		return *x.DeliverySizeLimitMib
+	}
+	return 0
+}
+
 type CreateAgentResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Agent         *Agent                 `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
@@ -25454,17 +25486,19 @@ func (x *CreateAgentResponse) GetAgent() *Agent {
 }
 
 type UpdateAgentRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Mutation          *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	AgentRef          string                 `protobuf:"bytes,2,opt,name=agent_ref,json=agentRef,proto3" json:"agent_ref,omitempty"`
-	Name              string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Purpose           string                 `protobuf:"bytes,4,opt,name=purpose,proto3" json:"purpose,omitempty"`
-	RoleDescription   string                 `protobuf:"bytes,5,opt,name=role_description,json=roleDescription,proto3" json:"role_description,omitempty"`
-	AvatarUrl         string                 `protobuf:"bytes,6,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
-	RuntimeRef        string                 `protobuf:"bytes,7,opt,name=runtime_ref,json=runtimeRef,proto3" json:"runtime_ref,omitempty"`
-	RoleDefinitionRef string                 `protobuf:"bytes,8,opt,name=role_definition_ref,json=roleDefinitionRef,proto3" json:"role_definition_ref,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Mutation             *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	AgentRef             string                 `protobuf:"bytes,2,opt,name=agent_ref,json=agentRef,proto3" json:"agent_ref,omitempty"`
+	Name                 string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Purpose              string                 `protobuf:"bytes,4,opt,name=purpose,proto3" json:"purpose,omitempty"`
+	RoleDescription      string                 `protobuf:"bytes,5,opt,name=role_description,json=roleDescription,proto3" json:"role_description,omitempty"`
+	AvatarUrl            string                 `protobuf:"bytes,6,opt,name=avatar_url,json=avatarUrl,proto3" json:"avatar_url,omitempty"`
+	RuntimeRef           string                 `protobuf:"bytes,7,opt,name=runtime_ref,json=runtimeRef,proto3" json:"runtime_ref,omitempty"`
+	RoleDefinitionRef    string                 `protobuf:"bytes,8,opt,name=role_definition_ref,json=roleDefinitionRef,proto3" json:"role_definition_ref,omitempty"`
+	FileSizeLimitMib     *int32                 `protobuf:"varint,9,opt,name=file_size_limit_mib,json=fileSizeLimitMib,proto3,oneof" json:"file_size_limit_mib,omitempty"`
+	DeliverySizeLimitMib *int32                 `protobuf:"varint,10,opt,name=delivery_size_limit_mib,json=deliverySizeLimitMib,proto3,oneof" json:"delivery_size_limit_mib,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *UpdateAgentRequest) Reset() {
@@ -25551,6 +25585,20 @@ func (x *UpdateAgentRequest) GetRoleDefinitionRef() string {
 		return x.RoleDefinitionRef
 	}
 	return ""
+}
+
+func (x *UpdateAgentRequest) GetFileSizeLimitMib() int32 {
+	if x != nil && x.FileSizeLimitMib != nil {
+		return *x.FileSizeLimitMib
+	}
+	return 0
+}
+
+func (x *UpdateAgentRequest) GetDeliverySizeLimitMib() int32 {
+	if x != nil && x.DeliverySizeLimitMib != nil {
+		return *x.DeliverySizeLimitMib
+	}
+	return 0
 }
 
 type UpdateAgentResponse struct {
@@ -100475,16 +100523,18 @@ func (*RecordSessionDeliveryResponse) Descriptor() ([]byte, []int) {
 
 // ArtifactScanningSettings shows installation-owned verification policy and observed projection.
 type ArtifactScanningSettings struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	MirrorUrl          string                 `protobuf:"bytes,1,opt,name=mirror_url,json=mirrorUrl,proto3" json:"mirror_url,omitempty"`
-	ArtifactMode       string                 `protobuf:"bytes,2,opt,name=artifact_mode,json=artifactMode,proto3" json:"artifact_mode,omitempty"`
-	ScanTimeoutSeconds int32                  `protobuf:"varint,3,opt,name=scan_timeout_seconds,json=scanTimeoutSeconds,proto3" json:"scan_timeout_seconds,omitempty"`
-	Version            int64                  `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
-	ObservedVersion    int64                  `protobuf:"varint,5,opt,name=observed_version,json=observedVersion,proto3" json:"observed_version,omitempty"`
-	AllowedMirrors     []string               `protobuf:"bytes,6,rep,name=allowed_mirrors,json=allowedMirrors,proto3" json:"allowed_mirrors,omitempty"`
-	Unavailable        bool                   `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	MirrorUrl            string                 `protobuf:"bytes,1,opt,name=mirror_url,json=mirrorUrl,proto3" json:"mirror_url,omitempty"`
+	ArtifactMode         string                 `protobuf:"bytes,2,opt,name=artifact_mode,json=artifactMode,proto3" json:"artifact_mode,omitempty"`
+	ScanTimeoutSeconds   int32                  `protobuf:"varint,3,opt,name=scan_timeout_seconds,json=scanTimeoutSeconds,proto3" json:"scan_timeout_seconds,omitempty"`
+	Version              int64                  `protobuf:"varint,4,opt,name=version,proto3" json:"version,omitempty"`
+	ObservedVersion      int64                  `protobuf:"varint,5,opt,name=observed_version,json=observedVersion,proto3" json:"observed_version,omitempty"`
+	AllowedMirrors       []string               `protobuf:"bytes,6,rep,name=allowed_mirrors,json=allowedMirrors,proto3" json:"allowed_mirrors,omitempty"`
+	Unavailable          bool                   `protobuf:"varint,7,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	FileSizeLimitMib     int32                  `protobuf:"varint,8,opt,name=file_size_limit_mib,json=fileSizeLimitMib,proto3" json:"file_size_limit_mib,omitempty"`
+	DeliverySizeLimitMib int32                  `protobuf:"varint,9,opt,name=delivery_size_limit_mib,json=deliverySizeLimitMib,proto3" json:"delivery_size_limit_mib,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *ArtifactScanningSettings) Reset() {
@@ -100566,14 +100616,30 @@ func (x *ArtifactScanningSettings) GetUnavailable() bool {
 	return false
 }
 
+func (x *ArtifactScanningSettings) GetFileSizeLimitMib() int32 {
+	if x != nil {
+		return x.FileSizeLimitMib
+	}
+	return 0
+}
+
+func (x *ArtifactScanningSettings) GetDeliverySizeLimitMib() int32 {
+	if x != nil {
+		return x.DeliverySizeLimitMib
+	}
+	return 0
+}
+
 type SetArtifactScanningRequest struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	Mutation           *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	MirrorUrl          string                 `protobuf:"bytes,2,opt,name=mirror_url,json=mirrorUrl,proto3" json:"mirror_url,omitempty"`
-	ArtifactMode       string                 `protobuf:"bytes,3,opt,name=artifact_mode,json=artifactMode,proto3" json:"artifact_mode,omitempty"`
-	ScanTimeoutSeconds int32                  `protobuf:"varint,4,opt,name=scan_timeout_seconds,json=scanTimeoutSeconds,proto3" json:"scan_timeout_seconds,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Mutation             *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	MirrorUrl            string                 `protobuf:"bytes,2,opt,name=mirror_url,json=mirrorUrl,proto3" json:"mirror_url,omitempty"`
+	ArtifactMode         string                 `protobuf:"bytes,3,opt,name=artifact_mode,json=artifactMode,proto3" json:"artifact_mode,omitempty"`
+	ScanTimeoutSeconds   int32                  `protobuf:"varint,4,opt,name=scan_timeout_seconds,json=scanTimeoutSeconds,proto3" json:"scan_timeout_seconds,omitempty"`
+	FileSizeLimitMib     int32                  `protobuf:"varint,5,opt,name=file_size_limit_mib,json=fileSizeLimitMib,proto3" json:"file_size_limit_mib,omitempty"`
+	DeliverySizeLimitMib int32                  `protobuf:"varint,6,opt,name=delivery_size_limit_mib,json=deliverySizeLimitMib,proto3" json:"delivery_size_limit_mib,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *SetArtifactScanningRequest) Reset() {
@@ -100630,6 +100696,20 @@ func (x *SetArtifactScanningRequest) GetArtifactMode() string {
 func (x *SetArtifactScanningRequest) GetScanTimeoutSeconds() int32 {
 	if x != nil {
 		return x.ScanTimeoutSeconds
+	}
+	return 0
+}
+
+func (x *SetArtifactScanningRequest) GetFileSizeLimitMib() int32 {
+	if x != nil {
+		return x.FileSizeLimitMib
+	}
+	return 0
+}
+
+func (x *SetArtifactScanningRequest) GetDeliverySizeLimitMib() int32 {
+	if x != nil {
+		return x.DeliverySizeLimitMib
 	}
 	return 0
 }
@@ -101680,7 +101760,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"changed_by\x18\a \x01(\v2\x1c.controlplane.v1.UserSummaryR\tchangedBy\x129\n" +
 	"\n" +
 	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12=\n" +
-	"\fpublished_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vpublishedAt\"\x97\t\n" +
+	"\fpublished_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vpublishedAt\"\xfd\t\n" +
 	"\x05Agent\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12\x1f\n" +
@@ -101709,7 +101789,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x14role_definition_name\x18\x15 \x01(\tR\x12roleDefinitionName\x124\n" +
 	"\x06avatar\x18\x16 \x01(\v2\x1c.controlplane.v1.AgentAvatarR\x06avatar\x12Z\n" +
 	"\x13instruction_binding\x18\x17 \x01(\v2).controlplane.v1.AgentInstructionsBindingR\x12instructionBinding\x12&\n" +
-	"\x0fcurrent_run_ref\x18\x18 \x01(\tR\rcurrentRunRef\"\x87\x01\n" +
+	"\x0fcurrent_run_ref\x18\x18 \x01(\tR\rcurrentRunRef\x12-\n" +
+	"\x13file_size_limit_mib\x18\x19 \x01(\x05R\x10fileSizeLimitMib\x125\n" +
+	"\x17delivery_size_limit_mib\x18\x1a \x01(\x05R\x14deliverySizeLimitMib\"\x87\x01\n" +
 	"\x18AgentInstructionsBinding\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x12!\n" +
@@ -103295,7 +103377,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x0fGetAgentRequest\x12\x1b\n" +
 	"\tagent_ref\x18\x01 \x01(\tR\bagentRef\"@\n" +
 	"\x10GetAgentResponse\x12,\n" +
-	"\x05agent\x18\x01 \x01(\v2\x16.controlplane.v1.AgentR\x05agent\"\xef\x02\n" +
+	"\x05agent\x18\x01 \x01(\v2\x16.controlplane.v1.AgentR\x05agent\"\x93\x04\n" +
 	"\x12CreateAgentRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1f\n" +
 	"\vproject_ref\x18\x02 \x01(\tR\n" +
@@ -103308,9 +103390,14 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vruntime_ref\x18\a \x01(\tR\n" +
 	"runtimeRef\x121\n" +
 	"\x14initial_instructions\x18\b \x01(\tR\x13initialInstructions\x12.\n" +
-	"\x13role_definition_ref\x18\t \x01(\tR\x11roleDefinitionRef\"C\n" +
+	"\x13role_definition_ref\x18\t \x01(\tR\x11roleDefinitionRef\x122\n" +
+	"\x13file_size_limit_mib\x18\n" +
+	" \x01(\x05H\x00R\x10fileSizeLimitMib\x88\x01\x01\x12:\n" +
+	"\x17delivery_size_limit_mib\x18\v \x01(\x05H\x01R\x14deliverySizeLimitMib\x88\x01\x01B\x16\n" +
+	"\x14_file_size_limit_mibB\x1a\n" +
+	"\x18_delivery_size_limit_mib\"C\n" +
 	"\x13CreateAgentResponse\x12,\n" +
-	"\x05agent\x18\x01 \x01(\v2\x16.controlplane.v1.AgentR\x05agent\"\xb8\x02\n" +
+	"\x05agent\x18\x01 \x01(\v2\x16.controlplane.v1.AgentR\x05agent\"\xdc\x03\n" +
 	"\x12UpdateAgentRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1b\n" +
 	"\tagent_ref\x18\x02 \x01(\tR\bagentRef\x12\x12\n" +
@@ -103321,7 +103408,12 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"avatar_url\x18\x06 \x01(\tR\tavatarUrl\x12\x1f\n" +
 	"\vruntime_ref\x18\a \x01(\tR\n" +
 	"runtimeRef\x12.\n" +
-	"\x13role_definition_ref\x18\b \x01(\tR\x11roleDefinitionRef\"C\n" +
+	"\x13role_definition_ref\x18\b \x01(\tR\x11roleDefinitionRef\x122\n" +
+	"\x13file_size_limit_mib\x18\t \x01(\x05H\x00R\x10fileSizeLimitMib\x88\x01\x01\x12:\n" +
+	"\x17delivery_size_limit_mib\x18\n" +
+	" \x01(\x05H\x01R\x14deliverySizeLimitMib\x88\x01\x01B\x16\n" +
+	"\x14_file_size_limit_mibB\x1a\n" +
+	"\x18_delivery_size_limit_mib\"C\n" +
 	"\x13UpdateAgentResponse\x12,\n" +
 	"\x05agent\x18\x01 \x01(\v2\x16.controlplane.v1.AgentR\x05agent\"\x8d\x01\n" +
 	"\x16SetAgentEnabledRequest\x12<\n" +
@@ -109855,7 +109947,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\tnative_id\x18\x06 \x01(\tR\bnativeId\x12\x14\n" +
 	"\x05state\x18\a \x01(\tR\x05state\x12\x16\n" +
 	"\x06reason\x18\b \x01(\tR\x06reason\"\x1f\n" +
-	"\x1dRecordSessionDeliveryResponse\"\xa0\x02\n" +
+	"\x1dRecordSessionDeliveryResponse\"\x86\x03\n" +
 	"\x18ArtifactScanningSettings\x12\x1d\n" +
 	"\n" +
 	"mirror_url\x18\x01 \x01(\tR\tmirrorUrl\x12#\n" +
@@ -109864,13 +109956,17 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\aversion\x18\x04 \x01(\x03R\aversion\x12)\n" +
 	"\x10observed_version\x18\x05 \x01(\x03R\x0fobservedVersion\x12'\n" +
 	"\x0fallowed_mirrors\x18\x06 \x03(\tR\x0eallowedMirrors\x12 \n" +
-	"\vunavailable\x18\a \x01(\bR\vunavailable\"\xd0\x01\n" +
+	"\vunavailable\x18\a \x01(\bR\vunavailable\x12-\n" +
+	"\x13file_size_limit_mib\x18\b \x01(\x05R\x10fileSizeLimitMib\x125\n" +
+	"\x17delivery_size_limit_mib\x18\t \x01(\x05R\x14deliverySizeLimitMib\"\xb6\x02\n" +
 	"\x1aSetArtifactScanningRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1d\n" +
 	"\n" +
 	"mirror_url\x18\x02 \x01(\tR\tmirrorUrl\x12#\n" +
 	"\rartifact_mode\x18\x03 \x01(\tR\fartifactMode\x120\n" +
-	"\x14scan_timeout_seconds\x18\x04 \x01(\x05R\x12scanTimeoutSeconds\"d\n" +
+	"\x14scan_timeout_seconds\x18\x04 \x01(\x05R\x12scanTimeoutSeconds\x12-\n" +
+	"\x13file_size_limit_mib\x18\x05 \x01(\x05R\x10fileSizeLimitMib\x125\n" +
+	"\x17delivery_size_limit_mib\x18\x06 \x01(\x05R\x14deliverySizeLimitMib\"d\n" +
 	"\x1bSetArtifactScanningResponse\x12E\n" +
 	"\bsettings\x18\x01 \x01(\v2).controlplane.v1.ArtifactScanningSettingsR\bsettings\"s\n" +
 	"!RuntimeModelReasoningEffortPolicy\x12'\n" +
@@ -115760,6 +115856,8 @@ func file_controlplane_v1_control_plane_proto_init() {
 	file_controlplane_v1_control_plane_proto_msgTypes[69].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[70].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[71].OneofWrappers = []any{}
+	file_controlplane_v1_control_plane_proto_msgTypes[169].OneofWrappers = []any{}
+	file_controlplane_v1_control_plane_proto_msgTypes[171].OneofWrappers = []any{}
 	file_controlplane_v1_control_plane_proto_msgTypes[257].OneofWrappers = []any{
 		(*UploadArtifactRequest_Metadata)(nil),
 		(*UploadArtifactRequest_Chunk)(nil),

@@ -104,6 +104,15 @@ func TestTransportErrorPreservesAuthenticationBoundary(t *testing.T) {
 	}
 }
 
+// TestTransportFileSizeLimit checks the typed rejection that lets the gateway distinguish file size from rate limiting.
+// TestTransportFileSizeLimit проверяет типизированный отказ для различения размера файла и частоты запросов в шлюзе.
+func TestTransportFileSizeLimit(t *testing.T) {
+	actual := transportError(errs.ErrFileSizeLimitExceeded)
+	if status.Code(actual) != codes.ResourceExhausted || errorInfoReason(actual) != "FILE_SIZE_LIMIT_EXCEEDED" {
+		t.Fatalf("incorrect file size status: %v", actual)
+	}
+}
+
 // TestTransportErrorReportsLaunchImagePreparation preserves the rejection reason through the RPC boundary.
 // TestTransportErrorReportsLaunchImagePreparation проверяет передачу отказа сборки через RPC.
 func TestTransportErrorReportsLaunchImagePreparation(t *testing.T) {

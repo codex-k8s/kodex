@@ -993,6 +993,8 @@ message Agent {
   AgentAvatar avatar = 22;
   AgentInstructionsBinding instruction_binding = 23;
   string current_run_ref = 24;
+  int32 file_size_limit_mib = 25;
+  int32 delivery_size_limit_mib = 26;
 }
 
 message AgentInstructionsBinding {
@@ -2920,6 +2922,8 @@ message CreateAgentRequest {
   string runtime_ref = 7;
   string initial_instructions = 8;
   string role_definition_ref = 9;
+  optional int32 file_size_limit_mib = 10;
+  optional int32 delivery_size_limit_mib = 11;
 }
 message CreateAgentResponse {
   Agent agent = 1;
@@ -2933,6 +2937,8 @@ message UpdateAgentRequest {
   string avatar_url = 6;
   string runtime_ref = 7;
   string role_definition_ref = 8;
+  optional int32 file_size_limit_mib = 9;
+  optional int32 delivery_size_limit_mib = 10;
 }
 message UpdateAgentResponse {
   Agent agent = 1;
@@ -11090,6 +11096,8 @@ message ArtifactScanningSettings {
   int64 observed_version = 5;
   repeated string allowed_mirrors = 6;
   bool unavailable = 7;
+  int32 file_size_limit_mib = 8;
+  int32 delivery_size_limit_mib = 9;
 }
 
 message SetArtifactScanningRequest {
@@ -11097,6 +11105,8 @@ message SetArtifactScanningRequest {
   string mirror_url = 2;
   string artifact_mode = 3;
   int32 scan_timeout_seconds = 4;
+  int32 file_size_limit_mib = 5;
+  int32 delivery_size_limit_mib = 6;
 }
 
 message SetArtifactScanningResponse {

@@ -4,8 +4,8 @@ title: control-api-gateway
 type: service
 status: approved
 owner: developer
-version: 2.1.0
-updated: 2026-09-04
+version: 2.1.1
+updated: 2026-12-18
 ---
 
 # control-api-gateway
@@ -43,6 +43,31 @@ Actor/organization/project/lineage не принимаются из browser payl
 - `POST /api/v1/projects/{projectRef}/speech/transcriptions` принимает одну
   multipart `audio` part до 25 MiB и возвращает текст с безопасным receipt без
   actor, tenant, credential и provider account metadata.
+
+Для загрузки файлов через `POST /api/v1/artifacts` и
+`POST /api/v1/projects/{projectRef}/artifacts` нужен `Content-Length`.
+Шлюз передаёт тело в Control Plane частями до 64 КиБ и проверяет заявленный
+объём. Для непустого файла до 512 МиБ включительно передача, проверка и
+сохранение занимают до пяти минут в пределах срока сессии, токена и
+входящего запроса. Для каждого чтения сохраняется ограничение простоя
+`CONTROL_API_GATEWAY_REQUEST_TIMEOUT` (по умолчанию 15 секунд).
+При превышении транспортного предела шлюз возвращает HTTP 413
+`PAYLOAD_TOO_LARGE`. При превышении настроенного в Control Plane предела
+на один файл он возвращает HTTP 413 `FILE_SIZE_LIMIT_EXCEEDED` без
+автоматического повтора.
+
+Администратор установки задаёт через `PUT /api/v1/administration/artifact-scanning`
+предел одного файла `fileSizeLimitMib` (1–512 МиБ) и суммарный предел досылки
+в активную сессию `deliverySizeLimitMib` (1–8 МиБ). Пропущенные поля сохраняют
+текущие значения. Для установок без сохранённых лимитов действуют 512 и 8 МиБ.
+Control Plane проверяет права администратора и версию перед изменением
+`clamav-owner-settings`. Повтор с тем же ключом и прежней версией возвращает
+сохранённую квитанцию при совпадении пользователя и итоговых настроек.
+Изменение не создаёт события. Сохранённые значения доступны в
+`GET /api/v1/administration`. Допуск к загрузке использует актуальное чтение
+настроек, а `observedVersion` показывает версию локальной проекции сканера.
+Перед первым изменением обновите все реплики Control Plane. Старый код
+отклоняет новые поля в настройках.
 
 STT transport проверяет multipart/media type/declared size до открытия
 защищённого RPC, отправляет chunks не более 64 KiB последовательно и наследует

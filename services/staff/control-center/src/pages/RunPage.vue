@@ -29,6 +29,7 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { useRoute, useRouter } from "vue-router";
 import {
   authoritativeRunRefreshKey,
@@ -163,6 +164,7 @@ const realtime = useRealtimeStore();
 const route = useRoute();
 const router = useRouter();
 const translator = useI18n();
+const problemMessage = useProblemMessage();
 const serverMessage = useServerMessage();
 const runRef = computed(() => String(route.params.runRef));
 const fullChat = computed(() => route.query.chat === "1");
@@ -2623,7 +2625,7 @@ onBeforeUnmount(() => {
             v-if="
               fullChat &&
               streamState?.state === 'offline' &&
-              !streamState.problemTitle
+              !streamState.problemCode
             "
             class="offline-banner"
             role="status"
@@ -2631,11 +2633,16 @@ onBeforeUnmount(() => {
             {{ $t(streamStatusKey) }}
           </div>
           <div
-            v-if="streamState?.problemTitle"
+            v-if="streamState?.problemCode"
             class="offline-banner"
             role="status"
           >
-            {{ streamState.problemTitle }}
+            {{
+              problemMessage(
+                streamState.problemCode,
+                "errors.STREAM_UNAVAILABLE",
+              )
+            }}
           </div>
           <p
             v-if="
@@ -2647,7 +2654,7 @@ onBeforeUnmount(() => {
             class="offline-banner"
             role="status"
           >
-            {{ serverMessage(runListSummary(run) ?? "") }}
+            {{ safeRuntimeText(runListSummary(run)) || $t("errors.runFailed") }}
             <code v-if="chatDebug">{{ run.safeErrorCode }}</code>
           </p>
           <ProblemNotice
@@ -3494,8 +3501,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   margin-bottom: 0;
-  padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
+}
+.run-chat-modal :deep(.modal__header) {
+  padding-bottom: 10px;
 }
 .run-page--chat :deep(.page-header h1),
 .run-chat-modal :deep(.modal__header h2) {
@@ -3509,6 +3518,7 @@ onBeforeUnmount(() => {
 }
 .run-page--chat :deep(.page-header) {
   flex-direction: row;
+  padding-block: 10px;
 }
 .run-page--chat :deep(.page-header__copy) {
   flex: 1 1 0;
@@ -3532,8 +3542,11 @@ onBeforeUnmount(() => {
 .run-page--chat .run-notices {
   position: static;
   flex: none;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   max-height: 22%;
+  padding-inline: var(--page-frame-gutter);
+  overflow-wrap: anywhere;
   overflow: auto;
   overscroll-behavior: contain;
   pointer-events: auto;
@@ -3541,6 +3554,9 @@ onBeforeUnmount(() => {
 }
 .run-page--chat .run-notices > * {
   margin: 0;
+}
+.run-page--chat .run-notices > .offline-banner {
+  padding-block: 8px;
 }
 .run-chat-modal :deep(.modal__body) {
   display: flex;
@@ -3559,7 +3575,7 @@ onBeforeUnmount(() => {
   .run-page--chat :deep(.page-header) {
     flex-wrap: wrap;
     gap: 5px 8px;
-    padding-bottom: 6px;
+    padding-block: 6px;
   }
   .run-page--chat :deep(.page-header__copy) {
     flex-basis: 9rem;

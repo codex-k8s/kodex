@@ -1819,6 +1819,7 @@ test("Ход работы собирает логическую историю �
     const header = page.locator(".page-header");
     await expect(graphLink).toBeInViewport({ ratio: 1 });
     const layout = await header.evaluate((element) => {
+      const style = getComputedStyle(element);
       const centers = Array.from(
         element.querySelectorAll(".status-badge,select,a.icon-button"),
       ).map((item) => {
@@ -1827,10 +1828,14 @@ test("Ход работы собирает логическую историю �
       });
       return {
         centers,
+        paddingTop: parseFloat(style.paddingTop),
+        paddingBottom: parseFloat(style.paddingBottom),
         overflow: element.scrollWidth - element.clientWidth,
         height: element.getBoundingClientRect().height,
       };
     });
+    expect(layout.paddingTop).toBeGreaterThan(0);
+    expect(layout.paddingTop).toBe(layout.paddingBottom);
     expect(layout.centers).toHaveLength(3);
     expect(
       Math.max(...layout.centers) - Math.min(...layout.centers),

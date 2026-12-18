@@ -76,11 +76,11 @@ describe("attachment composer model", () => {
     "SESSION_TURN",
     "ASSISTANT_MESSAGE",
   ] as const)(
-    "для %s ограничивает общий размер восьмью МиБ, учитывая ранее загруженные файлы",
+    "для %s допускает 512 МиБ с учётом ранее загруженных файлов",
     (purpose) => {
       const limits = attachmentLimits(purpose, false);
       const uploaded = attachmentQueueState(
-        stageAttachments([], [file("data.pdf", 8 * 1024 * 1024 - 25)]),
+        stageAttachments([], [file("data.pdf", 512 * 1024 * 1024 - 25)]),
       );
       const existing = {
         name: "plan.docx",
@@ -102,7 +102,7 @@ describe("attachment composer model", () => {
     const existing = Array.from({ length: 8 }, (_, index) => ({
       name: `notes-${String(index)}.md`,
       ref: `file_${String(index)}`,
-      size: 8192,
+      size: 1024 * 1024,
       mediaType: "text/markdown",
     }));
     const queue = attachmentQueueState([]);

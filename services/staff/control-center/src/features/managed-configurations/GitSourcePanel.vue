@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import type {
   IntegrationConnection,
   ManagedConfiguration,
@@ -32,6 +33,7 @@ const props = defineProps<{
 const fieldPrefix = `git-source-${useId()}`;
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const open = ref(false);
 const working = ref(false);
 const awaitingRead = ref(false);
@@ -334,10 +336,11 @@ async function run(
         ><dt>{{ t("gitSource.failure") }}</dt>
         <dd>
           {{
-            source.previewConfigurationVersion ||
-            source.failureCode === "CREDENTIAL_REJECTED"
-              ? t(`gitSource.previewFailure.${source.failureCode}`)
-              : source.failureCode
+            problemMessage(
+              source.failureCode,
+              "errors.syncFailed",
+              "gitSource.previewFailure",
+            )
           }}
         </dd></template
       >

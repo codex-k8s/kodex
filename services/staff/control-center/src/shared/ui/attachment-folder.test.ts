@@ -348,7 +348,7 @@ it("блокирует загрузку при превышении квоты �
     expect(ui.state.value.hasErrors).toBe(true);
     ui.clear();
     const file = local("A/large.pdf");
-    Object.defineProperty(file, "size", { value: 8 * 1024 * 1024 + 1 });
+    Object.defineProperty(file, "size", { value: 512 * 1024 * 1024 + 1 });
     pick([file]);
     ui.approveFolder();
     await nextTick();

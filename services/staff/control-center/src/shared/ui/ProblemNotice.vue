@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 
 import type { AppProblem } from "@/shared/api/problem";
+import { artifactProblemKey } from "@/shared/api/artifact-upload";
 import IntegrationCredentialPreflightNotice from "./IntegrationCredentialPreflightNotice.vue";
 
 const props = defineProps<{
@@ -12,6 +14,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ retry: [] }>();
 const translator = useI18n();
+const problemMessage = useProblemMessage();
 const heading = computed(() => {
   if (props.problem?.code === "FRESH_AUTHENTICATION_REQUIRED")
     return translator.t("common.freshAuthenticationRequired");
@@ -26,19 +29,18 @@ const heading = computed(() => {
   return translator.t("common.error");
 });
 const message = computed(() => {
+  const fileError = props.problem && artifactProblemKey(props.problem);
+  if (fileError) return translator.t(fileError);
   if (props.problem?.code === "FRESH_AUTHENTICATION_REQUIRED")
     return translator.t("common.freshAuthenticationHelp");
   if (props.problem?.code === "PERSONAL_MODEL_ACCOUNT_REQUIRED")
     return translator.t("runtime.personalAccountHelp");
-  if (props.problem?.code === "WORKSPACE_SNAPSHOT_FAILED")
-    return translator.t("serverMessages.WORKSPACE_SNAPSHOT_FAILED");
-  if (props.problem?.code === "ROLE_IMAGE_REVIEW_REQUIRED")
-    return translator.t("serverMessages.ROLE_IMAGE_REVIEW_REQUIRED");
-  if (props.problem?.title) return props.problem.title;
-  const key = `errors.${props.problem?.code ?? "default"}`;
-  return translator.te(key)
-    ? translator.t(key)
-    : translator.t("errors.default");
+  return problemMessage(
+    props.problem?.code ?? "",
+    props.problem?.status === 0 && props.problem.kind === "unavailable"
+      ? "errors.connectionLost"
+      : "errors.default",
+  );
 });
 </script>
 
@@ -56,7 +58,13 @@ const message = computed(() => {
           v-for="diagnostic in problem.diagnostics"
           :key="`${diagnostic.code}-${diagnostic.line}-${diagnostic.column}`"
         >
-          {{ diagnostic.message }}
+          {{
+            problemMessage(
+              diagnostic.code,
+              "errors.PROMPT_TEMPLATE_INVALID",
+              "templateAvailability",
+            )
+          }}
           <code v-if="diagnostic.variableName">{{
             diagnostic.variableName
           }}</code>

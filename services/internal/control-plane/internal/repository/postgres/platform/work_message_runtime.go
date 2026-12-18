@@ -99,7 +99,7 @@ func (repository *Repository) claimWorkMessageAttachments(ctx context.Context, t
 	if reason != "" || err != nil {
 		return nil, reason, err
 	}
-	files, reason, err := loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set)
+	files, reason, err := repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set)
 	if reason != "" || err != nil {
 		return nil, reason, err
 	}
@@ -115,7 +115,7 @@ func (repository *Repository) claimWorkMessageAttachments(ctx context.Context, t
 		return nil, workMessageAttachmentSessionUnavailable, nil
 	}
 	set.count = int64(len(files))
-	_, reason, err = loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set)
+	_, reason, err = repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set)
 	if reason != "" || err != nil {
 		return nil, reason, err
 	}
@@ -169,6 +169,14 @@ func (repository *Repository) RecordSessionDelivery(ctx context.Context, princip
 	next, reason, err := nextWorkMessageDeliveryState(mode, previous, receipt.State)
 	if err != nil {
 		return err
+	}
+	if next == "FAILED" {
+		switch receipt.Reason {
+		case "ATTACHMENT_UNAVAILABLE":
+			reason = workMessageAttachmentSessionUnavailable
+		case workMessageAttachmentAccessDenied:
+			reason = workMessageAttachmentAccessDenied
+		}
 	}
 	if previous == "CANCEL_PENDING" && next == "FAILED" && receipt.Reason == runtimecontract.SessionDeliveryCancelOutcomeUnknown {
 		reason = runtimecontract.SessionDeliveryCancelOutcomeUnknown
