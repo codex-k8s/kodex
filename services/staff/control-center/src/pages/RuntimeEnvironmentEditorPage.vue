@@ -956,6 +956,7 @@ async function validateDraft(): Promise<void> {
         draftController.signal,
       ),
     );
+    reauthRestored.value = false;
   } catch (error) {
     await handleDraftPolicyProblem(asProblem(error), draft);
   } finally {

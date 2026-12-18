@@ -138,13 +138,24 @@ export function createPromptVariableLoader(
     };
   };
 }
+// Редактор получает примеры от сервера. Для полного просмотра текст
+// примера передаётся явно и входит в отдельный хеш контекста.
+function editorTarget(target: PromptTarget): PromptTarget {
+  const expectedAgentVersion = target.context?.expectedAgentVersion;
+  if (target.targetKind !== "AGENT" || !expectedAgentVersion)
+    throw new Error("Missing editor agent version");
+  return { ...target, context: { expectedAgentVersion } };
+}
+
 export async function previewContextPrompt(
   target: PromptTarget,
   template: string,
   signal: AbortSignal,
   full = false,
   editor = false,
+  editorDigest?: string,
 ): Promise<PromptTemplatePreview> {
+  if (editor) target = editorTarget(target);
   const catalog = await readPromptVariables(
     target,
     "",
@@ -179,6 +190,17 @@ export async function previewContextPrompt(
     throw new Error("Unexpected full prompt disclosure");
   if (editor !== (typeof preview.editorPreview === "string"))
     throw new Error("Unexpected instruction preview projection");
+  if (editorDigest) {
+    // Убедиться, что контекст открытого редактора не сменился, пока
+    // сервер проверял право на полный пример с явным заданием.
+    await readPromptVariables(
+      editorTarget(target),
+      "",
+      undefined,
+      editorDigest,
+      signal,
+    );
+  }
   if (
     target.targetKind === "SESSION_CONTINUATION" &&
     (preview.runtimeDiff?.sessionRef !== target.targetRef ||

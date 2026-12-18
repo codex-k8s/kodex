@@ -519,6 +519,7 @@ describe("проверка черновика после свежего SSO", ()
       version: 2,
     });
     await state.validateDraft();
+    expect(state.reauthRestored.value).toBe(false);
     expect(draftApi.transitionEnvironmentDraft).toHaveBeenCalledTimes(1);
     expect(state.serverDraft.value?.state).toBe("VALID");
   });

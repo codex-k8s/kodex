@@ -65,8 +65,8 @@ const canUpgrade = computed(
 const hint = computed(() => {
   if (canUpgrade.value)
     return ru.value
-      ? "Изменится только текст в редакторе. Сохраните черновик, проверьте его и подтвердите публикацию. Исходная версия останется в истории."
-      : "Only the editor text will change. Save and validate the draft, then confirm publication. The original version stays in history.";
+      ? "В этой версии нет вставки {{task_message}}. Подготовьте новую версию, проверьте место вставки и сохраните черновик. Исходная версия останется в истории."
+      : "This revision is missing {{task_message}}. Prepare a new revision, check the insertion point and save the draft. The original version stays in history.";
   if (position.value.line)
     return ru.value
       ? `Задание первого сообщения · строка ${n(position.value.line)}`
@@ -81,8 +81,8 @@ const hint = computed(() => {
       : "Replace the previous task variable.";
   if (position.value.missing && props.agentDraft)
     return ru.value
-      ? "В обычную инструкцию достаточной длины сервер добавит задание в конце при сохранении. Чтобы выбрать место, вставьте его сейчас."
-      : "Saving a plain instruction of sufficient length appends the task. Insert it now to choose its position.";
+      ? "Для публикации вставьте задание один раз в нужном месте шаблона."
+      : "Insert the task once where you want it to appear before publishing.";
   if (position.value.missing)
     return ru.value
       ? "Для публикации вставьте задание один раз."
@@ -125,9 +125,12 @@ async function load(includeFull: boolean) {
       props.source,
       active.signal,
       includeFull,
+      false,
+      props.agentDraft ? props.preview?.contextPin?.digest : undefined,
     );
     if (active.signal.aborted) return;
     if (
+      !props.agentDraft &&
       props.preview?.contextPin?.digest &&
       props.preview.contextPin.digest !== result.contextPin?.digest
     )
