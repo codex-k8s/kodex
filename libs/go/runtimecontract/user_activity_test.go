@@ -51,6 +51,35 @@ func TestActivityMixedStreams(t *testing.T) {
 	}
 }
 
+// TestActivityFileDiscovery keeps read-only file discovery arguments and independent output rows.
+// TestActivityFileDiscovery сохраняет параметры поиска файлов и независимые строки результата.
+func TestActivityFileDiscovery(t *testing.T) {
+	const root = "/workspace/input/aset_abcdefghijklmnopqrstuvwx/files/"
+	const command = "find input -type f -printf '%p | %s bytes\\n'; ls -la " + root + "; sha256sum " + root + "*"
+	raw := ActivityJSON(map[string]any{"command": "bash", "arguments": []string{"-c", command}})
+	if !strings.Contains(raw, "find input -type f -printf") || !strings.Contains(raw, root) || activityText(raw) != raw {
+		t.Error("file inspection script omitted")
+	}
+	const failure = "ls: cannot access '" + root + "': No such file or directory"
+	if activityText(failure) != failure {
+		t.Error("directory failure omitted")
+	}
+	const head = "row: 42, amount: 180"
+	opaque := strings.Repeat("NEVER", 38)
+	result := head + "\nrow: [19, '" + opaque + "']\nend"
+	out := map[string]any{}
+	AddUserActivity(out, map[string]any{"stdout": result}, 3072)
+	detail := out[UserActivityKey].(map[string]any)
+	if detail["stdout"] != head+"\nrow: [19, '•••']\nend" || !ValidUserActivity(detail, false, true, false) {
+		t.Error("masked cell discarded adjacent records")
+	}
+	for _, line := range []string{"find input -type f -printf '%s'; client -p NEVER", "find input -p NEVER", "client -printf NEVER", root + opaque, root + "token=NEVER", root + ".env", root + " -H NEVER"} {
+		if !activitySensitive(line) {
+			t.Error("credential or ambiguous option allowed")
+		}
+	}
+}
+
 // TestActivityDirectoryCommand preserves the directory creation flag and checks every other argument.
 // TestActivityDirectoryCommand сохраняет флаг создания каталогов и проверяет остальные аргументы.
 func TestActivityDirectoryCommand(t *testing.T) {

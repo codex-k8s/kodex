@@ -28,11 +28,15 @@ var activityLongValue = regexp.MustCompile(`[a-zA-Z0-9_+/=-]{48,}`)
 
 // activityInputPath matches the generated directory components and numbered prefix of an attachment.
 // activityInputPath распознаёт сгенерированные каталоги и номер вложения в рабочей папке.
-var activityInputPath = regexp.MustCompile(`(^|[^a-zA-Z0-9_+/=-])(/workspace/)?(work/)?input/(aset_[a-zA-Z0-9_-]{24})/files/([0-9]{4,}-)`)
+var activityInputPath = regexp.MustCompile(`(^|[^a-zA-Z0-9_+/=-])(/workspace/)?(work/)?input/(aset_[a-zA-Z0-9_-]{24})/files(/([0-9]{4,}-)?)?\b`)
 
 // activityMkdirParents identifies the leading directory flag in a shell script and its serialized receipt.
 // activityMkdirParents различает начальный флаг создания каталогов в сценарии и в его квитанции.
 var activityMkdirParents = regexp.MustCompile(`^(\{"arguments":\["-l?c",")?mkdir[ \t]+-p[ \t]+[[:alnum:]_./\p{L}]`)
+
+// activityFindFormat recognizes the format option after an ordinary find selector, never a password switch.
+// activityFindFormat распознаёт параметр формата после обычного селектора find, исключая ключ пароля.
+var activityFindFormat = regexp.MustCompile(`^(\{"arguments":\["-l?c",")?find[ \t]+[[:alnum:]_./-]+[ \t]+(-type[ \t]+[df][ \t]+)?-printf[ \t]`)
 
 // activitySensitive always checks the original for named secrets. Only the opaque-value heuristic
 // treats the input directory components separately, retaining the entire untrusted file name.
@@ -43,6 +47,8 @@ func activitySensitive(value string) bool {
 	// оставляя все пути, остальные параметры и последующие команды под фильтром.
 	if activityMkdirParents.MatchString(value) {
 		value = strings.Replace(value, "-p", "--parents", 1)
+	} else if activityFindFormat.MatchString(value) {
+		value = strings.Replace(value, "-printf", "printf", 1)
 	}
 	if activitySecret.MatchString(value) {
 		return true
@@ -53,7 +59,7 @@ func activitySensitive(value string) bool {
 	if !strings.Contains(value, "input/aset_") {
 		return true
 	}
-	return activityLongValue.MatchString(activityInputPath.ReplaceAllString(value, "${1}${2}${3}input.${4}.files.${5}."))
+	return activityLongValue.MatchString(activityInputPath.ReplaceAllString(value, "${1}${2}${3}input.${4}.files.${6}."))
 }
 
 // activityLink isolates HTTP addresses before removing queries, fragments and user information.
@@ -151,6 +157,10 @@ func activityFields(value any, depth int) any {
 	return value
 }
 
+// activityCell matches one complete, quoted opaque value in tabular program output.
+// activityCell находит отдельную непрозрачную ячейку в кавычках в табличном выводе программы.
+var activityCell = regexp.MustCompile(`'[a-zA-Z0-9_+/=-]{48,}'|"[a-zA-Z0-9_+/=-]{48,}"`)
+
 // AddUserActivity stores a bounded projection alongside the legacy receipt. Each stream gets space
 // even when a large request or response would otherwise consume the entire transport budget.
 // AddUserActivity записывает ограниченную проекцию рядом с квитанцией. Каждому потоку остаётся место
@@ -163,7 +173,13 @@ func AddUserActivity(parameters map[string]any, fields map[string]any, budget in
 	size := 0
 	for key, v := range detail {
 		if text, ok := v.(string); ok {
-			detail[key] = activityText(text)
+			safe := text
+			if (key == "stdout" || key == "stderr") && !activitySecret.MatchString(text) {
+				safe = activityCell.ReplaceAllStringFunc(text, func(cell string) string {
+					return cell[:1] + activityMask + cell[len(cell)-1:]
+				})
+			}
+			detail[key] = activityText(safe)
 			if len(text) > budget {
 				detail["truncated"] = true
 			}
