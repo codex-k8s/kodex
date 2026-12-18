@@ -547,7 +547,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     recipe: RoleImageRecipe,
     action: RoleImageRecipeCommand["action"],
     buildRef?: string,
-  ): Promise<void> {
+  ) {
     mutating.value = true;
     problem.value = undefined;
     try {
@@ -570,6 +570,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
         ];
       }
       await loadDetail(projectRef, receipt.recipe.ref);
+      return receipt;
     } catch (error) {
       problem.value = asProblem(error);
       throw error;

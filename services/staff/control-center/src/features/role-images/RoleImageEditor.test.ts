@@ -368,6 +368,7 @@ async function mountBuildCommands(candidate?: RoleImageArtifact) {
   });
   let setup!: {
     requestBuild: () => Promise<void>;
+    reusedVersion: { value?: number };
     promote: () => Promise<void>;
   };
   const renderer = createNoopRenderer();
@@ -588,6 +589,15 @@ describe("явная пересборка образа", () => {
     );
     await pending;
     expect(store.promote).not.toHaveBeenCalled();
+  });
+  it("показывает повторное использование только для подтверждённой версии", async () => {
+    recipe.nextActions = ["REQUEST_BUILD"];
+    const { store, setup, props } = await mountBuildCommands();
+    store.command.mockResolvedValueOnce({ reused: true, recipe });
+    await setup.requestBuild();
+    expect(setup.reusedVersion.value).toBe(recipe.version);
+    props.recipeRef = "other_recipe";
+    expect(setup.reusedVersion.value).toBeUndefined();
   });
   it("первая сборка не требует подтверждения", async () => {
     recipe.nextActions = ["REQUEST_BUILD"];

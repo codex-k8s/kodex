@@ -2723,7 +2723,8 @@ const ru = {
     requestBuild: "Собрать",
     rebuild: "Пересобрать",
     rebuildHint:
-      "Новая сборка заменит прежний результат. Незавершённая проверка прежнего образа будет отменена.",
+      "Если опубликованный образ подходит, Kodex использует его повторно. Новая сборка отменит незавершённую проверку прежнего образа.",
+    buildReused: "Опубликованный образ актуален. Новая сборка не нужна.",
     cancelBuild: "Остановить сборку",
     cancelBuildConfirm:
       "Остановить эту сборку? Рецепт образа останется доступен для повторной сборки.",
@@ -7562,7 +7563,8 @@ const en = {
     requestBuild: "Build",
     rebuild: "Rebuild",
     rebuildHint:
-      "The new build will replace the previous result. Any unfinished admission check for the previous image will be cancelled.",
+      "Kodex reuses a matching published image. A new build cancels any unfinished checks for the previous image.",
+    buildReused: "The published image is up to date. No new build is needed.",
     cancelBuild: "Stop build",
     cancelBuildConfirm:
       "Stop this build? The image recipe will remain available for another build.",

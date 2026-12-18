@@ -109,6 +109,7 @@ const programSelection = ref<{
   tools: RoleImageRecipe["declaredTools"];
 }>();
 const buildsExpanded = ref(false);
+const reusedVersion = ref<number>();
 const revisionsExpanded = ref(false);
 const revisionRoot = ref<HTMLElement>();
 const revisionSentinel = ref<HTMLElement>();
@@ -677,7 +678,17 @@ async function runCommand(
 ): Promise<void> {
   if (!recipe.value || store.mutating || hasLocalChanges.value) return;
   try {
-    await store.command(resourceScope.value, recipe.value, action);
+    const context = contextGeneration;
+    reusedVersion.value = undefined;
+    const receipt = await store.command(
+      resourceScope.value,
+      recipe.value,
+      action,
+    );
+    if (!contextIsCurrent(context)) return;
+    if (action === "REQUEST_BUILD" && receipt?.reused) {
+      reusedVersion.value = receipt.recipe.version;
+    }
     confirmationAction.value = undefined;
   } catch {
     // Store сохраняет нормализованную problem-модель для видимого состояния.
@@ -823,6 +834,7 @@ watch(
   () => [scopeKey.value, props.recipeRef],
   () => {
     contextGeneration += 1;
+    reusedVersion.value = undefined;
     clearDraft();
     void load();
   },
@@ -881,6 +893,14 @@ onBeforeUnmount(() => {
             <span class="eyebrow">{{ entityLabel }}</span>
             <h2>{{ recipeDisplayName }}</h2>
             <p>{{ roleLabel }}</p>
+            <p
+              v-if="
+                recipe && reusedVersion === recipe.version && !store.problem
+              "
+              role="status"
+            >
+              {{ t("roleImages.buildReused") }}
+            </p>
           </div>
         </div>
         <StatusBadge
