@@ -1919,6 +1919,63 @@ const ru = {
       "Пользователи выбирают назначение окружения; внутренние образы и digest управляются платформой.",
   },
   runtime: {
+    filePermissions: {
+      custom: "Настроить права на файлы и папки",
+      standard:
+        "По умолчанию агент читает и меняет рабочую копию, может передавать файлы и папки. Удаление возможно через разрешённые команды.",
+      copy: "Рабочая копия",
+      read: "Читать файлы и просматривать папки",
+      create: "Создавать папки и файлы, скачивать файлы",
+      update: "Изменять существующие файлы",
+      remove: "Удалять файлы и пустые папки",
+      limited:
+        "Запуск команд отключён. Для него нужны все четыре права на рабочую копию.",
+      publish: "Передача результатов",
+      publishFiles: "Публиковать отдельные файлы",
+      publishFolders: "Публиковать папки с содержимым",
+      note: "Права действуют внутри рабочей копии. Оригиналы вложений остаются без изменений.",
+    },
+    installPackages: {
+      title: "Установка пакетов Python и Node.js",
+      NONE: "Выключена",
+      MIRRORS: "Только одобренные зеркала",
+      PUBLIC: "Публичные реестры",
+      off: "Установщик недоступен. Команды и интерпретаторы могут самостоятельно размещать код в рабочей папке, если разрешена запись.",
+      on: "Укажите имя и версию пакета. Зависимости устанавливаются в новую папку внутри work. Доступны готовые wheel и архивы npm без сценариев установки. Нужны разрешённый запуск python3 или npm, все права на рабочую копию и доступ GET к реестру и архивам.",
+      mirrors:
+        "Для каждого языка задайте адрес зеркала. Пустое поле отключает установку для этого языка.",
+      public:
+        "Пустые поля используют PyPI и npm. Ссылки на архивы могут вести на любой разрешённый сетью публичный HTTPS-домен.",
+      python: "Индекс Python",
+      node: "Реестр npm",
+      hosts: "Дополнительные домены архивов через запятую",
+      invalid:
+        "Проверьте HTTPS-адреса зеркал и домены архивов. Уберите параметры запроса, реквизиты и шаблоны.",
+    },
+    accessPresets: {
+      title: "Быстрая настройка доступа",
+      prompt: "Выберите профиль",
+      isolated: "Без рабочей папки и прямого интернета",
+      reader: "Только чтение файлов",
+      corporate: "Корпоративный без прямого интернета",
+      publicReader: "Свободные команды и чтение сайтов",
+      open: "Свободные команды и публичный интернет",
+      detail: {
+        isolated:
+          "Отключает управляемую рабочую папку, программы, установку пакетов и прямую сеть.",
+        reader:
+          "Можно читать рабочую копию. Запись, публикация, команды, установщик и прямая сеть отключены.",
+        corporate:
+          "Все действия с рабочей копией и выдача результатов. Только выбранные программы. Установщик и прямая сеть отключены.",
+        publicReader:
+          "Все действия с рабочей копией, выдача результатов и команды YOLO. Публичные сайты доступны для чтения с учётом исключений. Установщик отключён.",
+        open: "Все действия с рабочей копией, выдача результатов, команды YOLO и установка из публичных реестров. Разрешены чтение и отправка данных на публичные сайты с учётом исключений.",
+      },
+      replace:
+        "Профиль заменит настройки файлов, команд, пакетов и прямого интернета в черновике, включая список разрешённых адресов. Квоты, секреты и права на интеграции сохранятся.",
+      apply: "Применить к черновику",
+      done: "Настройки перенесены в черновик. Проверьте их перед сохранением.",
+    },
     environmentNotActive: "Окружение не активно.",
     askForModelAccount:
       "Попросите администратора подключить общий аккаунт модели и предоставить доступ к нему.",
@@ -8195,6 +8252,63 @@ const en = {
   },
   runtime: {
     ...ru.runtime,
+    filePermissions: {
+      custom: "Customize file and folder permissions",
+      standard:
+        "By default the agent can read and modify the working copy and publish files and folders. Allowed commands may delete entries.",
+      copy: "Working copy",
+      read: "Read files and list folders",
+      create: "Create files and folders and download files",
+      update: "Edit existing files",
+      remove: "Delete files and empty folders",
+      limited:
+        "Commands are disabled. They require all four working copy permissions.",
+      publish: "Result delivery",
+      publishFiles: "Publish individual files",
+      publishFolders: "Publish folders with their contents",
+      note: "These permissions apply inside the working copy. Original attachments remain unchanged.",
+    },
+    installPackages: {
+      title: "Python and Node.js package installation",
+      NONE: "Disabled",
+      MIRRORS: "Approved mirrors only",
+      PUBLIC: "Public registries",
+      off: "The installer is disabled. Programs and interpreters with write access can still place code in the working copy.",
+      on: "Specify a package name and version. Dependencies are installed in a new folder under work. Only wheels and npm archives without installation scripts are supported. Requires an allowed python3 or npm command, all four working copy permissions and GET access to the registry and archives.",
+      mirrors:
+        "Set a mirror URL for each language. An empty field disables installation for that language.",
+      public:
+        "Empty fields default to PyPI and npm. Archives may come from any public HTTPS domain allowed by the web policy.",
+      python: "Python index",
+      node: "npm registry",
+      hosts: "Additional archive domains, separated by commas",
+      invalid:
+        "Check HTTPS mirror URLs and archive domains. Remove query parameters, credentials and wildcards.",
+    },
+    accessPresets: {
+      title: "Quick access setup",
+      prompt: "Choose a profile",
+      isolated: "No workspace or direct internet",
+      reader: "Read files only",
+      corporate: "Corporate, no direct internet",
+      publicReader: "Free commands and read-only web",
+      open: "Free commands and public internet",
+      detail: {
+        isolated:
+          "Disables the managed workspace, commands, package installer and direct network access.",
+        reader:
+          "Read the working copy. Writing, publishing, commands, package installer and direct network access are disabled.",
+        corporate:
+          "Full workspace and publishing rights with selected programs. Package installer and direct network access are disabled.",
+        publicReader:
+          "Full workspace, publishing and YOLO commands. Public web reads respect exclusions. Package installer is disabled.",
+        open: "Full workspace, publishing, YOLO commands and public package registries. Reading and sending data to public sites are enabled, subject to exclusions.",
+      },
+      replace:
+        "This replaces file, command, package and internet settings in the draft, including the allowlist. Quotas, secrets and integration grants stay unchanged.",
+      apply: "Apply to draft",
+      done: "Profile applied to the draft. Check the settings before saving.",
+    },
     environmentNotActive: "The environment is not active.",
     askForModelAccount:
       "Ask an administrator to connect a shared model account and grant access to it.",

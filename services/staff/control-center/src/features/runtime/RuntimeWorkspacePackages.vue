@@ -15,45 +15,7 @@ const emit = defineEmits<{
 }>();
 const settings = computed(() => props.policy.resources.workspacePackages);
 const mode = computed(() => settings.value?.mode ?? "NONE");
-const { t } = useI18n({
-  useScope: "local",
-  messages: {
-    ru: {
-      title: "Установка пакетов Python и Node.js",
-      NONE: "Выключена",
-      MIRRORS: "Только одобренные зеркала",
-      PUBLIC: "Публичные реестры",
-      off: "Установщик недоступен. Команды и интерпретаторы могут самостоятельно размещать код в рабочей папке, если разрешена запись.",
-      on: "Укажите имя и версию пакета. Зависимости устанавливаются в новую папку внутри work. Доступны готовые wheel и архивы npm без сценариев установки. Нужны разрешённый запуск python3 или npm, все права на рабочую копию и доступ GET к реестру и архивам.",
-      mirrors:
-        "Для каждого языка задайте адрес зеркала. Пустое поле отключает установку для этого языка.",
-      public:
-        "Пустые поля используют PyPI и npm. Ссылки на архивы могут вести на любой разрешённый сетью публичный HTTPS-домен.",
-      python: "Индекс Python",
-      node: "Реестр npm",
-      hosts: "Дополнительные домены архивов через запятую",
-      invalid:
-        "Проверьте HTTPS-адреса зеркал и домены архивов. Уберите параметры запроса, реквизиты и шаблоны.",
-    },
-    en: {
-      title: "Python and Node.js package installation",
-      NONE: "Disabled",
-      MIRRORS: "Approved mirrors only",
-      PUBLIC: "Public registries",
-      off: "The installer is disabled. Programs and interpreters with write access can still place code in the working copy.",
-      on: "Specify a package name and version. Dependencies are installed in a new folder under work. Only wheels and npm archives without installation scripts are supported. Requires an allowed python3 or npm command, all four working copy permissions and GET access to the registry and archives.",
-      mirrors:
-        "Set a mirror URL for each language. An empty field disables installation for that language.",
-      public:
-        "Empty fields default to PyPI and npm. Archives may come from any public HTTPS domain allowed by the web policy.",
-      python: "Python index",
-      node: "npm registry",
-      hosts: "Additional archive domains, separated by commas",
-      invalid:
-        "Check HTTPS mirror URLs and archive domains. Remove query parameters, credentials and wildcards.",
-    },
-  },
-});
+const { t } = useI18n();
 function change(key: keyof RuntimeWorkspacePackages, event: Event) {
   const target = event.target;
   if (
@@ -96,24 +58,32 @@ function change(key: keyof RuntimeWorkspacePackages, event: Event) {
     :disabled="disabled"
   >
     <label
-      >{{ t("title")
+      >{{ t("runtime.installPackages.title")
       }}<select :value="mode" @change="change('mode', $event)">
         <option
           v-for="name in ['NONE', 'MIRRORS', 'PUBLIC']"
           :key="name"
           :value="name"
         >
-          {{ t(name) }}
+          {{ t("runtime.installPackages." + name) }}
         </option>
       </select></label
     >
-    <p v-if="mode === 'NONE'">{{ t("off") }}</p>
+    <p v-if="mode === 'NONE'">{{ t("runtime.installPackages.off") }}</p>
     <template v-else>
-      <p>{{ t("on") }}</p>
-      <p>{{ t(mode === "MIRRORS" ? "mirrors" : "public") }}</p>
+      <p>{{ t("runtime.installPackages.on") }}</p>
+      <p>
+        {{
+          t(
+            mode === "MIRRORS"
+              ? "runtime.installPackages.mirrors"
+              : "runtime.installPackages.public",
+          )
+        }}
+      </p>
       <div class="workspace-package-indexes">
         <label
-          >{{ t("python")
+          >{{ t("runtime.installPackages.python")
           }}<input
             type="url"
             autocomplete="off"
@@ -127,7 +97,7 @@ function change(key: keyof RuntimeWorkspacePackages, event: Event) {
             @input="change('pythonIndexUrl', $event)"
         /></label>
         <label
-          >{{ t("node")
+          >{{ t("runtime.installPackages.node")
           }}<input
             type="url"
             autocomplete="off"
@@ -142,7 +112,7 @@ function change(key: keyof RuntimeWorkspacePackages, event: Event) {
         /></label>
       </div>
       <label v-if="mode === 'MIRRORS'"
-        >{{ t("hosts")
+        >{{ t("runtime.installPackages.hosts")
         }}<input
           type="text"
           autocomplete="off"
@@ -151,7 +121,7 @@ function change(key: keyof RuntimeWorkspacePackages, event: Event) {
           @change="change('artifactDomains', $event)"
       /></label>
       <p v-if="!validWorkspacePackages(settings)" role="alert">
-        {{ t("invalid") }}
+        {{ t("runtime.installPackages.invalid") }}
       </p>
     </template>
   </fieldset>

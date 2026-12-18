@@ -3,6 +3,7 @@ import RuntimeTimeoutField from "./RuntimeTimeoutField.vue";
 import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
 import { computed, ref, useId, watch } from "vue";
+import RuntimeAccessPresets from "./RuntimeAccessPresets.vue";
 import RuntimeWorkspacePackages from "./RuntimeWorkspacePackages.vue";
 import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
 import {
@@ -295,6 +296,14 @@ function removeVolume(index: number): void {
 
 let deferredRules: RuntimeWebAccessRule[] = [];
 let deferredExclusions: string[] = [];
+function applyPreset(next: RuntimeEnvironmentPolicyInput): void {
+  if (props.disabled || !props.managedWorkspaceAvailable) return;
+  deferredRules = [];
+  deferredExclusions =
+    props.policy.webAccess.excludedDomains ?? deferredExclusions;
+  emit("update:policy", next);
+}
+
 function changeWebAccessMode(event: Event): void {
   if (props.disabled) return;
   const target = event.target;
@@ -404,6 +413,12 @@ function changeWebRule(index: number, event: Event): void {
 
 <template>
   <div class="runtime-policy-fields">
+    <RuntimeAccessPresets
+      v-if="managedWorkspaceAvailable && !disabled"
+      :policy="policy"
+      :disabled="disabled"
+      @update:policy="applyPreset"
+    />
     <section
       v-if="managedWorkspaceAvailable || policy.managedWorkspace"
       class="policy-group"

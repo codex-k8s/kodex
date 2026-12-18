@@ -19,43 +19,7 @@ const emit = defineEmits<{
   "update:policy": [policy: RuntimeEnvironmentPolicyInput];
 }>();
 const permissions = computed(() => props.policy.resources.workspacePermissions);
-const { t } = useI18n({
-  useScope: "local",
-  messages: {
-    ru: {
-      custom: "Настроить права на файлы и папки",
-      standard:
-        "По умолчанию агент читает и меняет рабочую копию, может передавать файлы и папки. Удаление возможно через разрешённые команды.",
-      copy: "Рабочая копия",
-      read: "Читать файлы и просматривать папки",
-      create: "Создавать папки и файлы, скачивать файлы",
-      update: "Изменять существующие файлы",
-      remove: "Удалять файлы и пустые папки",
-      limited:
-        "Запуск команд отключён. Для него нужны все четыре права на рабочую копию.",
-      publish: "Передача результатов",
-      publishFiles: "Публиковать отдельные файлы",
-      publishFolders: "Публиковать папки с содержимым",
-      note: "Права действуют внутри рабочей копии. Оригиналы вложений остаются без изменений.",
-    },
-    en: {
-      custom: "Customize file and folder permissions",
-      standard:
-        "By default the agent can read and modify the working copy and publish files and folders. Allowed commands may delete entries.",
-      copy: "Working copy",
-      read: "Read files and list folders",
-      create: "Create files and folders and download files",
-      update: "Edit existing files",
-      remove: "Delete files and empty folders",
-      limited:
-        "Commands are disabled. They require all four working copy permissions.",
-      publish: "Result delivery",
-      publishFiles: "Publish individual files",
-      publishFolders: "Publish folders with their contents",
-      note: "These permissions apply inside the working copy. Original attachments remain unchanged.",
-    },
-  },
-});
+const { t } = useI18n();
 function change(event: Event, key?: keyof RuntimeWorkspacePermissions) {
   if (
     props.disabled ||
@@ -84,11 +48,11 @@ function change(event: Event, key?: keyof RuntimeWorkspacePermissions) {
         :checked="!!permissions"
         :disabled="disabled"
         @change="change($event)"
-      /><strong>{{ t("custom") }}</strong></label
+      /><strong>{{ t("runtime.filePermissions.custom") }}</strong></label
     >
-    <p v-if="!permissions">{{ t("standard") }}</p>
+    <p v-if="!permissions">{{ t("runtime.filePermissions.standard") }}</p>
     <template v-else>
-      <p>{{ t("note") }}</p>
+      <p>{{ t("runtime.filePermissions.note") }}</p>
       <div class="workspace-rights-groups">
         <fieldset
           v-for="group in [
@@ -98,19 +62,19 @@ function change(event: Event, key?: keyof RuntimeWorkspacePermissions) {
           :key="group.label"
           :disabled="disabled"
         >
-          <legend>{{ t(group.label) }}</legend>
+          <legend>{{ t("runtime.filePermissions." + group.label) }}</legend>
           <label v-for="key in group.keys" :key="key"
             ><input
               type="checkbox"
               :name="key"
               :checked="permissions[key]"
               @change="change($event, key)"
-            />{{ t(key) }}</label
+            />{{ t("runtime.filePermissions." + key) }}</label
           >
         </fieldset>
       </div>
       <p v-if="!copyRights.every((key) => permissions?.[key])" role="status">
-        {{ t("limited") }}
+        {{ t("runtime.filePermissions.limited") }}
       </p>
     </template>
   </div>
