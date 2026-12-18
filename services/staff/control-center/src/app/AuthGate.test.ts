@@ -33,6 +33,7 @@ async function renderGate(): Promise<string> {
             description: "Войдите через провайдера организации.",
             checking: "Проверяем защищённую сессию…",
             signIn: "Войти",
+            recheck: "Проверить сессию ещё раз",
           },
           common: {
             error: "Ошибка",
@@ -75,6 +76,20 @@ describe("AuthGate: начальная проверка сессии", () => {
     expect(html).toContain("<button");
     expect(html).toContain("Войти</button>");
     expect(html).not.toContain("Проверяем защищённую сессию…");
+  });
+
+  it("предлагает повторить только чтение сессии после неопределённой ошибки", async () => {
+    session.phase = "error";
+    const html = await renderGate();
+    expect(html).toContain("Проверить сессию ещё раз");
+    expect(html).not.toContain("Войдите через");
+    expect(session.probe).not.toHaveBeenCalled();
+    expect(session.beginLogin).not.toHaveBeenCalled();
+    session.loginFailed = true;
+    expect(await renderGate()).not.toContain("Проверить сессию ещё раз");
+    session.loginFailed = false;
+    session.phase = "forbidden";
+    expect(await renderGate()).not.toContain("Проверить сессию ещё раз");
   });
 
   it.each(["error", "forbidden"] as const)(

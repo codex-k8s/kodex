@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { toolActivityDetails } from "./tool-activity-details";
 
-function searchOutput(fields: Record<string, unknown>, locale = "ru") {
-  const capabilityRef = "op.4561657f86a58366";
+function integrationDetails(
+  fields: Record<string, unknown>,
+  locale = "ru",
+  capabilityRef = "op.4561657f86a58366",
+) {
   return toolActivityDetails(
     {
       ref: "tcl_fixture",
@@ -31,8 +34,38 @@ function searchOutput(fields: Record<string, unknown>, locale = "ru") {
     },
     locale,
     (code) => code,
-  )?.output;
+  );
 }
+
+function searchOutput(fields: Record<string, unknown>, locale = "ru") {
+  return integrationDetails(fields, locale)?.output;
+}
+
+describe("Чтение страниц в истории вызовов", () => {
+  it("различает скрытый адрес и формат результата", () => {
+    const read = "op.52f7ff1b17fb2b34";
+    const fields = { format: "raw", bytes: 959 };
+    const hidden = integrationDetails(fields, "ru", read);
+    expect(hidden?.summary).toBe(
+      "GET · Адрес недоступен в истории · Markdown · 959 байт",
+    );
+    expect(hidden?.input).toContain("Markdown · raw");
+    expect(
+      integrationDetails(
+        { ...fields, url: "https://example.org/.env" },
+        "en",
+        read,
+      )?.summary,
+    ).toBe("GET · Address unavailable in history · Markdown · 959 bytes");
+    expect(
+      integrationDetails(
+        { ...fields, url: "https://example.org/test" },
+        "ru",
+        read,
+      )?.summary,
+    ).toBe("GET https://example.org/test · Markdown · 959 байт");
+  });
+});
 
 describe("Ошибки поисковых систем в истории вызовов", () => {
   it("различает причины сбоев источников при успешном ответе SearXNG", () => {

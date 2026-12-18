@@ -28,7 +28,9 @@ function retryAuthentication(): void {
       </div>
       <template v-if="session.phase !== 'checking'">
         <h1>{{ $t("auth.title") }}</h1>
-        <p>{{ $t("auth.description") }}</p>
+        <p v-if="session.phase === 'unauthenticated'">
+          {{ $t("auth.description") }}
+        </p>
       </template>
       <p v-if="session.phase === 'checking'" role="status">
         {{ $t("auth.checking") }}
@@ -46,6 +48,19 @@ function retryAuthentication(): void {
           :problem="session.problem"
           @retry="retryAuthentication"
         />
+        <!-- Повторяем только чтение состояния входа. Прежняя команда не воспроизводится. -->
+        <button
+          v-if="
+            session.phase === 'error' &&
+            !session.loginFailed &&
+            !session.problem?.retryable
+          "
+          class="button button--secondary"
+          type="button"
+          @click="session.probe()"
+        >
+          {{ $t("auth.recheck") }}
+        </button>
       </template>
     </section>
   </main>

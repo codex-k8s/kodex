@@ -1372,6 +1372,7 @@ const ru = {
     title: "Вход в Kodex",
     description: "Войдите через настроенного провайдера организации.",
     checking: "Проверяем защищённую сессию…",
+    recheck: "Проверить сессию ещё раз",
     signIn: "Войти",
     logout: "Выйти",
     callback: "Завершаем вход…",
@@ -7626,6 +7627,7 @@ const en = {
     description:
       "Sign in with the identity provider configured for your organization.",
     checking: "Checking secure session…",
+    recheck: "Check session again",
     signIn: "Sign in",
     logout: "Sign out",
     callback: "Completing sign-in…",

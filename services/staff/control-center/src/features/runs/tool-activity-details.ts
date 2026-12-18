@@ -202,6 +202,12 @@ export function toolActivityDetails(
       label = ru ? "Чтение страницы через Crawl4AI" : "Crawl4AI page read";
       const url = address(detail.url);
       if (url) input.push("GET " + url);
+      else if (detail.format === "raw")
+        input.push(
+          ru
+            ? "GET · Адрес недоступен в истории"
+            : "GET · Address unavailable in history",
+        );
       if (detail.format === "raw") input.push("Markdown · raw");
       if (state === "SUCCEEDED" && count(detail.bytes))
         output.push(formatLine("Markdown", byteCount(detail.bytes, ru)));
