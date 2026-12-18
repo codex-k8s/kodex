@@ -1715,6 +1715,10 @@ onBeforeUnmount(() => {
                 >
               </button>
               <div class="file-collection-item__actions">
+                <StatusBadge
+                  class="file-collection-item__mobile-status"
+                  :state="artifact.scanState"
+                />
                 <button
                   class="icon-button"
                   type="button"
@@ -2235,6 +2239,9 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 4px;
 }
+.file-collection-item__mobile-status {
+  display: none;
+}
 .file-collection-item__actions .icon-button {
   border: 1px solid var(--border);
   background: var(--surface);
@@ -2493,13 +2500,17 @@ onBeforeUnmount(() => {
   }
   .file-list-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    min-height: 76px;
-    gap: 6px 10px;
-    padding: 10px 8px 10px 48px;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 64px;
+    padding: 10px 8px 6px 48px;
+    border-bottom: 0;
   }
-  .file-list-row__identity {
-    grid-row: 1 / 3;
+  .files-list .file-collection-item {
+    border-bottom: 1px solid var(--hairline);
+  }
+  .files-list .file-collection-item__mobile-status {
+    display: inline-flex;
+    margin-right: auto;
   }
   .file-list-row__binding,
   .file-list-row__date,
@@ -2507,7 +2518,7 @@ onBeforeUnmount(() => {
     display: none;
   }
   .file-list-row .status-badge {
-    grid-column: 2;
+    display: none;
   }
   .files-workspace__layout--embedded {
     display: flex;
@@ -2526,7 +2537,9 @@ onBeforeUnmount(() => {
   .files-list .file-collection-item__actions {
     position: static;
     justify-content: flex-end;
-    padding: 0 8px 8px 48px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 0 8px 8px;
     transform: none;
   }
   .file-list-row__identity strong {

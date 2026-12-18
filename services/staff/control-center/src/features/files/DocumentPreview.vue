@@ -2,6 +2,8 @@
 import {
   computed,
   onMounted,
+  onUpdated,
+  nextTick,
   onBeforeUnmount,
   ref,
   shallowRef,
@@ -48,13 +50,16 @@ const firstRatio = ref(1.41);
 const width = ref(720);
 const height = ref(600);
 const pageWidth = computed(
-  () => (Math.max(160, Math.min(780, width.value - 32)) * zoom.value) / 100,
+  () =>
+    ((print.value ? 780 : Math.max(160, Math.min(780, width.value - 32))) *
+      zoom.value) /
+    100,
 );
 const pageStride = computed(
   () =>
     Math.ceil(
       print.value
-        ? Math.max(920, (pageWidth.value * 297) / 210)
+        ? (pageWidth.value * 297) / 210
         : pageWidth.value * firstRatio.value,
     ) + 16,
 );
@@ -277,6 +282,58 @@ function selectSheet(name: string): void {
   scroll.value?.scrollTo(0, 0);
 }
 
+// Разметка таблицы сохраняет ширину печатного листа. Для длинных ячеек
+// запоминаем только превышение расчётной высоты, без вложенного скролла.
+const extraHeights = shallowRef(new Map<number, number>());
+watch([sheet, print, zoom], () => {
+  extraHeights.value = new Map();
+});
+function pageTop(index: number): number {
+  let top = index * pageStride.value;
+  for (const [part, extra] of extraHeights.value)
+    if (part < index) top += extra;
+  return top;
+}
+function pageAt(y: number): number {
+  let start = 0,
+    end = Math.max(0, count.value - 1);
+  while (start < end) {
+    const mid = Math.ceil((start + end) / 2);
+    if (pageTop(mid) <= y) start = mid;
+    else end = mid - 1;
+  }
+  return start;
+}
+onUpdated(measurePrintPages);
+function measurePrintPages(): void {
+  const area = scroll.value;
+  if (!print.value || !area || busy.value) return;
+  const heights = new Map(extraHeights.value);
+  let delta = 0,
+    changed = false;
+  for (const item of area.querySelectorAll<HTMLElement>("[data-print-page]")) {
+    const part = Number(item.dataset.printPage);
+    if (!printPages.value.has(part)) continue;
+    const extra = Math.max(
+      0,
+      Math.ceil(item.getBoundingClientRect().height) - (pageStride.value - 16),
+    );
+    const previous = heights.get(part) ?? 0;
+    if (previous === extra) continue;
+    changed = true;
+    if (extra) heights.set(part, extra);
+    else heights.delete(part);
+    if (part < page.value) delta += extra - previous;
+  }
+  if (!changed) return;
+  extraHeights.value = heights;
+  if (delta)
+    void nextTick(() => {
+      if (scroll.value === area && extraHeights.value === heights)
+        area.scrollTop += delta;
+    });
+}
+
 function onScroll(): void {
   const area = scroll.value;
   if (!area || busy.value) return;
@@ -308,16 +365,8 @@ function onScroll(): void {
       page.value = Math.max(0, count.value - 1);
       return;
     }
-    page.value = Math.max(
-      0,
-      Math.min(
-        count.value - 1,
-        Math.floor(
-          (area.scrollTop +
-            Math.min(area.clientHeight / 2, pageStride.value / 2)) /
-            pageStride.value,
-        ),
-      ),
+    page.value = pageAt(
+      area.scrollTop + Math.min(area.clientHeight / 2, pageStride.value / 2),
     );
     return;
   }
@@ -345,7 +394,7 @@ function jump(index: number): void {
   page.value = index;
   const area = scroll.value;
   if (!area || (sheet.value && !print.value)) return;
-  if (pdf.value || print.value) area.scrollTop = index * pageStride.value;
+  if (pdf.value || print.value) area.scrollTop = pageTop(index);
   else {
     const target = area.children.item(index);
     if (target)
@@ -480,19 +529,19 @@ onBeforeUnmount(() => {
           {{ t("files.resultCard.printView") }}
         </button>
       </template>
+      <label v-if="(pdf || print) && !failed">
+        <span>{{ t("files.resultCard.zoom") }}</span>
+        <select v-model.number="zoom">
+          <option
+            v-for="factor in [50, 75, 100, 125, 150, 200, 250]"
+            :key="factor"
+            :value="factor"
+          >
+            {{ factor }}%
+          </option>
+        </select>
+      </label>
       <template v-if="pdf && !failed">
-        <label>
-          <span>{{ t("files.resultCard.zoom") }}</span>
-          <select v-model.number="zoom">
-            <option
-              v-for="factor in [50, 75, 100, 125, 150, 200, 250]"
-              :key="factor"
-              :value="factor"
-            >
-              {{ factor }}%
-            </option>
-          </select>
-        </label>
         <input
           v-model="search"
           type="search"
@@ -590,16 +639,18 @@ onBeforeUnmount(() => {
       <div
         v-else-if="table?.columns.length"
         class="document-preview__stack"
-        :style="{ width: pageWidth + 'px', height: count * pageStride + 'px' }"
+        :style="{ width: pageWidth + 'px', height: pageTop(count) + 'px' }"
       >
         <div
           v-for="index in visiblePages"
           :key="index"
           class="document-preview__paper"
+          :data-print-page="index"
           :aria-label="t('files.resultCard.page', { number: index + 1 })"
           :style="{
-            top: index * pageStride + 'px',
-            height: pageStride - 16 + 'px',
+            top: pageTop(index) + 'px',
+            minHeight: pageStride - 16 + 'px',
+            fontSize: zoom / 100 + 'rem',
           }"
         >
           <template v-for="part in [printPages.get(index)]" :key="part?.part">
@@ -768,26 +819,25 @@ onBeforeUnmount(() => {
   position: absolute;
   box-sizing: border-box;
   width: 100%;
-  overflow: auto;
   background: var(--surface);
-  padding: clamp(8px, 4%, 32px);
+  padding: 4%;
   border: 1px solid var(--border);
   box-shadow: 0 2px 6px rgb(0 0 0 / 8%);
 }
 .document-preview__paper .document-preview__sheet {
   width: 100%;
   table-layout: fixed;
-  font-size: 0.76rem;
+  font-size: 0.78em;
 }
 .document-preview__paper .document-preview__sheet :is(td, th) {
   position: static;
-  padding: 3px 4px;
+  padding: 0.22em 0.3em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
 }
 .document-preview__paper .document-preview__sheet th:first-child {
-  width: 2rem;
+  width: 3.6em;
 }
 .document-preview__status {
   padding: 16px;

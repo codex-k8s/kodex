@@ -34,6 +34,9 @@ interface Preview {
   selectSheet(name: string): void;
   jump(index: number): void;
   onScroll(): void;
+  measurePrintPages(): void;
+  pageAt(y: number): number;
+  pageTop(index: number): number;
 }
 
 // Используем обычный разбор XLSX. Тест управляет только порядком доставки
@@ -142,6 +145,30 @@ async function mount(source: Blob = body) {
 }
 
 describe("Предпросмотр книги Excel", () => {
+  it("учитывает высоту длинных строк выше выбранной страницы, сохраняя позицию", async () => {
+    const { state, area, print } = await mount();
+    await print();
+    const stride = state.pageStride.value;
+    const rect = { height: stride - 16 + 321 };
+    Object.assign(area, {
+      querySelectorAll: () => [
+        { dataset: { printPage: "0" }, getBoundingClientRect: () => rect },
+      ],
+    });
+    state.page.value = 1;
+    area.scrollTop = stride + 17;
+    state.measurePrintPages();
+    await nextTick();
+    expect(state.pageTop(1)).toBe(stride + 321);
+    expect(state.pageAt(stride + 320)).toBe(0);
+    expect(state.pageAt(stride + 321)).toBe(1);
+    expect(area.scrollTop).toBe(stride + 338);
+    rect.height = stride - 16;
+    state.measurePrintPages();
+    await nextTick();
+    expect(area.scrollTop).toBe(stride + 17);
+    expect(state.pageTop(2)).toBe(stride * 2);
+  });
   it("листает в таблице по 80 строк и начинает печатный вид с первой страницы", async () => {
     const { state, area, queue, respond, print } = await mount();
     expect(state.names.value).toEqual(["Заказы", "Итоги"]);
