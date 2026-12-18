@@ -357,6 +357,22 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 		EphemeralStorageLimitMib:   value(input.Resources.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
 	}, KubernetesAccess: runtimeKubernetesAccessKind(string(input.KubernetesAccess)),
 		WebAccess: &controlplanev1.RuntimeWebAccess{Mode: runtimeWebAccessMode(string(input.WebAccess.Mode))}}
+	if p := input.Resources.WorkspacePackages; p != nil {
+		policy := runtimecontract.RuntimeWorkspacePackages{Mode: string(p.Mode)}
+		if p.PythonIndexUrl != nil {
+			policy.PythonIndexURL = *p.PythonIndexUrl
+		}
+		if p.NodeRegistryUrl != nil {
+			policy.NodeRegistryURL = *p.NodeRegistryUrl
+		}
+		if p.ArtifactDomains != nil {
+			policy.ArtifactDomains = append([]string(nil), (*p.ArtifactDomains)...)
+		}
+		if !result.ManagedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspacePackages = &controlplanev1.RuntimeWorkspacePackages{Mode: policy.Mode, PythonIndexUrl: policy.PythonIndexURL, NodeRegistryUrl: policy.NodeRegistryURL, ArtifactDomains: policy.ArtifactDomains}
+	}
 	if input.Resources.WorkspacePermissions != nil {
 		if !result.ManagedWorkspace {
 			return nil, false
@@ -423,6 +439,7 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 			CpuRequestMilli:       input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
 			MemoryRequestMib: input.Resources.MemoryRequestMib, MemoryLimitMib: input.Resources.MemoryLimitMib,
 			EphemeralStorageRequestMib: input.Resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: input.Resources.EphemeralStorageLimitMib,
+			WorkspacePackages:    result.Resources.WorkspacePackages,
 			WorkspacePermissions: result.Resources.WorkspacePermissions,
 			WorkspaceLimits:      result.Resources.WorkspaceLimits, WorkspaceCommands: result.Resources.WorkspaceCommands,
 		}

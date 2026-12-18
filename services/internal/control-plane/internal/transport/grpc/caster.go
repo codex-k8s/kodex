@@ -391,6 +391,7 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 		}, ResourcesDigest: value.ResourcesDigest, VolumesDigest: value.VolumesDigest,
 		NetworkDigest: value.NetworkDigest, RbacDigest: value.RBACDigest,
 	}
+	result.Resources.WorkspacePackages = runtimepolicywire.WorkspacePackagesToProto(value.Resources.WorkspacePackages)
 	result.Resources.WorkspacePermissions = runtimepolicywire.WorkspacePermissionsToProto(value.Resources.WorkspacePermissions)
 	if commands := value.Resources.WorkspaceCommands; commands != nil {
 		result.Resources.WorkspaceCommands = &controlplanev1.RuntimeWorkspaceCommands{Mode: commands.Mode, DeniedCommands: append([]string(nil), commands.DeniedCommands...)}

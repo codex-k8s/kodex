@@ -156,6 +156,19 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 			resourceInput[key] = *seconds
 		}
 	}
+	if p := resources.WorkspacePackages; p != nil {
+		settings := map[string]any{"mode": p.Mode}
+		if p.PythonIndexURL != "" {
+			settings["pythonIndexUrl"] = p.PythonIndexURL
+		}
+		if p.NodeRegistryURL != "" {
+			settings["nodeRegistryUrl"] = p.NodeRegistryURL
+		}
+		if len(p.ArtifactDomains) > 0 {
+			settings["artifactDomains"] = append([]string(nil), p.ArtifactDomains...)
+		}
+		resourceInput["workspacePackages"] = settings
+	}
 	if p := resources.WorkspacePermissions; p != nil {
 		resourceInput["workspacePermissions"] = map[string]any{"read": p.Read, "create": p.Create, "update": p.Update, "remove": p.Remove, "publishFiles": p.PublishFiles, "publishFolders": p.PublishFolders}
 	}

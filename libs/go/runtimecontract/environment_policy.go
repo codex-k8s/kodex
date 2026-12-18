@@ -115,6 +115,7 @@ type RuntimeResourcePolicy struct {
 	ImagePreparationSeconds    *int64                       `json:"image_preparation_seconds,omitempty"`
 	PodStartupSeconds          *int64                       `json:"pod_startup_seconds,omitempty"`
 	TurnSeconds                *int64                       `json:"turn_seconds,omitempty"`
+	WorkspacePackages          *RuntimeWorkspacePackages    `json:"workspace_packages,omitempty"`
 	WorkspacePermissions       *RuntimeWorkspacePermissions `json:"workspace_permissions,omitempty"`
 	WorkspaceCommands          *RuntimeWorkspaceCommands    `json:"workspace_commands,omitempty"`
 	WorkspaceLimits            *RuntimeWorkspaceLimits      `json:"workspace_limits,omitempty"`
@@ -253,6 +254,11 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 		permissions := *p
 		input.Resources.WorkspacePermissions = &permissions
 	}
+	packages, err := normalizedWorkspacePackages(input.Resources.WorkspacePackages, input.ManagedWorkspace)
+	if err != nil {
+		return RuntimeEnvironmentPolicy{}, err
+	}
+	input.Resources.WorkspacePackages = packages
 	commands, err := normalizedWorkspaceCommands(input.Resources.WorkspaceCommands, input.ManagedWorkspace)
 	if err != nil {
 		return RuntimeEnvironmentPolicy{}, err
@@ -652,6 +658,10 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 		if l := value.WorkspaceLimits; l.ResultCount != 0 || l.ResultFileBytes != 0 || l.ResultTotalBytes != 0 || l.ResultExtensions != "" {
 			parts = append(parts, "result-limits-v1", strconv.FormatInt(l.ResultCount, 10), strconv.FormatInt(l.ResultFileBytes, 10), strconv.FormatInt(l.ResultTotalBytes, 10), l.ResultExtensions)
 		}
+	}
+	if p := value.WorkspacePackages; p != nil {
+		parts = append(parts, "workspace-packages-v1", p.Mode, p.PythonIndexURL, p.NodeRegistryURL, strconv.Itoa(len(p.ArtifactDomains)))
+		parts = append(parts, p.ArtifactDomains...)
 	}
 	if p := value.WorkspacePermissions; p != nil {
 		parts = append(parts, "workspace-permissions-v1", strconv.FormatBool(p.Read), strconv.FormatBool(p.Create), strconv.FormatBool(p.Update), strconv.FormatBool(p.Remove), strconv.FormatBool(p.PublishFiles), strconv.FormatBool(p.PublishFolders))

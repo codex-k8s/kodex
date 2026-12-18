@@ -409,6 +409,10 @@ func environmentPolicySchema() map[string]any {
 		"checkpointSeconds":          map[string]any{"type": "integer", "minimum": 3, "maximum": 20},
 		"resultTransferSeconds":      map[string]any{"type": "integer", "minimum": 5, "maximum": 120},
 		"terminalReportSeconds":      map[string]any{"type": "integer", "minimum": 10, "maximum": 120},
+		"workspacePackages": objectSchema([]string{"mode"}, map[string]any{
+			"mode":           enumSchema(runtimecontract.WorkspacePackagesNone, runtimecontract.WorkspacePackagesMirrors, runtimecontract.WorkspacePackagesPublic),
+			"pythonIndexUrl": stringSchema(10, 512), "nodeRegistryUrl": stringSchema(10, 512), "artifactDomains": map[string]any{"type": "array", "maxItems": 32, "items": stringSchema(3, 253)},
+		}),
 		"workspacePermissions": objectSchema([]string{"read", "create", "update", "remove", "publishFiles", "publishFolders"}, map[string]any{
 			"read": map[string]any{"type": "boolean"}, "create": map[string]any{"type": "boolean"}, "update": map[string]any{"type": "boolean"}, "remove": map[string]any{"type": "boolean"}, "publishFiles": map[string]any{"type": "boolean"}, "publishFolders": map[string]any{"type": "boolean"},
 		}),

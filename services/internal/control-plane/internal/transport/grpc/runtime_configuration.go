@@ -247,7 +247,8 @@ func (server *Server) PublishRuntimeEnvironmentVersion(ctx context.Context, requ
 func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPolicyInput) (runtimecontract.RuntimeEnvironmentPolicy, error) {
 	resources := input.GetResources()
 	if overrides := input.GetResourceOverrides(); overrides != nil {
-		if resources != nil && (!proto.Equal(resources.GetWorkspacePermissions(), overrides.GetWorkspacePermissions()) ||
+		if resources != nil && (!proto.Equal(resources.GetWorkspacePackages(), overrides.GetWorkspacePackages()) ||
+			!proto.Equal(resources.GetWorkspacePermissions(), overrides.GetWorkspacePermissions()) ||
 			!proto.Equal(resources.GetWorkspaceCommands(), overrides.GetWorkspaceCommands()) ||
 			!reflect.DeepEqual(resources.ImagePreparationSeconds, overrides.ImagePreparationSeconds) ||
 			!reflect.DeepEqual(resources.PodStartupSeconds, overrides.PodStartupSeconds) || !reflect.DeepEqual(resources.TurnSeconds, overrides.TurnSeconds) ||
@@ -306,6 +307,7 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 			CheckpointSeconds:     resources.CheckpointSeconds,
 			ResultTransferSeconds: resources.ResultTransferSeconds,
 			TerminalReportSeconds: resources.TerminalReportSeconds,
+			WorkspacePackages:     runtimepolicywire.WorkspacePackagesFromProto(resources.GetWorkspacePackages()),
 			WorkspacePermissions:  workspacePermissions,
 			WorkspaceLimits:       workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
@@ -349,6 +351,7 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 		EphemeralStorageRequestMib: resolve("ephemeralStorageRequestMib", input.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
 		EphemeralStorageLimitMib:   resolve("ephemeralStorageLimitMib", input.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
 		WorkspaceLimits:            input.WorkspaceLimits,
+		WorkspacePackages:          input.WorkspacePackages,
 		WorkspacePermissions:       input.WorkspacePermissions,
 		WorkspaceCommands:          input.WorkspaceCommands,
 	}

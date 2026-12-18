@@ -404,7 +404,7 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	if resources == nil {
 		return nil, false
 	}
-	if overrides := input.GetResourceOverrides(); overrides != nil && !proto.Equal(overrides.GetWorkspacePermissions(), resources.GetWorkspacePermissions()) {
+	if overrides := input.GetResourceOverrides(); overrides != nil && (!proto.Equal(overrides.GetWorkspacePackages(), resources.GetWorkspacePackages()) || !proto.Equal(overrides.GetWorkspacePermissions(), resources.GetWorkspacePermissions())) {
 		return nil, false
 	}
 	// Отсутствующая policy в сохранённом черновике пока возвращается владельцем как нулевая структура.
@@ -449,6 +449,22 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 			CpuRequestMilli:       overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
 			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
 			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,
+		}
+	}
+	if p := resources.GetWorkspacePackages(); p != nil {
+		policy := runtimecontract.RuntimeWorkspacePackages{Mode: p.Mode, PythonIndexURL: p.PythonIndexUrl, NodeRegistryURL: p.NodeRegistryUrl, ArtifactDomains: append([]string(nil), p.ArtifactDomains...)}
+		if !managedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspacePackages = &generated.RuntimeWorkspacePackages{Mode: generated.RuntimeWorkspacePackagesMode(p.Mode)}
+		if policy.PythonIndexURL != "" {
+			result.Resources.WorkspacePackages.PythonIndexUrl = &policy.PythonIndexURL
+		}
+		if policy.NodeRegistryURL != "" {
+			result.Resources.WorkspacePackages.NodeRegistryUrl = &policy.NodeRegistryURL
+		}
+		if len(policy.ArtifactDomains) > 0 {
+			result.Resources.WorkspacePackages.ArtifactDomains = &policy.ArtifactDomains
 		}
 	}
 	if p := resources.GetWorkspacePermissions(); p != nil {

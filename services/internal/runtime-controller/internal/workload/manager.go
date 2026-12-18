@@ -1013,6 +1013,7 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 			CheckpointSeconds:     resources.CheckpointSeconds,
 			ResultTransferSeconds: resources.ResultTransferSeconds,
 			TerminalReportSeconds: resources.TerminalReportSeconds,
+			WorkspacePackages:     runtimepolicywire.WorkspacePackagesFromProto(resources.GetWorkspacePackages()),
 			WorkspacePermissions:  workspacePermissions,
 			WorkspaceLimits:       workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
