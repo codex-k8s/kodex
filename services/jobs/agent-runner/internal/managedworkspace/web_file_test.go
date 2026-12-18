@@ -59,17 +59,20 @@ func TestWorkspaceWebDownloadToOutbox(t *testing.T) {
 			}
 			h, calls := downloadFixture(t, content)
 			name := "product." + test.ext
+			if test.ext == "bin" {
+				name = "binary-without-extension"
+			}
 			args := json.RawMessage(`{"path":"work/products/` + name + `","url":"https://example.com/image?q=NEVER"}`)
 			ctx := t.Context()
-			got, err := h.call(ctx, "workspace-image-import", runtimecontract.WorkspaceToolDownload, args)
+			got, err := h.call(ctx, "workspace-download-import", runtimecontract.WorkspaceToolDownload, args)
 			sum := sha256.Sum256(content)
 			if err != nil || got.(map[string]any)["sha256"] != hex.EncodeToString(sum[:]) || got.(map[string]any)["size_bytes"] != int64(len(content)) {
 				t.Fatal("file write failed", err)
 			}
-			if _, err := h.call(ctx, "workspace-image-duplicate", runtimecontract.WorkspaceToolDownload, args); err == nil {
+			if _, err := h.call(ctx, "workspace-download-duplicate", runtimecontract.WorkspaceToolDownload, args); err == nil {
 				t.Fatal("replaced existing file")
 			}
-			result, err := h.call(ctx, "workspace-image-publish", runtimecontract.WorkspaceToolWrite, json.RawMessage(`{"path":"outbox/`+name+`","source_path":"work/products/`+name+`","expected_sha256":"ABSENT","explanation":"Product photo"}`))
+			result, err := h.call(ctx, "workspace-download-publish", runtimecontract.WorkspaceToolWrite, json.RawMessage(`{"path":"outbox/`+name+`","source_path":"work/products/`+name+`","expected_sha256":"ABSENT","explanation":"Product file"}`))
 			if err != nil || result.(map[string]any)["status"] != "STAGED" {
 				t.Fatal("file staging failed", err)
 			}
@@ -132,7 +135,7 @@ func TestWorkspaceWebDownloadRestrictions(t *testing.T) {
 					}
 				}
 			}
-			if _, err := h.call(t.Context(), "workspace-image-invalid", runtimecontract.WorkspaceToolDownload, json.RawMessage(raw)); err == nil {
+			if _, err := h.call(t.Context(), "workspace-download-invalid", runtimecontract.WorkspaceToolDownload, json.RawMessage(raw)); err == nil {
 				t.Fatal("invalid import accepted")
 			}
 			if bad == "existing" {
@@ -193,7 +196,7 @@ func TestWorkspaceWebDownloadRollback(t *testing.T) {
 				}
 				return record(ctx, call)
 			}
-			result, err := h.call(ctx, "workspace-image-failure", runtimecontract.WorkspaceToolDownload, json.RawMessage(`{"path":"work/x.gif","url":"https://example.com/image?q=NEVER"}`))
+			result, err := h.call(ctx, "workspace-download-failure", runtimecontract.WorkspaceToolDownload, json.RawMessage(`{"path":"work/x.gif","url":"https://example.com/image?q=NEVER"}`))
 			if result != nil || err == nil || failure == "denied" && !errors.Is(err, filetransfer.ErrDownloadDenied) {
 				t.Fatal("invalid download accepted", err)
 			}

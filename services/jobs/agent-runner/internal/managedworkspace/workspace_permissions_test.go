@@ -76,6 +76,60 @@ func TestWorkspacePermissionMatrix(t *testing.T) {
 	call(runtimecontract.WorkspaceToolRemove, `{"path":"work/sub/report.txt","expected_sha256":"`+digest+`"}`, false)
 }
 
+// TestWorkspacePermissionsProtectOriginal verifies that even a fully privileged
+// file tool can edit, stage and delete only a distinct working copy of the input.
+// TestWorkspacePermissionsProtectOriginal проверяет, что при всех выданных правах
+// инструмент меняет, публикует и удаляет только отдельную рабочую копию оригинала.
+func TestWorkspacePermissionsProtectOriginal(t *testing.T) {
+	h := permissionsFixture(t, &runtimecontract.RuntimeWorkspacePermissions{
+		Read: true, Create: true, Update: true, Remove: true, PublishFiles: true, PublishFolders: true,
+	})
+	const original = "input/aset_source/files/source.txt"
+	const copyPath = "work/" + original
+	source := filepath.Join(h.store.root, original)
+	if err := os.MkdirAll(filepath.Dir(source), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := h.store.write(t.Context(), copyPath, "original", "ABSENT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(tool string, args map[string]string, allowed bool) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := h.call(t.Context(), "permission-copy", tool, raw)
+		if (err == nil) != allowed {
+			t.Fatalf("tool %s allowed=%t: %v", tool, allowed, err)
+		}
+		if !allowed {
+			return nil
+		}
+		return result.(map[string]any)
+	}
+	for _, selector := range []string{original, "/workspace/" + original, "work/../" + original} {
+		invoke(runtimecontract.WorkspaceToolWrite, map[string]string{"path": selector, "text": "changed", "expected_sha256": digest}, false)
+		invoke(runtimecontract.WorkspaceToolRemove, map[string]string{"path": selector, "expected_sha256": digest}, false)
+		invoke(runtimecontract.WorkspaceToolWrite, map[string]string{"source_path": selector, "path": "outbox/result.txt", "expected_sha256": "ABSENT", "explanation": "result"}, false)
+	}
+	update := invoke(runtimecontract.WorkspaceToolWrite, map[string]string{"path": copyPath, "text": "changed", "expected_sha256": digest}, true)
+	invoke(runtimecontract.WorkspaceToolWrite, map[string]string{"source_path": copyPath, "path": "outbox/result.txt", "expected_sha256": "ABSENT", "explanation": "result"}, true)
+	invoke(runtimecontract.WorkspaceToolRemove, map[string]string{"path": copyPath, "expected_sha256": update["sha256"].(string)}, true)
+	for selector, expected := range map[string]string{original: "original", ".kodex/outbox/result.txt": "changed"} {
+		if raw, err := os.ReadFile(filepath.Join(h.store.root, selector)); err != nil || string(raw) != expected {
+			t.Fatalf("unexpected bytes at %s: %v", selector, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.store.root, copyPath)); !os.IsNotExist(err) {
+		t.Fatal("working copy still exists")
+	}
+}
+
 // TestWorkspaceEntryRemoval confines deletes to one exact hash or empty directory and rechecks
 // current authority under the writer fence immediately before unlinking.
 // TestWorkspaceEntryRemoval ограничивает удаление одним файлом с точным хешем или пустой
