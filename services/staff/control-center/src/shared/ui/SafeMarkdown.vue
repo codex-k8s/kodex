@@ -2,9 +2,8 @@
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
 
-import SafeMarkdownInline, {
-  type InlineToken,
-} from "@/shared/ui/SafeMarkdownInline.vue";
+import type { InlineToken } from "@/shared/ui/safe-markdown";
+import SafeMarkdownInline from "@/shared/ui/SafeMarkdownInline.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
 
 type MarkdownBlock =
