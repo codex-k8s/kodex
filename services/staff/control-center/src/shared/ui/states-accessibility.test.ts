@@ -1,5 +1,6 @@
 import { createSSRApp, h, type Component } from "vue";
-import { createI18n } from "vue-i18n";
+import { i18n } from "@/app/i18n";
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 import { renderToString } from "@vue/server-renderer";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -16,47 +17,6 @@ beforeAll(() => {
 
 afterAll(() => vi.unstubAllGlobals());
 
-function messages() {
-  return {
-    common: {
-      loading: "Загрузка",
-      empty: "Нет данных",
-      error: "Ошибка",
-      retry: "Повторить",
-      close: "Закрыть",
-      input: "Вы",
-      edit: "Изменить",
-      reject: "Отклонить",
-      requestChanges: "Запросить изменения",
-      unknownStatus: "Статус недоступен",
-    },
-    app: { assistantShort: "Помощник" },
-    assistant: {
-      title: "Помощник Kodex",
-      subtitle: "Настройка и выполнение работы",
-      newConversation: "Новый диалог",
-      ready: "Помощник готов",
-      system: "Системный и неудаляемый",
-      audit: "Все изменения записываются в аудит",
-      empty: "Опишите задачу",
-      message: "Опишите, что нужно сделать",
-      send: "Отправить помощнику",
-      plan: "План изменений",
-      applyPlan: "Применить разрешённые изменения",
-    },
-    errors: {
-      STALE_VERSION: "Данные изменились. Показано актуальное состояние.",
-      ACCESS_DENIED: "Недостаточно прав для просмотра.",
-      default: "Не удалось выполнить действие.",
-    },
-    states: {
-      READY: "Готов",
-      COMPLETED: "Готово",
-      WAITING_HUMAN: "Ждёт решения",
-    },
-  };
-}
-
 async function render(
   component: Component,
   props: Record<string, unknown> = {},
@@ -64,13 +24,8 @@ async function render(
   const app = createSSRApp({
     render: () => h(component, props),
   });
-  app.use(
-    createI18n({
-      legacy: false,
-      locale: "ru",
-      messages: { ru: messages() },
-    }),
-  );
+  app.component("RouterLink", { render: () => null });
+  app.use(i18n);
   return renderToString(app);
 }
 
@@ -78,7 +33,7 @@ describe("authoritative UI states and accessibility", () => {
   it("объявляет loading и empty состояния assistive technology", async () => {
     const loading = await render(AsyncState, { loading: true });
     expect(loading).toContain('role="status"');
-    expect(loading).toContain('aria-label="Загрузка"');
+    expect(loading).toContain('aria-label="Загрузка…"');
 
     const empty = await render(AsyncState, {
       empty: true,
@@ -111,18 +66,22 @@ describe("authoritative UI states and accessibility", () => {
     },
   );
 
-  it("использует безопасный локализованный title из API", async () => {
+  it("переводит временную ошибку по коду и скрывает заголовок и детали API", async () => {
     const problem = new AppProblem({
       status: 503,
       code: "UNAVAILABLE",
       retryable: true,
       kind: "unavailable",
-      title: "Сервис временно недоступен",
+      title: "RAW_SERVICE_TITLE",
       detail: "raw-provider-secret-must-not-render",
     });
     const html = await render(AsyncState, { problem });
 
+    expect(html).toContain("Функция временно недоступна");
     expect(html).toContain("Сервис временно недоступен");
+    expect(html).not.toMatch(
+      /RAW_SERVICE_TITLE|UNAVAILABLE|common[.]|errors[.]/,
+    );
     expect(html).not.toContain("raw-provider-secret-must-not-render");
   });
 

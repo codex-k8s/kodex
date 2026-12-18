@@ -1,5 +1,6 @@
 export const problemMessages = {
   ru: {
+    ACCESS_DENIED: "Недостаточно прав для этого действия.",
     RUN_EVENTS_UNAVAILABLE: "История событий временно недоступна.",
     RUN_NOT_FOUND: "Запуск не найден или у вас нет к нему доступа.",
     RUN_UNAVAILABLE:
@@ -116,6 +117,7 @@ export const problemMessages = {
       "Для выбранного маршрута модели не подтверждена поддержка политики кеширования.",
   },
   en: {
+    ACCESS_DENIED: "You do not have permission for this action.",
     RUN_EVENTS_UNAVAILABLE: "The event history is temporarily unavailable.",
     RUN_NOT_FOUND: "The run was not found or you do not have access to it.",
     RUN_UNAVAILABLE: "Cannot receive run updates. The data may be out of date.",

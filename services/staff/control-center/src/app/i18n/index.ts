@@ -3937,6 +3937,7 @@ const ru = {
       analysisUnavailable: "Запуск менеджера для разбора не состоялся.",
       unknownReason: "не удалось определить причину сбоя",
       reasons: {
+        MISSING_RESULT: "отсутствует обязательный результат",
         RESULT_INVALID: "результат не прошёл проверку",
         ARTIFACT_REQUIRED: "отсутствует обязательный артефакт",
         DISPATCH_CONFIGURATION_UNAVAILABLE:
@@ -5135,6 +5136,7 @@ const ru = {
     technicalDetails: "Технические сведения",
     operationCode: "Код операции",
     actionValue: {
+      SET_FILE_LIMITS: "@:serverMessages.SET_FILE_LIMITS",
       controlplane: {
         update_branding: "Изменено оформление платформы",
         create_workflow: "Процесс создан",
@@ -10033,6 +10035,7 @@ const en = {
       analysisUnavailable: "The manager run for this analysis did not start.",
       unknownReason: "the cause could not be determined",
       reasons: {
+        MISSING_RESULT: "a required result is missing",
         RESULT_INVALID: "the result failed validation",
         ARTIFACT_REQUIRED: "a required artifact is missing",
         DISPATCH_CONFIGURATION_UNAVAILABLE:
@@ -11207,6 +11210,7 @@ const en = {
     technicalDetails: "Technical details",
     operationCode: "Operation code",
     actionValue: {
+      SET_FILE_LIMITS: "@:serverMessages.SET_FILE_LIMITS",
       controlplane: {
         update_branding: "Platform branding updated",
         create_workflow: "Process created",

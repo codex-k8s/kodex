@@ -894,6 +894,8 @@ SYSTEM_ROLE_RUNTIME_POLICY:
   other: Системная политика среды выполнения
 SYSTEM_ROLE_RUNTIME_SECRETS:
   other: Системные секреты среды выполнения
+SET_FILE_LIMITS:
+  other: Изменены лимиты файлов
 ATTACHMENT_SET_DRAFT_CREATED:
   other: Черновик набора вложений создан
 ATTACHMENT_SET_DRAFT_REVISED:

@@ -894,6 +894,8 @@ SYSTEM_ROLE_RUNTIME_POLICY:
   other: System runtime policy
 SYSTEM_ROLE_RUNTIME_SECRETS:
   other: System runtime secrets
+SET_FILE_LIMITS:
+  other: File limits updated
 ATTACHMENT_SET_DRAFT_CREATED:
   other: Attachment set draft created
 ATTACHMENT_SET_DRAFT_REVISED:
