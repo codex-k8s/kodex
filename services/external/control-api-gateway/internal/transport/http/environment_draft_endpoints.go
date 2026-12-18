@@ -404,6 +404,9 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	if resources == nil {
 		return nil, false
 	}
+	if overrides := input.GetResourceOverrides(); overrides != nil && !proto.Equal(overrides.GetWorkspacePermissions(), resources.GetWorkspacePermissions()) {
+		return nil, false
+	}
 	// Отсутствующая policy в сохранённом черновике пока возвращается владельцем как нулевая структура.
 	if !input.GetManagedWorkspace() && proto.Equal(resources, &controlplanev1.RuntimeResourcePolicy{}) && len(input.GetVolumes()) == 0 && len(input.GetNetworkDestinations()) == 0 &&
 		(input.GetKubernetesAccess() == controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE || input.GetKubernetesAccess() == controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_UNSPECIFIED) {
@@ -447,6 +450,12 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
 			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,
 		}
+	}
+	if p := resources.GetWorkspacePermissions(); p != nil {
+		if !managedWorkspace || p.Read == nil || p.Create == nil || p.Update == nil || p.Remove == nil || p.PublishFiles == nil || p.PublishFolders == nil {
+			return nil, false
+		}
+		result.Resources.WorkspacePermissions = &generated.RuntimeWorkspacePermissions{Read: p.GetRead(), Create: p.GetCreate(), Update: p.GetUpdate(), Remove: p.GetRemove(), PublishFiles: p.GetPublishFiles(), PublishFolders: p.GetPublishFolders()}
 	}
 	if commands := resources.GetWorkspaceCommands(); commands != nil {
 		policy := runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}

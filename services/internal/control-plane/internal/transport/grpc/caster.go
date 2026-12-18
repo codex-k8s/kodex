@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -390,6 +391,7 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 		}, ResourcesDigest: value.ResourcesDigest, VolumesDigest: value.VolumesDigest,
 		NetworkDigest: value.NetworkDigest, RbacDigest: value.RBACDigest,
 	}
+	result.Resources.WorkspacePermissions = runtimepolicywire.WorkspacePermissionsToProto(value.Resources.WorkspacePermissions)
 	if commands := value.Resources.WorkspaceCommands; commands != nil {
 		result.Resources.WorkspaceCommands = &controlplanev1.RuntimeWorkspaceCommands{Mode: commands.Mode, DeniedCommands: append([]string(nil), commands.DeniedCommands...)}
 	}

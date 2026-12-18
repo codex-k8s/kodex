@@ -156,6 +156,9 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 			resourceInput[key] = *seconds
 		}
 	}
+	if p := resources.WorkspacePermissions; p != nil {
+		resourceInput["workspacePermissions"] = map[string]any{"read": p.Read, "create": p.Create, "update": p.Update, "remove": p.Remove, "publishFiles": p.PublishFiles, "publishFolders": p.PublishFolders}
+	}
 	if commands := resources.WorkspaceCommands; commands != nil {
 		policyInput := map[string]any{"mode": commands.Mode}
 		if len(commands.DeniedCommands) > 0 {

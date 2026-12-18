@@ -105,7 +105,7 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	resources, ok := item["resources"].(map[string]any)
 	fields := []string{"cpuRequestMilli", "cpuLimitMilli", "memoryRequestMib", "memoryLimitMib", "ephemeralStorageRequestMib", "ephemeralStorageLimitMib"}
-	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits", "workspaceCommands", "imagePreparationSeconds", "podStartupSeconds", "turnSeconds", "imagePullSeconds", "workspaceInitSeconds", "modelRequestSeconds", "toolSeconds", "commandSeconds", "stopSeconds", "checkpointSeconds", "resultTransferSeconds", "terminalReportSeconds")...) || !hasAssistantFields(resources, fields...) {
+	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspacePermissions", "workspaceLimits", "workspaceCommands", "imagePreparationSeconds", "podStartupSeconds", "turnSeconds", "imagePullSeconds", "workspaceInitSeconds", "modelRequestSeconds", "toolSeconds", "commandSeconds", "stopSeconds", "checkpointSeconds", "resultTransferSeconds", "terminalReportSeconds")...) || !hasAssistantFields(resources, fields...) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, false
 	}
 	var preparation, startup, turn *int64
@@ -127,6 +127,22 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 			}
 			*dst = &seconds
 		}
+	}
+	var workspacePermissions *runtimecontract.RuntimeWorkspacePermissions
+	if raw, supplied := resources["workspacePermissions"]; supplied {
+		fields, valid := raw.(map[string]any)
+		if !valid || len(fields) != 6 {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		p := &runtimecontract.RuntimeWorkspacePermissions{}
+		for key, dst := range map[string]*bool{"read": &p.Read, "create": &p.Create, "update": &p.Update, "remove": &p.Remove, "publishFiles": &p.PublishFiles, "publishFolders": &p.PublishFolders} {
+			value, ok := fields[key].(bool)
+			if !ok {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			*dst = value
+		}
+		workspacePermissions = p
 	}
 	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
 	if rawCommands, supplied := resources["workspaceCommands"]; supplied {
@@ -264,7 +280,8 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	policy, err := runtimecontract.RuntimeEnvironmentPolicyFromInput(runtimecontract.RuntimeEnvironmentPolicyInput{
 		ManagedWorkspace: managedWorkspace,
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits, WorkspaceCommands: workspaceCommands,
+			WorkspacePermissions: workspacePermissions,
+			WorkspaceLimits:      workspaceLimits, WorkspaceCommands: workspaceCommands,
 			ImagePreparationSeconds: preparation, PodStartupSeconds: startup, TurnSeconds: turn,
 			ImagePullSeconds:      extra.ImagePullSeconds,
 			WorkspaceInitSeconds:  extra.WorkspaceInitSeconds,

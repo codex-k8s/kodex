@@ -1163,7 +1163,7 @@ func (repository *Repository) admitRuntimeEnvironmentPolicy(
 	policy runtimecontract.RuntimeEnvironmentPolicy,
 ) (runtimecontract.RuntimeEnvironmentPolicy, error) {
 	normalized, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
-	if err != nil || normalized.KubernetesAccess.Kind != runtimecontract.RuntimeKubernetesAccessNone || (projectRef == "" && normalized.Resources.WorkspaceCommands != nil) {
+	if err != nil || normalized.KubernetesAccess.Kind != runtimecontract.RuntimeKubernetesAccessNone || (projectRef == "" && (normalized.Resources.WorkspaceCommands != nil || normalized.Resources.WorkspacePermissions != nil)) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
 	}
 	if normalized.Network.WebAccess.Mode != runtimecontract.RuntimeWebAccessNone {

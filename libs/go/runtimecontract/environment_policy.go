@@ -100,26 +100,27 @@ var reservedRuntimeVolumeNames = map[string]struct{}{
 // RuntimeResourcePolicy использует целые milli-CPU и MiB и необязательные меньшие квоты workspace,
 // сохраняя типизированный browser-контракт без неоднозначного разбора Kubernetes quantities.
 type RuntimeResourcePolicy struct {
-	ImagePullSeconds           *int64                    `json:"image_pull_seconds,omitempty"`
-	WorkspaceInitSeconds       *int64                    `json:"workspace_init_seconds,omitempty"`
-	ModelRequestSeconds        *int64                    `json:"model_request_seconds,omitempty"`
-	ToolSeconds                *int64                    `json:"tool_seconds,omitempty"`
-	CommandSeconds             *int64                    `json:"command_seconds,omitempty"`
-	StopSeconds                *int64                    `json:"stop_seconds,omitempty"`
-	CheckpointSeconds          *int64                    `json:"checkpoint_seconds,omitempty"`
-	ResultTransferSeconds      *int64                    `json:"result_transfer_seconds,omitempty"`
-	TerminalReportSeconds      *int64                    `json:"terminal_report_seconds,omitempty"`
-	ImagePreparationSeconds    *int64                    `json:"image_preparation_seconds,omitempty"`
-	PodStartupSeconds          *int64                    `json:"pod_startup_seconds,omitempty"`
-	TurnSeconds                *int64                    `json:"turn_seconds,omitempty"`
-	WorkspaceCommands          *RuntimeWorkspaceCommands `json:"workspace_commands,omitempty"`
-	WorkspaceLimits            *RuntimeWorkspaceLimits   `json:"workspace_limits,omitempty"`
-	CPURequestMilli            int64                     `json:"cpu_request_milli"`
-	CPULimitMilli              int64                     `json:"cpu_limit_milli"`
-	MemoryRequestMiB           int64                     `json:"memory_request_mib"`
-	MemoryLimitMiB             int64                     `json:"memory_limit_mib"`
-	EphemeralStorageRequestMiB int64                     `json:"ephemeral_storage_request_mib"`
-	EphemeralStorageLimitMiB   int64                     `json:"ephemeral_storage_limit_mib"`
+	ImagePullSeconds           *int64                       `json:"image_pull_seconds,omitempty"`
+	WorkspaceInitSeconds       *int64                       `json:"workspace_init_seconds,omitempty"`
+	ModelRequestSeconds        *int64                       `json:"model_request_seconds,omitempty"`
+	ToolSeconds                *int64                       `json:"tool_seconds,omitempty"`
+	CommandSeconds             *int64                       `json:"command_seconds,omitempty"`
+	StopSeconds                *int64                       `json:"stop_seconds,omitempty"`
+	CheckpointSeconds          *int64                       `json:"checkpoint_seconds,omitempty"`
+	ResultTransferSeconds      *int64                       `json:"result_transfer_seconds,omitempty"`
+	TerminalReportSeconds      *int64                       `json:"terminal_report_seconds,omitempty"`
+	ImagePreparationSeconds    *int64                       `json:"image_preparation_seconds,omitempty"`
+	PodStartupSeconds          *int64                       `json:"pod_startup_seconds,omitempty"`
+	TurnSeconds                *int64                       `json:"turn_seconds,omitempty"`
+	WorkspacePermissions       *RuntimeWorkspacePermissions `json:"workspace_permissions,omitempty"`
+	WorkspaceCommands          *RuntimeWorkspaceCommands    `json:"workspace_commands,omitempty"`
+	WorkspaceLimits            *RuntimeWorkspaceLimits      `json:"workspace_limits,omitempty"`
+	CPURequestMilli            int64                        `json:"cpu_request_milli"`
+	CPULimitMilli              int64                        `json:"cpu_limit_milli"`
+	MemoryRequestMiB           int64                        `json:"memory_request_mib"`
+	MemoryLimitMiB             int64                        `json:"memory_limit_mib"`
+	EphemeralStorageRequestMiB int64                        `json:"ephemeral_storage_request_mib"`
+	EphemeralStorageLimitMiB   int64                        `json:"ephemeral_storage_limit_mib"`
 }
 
 // RuntimeVolume describes only execution-scoped emptyDir storage; source names, host paths,
@@ -240,6 +241,13 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 	}
 	if err := validateRuntimeResources(input.Resources); err != nil {
 		return RuntimeEnvironmentPolicy{}, err
+	}
+	if p := input.Resources.WorkspacePermissions; p != nil {
+		if !input.ManagedWorkspace {
+			return RuntimeEnvironmentPolicy{}, errors.New("workspace permissions require a managed workspace")
+		}
+		permissions := *p
+		input.Resources.WorkspacePermissions = &permissions
 	}
 	commands, err := normalizedWorkspaceCommands(input.Resources.WorkspaceCommands, input.ManagedWorkspace)
 	if err != nil {
@@ -628,6 +636,9 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 		if l := value.WorkspaceLimits; l.ResultCount != 0 || l.ResultFileBytes != 0 || l.ResultTotalBytes != 0 || l.ResultExtensions != "" {
 			parts = append(parts, "result-limits-v1", strconv.FormatInt(l.ResultCount, 10), strconv.FormatInt(l.ResultFileBytes, 10), strconv.FormatInt(l.ResultTotalBytes, 10), l.ResultExtensions)
 		}
+	}
+	if p := value.WorkspacePermissions; p != nil {
+		parts = append(parts, "workspace-permissions-v1", strconv.FormatBool(p.Read), strconv.FormatBool(p.Create), strconv.FormatBool(p.Update), strconv.FormatBool(p.Remove), strconv.FormatBool(p.PublishFiles), strconv.FormatBool(p.PublishFolders))
 	}
 	if commands := value.WorkspaceCommands; commands != nil {
 		parts = append(parts, "workspace-commands-v1", commands.Mode)

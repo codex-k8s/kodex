@@ -409,6 +409,9 @@ func environmentPolicySchema() map[string]any {
 		"checkpointSeconds":          map[string]any{"type": "integer", "minimum": 3, "maximum": 20},
 		"resultTransferSeconds":      map[string]any{"type": "integer", "minimum": 5, "maximum": 120},
 		"terminalReportSeconds":      map[string]any{"type": "integer", "minimum": 10, "maximum": 120},
+		"workspacePermissions": objectSchema([]string{"read", "create", "update", "remove", "publishFiles", "publishFolders"}, map[string]any{
+			"read": map[string]any{"type": "boolean"}, "create": map[string]any{"type": "boolean"}, "update": map[string]any{"type": "boolean"}, "remove": map[string]any{"type": "boolean"}, "publishFiles": map[string]any{"type": "boolean"}, "publishFolders": map[string]any{"type": "boolean"},
+		}),
 		"workspaceLimits": objectSchema([]string{"maxBytes", "maxFiles"}, map[string]any{
 			"maxBytes": map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.RuntimeWorkspaceWritableBytes},
 			"maxFiles": map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.RuntimeWorkspaceMaximumFiles},
