@@ -1314,6 +1314,7 @@ const ru = {
     loading: "Загрузка…",
     empty: "Здесь пока ничего нет",
     error: "Не удалось получить данные",
+    invalidTemplate: "Шаблон содержит ошибки",
     forbidden: "Недостаточно прав",
     freshAuthenticationRequired: "Требуется свежий вход",
     freshAuthenticationHelp:
@@ -7514,6 +7515,7 @@ const en = {
     loading: "Loading…",
     empty: "Nothing here yet",
     error: "Could not load data",
+    invalidTemplate: "The template contains errors",
     forbidden: "Insufficient permissions",
     freshAuthenticationRequired: "Fresh sign-in required",
     freshAuthenticationHelp:

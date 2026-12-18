@@ -46,6 +46,34 @@ function renderNotice(vnode: VNode): Promise<string> {
 
 describe("ProblemNotice", () => {
   it.each([
+    ["ru", "Шаблон содержит ошибки"],
+    ["en", "The template contains errors"],
+  ] as const)(
+    "отличает ошибку шаблона от ошибки загрузки в %s",
+    async (locale, title) => {
+      const previous = i18n.global.locale.value;
+      i18n.global.locale.value = locale;
+      try {
+        const problem = new AppProblem({
+          status: 400,
+          code: "PROMPT_TEMPLATE_INVALID",
+          kind: "unknown",
+          retryable: false,
+          title: "INTERNAL_TITLE",
+        });
+        const app = createSSRApp({
+          render: () => h(ProblemNotice, { problem }),
+        });
+        const html = await renderToString(app.use(i18n));
+        expect(html).toContain(title);
+        expect(html).not.toContain("INTERNAL_TITLE");
+      } finally {
+        i18n.global.locale.value = previous;
+      }
+    },
+  );
+
+  it.each([
     [
       "ru",
       "Модель временно перегружена",

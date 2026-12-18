@@ -226,13 +226,13 @@ const ru: AgentDetailCopy = {
     readinessBlockers: "Причины неготовности",
   },
   access: {
-    integrationsEmpty: "Интеграционные grants не выданы",
+    integrationsEmpty: "Сотруднику не предоставлен доступ к интеграциям",
     knowledgeBindings: "Привязанные источники знаний",
   },
   gaps: {
     title: "Ограничения API",
     description:
-      "Эти зоны показаны fail-closed и не имитируют применение изменений.",
+      "Эти настройки сейчас недоступны. Изменения в них не сохраняются.",
     avatar:
       "Для изменения аватара нужны права на профиль сотрудника и файлы Проекта.",
   },
@@ -351,7 +351,7 @@ const en: AgentDetailCopy = {
     readinessBlockers: "Readiness blockers",
   },
   access: {
-    integrationsEmpty: "No integration grants",
+    integrationsEmpty: "This employee has no access to integrations",
     knowledgeBindings: "Bound knowledge sources",
   },
   gaps: {

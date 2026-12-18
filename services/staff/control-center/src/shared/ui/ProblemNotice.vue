@@ -25,6 +25,8 @@ const heading = computed(() => {
     return translator.t("common.forbidden");
   if (props.problem?.kind === "conflict")
     return translator.t("common.conflict");
+  if (props.problem?.code === "PROMPT_TEMPLATE_INVALID")
+    return translator.t("common.invalidTemplate");
   if (props.problem?.kind === "unavailable")
     return translator.t("common.unavailable");
   return translator.t("common.error");
@@ -56,7 +58,14 @@ const message = computed(() => {
   <section v-else class="problem-notice" role="alert">
     <div>
       <strong>{{ heading }}</strong>
-      <p>{{ message }}</p>
+      <p
+        v-if="
+          problem?.code !== 'PROMPT_TEMPLATE_INVALID' ||
+          !problem.diagnostics.length
+        "
+      >
+        {{ message }}
+      </p>
       <ul v-if="problem?.diagnostics.length">
         <li
           v-for="diagnostic in problem.diagnostics"
