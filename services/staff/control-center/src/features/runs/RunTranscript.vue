@@ -10,6 +10,7 @@ import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
+import ToolActivityText from "./ToolActivityText.vue";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
 import {
   configurationCatalogActivity,
@@ -549,7 +550,7 @@ function structuredToolResult(result: string): boolean {
   }
 }
 const protectedToolField =
-  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|userActivity|^input$/i;
+  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|userActivity|activityRestricted|^input$/i;
 const opaqueToolRef =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 function sanitizeToolValue(value: unknown, depth = 0): unknown {
@@ -1272,11 +1273,10 @@ function time(value: string): string {
                               </template>
                             </dl>
                           </template>
-                          <pre
+                          <ToolActivityText
                             v-if="item.toolResult?.details?.request"
-                            class="run-tool-code"
-                            tabindex="0"
-                          ><code>{{ item.toolResult.details.request }}</code></pre>
+                            :value="item.toolResult.details.request"
+                          />
                           <pre
                             v-else-if="item.toolResult?.activity"
                             class="run-tool-code"
@@ -1355,15 +1355,29 @@ function time(value: string): string {
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
-                          <pre
+                          <ToolActivityText
                             v-if="item.toolResult?.details?.output"
-                            class="run-tool-code"
-                            tabindex="0"
-                          ><code>{{ item.toolResult.details.output }}</code></pre>
+                            :value="item.toolResult.details.output"
+                          />
+                          <small v-if="item.toolResult?.details?.size">{{
+                            item.toolResult.details.size
+                          }}</small>
                           <small v-if="item.toolResult?.details?.truncated">{{
                             $t("runs.toolResultTruncated")
                           }}</small>
-                          <template v-if="item.toolResult?.activity">
+                          <p
+                            v-if="
+                              item.toolCall.safeParameters
+                                .activityRestricted === true
+                            "
+                          >
+                            {{
+                              locale.startsWith("ru")
+                                ? "Нет доступа к подробностям вызова."
+                                : "Tool details are restricted."
+                            }}
+                          </p>
+                          <template v-else-if="item.toolResult?.activity">
                             <pre
                               v-if="item.toolResult.activity.output"
                               class="run-tool-code"

@@ -365,7 +365,8 @@ export function userToolDetails(call: RunToolCall, locale: string) {
   const lines: string[] = [];
   if (call.state !== "RUNNING") {
     const response = text(fields.response);
-    if (response) lines.push(response);
+    if (response !== undefined)
+      lines.push(response || (ru ? "Пустой ответ" : "Empty response"));
     for (const stream of ["stdout", "stderr"]) {
       const content = text(fields[stream]);
       if (content !== undefined)
@@ -376,6 +377,12 @@ export function userToolDetails(call: RunToolCall, locale: string) {
   }
   return {
     request: text(fields.request),
+    size: count(fields.originalBytes, 1 << 30)
+      ? formatLine(
+          ru ? "Объём параметров и результата" : "Input and output size",
+          byteCount(fields.originalBytes, ru),
+        )
+      : undefined,
     output: lines.join("\n"),
     truncated: fields.truncated === true,
   };
