@@ -1145,7 +1145,7 @@ func (service *Service) UploadArtifact(ctx context.Context, p value.Principal, m
 		return entity.Artifact{}, err
 	}
 	input.Digest = actualDigest
-	verdict, err := artifactpolicy.InspectReader(input.FileName, input.MediaType, input.Reader, input.SizeBytes)
+	verdict, err := artifactpolicy.InspectUserFileReader(input.FileName, input.MediaType, input.Reader, input.SizeBytes)
 	if err != nil {
 		return entity.Artifact{}, errs.ErrUnavailable
 	}
@@ -1183,7 +1183,7 @@ func (service *Service) UploadAgentAvatar(ctx context.Context, p value.Principal
 		return entity.Agent{}, err
 	}
 	input.Digest = actualDigest
-	verdict, err := artifactpolicy.InspectReader(input.FileName, input.MediaType, input.Reader, input.SizeBytes)
+	verdict, err := artifactpolicy.InspectUserFileReader(input.FileName, input.MediaType, input.Reader, input.SizeBytes)
 	if err != nil {
 		return entity.Agent{}, errs.ErrUnavailable
 	}

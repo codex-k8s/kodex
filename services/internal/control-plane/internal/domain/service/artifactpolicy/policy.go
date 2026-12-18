@@ -428,7 +428,7 @@ func officeMediaType(contentTypes []byte) string {
 // InspectOutputReader допускает двоичные результаты только для скачивания при успешном чтении.
 // Для известных форматов сохраняются решения проверки и карантина. Весь файл сканируется отдельно.
 func InspectOutputReader(name, declared string, reader Reader, size int64) (Verdict, error) {
-	v, err := InspectReader(name, declared, reader, size)
+	v, err := InspectUserFileReader(name, declared, reader, size)
 	if err != nil || v.ScanState != ScanFailed || v.MediaType != "text/plain" || v.PreviewState != PreviewUnavailable {
 		return v, err
 	}
