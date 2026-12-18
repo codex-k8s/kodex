@@ -163,10 +163,10 @@ func (repository *Repository) requireRuntimeArtifactWrite(ctx context.Context, t
 			return err
 		}
 	}
-	var allowed bool
+	var allowed, managed bool
 	var actorRef string
 	if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionSelectAgentCapability, current.organizationID,
-		runtimecontract.ArtifactCapability, lease["nodeID"], lease["leaseID"]).Scan(&allowed, &actorRef); errors.Is(err, pgx.ErrNoRows) {
+		runtimecontract.ArtifactCapability, lease["nodeID"], lease["leaseID"]).Scan(&allowed, &actorRef, &managed); errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrForbidden
 	} else if err != nil {
 		return errs.ErrUnavailable
@@ -175,6 +175,15 @@ func (repository *Repository) requireRuntimeArtifactWrite(ctx context.Context, t
 		return errs.ErrForbidden
 	}
 	current.actorRef = actorRef
+	if managed {
+		authority, err := repository.capabilityAuthority(ctx, tx, current, stringMap(lease, "projectRef"), "")
+		if err != nil {
+			return err
+		}
+		if !authority.platformAllowed(runtimecontract.ArtifactCapability) {
+			return errs.ErrForbidden
+		}
+	}
 	if err := repository.requireArtifactUploadAccess(ctx, tx, current, stringMap(lease, "projectRef")); err != nil {
 		return errs.ErrForbidden
 	}

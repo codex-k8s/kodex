@@ -323,7 +323,7 @@ func workflowExceptionArtifactWriteAuthority(t *testing.T, f *workflowRecoveryRe
 	var allowed bool
 	var actorRef string
 	if err := tx.QueryRow(f.ctx, queryRuntimeCompleteexecutionSelectAgentCapability, current.organizationID,
-		runtimecontract.ArtifactCapability, lease["nodeID"], lease["leaseID"]).Scan(&allowed, &actorRef); err != nil || !allowed {
+		runtimecontract.ArtifactCapability, lease["nodeID"], lease["leaseID"]).Scan(&allowed, &actorRef, nil); err != nil || !allowed {
 		t.Fatal("configured agent and stored RR deny artifact capability", completionOutcomeClass(err))
 	}
 	current.actorRef = actorRef

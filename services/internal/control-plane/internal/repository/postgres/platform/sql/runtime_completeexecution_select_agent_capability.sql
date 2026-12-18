@@ -20,7 +20,8 @@ SELECT $2::text=ANY(agent.capabilities)
              AND agent.enabled AND agent.state IN ('READY','RUNNING') AND agent.project_id=revision.project_id
            FOR SHARE OF binding, environment
          )),
-       actor.ref
+       actor.ref,
+       COALESCE(revision.safe_snapshot#>>'{environmentPolicy,managed_workspace}','false')='true'
 FROM control_plane.run_nodes node
 JOIN control_plane.agents agent
   ON agent.id=node.agent_id

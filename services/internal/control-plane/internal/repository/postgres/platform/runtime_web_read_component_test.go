@@ -185,6 +185,16 @@ func checkWebReadMode(t *testing.T, mode string) {
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("response after permission revoke: %v", err)
 	}
+	if managed {
+		partial := execute(command.CreateAccessRole, owner, "partial-role", nil, command.AccessRoleInput{
+			Name: "Workspace uploader only", PermissionKeys: []string{"agent.launch", "run.view", "artifact.upload"}, AllowedScopes: []string{"PROJECT"}, ChangeComment: "Synthetic partial revoke",
+		}).AccessRole
+		limited := execute(command.CreateAccessBinding, owner, "partial-grant", nil, command.AccessBindingInput{
+			SubjectKind: "USER", SubjectRef: resolvedReader.ActorID, RoleVersionRef: partial.CurrentVersion.Ref, Scope: entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref},
+		}).AccessBinding
+		workspacePolicy("partial", errs.ErrForbidden)
+		execute(command.RevokeAccessBinding, owner, "partial-revoke", &limited.Version, command.AccessBindingInput{BindingRef: limited.Ref})
+	}
 	execute(command.CreateAccessBinding, owner, "regrant", nil, command.AccessBindingInput{
 		SubjectKind: "USER", SubjectRef: resolvedReader.ActorID, RoleVersionRef: role.CurrentVersion.Ref,
 		Scope: entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref},
