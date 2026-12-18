@@ -63,6 +63,7 @@ cat > slides.fodp <<'EOF'
 EOF
 convert 'docx:Office Open XML Text' document.html
 convert xlsx '--infilter=Text - txt - csv (StarCalc):59,34,76,1' sheet.csv
+convert xls sheet.xlsx
 convert pptx slides.fodp
 convert pdf document.docx sheet.xlsx slides.pptx
 
@@ -78,10 +79,12 @@ pdftoppm -singlefile -f 1 -l 1 -r 200 -png document.pdf page
 python3 - <<'PYTHON'
 from docx import Document
 from openpyxl import load_workbook
+import xlrd
 from PIL import Image
 
 document = Document("document.docx")
 assert any("12600" in p.text for p in document.paragraphs)
+assert xlrd.open_workbook("sheet.xls").sheet_by_index(0).cell_value(1, 0) == "Монитор"
 sheet = load_workbook("sheet.xlsx").active
 assert sheet["A2"].value == "Монитор" and str(sheet["B2"].value) == "1478"
 with Image.open("page.png") as page:

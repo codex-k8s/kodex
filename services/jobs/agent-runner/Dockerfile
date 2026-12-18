@@ -77,7 +77,7 @@ RUN set -eu; \
 	apt-get install -y --no-install-recommends \
 		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g zlib1g \
 		bash coreutils diffutils file findutils gawk grep gzip jq less make procps ripgrep sed tar tree unzip xz-utils zip \
-		python-is-python3 python3-pip python3-venv python3-docx python3-openpyxl python3-xlsxwriter \
+		python-is-python3 python3-pip python3-venv python3-docx python3-openpyxl python3-xlrd python3-xlsxwriter \
 		python3-lxml python3-odf python3-pil python3-pypdf2 python3-reportlab \
 		fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
 		poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
@@ -381,7 +381,7 @@ RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
     apt-get -o APT::Update::Error-Mode=any update; \
     apt-get install -y --no-install-recommends \
         bash coreutils diffutils file findutils gawk grep gzip jq less make procps ripgrep sed tar tree unzip xz-utils zip \
-        python-is-python3 python3-pip python3-venv python3-docx python3-openpyxl python3-xlsxwriter \
+        python-is-python3 python3-pip python3-venv python3-docx python3-openpyxl python3-xlrd python3-xlsxwriter \
         python3-lxml python3-odf python3-pil python3-pypdf2 python3-reportlab \
         fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
         poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus; \
