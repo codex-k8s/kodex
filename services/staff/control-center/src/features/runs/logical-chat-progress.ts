@@ -93,3 +93,13 @@ export function advanceChatProgress(
 export function needsToolDetails(event: RunEvent): boolean {
   return !!event.toolCall;
 }
+
+// При отзыве удаляем из отображаемой строки всё, что требует нового чтения.
+export function withoutToolDetails(event: RunEvent): RunEvent {
+  if (!event.toolCall) return event;
+  const safeParameters = { ...event.toolCall.safeParameters };
+  delete safeParameters.searchActivity;
+  delete safeParameters.workspaceActivity;
+  delete safeParameters.userActivity;
+  return { ...event, toolCall: { ...event.toolCall, safeParameters } };
+}

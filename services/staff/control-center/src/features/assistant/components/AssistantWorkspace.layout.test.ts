@@ -404,10 +404,12 @@ describe("AssistantWorkspace layout", () => {
       'class="assistant-composer__send assistant-composer__send--stop"',
     );
   });
-  it("объединяет owner-checked историю run в чат без отдельного cache и отпускает scoped subscriptions", () => {
+  it("объединяет проверенную историю с новыми событиями чата и отпускает подписки", () => {
     expect(source).toContain("Object.values(platform.events[runRef] ?? {})");
     expect(source).toContain("platform.loadRun(runRef, signal)");
-    expect(source).toContain("platform.loadRunTranscript(runRef, signal)");
+    expect(source).toContain("await readChatExecutionHistory(");
+    expect(source).toContain("verifiedHistory.get(runRef)");
+    expect(source).not.toContain("platform.runTranscriptSequence(runRef)");
     expect(source).toContain("realtime.acquireRun(runRef)");
     expect(source).toContain("transcriptSubscriptions.close()");
     expect(source).toContain("platform.graphs[runRef]?.sequence");

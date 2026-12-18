@@ -97,6 +97,7 @@ import {
 } from "@/features/assistant/workspace-state";
 import RunStageTimer from "@/features/runs/RunStageTimer.vue";
 import { currentStageTiming } from "@/features/runs/run-stage-timing";
+import { withoutToolDetails } from "@/features/runs/logical-chat-progress";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import {
@@ -235,11 +236,12 @@ const titleFieldName = `assistant-conversation-title-${useId()}`;
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const { canDebug, debugMode, chatDebug } = useChatDebug(draftOwner);
-const diagnosticHistory = shallowReactive(
+const verifiedHistory = shallowReactive(
   new Map<string, ChatExecutionHistory>(),
 );
-const diagnosticProblems = shallowReactive(new Map<string, AppProblem>());
-const diagnosticScope = ref<string>();
+const historyProblems = shallowReactive(new Map<string, AppProblem>());
+const historyScope = ref<string>();
+const staleHistory = new Set<string>();
 const transcriptScope = computed(() => {
   const owner = draftOwner();
   const conversation = store.selectedConversation;
@@ -269,15 +271,17 @@ const conversationRunRefs = computed(() => [
 const conversationRunEvents = computed(() =>
   conversationRunRefs.value.flatMap((runRef) => {
     const publicEvents = Object.values(platform.events[runRef] ?? {});
-    const diagnostic =
-      chatDebug.value && diagnosticScope.value === transcriptScope.value
-        ? diagnosticHistory.get(runRef)
+    const verified =
+      historyScope.value === transcriptScope.value
+        ? verifiedHistory.get(runRef)
         : undefined;
-    if (!diagnostic) return publicEvents;
-    const throughSequence = diagnostic.graph.sequence;
+    // Краткая ревизия из потока не заменяет подробную до чтения с текущими правами.
     return [
-      ...diagnostic.events,
-      ...publicEvents.filter((event) => event.sequence > throughSequence),
+      ...(verified?.events ?? []),
+      ...publicEvents.filter(
+        (event) =>
+          !event.toolCall && event.sequence > (verified?.graph.sequence ?? 0),
+      ),
     ];
   }),
 );
@@ -370,26 +374,33 @@ const chatActiveItemId = computed(() =>
 );
 
 async function loadTranscriptHistory(runRef: string, signal: AbortSignal) {
-  if (!chatDebug.value) return platform.loadRunTranscript(runRef, signal);
   const organizationRef = platform.bootstrap?.organizationRef;
   const conversation = store.selectedConversation;
   const scope = transcriptScope.value;
   if (!scope || !organizationRef || !conversation) return;
   const request = AbortSignal.any([signal, ownerRequestSignal()]);
   const active = () => !request.aborted && scope === transcriptScope.value;
-  diagnosticProblems.delete(runRef);
+  historyProblems.delete(runRef);
   try {
     const history = await readChatExecutionHistory(
       runRef,
       conversation.projectRef,
       organizationRef,
-      true,
+      chatDebug.value,
       request,
-      diagnosticHistory.get(runRef),
+      staleHistory.has(runRef) ? undefined : verifiedHistory.get(runRef),
     );
-    if (active()) diagnosticHistory.set(runRef, history);
+    if (active()) {
+      verifiedHistory.set(runRef, history);
+      staleHistory.delete(runRef);
+    }
   } catch (error) {
-    if (active()) diagnosticProblems.set(runRef, asProblem(error));
+    if (active()) {
+      const problem = asProblem(error);
+      if ([401, 403, 404].includes(problem.status))
+        verifiedHistory.delete(runRef);
+      historyProblems.set(runRef, problem);
+    }
   }
 }
 
@@ -400,16 +411,14 @@ const transcriptSubscriptions = createAssistantTranscriptSubscriptions({
     Boolean(platform.graphs[runRef]) && !platform.runProblems[runRef],
   sequence: (runRef) => platform.graphs[runRef]?.sequence ?? -1,
   historySequence: (runRef) =>
-    chatDebug.value
-      ? (diagnosticHistory.get(runRef)?.graph.sequence ?? 0)
-      : platform.runTranscriptSequence(runRef),
+    staleHistory.has(runRef)
+      ? 0
+      : (verifiedHistory.get(runRef)?.graph.sequence ?? 0),
   acquire: (runRef) => realtime.acquireRun(runRef),
 });
 const transcriptProblem = computed(() => {
   for (const runRef of [...conversationRunRefs.value].reverse()) {
-    const historyProblem = chatDebug.value
-      ? diagnosticProblems.get(runRef)
-      : platform.runTranscriptProblems[runRef];
+    const historyProblem = historyProblems.get(runRef);
     const problem = historyProblem ?? platform.runProblems[runRef];
     if (problem) return { runRef, problem };
   }
@@ -2263,18 +2272,43 @@ watch(
       ]),
   ],
   ([scope]) => {
-    if (diagnosticScope.value !== scope) {
-      diagnosticHistory.clear();
-      diagnosticProblems.clear();
-      diagnosticScope.value = scope;
+    if (historyScope.value !== scope) {
+      verifiedHistory.clear();
+      staleHistory.clear();
+      historyProblems.clear();
+      historyScope.value = scope;
     }
     transcriptSubscriptions.sync(scope, conversationRunRefs.value);
   },
   { immediate: true },
 );
 
+function revalidateHistory() {
+  if (!transcriptScope.value) return;
+  for (const [runRef, entry] of verifiedHistory) {
+    if (!entry.events.some((event) => event.toolCall)) continue;
+    staleHistory.add(runRef);
+    verifiedHistory.set(runRef, {
+      ...entry,
+      events: entry.events.map(withoutToolDetails),
+    });
+  }
+  transcriptSubscriptions.revalidate();
+}
+watch(() => platform.integrationRealtimeRevision, revalidateHistory, {
+  flush: "sync",
+});
+watch(
+  () => realtime.platformState.state,
+  (state) => {
+    if (state === "live") revalidateHistory();
+  },
+);
+
 onMounted(() => {
   workspaceMounted = true;
+  window.addEventListener("focus", revalidateHistory);
+  document.addEventListener("visibilitychange", revalidateHistory);
   historyMedia?.addEventListener("change", syncHistoryViewport);
   document.addEventListener("pointerdown", documentPointerDown);
   window.addEventListener(openAssistantEvent, handleOpenAssistant);
@@ -2287,6 +2321,8 @@ onBeforeUnmount(() => {
   ++prefillGeneration.value;
   transcriptSubscriptions.close();
   workspaceMounted = false;
+  window.removeEventListener("focus", revalidateHistory);
+  document.removeEventListener("visibilitychange", revalidateHistory);
   cancelLatestRestore();
   chatResizeObserver?.disconnect();
   historyMedia?.removeEventListener("change", syncHistoryViewport);

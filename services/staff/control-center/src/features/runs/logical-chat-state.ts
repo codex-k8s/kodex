@@ -12,6 +12,7 @@ import {
 } from "./logical-chat";
 import {
   needsToolDetails,
+  withoutToolDetails,
   advanceChatProgress,
   workCatalogKey,
 } from "./logical-chat-progress";
@@ -153,17 +154,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         ...snapshot.value,
         executions: snapshot.value.executions.map((entry) => ({
           ...entry,
-          events: entry.events.map((event) => {
-            if (!event.toolCall || !needsToolDetails(event)) return event;
-            const safeParameters = { ...event.toolCall.safeParameters };
-            delete safeParameters.userActivity;
-            delete safeParameters.searchActivity;
-            delete safeParameters.workspaceActivity;
-            return {
-              ...event,
-              toolCall: { ...event.toolCall, safeParameters },
-            };
-          }),
+          events: entry.events.map(withoutToolDetails),
         })),
       };
     }
