@@ -52,11 +52,17 @@ export function canonicalEncoding(label?: string | null): string | undefined {
   }
 }
 
-export function unicodeEncoding(bytes: Uint8Array): string | undefined {
+export function unicodeEncoding(
+  bytes: Uint8Array,
+  declared?: string,
+): string | undefined {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
     return "utf-8";
+  // Пара байтов одной кодовой страницы может оказаться допустимой буквой
+  // UTF-8. Явная метка приоритетнее эвристики, но уступает сигнатуре BOM.
+  if (declared && declared !== "utf-8") return declared;
   try {
     if (!bytes.includes(0)) {
       new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -76,7 +82,7 @@ export async function readPreviewText(blob: Blob): Promise<PreviewText> {
   const explicit = canonicalEncoding(
     /charset\s*=\s*["']?([\w-]+)/i.exec(blob.type)?.[1],
   );
-  let encoding = unicodeEncoding(bytes) ?? explicit;
+  let encoding = unicodeEncoding(bytes, explicit);
   if (!encoding) {
     const { detect } = await import("jschardet");
     encoding =

@@ -76,4 +76,15 @@ describe("Кодировка содержимого", () => {
       "utf-8",
     );
   });
+  it("различает совпадающие последовательности по объявлению и BOM", async () => {
+    const type = "text/plain;charset=windows-1252";
+    const ambiguous = new Uint8Array([0xc3, 0xa9]);
+    expect(
+      (await readPreviewText(new Blob([ambiguous], { type }))).encoding,
+    ).toBe("windows-1252");
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf]);
+    expect(
+      (await readPreviewText(new Blob([bom, ambiguous], { type }))).encoding,
+    ).toBe("utf-8");
+  });
 });

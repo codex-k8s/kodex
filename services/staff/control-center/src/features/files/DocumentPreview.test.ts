@@ -8,6 +8,7 @@ import {
 } from "vue";
 import { createI18n } from "vue-i18n";
 import { utils, write } from "xlsx";
+import * as codepages from "xlsx/dist/cpexcel.full.mjs";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import DocumentPreview from "./DocumentPreview.vue";
 import type {
@@ -145,6 +146,57 @@ async function mount(source: Blob = body) {
 }
 
 describe("Предпросмотр книги Excel", () => {
+  it.each([
+    [1251, "Счёт"],
+    [866, "Объём"],
+    [1252, "réglé"],
+    [932, "日本語"],
+    [936, "价格表"],
+  ] as const)(
+    "читает значение ячейки BIFF5 с CODEPAGE %i",
+    async (page, text) => {
+      const bytes = Array.from(
+        codepages.utils.encode(page, text) as Uint8Array,
+      );
+      // Поток листа BIFF5 из BOF, CODEPAGE, одной записи LABEL и EOF.
+      const data = Uint8Array.from([
+        9,
+        8,
+        4,
+        0,
+        0,
+        5,
+        16,
+        0,
+        66,
+        0,
+        2,
+        0,
+        page & 255,
+        page >> 8,
+        4,
+        2,
+        bytes.length + 8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        bytes.length,
+        0,
+        ...bytes,
+        10,
+        0,
+        0,
+        0,
+      ]);
+      const { state } = await mount(new Blob([data]));
+      expect(state.table.value?.rows).toEqual([[text]]);
+    },
+  );
+
   it("учитывает высоту длинных строк выше выбранной страницы, сохраняя позицию", async () => {
     const { state, area, print } = await mount();
     await print();

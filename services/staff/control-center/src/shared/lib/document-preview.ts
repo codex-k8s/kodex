@@ -85,8 +85,7 @@ function readOfficeXml(bytes: Uint8Array, name: string): XMLDocument {
     /^<\?xml[^>]+encoding=["']([^"']+)/i.exec(declaration)?.[1],
   );
   const encoding =
-    unicodeEncoding(entry) ??
-    declared ??
+    unicodeEncoding(entry, declared) ??
     (entry[0] === 0 && entry[1] === 60
       ? "utf-16be"
       : entry[0] === 60 && entry[1] === 0
