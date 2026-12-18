@@ -260,3 +260,37 @@ func TestWorkspacePackageDenials(t *testing.T) {
 		})
 	}
 }
+
+// TestPackageRouteIntersection checks defaults, approved hosts, excluded domains and redirected
+// HTTP targets against live-style normalized environment settings without outbound requests.
+// TestPackageRouteIntersection проверяет адреса по умолчанию, зеркала, исключения и переходы
+// на HTTP по нормализованной политике без обращений к внешним источникам.
+func TestPackageRouteIntersection(t *testing.T) {
+	handler := installerFixture(t, runtimecontract.PackagePython)
+	input := handler.store.input
+	policy := input.EnvironmentPolicy
+	for _, mode := range []string{runtimecontract.WorkspacePackagesMirrors, runtimecontract.WorkspacePackagesPublic} {
+		if mode == runtimecontract.WorkspacePackagesPublic {
+			policy.Resources.WorkspacePackages = &runtimecontract.RuntimeWorkspacePackages{Mode: mode}
+		}
+		policy.Network.WebAccess.ExcludedDomains = []string{"excluded.example.org"}
+		var err error
+		input.EnvironmentPolicy, err = runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			raw     string
+			allowed bool
+		}{
+			{"https://index.example.org/simple/", true}, {"https://cdn.example.org/archive.whl", true},
+			{"https://excluded.example.org/archive.whl", false}, {"http://cdn.example.org/archive.whl", false},
+			{"https://files.pythonhosted.org/archive.whl", mode == runtimecontract.WorkspacePackagesPublic},
+		} {
+			target, err := runtimecontract.ParsePublicWebURL(test.raw)
+			if err != nil || runtimecontract.RuntimeWorkspacePackageAllowed(input, runtimecontract.PackagePython, target) != test.allowed {
+				t.Fatal("package grant mismatch", test.raw)
+			}
+		}
+	}
+}

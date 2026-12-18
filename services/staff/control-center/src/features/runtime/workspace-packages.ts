@@ -47,7 +47,14 @@ export function validWorkspacePackages(
     )
   )
     return false;
-  if (value.mode === "NONE") return Object.keys(value).length === 1;
+  if (value.mode === "NONE")
+    return (
+      !("pythonIndexUrl" in value) &&
+      !("nodeRegistryUrl" in value) &&
+      (!("artifactDomains" in value) ||
+        (Array.isArray(value.artifactDomains) &&
+          value.artifactDomains.length === 0))
+    );
   if (value.mode !== "PUBLIC" && value.mode !== "MIRRORS") return false;
   if (
     value.mode === "MIRRORS" &&

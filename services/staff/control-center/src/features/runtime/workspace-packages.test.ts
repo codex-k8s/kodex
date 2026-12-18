@@ -3,6 +3,9 @@ import { validWorkspacePackages } from "./workspace-packages";
 
 describe("пакеты в рабочей папке", () => {
   it("принимает публичные источники, отдельные зеркала и запрет", () => {
+    expect(validWorkspacePackages({ mode: "NONE", artifactDomains: [] })).toBe(
+      true,
+    );
     for (const mode of ["NONE", "PUBLIC"])
       expect(validWorkspacePackages({ mode })).toBe(true);
     expect(
