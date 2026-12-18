@@ -18,9 +18,10 @@ import {
   configurationCatalogActivity,
   configurationCatalogKinds,
 } from "./configuration-catalog-activity";
-import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import { isRunnerServiceArtifact } from "@/shared/api/artifact-admission";
 
 import {
+  ArrowDown,
   Bot,
   Clock,
   CircleDot,
@@ -316,22 +317,15 @@ function isServiceArtifact(item: RunActivityItem): boolean {
     item.messageKind === "ARTIFACT" &&
     item.state !== "FAILED" &&
     item.state !== "CANCELLED" &&
-    artifact?.source === "AGENT_RESULT" &&
-    !artifact.folderPath &&
-    !artifact.captureOrigin &&
-    artifact.lifecycleState === "ACTIVE" &&
-    artifactContentAdmitted(artifact.scanState) &&
+    artifact &&
+    isRunnerServiceArtifact(artifact) &&
     item.artifactRef &&
     item.artifactRef === artifact.ref &&
     executionKey(item.execution) &&
     artifact.runRef === item.execution?.runRef &&
     artifact.sessionRef === item.execution?.sessionRef &&
     (!props.artifactProjectRef ||
-      artifact.projectRef === props.artifactProjectRef) &&
-    ((artifact.fileName === "result.md" &&
-      artifact.mediaType === "text/markdown") ||
-      (artifact.fileName === "workspace-write-result.json" &&
-        artifact.mediaType === "application/json")),
+      artifact.projectRef === props.artifactProjectRef),
   );
 }
 
@@ -797,7 +791,6 @@ function messageBodyId(section: number, group: number, item: number): string {
   return [messageIdPrefix, section, group, item].join("-");
 }
 
-const unread = ref(false);
 const following = ref(props.readingPosition?.following ?? true);
 const historicalLimit = ref(props.readingPosition?.limit ?? 50);
 let restoreOffset = following.value ? undefined : props.readingPosition?.offset;
@@ -929,14 +922,12 @@ function onScroll(): void {
   const element = log.value;
   if (!element) return;
   following.value = isTranscriptNearBottom(element);
-  if (following.value) unread.value = false;
   scroll.remember();
   saveReadingPosition();
 }
 function latest(): void {
   restoreOffset = undefined;
   following.value = true;
-  unread.value = false;
   log.value?.scrollTo({ top: log.value.scrollHeight });
   saveReadingPosition();
 }
@@ -974,13 +965,8 @@ watch(
       historicalLimit.value += Math.max(0, next.length - previous.length);
     }
     if (props.embedded) return;
-    if (!following.value && previous.length) {
-      const known = new Set(previous);
-      if (next.some((value) => !known.has(value))) unread.value = true;
-    }
     await nextTick();
     if (restoreReadingPosition()) {
-      unread.value = false;
       scroll.remember();
     } else scroll.adjust();
   },
@@ -1948,12 +1934,14 @@ function time(value: string): string {
       {{ $t("runs.noNodeActivity") }}
     </p>
     <button
-      v-if="unread && !embedded"
-      class="button run-transcript__latest"
+      v-if="!following && !embedded"
+      class="icon-button run-transcript__latest"
+      :aria-label="$t('runs.jumpToLatestMessage')"
+      :title="$t('runs.jumpToLatestMessage')"
       type="button"
       @click="latest"
     >
-      {{ $t("runs.jumpToLatestMessage") }}
+      <ArrowDown :size="18" aria-hidden="true" />
     </button>
   </section>
 </template>
@@ -2367,9 +2355,18 @@ summary {
 .run-transcript__latest {
   position: sticky;
   bottom: 8px;
-  display: block;
-  margin: 12px auto 0;
+  display: grid;
+  margin: -32px 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--accent-strong);
   background: var(--surface);
+  box-shadow: 0 2px 6px rgba(16, 22, 30, 0.12);
+}
+@media (max-width: 900px) {
+  .run-transcript__latest {
+    margin-top: -44px;
+  }
 }
 @media (max-width: 720px) {
   .run-transcript:not(.run-transcript--embedded) {

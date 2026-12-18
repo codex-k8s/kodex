@@ -1,4 +1,7 @@
-import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import {
+  artifactContentAdmitted,
+  isRunnerServiceArtifact,
+} from "@/shared/api/artifact-admission";
 import { requestSignal } from "@/shared/api/client";
 import {
   getArtifact,
@@ -61,6 +64,7 @@ export async function restoreAttachmentArtifact(
 
 export function createAttachmentArtifactLoader(
   projectRef?: string,
+  options: { showUnavailable?: boolean } = {},
 ): AsyncEntityLoader<AttachmentArtifactPickerItem> {
   return async ({ cursor, query, signal, pageSize = 40 }) => {
     const visitedPageTokens = new Set(cursor ? [cursor] : []);
@@ -87,7 +91,14 @@ export function createAttachmentArtifactLoader(
               signal: combinedSignal(signal),
             }),
       );
-      const items = response.data.items.filter(isAttachable).map(toPickerItem);
+      signal.throwIfAborted();
+      const items = response.data.items
+        .filter(
+          (artifact) =>
+            !isRunnerServiceArtifact(artifact) &&
+            (options.showUnavailable || isAttachable(artifact)),
+        )
+        .map(toPickerItem);
       const candidateCursor = response.data.nextPageToken || null;
       const nextCursor =
         candidateCursor && !visitedPageTokens.has(candidateCursor)

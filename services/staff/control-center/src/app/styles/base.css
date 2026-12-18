@@ -358,6 +358,15 @@ p {
   min-height: 32px;
   padding: 6px 9px;
 }
+@media (max-width: 360px) {
+  .topbar-project-picker .async-picker__trigger {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .topbar .brand {
+    display: none;
+  }
+}
 @media (max-width: 900px) {
   .topbar-project-picker {
     flex: 1 1 160px;

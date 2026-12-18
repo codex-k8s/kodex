@@ -1,9 +1,6 @@
+import { createAttachmentArtifactLoader } from "@/shared/api/attachment-artifacts";
 import { requestSignal } from "@/shared/api/client";
-import {
-  getAgent,
-  getWorkflow,
-  listArtifacts,
-} from "@/shared/api/generated/openapi/sdk.gen";
+import { getAgent, getWorkflow } from "@/shared/api/generated/openapi/sdk.gen";
 import { unwrap } from "@/shared/api/problem";
 import type { AsyncEntityLoader } from "@/shared/ui/async-entity-picker";
 import {
@@ -17,11 +14,6 @@ import { loadSessionCatalog } from "@/features/workboard/session-catalog";
 
 function combinedSignal(signal: AbortSignal): AbortSignal {
   return AbortSignal.any([signal, requestSignal()]);
-}
-
-function optionalQuery(query: string): string | undefined {
-  const value = query.trim();
-  return value || undefined;
 }
 
 export async function readNewRunTarget(
@@ -42,22 +34,14 @@ export async function readNewRunTarget(
 export function createArtifactPickerLoader(
   projectRef: string,
 ): AsyncEntityLoader<ArtifactPickerItem> {
-  return async ({ cursor, query, signal, pageSize = 40 }) => {
-    const searchQuery = optionalQuery(query);
-    const response = await unwrap(
-      listArtifacts({
-        path: { projectRef },
-        query: {
-          pageSize,
-          ...(cursor ? { pageToken: cursor } : {}),
-          ...(searchQuery ? { query: searchQuery } : {}),
-        },
-        signal: combinedSignal(signal),
-      }),
-    );
+  const load = createAttachmentArtifactLoader(projectRef, {
+    showUnavailable: true,
+  });
+  return async (request) => {
+    const page = await load(request);
     return {
-      items: response.data.items.map(toArtifactPickerItem),
-      nextCursor: response.data.nextPageToken || null,
+      ...page,
+      items: page.items.map(({ artifact }) => toArtifactPickerItem(artifact)),
     };
   };
 }

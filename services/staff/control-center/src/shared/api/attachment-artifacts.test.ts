@@ -91,6 +91,44 @@ describe("createAttachmentArtifactLoader", () => {
     listOrganizationArtifactsMock.mockReset();
   });
 
+  it("пропускает служебную страницу и сохраняет одноимённые документы", async () => {
+    const receipt = artifact({
+      fileName: "result.md",
+      mediaType: "text/markdown",
+      source: "AGENT_RESULT",
+      runRef: "run_1",
+      sessionRef: "session_1",
+    });
+    listArtifactsMock
+      .mockReturnValueOnce(
+        response(
+          [
+            receipt,
+            {
+              ...receipt,
+              ref: "meta",
+              fileName: "workspace-write-result.json",
+              mediaType: "application/json",
+            },
+          ],
+          "next",
+        ),
+      )
+      .mockReturnValueOnce(
+        response([
+          { ...receipt, ref: "user", source: "CONTROL_CENTER" },
+          { ...receipt, ref: "nested", folderPath: "reports" },
+          { ...receipt, ref: "input", sessionRef: undefined },
+        ]),
+      );
+    const page = await createAttachmentArtifactLoader("project_1")({
+      signal: new AbortController().signal,
+      query: "",
+    });
+    expect(page.items.map(({ id }) => id)).toEqual(["user", "nested", "input"]);
+    expect(listArtifactsMock).toHaveBeenCalledTimes(2);
+  });
+
   it("передаёт Project, серверный поиск и cursor без storage credentials", async () => {
     listArtifactsMock.mockReturnValueOnce(
       response([artifact()], "artifact-page-3"),

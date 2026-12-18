@@ -71,15 +71,20 @@ defineExpose({
         </template>
       </VoiceTextarea>
     </div>
-    <div v-if="$slots.actions || $slots.meta" class="chat-composer__footer">
+    <div
+      v-if="$slots.actions || $slots.attachments || $slots.meta"
+      class="chat-composer__footer"
+    >
       <div v-if="$slots.actions" class="chat-composer__actions">
         <slot name="actions" />
+      </div>
+      <div v-if="$slots.attachments" class="chat-composer__attachments">
+        <slot name="attachments" />
       </div>
       <div v-if="$slots.meta" class="chat-composer__meta">
         <slot name="meta" />
       </div>
     </div>
-    <slot name="attachments" />
   </div>
 </template>
 
@@ -124,10 +129,23 @@ defineExpose({
   justify-content: flex-end;
   margin-inline-start: auto;
 }
-.chat-composer__actions:empty,
-.chat-composer__footer:has(.chat-composer__actions:empty):not(
-    :has(.chat-composer__meta)
-  ) {
+.chat-composer__attachments {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 100%;
+  gap: 6px;
+}
+/* В одну строку помещаем только кнопки. Очередь и выбор файлов получают всю ширину. */
+.chat-composer__attachments:has(
+    > :deep(
+      .attachment-composer--compact:only-child
+        > .attachment-composer__controls:last-child
+    )
+  ):not(:has(:deep(.attachment-composer__restore))) {
+  flex: 0 1 auto;
+}
+.chat-composer__footer > :empty,
+.chat-composer__footer:not(:has(> :not(:empty))) {
   display: none;
 }
 @media (max-width: 760px) {

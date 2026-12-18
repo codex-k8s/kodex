@@ -2496,19 +2496,17 @@ describe("RunTranscript: компактная работа", () => {
       "utf8",
     );
     const button = source.match(
-      /<button\s+v-if="unread && !embedded"[^]*?<\/button>/,
+      /<button\s+v-if="!following && !embedded"[^]*?<\/button>/,
     )?.[0];
-    expect(button).toContain('$t("runs.jumpToLatestMessage")');
+    expect(button).toContain(`:aria-label="$t('runs.jumpToLatestMessage')"`);
+    expect(button).toContain(`:title="$t('runs.jumpToLatestMessage')"`);
+    expect(button).toContain("<ArrowDown");
     expect(button).not.toContain("runs.newMessages");
     expect(button).toContain('@click="latest"');
-    expect(button).toContain('v-if="unread && !embedded"');
+    expect(button).toContain('v-if="!following && !embedded"');
     const messages = i18n.global.messages.value;
-    expect(messages.ru.runs.jumpToLatestMessage).toBe(
-      "К последнему сообщению ↓",
-    );
-    expect(messages.en.runs.jumpToLatestMessage).toBe(
-      "Jump to latest message ↓",
-    );
+    expect(messages.ru.runs.jumpToLatestMessage).toBe("К последнему сообщению");
+    expect(messages.en.runs.jumpToLatestMessage).toBe("Jump to latest message");
   });
 
   it("сохраняет анимацию и отключает её при reduced motion, tool preview ограничен", () => {

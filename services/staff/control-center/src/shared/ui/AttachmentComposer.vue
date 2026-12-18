@@ -794,6 +794,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
         v-if="existingLoader && !folderMissing && !folderError"
         ref="existingFilesButton"
         class="attachment-composer__existing-toggle"
+        :title="t('attachments.existing.choose')"
         type="button"
         :disabled="cannotAdd"
         :aria-expanded="existingPickerOpen"
@@ -805,6 +806,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
       <button
         v-if="folderAllowed && folderSupported && !state.count"
         class="attachment-composer__existing-toggle"
+        :title="folderText.choose"
         type="button"
         :disabled="cannotAdd || restoring"
         @click="folderInput?.click()"
@@ -863,6 +865,8 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
         :load-items="existingLoader"
         :labels="existingPickerLabels"
         :disabled="cannotAdd"
+        virtualize
+        :virtual-item-height="104"
         multiple
         @update:model-value="updateExistingRefs"
         @select="rememberExisting"
@@ -873,7 +877,9 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
             <strong :title="item.artifact.fileName">{{
               item.artifact.fileName
             }}</strong>
-            <small>{{ attachmentContext(item.artifact) }}</small>
+            <small :title="attachmentContext(item.artifact)">{{
+              attachmentContext(item.artifact)
+            }}</small>
             <StatusBadge
               v-if="item.artifact.scanState === 'NOT_SCANNED'"
               state="NOT_SCANNED"
@@ -1152,6 +1158,23 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
   cursor: not-allowed;
   opacity: 0.6;
 }
+@media (max-width: 520px) {
+  .attachment-composer--compact .attachment-composer__controls > button {
+    justify-content: center;
+    width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .attachment-composer--compact .attachment-composer__controls > button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .attachment-composer__existing-picker {
   display: grid;
   min-width: 0;
@@ -1162,6 +1185,18 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--panel);
+}
+.attachment-composer__existing-picker :deep(.async-picker--inline) {
+  height: clamp(220px, 30dvh, 360px);
+}
+.attachment-composer__existing-picker :deep(.async-picker__option) {
+  height: 104px;
+}
+.attachment-composer__existing-copy > strong,
+.attachment-composer__existing-copy > small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .attachment-composer__existing-copy,
 .attachment-composer__item--existing .attachment-composer__copy {
