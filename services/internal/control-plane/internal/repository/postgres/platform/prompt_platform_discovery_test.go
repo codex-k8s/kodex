@@ -79,8 +79,8 @@ func TestPlatformDiscoveryCurrentProducerPassesUnchangedRunnerConsumer(t *testin
 	if notice, err := runtimecontract.ValidateRuntimeSessionContext(input); err != nil || !notice {
 		t.Fatal("fresh CP discovery binding rejected by unchanged shared consumer")
 	}
-	if !strings.Contains(input.SessionContext[len(input.SessionContext)-1].Content, platformSourceConformityRevision) {
-		t.Fatal("fresh producer did not deliver current discovery binding")
+	if strings.Contains(input.SessionContext[len(input.SessionContext)-1].Content, platformSourceConformityRevision) {
+		t.Fatal("fresh producer copied legacy guidance")
 	}
 	for _, invalid := range []string{"ref", "revision", "content", "digest", "locale"} {
 		t.Run(invalid, func(t *testing.T) {

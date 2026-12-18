@@ -350,6 +350,12 @@ func validTemplateVariableSourceKind(source string) bool {
 // templateVariableCatalog выделяет новый отсортированный по имени набор scalar/object/collection схем поддержанных серверных переменных промпта с file/tool/integration descriptor полями и примерами. Объявление переменной доступа не даёт и её контекстное значение либо файлы не материализует.
 func templateVariableCatalog() []entity.TemplateVariable {
 	items := []entity.TemplateVariable{
+		{Name: "agent.purpose", Type: "string", Description: "Назначение сотрудника", Example: "{{ .agent.purpose }}", Source: "AGENT"},
+		{Name: "agent.description", Type: "string", Description: "Описание роли сотрудника", Example: "{{ .agent.description }}", Source: "AGENT"},
+		{Name: "project.locale", Type: "string", Description: "Язык проекта", Example: "{{ .project.locale }}", Source: "PROJECT"},
+		{Name: "runtime.delegator", Type: "string", Description: "Имя и ссылка делегирующего сотрудника при наличии прямой связи", Example: "{{ .runtime.delegator }}", Source: "RUNTIME"},
+		{Name: "runtime.policy", Type: "string", Description: "Ресурсы, сроки, команды и доступ к сети из текущей версии окружения", Example: "{{ .runtime.policy }}", Source: "RUNTIME"},
+		{Name: "runtime.employee_template", Type: "string", Description: "Исходник для подготовки сотрудника в контексте помощника", Example: "{{ .runtime.employee_template }}", Source: "RUNTIME"},
 		{Name: "agent.name", Type: "string", Description: "Server-owned имя текущего ИИ-сотрудника", Example: "{{ .agent.name }}", Source: "AGENT"},
 		{Name: "agent.ref", Type: "reference", Description: "Ссылка текущего ИИ-сотрудника", Example: "{{ .agent.ref }}", Source: "AGENT"},
 		{Name: "automation.ref", Type: "reference", Description: "Ссылка текущей Automation", Example: "{{ .automation.ref }}", Source: "AUTOMATION"},

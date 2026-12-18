@@ -41,6 +41,19 @@ describe("agent form", () => {
     ).toBe(false);
   });
 
+  it.each([
+    "{{task_message}}{{task_message}}",
+    "{{if .agent.name}}{{task_message}}{{end}}",
+    "я".repeat(50000),
+  ])(
+    "отклоняет некорректный шаблон или превышение лимита UTF-8",
+    (initialInstructions) => {
+      expect(isAgentDraftComplete({ ...complete, initialInstructions })).toBe(
+        false,
+      );
+    },
+  );
+
   it("выбирает первый runtime после поздней загрузки каталога", () => {
     expect(resolveAgentRuntimeRef("", [])).toBe("");
     expect(resolveAgentRuntimeRef("", ["runtime_standard"])).toBe(

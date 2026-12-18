@@ -40,9 +40,9 @@ func validateSchedulePreviewTask(raw, task string, continued bool, sessionRef st
 		}
 		return nil
 	}
-	_, encodedPin, present := strings.Cut(purpose, "\n")
+	encodedPin := purpose
 	var fields map[string]json.RawMessage
-	if !present || json.Unmarshal([]byte(encodedPin), &fields) != nil || len(fields) != 5 {
+	if json.Unmarshal([]byte(encodedPin), &fields) != nil || len(fields) != 5 {
 		return fmt.Errorf("prospective task projection has invalid fields")
 	}
 	for _, name := range []string{"revision", "mode", "sessionRef", "taskSHA256", "taskBytes"} {
@@ -95,7 +95,7 @@ func TestSchedulePreviewTaskProjection(t *testing.T) {
 				if section.Source != "PLATFORM" || section.Slot != "PURPOSE" {
 					continue
 				}
-				notice, raw, _ := strings.Cut(section.Content, "\n")
+				raw := section.Content
 				var pin map[string]any
 				if err := json.Unmarshal([]byte(raw), &pin); err != nil {
 					t.Fatal(err)
@@ -111,7 +111,7 @@ func TestSchedulePreviewTaskProjection(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				section.Content = notice + "\n" + string(encoded)
+				section.Content = string(encoded)
 			}
 			raw, err := json.Marshal(envelope)
 			if err != nil {

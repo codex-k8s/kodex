@@ -200,6 +200,9 @@ describe("agent detail panels", () => {
       busy: false,
       dirty: false,
     });
+    expect(instructions).toContain(
+      "Сгенерировать шаблон промпта со всем контекстом",
+    );
     expect(instructions).toContain("Сохранить черновик");
     expect(instructions).toContain("Проверить инструкции");
     expect(instructions).toContain("Опубликовать инструкции");

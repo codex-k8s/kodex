@@ -46,6 +46,12 @@ func testPromptContextPreview(t *testing.T, ctx context.Context, repository *Rep
 	t.Run("agent organization name", func(t *testing.T) {
 		testProspectiveOrganizationName(t, ctx, repository, service, owner, "AGENT", agent.Ref, context, current.organizationRef, organizationName)
 	})
+	previewContext := context
+	previewContext.Task = "literal-first-line\n{{.agent.name}} {{task_message}}"
+	employee, err := service.PreviewPromptTemplateWithContext(ctx, owner, promptservice.EmployeeTemplate("en"), "AGENT", agent.Ref, false, previewContext, "")
+	if err != nil || !employee.Complete || strings.Count(employee.Prompt, "literal-first-line") != 1 || !strings.Contains(employee.Prompt, "Preview agent") || strings.Contains(employee.Prompt, "runtime-result-guidance") {
+		t.Fatalf("employee preview mismatch: %v", err)
+	}
 	first, err := service.PreviewPromptTemplateWithContext(ctx, owner, `Agent {{.agent.name}} {{slot "PURPOSE"}}`, "AGENT", agent.Ref, false, context, "")
 	if err != nil || first.ServiceTemplateRevision != promptservice.ServiceTemplateRevision || first.ContextPin.AgentRef != agent.Ref || first.ContextPin.RuntimeConfigurationRef == "" {
 		t.Fatalf("agent preview: %#v err=%v", first.ContextPin, err)
@@ -165,7 +171,7 @@ func testProspectiveOrganizationName(t *testing.T, ctx context.Context, reposito
 func testPromptDeclaredScope(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, agent entity.Agent) command.Result {
 	t.Helper()
 	draft, err := service.Execute(ctx, command.Command{Kind: command.CreatePromptTemplateDraft, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "prompt-scoped-draft"}, Payload: command.ManagedConfigurationInput{ProjectRef: agent.ProjectRef, Name: "Contextual instructions", ContentFormat: "TEXT", Content: `Instructions for {{.agent.name}}. {{task_message}}`,
+		Mutation: value.Mutation{IdempotencyKey: "prompt-scoped-draft"}, Payload: command.ManagedConfigurationInput{ProjectRef: agent.ProjectRef, Name: "Contextual instructions", ContentFormat: "TEXT", Content: promptservice.EmployeeTemplate("en"),
 			PromptScope: &command.PromptTemplateScopeInput{TargetKind: "AGENT", TargetRef: agent.Ref, TemplateKind: "INSTRUCTIONS"}}})
 	if err != nil || draft.ManagedRevision == nil || draft.ManagedRevision.PromptScope == nil {
 		t.Fatalf("create declared prompt scope: %v", err)

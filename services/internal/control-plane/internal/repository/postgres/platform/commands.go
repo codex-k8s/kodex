@@ -940,7 +940,7 @@ func validProjectPermissions(permissions []string) bool {
 // транзакции; provider execution или runtime Pod не запускаются.
 func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope scope, payload any) (commandOutcome, error) {
 	input, ok := payload.(command.AgentInput)
-	if !ok || !validAgentFileLimits(input) || strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Instructions) == "" {
+	if !ok || !validAgentFileLimits(input) || strings.TrimSpace(input.Name) == "" || input.Instructions != "" && strings.TrimSpace(input.Instructions) == "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	projectID := mustProjectID(ctx, tx, scope.organizationID, input.ProjectRef)
@@ -998,6 +998,18 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, fmt.Errorf("bootstrap agent runtime configuration: %v: %w", err, errs.ErrUnavailable)
 	}
 	instructionRef, _ := newRef("ins")
+	if input.Instructions == "" {
+		var project entity.Project
+		err := tx.QueryRow(ctx, queryConfigurationHydrateassistantoperationSelectProject, scope.organizationID, input.ProjectRef).
+			Scan(&project.Name, &project.Purpose, &project.Language, &project.Version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return commandOutcome{}, errs.ErrNotFound
+		}
+		if err != nil {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+		input.Instructions = promptservice.EmployeeTemplate(project.Language)
+	}
 	input.Instructions = promptservice.PrepareInstructions(input.Instructions)
 	if !promptservice.HasTaskMessage(input.Instructions) {
 		return commandOutcome{}, errs.ErrInvalid
@@ -2187,9 +2199,6 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		return commandOutcome{}, fmt.Errorf("bind root run lineage: %w", errs.ErrUnavailable)
 	}
 	executionTask := payload.Task
-	if payload.Target.Type == "WORKFLOW" && !coordinatorConversation && workflowVersion.ExecutionMode != workflowservice.ServerDAGV1 {
-		executionTask = workflowCoordinatorTask(payload.Task, workflowVersionRef, workflowVersionDigest, workflowVersion)
-	}
 	turnRef, _ := newRef("trn")
 	var turnID string
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertSessionTurnsRefSessionIdTurnNumber, turnRef, scope.organizationID, sessionID, runID, scope.actorRef, executionTask).Scan(&turnID); err != nil {
@@ -2306,51 +2315,6 @@ func (repository *Repository) insertPlannedWorkflowNodes(ctx context.Context, tx
 		}
 	}
 	return nil
-}
-
-// workflowCoordinatorTask builds bounded coordinator guidance from the exact workflow version
-// ref/digest, instructions, every step assignment/result and completion criteria. It requires
-// separate keyed delegation/callback handling in text, but the prose itself grants no authority
-// and is rune-truncated at the existing bound.
-// workflowCoordinatorTask строит ограниченное coordinator guidance из точных workflow version
-// ref/digest, instructions, каждого step assignment/result и completion criteria. Текст требует
-// отдельное keyed delegation/callback handling, но сама проза не выдаёт authority и обрезается по
-// прежней rune-границе.
-func workflowCoordinatorTask(task, versionRef, versionDigest string, version entity.WorkflowVersion) string {
-	var builder strings.Builder
-	builder.WriteString(strings.TrimSpace(task))
-	builder.WriteString("\n\n# Workflow coordination contract\n")
-	builder.WriteString("Execute the immutable workflow version ")
-	builder.WriteString(versionRef)
-	builder.WriteString(" (sha256:")
-	builder.WriteString(versionDigest)
-	builder.WriteString("). Use delegate_agent exactly once for every step, including steps assigned to the coordinator itself, with its exact workflow_step_key. Do not claim a step is complete until its delegated execution returns a successful callback. End this turn after all eligible delegations are accepted; child results arrive in a later callback turn.\n")
-	builder.WriteString("\n")
-	builder.WriteString(workflowExecutionGuidance)
-	builder.WriteString("\n")
-	if instructions := strings.TrimSpace(version.Instructions); instructions != "" {
-		builder.WriteString("\nWorkflow instructions: ")
-		builder.WriteString(instructions)
-		builder.WriteString("\n")
-	}
-	for _, step := range version.Steps {
-		builder.WriteString("\n- step ")
-		builder.WriteString(step.Key)
-		builder.WriteString("; agent ")
-		builder.WriteString(step.AgentRef)
-		builder.WriteString(" (delegate as a separate execution)")
-		builder.WriteString("; task: ")
-		builder.WriteString(step.Instructions)
-		if expected := strings.TrimSpace(step.ExpectedResult); expected != "" {
-			builder.WriteString("; expected result: ")
-			builder.WriteString(expected)
-		}
-	}
-	if criteria := strings.TrimSpace(version.CompletionCriteria); criteria != "" {
-		builder.WriteString("\n\nCompletion criteria: ")
-		builder.WriteString(criteria)
-	}
-	return truncate(builder.String(), 96<<10)
 }
 
 // insertAgentNode resolves an eligible tenant agent, creates its execution node and parent edge,

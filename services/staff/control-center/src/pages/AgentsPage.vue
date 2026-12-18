@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from "vue-i18n";
+import { employeeTemplate } from "@/features/agents/detail/employee-template";
 import { Plus, Sparkles } from "@lucide/vue";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -19,6 +21,7 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
+const { locale } = useI18n();
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const catalog = useAgentCatalogStore();
@@ -42,7 +45,7 @@ const form = reactive({
   name: "",
   purpose: "",
   roleDescription: "",
-  initialInstructions: "",
+  initialInstructions: employeeTemplate(locale.value),
   runtimeRef: "",
 });
 const formReady = computed(
@@ -52,14 +55,26 @@ const formReady = computed(
 );
 let searchTimer: number | undefined;
 
+function canOpenDialog(): boolean {
+  return canCreate.value === true && !dialog.value;
+}
 async function openDialog(): Promise<void> {
-  if (!canCreate.value) return;
+  if (!canOpenDialog()) return;
+  const selectedProject = projectRef.value;
   if (
     runtimes.value.length === 0 &&
     !platform.realtimeSnapshot("RUNTIME_SELECTION", projectRef.value)
   )
     await platform.loadRuntimes();
-  form.runtimeRef ||= runtimes.value[0]?.ref ?? "";
+  if (!canOpenDialog() || selectedProject !== projectRef.value) return;
+  Object.assign(form, {
+    name: "",
+    purpose: "",
+    roleDescription: "",
+    initialInstructions: employeeTemplate(locale.value),
+    runtimeRef: runtimes.value[0]?.ref ?? "",
+  });
+  problem.value = undefined;
   dialog.value = true;
 }
 
@@ -106,6 +121,9 @@ watch(
   { immediate: true },
 );
 
+watch(projectRef, () => {
+  dialog.value = false;
+});
 watch(catalogQuery, (value) => {
   if (searchTimer !== undefined) window.clearTimeout(searchTimer);
   if (!value.trim()) {

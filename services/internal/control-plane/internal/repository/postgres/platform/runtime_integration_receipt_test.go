@@ -37,7 +37,7 @@ func TestIntegrationContinuationReceipt(t *testing.T) {
 				t.Fatal("typed continuation JSON missing")
 			}
 			if ref != "" {
-				if wire["receipt_ref"] != ref || !strings.Contains(task, "receiptRef") {
+				if wire["receipt_ref"] != ref || !strings.Contains(task, "receipt_ref") {
 					t.Fatal("owner receipt lost before workflow declaration")
 				}
 			} else if _, exists := wire["receipt_ref"]; exists {

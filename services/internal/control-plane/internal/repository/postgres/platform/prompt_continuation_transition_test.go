@@ -166,11 +166,13 @@ func TestContinuationHistoricalToFreshPlatformBinding(t *testing.T) {
 			prompt.RunRef, prompt.SessionRef = "run_current", "ses_current"
 			prompt.Variables["node.ref"], prompt.Variables["turn.ref"] = "nod_current", "trn_current"
 			prompt.Variables["task"] = "Exact original task"
-			previous := map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}}
-			raw, _ := json.Marshal(previous)
-			if bindPlatformInstructions(&prompt) != nil {
-				t.Fatal("fresh bind")
+			old := prompt
+			if bindPlatformInstructions(&old) != nil {
+				t.Fatal("historical bind")
 			}
+			previous := map[string]any{"promptSnapshot": old, "capabilities": []string{"platform.run.delegate"}}
+			raw, _ := json.Marshal(previous)
+			bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
 			current := map[string]any{"promptSnapshot": prompt, "runRef": "run_current", "nodeRef": "nod_current", "task": prompt.Variables["task"], "runtimeRevisionRef": "rrev_current", "sessionRef": "ses_current", "turnRef": "trn_current", "attempt": int32(7), "agentRef": "agt_current",
 				"promptServiceTemplateRevision": promptservice.ServiceTemplateRevision, "capabilities": []string{"platform.run.delegate"},
 				"sessionContext": []map[string]string{{"role": "USER", "content": "Exact original task"}, {"role": "ASSISTANT", "content": "Exact historical result"}}}
@@ -180,7 +182,7 @@ func TestContinuationHistoricalToFreshPlatformBinding(t *testing.T) {
 			if err != nil || notice == nil {
 				t.Fatal("historical to fresh continuation rejected", err)
 			}
-			assertPlatformInstructions(t, notice.Snapshot)
+			assertEditablePrompt(t, notice.Snapshot)
 			if len(notice.Diff.Changes) != 1 || notice.Diff.Changes[0].Component != "INSTRUCTIONS" || !reflect.DeepEqual(notice.Snapshot.PlatformInstructions, prompt.PlatformInstructions) {
 				t.Fatal("fresh binding or sole changed dependency lost")
 			}

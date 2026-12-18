@@ -24,7 +24,7 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 	for name, reason := range owner.UnavailableVariables {
 		preview.UnavailableVariables[name] = reason
 	}
-	for _, name := range []string{"agent.ref", "agent.name", "agent.purpose", "project.ref", "project.name",
+	for _, name := range []string{"agent.ref", "agent.name", "agent.purpose", "agent.description", "project.locale", "project.ref", "project.name",
 		"organization.ref", "organization.name", "user.ref", "user.name", "target.ref"} {
 		if owner.UnavailableVariables[name] == "" {
 			preview.Variables[name] = owner.Variables[name]
@@ -37,7 +37,11 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 		task, automation, message = "Пример задачи", "Пример автоматизации", "Пример входных данных"
 	}
 	examples := map[string]string{
-		"task": task, "turn.ref": "trn_example", "node.ref": "nod_example",
+		"runtime.policy":          `{"managed_workspace":false,"resources":{"cpu_limit_milli":500,"memory_limit_mib":1024},"web_access":{"mode":"DISABLED"}}`,
+		"runtime.environment.ref": "environment_example", "runtime.environment.image.reference": "image.example/worker",
+		"runtime.delegator": "", "workflow.ref": "", "workflow.name": "", "workflow.purpose": "", "step.key": "", "step.name": "",
+		"runtime.employee_template": EmployeeTemplate(owner.Locale),
+		"task":                      task, "turn.ref": "trn_example", "node.ref": "nod_example",
 		"automation.ref": "sch_example", "automation.name": automation, "automation.task": task,
 		"automation.scheduled_at": "2030-01-15T10:00:00Z", "automation.timezone": "UTC", "automation.revision": "schrev_example",
 	}
@@ -72,16 +76,19 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 	if err != nil {
 		return result, err
 	}
-	// The draft can be split around explicit slots. With no extra templates, every
-	// user section comes from the same draft rendered against the projection above.
+	// Системные данные отображаются отдельно. В первом сообщении отображаем
+	// те же пользовательские секции и однократную вставку задания, что и runner.
 	var rendered strings.Builder
 	for _, section := range result.FullSections {
-		if section.Source == "USER_TEMPLATE" {
+		if section.Source == "USER_TEMPLATE" || section.Slot == SlotPurpose && HasTaskMessage(text) {
 			rendered.WriteString(section.Content)
 		}
 	}
 	used := make(map[string]bool)
 	for _, dependency := range result.Dependencies {
+		if dependency.Path == "slot.PURPOSE" {
+			dependency.Path = "task"
+		}
 		if supplied[dependency.Path] && !used[dependency.Path] {
 			result.ExampleVariables = append(result.ExampleVariables, dependency.Path)
 			used[dependency.Path] = true

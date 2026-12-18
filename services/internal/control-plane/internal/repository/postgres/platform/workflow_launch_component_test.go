@@ -628,7 +628,7 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		}
 		lease := claim("required-cont-next", continued.Ref)
 		values, ok := lease["input"].(map[string]any)
-		if !ok || values["facts"] != "Exact original facts" || !strings.HasPrefix(stringMap(lease, "task"), "Continue original facts\n\n# Workflow coordination contract\n") {
+		if !ok || values["facts"] != "Exact original facts" || stringMap(lease, "task") != "Continue original facts" {
 			t.Fatal("continuation did not preserve server-owned exact workflow input and current task")
 		}
 		child := execute(command.DelegateExecution, worker, "required-cont-next-delegate", command.DelegateInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), TargetAgentRef: specialist.Ref, WorkflowStepKey: "step", Task: "Use inherited facts"}, nil).Run

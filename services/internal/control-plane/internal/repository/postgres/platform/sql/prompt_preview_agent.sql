@@ -1,5 +1,5 @@
 -- name: prompt_preview_agent :one
-SELECT agent.ref, agent.name, agent.purpose, agent.version,
+SELECT agent.ref, agent.name, agent.purpose, agent.role_description, agent.version,
        COALESCE(project.ref, ''), COALESCE(project.name, ''),
        COALESCE(project.language, 'en'), instruction.ref, instruction.content || CASE
            WHEN agent.system_key = 'system-assistant' AND COALESCE(assistant.owner_instructions, '') <> ''

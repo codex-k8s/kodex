@@ -34,6 +34,17 @@ const error = ref<AppProblem>();
 const sample = shallowRef<PromptTemplatePreview>();
 const current = computed(() => sample.value ?? props.preview);
 const full = computed(() => sample.value?.fullMaterializedPrompt);
+const firstMessage = computed(() => {
+  if (!props.agentDraft || !full.value || !position.value.valid) return;
+  return current.value?.sections
+    .filter(({ source, userKind, slot }) =>
+      source === "USER_TEMPLATE"
+        ? userKind === "BASE_TEMPLATE"
+        : slot === "PURPOSE",
+    )
+    .map(({ content }) => content)
+    .join("");
+});
 const estimate = computed(() =>
   contextEstimate(full.value ?? props.preview?.editorPreview ?? props.source),
 );
@@ -174,8 +185,8 @@ function toggle(event: Event) {
             : "Full preview"
           : preview?.editorPreview !== undefined
             ? ru
-              ? "Текст инструкций после подстановки без служебных секций"
-              : "Rendered instructions"
+              ? "Первое сообщение с примерами значений"
+              : "First message with sample values"
             : ru
               ? "Исходный шаблон"
               : "Source template"
@@ -187,8 +198,8 @@ function toggle(event: Event) {
       <summary>
         {{
           ru
-            ? "Служебные инструкции и расход контекста"
-            : "Platform instructions and context usage"
+            ? "Данные запуска и расход контекста"
+            : "Run data and context usage"
         }}
       </summary>
       <p>
@@ -207,8 +218,8 @@ function toggle(event: Event) {
         {{
           !full
             ? ru
-              ? "Скрытые секции и будущее сообщение пользователя не учтены."
-              : "Hidden sections and the future user message are excluded."
+              ? "Системные данные запуска, память, навыки и схемы инструментов в эту оценку не входят."
+              : "Run data, memory, skills and tool schemas are excluded from this estimate."
             : ""
         }}
       </p>
@@ -234,6 +245,19 @@ function toggle(event: Event) {
               .join(", ")
           }}
         </p>
+        <template v-if="firstMessage">
+          <h4>
+            {{ ru ? "Первое сообщение с заданием" : "First message with task" }}
+          </h4>
+          <pre tabindex="0">{{ firstMessage }}</pre>
+          <h4>
+            {{
+              ru
+                ? "Все секции до распределения по ролям"
+                : "All sections before role assignment"
+            }}
+          </h4>
+        </template>
         <ol>
           <li v-for="(section, index) in current.sections" :key="index">
             <strong v-if="section.slot === 'PURPOSE'">{{ taskMarker }}</strong>
@@ -266,8 +290,8 @@ function toggle(event: Event) {
         <p>
           {{
             ru
-              ? "Полный пример содержит данные выбранного контекста. Сервер проверит право на просмотр и давность входа."
-              : "The full example includes data from the selected context. The server checks permission and recent sign-in."
+              ? "Полный пример показывает секции Kodex до распределения по ролям. В первом сообщении отправляются текст сотрудника и задание. Остальные секции передаются отдельно. Системные сообщения OpenCode, память, навыки и схемы инструментов зависят от запуска. Сервер проверит право на просмотр и давность входа."
+              : "The full example shows Kodex sections before role assignment. Employee text and the task form the first message. Other sections are sent separately. OpenCode system messages, memory, skills and tool schemas depend on the run. The server checks permission and recent sign-in."
           }}
         </p>
         <button

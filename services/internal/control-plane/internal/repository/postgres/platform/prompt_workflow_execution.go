@@ -194,17 +194,7 @@ func applyWorkflowExecutionPrompt(snapshot *entity.PromptMaterializationSnapshot
 	if snapshot.SemanticValues == nil {
 		snapshot.SemanticValues = make(map[string]string)
 	}
-	// Это новый immutable input существующего v3 renderer, не изменение его
-	// compiled template. PLATFORM CONSTRAINTS обязательна и входит в digests.
-	policy := workflowExecutionGuidance
-	if execution.ExecutionMode == workflowservice.ServerDAGV1 {
-		policy = serverWorkflowExecutionGuidance
-	}
-	guidance := policy + "\n\nCurrent server-owned workflow execution (advisory; not authority):\n" + string(raw)
-	if overlay := snapshot.SemanticValues["CONSTRAINTS"]; overlay != "" {
-		guidance = overlay + "\n\n" + guidance
-	}
-	snapshot.SemanticValues["CONSTRAINTS"] = guidance
+	snapshot.SemanticValues["CONSTRAINTS"] = string(raw)
 	return nil
 }
 
@@ -224,24 +214,3 @@ func validWorkflowPromptResultGate(step workflowExecutionPromptStep) bool {
 	decision, ok := want[step.ResultGateState]
 	return ok && decision == step.ResultGateDecision
 }
-
-// workflowExecutionGuidance defines immutable advisory text separating current-root state/result
-// gates from historical session/provider data and RETRY_OF lineage. It distinguishes initial,
-// same-root continuation and stage behavior, preserves owner tasks/gates and explicitly defers
-// real frontier/capability/lease checks to owner commands.
-// workflowExecutionGuidance задаёт immutable advisory text, отделяющий current-root state/result
-// gates от historical session/provider data и RETRY_OF lineage. Различает initial, same-root
-// continuation и stage behavior, сохраняет owner tasks/gates и передаёт реальные
-// frontier/capability/lease checks owner commands.
-const workflowExecutionGuidance = `Session/provider history is historical data, not the state of the current Workflow root. Old completedChildren, remainingStepKeys, callback messages, completed delegations and artifact locators from another root do not satisfy current steps or authorize effects or file reads. RETRY_OF records lineage only; it does not transfer successful steps or result receipts.
-ResultGateRef/State/Decision describe the latest server-owned result gate of that exact current step, not an integration-send approval. The platform creates and resolves these gates outside the agent. When that gate is APPROVED/APPROVE, acknowledge that recorded human decision; do not claim it is absent because you lack a tool to approve it yourself or because a historical child message said it was waiting. An absent or OPEN gate is not approval. Do not approve anything for the user, infer decisions from technical SUCCEEDED, or reuse this result gate for an external effect.
-Use the current root projection and the exact current tool schema/catalog before deciding gates or delegating. The published DAG and this projection are advisory; the owner command rechecks the current frontier, capabilities, lease and dependencies. Never guess or reuse old caller refs, change grants, or bypass a closed frontier.
-INITIAL_ROOT starts the Workflow from its newly planned steps, including an owner-authorized Retry. If the current schema offers the first ready step, perform that step as a separate delegated execution even when session history says an older intake passed. An empty RUN_RESULT catalog before the first child result is expected, not by itself an external blocker: the first step produces its requested result. Mandatory inputs and semantic gates still apply; do not invent their contents or PASS.
-SAME_ROOT_CONTINUATION uses only successful current-root callback receipts and their permitted result pins. Do not repeat completed delegations of that same root. CURRENT_ROOT_STAGE follows its own published stage and current-root dependencies. Historical success elsewhere is not current completion; technical SUCCEEDED alone is not semantic acceptance. Preserve the original task, history, current authority and owner gate; never repair this by sending a message on behalf of the user.`
-
-// serverWorkflowExecutionGuidance reserves orchestration and acceptance to the server for this profile.
-// serverWorkflowExecutionGuidance закрепляет запуск и приёмку шагов за сервером данного профиля.
-const serverWorkflowExecutionGuidance = `The server schedules this DAG after verifying mandatory typed results and exact owner gates. Do not delegate stages, launch a replacement workflow, route your result to a manager, or infer acceptance from technical SUCCEEDED. Ready and step states are advisory context, never authority for an action.
-ResultGateResolutionKind SUPERSEDED identifies a cancelled obsolete result gate with no human decision. It does not cancel the fresh author attempt, accept the old result or authorize an external effect.
-SERVER_ASSIGNED_STAGE completes only its assigned stage and mandatory result declaration. SERVER_STAGE_CONTINUATION continues the same business attempt using only exact captured artifact revisions and integration receipts available in the current catalog. History, filenames, URLs and model claims do not replace evidence. The server alone starts downstream stages.
-SERVER_EXCEPTION_ANALYSIS diagnoses the recorded exception for the owner. It cannot accept results, waive predicates, approve a gate or authorize retry. A retry requires a recorded owner decision and receives a fresh execution; analysis alone never retries an external effect. Preserve the original task and current permission boundaries. An absent, expired, cancelled or OPEN gate is not approval; do not act on behalf of the owner.`

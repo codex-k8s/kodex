@@ -399,6 +399,12 @@ func Catalog() map[string]string {
 		"project.files_dir": "", "project.manifest_path": "", "runtime.environment.ref": "",
 		"runtime.environment.image.reference": "", "runtime.environment.image.digest": "",
 		"runtime.environment.tools": "",
+		"agent.purpose":             "",
+		"agent.description":         "",
+		"project.locale":            "",
+		"runtime.delegator":         "",
+		"runtime.policy":            "",
+		"runtime.employee_template": "",
 	}
 }
 
@@ -568,6 +574,9 @@ func validationTemplateData() map[string]any {
 	}
 	tool := map[string]any{"name": "example", "description": "Example tool"}
 	data := canonicalTemplateData(nil)
+	for _, name := range []string{"agent.purpose", "agent.description", "project.locale", "runtime.delegator", "runtime.policy", "runtime.employee_template"} {
+		setNestedTemplateValue(data, name, "")
+	}
 	for _, name := range []string{"input", "session", "run", "workflow", "gate", "project"} {
 		scope := data[name].(map[string]any)
 		scope["files"] = []any{file}

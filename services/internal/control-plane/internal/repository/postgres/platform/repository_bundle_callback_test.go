@@ -29,7 +29,7 @@ func TestRepositoryBundleCallbackTask(t *testing.T) {
 	}
 	raw := encode()
 	task, err := callbackContinuationTask(raw)
-	if err != nil || !strings.HasSuffix(task, string(raw)) || !strings.Contains(task, "The owner rejected this invocation") || !strings.Contains(task, "SUCCEEDED child execution and model resultSummary do not prove") {
+	if err != nil || task != "kodex.child-results.v1\n\n"+string(raw) {
 		t.Fatal("joint task lost exact owner authority", err)
 	}
 	var restored struct {

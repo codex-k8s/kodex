@@ -388,9 +388,9 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot := entity.PromptMaterializationSnapshot{ServiceTemplateRevision: promptservice.ServiceTemplateRevision,
 		TargetKind: promptservice.TargetAgent, TargetRef: ref, Variables: map[string]string{}}
 	snapshot.UnavailableVariables = map[string]string{"run.ref": "RUNTIME_CONTEXT_REQUIRED", "session.ref": "RUNTIME_CONTEXT_REQUIRED", "turn.ref": "RUNTIME_CONTEXT_REQUIRED", "node.ref": "RUNTIME_CONTEXT_REQUIRED"}
-	var name, purpose, projectName, organizationName string
+	var name, purpose, description, projectName, organizationName string
 	err := tx.QueryRow(ctx, queryPromptPreviewAgent, pgx.StrictNamedArgs{"organization_id": current.organizationID, "agent_ref": ref}).Scan(
-		&snapshot.ContextPin.AgentRef, &name, &purpose, &snapshot.ContextPin.AgentVersion, &snapshot.ProjectRef, &projectName, &snapshot.Locale,
+		&snapshot.ContextPin.AgentRef, &name, &purpose, &description, &snapshot.ContextPin.AgentVersion, &snapshot.ProjectRef, &projectName, &snapshot.Locale,
 		&snapshot.TemplateRef, &snapshot.TemplateContent, &snapshot.TemplateDigest, &snapshot.AgentCapabilities, &organizationName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.PromptMaterializationSnapshot{}, errs.ErrNotFound
@@ -401,9 +401,7 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	if err := repository.hydrateAssistantCoreTx(ctx, tx, current, &snapshot); err != nil {
 		return entity.PromptMaterializationSnapshot{}, err
 	}
-	if err := bindPlatformInstructions(&snapshot); err != nil {
-		return entity.PromptMaterializationSnapshot{}, err
-	}
+	snapshot.Variables["agent.purpose"], snapshot.Variables["agent.description"] = purpose, description
 	view, err := repository.getRuntimeConfigurationViewTx(ctx, tx, current, ref)
 	if err != nil {
 		return entity.PromptMaterializationSnapshot{}, err

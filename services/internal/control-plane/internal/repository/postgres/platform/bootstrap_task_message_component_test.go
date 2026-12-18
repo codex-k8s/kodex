@@ -37,10 +37,10 @@ var queryTaskMessageSession string
 //go:embed testdata/sql/task_message_readback.sql
 var queryTaskMessageReadback string
 
-// testBootstrapTaskMessage checks one forward migration, idempotency, active-session
-// protection, draft isolation and rejection of an ambiguous legacy expression in PostgreSQL.
-// testBootstrapTaskMessage проверяет однократный перенос, идемпотентность, защиту активной
-// сессии, сохранение черновика и отказ от неоднозначного старого выражения в PostgreSQL.
+// testBootstrapTaskMessage verifies the default on creation and ensures repeated bootstrap
+// does not rewrite existing instructions, bindings, drafts or active-session history.
+// testBootstrapTaskMessage проверяет исходник при создании и сохранение инструкций,
+// привязок, черновиков и истории активной сессии после повторной установки.
 func testBootstrapTaskMessage(t *testing.T) {
 	t.Run("active_session_legacy_projection", testActiveSessionLegacyTask)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -64,7 +64,17 @@ func testBootstrapTaskMessage(t *testing.T) {
 	if err != nil || project.Project == nil {
 		t.Fatal("create task project", err)
 	}
-	seed := createLifecycleAgent(t, ctx, service, owner, project.Project.Ref, "task-message-seed", "Legacy task role")
+	create := command.Command{Kind: command.CreateAgent, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "task-message-seed"},
+		Payload: command.AgentInput{ProjectRef: project.Project.Ref, Name: "Legacy task role", Purpose: "Example role", RoleDescription: "Example description"}}
+	created, err := service.Execute(ctx, create)
+	if err != nil || created.Agent == nil || created.Agent.PublishedInstructions == nil || created.Agent.PublishedInstructions.Content != promptservice.EmployeeTemplate("en") {
+		t.Fatal("missing initial instructions did not create an editable project template", err)
+	}
+	seed := *created.Agent
+	replayed, err := service.Execute(ctx, create)
+	if err != nil || replayed.Agent == nil || replayed.Agent.Ref != seed.Ref || replayed.Agent.PublishedInstructions == nil || replayed.Agent.PublishedInstructions.Ref != seed.PublishedInstructions.Ref {
+		t.Fatal("creation replay changed the initial template", err)
+	}
 	const original = "Complete only the assigned task: {{.task}}"
 	for _, mode := range []string{"initial", "ambiguous", "session", "draft", "rollback", "revoked"} {
 		t.Run(mode, func(t *testing.T) {
@@ -82,8 +92,6 @@ func testBootstrapTaskMessage(t *testing.T) {
 			expected, count := agent.Version, 1
 			want, binding, audit := before, 1, 0
 			switch mode {
-			case "initial":
-				want, binding, audit, expected, count = "Complete only the assigned task: {{task_message}}", 2, 1, expected+1, 2
 			case "ambiguous":
 				events := instructionRealtimeEventCount(t, ctx, repository, agent.Ref)
 				_, err := service.Execute(ctx, command.Command{Kind: command.RollbackInstructions, Principal: owner,

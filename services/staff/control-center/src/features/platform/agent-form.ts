@@ -1,3 +1,7 @@
+import {
+  taskPosition,
+  taskMarker,
+} from "@/features/managed-configurations/task-message";
 import type { RuntimeSelection } from "@/shared/api/generated/openapi/types.gen";
 
 export interface AgentDraft {
@@ -6,6 +10,18 @@ export interface AgentDraft {
   readonly roleDescription: string;
   readonly initialInstructions: string;
   readonly runtimeRef: string;
+}
+
+export function initialInstructionStatus(source: string) {
+  const marker = taskPosition(source);
+  const bytes = new TextEncoder().encode(
+    marker.missing ? source + "\n\n" + taskMarker : source,
+  ).length;
+  return {
+    bytes,
+    marker,
+    valid: bytes <= 100000 && (marker.valid || marker.missing),
+  };
 }
 
 export function isAgentDraftComplete(input: AgentDraft): boolean {
@@ -18,6 +34,7 @@ export function isAgentDraftComplete(input: AgentDraft): boolean {
     input.roleDescription.length <= 1000 &&
     input.initialInstructions.trim().length >= 20 &&
     input.initialInstructions.length <= 65536 &&
+    initialInstructionStatus(input.initialInstructions).valid &&
     input.runtimeRef.trim().length > 0
   );
 }

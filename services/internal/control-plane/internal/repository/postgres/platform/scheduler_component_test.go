@@ -346,7 +346,7 @@ func testAutomationScheduler(t *testing.T, ctx context.Context, repository *Repo
 	}
 	coordinator := processRuntime.RuntimeItems[0]
 	if stringMap(coordinator, "runRef") != process.Ref || !strings.Contains(stringMap(coordinator, "instructions"), processSchedule.AutomationText) ||
-		!strings.Contains(stringMap(coordinator, "task"), "Workflow coordination contract") {
+		stringMap(coordinator, "task") != processSchedule.AutomationText {
 		t.Fatal("automation task did not reach coordinator context")
 	}
 	delegated := execute(command.DelegateExecution, runtimeWorker, "process-delegate", command.DelegateInput{

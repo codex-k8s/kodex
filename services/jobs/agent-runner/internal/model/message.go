@@ -13,7 +13,7 @@ import (
 // Инструкции этапа и системные блоки остаются в системной роли. Продолжения передают только
 // новое задание без повторной отправки исходного сообщения и интерпретации текста как кода.
 func FirstMessage(input Input, envelope runtimecontract.PromptServiceEnvelope) (string, bool) {
-	if input.PromptTargetKind == "SESSION_CONTINUATION" || len(input.SessionContext) > 0 || input.NativeSession != nil || input.Task == "" {
+	if input.WorkMessagePump || input.PromptTargetKind == "SESSION_CONTINUATION" || len(input.SessionContext) > 0 || input.NativeSession != nil || input.Task == "" {
 		return input.Task, false
 	}
 	var message strings.Builder

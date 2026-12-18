@@ -63,7 +63,7 @@ func TestTemplateVariableCatalogExamplesRenderAgainstCanonicalShape(t *testing.T
 	fileScope := map[string]any{"files": []map[string]any{file}, "files_count": 1,
 		"files_dir": "/workspace/input", "manifest_path": "/workspace/input/manifest.json", "values": map[string]any{"title": "Example"}}
 	variables := map[string]any{
-		"agent":        map[string]any{"ref": "agt_example", "name": "Агент"},
+		"agent":        map[string]any{"ref": "agt_example", "name": "Агент", "description": "Example", "purpose": "Role"},
 		"automation":   map[string]any{"ref": "sch_example", "name": "Automation", "task": "Task", "scheduled_at": "2026-09-07T12:00:00Z", "timezone": "UTC", "revision": "srev_example"},
 		"environment":  map[string]any{"ref": "renv_example"},
 		"gate":         fileScope,
@@ -72,11 +72,11 @@ func TestTemplateVariableCatalogExamplesRenderAgainstCanonicalShape(t *testing.T
 		"step":         map[string]any{"key": "step", "name": "Analysis", "purpose": "Analyze inputs", "expected_result": "Summary"},
 		"node":         map[string]any{"ref": "node_example"},
 		"organization": map[string]any{"ref": "org_example", "name": "Организация"},
-		"project": map[string]any{"ref": "prj_example", "name": "Проект", "files": []map[string]any{file}, "files_count": 1,
+		"project": map[string]any{"ref": "prj_example", "name": "Проект", "locale": "ru", "files": []map[string]any{file}, "files_count": 1,
 			"files_dir": "/workspace/knowledge", "manifest_path": "/workspace/input/manifest.json"},
 		"run": map[string]any{"ref": "run_example", "files": []map[string]any{file}, "files_count": 1,
 			"files_dir": "/workspace/input", "manifest_path": "/workspace/input/manifest.json"},
-		"runtime": map[string]any{"environment": map[string]any{"ref": "renv_example",
+		"runtime": map[string]any{"policy": "{}", "delegator": "Example", "employee_template": "Template", "environment": map[string]any{"ref": "renv_example",
 			"image": map[string]any{"reference": "registry.example/runtime@sha256:example", "digest": "sha256:example"},
 			"tools": []map[string]any{{"name": "GitHub CLI", "description": "GitHub API"}}}},
 		"session": map[string]any{"ref": "ses_example", "files": []map[string]any{file}, "files_count": 1,

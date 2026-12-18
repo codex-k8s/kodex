@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import { computed, useId, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import EmployeeTemplateButton from "@/features/agents/detail/EmployeeTemplateButton.vue";
 
 import {
   agentRuntimeOptions,
+  initialInstructionStatus,
   isAgentDraftComplete,
 } from "@/features/platform/agent-form";
 import type { RuntimeSelection } from "@/shared/api/generated/openapi/types.gen";
@@ -43,6 +46,11 @@ const nameId = useId();
 const purposeId = useId();
 const roleDescriptionId = useId();
 const instructionsId = useId();
+const { locale, n } = useI18n();
+const ru = computed(() => locale.value.startsWith("ru"));
+const status = computed(() =>
+  initialInstructionStatus(props.initialInstructions),
+);
 const runtimeId = useId();
 const runtimeHelpId = useId();
 const runtimeOptions = computed(() => agentRuntimeOptions(props.runtimes));
@@ -119,9 +127,35 @@ watch(valid, (value) => emit("valid", value), { immediate: true });
         required
         minlength="20"
         maxlength="65536"
-        @update:model-value="emit('update:initialInstructions', $event.trim())"
+        @update:model-value="emit('update:initialInstructions', $event)"
       />
     </label>
+    <small
+      v-if="initialInstructions"
+      class="field--wide"
+      :role="status.valid ? undefined : 'alert'"
+    >
+      {{ n(status.bytes) }} {{ ru ? "байт UTF-8" : "UTF-8 bytes" }}
+      <template v-if="status.bytes > 100000">{{
+        ru
+          ? "Сократите шаблон до 100 000 байт с учётом маркера задания."
+          : "Reduce the template to 100,000 bytes including the task marker."
+      }}</template>
+      <template v-else-if="!status.valid">{{
+        $t("errors.PROMPT_TASK_MESSAGE_REQUIRED")
+      }}</template>
+      <template v-else-if="status.marker.missing">{{
+        ru
+          ? "В конце будет добавлен маркер задания."
+          : "The task marker will be appended."
+      }}</template>
+    </small>
+    <EmployeeTemplateButton
+      class="field--wide"
+      :disabled="disabled"
+      :current="initialInstructions"
+      @apply="emit('update:initialInstructions', $event)"
+    />
     <details class="field--wide advanced-settings" :open="runtimeExpanded">
       <summary>{{ $t("common.advanced") }}</summary>
       <div class="field">

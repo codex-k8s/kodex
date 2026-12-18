@@ -50,20 +50,13 @@ var queryPromptContinuationTemplate string
 //go:embed sql/prompt_continuation_insert.sql
 var queryPromptContinuationInsert string
 
-// defaultContinuationTemplateRef Identifies the built-in continuation template when no
-// owner-pinned agent template exists; changing this constant would alter provenance and is outside
-// this annotation/refactoring.
-// defaultContinuationTemplateRef Идентифицирует встроенный шаблон продолжения при отсутствии
-// закреплённого шаблона владельца. Изменение константы затронуло бы происхождение и в текущий
-// рефакторинг не входит.
-const defaultContinuationTemplateRef = "prompt_continuation_default_v1"
+// defaultContinuationTemplateRef pins the data-only continuation format for new notices.
+// defaultContinuationTemplateRef закрепляет формат данных для новых уведомлений о продолжении.
+const defaultContinuationTemplateRef = "prompt_continuation_default_v2"
 
-// defaultContinuationTemplate Provides the exact existing runtime notice text with RUNTIME_CHANGES
-// and INPUT slots; its bytes are hashed and retained unchanged rather than rewriting historical
-// notices.
-// defaultContinuationTemplate Содержит точный прежний текст runtime-уведомления со слотами
-// RUNTIME_CHANGES и INPUT. Байты хешируются и сохраняются без изменения исторических уведомлений.
-const defaultContinuationTemplate = "Continue the Session with the current approved runtime context.\n{{slot \"RUNTIME_CHANGES\"}}\n{{slot \"INPUT\"}}"
+// defaultContinuationTemplate projects runtime changes and input without prescribing actions.
+// defaultContinuationTemplate выводит изменения окружения и входные данные без предписаний.
+const defaultContinuationTemplate = "{{slot \"RUNTIME_CHANGES\"}}\n{{slot \"INPUT\"}}"
 
 // preparedContinuationNotice carries the prior revision in the safe component diff, the
 // exact prompt snapshot and complete materialization pending insertion in the caller transaction.
@@ -150,8 +143,14 @@ func (repository *Repository) prepareRuntimeContinuationNotice(ctx context.Conte
 	noticeSnapshot.SemanticValues = nil
 	noticeSnapshot.PlatformInstructions = nil
 	noticeSnapshot.UnavailableVariables = nil
-	if err := bindPlatformInstructions(&noticeSnapshot); err != nil {
-		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationBinding, err)
+	if noticeSnapshot.Locale != "" && noticeSnapshot.Locale != "en" && noticeSnapshot.Locale != "ru" {
+		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationBinding, errs.ErrConflict)
+	}
+	if noticeSnapshot.Variables == nil {
+		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationBinding, errs.ErrConflict)
+	}
+	if noticeSnapshot.Variables["runtime.policy"] == "" {
+		noticeSnapshot.Variables["runtime.policy"] = "{}"
 	}
 	if err := repository.hydrateWorkflowExecutionPromptTx(ctx, tx, current, stringMap(snapshot, "nodeRef"), &noticeSnapshot); err != nil {
 		return nil, runtimeEligibilityDiagnostic(runtimeReasonContinuationWorkflowContext, err)

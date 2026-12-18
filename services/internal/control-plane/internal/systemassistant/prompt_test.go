@@ -19,7 +19,7 @@ import (
 // обязательные либо запрещённые фразы инструкций для project, configuration, tool и
 // подтверждённого run workflows.
 func TestCorePromptGuidesProjectSwitchAndRunConfirmation(t *testing.T) {
-	if CorePromptRevision != "system-assistant-core-v54" {
+	if CorePromptRevision != "system-assistant-core-v55" {
 		t.Fatal("unexpected system assistant prompt revision")
 	}
 	for _, required := range []string{

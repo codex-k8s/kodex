@@ -131,7 +131,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			}
 			prospective := preview(agentRef)
 			assertBase(prospective, scopeKind)
-			assertPlatformInstructions(t, prospective)
+			assertEditablePrompt(t, prospective)
 			previewProjectRef := projectRef
 			if scopeKind == "SYSTEM" {
 				previewProjectRef = ""
@@ -162,7 +162,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertBase(stored, scopeKind)
-			assertPlatformInstructions(t, stored)
+			assertEditablePrompt(t, stored)
 			if stored.ProjectRef != projectRef || stored.ContextPin.AgentRef != agentRef {
 				t.Fatal("screen context changed canonical assistant identity or lost project pins")
 			}
@@ -180,6 +180,9 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			if err != nil || len(decoded.Sections) == 0 {
 				t.Fatal("canonical runtime consumer rejected fresh helper")
 			}
+			if stored.Variables["runtime.employee_template"] != promptservice.EmployeeTemplate(stored.Locale) || !strings.Contains(rendered.Prompt, "workspace_download_public_file") || strings.Contains(rendered.Prompt, "{{ .runtime.employee_template }}") {
+				t.Fatal("assistant lost the editable employee template")
+			}
 			if scopeKind == "PROJECT" && len(rendered.EffectiveCapabilities) != 0 {
 				t.Fatal("PROJECT base granted SYSTEM capabilities")
 			}
@@ -189,7 +192,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(next.AssistantCore, stored.AssistantCore) || stringMap(second, "runtimeRevisionRef") == stringMap(first, "runtimeRevisionRef") {
 				t.Fatal("next turn lost fresh immutable base revision")
 			}
-			assertPlatformInstructions(t, next)
+			assertEditablePrompt(t, next)
 			old, err := r.GetPromptMaterializationSnapshot(ctx, resolved, "RUN", stringMap(first, "runRef"))
 			if err != nil || !reflect.DeepEqual(old, stored) {
 				t.Fatal("next turn rewrote historical snapshot")
@@ -200,7 +203,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 				t.Fatal("native assistant continuation snapshot missing")
 			}
 			assertBase(continuation, scopeKind)
-			assertPlatformInstructions(t, continuation)
+			assertEditablePrompt(t, continuation)
 			if !reflect.DeepEqual(continuation.PlatformInstructions, stored.PlatformInstructions) {
 				t.Fatal("continuation lost current platform instruction binding")
 			}
@@ -249,11 +252,12 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = negative.Exec(ctx, queryPromptAssistantCoreUnknownNotice, current.organizationID)
+	_ = negative.Rollback(ctx)
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "23514" || postgresError.ConstraintName != "session_continuation_notices_service_template_revision_check" {
 		t.Fatal("unknown continuation service revision did not fail the closed schema guard")
 	}
-	_ = negative.Rollback(ctx)
+
 	ordinary := createLifecycleAgent(t, ctx, service, owner, firstProject, "assistant-core-ordinary", "Ordinary core boundary fixture")
 	var foreignProject string
 	if err := pool.QueryRow(ctx, queryPromptAssistantCoreForeignProject).Scan(&foreignProject); err != nil {

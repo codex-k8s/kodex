@@ -52,11 +52,4 @@ func TestInputGuidanceMatchesAuthority(t *testing.T) {
 	if err != nil || !bytes.Contains(config, []byte(`"input":["text","image"]`)) {
 		t.Fatal("missing model image capability", err)
 	}
-	if guidance := workspaceInputGuidance(input); strings.Contains(guidance, "workspace command") || !strings.Contains(guidance, "FILES") {
-		t.Fatal("unbound files advertised workspace execution")
-	}
-	input.AttachmentSetRef = ""
-	if workspaceInputGuidance(input) != "" {
-		t.Fatal("input guidance without attachments")
-	}
 }

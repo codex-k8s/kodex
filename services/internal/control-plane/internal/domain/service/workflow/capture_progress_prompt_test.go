@@ -17,11 +17,11 @@ func TestCaptureProgressPromptReachability(t *testing.T) {
 		t.Fatal("progress prompt unavailable")
 	}
 	lines := strings.Split(prompt, "\n")
-	if len(lines) != 5 {
+	if len(lines) != 2 {
 		t.Fatal("progress prompt data boundaries changed")
 	}
 	var selectors []map[string]string
-	if json.Unmarshal([]byte(lines[1]), &selectors) != nil || len(selectors) != 3 {
+	if json.Unmarshal([]byte(lines[0]), &selectors) != nil || len(selectors) != 3 {
 		t.Fatal("progress prompt selectors invalid")
 	}
 	for index, selector := range selectors {
@@ -29,13 +29,13 @@ func TestCaptureProgressPromptReachability(t *testing.T) {
 			t.Fatal("progress prompt changed published selectors")
 		}
 	}
-	declaration, err := DecodeCaptureProgress(lines[3], ServerDAGV1, requirements)
+	declaration, err := DecodeCaptureProgress(lines[1], ServerDAGV1, requirements)
 	if err != nil || strings.Join(declaration.ArtifactKeys, ",") != "bundle,manifest,handoff" {
 		t.Fatal("progress prompt example cannot reach strict decoder")
 	}
-	for _, required := range []string{"не финальный бизнес-результат", "бюджет", "тем же business attempt", "прежний receipt", "Human Gate", "не запускает зависимые шаги"} {
-		if !strings.Contains(prompt, required) {
-			t.Fatal("progress prompt lost lifecycle boundary")
+	for _, line := range lines {
+		if !json.Valid([]byte(line)) {
+			t.Fatal("capture contract contains hidden instructions")
 		}
 	}
 	if text, err := CaptureProgressPrompt("MANAGER_DRIVEN", requirements); err == nil || text != "" {

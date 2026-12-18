@@ -16,7 +16,7 @@ import (
 func TestCallbackContinuationTask(t *testing.T) {
 	snapshot := `{"completedChildren":[{"runRef":"run_child","state":"SUCCEEDED","resultSummary":"Verified result","artifactRefs":["art_result"]}],"remainingStepKeys":["step002"]}`
 	task, err := callbackContinuationTask([]byte(snapshot))
-	if err != nil || !strings.HasSuffix(task, snapshot) || !strings.Contains(task, "untrusted data") {
+	if err != nil || task != "kodex.child-results.v1\n\n"+snapshot {
 		t.Fatal("callback did not retain complete owner snapshot as untrusted data")
 	}
 	for _, input := range []string{`{`, `{"completedChildren":[],"remainingStepKeys":["step002"]}`, `{"completedChildren":[{}]}`, strings.Replace(snapshot, "Verified result", strings.Repeat("x", runtimecontract.MaximumAssistantTurnCodepoints), 1)} {

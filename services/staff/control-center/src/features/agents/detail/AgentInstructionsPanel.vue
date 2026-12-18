@@ -15,7 +15,7 @@ import {
   previewContextPrompt,
   type PromptTarget,
 } from "./prompt-context";
-import OfficeInstructionPreset from "./OfficeInstructionPreset.vue";
+import EmployeeTemplateButton from "./EmployeeTemplateButton.vue";
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
 import { agentDetailCopy } from "@/features/agents/detail/copy";
 import type {
@@ -72,7 +72,12 @@ const target = computed<PromptTarget | undefined>(() =>
         projectRef: props.projectRef,
         targetKind: "AGENT",
         targetRef: props.agentRef,
-        context: { expectedAgentVersion: props.agentVersion },
+        context: {
+          expectedAgentVersion: props.agentVersion,
+          task: locale.value.startsWith("ru")
+            ? "Пример задачи"
+            : "Example task",
+        },
       }
     : undefined,
 );
@@ -116,6 +121,10 @@ const diagnosticLabels: Partial<Record<string, string>> = {
 };
 
 function diagnosticLabel(diagnostic: PromptTemplateDiagnostic): string {
+  if (diagnostic.code === "PROMPT_MATERIALIZATION_TOO_LARGE")
+    return locale.value.startsWith("ru")
+      ? "Собранный запрос превышает 256 КиБ. Уменьшите шаблон, объём данных или число вложений. Текст не был обрезан."
+      : "The assembled request exceeds 256 KiB. Reduce the template, data or attachment count. No text was truncated.";
   if (diagnostic.code === "PROMPT_TASK_MESSAGE_REQUIRED")
     return taskError.value;
   const key = diagnosticLabels[diagnostic.code];
@@ -243,30 +252,24 @@ onBeforeUnmount(stopPreview);
         <StatusBadge :state="dirty ? 'DRAFT' : state" />
       </div>
     </div>
-    <OfficeInstructionPreset
-      v-if="canEdit && agentRef"
-      :agent-ref="agentRef"
-      :agent-version="agentVersion"
+    <EmployeeTemplateButton
+      v-if="canEdit"
+      :key="contextKey"
       :current="modelValue"
-      :busy="busy"
-      @append="
-        emit(
-          'update:modelValue',
-          [modelValue, $event].filter(Boolean).join('\n\n'),
-        )
-      "
+      :disabled="busy"
+      @apply="emit('update:modelValue', $event)"
+    />
+    <TaskMessageHelp
+      :source="modelValue"
+      :preview="materializedPreview"
+      :target="target"
+      agent-draft
+      :published-source="state === 'PUBLISHED' && !dirty"
+      :disabled="!canEdit || busy"
+      @insert="emit('update:modelValue', $event)"
     />
     <div class="instructions-panel__workspace">
       <div class="instructions-panel__editor">
-        <TaskMessageHelp
-          :source="modelValue"
-          :preview="materializedPreview"
-          :target="target"
-          agent-draft
-          :published-source="state === 'PUBLISHED' && !dirty"
-          :disabled="!canEdit || busy"
-          @insert="emit('update:modelValue', $event)"
-        />
         <CodeEditorSurface
           ref="editor"
           :model-value="modelValue"
@@ -307,6 +310,19 @@ onBeforeUnmount(stopPreview);
             >{{ name }}</code
           >
         </p>
+        <details
+          v-if="materializedPreview?.editorPreview"
+          class="instructions-panel__examples"
+        >
+          <summary>
+            {{
+              locale.startsWith("ru")
+                ? "Точный текст примера без форматирования"
+                : "Exact example text without formatting"
+            }}
+          </summary>
+          <pre>{{ materializedPreview.editorPreview }}</pre>
+        </details>
         <SafeMarkdown
           v-if="materializedPreview?.editorPreview"
           :content="materializedPreview.editorPreview"
@@ -512,6 +528,10 @@ onBeforeUnmount(stopPreview);
   padding: 12px 16px;
   color: var(--muted);
   font-size: 0.82rem;
+}
+.instructions-panel__examples pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .instructions-panel__examples code {
   margin-inline-start: 0.55em;

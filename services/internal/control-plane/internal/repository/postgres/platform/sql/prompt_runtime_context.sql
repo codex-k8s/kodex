@@ -2,7 +2,7 @@
 SELECT COALESCE(project.language, 'en'), agent.version,
        CASE WHEN root.target_type = 'WORKFLOW' AND NOT root.work_message_pump THEN root.target_ref ELSE '' END,
        COALESCE(version.ref, ''), COALESCE(version.version_number, 0), version.spec,
-       COALESCE(delegator.ref, ''), COALESCE(delegator.name, '')
+       COALESCE(delegator.ref, ''), COALESCE(delegator.name, ''), agent.purpose, agent.role_description
 FROM control_plane.run_nodes node
 JOIN control_plane.runs run ON run.id = node.run_id
 JOIN control_plane.runs root ON root.id = run.root_run_id
