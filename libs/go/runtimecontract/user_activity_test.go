@@ -1,0 +1,52 @@
+package runtimecontract
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+// TestUserActivityBudgets covers multi-byte clipping, serialized limits and independent streams.
+// TestUserActivityBudgets проверяет границы UTF-8, размер после сериализации и независимые потоки.
+func TestUserActivityBudgets(t *testing.T) {
+	params := map[string]any{"tool": WorkspaceToolExecute}
+	fields := map[string]any{"request": ActivityJSON(map[string]any{"arguments": []string{"-c", "print(42)"}, "command": "python3"}), "stdout": strings.Repeat("Пример <>& ", 4000), "stderr": "Line 4"}
+	AddUserActivity(params, fields, 3072)
+	detail := params[UserActivityKey].(map[string]any)
+	raw, _ := json.Marshal(params)
+	if len(raw) > 3072 || detail["truncated"] != true || detail["stderr"] != "Line 4" || !strings.Contains(detail["request"].(string), "print(42)") || !strings.HasPrefix(detail["stdout"].(string), "Пример") || !utf8.ValidString(detail["stdout"].(string)) || !ValidUserActivity(detail, false, true, false) || ValidUserActivity(detail, true, true, false) || ValidUserActivity(detail, false, false, false) {
+		t.Fatal("invalid transport limit, masking or phase")
+	}
+}
+
+// TestUserActivityRedaction verifies sensitive fields and signed URLs are removed before clipping.
+// TestUserActivityRedaction проверяет очистку реквизитов и подписанных ссылок до сокращения текста.
+func TestUserActivityRedaction(t *testing.T) {
+	for _, sample := range []string{"Authorization: Bearer NEVER", "password=NEVER", "https://u:NEVER@example.org/api", "https://example.org/api?ticket=NEVER", "-----BEGIN PRIVATE KEY-----\nNEVER", "Cookie: NEVER", "pg://usr:NEVER@localhost", "token=NEVER", "ghp_NEVER", "X-API-Key: NEVER", "./.env NEVER"} {
+		if strings.Contains(activityText(sample), "NEVER") || ValidUserActivity(map[string]any{"response": sample}, false, false, false) {
+			t.Fatal("credential accepted")
+		}
+	}
+	text := ActivityJSON(map[string]any{"q": "Проверка", "headers": map[string]string{"custom": "NEVER"}, "password": "NEVER", "argv": []string{"-u", "NEVER"}, "url": "https://example.org/item?signature=NEVER"})
+	if strings.Contains(text, "NEVER") || !strings.Contains(text, "Проверка") || !strings.Contains(text, "https://example.org/item") {
+		t.Fatal("invalid parameter projection")
+	}
+}
+
+// TestActivityMixedStreams keeps unrelated rows and never releases ambiguous multi-line credentials.
+// TestActivityMixedStreams сохраняет соседние строки и не раскрывает неоднозначные многострочные реквизиты.
+func TestActivityMixedStreams(t *testing.T) {
+	if value := activityText("Ready\npassword=NEVER\nDone"); value != "Ready\n•••\nDone" {
+		t.Fatal("unrelated rows lost")
+	}
+	if value := activityText("Ready\npassword=\nNEVER\nDone"); value != activityMask {
+		t.Fatal("ambiguous token accepted")
+	}
+	fields := map[string]any{}
+	AddUserActivity(fields, map[string]any{"stdout": strings.Repeat("x", 8192)}, 3072)
+	detail := fields[UserActivityKey].(map[string]any)
+	if detail["truncated"] != true || detail["originalBytes"] != 8192 {
+		t.Fatal("missing length of masked output")
+	}
+}

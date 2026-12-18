@@ -129,6 +129,29 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}
 	lease.ModelMeasurement = nil
 	verifyDiagnosticModelInput(t, ctx, service, owner, progress, lease, run.Ref, counts)
+	// Для того же узла проверяем, что outbox и административное чтение другого субъекта
+	// не получают вывод инициатора, а обычная история самого инициатора его сохраняет.
+	finished := execute(command.RecordRunToolCall, tool, "tool-completed", nil, command.RunToolCallInput{
+		LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation,
+		CallRef: "tcl_activity_detail", Tool: runtimecontract.NativeToolKindDynamicTool, State: "SUCCEEDED", Revision: 2, DurationMS: 14, SafeResult: "COMPLETED",
+		SafeParameters: map[string]any{"namespace": "workspace", "argument_count": 1, "argument_shape": "OBJECT", "tool": runtimecontract.WorkspaceToolExecute, "codex_item_id": "workspace-fixture", "workspaceActivity": map[string]any{"command": "bash", "exitCode": 0}, runtimecontract.UserActivityKey: map[string]any{"request": "bash script.sh", "stdout": "Command report", "stderr": ""}},
+	}).Event
+	var clean bool
+	if err := pool.QueryRow(ctx, `SELECT position('Command report' in convert_from(outbox.payload,'UTF8'))=0
+ FROM control_plane.outbox_events outbox JOIN control_plane.run_events event USING (event_id)
+ WHERE event.ref=$1`, finished.Ref).Scan(&clean); err != nil || !clean {
+		t.Fatal("outbox contains restricted data", err)
+	}
+	own, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: run.Ref})
+	if err != nil || !slices.ContainsFunc(own, func(event entity.RunEvent) bool {
+		if event.Ref != finished.Ref || event.ToolCall == nil {
+			return false
+		}
+		detail, _ := event.ToolCall.SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+		return detail["stdout"] == "Command report" && event.ToolCall.AuditRef == ""
+	}) {
+		t.Fatal("initiator lost command output", err)
+	}
 	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref)
 	message := entity.RunMessage{Ref: "msg_activity_commentary", Phase: "COMMENTARY", Revision: 1, Text: "Проверяю текущую задачу.\n" + strings.Repeat("Длинный опубликованный текст. ", 200), Source: entity.MessageSource{Origin: "CALLBACK_CONTINUATION"}}
 	lease.Message = &message
@@ -327,6 +350,18 @@ func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *R
 		return event.Delta.ModelMeasurement != nil
 	}) {
 		t.Fatal("scoped administrator could not read the recorded model diagnostic", err)
+	}
+	for _, debug := range []bool{false, true} {
+		events, _, _, err := service.ListRunEvents(ctx, operator, query.Filter{ResourceRef: runRef, Debug: debug})
+		if err != nil || !slices.ContainsFunc(events, func(event entity.RunEvent) bool {
+			if event.ToolCall == nil || event.ToolCall.Ref != "tcl_activity_detail" {
+				return false
+			}
+			parameters := event.ToolCall.SafeParameters
+			return parameters["activityRestricted"] == true && parameters[runtimecontract.UserActivityKey] == nil && parameters["workspaceActivity"] == nil
+		}) {
+			t.Fatal("another user received restricted details", err)
+		}
 	}
 	version := admin.Membership.Version
 	if _, err := service.Execute(ctx, command.Command{Kind: command.ChangePlatformMembership, Principal: owner,

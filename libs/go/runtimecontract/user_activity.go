@@ -26,6 +26,10 @@ var activitySecret = regexp.MustCompile(`(?i)(?:authorization|bearer\b|\bbasic\s
 // activityLink выделяет HTTP-адреса перед удалением параметров, фрагментов и реквизитов.
 var activityLink = regexp.MustCompile(`(?i)https?://[^\s<>"'\x60\\)\]]+`)
 
+// activityAssignment recognizes standalone one-line secrets in a stream of otherwise public lines.
+// activityAssignment распознаёт отдельные строки с реквизитами среди открытых строк вывода.
+var activityAssignment = regexp.MustCompile(`(?i)^\s*[a-z0-9._-]+\s*[:=]\s*[a-z0-9_+/.-]+(?:\s+[a-z0-9_+/=.-]+)?\s*$`)
+
 // activityText filters complete values before clipping. Ambiguous multiline credentials close the whole value.
 // activityText очищает целые значения до сокращения. Неоднозначные многострочные реквизиты скрывают всё значение.
 func activityText(value string) string {
@@ -41,10 +45,25 @@ func activityText(value string) string {
 		}
 		return target
 	})
-	if activitySecret.MatchString(value) {
+	if !activitySecret.MatchString(value) {
+		return value
+	}
+	// В многострочном выводе сохраняем соседние записи только у однозначных
+	// однострочных присваиваний. Ключи и неоднозначные фрагменты скрываем целиком.
+	if strings.Contains(value, "-----") {
 		return activityMask
 	}
-	return value
+	lines := strings.Split(value, "\n")
+	for index, line := range lines {
+		if !activitySecret.MatchString(line) {
+			continue
+		}
+		if !activityAssignment.MatchString(line) || strings.HasSuffix(strings.TrimSpace(line), "\\") {
+			return activityMask
+		}
+		lines[index] = activityMask
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ActivityJSON serializes selected input or response fields as text, masking private subtrees first.
@@ -60,11 +79,13 @@ func ActivityJSON(value any) string {
 	if decoder.Decode(&decoded) != nil {
 		return activityMask
 	}
-	raw, err = json.Marshal(activityFields(decoded, 0))
-	if err != nil {
+	var text strings.Builder
+	encoder := json.NewEncoder(&text)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(activityFields(decoded, 0)) != nil {
 		return activityMask
 	}
-	return string(raw)
+	return strings.TrimSuffix(text.String(), "\n")
 }
 
 // activityFields masks sensitive fields and entire argument lists containing an authentication switch.
@@ -109,6 +130,9 @@ func AddUserActivity(parameters map[string]any, fields map[string]any, budget in
 	for key, v := range detail {
 		if text, ok := v.(string); ok {
 			detail[key] = activityText(text)
+			if len(text) > budget {
+				detail["truncated"] = true
+			}
 			if key != "grantVersion" && key != "connectionVersion" {
 				size += len(text)
 			}
