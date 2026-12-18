@@ -157,6 +157,13 @@ const activeItemId = computed(() =>
     ? activeTranscriptItemId(props.items, props.closedExecutionKeys)
     : props.activeItemId,
 );
+// Пока открыт документ, позднее получение пути из VFS не должно превращать
+// его карточку в директорию или скрывать её под первой карточкой той же папки.
+const previewing = ref(new Set<string>());
+function previewChange(id: string, open: boolean) {
+  if (open) previewing.value.add(id);
+  else previewing.value.delete(id);
+}
 const displayItems = computed(() => {
   const visible = presentRunTranscriptItems(
     props.items.filter((item) => !item.modelMeasurement),
@@ -174,7 +181,10 @@ const displayItems = computed(() => {
       : visible;
   const folders =
     props.conversation && !props.debug
-      ? groupResultFolders(entries, props.artifactProjectRef)
+      ? groupResultFolders(
+          entries.filter((item) => !previewing.value.has(item.id)),
+          props.artifactProjectRef,
+        )
       : undefined;
   return entries
     .filter((item) => folders?.get(item) !== null)
@@ -1586,6 +1596,7 @@ function time(value: string): string {
                     <ResultFileCard
                       :artifact="item.artifact"
                       :folder="item.folder"
+                      @preview-change="previewChange(item.id, $event)"
                       :chat="conversation"
                     />
                     <details

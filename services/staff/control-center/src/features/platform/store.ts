@@ -336,6 +336,9 @@ export const usePlatformStore = defineStore("platform", () => {
   const realtimeCatalogSnapshots = reactive<
     Record<string, RealtimeCatalogSnapshot>
   >({});
+  // Уведомляем маршрут до очистки каталога, не выдавая отсутствие раздела
+  // за результат проверки права на отдельный открытый запуск.
+  const runCatalogInvalidation = ref<{ projectRef?: string }>();
   const realtimeAvailableKinds = ref<PlatformResourceKind[]>([]);
   const assistant = ref<SystemAssistant>();
   const auditEvents = ref<AuditEvent[]>([]);
@@ -3119,7 +3122,10 @@ export const usePlatformStore = defineStore("platform", () => {
     if (!available.has("WORKFLOW")) clearScoped(workflows);
     if (!available.has("ARTIFACT")) clearScoped(artifacts);
     if (!available.has("SCHEDULE")) clearScoped(schedules);
-    if (!available.has("RUN")) clearScoped(runs);
+    if (!available.has("RUN")) {
+      runCatalogInvalidation.value = { projectRef: scopeProjectRef };
+      clearScoped(runs);
+    }
     if (!available.has("ROLE_IMAGE_RECIPE")) {
       clearScoped(roleImageRecipes);
       replace(organizationRoleImageRecipes, []);
@@ -3582,6 +3588,7 @@ export const usePlatformStore = defineStore("platform", () => {
     realtimeSnapshot,
     realtimeRuns,
     realtimeAvailableKinds,
+    runCatalogInvalidation,
     applyRealtimeAvailability,
     applySpeechAvailability,
     reloadPlatformKind,

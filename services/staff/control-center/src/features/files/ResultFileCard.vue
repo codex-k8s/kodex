@@ -54,7 +54,9 @@ const displayName = computed(
 );
 const manager = ref<"file" | "folder">();
 const { locale, t } = useI18n();
+const emit = defineEmits<{ previewChange: [open: boolean] }>();
 const open = ref(false);
+watch(open, (value) => emit("previewChange", value), { flush: "sync" });
 const loading = ref(false);
 const downloading = ref(false);
 const copied = ref(false);

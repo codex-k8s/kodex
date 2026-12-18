@@ -25,6 +25,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   useId,
   watch,
 } from "vue";
@@ -181,7 +182,11 @@ const routeProjectRef = computed(() =>
     ? route.params.projectRef
     : undefined,
 );
-const run = computed(() => platform.runs[runRef.value]);
+// При переподключении общий каталог очищается до проверки точного маршрута.
+// Сохраняем разметку открытого чата только на время повторного чтения. Этот
+// снимок не подтверждает доступ и не участвует в проверке готовности маршрута.
+const rejoiningChat = shallowRef<Run>();
+const run = computed(() => platform.runs[runRef.value] ?? rejoiningChat.value);
 const runDisplayTitle = computed(() => {
   const current = run.value;
   if (!current) return translator.t("runs.title");
@@ -432,6 +437,49 @@ const runTabOwner = () => {
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
 const { canDebug, debugMode, chatDebug } = useChatDebug(runTabOwner);
+watch(
+  () => platform.runCatalogInvalidation,
+  (scope) => {
+    const current = platform.runs[runRef.value];
+    if (
+      scope &&
+      current &&
+      activityVisible.value &&
+      graph.value &&
+      runTabOwner() &&
+      !platform.runProblems[current.ref] &&
+      (!scope.projectRef || scope.projectRef === current.projectRef) &&
+      (!routeProjectRef.value || routeProjectRef.value === current.projectRef)
+    )
+      rejoiningChat.value = current;
+  },
+  { flush: "sync" },
+);
+watch(
+  [
+    runRef,
+    routeProjectRef,
+    runTabOwner,
+    activityVisible,
+    chatDebug,
+    () => platform.bootstrap?.platformRole,
+  ],
+  () => {
+    rejoiningChat.value = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  [
+    () => platform.runProblems[runRef.value],
+    () => platform.runs[runRef.value],
+    () => graph.value?.runRef,
+  ],
+  ([error, current, root]) => {
+    if (error || current || !root) rejoiningChat.value = undefined;
+  },
+  { flush: "sync" },
+);
 const exactChatRecipient = ref<Run>();
 const {
   snapshot: logicalChat,
@@ -1870,7 +1918,7 @@ async function refreshContinuationTarget(): Promise<void> {
 }
 const gateDialogOpen = ref(false);
 const hasAuthoritativeSnapshot = computed(() =>
-  Boolean(run.value && graph.value),
+  Boolean(platform.runs[runRef.value] && graph.value),
 );
 const fatalLoadProblem = computed(() =>
   hasAuthoritativeSnapshot.value
@@ -2615,7 +2663,11 @@ onBeforeUnmount(() => {
         <template v-else>{{ $t("runs.retry") }}</template>
       </button></template
     ><AsyncState
-      :loading="platform.runLoading[runRef] && !hasAuthoritativeSnapshot"
+      :loading="
+        platform.runLoading[runRef] &&
+        !hasAuthoritativeSnapshot &&
+        !rejoiningChat
+      "
       :problem="fatalLoadProblem"
       @retry="load"
     >
