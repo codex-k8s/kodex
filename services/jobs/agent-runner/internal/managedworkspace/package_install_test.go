@@ -64,6 +64,7 @@ func testRegistry(t *testing.T, ecosystem string) map[string][]byte {
 			digest := sha256.Sum256(buf.Bytes())
 			fixtures[archive] = buf.Bytes()
 			fixtures["https://index.example.org/simple/"+name+"/"] = []byte(fmt.Sprintf(`{"meta":{"api-version":"1.0"},"name":%q,"files":[{"filename":%q,"url":%q,"hashes":{"sha256":"%x"}}]}`, name, filename, archive, digest))
+			fixtures["https://pypi.org/simple/"+name+"/"] = []byte(fmt.Sprintf(`<html><body><a href="%s#sha256=%x" data-requires-python="&gt;=3.10">%s</a></body></html>`, archive, digest, filename))
 		} else {
 			manifest := map[string]any{"name": name, "version": "1.0.0", "main": "index.js", "scripts": map[string]string{"postinstall": "exit 78"}}
 			src := "module.exports=42;"
@@ -93,6 +94,7 @@ func testRegistry(t *testing.T, ecosystem string) map[string][]byte {
 			manifest["dist"] = map[string]string{"tarball": archive, "integrity": "sha512-" + base64.StdEncoding.EncodeToString(digest[:])}
 			fixtures[archive] = buf.Bytes()
 			fixtures["https://index.example.org/npm/"+name], _ = json.Marshal(map[string]any{"name": name, "dist-tags": map[string]string{"latest": "1.0.0"}, "versions": map[string]any{"1.0.0": manifest}})
+			fixtures["https://registry.npmjs.org/"+name] = fixtures["https://index.example.org/npm/"+name]
 		}
 	}
 	return fixtures
@@ -175,16 +177,25 @@ func installerFixture(t *testing.T, ecosystem string) *Handler {
 }
 
 // TestWorkspacePackageInstall imports a package and its dependency, refuses an overwrite,
-// removes the disposable copy and restores a fresh installation under the same policy.
+// removes the disposable mirror copy and restores it using synthetic public registry responses.
 // TestWorkspacePackageInstall проверяет импорт пакета и зависимости, запрет перезаписи,
-// удаление одноразовой копии и восстановление установки под той же политикой.
+// удаление копии из зеркала и повторную установку на синтетических ответах публичных реестров.
 func TestWorkspacePackageInstall(t *testing.T) {
 	for _, ecosystem := range []string{runtimecontract.PackagePython, runtimecontract.PackageNode} {
 		t.Run(ecosystem, func(t *testing.T) {
 			h := installerFixture(t, ecosystem)
 			raw, _ := json.Marshal(packageArguments{Ecosystem: ecosystem, Name: "fixturemain", Version: "1.0.0", Path: "work/modules"})
 			target := filepath.Join(h.store.root, "work/modules")
-			for i := 0; i < 2; i++ {
+			for _, mode := range []string{runtimecontract.WorkspacePackagesMirrors, runtimecontract.WorkspacePackagesPublic} {
+				if mode == runtimecontract.WorkspacePackagesPublic {
+					policy := h.store.input.EnvironmentPolicy
+					policy.Resources.WorkspacePackages = &runtimecontract.RuntimeWorkspacePackages{Mode: mode}
+					normalized, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h.store.input.EnvironmentPolicy = normalized
+				}
 				if _, err := h.call(t.Context(), "package-call", runtimecontract.WorkspaceToolInstall, raw); err != nil {
 					t.Fatalf("installation failed: %v", err)
 				}
