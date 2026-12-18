@@ -350,9 +350,13 @@ func (server *Server) route(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	switch parts[3] {
-	case "delivery-access", "delivery-artifact":
+	case "delivery-access", "delivery-artifact", "web-image":
 		if request.Method != http.MethodPost || request.URL.RawPath != "" || request.URL.ForceQuery {
 			http.NotFound(writer, request)
+			return
+		}
+		if parts[3] == "web-image" {
+			server.webImage(writer, request, parts[2])
 			return
 		}
 		if parts[3] == "delivery-artifact" {

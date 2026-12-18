@@ -172,3 +172,13 @@ func (grant RuntimeWebReadGrant) validTarget() *url.URL {
 	}
 	return target
 }
+
+// MaxWebImageBytes bounds one untrusted upstream response on both sides of the private callback.
+// MaxWebImageBytes ограничивает один ответ внешнего сайта с обеих сторон закрытого вызова.
+const MaxWebImageBytes = 16 << 20
+
+// RuntimeWebImageAvailable requires both workspace writes and current public GET authorization.
+// RuntimeWebImageAvailable требует одновременно записи в рабочий каталог и допуска к публичному GET.
+func RuntimeWebImageAvailable(input RunnerInput) bool {
+	return RuntimeWorkspaceToolsAvailable(input) && RuntimeWebReaderAvailable(input)
+}

@@ -110,6 +110,14 @@ func (server *Server) readPublicWeb(ctx context.Context, input runtimecontract.R
 	if err != nil {
 		return publicWebText{}, err
 	}
+	return fetchAuthorizedWeb(server, ctx, input, target, "text/plain, text/markdown, text/html, application/json", readPublicWebText)
+}
+
+// fetchAuthorizedWeb checks the current lease for each destination and shares one deadline across the chain.
+// fetchAuthorizedWeb проверяет аренду для каждого адреса и ограничивает всю цепочку одним сроком.
+func fetchAuthorizedWeb[T any](server *Server, ctx context.Context, input runtimecontract.RunnerInput, target *url.URL,
+	accept string, consume func(*http.Response) (T, error),
+) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, publicWebReadTimeout)
 	defer cancel()
 	authorize := func(ctx context.Context, destination *url.URL) error {
@@ -129,14 +137,14 @@ func (server *Server) readPublicWeb(ctx context.Context, input runtimecontract.R
 			return errPublicWebUnavailable
 		}
 	}
-	return followPublicWebRead(ctx, target, authorize, func(ctx context.Context, destination *url.URL) (*http.Response, error) {
-		return server.config.PublicWebReader.fetch(ctx, input, destination)
+	return followPublicWebRead(ctx, target, consume, authorize, func(ctx context.Context, destination *url.URL) (*http.Response, error) {
+		return server.config.PublicWebReader.fetch(ctx, input, destination, accept)
 	})
 }
 
 // fetch uses a single-use client transport for one operation. There is no direct network fallback or ambient proxy.
 // fetch использует отдельный экземпляр транспорта для одного запроса без прямого сетевого пути и наследуемого прокси.
-func (reader *PublicWebReader) fetch(ctx context.Context, input runtimecontract.RunnerInput, target *url.URL) (*http.Response, error) {
+func (reader *PublicWebReader) fetch(ctx context.Context, input runtimecontract.RunnerInput, target *url.URL, accept string) (*http.Response, error) {
 	grant, err := runtimecontract.SignRuntimeWebReadGrant(reader.key, input.LeaseRef, input.EnvironmentPolicy.NetworkDigest, target.String(), time.Now())
 	if err != nil {
 		return nil, errPublicWebUnavailable
@@ -153,7 +161,7 @@ func (reader *PublicWebReader) fetch(ctx context.Context, input runtimecontract.
 	if err != nil {
 		return nil, errPublicWebInput
 	}
-	request.Header.Set("Accept", "text/plain, text/markdown, text/html, application/json")
+	request.Header.Set("Accept", accept)
 	response, err := transport.RoundTrip(request)
 	if err != nil {
 		return nil, errPublicWebUnavailable
@@ -163,43 +171,45 @@ func (reader *PublicWebReader) fetch(ctx context.Context, input runtimecontract.
 
 // followPublicWebRead checks authority on every hop and again before releasing the decoded bytes.
 // followPublicWebRead проверяет полномочия для каждого перенаправления и повторно перед выдачей байтов.
-func followPublicWebRead(ctx context.Context, target *url.URL, authorize func(context.Context, *url.URL) error,
+func followPublicWebRead[T any](ctx context.Context, target *url.URL, consume func(*http.Response) (T, error),
+	authorize func(context.Context, *url.URL) error,
 	fetch func(context.Context, *url.URL) (*http.Response, error),
-) (publicWebText, error) {
+) (T, error) {
+	var zero T
 	for redirects := 0; ; redirects++ {
 		if err := authorize(ctx, target); err != nil {
-			return publicWebText{}, err
+			return zero, err
 		}
 		response, err := fetch(ctx, target)
 		if err != nil {
-			return publicWebText{}, err
+			return zero, err
 		}
 		switch response.StatusCode {
 		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 			location, err := response.Location()
 			_ = response.Body.Close()
 			if err != nil || redirects == publicWebReadRedirects {
-				return publicWebText{}, errPublicWebContent
+				return zero, errPublicWebContent
 			}
 			target, err = runtimecontract.ParseRuntimeWebReadURL(location.String())
 			if err != nil {
-				return publicWebText{}, errPublicWebDenied
+				return zero, errPublicWebDenied
 			}
 		case http.StatusOK:
-			text, err := readPublicWebText(response)
+			value, err := consume(response)
 			if err != nil {
-				return publicWebText{}, err
+				return zero, err
 			}
 			if err := authorize(ctx, target); err != nil {
-				return publicWebText{}, err
+				return zero, err
 			}
-			return text, nil
+			return value, nil
 		default:
 			_ = response.Body.Close()
 			if response.StatusCode == http.StatusForbidden {
-				return publicWebText{}, errPublicWebDenied
+				return zero, errPublicWebDenied
 			}
-			return publicWebText{}, errPublicWebUnavailable
+			return zero, errPublicWebUnavailable
 		}
 	}
 }

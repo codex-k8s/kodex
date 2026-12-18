@@ -21,7 +21,7 @@ func TestFollowPublicWebReadAuthorizesEveryHopAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sequence []string
-	result, err := followPublicWebRead(t.Context(), first, func(_ context.Context, address *url.URL) error {
+	result, err := followPublicWebRead(t.Context(), first, readPublicWebText, func(_ context.Context, address *url.URL) error {
 		sequence = append(sequence, "authorize "+address.String())
 		return nil
 	}, func(_ context.Context, address *url.URL) (*http.Response, error) {
@@ -65,7 +65,7 @@ func TestFollowPublicWebReadClosesDeniedPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			checks, fetches := 0, 0
-			result, err := followPublicWebRead(t.Context(), target, func(_ context.Context, _ *url.URL) error {
+			result, err := followPublicWebRead(t.Context(), target, readPublicWebText, func(_ context.Context, _ *url.URL) error {
 				checks++
 				if checks == step.denyAt {
 					return errPublicWebDenied
@@ -93,7 +93,7 @@ func TestFollowPublicWebReadBoundsRedirectChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks, fetches := 0, 0
-	result, err := followPublicWebRead(t.Context(), target, func(_ context.Context, _ *url.URL) error {
+	result, err := followPublicWebRead(t.Context(), target, readPublicWebText, func(_ context.Context, _ *url.URL) error {
 		checks++
 		return nil
 	}, func(_ context.Context, address *url.URL) (*http.Response, error) {
