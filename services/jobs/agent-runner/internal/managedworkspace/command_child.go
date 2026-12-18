@@ -2,6 +2,9 @@ package managedworkspace
 
 import (
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/security"
@@ -17,6 +20,10 @@ const CommandChildMode = runtimecontract.WorkspaceCommandChildMode
 // installedCommandFlag selects exact image basenames after the executor admits the command.
 // installedCommandFlag выбирает точные имена образа после допуска команды исполнителем.
 const installedCommandFlag = "--installed-command"
+
+// packageCommandFlag selects the dedicated installer before resolving the image executable.
+// packageCommandFlag выбирает изоляцию установщика до разрешения пути к программе образа.
+const packageCommandFlag = "--package-install"
 
 // commandSearchPath is used for both direct calls and child process lookup.
 // commandSearchPath используется для прямых вызовов и поиска программ дочерним процессом.
@@ -35,6 +42,14 @@ func RunCommandChild(args []string) error {
 		lookup = installedCommand
 		args = args[1:]
 	}
+	port := 0
+	if len(args) >= 3 && args[0] == packageCommandFlag {
+		port, _ = strconv.Atoi(args[1])
+		if port < 1024 || port > 65535 {
+			return errExecutor
+		}
+		args = args[2:]
+	}
 	if os.Getpid() == 1 || os.Geteuid() != 10002 || os.Getegid() != 29000 || len(args) < 1 || len(args) > 65 || unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0) != nil {
 		return errExecutor
 	}
@@ -47,7 +62,18 @@ func RunCommandChild(args []string) error {
 			return err
 		}
 	}
-	if security.RestrictCommandFilesystem(runtimecontract.RuntimeWorkspaceWorkingRoot, "/tmp") != nil {
+	work, tmp := runtimecontract.RuntimeWorkspaceWorkingRoot, "/tmp"
+	environment := commandEnvironment(expanded)
+	if port != 0 {
+		cwd, err := os.Getwd()
+		if err != nil || !strings.HasPrefix(cwd, work+"/.install-") || filepath.Dir(cwd) != work || args[0] != "python3" && args[0] != "npm" {
+			return errExecutor
+		}
+		work, tmp = filepath.Join(cwd, "modules"), filepath.Join(cwd, "temp")
+		environment = packageEnvironment()
+		unix.Umask(0o002)
+	}
+	if security.RestrictCommandFilesystem(work, tmp) != nil || port != 0 && security.RestrictPackageNetwork(port) != nil {
 		return errExecutor
 	}
 	if probe {
@@ -61,7 +87,7 @@ func RunCommandChild(args []string) error {
 		}
 		return nil
 	}
-	if unix.Exec(executable, append([]string{executable}, args[1:]...), commandEnvironment(expanded)) != nil {
+	if unix.Exec(executable, append([]string{executable}, args[1:]...), environment) != nil {
 		return errExecutor
 	}
 	return nil
@@ -83,4 +109,10 @@ func commandEnvironment(expanded bool) []string {
 			"NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false", "NPM_CONFIG_UPDATE_NOTIFIER=false")
 	}
 	return environment
+}
+
+// packageEnvironment excludes user configuration, inherited caches and all external proxy settings.
+// packageEnvironment исключает пользовательские настройки, общие кеши и внешние прокси.
+func packageEnvironment() []string {
+	return []string{"PATH=" + commandSearchPath, "HOME=./temp", "TMPDIR=./temp", "LANG=C.UTF-8", "LC_ALL=C.UTF-8", "CI=true", "NO_COLOR=1", "PIP_CONFIG_FILE=/dev/null", "NPM_CONFIG_OFFLINE=false", "NPM_CONFIG_IGNORE_SCRIPTS=true", "NPM_CONFIG_UPDATE_NOTIFIER=false", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"}
 }

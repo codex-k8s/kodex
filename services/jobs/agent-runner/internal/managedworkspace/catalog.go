@@ -33,7 +33,7 @@ func integerSchema(minimum, maximum int64) map[string]any {
 // Tools владеет отдельным job catalog. Descriptors не меняют primary binding digest controller;
 // явный marker get_workspace_policy закрыто проверяет совместимость со старыми runner.
 func Tools(input runtimecontract.RunnerInput) []map[string]any {
-	result := make([]map[string]any, 0, 8)
+	result := make([]map[string]any, 0, 9)
 	for _, name := range runtimecontract.RuntimeWorkspaceToolNames(input) {
 		var description string
 		var arguments, output map[string]any
@@ -76,6 +76,17 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 				}
 			}
 			output = objectSchema([]string{"sha256"}, map[string]any{"sha256": textSchema(64), "staged_path": textSchema(1024), "status": map[string]any{"enum": []string{"STAGED"}}})
+		case runtimecontract.WorkspaceToolInstall:
+			ecosystems := []string{}
+			for _, ecosystem := range []string{runtimecontract.PackagePython, runtimecontract.PackageNode} {
+				if runtimecontract.RuntimeWorkspacePackageAllowed(input, ecosystem, nil) {
+					ecosystems = append(ecosystems, ecosystem)
+				}
+			}
+			description = "Install one exact package version and its dependencies in a NEW work subdirectory whose parent exists. Python uses binary wheels only. Add the directory to sys.path. Node uses npm without scripts or bin links. Load packages from the directory's node_modules. Never retry unknown outcomes."
+			properties := map[string]any{"ecosystem": map[string]any{"type": "string", "enum": ecosystems}, "name": textSchema(160), "version": textSchema(96), "path": textSchema(1024)}
+			arguments = objectSchema([]string{"ecosystem", "name", "version", "path"}, properties)
+			output = arguments
 		case runtimecontract.WorkspaceToolExecute:
 			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."
 			directory := textSchema(1024)

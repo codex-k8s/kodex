@@ -89,7 +89,7 @@ func workspaceActivity(name string, count int, arguments json.RawMessage, value 
 				fields["files"], fields["bytes"] = result["files"], result["bytes"]
 			case runtimecontract.WorkspaceToolDownload:
 				fields["bytes"] = result["size_bytes"]
-			case runtimecontract.WorkspaceToolWrite, runtimecontract.WorkspaceToolMkdir, runtimecontract.WorkspaceToolRemove:
+			case runtimecontract.WorkspaceToolWrite, runtimecontract.WorkspaceToolInstall, runtimecontract.WorkspaceToolMkdir, runtimecontract.WorkspaceToolRemove:
 				if result["status"] == "STAGED" {
 					fields["status"] = "STAGED"
 				}

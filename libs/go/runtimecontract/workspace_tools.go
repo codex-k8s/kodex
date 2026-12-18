@@ -49,6 +49,9 @@ const (
 	// WorkspaceToolDownload saves an authorized public GET into a new local file.
 	// WorkspaceToolDownload сохраняет разрешённый публичный GET в новый локальный файл.
 	WorkspaceToolDownload = "download_public_file"
+	// WorkspaceToolInstall obtains a versioned package and dependencies in a new local directory.
+	// WorkspaceToolInstall устанавливает версию пакета и зависимости в новый локальный каталог.
+	WorkspaceToolInstall = "install_workspace_package"
 	// WorkspaceToolExecute selects an owner-published environment command, never a provider shell.
 	// WorkspaceToolExecute выбирает опубликованную команду окружения, не shell процесса провайдера.
 	WorkspaceToolExecute = "run_workspace_tool"
@@ -143,6 +146,9 @@ func RuntimeWorkspaceToolNames(input RunnerInput) []string {
 	}
 	if RuntimeWebDownloadAvailable(input) {
 		names = append(names, WorkspaceToolDownload)
+	}
+	if RuntimeWorkspacePackageAllowed(input, PackagePython, nil) || RuntimeWorkspacePackageAllowed(input, PackageNode, nil) {
+		names = append(names, WorkspaceToolInstall)
 	}
 	if RuntimeWorkspaceExecutorAvailable(input) {
 		names = append(names, WorkspaceToolExecute)

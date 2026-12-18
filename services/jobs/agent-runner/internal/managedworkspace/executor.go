@@ -49,6 +49,9 @@ var errExecutor = errors.New("managed workspace command is unavailable")
 // ExecutorRequest — закрытый role-to-executor protocol. Initialization и quiescence принадлежат
 // доверенному lifecycle; model data ограничены аргументами RUN.
 type ExecutorRequest struct {
+	// PackagePort enables tighter confinement exclusively for a controller-mediated install.
+	// PackagePort включает усиленную изоляцию только для установки через контроллер.
+	PackagePort int `json:"package_port,omitempty"`
 	// CommandLimitSeconds pins a narrower ceiling only on trusted initialization. Zero preserves the existing cap.
 	// CommandLimitSeconds закрепляет сниженный предел только при доверенной инициализации. Ноль сохраняет исходный предел.
 	CommandLimitSeconds int                                       `json:"command_limit_seconds,omitempty"`
@@ -410,7 +413,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "INITIALIZE" {
-		if request.CommandLimitSeconds < 0 || request.CommandLimitSeconds > maximumCommandSeconds || !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
+		if request.PackagePort != 0 || request.CommandLimitSeconds < 0 || request.CommandLimitSeconds > maximumCommandSeconds || !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
 			return CommandResult{}, errExecutor
 		}
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -449,7 +452,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" {
-		if request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 {
+		if request.PackagePort != 0 || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 {
 			return CommandResult{}, errExecutor
 		}
 		executor.closed = true
@@ -561,6 +564,12 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 		}
 		return CommandResult{}, err
 	}
+	if request.PackagePort != 0 {
+		if request.PackagePort < 1024 || request.PackagePort > 65535 || request.Command != "python3" && request.Command != "npm" || !strings.HasPrefix(request.Directory, "work/.install-") {
+			return CommandResult{}, errExecutor
+		}
+		childArguments = append(childArguments, packageCommandFlag, strconv.Itoa(request.PackagePort))
+	}
 	childArguments = append(childArguments, request.Command)
 	root, err := unix.Open(workRoot, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
@@ -584,6 +593,9 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 		command = exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", append(childArguments, request.Arguments...)...)
 	}
 	command.Env = commandEnvironment(request.Policy.Expanded())
+	if request.PackagePort != 0 {
+		command.Env = packageEnvironment()
+	}
 	command.Dir = "/proc/self/fd/" + strconv.Itoa(int(cwd.Fd()))
 	command.Stdin = bytes.NewReader(nil)
 	output := &cappedOutput{}
@@ -598,6 +610,27 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	err = command.Wait()
 	if cleanup() != nil {
 		return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+	}
+	if request.PackagePort != 0 {
+		// Remove scratch files as their creator before returning the writer fence.
+		// Удаляем временные файлы от имени их создателя до возвращения блокировки записи.
+		staging, openErr := os.OpenRoot(command.Dir)
+		if openErr != nil {
+			return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+		}
+		defer staging.Close()
+		if staging.RemoveAll("temp") != nil {
+			return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+		}
+		if err != nil || ctx.Err() != nil {
+			if staging.RemoveAll("modules") != nil {
+				return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+			}
+		} else if request.Command == "npm" {
+			if removeErr := staging.Remove("modules/node_modules/.package-lock.json"); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+			}
+		}
 	}
 	result := CommandResult{streams: &commandStreams{Stdout: strings.ToValidUTF8(string(output.stdout), "�"), Stderr: strings.ToValidUTF8(string(output.stderr), "�")}, Status: "SUCCEEDED", ExitCode: 0, Output: strings.ToValidUTF8(string(output.data), "�"), Truncated: output.truncated}
 	if ctx.Err() != nil {

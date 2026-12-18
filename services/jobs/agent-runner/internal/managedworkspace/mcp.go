@@ -435,6 +435,8 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			receipt["status"] = "STAGED"
 		}
 		result = receipt
+	case runtimecontract.WorkspaceToolInstall:
+		result, err = handler.install(ctx, id, arguments)
 	case runtimecontract.WorkspaceToolExecute:
 		var params struct {
 			Command   string   `json:"command"`

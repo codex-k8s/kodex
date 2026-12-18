@@ -17,7 +17,7 @@ func workspacePolicyTool() map[string]any {
 		"outputSchema": objectSchema([]string{"profile", "input_digest", "tools", "commands", "maximum_bytes", "maximum_files"}, map[string]any{
 			"profile":      map[string]any{"const": "managed-workspace-v1"},
 			"input_digest": stringSchema(64, 64),
-			"tools":        map[string]any{"type": "array", "maxItems": 8, "items": stringSchema(1, 64)},
+			"tools":        map[string]any{"type": "array", "maxItems": 9, "items": stringSchema(1, 64)},
 			"permissions": objectSchema([]string{"read", "create", "update", "remove", "publish_files", "publish_folders"}, map[string]any{
 				"read": map[string]any{"type": "boolean"}, "create": map[string]any{"type": "boolean"}, "update": map[string]any{"type": "boolean"}, "remove": map[string]any{"type": "boolean"}, "publish_files": map[string]any{"type": "boolean"}, "publish_folders": map[string]any{"type": "boolean"},
 			}),
