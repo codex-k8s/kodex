@@ -46,7 +46,7 @@ func (fault *resultFolderFault) ScanReader(ctx context.Context, reader io.Reader
 	scanner := componentArtifactScanner{}
 	if fault.scans == 2 {
 		switch fault.mode {
-		case "infected":
+		case "infected", "limit":
 			scanner.infected = true
 		case "digest":
 			scanner.mismatch = true
@@ -54,7 +54,9 @@ func (fault *resultFolderFault) ScanReader(ctx context.Context, reader io.Reader
 			scanner.err = io.ErrUnexpectedEOF
 		}
 	}
-	return scanner.ScanReader(ctx, reader, size)
+	report, err := scanner.ScanReader(ctx, reader, size)
+	report.ArchiveFileLimit = fault.mode == "limit" && fault.scans == 2
+	return report, err
 }
 
 // checkResultFolderRollback requires absence of partially published files, receipts, events and object versions.
@@ -67,7 +69,7 @@ func checkResultFolderRollback(t *testing.T, ctx context.Context, repository *Re
 		mode string
 		want error
 	}{
-		{"infected", errs.ErrInvalid}, {"unavailable", errs.ErrUnavailable}, {"digest", errs.ErrConflict}, {"storage", errs.ErrUnavailable},
+		{"unavailable", errs.ErrUnavailable}, {"digest", errs.ErrConflict}, {"storage", errs.ErrUnavailable},
 	} {
 		fault := &resultFolderFault{Store: originalStore, mode: test.mode}
 		repository.objects, repository.artifactScanner = fault, fault

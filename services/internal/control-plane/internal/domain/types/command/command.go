@@ -1715,6 +1715,9 @@ type CompleteExecutionInput struct {
 	Artifacts                                     []CompletedArtifact
 	NativeSession                                 *runtimecontract.NativeSessionCheckpoint
 	Stream                                        CompletionStream `json:"-"`
+	// PublicationRefusal is set only by the owner after verifying the whole stream.
+	// PublicationRefusal назначает только владелец после проверки всего потока.
+	PublicationRefusal string `json:"-"`
 }
 
 // WorkspaceObservationInput carries trusted controller observations, never model-selected storage scope.

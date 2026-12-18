@@ -43,7 +43,7 @@ func (repository *Repository) prepareCommandObjects(ctx context.Context, scope s
 		return nil, nil
 	}
 	payload, ok := input.Payload.(command.CompleteExecutionInput)
-	if !ok {
+	if !ok || payload.PublicationRefusal != "" {
 		return nil, errs.ErrInvalid
 	}
 	if len(payload.Artifacts) == 0 {

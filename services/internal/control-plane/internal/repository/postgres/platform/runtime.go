@@ -2225,6 +2225,14 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			payload.Artifacts = nil
 		}
 	}
+	if len(payload.Artifacts) > 0 && payload.PublicationRefusal != "" {
+		payload.Artifacts = nil
+		if payload.Success {
+			payload.Success = false
+			payload.SafeErrorCode = payload.PublicationRefusal
+			payload.ResultSummary = "i18n:" + payload.PublicationRefusal
+		}
+	}
 	nodeState, runState := "SUCCEEDED", "RUNNING"
 	if !payload.Success {
 		nodeState, runState = "FAILED", "FAILED"

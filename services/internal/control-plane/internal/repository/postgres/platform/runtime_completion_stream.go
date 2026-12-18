@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -15,6 +16,14 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"golang.org/x/sys/unix"
 )
+
+// errResultBlocked signals an authoritative content refusal after the entire file was verified.
+// errResultBlocked обозначает запрет содержимого после проверки всех байтов одного файла.
+var errResultBlocked = errors.New("result publication denied")
+
+// errResultArchiveFiles distinguishes a scanner file count limit from a malware verdict.
+// errResultArchiveFiles отличает превышение числа элементов архива от обнаружения угрозы.
+var errResultArchiveFiles = errors.New("result archive exceeds scanner file limit")
 
 // completionManifest checks all paths, lengths and digests before accepting file bytes. A caller
 // can never attach a prepared object or substitute a reader for the authenticated stream.
@@ -38,9 +47,9 @@ func completionManifest(payload command.CompleteExecutionInput) ([]runtimecontra
 }
 
 // receiveCompletion consumes even a replay through the final EOF. Only a fresh admission can stage
-// versions for the owner transaction. A broken final frame discards every newly staged version.
+// versions. Content refusals reach the owner transaction only after complete transport validation.
 // receiveCompletion дочитывает до конечного EOF даже повтор. Только свежий допуск позволяет
-// подготовить версии для транзакции владельца. Обрыв конца отменяет весь подготовленный набор.
+// подготовить версии. Отказ в выдаче передаётся владельцу после полной проверки передачи.
 func (repository *Repository) receiveCompletion(ctx context.Context, current scope, lease map[string]any, payload *command.CompleteExecutionInput) ([]objectstorage.Receipt, error) {
 	staged := make([]objectstorage.Receipt, 0, len(payload.Artifacts))
 	accepted := false
@@ -50,17 +59,26 @@ func (repository *Repository) receiveCompletion(ctx context.Context, current sco
 		}
 	}()
 	payload.Artifacts = slices.Clone(payload.Artifacts)
+	refusal := ""
 	for i, a := range payload.Artifacts {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if lease == nil {
+		if lease == nil || refusal != "" {
 			if err := consumeCompletionFile(ctx, payload.Stream, i, a, io.Discard); err != nil {
 				return nil, err
 			}
 			continue
 		}
 		prepared, receipt, err := repository.stageCompletionFile(ctx, current, stringMap(lease, "projectRef"), payload.Stream, i, a)
+		switch err {
+		case errResultBlocked:
+			refusal = "RESULT_PUBLICATION_BLOCKED"
+			continue
+		case errResultArchiveFiles:
+			refusal = "RESULT_ARCHIVE_FILE_LIMIT"
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -74,6 +92,15 @@ func (repository *Repository) receiveCompletion(ctx context.Context, current sco
 		return nil, err
 	}
 	payload.Stream = nil
+	if refusal != "" {
+		// Манифест и признак успеха нужны для проверки допуска и контрольной точки
+		// в основной транзакции. Подготовленные объекты удалит defer.
+		for i := range payload.Artifacts {
+			payload.Artifacts[i].Prepared = nil
+		}
+		payload.PublicationRefusal = refusal
+		return nil, nil
+	}
 	accepted = true
 	return staged, nil
 }
@@ -140,7 +167,7 @@ func (repository *Repository) stageCompletionFile(ctx context.Context, current s
 		return nil, empty, errs.ErrUnavailable
 	}
 	if verdict.ScanState != artifactpolicy.ScanClean {
-		return nil, empty, errs.ErrInvalid
+		return nil, empty, errResultBlocked
 	}
 	digest := "sha256:" + a.SHA256
 	scan, err := repository.scanArtifact(ctx, reader, digest, a.SizeBytes)
@@ -148,7 +175,10 @@ func (repository *Repository) stageCompletionFile(ctx context.Context, current s
 		return nil, empty, err
 	}
 	if scan.Infected {
-		return nil, empty, errs.ErrInvalid
+		if scan.ArchiveFileLimit {
+			return nil, empty, errResultArchiveFiles
+		}
+		return nil, empty, errResultBlocked
 	}
 	ref, err := newRef("art")
 	if err != nil {

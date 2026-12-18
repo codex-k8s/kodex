@@ -2,6 +2,7 @@ package skillscanclient
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"io"
 	"net"
@@ -23,6 +24,7 @@ func TestScanProtocol(t *testing.T) {
 	}{
 		{"clean", "stream: OK\x00", false, false},
 		{"infected", "stream: Eicar-Signature FOUND\x00", true, false},
+		{"limit", "stream: Heuristics.Limits.Exceeded.MaxFiles FOUND\x00", true, false},
 		{"error", "stream: inspection failed ERROR\x00", false, true},
 		{"unframed", "stream: OK", false, true},
 		{"wrongTarget", "other: OK\x00", false, true},
@@ -88,6 +90,13 @@ func TestScanProtocol(t *testing.T) {
 			client, err := New(socket, time.Second)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if test.name == "limit" {
+				report, err := client.ScanReader(t.Context(), bytes.NewReader(body), int64(len(body)))
+				if err != nil || !report.Infected || !report.ArchiveFileLimit {
+					t.Fatalf("archive limit not recognized: %v", err)
+				}
+				return
 			}
 			verdict, err := client.Scan(t.Context(), body)
 			if (err != nil) != test.wantError {

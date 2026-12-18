@@ -14,6 +14,7 @@ import (
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/objectstorage"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -290,6 +291,53 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		execute(command.BindAgentRuntimeEnvironment, "folder-quota-bind", &agent.Version, command.RuntimeEnvironmentBindingInput{
 			AgentRef: agent.Ref, EnvironmentRef: restricted.Ref, VersionRef: restricted.CurrentVersion.Ref,
 		})
+		for _, test := range []struct {
+			mode, file, reason string
+			scans              int
+		}{
+			{"infected", "report.md", "RESULT_PUBLICATION_BLOCKED", 2},
+			{"limit", "report.md", "RESULT_ARCHIVE_FILE_LIMIT", 2},
+			{"quarantine", "active.html", "RESULT_PUBLICATION_BLOCKED", 1},
+		} {
+			t.Run(test.mode, func(t *testing.T) {
+				key := "folder-refused-" + test.mode
+				next := execute(command.LaunchRun, key+"-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Проверка отклонения папки.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+				rows := execute(command.ClaimExecution, key+"-claim", nil, command.LeaseInput{WorkloadInstance: "completion-folder-fixture", Limit: 1}).RuntimeItems
+				if len(rows) != 1 || stringMap(rows[0], "runRef") != next.Ref {
+					t.Fatal("missing claim for rejected content")
+				}
+				lease := rows[0]
+				originalStore, originalScanner := repository.objects, repository.artifactScanner
+				defer func() { repository.objects, repository.artifactScanner = originalStore, originalScanner }()
+				fault := &resultFolderFault{Store: originalStore, mode: test.mode}
+				repository.objects, repository.artifactScanner = fault, fault
+				first := workflowCaptureProgressArtifact("report.md", []byte("first"))
+				second := workflowCaptureProgressArtifact(test.file, []byte("second"))
+				first.FolderPath, second.FolderPath = "Сводка/A", "Сводка/B"
+				input := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: "Сводка по группам"}
+				for attempt := range 2 {
+					got := call("FOLDER", withCompletionFiles(input, []completionFileFixture{first, second}), key, worker)
+					if got.err != nil || got.result.Run == nil || got.result.Run.State != "FAILED" {
+						t.Fatalf("refusal %d not acknowledged: err=%v", attempt, got.err)
+					}
+					saved, err := service.GetRun(ctx, owner, next.Ref)
+					if err != nil || saved.ResultSummary != "i18n:"+test.reason || saved.SafeErrorCode != test.reason || saved.Usage != input.Usage {
+						t.Fatalf("incorrect refusal: err=%v summary=%q code=%q usage=%v", err, saved.ResultSummary, saved.SafeErrorCode, saved.Usage)
+					}
+				}
+				proof := readProof(next.Ref, input.LeaseRef, input.Fence, key, input.Generation)
+				if proof.LeaseState != "COMPLETED" || proof.Turns != 1 || proof.Receipts != 1 || proof.Artifacts != 0 || proof.Revisions != 0 || proof.ArtifactEvents != 0 || fault.first.Key == "" || fault.scans != test.scans {
+					t.Fatalf("partial or repeated result: %+v scans=%d", proof, fault.scans)
+				}
+				if _, err := originalStore.Head(ctx, fault.first.Key, fault.first.VersionID); !errors.Is(err, objectstorage.ErrNotFound) {
+					t.Fatalf("first object survived: %v", err)
+				}
+				tree := query.Filter{ProjectRef: project.Ref, ResourceRef: "/projects/" + project.Ref + "/runs/" + next.Ref + "/workspace/results", Page: query.Page{Size: 1}}
+				if nodes, total, _, err := service.ListVFSNodes(ctx, owner, tree); err != nil || total != 0 || len(nodes) != 0 {
+					t.Fatalf("partial folder exposed: %v %v", nodes, err)
+				}
+			})
+		}
 		next := execute(command.LaunchRun, "folder-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Опубликовать две части.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 		rows := execute(command.ClaimExecution, "folder-claim", nil, command.LeaseInput{WorkloadInstance: "completion-folder-fixture", Limit: 1}).RuntimeItems
 		if len(rows) != 1 || stringMap(rows[0], "runRef") != next.Ref {
@@ -332,9 +380,6 @@ func TestCompletionReceiptComponent(t *testing.T) {
 			return send(key, firstFile, secondFile)
 		}
 		tree := query.Filter{ProjectRef: project.Ref, ResourceRef: "/projects/" + project.Ref + "/runs/" + next.Ref + "/workspace/results", Page: query.Page{Size: 1}}
-		if err := publish("quarantine", "active.html"); !errors.Is(err, errs.ErrInvalid) {
-			t.Fatalf("unsafe second file: %v", err)
-		}
 		if nodes, total, _, err := service.ListVFSNodes(ctx, owner, tree); err != nil || total != 0 || len(nodes) != 0 {
 			t.Fatalf("partial folder exposed: %v %v", nodes, err)
 		}

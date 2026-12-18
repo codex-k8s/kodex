@@ -113,7 +113,7 @@ func TestCompletionStreamStaging(t *testing.T) {
 	if err != nil || len(receipts) != 1 || receipts[0].SizeBytes != int64(len(content)) || payload.Artifacts[0].Prepared == nil || payload.Stream != nil {
 		t.Fatalf("streamed completion not prepared: %v", err)
 	}
-	for _, mode := range []string{"changed", "truncated", "excess", "second", "finish", "replay", "replay-finish", "replay-changed", "empty-finish"} {
+	for _, mode := range []string{"changed", "truncated", "excess", "second", "finish", "replay", "replay-finish", "replay-changed", "empty-finish", "blocked-tail", "blocked-finish"} {
 		t.Run(mode, func(t *testing.T) {
 			store.puts, store.deletes = 0, 0
 			file := workflowCaptureProgressArtifact("first.md", []byte("one"))
@@ -123,6 +123,22 @@ func TestCompletionStreamStaging(t *testing.T) {
 			want := 0
 			admitted := lease
 			switch mode {
+			case "blocked-tail", "blocked-finish":
+				want = 1
+				repo.artifactScanner = &resultFolderFault{mode: "infected"}
+				defer func() { repo.artifactScanner = componentArtifactScanner{} }()
+				for _, name := range []string{"second.md", "last.md"} {
+					input.Artifacts = append(input.Artifacts, input.Artifacts[0])
+					input.Artifacts[len(input.Artifacts)-1].FileName = name
+					stream.bodies = append(stream.bodies, []byte("one"))
+				}
+				input.Success = true
+				if mode == "blocked-tail" {
+					stream.bodies[2] = []byte("on")
+				} else {
+					stream.finishErr = io.ErrUnexpectedEOF
+					expected = io.ErrUnexpectedEOF
+				}
 			case "changed":
 				stream.bodies[0] = []byte("two")
 			case "truncated":
