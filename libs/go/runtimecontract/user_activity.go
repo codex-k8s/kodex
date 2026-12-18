@@ -30,11 +30,20 @@ var activityLongValue = regexp.MustCompile(`[a-zA-Z0-9_+/=-]{48,}`)
 // activityInputPath распознаёт сгенерированные каталоги и номер вложения в рабочей папке.
 var activityInputPath = regexp.MustCompile(`(^|[^a-zA-Z0-9_+/=-])(/workspace/)?(work/)?input/(aset_[a-zA-Z0-9_-]{24})/files/([0-9]{4,}-)`)
 
+// activityMkdirParents identifies the leading directory flag in a shell script and its serialized receipt.
+// activityMkdirParents различает начальный флаг создания каталогов в сценарии и в его квитанции.
+var activityMkdirParents = regexp.MustCompile(`^(\{"arguments":\["-l?c",")?mkdir[ \t]+-p[ \t]+[[:alnum:]_./\p{L}]`)
+
 // activitySensitive always checks the original for named secrets. Only the opaque-value heuristic
 // treats the input directory components separately, retaining the entire untrusted file name.
 // activitySensitive всегда проверяет исходник на явные секреты. Только при поиске непрозрачных
 // значений компоненты пути проверяются раздельно, а недоверенное имя файла сохраняется целиком.
 func activitySensitive(value string) bool {
+	// У mkdir флаг -p не принимает пароль. Заменяем только этот флаг для проверки,
+	// оставляя все пути, остальные параметры и последующие команды под фильтром.
+	if activityMkdirParents.MatchString(value) {
+		value = strings.Replace(value, "-p", "--parents", 1)
+	}
 	if activitySecret.MatchString(value) {
 		return true
 	}

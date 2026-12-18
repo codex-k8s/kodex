@@ -51,6 +51,26 @@ func TestActivityMixedStreams(t *testing.T) {
 	}
 }
 
+// TestActivityDirectoryCommand preserves the directory creation flag and checks every other argument.
+// TestActivityDirectoryCommand сохраняет флаг создания каталогов и проверяет остальные аргументы.
+func TestActivityDirectoryCommand(t *testing.T) {
+	const command = "mkdir -p qa198 Сверка/Документы && command -v python3 && command -v node"
+	request := ActivityJSON(map[string]any{"command": "bash", "arguments": []string{"-c", command}, "directory": "work"})
+	if !strings.Contains(request, "mkdir -p qa198 Сверка/Документы") || !ValidUserActivity(map[string]any{"request": request}, true, true, false) {
+		t.Fatal("folder command not visible through receipt validation")
+	}
+	for _, line := range []string{
+		"client -p NEVER", "client mkdir -p NEVER", "mkdir -p folder && client -p NEVER",
+		"mkdir -p folder && client -u NEVER", "mkdir -p folder && client -H NEVER",
+		"mkdir -p folder && echo password=NEVER", "mkdir -p folder && echo " + strings.Repeat("NEVER", 12),
+	} {
+		output := ActivityJSON(map[string]any{"command": "bash", "arguments": []string{"-c", line}})
+		if strings.Contains(output, "NEVER") || ValidUserActivity(map[string]any{"request": line}, true, true, false) {
+			t.Fatal("unsafe shell parameters in activity")
+		}
+	}
+}
+
 // TestActivityAttachmentPath distinguishes normal attachment coordinates from an opaque secret.
 // TestActivityAttachmentPath различает штатный путь вложения и непрозрачный секрет.
 func TestActivityAttachmentPath(t *testing.T) {
