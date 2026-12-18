@@ -2466,6 +2466,11 @@
         }
       }
     },
+    "package_index_url": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^https://[a-z0-9.-]+[.][a-z0-9-]+(/[^?#%\\\\\\s]*)?$"
+    },
     "resource_policy": {
       "type": "object",
       "additionalProperties": false,
@@ -2519,6 +2524,49 @@
           "type": "integer",
           "minimum": 256,
           "maximum": 102400
+        },
+        "workspace_permissions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["read", "create", "update", "remove", "publish_files", "publish_folders"],
+          "properties": {
+            "read": { "type": "boolean" },
+            "create": { "type": "boolean" },
+            "update": { "type": "boolean" },
+            "remove": { "type": "boolean" },
+            "publish_files": { "type": "boolean" },
+            "publish_folders": { "type": "boolean" }
+          }
+        },
+        "workspace_packages": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": { "enum": ["NONE", "MIRRORS", "PUBLIC"] },
+            "python_index_url": { "$ref": "#/$defs/package_index_url" },
+            "node_registry_url": { "$ref": "#/$defs/package_index_url" },
+            "artifact_domains": {
+              "type": "array",
+              "uniqueItems": true,
+              "maxItems": 32,
+              "items": { "type": "string", "minLength": 3, "maxLength": 253, "pattern": "^[a-z0-9.-]+$" }
+            }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "mode": { "const": "MIRRORS" } } },
+              "then": { "anyOf": [{ "required": ["python_index_url"] }, { "required": ["node_registry_url"] }] }
+            },
+            {
+              "if": { "properties": { "mode": { "const": "NONE" } } },
+              "then": { "not": { "anyOf": [
+                { "required": ["python_index_url"] },
+                { "required": ["node_registry_url"] },
+                { "required": ["artifact_domains"] }
+              ] } }
+            }
+          ]
         },
         "workspace_commands": {
           "type": "object",
@@ -2672,7 +2720,7 @@
         },
         "http_methods": {
           "type": "array",
-          "minItems": 3,
+          "minItems": 1,
           "maxItems": 7,
           "uniqueItems": true,
           "items": {
@@ -2702,8 +2750,15 @@
             "NONE",
             "ALLOWLIST_READ_ONLY",
             "ALLOWLIST_FULL",
+            "PUBLIC_READ_ONLY",
             "FULL_PUBLIC"
           ]
+        },
+        "excluded_domains": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 3, "maxLength": 253 }
         },
         "rules": {
           "type": "array",
@@ -2712,7 +2767,24 @@
             "$ref": "#/$defs/web_access_rule"
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "enum": ["ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL"] } } },
+          "then": { "properties": { "rules": { "minItems": 1 } } },
+          "else": { "properties": { "rules": { "maxItems": 0 } } }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "ALLOWLIST_READ_ONLY" } } },
+          "then": { "properties": { "rules": { "items": {
+            "properties": { "http_methods": { "items": { "enum": ["GET", "HEAD", "OPTIONS"] } } }
+          } } } }
+        },
+        {
+          "if": { "properties": { "mode": { "enum": ["FULL_PUBLIC", "PUBLIC_READ_ONLY"] } } },
+          "else": { "not": { "required": ["excluded_domains"] } }
+        }
+      ]
     },
     "kubernetes_access_profile": {
       "type": "object",
@@ -2777,6 +2849,17 @@
         "managed_workspace": {
           "type": "boolean"
         }
+      },
+      "if": {
+        "properties": { "resources": { "anyOf": [
+          { "required": ["workspace_commands"] },
+          { "required": ["workspace_permissions"] },
+          { "required": ["workspace_packages"] }
+        ] } }
+      },
+      "then": {
+        "required": ["managed_workspace"],
+        "properties": { "managed_workspace": { "const": true } }
       }
     },
     "effective_kubernetes_access": {

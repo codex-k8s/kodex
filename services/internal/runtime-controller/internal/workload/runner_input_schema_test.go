@@ -16,6 +16,7 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
 	"github.com/google/jsonschema-go/jsonschema"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -87,6 +88,97 @@ func TestRunnerInputSchemaV10MatchesRuntimePayload(t *testing.T) {
 	}
 }
 
+// TestRunnerInputSchemaV10ManagedPolicies follows the controller turn path from
+// protobuf through the runner codec, then rejects incomplete or incompatible
+// nested policies in the JSON schema without modifying sealed input in place.
+// TestRunnerInputSchemaV10ManagedPolicies проверяет ход контроллера от protobuf
+// до кодека runner и отказ JSON-схемы для неполных либо несовместимых вложенных
+// политик без изменения закреплённого входа.
+func TestRunnerInputSchemaV10ManagedPolicies(t *testing.T) {
+	compiled, _, _ := loadRunnerInputSchema(t)
+	manager := newTestManager(t, fake.NewSimpleClientset())
+	for _, mode := range []string{runtimecontract.RuntimeWebAccessPublicReadOnly, runtimecontract.RuntimeWebAccessAllowlistReadOnly} {
+		t.Run(mode, func(t *testing.T) {
+			execution := testExecution(false)
+			policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+			policy.ManagedWorkspace = true
+			policy.Resources.WorkspacePermissions = &runtimecontract.RuntimeWorkspacePermissions{Read: true, Create: true, Update: true, Remove: true, PublishFiles: true}
+			policy.Resources.WorkspacePackages = &runtimecontract.RuntimeWorkspacePackages{
+				Mode: runtimecontract.WorkspacePackagesMirrors, PythonIndexURL: "https://packages.example.com/simple/",
+				NodeRegistryURL: "https://packages.example.com/npm/", ArtifactDomains: []string{"files.example.com"},
+			}
+			policy.Network.WebAccess = runtimecontract.RuntimeWebAccess{Mode: mode}
+			if mode == runtimecontract.RuntimeWebAccessPublicReadOnly {
+				policy.Network.WebAccess.ExcludedDomains = []string{"*.private.example.com"}
+			} else {
+				policy.Network.WebAccess.Rules = []runtimecontract.RuntimeWebAccessRule{{
+					DomainPattern: "packages.example.com", Protocol: runtimecontract.RuntimeWebProtocolHTTPS,
+					Port: 443, HTTPMethods: []string{runtimecontract.RuntimeHTTPMethodGet},
+				}}
+			}
+			policy, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wire := testRuntimeEnvironmentPolicyProto(policy)
+			wire.Resources.WorkspacePermissions = runtimepolicywire.WorkspacePermissionsToProto(policy.Resources.WorkspacePermissions)
+			wire.Resources.WorkspacePackages = runtimepolicywire.WorkspacePackagesToProto(policy.Resources.WorkspacePackages)
+			if mode == runtimecontract.RuntimeWebAccessPublicReadOnly {
+				wire.Network.WebAccess.Mode = controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY
+				wire.Network.WebAccess.ExcludedDomains = policy.Network.WebAccess.ExcludedDomains
+			}
+			execution.Revision.EnvironmentPolicy = wire
+			image, tools := runtimeEnvironmentContract(execution.Revision)
+			execution.Revision.RuntimeEnvironmentDigest, err = runtimecontract.RuntimeEnvironmentDigest(nil, nil, image, tools, policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealTestTurnExecution(execution)
+			turn, _, err := manager.BuildTurnInput(execution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := runtimecontract.EncodeRunnerInput(turn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded, err := runtimecontract.DecodeRunnerInput(raw)
+			if err != nil || !reflect.DeepEqual(decoded.EnvironmentPolicy, policy) {
+				t.Fatalf("managed environment did not survive the runner codec: %v", err)
+			}
+			if err := compiled.Validate(decodeJSONInstance(t, raw)); err != nil {
+				t.Fatal(err)
+			}
+			for name, mutate := range map[string]func(map[string]any){
+				"detached": func(p map[string]any) { delete(p, "managed_workspace") },
+				"partial": func(p map[string]any) {
+					delete(p["resources"].(map[string]any)["workspace_permissions"].(map[string]any), "remove")
+				},
+				"index": func(p map[string]any) {
+					p["resources"].(map[string]any)["workspace_packages"] = map[string]any{"mode": "MIRRORS"}
+				},
+				"credentials": func(p map[string]any) {
+					p["resources"].(map[string]any)["workspace_packages"].(map[string]any)["python_index_url"] = "https://user@packages.example.com/"
+				},
+				"method": func(p map[string]any) {
+					web := p["network"].(map[string]any)["web_access"].(map[string]any)
+					if mode == runtimecontract.RuntimeWebAccessPublicReadOnly {
+						web["mode"] = "NONE"
+						return
+					}
+					web["rules"].([]any)[0].(map[string]any)["http_methods"] = []any{"POST"}
+				},
+			} {
+				document := decodeJSONInstance(t, raw).(map[string]any)
+				mutate(document["environment_policy"].(map[string]any))
+				if compiled.Validate(document) == nil {
+					t.Fatalf("schema accepted invalid policy %s", name)
+				}
+			}
+		})
+	}
+}
+
 // TestRunnerInputSchemaV10CarriesOnlySecretDescriptors validates synthetic env
 // descriptors without copying Secret bytes, then rejects injected secret values
 // and unknown fields; fixture hashes do not prove a real Secret read or scan.
@@ -131,19 +223,19 @@ func TestRunnerInputSchemaV10CarriesOnlySecretDescriptors(t *testing.T) {
 	}
 	instance := decodeJSONInstance(t, raw)
 	if err := compiled.Validate(instance); err != nil {
-		t.Fatalf("runner input with an exact Secret descriptor does not match v8 schema: %v", err)
+		t.Fatalf("runner input with an exact Secret descriptor does not match v10 schema: %v", err)
 	}
 
 	object := instance.(map[string]any)
 	secret := object["secret_projections"].([]any)[0].(map[string]any)
 	secret["value"] = string(secretValue)
 	if err := compiled.Validate(object); err == nil {
-		t.Fatal("v8 schema accepted a Secret value inside runner input")
+		t.Fatal("v10 schema accepted a Secret value inside runner input")
 	}
 	delete(secret, "value")
 	object["unexpected"] = true
 	if err := compiled.Validate(object); err == nil {
-		t.Fatal("v8 schema accepted an unknown top-level field")
+		t.Fatal("v10 schema accepted an unknown top-level field")
 	}
 }
 
@@ -181,16 +273,16 @@ func TestRunnerInputSchemaV10RejectsDetachedAttachmentLineage(t *testing.T) {
 			object := decodeJSONInstance(t, raw).(map[string]any)
 			mutate(object)
 			if err := compiled.Validate(object); err == nil {
-				t.Fatal("v8 schema accepted detached attachment provenance")
+				t.Fatal("v10 schema accepted detached attachment provenance")
 			}
 		})
 	}
 }
 
-// loadRunnerInputSchema strictly decodes the repository v9 schema as one JSON
+// loadRunnerInputSchema strictly decodes the repository v10 schema as one JSON
 // document, resolves it and separately returns its property/required lists.
 // It fails the calling test on unsupported fields, trailing data or resolution.
-// loadRunnerInputSchema строго декодирует v9-схему репозитория как один JSON,
+// loadRunnerInputSchema строго декодирует v10-схему репозитория как один JSON,
 // разрешает её и отдельно возвращает списки свойств и обязательных полей.
 // Неизвестные поля, лишние данные и ошибка разрешения завершают тест.
 func loadRunnerInputSchema(t *testing.T) (*jsonschema.Resolved, map[string]json.RawMessage, []string) {
@@ -271,7 +363,7 @@ func validateRunnerInputSchema(t *testing.T, schema *jsonschema.Resolved, input 
 		t.Fatalf("EncodeRunnerInput() error = %v", err)
 	}
 	if err := schema.Validate(decodeJSONInstance(t, raw)); err != nil {
-		t.Fatalf("actual %s runner input does not match v8 schema: %v", input.Mode, err)
+		t.Fatalf("actual %s runner input does not match v10 schema: %v", input.Mode, err)
 	}
 }
 
