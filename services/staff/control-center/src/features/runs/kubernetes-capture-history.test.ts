@@ -43,7 +43,8 @@ describe("original-root capture history lifecycle", () => {
     const context = ref({ runRef: "run_synthetic", nodeRef: "nod_synthetic" });
     const first = { ...fixture(), nextPageToken: "second" };
     const second = fixture();
-    second.items[0]!.summary.captureRef = "koc_successor";
+    if (!second.items[0]) throw new Error("Missing capture");
+    second.items[0].summary.captureRef = "koc_successor";
     const listKubernetesCaptures = vi
       .fn()
       .mockResolvedValueOnce(first)
@@ -60,17 +61,15 @@ describe("original-root capture history lifecycle", () => {
     scope = effectScope();
     const model = scope.run(() =>
       useKubernetesCaptureHistory(context, { listKubernetesCaptures }),
-    )!;
+    );
+    if (!model) throw new Error("History scope unavailable");
     await vi.advanceTimersByTimeAsync(0);
     await model.refresh("second");
     expect(model.items.value).toEqual([...first.items, ...second.items]);
     await vi.advanceTimersByTimeAsync(15_000);
-    expect(listKubernetesCaptures.mock.calls.map((call) => call[2])).toEqual([
-      "",
-      "second",
-      "",
-      "second",
-    ]);
+    expect(
+      listKubernetesCaptures.mock.calls.map((call: unknown[]) => call[2]),
+    ).toEqual(["", "second", "", "second"]);
     expect(model.items.value).toEqual([]);
     expect(model.nextPageToken.value).toBe("");
     expect(model.problem.value?.status).toBe(403);
