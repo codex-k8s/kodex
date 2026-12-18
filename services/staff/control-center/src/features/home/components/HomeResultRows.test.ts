@@ -104,7 +104,15 @@ async function mountRows(initialItems = items(12), dashboard = true) {
   app.mount({});
   const dispose = () => app.unmount();
   disposers.push(dispose);
-  state.sentinel.value = {} as HTMLElement;
+  state.sentinel.value = {
+    ownerDocument: {
+      defaultView: {
+        getComputedStyle: () => ({ overflowY: "auto" }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    },
+  } as unknown as HTMLElement;
   state.root.value = {
     contains: (value: unknown) => value === state.sentinel.value,
   } as HTMLElement;
