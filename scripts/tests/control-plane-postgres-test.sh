@@ -194,8 +194,9 @@ if [[ "$test_pattern" == --workflow-file-provenance-backup ]]; then
   test_pattern=--review-qa-upgrade
 fi
 if [[ "$test_pattern" == --managed-kubernetes-owner-regression || "$test_pattern" == --managed-kubernetes-setup-ledger || "$test_pattern" == --managed-kubernetes-health || "$test_pattern" == --managed-kubernetes-invocation || "$test_pattern" == --managed-kubernetes-output || "$test_pattern" == --managed-kubernetes-port-forward || "$test_pattern" == --managed-kubernetes-file || "$test_pattern" == --managed-kubernetes-capture || "$test_pattern" == --managed-kubernetes-effect-acl || "$test_pattern" == --integration-pending-root-owner-regression ]]; then
-  # Owner Bootstrap обрабатывает все поставляемые определения. SSH_TARGET
-  # допускается с 048, общие health-запросы используют 049.
+  # Сначала доказываем неизменный переход на 049. Затем запускаем нынешние
+  # команды владельца на текущей схеме, включая квоты и конфигурацию окружения.
+  personal_owner_current_schema=true
   volume_owner=true
   upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
   owner_test='^(TestPersonalIntegrationCredentialsComponent|TestKubernetesOperatorRegistryComponent|TestKubernetesIdentitySetupLedgerComponent|TestKubernetesIdentityAcknowledgementOwnerComponent|TestKubernetesIdentityAcknowledgementConflictOwnerComponent)$'

@@ -161,6 +161,9 @@ func TestKubernetesToolOwnerComponent(t *testing.T) {
 				}
 				approval := command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE", Comment: "Original approval must remain historical"}
 				if phase == "parent_gate" {
+					if gate.IntegrationIntent == nil || gate.IntegrationIntent.EffectPreview["approvalAvailable"] != true {
+						t.Fatal("parent gate does not expose a complete approval preview")
+					}
 					approval.IntegrationApproval = &command.IntegrationApprovalSelection{DurationSeconds: 600, MaxEffects: 1, Lifetime: "ROOT_RUN"}
 				}
 				approvedVersion = execute(command.ResolveOwnerGate, fixture.transport, "approve-before-stop", &gate.Version, approval).Gate.Version

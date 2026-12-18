@@ -10,7 +10,6 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
-	"github.com/jackc/pgx/v5"
 )
 
 // kubernetesGrantByNamespace resolves a test assertion from the actual public owner projection.
@@ -107,10 +106,14 @@ func TestKubernetesGrantOwnerComponent(t *testing.T) {
 		_ = tx.Rollback(ctx)
 		t.Fatal("scalar configuration plan selected an arbitrary namespace", planErr)
 	}
-	var configuration []byte
-	var scalarRef string
-	var scalarVersion int64
-	if tx.QueryRow(ctx, queryIntegrationCandidateScope, pgx.StrictNamedArgs{"organization_id": fixture.current.organizationID, "connection_ref": connection.Ref, "recipient_kind": "AGENT", "recipient_ref": agent.Ref, "capability_key": "kubernetes.get"}).Scan(&configuration, &scalarRef, &scalarVersion) != nil || scalarRef != "" || scalarVersion != 0 {
+	candidate, candidateErr := integrationCandidateScope(ctx, tx, fixture.current, integrationCandidateRow{
+		ConnectionRef: connection.Ref, RecipientKind: "AGENT", RecipientRef: agent.Ref, CapabilityKey: "kubernetes.get",
+	})
+	if candidateErr != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal("read scalar candidate for multiple namespaces", candidateErr)
+	}
+	if candidate.grantRef != "" || candidate.grantVersion != 0 {
 		_ = tx.Rollback(ctx)
 		t.Fatal("candidate collapsed several namespaces to one ref")
 	}

@@ -58,6 +58,10 @@ func (capability Capability) EffectPreviewInputs(metadata Metadata) ([]EffectPre
 			presentation.Format, presentation.Important = "MARKDOWN", true
 		case capability.Operation == "ssh.execute" && field.Key == "command":
 			presentation.Format, presentation.Important = "CODE", true
+		case kubernetesInputCapability(capability) && (field.Key == "body" || field.Key == "options"):
+			// Patches may be objects or arrays. Never approve a hidden change.
+			// Изменение бывает объектом или массивом. Скрытое изменение нельзя согласовать.
+			presentation.Format, presentation.Important = "STRUCTURED", true
 		case oneOf(field.Type, "OBJECT", "ARRAY", "NUMBER"):
 			presentation.Format = "STRUCTURED"
 		case field.Type == "STRING" && field.MaximumLength > 256:
@@ -91,8 +95,18 @@ func shippedGitHubMarkdownBody(metadata Metadata, operation string) bool {
 // effectPreviewSchemaFields reads exact top-level properties of imported operations without inventing fields from the request.
 // effectPreviewSchemaFields читает точные свойства импортированной операции без построения полей из запроса.
 func (capability Capability) effectPreviewSchemaFields() ([]Field, error) {
-	if capability.OpenAPI == nil {
+	var encoded []byte
+	var err error
+	switch {
+	case kubernetesInputCapability(capability):
+		encoded, err = capability.InputSchema()
+	case capability.OpenAPI != nil:
+		encoded, err = json.Marshal(capability.OpenAPI.InputSchema)
+	default:
 		return capability.InputFields, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	var schema struct {
 		Properties map[string]struct {
@@ -100,10 +114,6 @@ func (capability Capability) effectPreviewSchemaFields() ([]Field, error) {
 			Title string `json:"title"`
 		} `json:"properties"`
 		Required []string `json:"required"`
-	}
-	encoded, err := json.Marshal(capability.OpenAPI.InputSchema)
-	if err != nil {
-		return nil, err
 	}
 	if err := json.Unmarshal(encoded, &schema); err != nil {
 		return nil, err
