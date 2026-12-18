@@ -2200,7 +2200,18 @@ const ru = {
       "Недоступна: API не возвращает типизированный display_hint.",
     editSecretReference: "Изменить immutable reference",
     noSecretReferences: "Ссылки на секреты не добавлены.",
-    resourcesAndAccess: "Ресурсы, сеть и Kubernetes RBAC",
+    resourcesAndAccess: "Рабочая область и доступ",
+    jump: {
+      title: "Перейти к настройке окружения",
+      workspace: "Команды и файлы",
+      results: "Результаты",
+      resources: "Ресурсы",
+      timeouts: "Сроки",
+      volumes: "Тома",
+      network: "Интернет",
+      infrastructure: "Kubernetes и MCP",
+    },
+    requiredConnections: "Обязательные служебные подключения",
     resourcesAndAccessHelp:
       "Сервер рассчитывает действующие правила с учётом ваших полномочий и ограничений платформы.",
     resources: "Запрошенные ресурсы и лимиты",
@@ -2307,11 +2318,11 @@ const ru = {
     integrationSettings: "Открыть подключения и права в новой вкладке",
     noDirectCommands: "Запуск программ отключён.",
     directCommandsSetup:
-      "Для создания XLSX и PDF выберите программу в разделе «Образ и инструменты». Опубликуйте версию и назначьте её сотруднику. Права на файлы и интеграции задаются отдельно.",
+      "Добавьте разрешённые программы в разделе «Образ и инструменты» или измените режим запуска в разделе «Ресурсы и доступ». Опубликуйте версию и назначьте её сотруднику.",
     commandModes: {
-      CORPORATE: "Корпоративный · только выбранные программы",
+      CORPORATE: "Корпоративный · по списку",
       YOLO: "Свободный (YOLO)",
-      DENYLIST: "Все программы, кроме запрещённых",
+      DENYLIST: "Все, кроме запрещённых",
     },
     commandModeHelp: {
       CORPORATE:
@@ -2393,10 +2404,10 @@ const ru = {
       "Укажите до 64 разных доменов без протокола, пути и IP-адреса.",
     webAccessModeLabel: {
       NONE: "Без веб-доступа",
-      ALLOWLIST_READ_ONLY: "Указанные домены · только чтение",
-      ALLOWLIST_FULL: "Указанные домены · чтение и изменение",
-      PUBLIC_READ_ONLY: "Все публичные сайты · только чтение",
-      FULL_PUBLIC: "Все публичные сайты · чтение и изменение",
+      ALLOWLIST_READ_ONLY: "По списку · только чтение",
+      ALLOWLIST_FULL: "По списку · чтение и запись",
+      PUBLIC_READ_ONLY: "Публичные · только чтение",
+      FULL_PUBLIC: "Публичные · чтение и запись",
     },
     webAccessModeHelp: {
       NONE: "Публичный HTTPS-транспорт среды выключен.",
@@ -8544,7 +8555,18 @@ const en = {
       "Unavailable: the API does not return a typed display_hint.",
     editSecretReference: "Edit immutable reference",
     noSecretReferences: "No secret references added.",
-    resourcesAndAccess: "Resources, network and Kubernetes RBAC",
+    resourcesAndAccess: "Workspace and access",
+    jump: {
+      title: "Go to environment settings",
+      workspace: "Commands and files",
+      results: "Results",
+      resources: "Resources",
+      timeouts: "Timeouts",
+      volumes: "Volumes",
+      network: "Internet",
+      infrastructure: "Kubernetes and MCP",
+    },
+    requiredConnections: "Required service connections",
     resourcesAndAccessHelp:
       "The server must calculate effective policy within user grants and installation admission policy.",
     resources: "Requests and limits",
@@ -8649,11 +8671,11 @@ const en = {
     integrationSettings: "Open connections and permissions in a new tab",
     noDirectCommands: "Program execution is disabled.",
     directCommandsSetup:
-      "To create XLSX and PDF files, select an appropriate program under Image and tools and assign the published environment version. File and integration access is configured separately.",
+      "Add approved programs under Image and tools or change the execution mode under Resources and access. Publish the revision and assign it to the employee.",
     commandModes: {
-      CORPORATE: "Corporate · selected programs only",
+      CORPORATE: "Corporate · allowlist",
       YOLO: "Unrestricted (YOLO)",
-      DENYLIST: "All programs except denied names",
+      DENYLIST: "All except denied programs",
     },
     commandModeHelp: {
       CORPORATE:
@@ -8710,7 +8732,7 @@ const en = {
     mountPath: "Effective mount path",
     networkPolicy: "Network policy",
     networkPolicyHelp:
-      "Deny-by-default is always enabled. The UI exposes only the closed destination registry.",
+      "Network access is off by default. Configure public web access and review required service connections below.",
     networkDestination: {
       DNS: "DNS",
       PROVIDER_PROXY: "Provider proxy",
@@ -8734,10 +8756,10 @@ const en = {
       "Enter up to 64 distinct domains without protocols, paths or IP addresses.",
     webAccessModeLabel: {
       NONE: "No web access",
-      ALLOWLIST_READ_ONLY: "Allowlist: read only",
-      ALLOWLIST_FULL: "Allowlist: read and write",
-      PUBLIC_READ_ONLY: "All public sites · read only",
-      FULL_PUBLIC: "All public sites · read and write",
+      ALLOWLIST_READ_ONLY: "Allowlist · read only",
+      ALLOWLIST_FULL: "Allowlist · read and write",
+      PUBLIC_READ_ONLY: "Public sites · read only",
+      FULL_PUBLIC: "Public sites · read and write",
     },
     webAccessModeHelp: {
       NONE: "Public HTTPS transport is disabled for this environment.",

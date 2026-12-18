@@ -413,7 +413,9 @@ describe("Режим команд и сроки закреплённой и вы
     delete policy.resources.workspaceCommands;
     const empty = await render();
     expect(empty).toContain(disabled);
-    expect(empty).toContain("XLSX");
+    expect(empty).not.toContain("XLSX");
+    expect(empty).toContain("Ресурсы и доступ");
+    expect(empty).toContain("Добавьте разрешённые программы");
     expect(empty).toContain("Образ и инструменты");
     expect(empty).not.toContain("Пакеты Python и Node.js");
     policy.resources.workspaceCommands = { mode: "CORPORATE" };
@@ -480,7 +482,7 @@ describe("Режим команд и сроки закреплённой и вы
     expect(previous).not.toContain("pdf,zip");
     const html = await render(candidate);
     for (const text of [
-      "Все программы, кроме запрещённых",
+      "Все, кроме запрещённых",
       "curl, wget",
       "pdf,zip",
       "Количество файлов",

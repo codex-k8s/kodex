@@ -76,6 +76,29 @@ watch(
   { immediate: true },
 );
 const fieldPrefix = `runtime-policy-${useId()}`;
+const groupKeys = [
+  "results",
+  "resources",
+  "timeouts",
+  "volumes",
+  "network",
+  "infrastructure",
+] as const;
+function jumpToGroup(key: string) {
+  const section = document.getElementById(`${fieldPrefix}-${key}`);
+  if (!section) return;
+  const control = section.querySelector<HTMLElement>(
+    'select[name="runtime-web-access-mode"], [name="workspace-command-mode"], [data-timeouts-heading], input:not([disabled]), select:not([disabled]), a[href], button:not([disabled])',
+  );
+  const target =
+    key === "workspace"
+      ? (section.querySelector<HTMLElement>(
+          '[name="workspace-command-mode"]:not([disabled])',
+        ) ?? control)
+      : control;
+  (target ?? section).focus({ preventScroll: true });
+  section.scrollIntoView({ block: "start" });
+}
 const effectiveResources = computed(() =>
   effectiveRuntimeResources(props.policy.resources),
 );
@@ -413,6 +436,29 @@ function changeWebRule(index: number, event: Event): void {
 
 <template>
   <div class="runtime-policy-fields">
+    <nav
+      v-if="!disabled"
+      class="policy-shortcuts"
+      :aria-label="$t('runtime.jump.title')"
+    >
+      <button
+        v-if="managedWorkspaceAvailable || policy.managedWorkspace"
+        type="button"
+        class="button button--ghost"
+        @click="jumpToGroup('workspace')"
+      >
+        {{ $t("runtime.jump.workspace") }}
+      </button>
+      <button
+        v-for="group in groupKeys"
+        :key="group"
+        type="button"
+        class="button button--ghost"
+        @click="jumpToGroup(group)"
+      >
+        {{ $t(`runtime.jump.${group}`) }}
+      </button>
+    </nav>
     <RuntimeAccessPresets
       v-if="managedWorkspaceAvailable && !disabled"
       :policy="policy"
@@ -421,6 +467,8 @@ function changeWebRule(index: number, event: Event): void {
     />
     <section
       v-if="managedWorkspaceAvailable || policy.managedWorkspace"
+      :id="`${fieldPrefix}-workspace`"
+      tabindex="-1"
       class="policy-group"
     >
       <label class="managed-workspace-option">
@@ -503,7 +551,7 @@ function changeWebRule(index: number, event: Event): void {
         <WorkspacePackageHelp />
       </template>
     </section>
-    <section class="policy-group">
+    <section :id="`${fieldPrefix}-results`" tabindex="-1" class="policy-group">
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.resultLimits.title") }}</h3>
@@ -579,7 +627,11 @@ function changeWebRule(index: number, event: Event): void {
         >{{ $t("runtime.errors.resultLimits") }}</small
       >
     </section>
-    <section class="policy-group">
+    <section
+      :id="`${fieldPrefix}-resources`"
+      tabindex="-1"
+      class="policy-group"
+    >
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.resources") }}</h3>
@@ -637,7 +689,7 @@ function changeWebRule(index: number, event: Event): void {
       </div>
     </section>
 
-    <section class="policy-group">
+    <section :id="`${fieldPrefix}-timeouts`" tabindex="-1" class="policy-group">
       <h3 data-timeouts-heading tabindex="-1">{{ $t("runtime.timeouts") }}</h3>
       <p>{{ $t("runtime.timeoutsHelp") }}</p>
       <RuntimeSchedulingSummary :resources="effectiveResources" editing />
@@ -658,7 +710,7 @@ function changeWebRule(index: number, event: Event): void {
         {{ $t("runtime.coldStartupStages") }}
       </p>
     </section>
-    <section class="policy-group">
+    <section :id="`${fieldPrefix}-volumes`" tabindex="-1" class="policy-group">
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.ephemeralVolumes") }}</h3>
@@ -743,31 +795,13 @@ function changeWebRule(index: number, event: Event): void {
       </p>
     </section>
 
-    <section class="policy-group">
+    <section :id="`${fieldPrefix}-network`" tabindex="-1" class="policy-group">
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.networkPolicy") }}</h3>
           <p>{{ $t("runtime.networkPolicyHelp") }}</p>
         </div>
         <Network :size="20" aria-hidden="true" />
-      </div>
-      <div class="destination-list">
-        <article
-          v-for="destination in mandatoryRuntimeNetworkDestinations"
-          :key="destination"
-          class="destination-row"
-        >
-          <div>
-            <strong>{{
-              $t(`runtime.networkDestination.${destination}`)
-            }}</strong>
-            <p>{{ $t(`runtime.networkDestinationHelp.${destination}`) }}</p>
-          </div>
-          <StatusBadge
-            state="REQUIRED"
-            :label="$t('runtime.mandatoryDestination')"
-          />
-        </article>
       </div>
       <div class="web-access-editor">
         <label class="field">
@@ -882,8 +916,36 @@ function changeWebRule(index: number, event: Event): void {
           </button>
         </template>
       </div>
+      <details class="required-connections">
+        <summary>
+          {{ $t("runtime.requiredConnections") }} ·
+          {{ mandatoryRuntimeNetworkDestinations.length }}
+        </summary>
+        <div class="destination-list">
+          <article
+            v-for="destination in mandatoryRuntimeNetworkDestinations"
+            :key="destination"
+            class="destination-row"
+          >
+            <div>
+              <strong>{{
+                $t(`runtime.networkDestination.${destination}`)
+              }}</strong>
+              <p>{{ $t(`runtime.networkDestinationHelp.${destination}`) }}</p>
+            </div>
+            <StatusBadge
+              state="REQUIRED"
+              :label="$t('runtime.mandatoryDestination')"
+            />
+          </article>
+        </div>
+      </details>
     </section>
-    <section class="policy-group">
+    <section
+      :id="`${fieldPrefix}-infrastructure`"
+      tabindex="-1"
+      class="policy-group"
+    >
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.infrastructure") }}</h3>
@@ -905,7 +967,32 @@ function changeWebRule(index: number, event: Event): void {
   display: grid;
   gap: 12px;
 }
+.policy-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.policy-shortcuts button {
+  color: var(--accent-strong);
+  padding-inline: 8px;
+  min-height: 32px;
+}
+@media (pointer: coarse) {
+  .policy-shortcuts button {
+    min-height: 44px;
+  }
+}
+.required-connections summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.required-connections[open] summary {
+  margin-bottom: 12px;
+}
 .policy-group {
+  min-width: 0;
+  scroll-margin-block-start: 76px;
   padding-bottom: 18px;
   border-bottom: 1px solid var(--hairline);
 }
