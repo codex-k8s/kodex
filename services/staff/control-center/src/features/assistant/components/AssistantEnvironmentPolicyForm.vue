@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { validWorkspacePackages } from "@/features/runtime/workspace-packages";
 import { validWorkspacePermissions } from "@/features/runtime/workspace-permissions";
 import { computed, watch } from "vue";
 
@@ -80,11 +81,14 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       ...resourceKeys,
       ...runtimeTimeoutFields.filter((key) => key in resources),
       ...("workspaceLimits" in resources ? ["workspaceLimits"] : []),
+      ...("workspacePackages" in resources ? ["workspacePackages"] : []),
       ...("workspacePermissions" in resources ? ["workspacePermissions"] : []),
       ...("workspaceCommands" in resources ? ["workspaceCommands"] : []),
     ]) ||
     ("workspaceLimits" in resources &&
       !workspaceLimitsDraft(resources.workspaceLimits)) ||
+    ("workspacePackages" in resources &&
+      !validWorkspacePackages(resources.workspacePackages)) ||
     ("workspacePermissions" in resources &&
       !validWorkspacePermissions(resources.workspacePermissions)) ||
     ("workspaceCommands" in resources &&
@@ -151,6 +155,9 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
     resources: {
       ...(workspaceLimitsDraft(resources.workspaceLimits)
         ? { workspaceLimits: resources.workspaceLimits }
+        : {}),
+      ...(validWorkspacePackages(resources.workspacePackages)
+        ? { workspacePackages: resources.workspacePackages }
         : {}),
       ...(validWorkspacePermissions(resources.workspacePermissions)
         ? { workspacePermissions: resources.workspacePermissions }

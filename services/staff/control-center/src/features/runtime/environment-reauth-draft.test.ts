@@ -145,6 +145,11 @@ describe("runtime environment re-auth draft", () => {
         publishFiles: true,
         publishFolders: false,
       },
+      workspacePackages: {
+        mode: "MIRRORS",
+        pythonIndexUrl: "https://packages.example.org/simple/",
+        artifactDomains: ["cdn.example.org"],
+      },
       workspaceCommands: { mode: "DENYLIST", deniedCommands: ["git"] },
       cpuRequestMilli: 750,
       workspaceLimits: { maxBytes: 1024, maxFiles: 500 },

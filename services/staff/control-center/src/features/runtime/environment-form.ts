@@ -1,3 +1,4 @@
+import { validWorkspacePackages } from "@/features/runtime/workspace-packages";
 import { validWorkspacePermissions } from "@/features/runtime/workspace-permissions";
 import type {
   RuntimeEnvironmentInput,
@@ -538,6 +539,16 @@ function validateRuntimePolicy(
     problems.push({
       field: "policy.resources.workspaceLimits",
       message: "runtime.errors.resultLimits",
+    });
+  }
+  if (
+    policy.resources.workspacePackages !== undefined &&
+    (!policy.managedWorkspace ||
+      !validWorkspacePackages(policy.resources.workspacePackages))
+  ) {
+    problems.push({
+      field: "policy.resources.workspacePackages",
+      message: "runtime.errors.workspacePackages",
     });
   }
   if (
