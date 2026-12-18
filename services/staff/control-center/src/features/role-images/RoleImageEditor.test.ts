@@ -353,7 +353,7 @@ async function mountBuildCommands(candidate?: RoleImageArtifact) {
     promotionReceipts: {} as Record<string, RoleImagePromotionReceipt>,
     mutating: false,
     promote: vi.fn().mockResolvedValue(undefined),
-    command: vi.fn().mockResolvedValue(undefined),
+    command: vi.fn().mockResolvedValue({ reused: false, recipe }),
     loadSupportingCatalogs: vi.fn().mockResolvedValue(undefined),
     loadDetail: vi.fn().mockResolvedValue(undefined),
     dispose: vi.fn(),
@@ -588,6 +588,7 @@ describe("явная пересборка образа", () => {
       "REQUEST_BUILD",
     );
     await pending;
+    expect(setup.reusedVersion.value).toBeUndefined();
     expect(store.promote).not.toHaveBeenCalled();
   });
   it("показывает повторное использование только для подтверждённой версии", async () => {

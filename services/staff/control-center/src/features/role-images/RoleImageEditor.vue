@@ -686,7 +686,7 @@ async function runCommand(
       action,
     );
     if (!contextIsCurrent(context)) return;
-    if (action === "REQUEST_BUILD" && receipt?.reused) {
+    if (action === "REQUEST_BUILD" && receipt.reused) {
       reusedVersion.value = receipt.recipe.version;
     }
     confirmationAction.value = undefined;
