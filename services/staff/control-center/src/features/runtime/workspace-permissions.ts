@@ -25,3 +25,10 @@ export function readOnlyPermissions(): RuntimeWorkspacePermissions {
     publishFolders: false,
   };
 }
+
+// Прямой запуск не позволяет разделить права файловой системы внутри одной программы.
+export function commandsBlockedByFiles(
+  permissions?: RuntimeWorkspacePermissions,
+): boolean {
+  return !!permissions && !copyRights.every((key) => permissions[key]);
+}

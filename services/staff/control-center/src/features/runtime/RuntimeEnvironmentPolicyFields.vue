@@ -883,6 +883,17 @@ function changeWebRule(index: number, event: Event): void {
         </template>
       </div>
     </section>
+    <section class="policy-group">
+      <div class="section-header">
+        <div>
+          <h3>{{ $t("runtime.infrastructure") }}</h3>
+          <p>{{ $t("runtime.infrastructureHelp") }}</p>
+        </div>
+      </div>
+      <a href="/integrations" target="_blank" rel="noopener noreferrer">{{
+        $t("runtime.integrationSettings")
+      }}</a>
+    </section>
   </div>
 </template>
 

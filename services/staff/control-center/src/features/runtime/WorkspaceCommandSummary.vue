@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import {
+  commandsBlockedByFiles,
+  copyRights,
+  publishRights,
+} from "./workspace-permissions";
 import { computed } from "vue";
 import WorkspaceResultSummary from "./WorkspaceResultSummary.vue";
 import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
@@ -8,6 +13,8 @@ const props = defineProps<{
   commandsOnly?: boolean;
 }>();
 const policy = computed(() => props.version.policy);
+const permissions = computed(() => policy.value.resources.workspacePermissions);
+const blocked = computed(() => commandsBlockedByFiles(permissions.value));
 const noPrograms = computed(
   () =>
     (policy.value.resources.workspaceCommands?.mode ?? "CORPORATE") ===
@@ -26,7 +33,10 @@ const noPrograms = computed(
       <code v-if="policy.resources.workspaceCommands?.mode === 'DENYLIST'">{{
         policy.resources.workspaceCommands.deniedCommands?.join(", ")
       }}</code>
-      <p v-if="noPrograms" role="note">
+      <p v-if="blocked" role="note">
+        {{ $t("runtime.filePermissions.limited") }}
+      </p>
+      <p v-else-if="noPrograms" role="note">
         <strong>{{ $t("runtime.noDirectCommands") }}</strong>
         {{ $t("runtime.directCommandsSetup") }}
       </p>
@@ -43,6 +53,20 @@ const noPrograms = computed(
     </dd>
     <dd v-else>{{ $t("runtime.managedWorkspaceOff") }}</dd>
   </div>
+  <div v-if="policy.managedWorkspace">
+    <dt>{{ $t("runtime.filePermissions.copy") }}</dt>
+    <dd v-if="permissions">
+      <ul class="rights">
+        <li v-for="key in [...copyRights, ...publishRights]" :key="key">
+          {{ $t("runtime.filePermissions." + key) }} ·
+          <strong>{{
+            $t(permissions[key] ? "common.yes" : "common.no")
+          }}</strong>
+        </li>
+      </ul>
+    </dd>
+    <dd v-else>{{ $t("runtime.filePermissions.standard") }}</dd>
+  </div>
   <div v-if="!commandsOnly">
     <dt>{{ $t("runtime.resultLimits.title") }}</dt>
     <dd>
@@ -51,6 +75,11 @@ const noPrograms = computed(
   </div>
 </template>
 <style scoped>
+.rights {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
 dd,
 code {
   overflow-wrap: anywhere;

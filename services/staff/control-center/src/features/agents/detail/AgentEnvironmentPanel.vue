@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { commandsBlockedByFiles } from "@/features/runtime/workspace-permissions";
 import RuntimeSchedulingSummary from "@/features/runtime/RuntimeSchedulingSummary.vue";
 import AgentEnvironmentSettings from "./AgentEnvironmentSettings.vue";
 import { Layers3, Save, Search } from "@lucide/vue";
@@ -49,6 +50,13 @@ interface EnvironmentPickerOption extends AsyncEntityOption {
 const selectedCandidate = ref<EnvironmentPickerOption>();
 const busy = ref(false);
 const versionChanged = ref(false);
+function commandsBlocked(environment: RuntimeEnvironmentSet): boolean {
+  const policy = environment.currentVersion.policy;
+  return (
+    !!policy.managedWorkspace &&
+    commandsBlockedByFiles(policy.resources.workspacePermissions)
+  );
+}
 function expandedCommands(environment: RuntimeEnvironmentSet): boolean {
   const { managedWorkspace, resources } = environment.currentVersion.policy;
   const mode = resources.workspaceCommands?.mode;
@@ -185,7 +193,7 @@ function environmentOption(
             ),
           ]
         : []),
-      expandedCommands(value) ? "" : toolNames,
+      expandedCommands(value) || commandsBlocked(value) ? "" : toolNames,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -542,11 +550,18 @@ onBeforeUnmount(() => {
         <section class="environment-tools">
           <div class="environment-tools__head">
             <h3>{{ copy.environment.tools }}</h3>
-            <span v-if="!expandedCommands(view.environment)">{{
-              view.environment.currentVersion.tools.length
-            }}</span>
+            <span
+              v-if="
+                !commandsBlocked(view.environment) &&
+                !expandedCommands(view.environment)
+              "
+              >{{ view.environment.currentVersion.tools.length }}</span
+            >
           </div>
-          <p v-if="expandedCommands(view.environment)">
+          <p v-if="commandsBlocked(view.environment)">
+            {{ $t("runtime.filePermissions.limited") }}
+          </p>
+          <p v-else-if="expandedCommands(view.environment)">
             {{ $t("runtime.expandedCommands") }}
           </p>
           <p v-else-if="view.environment.currentVersion.tools.length === 0">
@@ -624,7 +639,10 @@ onBeforeUnmount(() => {
             </div>
             <div>
               <dt>{{ copy.environment.tools }}</dt>
-              <dd v-if="expandedCommands(selectedOption.environment)">
+              <dd v-if="commandsBlocked(selectedOption.environment)">
+                {{ $t("runtime.filePermissions.limited") }}
+              </dd>
+              <dd v-else-if="expandedCommands(selectedOption.environment)">
                 {{ $t("runtime.expandedCommands") }}
               </dd>
               <dd v-else>

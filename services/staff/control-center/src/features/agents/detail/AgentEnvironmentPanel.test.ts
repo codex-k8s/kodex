@@ -432,6 +432,27 @@ describe("Режим команд и сроки закреплённой и вы
     }
   });
 
+  it("показывает блокировку YOLO и установщика при частичном доступе к файлам", async () => {
+    const item = environment("env_pinned", [], 1);
+    const policy = item.currentVersion.policy;
+    policy.managedWorkspace = true;
+    policy.resources.workspaceCommands = { mode: "YOLO" };
+    policy.resources.workspacePermissions = {
+      read: true,
+      create: true,
+      update: true,
+      remove: false,
+      publishFiles: true,
+      publishFolders: false,
+    };
+    policy.resources.workspacePackages = { mode: "PUBLIC" };
+    const app = createSSRApp(AgentEnvironmentSettings, { environment: item });
+    app.use(i18n);
+    const html = await renderToString(app);
+    expect(html).toContain("Запуск команд отключён");
+    expect(html).toContain("Публиковать папки");
+    expect(html).not.toContain("Установка пакетов из публичных реестров");
+  });
   it("различает режимы, квоты и источники значений до привязки", async () => {
     const earlier = environment("env_pinned", [], 1);
     earlier.currentVersion.policy.managedWorkspace = true;

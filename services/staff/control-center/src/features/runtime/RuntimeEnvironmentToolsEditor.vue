@@ -15,6 +15,7 @@ const props = defineProps<{
   loading?: boolean;
   inventoryAvailable: boolean;
   inventoryInvalid?: boolean;
+  commandsBlocked?: boolean;
   expandedMode?: "YOLO" | "DENYLIST";
 }>();
 const fieldPrefix = `environment-tools-${useId()}`;
@@ -109,9 +110,11 @@ function update(
         <p :id="`${fieldPrefix}-help`">
           {{
             $t(
-              expandedMode
-                ? `runtime.commandModeHelp.${expandedMode}`
-                : "runtime.directToolsHelp",
+              commandsBlocked
+                ? "runtime.filePermissions.limited"
+                : expandedMode
+                  ? `runtime.commandModeHelp.${expandedMode}`
+                  : "runtime.directToolsHelp",
             )
           }}
         </p>

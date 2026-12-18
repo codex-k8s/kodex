@@ -2301,6 +2301,10 @@ const ru = {
       optional: "Без квоты",
     },
     commandMode: "Прямой запуск команд",
+    infrastructure: "Инфраструктура и MCP",
+    infrastructureHelp:
+      "Прямого доступа к Kubernetes из рабочей папки нет. Даже в режиме YOLO операции с кластером требуют отдельного подключения и прав на конкретные действия и область. Доступ к инструментам интеграций настраивается отдельно от прямого интернета.",
+    integrationSettings: "Открыть подключения и права в новой вкладке",
     noDirectCommands: "Запуск программ отключён.",
     directCommandsSetup:
       "Для создания XLSX и PDF выберите программу в разделе «Образ и инструменты». Опубликуйте версию и назначьте её сотруднику. Права на файлы и интеграции задаются отдельно.",
@@ -2522,7 +2526,8 @@ const ru = {
       volumeKind: "Разрешены только EPHEMERAL_DISK и EPHEMERAL_MEMORY.",
       volumeSizeRange:
         "Размер тома должен быть целым числом от 16 до 10 240 MiB.",
-      kubernetesAccess: "Доступ агента к Kubernetes больше не поддерживается.",
+      kubernetesAccess:
+        "Рабочее окружение не выдаёт прямой доступ к Kubernetes. Настройте подключение и разрешённые операции в интеграциях.",
       networkDestinations:
         "Сеть должна содержать только DNS, прокси провайдера и обратный вызов среды выполнения.",
       webAccessMode: "Неизвестный режим публичного доступа.",
@@ -8632,6 +8637,10 @@ const en = {
       optional: "No quota",
     },
     commandMode: "Direct command execution",
+    infrastructure: "Infrastructure and MCP",
+    infrastructureHelp:
+      "The workspace has no direct access to Kubernetes. Even in YOLO mode, cluster operations require a separate connection with grants for specific operations and scopes. Integration tools are configured separately from direct internet access.",
+    integrationSettings: "Open connections and permissions in a new tab",
     noDirectCommands: "Program execution is disabled.",
     directCommandsSetup:
       "To create XLSX and PDF files, select an appropriate program under Image and tools and assign the published environment version. File and integration access is configured separately.",
@@ -8854,7 +8863,8 @@ const en = {
       duplicateVolume: "Ephemeral volume names must be unique.",
       volumeKind: "Only EPHEMERAL_DISK and EPHEMERAL_MEMORY are allowed.",
       volumeSizeRange: "Volume size must be an integer from 16 to 10,240 MiB.",
-      kubernetesAccess: "Agent access to Kubernetes is no longer supported.",
+      kubernetesAccess:
+        "This environment cannot grant direct access to Kubernetes. Configure a connection and operations under Integrations.",
       networkDestinations:
         "Network policy must include only DNS, provider proxy and runtime callback.",
       webAccessMode: "Unknown public network access mode.",

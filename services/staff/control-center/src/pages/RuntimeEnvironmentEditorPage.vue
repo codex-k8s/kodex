@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { commandsBlockedByFiles } from "@/features/runtime/workspace-permissions";
 import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import EnvironmentImpactDialog from "@/features/runtime/EnvironmentImpactDialog.vue";
@@ -244,6 +245,12 @@ const input = reactive<RuntimeEnvironmentInput>({
   secretBindings: [],
   policy: defaultPolicyDraft(),
 });
+const commandsBlocked = computed(
+  () =>
+    policySelected.value &&
+    input.policy.managedWorkspace &&
+    commandsBlockedByFiles(input.policy.resources.workspacePermissions),
+);
 const expandedCommandMode = computed(() => {
   const mode = input.policy.resources.workspaceCommands?.mode;
   return policySelected.value &&
@@ -1771,9 +1778,11 @@ onBeforeUnmount(() => {
                     <p>
                       {{
                         $t(
-                          expandedCommandMode
-                            ? "runtime.expandedCommands"
-                            : "runtime.imageAndToolsHelp",
+                          commandsBlocked
+                            ? "runtime.filePermissions.limited"
+                            : expandedCommandMode
+                              ? "runtime.expandedCommands"
+                              : "runtime.imageAndToolsHelp",
                         )
                       }}
                     </p>
@@ -1843,6 +1852,7 @@ onBeforeUnmount(() => {
                 <RuntimeEnvironmentToolsEditor
                   v-if="!imageProblem"
                   :expanded-mode="expandedCommandMode"
+                  :commands-blocked="commandsBlocked"
                   :tools="input.tools"
                   :catalog="verifiedImageTools(imageArtifact)"
                   :inventory-available="imageInventoryReady"
