@@ -136,7 +136,7 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 	} else {
 		runID = nil
 	}
-	if err := repository.enforceUploadSize(ctx, input.SizeBytes); err != nil {
+	if err := enforceUploadSize(ctx, tx, input.SizeBytes); err != nil {
 		return entity.Artifact{}, err
 	}
 	receiptRef, _ := newRef("obj")
@@ -411,7 +411,7 @@ func (repository *Repository) preflightArtifactUpload(
 			return nil, errs.ErrNotFound
 		}
 	}
-	if err := repository.enforceUploadSize(ctx, input.SizeBytes); err != nil {
+	if err := enforceUploadSize(ctx, tx, input.SizeBytes); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

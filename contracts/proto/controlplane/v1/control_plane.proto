@@ -2281,6 +2281,7 @@ message AdministrationState {
   ReleaseUpdateStatus release_update = 9;
   MaintenanceState maintenance = 10;
   ArtifactScanningSettings artifact_scanning = 11;
+  FileLimits file_limits = 12;
 }
 
 message GetBootstrapStateRequest {}
@@ -11096,8 +11097,12 @@ message ArtifactScanningSettings {
   int64 observed_version = 5;
   repeated string allowed_mirrors = 6;
   bool unavailable = 7;
-  int32 file_size_limit_mib = 8;
-  int32 delivery_size_limit_mib = 9;
+}
+
+message FileLimits {
+  int32 file_size_limit_mib = 1;
+  int32 delivery_size_limit_mib = 2;
+  int64 version = 3;
 }
 
 message SetArtifactScanningRequest {
@@ -11105,12 +11110,18 @@ message SetArtifactScanningRequest {
   string mirror_url = 2;
   string artifact_mode = 3;
   int32 scan_timeout_seconds = 4;
-  int32 file_size_limit_mib = 5;
-  int32 delivery_size_limit_mib = 6;
+  // При установке лимитов поля сканирования должны быть пустыми.
+  SetFileLimitsRequest file_limits = 5;
+}
+
+message SetFileLimitsRequest {
+  int32 file_size_limit_mib = 1;
+  int32 delivery_size_limit_mib = 2;
 }
 
 message SetArtifactScanningResponse {
   ArtifactScanningSettings settings = 1;
+  FileLimits file_limits = 2;
 }
 
 // RuntimeModelReasoningEffortPolicy передаёт профиль модели из конфигурации установки.

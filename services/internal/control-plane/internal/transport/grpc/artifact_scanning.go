@@ -3,6 +3,8 @@ package grpc
 import (
 	"context"
 
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -12,9 +14,20 @@ import (
 // SetArtifactScanning передаёт авторизованное изменение без раскрытия объектов Kubernetes.
 func (server *Server) SetArtifactScanning(ctx context.Context, request *controlplanev1.SetArtifactScanningRequest) (*controlplanev1.SetArtifactScanningResponse, error) {
 	return queryResponse(ctx, controlplanev1.PlatformCommandService_SetArtifactScanning_FullMethodName, func(p value.Principal) (*controlplanev1.SetArtifactScanningResponse, error) {
+		if proposed := request.GetFileLimits(); proposed != nil {
+			if request.GetMirrorUrl() != "" || request.GetArtifactMode() != "" || request.GetScanTimeoutSeconds() != 0 {
+				return nil, errs.ErrInvalid
+			}
+			limits, err := server.service.SetFileLimits(ctx, p, mutation(request.GetMutation()), entity.FileLimits{
+				FileSizeLimitMib: proposed.GetFileSizeLimitMib(), DeliverySizeLimitMib: proposed.GetDeliverySizeLimitMib(),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &controlplanev1.SetArtifactScanningResponse{FileLimits: castFileLimits(limits)}, nil
+		}
 		settings, err := server.service.UpdateArtifactScanning(ctx, p, mutation(request.GetMutation()), entity.ArtifactScanningSpec{
 			MirrorURL: request.GetMirrorUrl(), ArtifactMode: request.GetArtifactMode(), ScanTimeoutSeconds: request.GetScanTimeoutSeconds(),
-			FileSizeLimitMib: request.GetFileSizeLimitMib(), DeliverySizeLimitMib: request.GetDeliverySizeLimitMib(),
 		})
 		if err != nil {
 			return nil, err
@@ -31,7 +44,12 @@ func castArtifactScanning(settings entity.ArtifactScanningSettings) *controlplan
 	}
 	return &controlplanev1.ArtifactScanningSettings{
 		MirrorUrl: settings.MirrorURL, ArtifactMode: settings.ArtifactMode, ScanTimeoutSeconds: settings.ScanTimeoutSeconds,
-		FileSizeLimitMib: settings.FileSizeLimitMib, DeliverySizeLimitMib: settings.DeliverySizeLimitMib,
 		Version: settings.Version, ObservedVersion: settings.ObservedVersion, AllowedMirrors: settings.Mirrors,
 	}
+}
+
+// castFileLimits exposes the exact persisted limits and the version required by the next update.
+// castFileLimits передаёт сохранённые пределы и версию для следующего изменения.
+func castFileLimits(limits entity.FileLimits) *controlplanev1.FileLimits {
+	return &controlplanev1.FileLimits{FileSizeLimitMib: limits.FileSizeLimitMib, DeliverySizeLimitMib: limits.DeliverySizeLimitMib, Version: limits.Version}
 }

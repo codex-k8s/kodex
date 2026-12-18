@@ -484,10 +484,8 @@ async function saveProfile(): Promise<void> {
       {
         name: profileDraft.value.name.trim(),
         purpose: profileDraft.value.purpose.trim(),
-        fileSizeLimitMib: Number(profileDraft.value.fileSizeLimitMib || 0),
-        deliverySizeLimitMib: Number(
-          profileDraft.value.deliverySizeLimitMib || 0,
-        ),
+        fileSizeLimitMib: profileDraft.value.fileSizeLimitMib || 0,
+        deliverySizeLimitMib: profileDraft.value.deliverySizeLimitMib || 0,
         roleDescription: profileDraft.value.roleDescription.trim(),
         roleDefinitionRef: agent.value.roleDefinitionRef,
         runtimeRef: agent.value.runtimeRef,

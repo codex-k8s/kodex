@@ -28,9 +28,9 @@ func TestOwnerMirrorSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := entity.ArtifactScanningSpec{MirrorURL: mirror, ScanTimeoutSeconds: 30, ArtifactMode: "disabled", FileSizeLimitMib: 20, DeliverySizeLimitMib: 2}
+	spec := entity.ArtifactScanningSpec{MirrorURL: mirror, ScanTimeoutSeconds: 30, ArtifactMode: "disabled"}
 	initial, err := store.Get(ctx)
-	if err != nil || initial.Version != 1 || initial.ObservedVersion != 1 || initial.ArtifactMode != "required" || initial.FileSizeLimitMib != 512 || initial.DeliverySizeLimitMib != 8 {
+	if err != nil || initial.Version != 1 || initial.ObservedVersion != 1 || initial.ArtifactMode != "required" {
 		t.Fatalf("unexpected bootstrap: %+v %v", initial, err)
 	}
 	saved, err := store.Update(ctx, spec, 1, "actor-example", "operation-1")
@@ -117,67 +117,5 @@ func TestBadProjectionCannotDisableScanning(t *testing.T) {
 	cancel()
 	if _, err := store.Get(ctx); !errors.Is(err, errs.ErrUnavailable) {
 		t.Fatalf("missing config map accepted: %v", err)
-	}
-}
-
-// TestFileLimitSettings verifies legacy defaults, authoritative reads ahead of volume propagation and atomic preservation by older clients.
-// TestFileLimitSettings проверяет исходные лимиты, чтение до обновления проекции и атомарное сохранение настроек старыми клиентами.
-func TestFileLimitSettings(t *testing.T) {
-	ctx := t.Context()
-	client := fake.NewSimpleClientset(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: ConfigMap, Namespace: Namespace},
-		Data: map[string]string{
-			settingsKey: `{"mirrorUrl":"https://database.clamav.net","artifactMode":"required","scanTimeoutSeconds":60,"version":2,"priorVersion":1,"lastKey":"` + strings.Repeat("a", 64) + `"}`,
-			updaterKey:  updaterConfig(officialMirror),
-		},
-	})
-	maps := client.CoreV1().ConfigMaps(Namespace)
-	store, err := newStore(maps, t.TempDir(), officialMirror, "required", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initial, err := store.Get(ctx)
-	if err != nil || initial.Version != 2 || initial.FileSizeLimitMib != 512 || initial.DeliverySizeLimitMib != 8 {
-		t.Fatalf("invalid legacy recovery: %+v %v", initial, err)
-	}
-	spec := initial.ArtifactScanningSpec
-	for _, tc := range []struct{ file, delivery int32 }{{-1, 8}, {513, 8}, {512, -1}, {512, 9}} {
-		bad := spec
-		bad.FileSizeLimitMib, bad.DeliverySizeLimitMib = tc.file, tc.delivery
-		if _, err := store.Update(ctx, bad, 2, "owner", "size"); !errors.Is(err, errs.ErrInvalid) {
-			t.Fatalf("accepted out-of-range file budgets: %+v", tc)
-		}
-	}
-	spec.FileSizeLimitMib, spec.DeliverySizeLimitMib = 1, 1
-	if _, err := store.Update(ctx, spec, 2, "owner", "size"); err != nil {
-		t.Fatal(err)
-	}
-	active, err := store.Get(ctx)
-	if err != nil || active.Version != 3 || active.ObservedVersion != 1 || active.ArtifactScanningSpec != spec {
-		t.Fatalf("desired limits depended on local volume: %+v %v", active, err)
-	}
-	if _, err := store.Update(ctx, initial.ArtifactScanningSpec, 2, "owner", "size"); !errors.Is(err, errs.ErrConflict) {
-		t.Fatalf("different limits replayed: %v", err)
-	}
-	legacy := spec
-	legacy.FileSizeLimitMib, legacy.DeliverySizeLimitMib, legacy.ScanTimeoutSeconds = 0, 0, 45
-	updated, err := store.Update(ctx, legacy, 3, "owner", "timeout")
-	if err != nil || updated.Version != 4 || updated.FileSizeLimitMib != 1 || updated.DeliverySizeLimitMib != 1 || updated.ScanTimeoutSeconds != 45 {
-		t.Fatalf("omitted limits were reset: %+v %v", updated, err)
-	}
-	replay, err := store.Update(ctx, legacy, 3, "owner", "timeout")
-	if err != nil || replay.Version != 4 || replay.ArtifactScanningSpec != updated.ArtifactScanningSpec {
-		t.Fatalf("legacy replay failed: %+v %v", replay, err)
-	}
-	object, err := maps.Get(ctx, ConfigMap, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	object.Data[settingsKey] = strings.Replace(object.Data[settingsKey], `"fileSizeLimitMib":1`, `"fileSizeLimitMib":513`, 1)
-	if _, err := maps.Update(ctx, object, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Get(ctx); !errors.Is(err, errs.ErrUnavailable) {
-		t.Fatalf("corrupted authoritative configuration accepted: %v", err)
 	}
 }

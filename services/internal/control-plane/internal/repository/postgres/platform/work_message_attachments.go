@@ -254,7 +254,7 @@ func (repository *Repository) loadWorkMessageAttachmentPins(ctx context.Context,
 	if set.count <= 0 || set.count > runtimecontract.MaximumSessionDeliveryAttachments {
 		return nil, workMessageAttachmentFormatUnsupported, nil
 	}
-	fileLimit, deliveryLimit, err := repository.systemFileLimits(ctx)
+	limits, err := lockFileLimits(ctx, tx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -278,7 +278,7 @@ func (repository *Repository) loadWorkMessageAttachmentPins(ctx context.Context,
 			return nil, workMessageAttachmentFormatUnsupported, nil
 		}
 		total += file.SizeBytes
-		if exceedsFileLimit(file.SizeBytes, fileLimit, fileMib) || exceedsFileLimit(total, deliveryLimit, deliveryMib) {
+		if exceedsFileLimit(file.SizeBytes, limits.FileSizeLimitMib, fileMib) || exceedsFileLimit(total, limits.DeliverySizeLimitMib, deliveryMib) {
 			return nil, "FILE_SIZE_LIMIT_EXCEEDED", nil
 		}
 		file.MediaType = normalized

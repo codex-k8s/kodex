@@ -1,13 +1,11 @@
 package entity
 
-// ArtifactScanningSpec combines verification and file limits. Zero limits in an older update preserve the active values.
-// ArtifactScanningSpec объединяет параметры проверки и ограничения файлов. Нулевые лимиты в старом запросе сохраняют действующие значения.
+// ArtifactScanningSpec selects verification mode, time budget and an operator-allowed update URL.
+// ArtifactScanningSpec задаёт режим, бюджет времени и адрес обновления из списка оператора.
 type ArtifactScanningSpec struct {
-	MirrorURL            string `json:"mirrorUrl"`
-	ArtifactMode         string `json:"artifactMode"`
-	ScanTimeoutSeconds   int32  `json:"scanTimeoutSeconds"`
-	FileSizeLimitMib     int32  `json:"fileSizeLimitMib"`
-	DeliverySizeLimitMib int32  `json:"deliverySizeLimitMib"`
+	MirrorURL          string `json:"mirrorUrl"`
+	ArtifactMode       string `json:"artifactMode"`
+	ScanTimeoutSeconds int32  `json:"scanTimeoutSeconds"`
 }
 
 // ArtifactScanningSettings separates desired settings from local volume propagation.

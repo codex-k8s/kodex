@@ -2,6 +2,7 @@
 package clamavsettings
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,10 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
-	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
-	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,13 +38,6 @@ const (
 	updaterKey           = "freshclam.conf"
 	officialMirror       = "https://database.clamav.net"
 	maximumSettingsBytes = 4096
-
-	// MaximumFileMib defaults installations without saved limits to the upload transport capacity.
-	// MaximumFileMib задаёт предел транспорта для установок без сохранённого ограничения файла.
-	MaximumFileMib = int32(platformrepo.MaximumArtifactBytes >> 20)
-	// MaximumDeliveryMib bounds active-session attachments by the delivery protocol capacity.
-	// MaximumDeliveryMib ограничивает вложения активной сессии вместимостью протокола доставки.
-	MaximumDeliveryMib = int32(runtimecontract.MaximumSessionDeliveryAttachmentBytes >> 20)
 )
 
 // URL labels and path segments admit only unambiguous HTTPS hostnames and simple mirror paths.
@@ -104,10 +95,7 @@ func newStore(client corev1.ConfigMapInterface, directory, mirrors, mode string,
 	if mode != "required" {
 		return nil, errs.ErrInvalid
 	}
-	bootstrap := entity.ArtifactScanningSpec{
-		MirrorURL: allowed[0], ArtifactMode: mode, ScanTimeoutSeconds: int32(timeout / time.Second),
-		FileSizeLimitMib: MaximumFileMib, DeliverySizeLimitMib: MaximumDeliveryMib,
-	}
+	bootstrap := entity.ArtifactScanningSpec{MirrorURL: allowed[0], ArtifactMode: mode, ScanTimeoutSeconds: int32(timeout / time.Second)}
 	if timeout < time.Second || timeout > time.Minute || !validSpec(bootstrap, allowed) || client == nil {
 		return nil, errs.ErrInvalid
 	}
@@ -139,37 +127,21 @@ func validMirror(raw string) bool {
 	return raw == "https://"+parsed.Host+parsed.Path
 }
 
-// preserveLimits resolves unspecified fields from the installation defaults on legacy reads or from the current revision on updates.
-// preserveLimits подставляет для пропущенных полей исходные лимиты при чтении старых записей и действующие лимиты при изменении.
-func preserveLimits(spec *entity.ArtifactScanningSpec, previous entity.ArtifactScanningSpec) {
-	if spec.FileSizeLimitMib == 0 {
-		spec.FileSizeLimitMib = previous.FileSizeLimitMib
-	}
-	if spec.DeliverySizeLimitMib == 0 {
-		spec.DeliverySizeLimitMib = previous.DeliverySizeLimitMib
-	}
-}
-
-// validSpec validates the resolved file budgets alongside the operator allowlist and scanner timeout.
-// validSpec проверяет итоговые пределы файлов, список зеркал оператора и срок проверки.
+// validSpec checks the immutable operator allowlist and fixed scanner timeout bounds.
+// validSpec проверяет allowlist оператора и фиксированные пределы тайм-аута сканера.
 func validSpec(spec entity.ArtifactScanningSpec, allowed []string) bool {
 	return slices.Contains(allowed, spec.MirrorURL) && (spec.ArtifactMode == "required" || spec.ArtifactMode == "disabled") &&
-		spec.ScanTimeoutSeconds >= 1 && spec.ScanTimeoutSeconds <= 60 &&
-		spec.FileSizeLimitMib >= 1 && spec.FileSizeLimitMib <= MaximumFileMib &&
-		spec.DeliverySizeLimitMib >= 1 && spec.DeliverySizeLimitMib <= MaximumDeliveryMib
+		spec.ScanTimeoutSeconds >= 1 && spec.ScanTimeoutSeconds <= 60
 }
 
 // decode applies identical validation to the desired resource and each local effective read.
 // decode применяет одинаковые правила к сохранённому ресурсу и к каждому чтению проекции.
 func (store *Store) decode(raw []byte) (record, error) {
 	var current record
-	var fields map[string]json.RawMessage
-	if len(raw) > maximumSettingsBytes || internalrpcauth.DecodeStrictJSON(raw, &current) != nil || json.Unmarshal(raw, &fields) != nil ||
-		string(fields["fileSizeLimitMib"]) == "null" || string(fields["deliverySizeLimitMib"]) == "null" {
-		return record{}, errs.ErrUnavailable
-	}
-	preserveLimits(&current.ArtifactScanningSpec, store.bootstrap.ArtifactScanningSpec)
-	if !validMirror(current.MirrorURL) || !validSpec(current.ArtifactScanningSpec, []string{current.MirrorURL}) || current.Version < 2 || current.Version != current.PriorVersion+1 ||
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if len(raw) > maximumSettingsBytes || decoder.Decode(&current) != nil || decoder.Decode(new(any)) != io.EOF ||
+		!validMirror(current.MirrorURL) || !validSpec(current.ArtifactScanningSpec, []string{current.MirrorURL}) || current.Version < 2 || current.Version != current.PriorVersion+1 ||
 		len(current.LastKey) != 64 {
 		return record{}, errs.ErrUnavailable
 	}
@@ -248,9 +220,7 @@ func (store *Store) Get(ctx context.Context) (entity.ArtifactScanningSettings, e
 // Update сверяет версии владельца и Kubernetes до одной атомарной записи. Последний повтор
 // ограничен проверенным владельцем, ключом, ожидаемой версией и точными полями.
 func (store *Store) Update(ctx context.Context, spec entity.ArtifactScanningSpec, version int64, actor, key string) (entity.ArtifactScanningSettings, error) {
-	candidate := spec
-	preserveLimits(&candidate, store.bootstrap.ArtifactScanningSpec)
-	if !validSpec(candidate, store.mirrors) || version < 1 || version >= 9007199254740991 ||
+	if !validSpec(spec, store.mirrors) || version < 1 || version >= 9007199254740991 ||
 		actor == "" || key == "" || len(key) > 128 || strings.ContainsAny(key, "\r\n\x00") {
 		return entity.ArtifactScanningSettings{}, errs.ErrInvalid
 	}
@@ -264,7 +234,6 @@ func (store *Store) Update(ctx context.Context, spec entity.ArtifactScanningSpec
 	if err != nil {
 		return entity.ArtifactScanningSettings{}, err
 	}
-	preserveLimits(&spec, current.ArtifactScanningSpec)
 	if current.LastKey == mutationKey {
 		if current.ArtifactScanningSpec != spec || current.PriorVersion != version {
 			return entity.ArtifactScanningSettings{}, errs.ErrConflict

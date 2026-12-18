@@ -3,6 +3,7 @@ import RuntimeTimeoutOverview from "@/features/runtime/RuntimeTimeoutOverview.vu
 import "@/shared/ui/settings-table.css";
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
 import ArtifactScanningPanel from "@/features/administration/ArtifactScanningPanel.vue";
+import FileLimitsPanel from "@/features/administration/FileLimitsPanel.vue";
 import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
@@ -130,6 +131,11 @@ onUnmounted(() => stopReleaseUpdate?.());
             v-if="state.maintenance"
             class="administration-release-update"
             :state="state.maintenance"
+          />
+          <FileLimitsPanel
+            v-if="state.fileLimits"
+            :settings="state.fileLimits"
+            @refresh="platform.loadAdministration()"
           />
           <ArtifactScanningPanel
             v-if="state.artifactScanning"

@@ -1253,6 +1253,9 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	if update := value.ReleaseUpdate; update != nil {
 		result.ReleaseUpdate = castReleaseUpdate(*update)
 	}
+	if value.FileLimits != nil {
+		result.FileLimits = castFileLimits(*value.FileLimits)
+	}
 	if value.ArtifactScanning != nil {
 		result.ArtifactScanning = castArtifactScanning(*value.ArtifactScanning)
 	}

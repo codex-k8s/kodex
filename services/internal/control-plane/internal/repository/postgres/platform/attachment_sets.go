@@ -362,11 +362,11 @@ func (repository *Repository) resolveFinalizedAttachmentSet(ctx context.Context,
 	if err := repository.lockMaterializableAttachmentSetItems(ctx, tx, current, projectID, item.ID, item.ItemCount, allowSoftDeleted); err != nil {
 		return sealedAttachmentSet{}, err
 	}
-	fileLimit, _, err := repository.systemFileLimits(ctx)
+	limits, err := lockFileLimits(ctx, tx)
 	if err != nil {
 		return sealedAttachmentSet{}, err
 	}
-	if exceedsFileLimit(item.MaxSizeBytes, fileLimit, 0) {
+	if exceedsFileLimit(item.MaxSizeBytes, limits.FileSizeLimitMib, 0) {
 		return sealedAttachmentSet{}, errs.ErrFileSizeLimitExceeded
 	}
 	return item, nil

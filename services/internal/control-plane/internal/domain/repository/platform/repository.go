@@ -68,6 +68,7 @@ type Administration struct {
 	ReleaseUpdate        *ReleaseUpdate
 	Maintenance          *MaintenanceState
 	ArtifactScanning     *entity.ArtifactScanningSettings
+	FileLimits           *entity.FileLimits
 }
 
 // MaintenanceState contains the versioned installation admission and a snapshot of run counts while closed.
@@ -1224,6 +1225,9 @@ type Repository interface {
 	// SetSearchService admits one conditional change and returns a fresh observation.
 	// SetSearchService допускает одно условное изменение и возвращает свежее наблюдение.
 	SetSearchService(context.Context, value.Principal, value.Mutation, entity.SearchServiceChange) (entity.SearchServiceStatus, error)
+	// SetFileLimits updates the installation file policy using the verified caller and expected version.
+	// SetFileLimits обновляет лимиты установки от имени проверенного субъекта с учётом ожидаемой версии.
+	SetFileLimits(context.Context, value.Principal, value.Mutation, entity.FileLimits) (entity.FileLimits, error)
 	// UpdateArtifactScanning saves settings as the authorized installation administrator.
 	// UpdateArtifactScanning сохраняет настройки от администратора установки.
 	UpdateArtifactScanning(context.Context, value.Principal, value.Mutation, entity.ArtifactScanningSpec) (entity.ArtifactScanningSettings, error)

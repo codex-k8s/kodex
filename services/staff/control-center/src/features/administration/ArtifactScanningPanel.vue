@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import FileLimitFields from "@/shared/ui/FileLimitFields.vue";
-import { validFileLimit } from "@/shared/ui/file-limits";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -23,15 +21,11 @@ const mirrorUrl = ref("");
 const artifactMode =
   ref<SetArtifactScanningRequest["artifactMode"]>("required");
 const scanTimeoutSeconds = ref(60);
-const fileLimit = ref<number | "">(512);
-const deliveryLimit = ref<number | "">(8);
 const busy = ref(false);
 const problem = ref<AppProblem>();
 
 function setForm(settings: ArtifactScanningSettings): void {
   current.value = settings;
-  fileLimit.value = settings.fileSizeLimitMib ?? 512;
-  deliveryLimit.value = settings.deliverySizeLimitMib ?? 8;
   mirrorUrl.value = settings.mirrorUrl ?? "";
   artifactMode.value = settings.artifactMode ?? "required";
   scanTimeoutSeconds.value = settings.scanTimeoutSeconds ?? 60;
@@ -46,8 +40,6 @@ const pending = computed(
 );
 const valid = computed(
   () =>
-    validFileLimit(fileLimit.value, 512) &&
-    validFileLimit(deliveryLimit.value, 8) &&
     Number.isInteger(scanTimeoutSeconds.value) &&
     scanTimeoutSeconds.value >= 1 &&
     scanTimeoutSeconds.value <= 60 &&
@@ -55,8 +47,6 @@ const valid = computed(
 );
 const dirty = computed(
   () =>
-    fileLimit.value !== (current.value.fileSizeLimitMib ?? 512) ||
-    deliveryLimit.value !== (current.value.deliverySizeLimitMib ?? 8) ||
     current.value.mirrorUrl !== mirrorUrl.value ||
     current.value.artifactMode !== artifactMode.value ||
     current.value.scanTimeoutSeconds !== scanTimeoutSeconds.value,
@@ -69,8 +59,6 @@ async function save(): Promise<void> {
     artifactMode: artifactMode.value,
     mirrorUrl: mirrorUrl.value,
     scanTimeoutSeconds: scanTimeoutSeconds.value,
-    fileSizeLimitMib: Number(fileLimit.value),
-    deliverySizeLimitMib: Number(deliveryLimit.value),
   };
   busy.value = true;
   problem.value = undefined;
@@ -99,8 +87,6 @@ async function save(): Promise<void> {
       data.version !== version + 1 ||
       data.artifactMode !== body.artifactMode ||
       data.mirrorUrl !== body.mirrorUrl ||
-      (data.fileSizeLimitMib ?? 512) !== body.fileSizeLimitMib ||
-      (data.deliverySizeLimitMib ?? 8) !== body.deliverySizeLimitMib ||
       data.scanTimeoutSeconds !== body.scanTimeoutSeconds
     )
       throw new Error(t("administration.artifactScanning.unavailable"));
@@ -161,11 +147,6 @@ async function save(): Promise<void> {
         {{ $t("administration.artifactScanning.pending") }}
       </p>
       <p>{{ $t("administration.artifactScanning.updaterHint") }}</p>
-      <FileLimitFields
-        v-model:file="fileLimit"
-        v-model:delivery="deliveryLimit"
-        :disabled="busy"
-      />
       <button
         class="button button--primary"
         :disabled="busy || !valid || !dirty"

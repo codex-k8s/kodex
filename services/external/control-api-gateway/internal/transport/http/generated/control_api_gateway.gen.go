@@ -14563,6 +14563,7 @@ type AdministrationState struct {
 	Assistant        SystemAssistant            `json:"assistant"`
 	CoreReady        bool                       `json:"coreReady"`
 	CoreSummary      string                     `json:"coreSummary"`
+	FileLimits       *FileLimits                `json:"fileLimits,omitempty"`
 	Incidents        []Incident                 `json:"incidents"`
 	Maintenance      *MaintenanceState          `json:"maintenance,omitempty"`
 	ObservedAt       Timestamp                  `json:"observedAt"`
@@ -14948,15 +14949,13 @@ type ArtifactRevisionPage struct {
 
 // ArtifactScanningSettings defines model for ArtifactScanningSettings.
 type ArtifactScanningSettings struct {
-	AllowedMirrors       *[]string                             `json:"allowedMirrors,omitempty"`
-	ArtifactMode         *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
-	DeliverySizeLimitMib *int32                                `json:"deliverySizeLimitMib,omitempty"`
-	FileSizeLimitMib     *int32                                `json:"fileSizeLimitMib,omitempty"`
-	MirrorUrl            *string                               `json:"mirrorUrl,omitempty"`
-	ObservedVersion      *int64                                `json:"observedVersion,omitempty"`
-	ScanTimeoutSeconds   *int                                  `json:"scanTimeoutSeconds,omitempty"`
-	Unavailable          *bool                                 `json:"unavailable,omitempty"`
-	Version              *int64                                `json:"version,omitempty"`
+	AllowedMirrors     *[]string                             `json:"allowedMirrors,omitempty"`
+	ArtifactMode       *ArtifactScanningSettingsArtifactMode `json:"artifactMode,omitempty"`
+	MirrorUrl          *string                               `json:"mirrorUrl,omitempty"`
+	ObservedVersion    *int64                                `json:"observedVersion,omitempty"`
+	ScanTimeoutSeconds *int                                  `json:"scanTimeoutSeconds,omitempty"`
+	Unavailable        *bool                                 `json:"unavailable,omitempty"`
+	Version            *int64                                `json:"version,omitempty"`
 }
 
 // ArtifactScanningSettingsArtifactMode defines model for ArtifactScanningSettings.ArtifactMode.
@@ -15806,6 +15805,13 @@ type ExplainAccessResult struct {
 	EvaluatedAt Timestamp               `json:"evaluatedAt"`
 	Result      EffectiveAccessDecision `json:"result"`
 	Subject     AccessSubject           `json:"subject"`
+}
+
+// FileLimits defines model for FileLimits.
+type FileLimits struct {
+	DeliverySizeLimitMib int32 `json:"deliverySizeLimitMib"`
+	FileSizeLimitMib     int32 `json:"fileSizeLimitMib"`
+	Version              int64 `json:"version"`
 }
 
 // GateResolution defines model for GateResolution.
@@ -21638,15 +21644,19 @@ type SearchServiceStatusState string
 
 // SetArtifactScanningRequest defines model for SetArtifactScanningRequest.
 type SetArtifactScanningRequest struct {
-	ArtifactMode         SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
-	DeliverySizeLimitMib *int32                                 `json:"deliverySizeLimitMib,omitempty"`
-	FileSizeLimitMib     *int32                                 `json:"fileSizeLimitMib,omitempty"`
-	MirrorUrl            string                                 `json:"mirrorUrl"`
-	ScanTimeoutSeconds   int                                    `json:"scanTimeoutSeconds"`
+	ArtifactMode       SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
+	MirrorUrl          string                                 `json:"mirrorUrl"`
+	ScanTimeoutSeconds int                                    `json:"scanTimeoutSeconds"`
 }
 
 // SetArtifactScanningRequestArtifactMode defines model for SetArtifactScanningRequest.ArtifactMode.
 type SetArtifactScanningRequestArtifactMode string
+
+// SetFileLimitsRequest defines model for SetFileLimitsRequest.
+type SetFileLimitsRequest struct {
+	DeliverySizeLimitMib int32 `json:"deliverySizeLimitMib"`
+	FileSizeLimitMib     int32 `json:"fileSizeLimitMib"`
+}
 
 // SetMaintenanceModeRequest defines model for SetMaintenanceModeRequest.
 type SetMaintenanceModeRequest struct {
@@ -22936,6 +22946,13 @@ type ListAccessSubjectsParams struct {
 
 // SetArtifactScanningParams defines parameters for SetArtifactScanning.
 type SetArtifactScanningParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+}
+
+// SetFileLimitsParams defines parameters for SetFileLimits.
+type SetFileLimitsParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	IfMatch        IfMatch        `json:"If-Match"`
@@ -25772,6 +25789,9 @@ type CreateAccessRoleVersionJSONRequestBody = AccessRoleInput
 // SetArtifactScanningJSONRequestBody defines body for SetArtifactScanning for application/json ContentType.
 type SetArtifactScanningJSONRequestBody = SetArtifactScanningRequest
 
+// SetFileLimitsJSONRequestBody defines body for SetFileLimits for application/json ContentType.
+type SetFileLimitsJSONRequestBody = SetFileLimitsRequest
+
 // SetMaintenanceModeJSONRequestBody defines body for SetMaintenanceMode for application/json ContentType.
 type SetMaintenanceModeJSONRequestBody = SetMaintenanceModeRequest
 
@@ -27893,6 +27913,9 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/administration/artifact-scanning)
 	SetArtifactScanning(w http.ResponseWriter, r *http.Request, params SetArtifactScanningParams)
+
+	// (PUT /api/v1/administration/file-limits)
+	SetFileLimits(w http.ResponseWriter, r *http.Request, params SetFileLimitsParams)
 
 	// (PUT /api/v1/administration/maintenance)
 	SetMaintenanceMode(w http.ResponseWriter, r *http.Request, params SetMaintenanceModeParams)
@@ -30270,6 +30293,103 @@ func (siw *ServerInterfaceWrapper) SetArtifactScanning(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetArtifactScanning(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetFileLimits operation middleware
+func (siw *ServerInterfaceWrapper) SetFileLimits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetFileLimitsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetFileLimits(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -65318,6 +65438,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.CreateAccessRoleVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/subjects", wrapper.ListAccessSubjects)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/artifact-scanning", wrapper.SetArtifactScanning)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/file-limits", wrapper.SetFileLimits)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/maintenance", wrapper.SetMaintenanceMode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/members", wrapper.ListPlatformMemberships)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/members", wrapper.AddPlatformMembership)

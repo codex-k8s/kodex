@@ -6437,6 +6437,7 @@ export type AdministrationState = {
     observedAt: Timestamp;
     releaseUpdate?: ReleaseUpdateStatus;
     maintenance?: MaintenanceState;
+    fileLimits?: FileLimits;
     artifactScanning?: ArtifactScanningSettings;
 };
 
@@ -6453,9 +6454,18 @@ export type SetSearchServiceRequest = {
     revision: string;
 };
 
+export type FileLimits = {
+    version: number;
+    fileSizeLimitMib: number;
+    deliverySizeLimitMib: number;
+};
+
+export type SetFileLimitsRequest = {
+    fileSizeLimitMib: number;
+    deliverySizeLimitMib: number;
+};
+
 export type ArtifactScanningSettings = {
-    fileSizeLimitMib?: number;
-    deliverySizeLimitMib?: number;
     mirrorUrl?: string;
     artifactMode?: 'required' | 'disabled';
     scanTimeoutSeconds?: number;
@@ -6466,8 +6476,6 @@ export type ArtifactScanningSettings = {
 };
 
 export type SetArtifactScanningRequest = {
-    fileSizeLimitMib?: number;
-    deliverySizeLimitMib?: number;
     mirrorUrl: string;
     artifactMode: 'required' | 'disabled';
     scanTimeoutSeconds: number;
@@ -16759,6 +16767,36 @@ export type SetSearchServiceResponses = {
 };
 
 export type SetSearchServiceResponse = SetSearchServiceResponses[keyof SetSearchServiceResponses];
+
+export type SetFileLimitsData = {
+    body: SetFileLimitsRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/file-limits';
+};
+
+export type SetFileLimitsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetFileLimitsError = SetFileLimitsErrors[keyof SetFileLimitsErrors];
+
+export type SetFileLimitsResponses = {
+    /**
+     * Сохранённые лимиты файлов и версия настройки
+     */
+    200: FileLimits;
+};
+
+export type SetFileLimitsResponse = SetFileLimitsResponses[keyof SetFileLimitsResponses];
 
 export type SetArtifactScanningData = {
     body: SetArtifactScanningRequest;
