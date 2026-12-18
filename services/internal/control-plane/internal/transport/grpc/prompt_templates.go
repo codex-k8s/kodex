@@ -78,6 +78,20 @@ func (server *Server) PreviewPromptTemplate(ctx context.Context, request *contro
 	return castPromptMaterialization(result, request.GetIncludeFullMaterialization())
 }
 
+// initialInstructionError returns positions only to the author of the submitted first revision.
+// initialInstructionError возвращает позиции только автору переданной первой редакции.
+func initialInstructionError(err error) error {
+	var invalid *promptservice.InstructionError
+	if !errors.As(err, &invalid) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return transportError(err)
+	}
+	d := invalid.Diagnostic
+	if len(d.VariableName) > 160 || strings.ContainsAny(d.VariableName, "\r\n\x00") {
+		d.VariableName = ""
+	}
+	return promptTemplateError([]promptservice.Diagnostic{d})
+}
+
 // promptDiagnosticsHaveError reports whether any materialization diagnostic has exact ERROR
 // severity without interpreting messages or changing diagnostic order.
 // promptDiagnosticsHaveError определяет наличие диагностики материализации с точной severity ERROR

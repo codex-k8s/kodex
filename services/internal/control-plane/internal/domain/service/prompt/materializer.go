@@ -15,6 +15,7 @@ import (
 	"text/template/parse"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
 
@@ -54,6 +55,20 @@ type Diagnostic struct {
 	Severity, Code, Message string
 	Line, Column            int32
 }
+
+// InstructionError keeps a positional diagnostic from the author's own template without retaining rendered data.
+// InstructionError хранит позицию ошибки в шаблоне автора без подставленных данных.
+type InstructionError struct {
+	Diagnostic Diagnostic
+}
+
+// Error keeps the template and variable names out of ordinary logs.
+// Error исключает шаблон и названия переменных из обычных журналов.
+func (*InstructionError) Error() string { return "invalid employee instructions" }
+
+// Unwrap preserves command rejection and transaction rollback for all consumers.
+// Unwrap сохраняет отказ команды и откат транзакции для всех потребителей.
+func (*InstructionError) Unwrap() error { return errs.ErrInvalid }
 
 // Snapshot contains one immutable owner revision with verified context, templates, values and
 // applicable capability layers; callers must preserve its referenced maps and slices.

@@ -1,7 +1,4 @@
-import {
-  taskPosition,
-  taskMarker,
-} from "@/features/managed-configurations/task-message";
+import { taskPosition } from "@/features/managed-configurations/task-message";
 import type { RuntimeSelection } from "@/shared/api/generated/openapi/types.gen";
 
 export interface AgentDraft {
@@ -14,13 +11,11 @@ export interface AgentDraft {
 
 export function initialInstructionStatus(source: string) {
   const marker = taskPosition(source);
-  const bytes = new TextEncoder().encode(
-    marker.missing ? source + "\n\n" + taskMarker : source,
-  ).length;
+  const bytes = new TextEncoder().encode(source).length;
   return {
     bytes,
     marker,
-    valid: bytes <= 100000 && (marker.valid || marker.missing),
+    valid: bytes <= 100000 && marker.valid,
   };
 }
 

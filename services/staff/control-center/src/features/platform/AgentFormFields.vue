@@ -2,6 +2,7 @@
 import { computed, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import EmployeeTemplateButton from "@/features/agents/detail/EmployeeTemplateButton.vue";
+import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 
 import {
   agentRuntimeOptions,
@@ -46,7 +47,7 @@ const nameId = useId();
 const purposeId = useId();
 const roleDescriptionId = useId();
 const instructionsId = useId();
-const { locale, n } = useI18n();
+const { locale } = useI18n();
 const ru = computed(() => locale.value.startsWith("ru"));
 const status = computed(() =>
   initialInstructionStatus(props.initialInstructions),
@@ -130,24 +131,27 @@ watch(valid, (value) => emit("valid", value), { immediate: true });
         @update:model-value="emit('update:initialInstructions', $event)"
       />
     </label>
-    <small
-      v-if="initialInstructions"
+    <TaskMessageHelp
       class="field--wide"
-      :role="status.valid ? undefined : 'alert'"
+      agent-draft
+      :disabled="disabled"
+      :source="initialInstructions"
+      @insert="emit('update:initialInstructions', $event)"
+    />
+    <small
+      v-if="status.bytes > 100000 || initialInstructions.trim().length < 20"
+      class="field--wide"
+      role="alert"
     >
-      {{ n(status.bytes) }} {{ ru ? "байт UTF-8" : "UTF-8 bytes" }}
       <template v-if="status.bytes > 100000">{{
         ru
           ? "Сократите шаблон до 100 000 байт с учётом маркера задания."
           : "Reduce the template to 100,000 bytes including the task marker."
       }}</template>
-      <template v-else-if="!status.valid">{{
-        $t("errors.PROMPT_TASK_MESSAGE_REQUIRED")
-      }}</template>
-      <template v-else-if="status.marker.missing">{{
+      <template v-else>{{
         ru
-          ? "В конце будет добавлен маркер задания."
-          : "The task marker will be appended."
+          ? "В инструкциях должно быть не менее 20 символов."
+          : "Enter at least 20 characters in the instructions."
       }}</template>
     </small>
     <EmployeeTemplateButton

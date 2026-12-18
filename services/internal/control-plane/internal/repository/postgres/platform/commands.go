@@ -1012,7 +1012,14 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 	}
 	input.Instructions = promptservice.PrepareInstructions(input.Instructions)
 	if !promptservice.HasTaskMessage(input.Instructions) {
-		return commandOutcome{}, errs.ErrInvalid
+		for _, diagnostic := range promptservice.Validate(input.Instructions, promptservice.Catalog()) {
+			if diagnostic.Severity == "ERROR" {
+				return commandOutcome{}, &promptservice.InstructionError{Diagnostic: diagnostic}
+			}
+		}
+		return commandOutcome{}, &promptservice.InstructionError{Diagnostic: promptservice.Diagnostic{
+			Severity: "ERROR", Code: "PROMPT_TASK_MESSAGE_REQUIRED", Message: "Insert the first message exactly once", Line: 1, Column: 1,
+		}}
 	}
 	digest := sha256.Sum256([]byte(input.Instructions))
 	publishedAt := time.Now().UTC()

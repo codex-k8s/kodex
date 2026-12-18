@@ -184,6 +184,11 @@ func (repository *Repository) validateAgentPromptContextTx(ctx context.Context, 
 	}
 	materialized, err := promptservice.Materialize(content, promptservice.FromSnapshot(snapshot))
 	if err != nil {
+		for _, diagnostic := range materialized.Diagnostics {
+			if diagnostic.Severity == "ERROR" {
+				return &promptservice.InstructionError{Diagnostic: diagnostic}
+			}
+		}
 		return errs.ErrInvalid
 	}
 	return validatePromptAvailability(materialized, true)

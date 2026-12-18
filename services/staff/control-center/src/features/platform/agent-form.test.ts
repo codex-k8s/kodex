@@ -11,7 +11,8 @@ describe("agent form", () => {
     name: "Аналитик продаж",
     purpose: "Квалифицировать входящие обращения",
     roleDescription: "Проверяет факты и отмечает допущения",
-    initialInstructions: "Отвечай по-русски и не выдумывай данные",
+    initialInstructions:
+      "Отвечай по-русски и не выдумывай данные\n{{task_message}}",
     runtimeRef: "runtime_standard",
   };
 
@@ -42,9 +43,10 @@ describe("agent form", () => {
   });
 
   it.each([
+    "Текст без явного места для задания",
     "{{task_message}}{{task_message}}",
     "{{if .agent.name}}{{task_message}}{{end}}",
-    "я".repeat(50000),
+    "я".repeat(50000) + "{{task_message}}",
   ])(
     "отклоняет некорректный шаблон или превышение лимита UTF-8",
     (initialInstructions) => {

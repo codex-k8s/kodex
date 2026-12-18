@@ -2,7 +2,7 @@
 import { useI18n } from "vue-i18n";
 import { employeeTemplate } from "@/features/agents/detail/employee-template";
 import { Plus, Sparkles } from "@lucide/vue";
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import AgentCatalog from "@/features/agents/catalog/AgentCatalog.vue";
@@ -22,6 +22,7 @@ import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const { locale } = useI18n();
+const formError = ref<HTMLElement>();
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const catalog = useAgentCatalogStore();
@@ -90,7 +91,15 @@ async function submit(): Promise<void> {
     problem.value = asProblem(error);
   } finally {
     busy.value = false;
+    if (problem.value) {
+      await nextTick();
+      formError.value?.focus();
+    }
   }
+}
+function clearInstructionError() {
+  if (problem.value?.code === "PROMPT_TEMPLATE_INVALID")
+    problem.value = undefined;
 }
 function applyRealtimeCatalog(): void {
   if (catalogQuery.value.trim()) return;
@@ -243,13 +252,11 @@ onBeforeUnmount(() => {
           :runtime-problem="platform.problems.runtimes"
           :disabled="busy"
           focus-name
+          @update:initial-instructions="clearInstructionError"
         />
-        <ProblemNotice
-          v-if="problem"
-          class="field--wide"
-          :problem="problem"
-          compact
-        />
+        <div v-if="problem" ref="formError" class="field--wide" tabindex="-1">
+          <ProblemNotice :problem="problem" compact />
+        </div>
       </form>
       <template #actions
         ><button

@@ -212,6 +212,10 @@ func (server *Server) CreateAgent(w http.ResponseWriter, r *http.Request, projec
 	}
 	m, _ := requireMutation(w, p.IdempotencyKey, "")
 	response, err := server.control.Command.CreateAgent(r.Context(), &controlplanev1.CreateAgentRequest{Mutation: m, ProjectRef: projectRef, Name: body.Name, Purpose: body.Purpose, RoleDescription: body.RoleDescription, FileSizeLimitMib: body.FileSizeLimitMib, RoleDefinitionRef: stringValue(body.RoleDefinitionRef), RuntimeRef: stringValue(body.RuntimeRef), InitialInstructions: stringValue(body.InitialInstructions)})
+	if err != nil {
+		writePromptProblem(w, err)
+		return
+	}
 	writeRPCResult(w, http.StatusCreated, response, err, "agent", "")
 }
 
