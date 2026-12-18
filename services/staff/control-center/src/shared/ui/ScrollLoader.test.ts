@@ -46,11 +46,14 @@ it("загружает один раз за курсор, повторяет п�
   );
   app.provide(ssrContextKey, {});
   app.mount({});
-  const show = (index = calls.length - 1) =>
-    calls[index](
+  const show = (index = calls.length - 1) => {
+    const callback = calls[index];
+    if (!callback) throw new Error("Нет наблюдателя за видимостью");
+    callback(
       [{ isIntersecting: true } as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
+  };
   try {
     state.marker.value = {} as HTMLElement;
     await nextTick();

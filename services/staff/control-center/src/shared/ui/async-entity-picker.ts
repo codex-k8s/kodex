@@ -400,11 +400,45 @@ export interface CursorInfiniteScrollOptions {
   rootMargin?: string;
 }
 
+// На узком экране таблица может растянуться на всю высоту, а прокрутка
+// переходит к диалогу. Корень с overflow:visible видит сразу все страницы.
+function cursorScrollRoot(
+  sentinel: Element,
+  root?: Element | null,
+): Element | null {
+  if (!root?.contains(sentinel)) return null;
+  const view = sentinel.ownerDocument.defaultView;
+  if (!view) return root;
+  for (
+    let node: Element | null = root;
+    node && node !== sentinel.ownerDocument.body;
+    node = node.parentElement
+  ) {
+    if (
+      ["auto", "scroll", "overlay"].includes(
+        view.getComputedStyle(node).overflowY,
+      )
+    )
+      return node;
+  }
+  return null;
+}
+
 export function useCursorInfiniteScroll(
   options: CursorInfiniteScrollOptions,
 ): void {
   let observer: IntersectionObserver | undefined;
   let observerEpoch = 0;
+  let observedView: Window | null = null;
+  function onResize(): void {
+    const target = options.sentinel.value;
+    if (
+      target &&
+      observer &&
+      cursorScrollRoot(target, options.root?.value) !== observer.root
+    )
+      reconnect();
+  }
   // После отказа повторяет запрос только явное действие пользователя.
   // Смена busy/enabled не должна заново открывать использованную страницу.
   const requested = new Set<string>();
@@ -419,6 +453,8 @@ export function useCursorInfiniteScroll(
 
   function disconnect(): void {
     observerEpoch += 1;
+    observedView?.removeEventListener("resize", onResize);
+    observedView = null;
     observer?.disconnect();
     observer = undefined;
   }
@@ -435,12 +471,11 @@ export function useCursorInfiniteScroll(
       !toValue(options.enabled)
     )
       return;
-    const requestedRoot = options.root?.value;
-    const observerRoot =
-      typeof requestedRoot?.contains === "function" &&
-      requestedRoot.contains(sentinel)
-        ? requestedRoot
-        : null;
+    const observerRoot = cursorScrollRoot(sentinel, options.root?.value);
+    if (options.root?.value) {
+      observedView = sentinel.ownerDocument.defaultView;
+      observedView?.addEventListener("resize", onResize);
+    }
     const epoch = observerEpoch;
     const onIntersection = createCursorIntersectionHandler(
       () =>
