@@ -56,7 +56,10 @@ func workspaceActivity(name string, count int, arguments json.RawMessage, value 
 		case CommandResult:
 			fields["status"], fields["exitCode"] = result.Status, result.ExitCode
 			fields["outputBytes"], fields["truncated"] = len(result.Output), result.Truncated
-			if result.streams != nil {
+			if requestText, ok := detail["request"].(string); !ok || strings.Contains(requestText, "•••") {
+				// Команда могла прочитать закрытый источник без явной метки в выводе.
+				detail["response"] = "•••"
+			} else if result.streams != nil {
 				detail["stdout"], detail["stderr"] = result.streams.Stdout, result.streams.Stderr
 			} else if result.Output != "" {
 				detail["response"] = result.Output
@@ -91,7 +94,11 @@ func workspaceActivity(name string, count int, arguments json.RawMessage, value 
 					fields["status"] = "STAGED"
 				}
 				if !restricted {
-					detail["response"] = runtimecontract.ActivityJSON(map[string]any{"path": request["path"], "status": result["status"]})
+					receipt := map[string]any{"path": request["path"]}
+					if status, ok := result["status"]; ok {
+						receipt["status"] = status
+					}
+					detail["response"] = runtimecontract.ActivityJSON(receipt)
 				}
 			}
 		}
