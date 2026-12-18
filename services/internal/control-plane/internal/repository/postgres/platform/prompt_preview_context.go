@@ -301,13 +301,6 @@ func (repository *Repository) promptPreviewAttachmentsTx(ctx context.Context, tx
 		}
 		return errs.ErrUnavailable
 	}
-	limits, err := readFileLimits(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if exceedsFileLimit(set.MaxSizeBytes, limits.FileSizeLimitMib, 0) {
-		return errs.ErrFileSizeLimitExceeded
-	}
 	if err := repository.promptPreviewAttachmentSetTx(ctx, tx, current, projectID, snapshot, set, false); err != nil {
 		return err
 	}
@@ -354,6 +347,17 @@ func (repository *Repository) promptPreviewAttachmentSetTx(ctx context.Context, 
 			return refreshPromptFileScopes(snapshot)
 		}
 		return err
+	}
+	// Размер нового вложения проверяется после доступа ко всем файлам набора.
+	// Для исторических наборов остаётся проверка доступа к закреплённым версиям.
+	if !historical {
+		limits, err := readFileLimits(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if exceedsFileLimit(set.MaxSizeBytes, limits.FileSizeLimitMib, 0) {
+			return errs.ErrFileSizeLimitExceeded
+		}
 	}
 	items, err := repository.listAttachmentSetItemsTx(ctx, tx, set.ID)
 	if err != nil {
