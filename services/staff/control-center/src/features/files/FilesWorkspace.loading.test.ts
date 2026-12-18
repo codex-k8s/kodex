@@ -78,7 +78,9 @@ type State = {
   openPreview: (file: Artifact) => Promise<void>;
   download: (file: Artifact) => Promise<void>;
   previewOpen: Ref<boolean>;
-  previewText: Ref<string | undefined>;
+  previewText: Ref<
+    import("@/shared/lib/preview-encoding").PreviewText | undefined
+  >;
   uploadQueue: Ref<UploadQueueItem[]>;
   uploadQueueItem: (item: UploadQueueItem) => Promise<void>;
   items: Ref<{ artifact: Artifact }[]>;
@@ -157,7 +159,10 @@ describe("защищённый просмотр файла", () => {
     async (change) => {
       const { state, file } = prepare();
       await state.openPreview(file);
-      expect(state.previewText.value).toBe("abc");
+      expect(state.previewText.value).toEqual({
+        bytes: new TextEncoder().encode("abc"),
+        encoding: "utf-8",
+      });
       platform.artifacts[file.ref] = { ...file };
       expect(state.previewOpen.value).toBe(true);
       platform.artifacts[file.ref] = { ...file, ...change };

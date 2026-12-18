@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  readPreviewText,
+  type PreviewText,
+} from "@/shared/lib/preview-encoding";
 import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import {
@@ -138,7 +142,7 @@ const contentBusy = ref(false);
 const operationProblem = ref<AppProblem>();
 const validationMessage = ref("");
 const previewOpen = ref(false);
-const previewText = ref<string>();
+const previewText = ref<PreviewText>();
 const previewImage = ref("");
 const previewDocument = shallowRef<Blob>();
 const previewArtifact = shallowRef<Artifact>();
@@ -1193,7 +1197,7 @@ async function openPreview(artifact: Artifact): Promise<void> {
     ) {
       if (body.size > maximumTextPreviewBytes) previewUnavailable.value = true;
       else {
-        const text = await body.text();
+        const text = await readPreviewText(body);
         request.signal.throwIfAborted();
         previewText.value = text;
       }

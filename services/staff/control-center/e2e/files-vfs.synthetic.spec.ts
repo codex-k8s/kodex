@@ -244,7 +244,10 @@ for (const [type, bytes] of Object.entries(documents)) {
         await expect(scroll.locator(".document-preview__page")).toHaveCount(
           Number(totalPages),
         );
-        await dialog.getByRole("button", { name: "Далее" }).click();
+        await scroll
+          .locator(".document-preview__page")
+          .nth(1)
+          .evaluate((node) => node.scrollIntoView({ block: "start" }));
         await expect(
           dialog.getByText(`Страница 2 из ${totalPages}`),
         ).toBeVisible();
@@ -279,9 +282,12 @@ for (const [type, bytes] of Object.entries(documents)) {
       });
       expect(size[0]).toBeGreaterThan(400);
       expect(size[1]).toBeGreaterThan(300);
-      await expect(dialog.getByText("Часть 1 из 4")).toBeVisible();
-      await dialog.getByRole("button", { name: "Далее" }).click();
-      await expect(dialog.getByText("Часть 2 из 4")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Далее" })).toHaveCount(
+        0,
+      );
+      await scroll.evaluate((element) =>
+        element.scrollTo(element.scrollWidth, 0),
+      );
       await expect(
         dialog.getByText("Ячейка 1.41", { exact: true }),
       ).toBeVisible();

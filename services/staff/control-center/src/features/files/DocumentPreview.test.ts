@@ -145,16 +145,19 @@ describe("Предпросмотр книги Excel", () => {
   it("листает в таблице по 80 строк и начинает печатный вид с первой страницы", async () => {
     const { state, area, queue, respond, print } = await mount();
     expect(state.names.value).toEqual(["Заказы", "Итоги"]);
-    expect(state.count.value).toBe(3);
+    expect(state.count.value).toBe(1);
     expect(state.table.value?.rows).toHaveLength(80);
     area.scrollTop = 500;
     state.onScroll();
     expect(state.page.value).toBe(0);
-    state.jump(1);
+    area.scrollTop = 80 * 31;
+    state.onScroll();
     await nextTick();
-    expect(area.scrollTop).toBe(0);
+    expect(area.scrollTop).toBe(80 * 31);
+    expect(state.busy.value).toBe(false);
     await respond();
-    expect(state.table.value?.firstRow).toBe(81);
+    expect(state.table.value?.firstRow).toBe(65);
+    expect(state.table.value?.rows[16]?.[0]).toBe("81");
     await print();
     expect(state.count.value).toBe(6);
     expect(state.printPages.value.get(0)?.rows).toHaveLength(36);

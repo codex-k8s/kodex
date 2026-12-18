@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  readPreviewText,
+  type PreviewText,
+} from "@/shared/lib/preview-encoding";
 import { Check, CircleAlert, Copy, Download, FolderOpen, X } from "@lucide/vue";
 import {
   computed,
@@ -55,7 +59,7 @@ const loading = ref(false);
 const downloading = ref(false);
 const copied = ref(false);
 const unavailable = ref(false);
-const previewText = ref<string>();
+const previewText = ref<PreviewText>();
 const previewImage = ref<string>();
 const previewDocument = ref<Blob>();
 const problem = ref<AppProblem>();
@@ -172,7 +176,7 @@ async function preview(): Promise<void> {
     ) {
       if (body.size > 256 << 10) unavailable.value = true;
       else {
-        const content = await body.text();
+        const content = await readPreviewText(body);
         request.signal.throwIfAborted();
         previewText.value = content;
       }

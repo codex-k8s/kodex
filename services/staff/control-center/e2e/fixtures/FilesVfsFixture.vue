@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  readPreviewText,
+  type PreviewText,
+} from "../../src/shared/lib/preview-encoding";
 import { computed, onMounted, ref, shallowRef } from "vue";
 import { readArtifactPreview } from "../../src/features/files/api";
 import FilePreviewDialog from "../../src/features/files/FilePreviewDialog.vue";
@@ -56,7 +60,7 @@ const external = shallowRef(
     : [],
 );
 const body = shallowRef<Blob>();
-const text = ref<string>();
+const text = ref<PreviewText>();
 const loading = ref(true);
 const unavailable = ref(false);
 const isVfs = computed(() => options.has("vfs"));
@@ -80,7 +84,7 @@ onMounted(async () => {
       artifact,
       new AbortController().signal,
     );
-    if (kind === "txt") text.value = await bytes.text();
+    if (kind === "txt") text.value = await readPreviewText(bytes);
     else body.value = bytes;
   } catch {
     unavailable.value = true;

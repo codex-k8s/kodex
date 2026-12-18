@@ -1,3 +1,4 @@
+import { canonicalEncoding, unicodeEncoding } from "./preview-encoding";
 import { unzipSync } from "fflate";
 
 export const maximumDocumentPreviewBytes = 16 * 1024 * 1024;
@@ -74,7 +75,21 @@ export function readDocxPages(bytes: Uint8Array): WordBlock[][] {
       file.name === name && file.originalSize <= maximumDocumentPreviewBytes,
   })[name];
   if (!entry) throw new Error("Document body unavailable");
-  return docxPagesFromXml(parseDocumentXml(new TextDecoder().decode(entry)));
+  const declaration = new TextDecoder("ascii").decode(entry.subarray(0, 200));
+  const declared = canonicalEncoding(
+    /^<\?xml[^>]+encoding=["']([^"']+)/i.exec(declaration)?.[1],
+  );
+  const encoding =
+    unicodeEncoding(entry) ??
+    declared ??
+    (entry[0] === 0 && entry[1] === 60
+      ? "utf-16be"
+      : entry[0] === 60 && entry[1] === 0
+        ? "utf-16le"
+        : "utf-8");
+  return docxPagesFromXml(
+    parseDocumentXml(new TextDecoder(encoding).decode(entry)),
+  );
 }
 
 export function parseDocumentXml(text: string): XMLDocument {
@@ -380,7 +395,10 @@ function insertWordParagraphBreaks(
 
 // Read only the main story from the Word 97+ text piece table (MS-DOC 2.4.1).
 // The preview never opens hyperlinks, fields, embedded objects or VBA streams.
-export function readBinaryWordText(container: CompoundFile): string {
+export function readBinaryWordText(
+  container: CompoundFile,
+  encoding?: string,
+): string {
   const root = container.FullPaths[0];
   if (root === undefined) throw new Error("Word stream missing");
   const getStream = (name: string) => {
@@ -418,7 +436,11 @@ export function readBinaryWordText(container: CompoundFile): string {
   const text: string[] = [];
   const pieces: WordTextPiece[] = [];
   const unicode = new TextDecoder("utf-16le");
-  const singleByte = new TextDecoder("windows-1252");
+  const language = word.getUint16(6, true) & 0x3ff;
+  const cyrillic = [2, 25, 34, 35, 47, 63, 64, 68].includes(language);
+  const singleByte = new TextDecoder(
+    encoding || (cyrillic ? "windows-1251" : "windows-1252"),
+  );
   const pieceData = start + (numPieces + 1) * 4;
   let last = 0;
   for (let piece = 0; piece < numPieces && last < mainLength; piece++) {

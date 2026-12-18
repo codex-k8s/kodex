@@ -7,7 +7,11 @@ import {
 } from "@/shared/lib/document-preview";
 import DocumentPreview from "./DocumentPreview.vue";
 
-const props = defineProps<{ kind: OfficePdfKind; body: Blob }>();
+const props = defineProps<{
+  kind: OfficePdfKind;
+  body: Blob;
+  encoding?: string;
+}>();
 const { locale, t } = useI18n();
 const textView = ref(false);
 const pdf = shallowRef<Blob>();
@@ -34,7 +38,7 @@ const labels = computed(() =>
 watch(
   () => [props.body, props.kind] as const,
   async ([body, kind], _, cleanup) => {
-    textView.value = false;
+    textView.value = !!props.encoding;
     pdf.value = undefined;
     failed.value = false;
     const session = new AbortController();
@@ -103,6 +107,7 @@ watch(
     <DocumentPreview
       v-if="textView && wordKind"
       :kind="wordKind"
+      :encoding="encoding"
       :body="body"
     />
     <DocumentPreview v-else-if="pdf" kind="pdf" :body="pdf" />

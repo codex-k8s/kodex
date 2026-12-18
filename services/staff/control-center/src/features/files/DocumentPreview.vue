@@ -14,6 +14,7 @@ import {
   type WordBlock,
   type DocumentPreviewKind,
 } from "@/shared/lib/document-preview";
+import SheetWindow from "./SheetWindow.vue";
 import WordSpans from "./WordSpans.vue";
 import PdfPreviewCanvas from "./PdfPreviewCanvas.vue";
 import type {
@@ -24,6 +25,7 @@ import type {
 const props = defineProps<{
   kind: Exclude<DocumentPreviewKind, "ppt" | "pptx">;
   body: Blob;
+  encoding?: string;
 }>();
 const { t } = useI18n();
 const busy = ref(true);
@@ -76,13 +78,21 @@ const count = computed(
   () => pdf.value?.numPages ?? table.value?.totalParts ?? pages.value.length,
 );
 const pageLabel = computed(() =>
-  t(
-    props.kind === "spreadsheet" && !print.value
-      ? "files.resultCard.partOf"
-      : "files.resultCard.pageOf",
-    { current: page.value + 1, total: count.value },
-  ),
+  t("files.resultCard.pageOf", { current: page.value + 1, total: count.value }),
 );
+const rowHeight = 31;
+const offsets = shallowRef<number[]>([]);
+const rowOffset = ref(0);
+const columnOffset = ref(0);
+function currentWindow(item: {
+  rowOffset?: number;
+  columnOffset?: number;
+}): boolean {
+  return (
+    (item.rowOffset ?? 0) === rowOffset.value &&
+    (item.columnOffset ?? 0) === columnOffset.value
+  );
+}
 function fail(): void {
   if (lifetime.signal.aborted || failed.value) return;
   clearTimeout(pending);
@@ -110,17 +120,14 @@ function requestVisibleSheet(): void {
   if (!name || failed.value || lifetime.signal.aborted) return;
   const asPrint = print.value;
   const current = table.value;
-  if (
-    !current ||
-    current.name !== name ||
-    current.print !== asPrint ||
-    (!asPrint && current.part !== page.value)
-  ) {
+  if (!current || current.name !== name || current.print !== asPrint) {
     table.value = undefined;
+    rowOffset.value = columnOffset.value = 0;
+    offsets.value = [];
     printPages.value = new Map();
     busy.value = true;
     scroll.value?.scrollTo(0, 0);
-  } else if (!asPrint) return;
+  } else if (!asPrint && currentWindow(current)) return;
   else if (printPages.value.size > 0) {
     const visible = new Set(visiblePages.value);
     const cache = new Map(printPages.value);
@@ -136,9 +143,22 @@ function requestVisibleSheet(): void {
         )
       : page.value;
   if (part === undefined) return;
-  requestOffice({ kind: "sheet", name, part, print: asPrint }, !!table.value);
+  requestOffice(
+    {
+      kind: "sheet",
+      name,
+      part,
+      print: asPrint,
+      rowOffset: rowOffset.value,
+      columnOffset: columnOffset.value,
+    },
+    !!table.value,
+  );
 }
-watch([sheet, page, print, visiblePages], requestVisibleSheet);
+watch(
+  [sheet, page, print, visiblePages, rowOffset, columnOffset],
+  requestVisibleSheet,
+);
 
 function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
   if (failed.value || lifetime.signal.aborted) return;
@@ -158,6 +178,7 @@ function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
     active.kind === "sheet" &&
     (active.name !== sheet.value ||
       active.print !== print.value ||
+      (!active.print && !currentWindow(active)) ||
       (active.print && table.value
         ? !visiblePages.value.includes(active.part)
         : active.part !== page.value))
@@ -184,7 +205,10 @@ function receiveOffice({ data }: MessageEvent<OfficePreviewResult>): void {
       table.value ??= { ...data, rows: [] };
       printPages.value = new Map(printPages.value).set(data.part, data);
       requestVisibleSheet();
-    } else table.value = data;
+    } else {
+      if (data.offsets) offsets.value = data.offsets;
+      table.value = data;
+    }
   }
   busy.value = false;
 }
@@ -237,7 +261,7 @@ onMounted(async () => {
     );
     worker.onmessage = receiveOffice;
     worker.onerror = fail;
-    requestOffice({ kind: props.kind, bytes });
+    requestOffice({ kind: props.kind, bytes, encoding: props.encoding });
   } catch {
     if (!lifetime.signal.aborted) fail();
   }
@@ -252,7 +276,22 @@ function selectSheet(name: string): void {
 
 function onScroll(): void {
   const area = scroll.value;
-  if (!area || busy.value || (sheet.value && !print.value)) return;
+  if (!area || busy.value) return;
+  if (sheet.value && !print.value) {
+    const sheetData = table.value;
+    if (!sheetData) return;
+    const top = Math.max(0, Math.floor(area.scrollTop / rowHeight));
+    rowOffset.value = Math.max(
+      0,
+      Math.min(sheetData.rowCount - 80, Math.floor(top / 16) * 16 - 16),
+    );
+    const col = offsets.value.findIndex((x) => x > area.scrollLeft) - 1;
+    columnOffset.value = Math.max(
+      0,
+      Math.min(offsets.value.length - 41, Math.floor(col / 8) * 8 - 8),
+    );
+    return;
+  }
   if (pdf.value || print.value) {
     // При изменении ширины браузер ограничивает смещение ещё до ResizeObserver.
     // Держим выбранную страницу, пока не пересчитается высота слайда.
@@ -474,25 +513,7 @@ onBeforeUnmount(() => {
           t("files.resultCard.noMatches")
         }}</span>
       </template>
-      <template v-if="count > 1">
-        <button
-          class="button"
-          type="button"
-          :disabled="busy || page === 0"
-          @click="jump(page - 1)"
-        >
-          {{ t("files.resultCard.previous") }}
-        </button>
-        <output aria-live="polite">{{ pageLabel }}</output>
-        <button
-          class="button"
-          type="button"
-          :disabled="busy || page + 1 >= count"
-          @click="jump(page + 1)"
-        >
-          {{ t("files.resultCard.next") }}
-        </button>
-      </template>
+      <output v-if="count > 1">{{ pageLabel }}</output>
     </div>
     <p v-if="failed" class="document-preview__status" role="status">
       {{ t("files.previewUnavailable") }}
@@ -504,6 +525,7 @@ onBeforeUnmount(() => {
       v-show="!failed && !busy"
       ref="scroll"
       class="document-preview__scroll"
+      :class="{ 'document-preview__scroll--grid': sheet && !print }"
       tabindex="0"
       @scroll.passive="onScroll"
     >
@@ -556,37 +578,28 @@ onBeforeUnmount(() => {
           </template>
         </section>
       </template>
+      <SheetWindow
+        v-else-if="!print && table?.columns.length"
+        :data="table"
+        :offsets="offsets"
+        :row-height="rowHeight"
+      />
       <div
         v-else-if="table?.columns.length"
-        :class="{ 'document-preview__stack': print }"
-        :style="
-          print
-            ? { width: pageWidth + 'px', height: count * pageStride + 'px' }
-            : undefined
-        "
+        class="document-preview__stack"
+        :style="{ width: pageWidth + 'px', height: count * pageStride + 'px' }"
       >
         <div
-          v-for="index in print ? visiblePages : [table.part]"
+          v-for="index in visiblePages"
           :key="index"
-          :class="{ 'document-preview__paper': print }"
-          :aria-label="
-            print
-              ? t('files.resultCard.page', { number: index + 1 })
-              : undefined
-          "
-          :style="
-            print
-              ? {
-                  top: index * pageStride + 'px',
-                  height: pageStride - 16 + 'px',
-                }
-              : undefined
-          "
+          class="document-preview__paper"
+          :aria-label="t('files.resultCard.page', { number: index + 1 })"
+          :style="{
+            top: index * pageStride + 'px',
+            height: pageStride - 16 + 'px',
+          }"
         >
-          <template
-            v-for="part in [print ? printPages.get(index) : table]"
-            :key="part?.part"
-          >
+          <template v-for="part in [printPages.get(index)]" :key="part?.part">
             <table v-if="part" class="document-preview__sheet">
               <thead>
                 <tr>
@@ -660,6 +673,9 @@ onBeforeUnmount(() => {
   min-width: 0;
   overflow: auto;
   padding: 16px;
+}
+.document-preview__scroll--grid {
+  padding: 0;
 }
 .document-preview__tools input {
   width: min(100%, 12rem);
