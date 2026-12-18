@@ -352,11 +352,12 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		}
 		streamWorker := worker
 		streamWorker.Permission = "platform.runtime.execution.artifact.stream"
-		checkDeliveryStream(t, ctx, service, streamWorker, lease, intent, content)
+		checkDeliveryStream(t, ctx, repository, streamWorker, lease, intent, content)
+		readService, trace := tracedLeaseReader(t, ctx, repository, queryRuntimeLeaseForUpdateSelectRuntimeLeasesOrganizationIdRef)
 		for _, purpose := range []string{"RESUME", "MODEL"} {
-			if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, purpose, []string{intent.NativeID}); err != nil {
-				t.Fatalf("authorize %s for the exact current coordinator: %v", purpose, err)
-			}
+			checkRuntimeLeaseUpdate(t, ctx, repository, trace, lease, 30*time.Second, nil, func(ctx context.Context) error {
+				return readService.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, purpose, []string{intent.NativeID})
+			})
 		}
 		if err := service.RecordSessionDelivery(ctx, recordWorker, lease, runtimecontract.SessionDeliveryReceipt{
 			Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "DELIVERED",

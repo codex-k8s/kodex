@@ -427,7 +427,7 @@ func TestRootRunCursorComponent(t *testing.T) {
 	})
 	t.Run("work-message-file-preflight-and-delivery", func(t *testing.T) {
 		childLease := claimComponentExecution(t, ctx, service, worker, children[0].Ref, "root-cursor-file-recipient")
-		testWorkMessageAttachments(t, ctx, pool, service, owner, worker, *root, children[0], lease, childLease, func() {
+		testWorkMessageAttachments(t, ctx, r, service, owner, worker, *root, children[0], lease, childLease, func() {
 			manager = *execute(command.ChangeAgentCapability, owner, "disable-file-capability",
 				command.AgentBindingInput{AgentRef: manager.Ref, BindingRef: "platform.artifact.manage", Enabled: false}, &manager.Version).Agent
 		})

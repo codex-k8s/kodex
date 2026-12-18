@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 
@@ -33,17 +34,48 @@ func (repository *Repository) AuthorizeSessionDeliveries(ctx context.Context, pr
 	if (purpose != "MODEL" && purpose != "RESUME") || !validWorkMessageNativeIDs(nativeIDs) {
 		return errs.ErrInvalid
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	current, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
-	if err != nil {
-		return err
-	}
-	defer rollbackWorkMessageTx(ctx, tx)
-	lease, err := repository.resolveDeliveryLease(ctx, tx, current, input)
-	if err != nil {
-		return err
-	}
+	return repository.checkDeliveryLease(ctx, principal, input, func(ctx context.Context, tx pgx.Tx, current scope, lease deliveryLease) error {
+		return repository.checkDeliveryBatch(ctx, tx, current, lease, purpose, nativeIDs)
+	})
+}
+
+// checkDeliveryLease retries only a failed lease lock after an acknowledged rollback. The five-second
+// budget covers all snapshots. The callback and commit execute at most once, including stream audit.
+// checkDeliveryLease повторяет только неудачную блокировку аренды после подтверждённого отката.
+// Пять секунд выделено на все снимки. Проверка и фиксация, включая аудит потока, выполняются однократно.
+func (repository *Repository) checkDeliveryLease(ctx context.Context, principal value.Principal, input command.LeaseInput, check func(context.Context, pgx.Tx, scope, deliveryLease) error) error {
+	_, err := retryAssistantLockedRead(ctx, func(ctx context.Context) (struct{}, error) {
+		current, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+		if err != nil {
+			return struct{}{}, err
+		}
+		lease, err := repository.resolveDeliveryLease(ctx, tx, current, input)
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			defer cancel()
+			if tx.Rollback(cleanup) != nil {
+				return struct{}{}, errs.ErrUnavailable
+			}
+			return struct{}{}, err
+		}
+		defer rollbackWorkMessageTx(ctx, tx)
+		if err := check(ctx, tx, current, lease); err != nil {
+			if errors.Is(err, errSerializableTransactionRetry) {
+				return struct{}{}, errs.ErrUnavailable
+			}
+			return struct{}{}, err
+		}
+		if tx.Commit(ctx) != nil {
+			return struct{}{}, errs.ErrUnavailable
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// checkDeliveryBatch revalidates the native IDs and every pinned attachment in one owner snapshot.
+// checkDeliveryBatch заново сверяет идентификаторы сообщений и все закреплённые вложения на одном снимке владельца.
+func (repository *Repository) checkDeliveryBatch(ctx context.Context, tx pgx.Tx, current scope, lease deliveryLease, purpose string, nativeIDs []string) error {
 	rows, err := tx.Query(ctx, workMessageAuthorizeNative, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "session_id": lease.sessionID, "lease_id": lease.leaseID,
 		"purpose": purpose, "native_ids": nativeIDs,
@@ -85,9 +117,6 @@ func (repository *Repository) AuthorizeSessionDeliveries(ctx context.Context, pr
 		} else if reason != "" {
 			return errs.ErrForbidden
 		}
-	}
-	if tx.Commit(ctx) != nil {
-		return errs.ErrUnavailable
 	}
 	return nil
 }

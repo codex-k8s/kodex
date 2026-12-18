@@ -19,7 +19,6 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // testActiveWorkMessageDelivery proves durable admission, frozen recipients, lease-scoped native
@@ -188,7 +187,7 @@ var workMessageReadCount string
 // exclusion and capability revocation after admission. The worker claims are actual owner leases.
 // testWorkMessageAttachments проверяет допуск, реальные байты, частичный отказ и отзыв
 // возможности после приёма. Claim исполнителей использует реальные аренды владельца.
-func testWorkMessageAttachments(t *testing.T, ctx context.Context, pool *pgxpool.Pool, service *platformservice.Service, owner, worker value.Principal,
+func testWorkMessageAttachments(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker value.Principal,
 	root, child entity.Run, active, activeChild map[string]any, revoke func(),
 ) {
 	t.Helper()
@@ -205,7 +204,7 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, pool *pgxpool
 		}
 		return finalizedAttachmentSetRef(t, ctx, service, owner, root.ProjectRef, "SESSION_TURN", key+"-set", file.Ref)
 	}
-	input := platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "STEER", SessionRefs: []string{root.SessionRef, child.SessionRef}}
+	input := platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "QUEUE", SessionRefs: []string{root.SessionRef, child.SessionRef}}
 	preflight := func(expectedRoot, expectedChild string) {
 		t.Helper()
 		result, err := service.PreflightWorkMessageAttachments(ctx, owner, value.Mutation{IdempotencyKey: "work-delivery-file-preflight"}, input)
@@ -258,7 +257,7 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, pool *pgxpool
 	assertReads := func(want int) {
 		t.Helper()
 		var count int
-		if err := pool.QueryRow(ctx, workMessageReadCount, file.Ref).Scan(&count); err != nil || count != want {
+		if err := repository.pool.QueryRow(ctx, workMessageReadCount, file.Ref).Scan(&count); err != nil || count != want {
 			t.Fatalf("delivery read audits: got %d, want %d, err=%v", count, want, err)
 		}
 	}
@@ -273,7 +272,7 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, pool *pgxpool
 		t.Fatal(err)
 	}
 	assertReads(0)
-	binding := checkDeliveryStream(t, ctx, service, streamWorker, activeLease(active), intent, content)
+	binding := checkDeliveryStream(t, ctx, repository, streamWorker, activeLease(active), intent, content)
 	assertReads(1)
 	deny := func(lease command.LeaseInput, b runtimecontract.SessionDeliveryArtifactBinding) {
 		t.Helper()
@@ -305,9 +304,18 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, pool *pgxpool
 	authorize := worker
 	authorize.Permission = "platform.runtime.session-deliveries.authorize"
 	modelIDs := []string{intent.NativeID}
-	if err := service.AuthorizeSessionDeliveries(ctx, authorize, activeLease(active), "MODEL", modelIDs); err != nil {
-		t.Fatalf("exact file pins were rejected before model dispatch: %v", err)
+	if err := service.RecordSessionDelivery(ctx, recordWorker, activeLease(active), runtimecontract.SessionDeliveryReceipt{
+		Ref: intent.Ref, NativeID: intent.NativeID, ClaimToken: intent.ClaimToken, State: "ADMITTED",
+	}); err != nil {
+		t.Fatal("queue did not enter WAIT_TASK", err)
 	}
+	readService, trace := tracedLeaseReader(t, ctx, repository, queryRuntimeLeaseForUpdateSelectRuntimeLeasesOrganizationIdRef)
+	model := func(ctx context.Context) error {
+		return readService.AuthorizeSessionDeliveries(ctx, authorize, activeLease(active), "MODEL", modelIDs)
+	}
+	checkRuntimeLeaseUpdate(t, ctx, repository, trace, activeLease(active), 30*time.Second, nil, model)
+	checkRuntimeLeaseUpdate(t, ctx, repository, trace, activeLease(active), -time.Second, errs.ErrForbidden, model)
+	assertReads(1)
 	if err := service.AuthorizeSessionDeliveries(ctx, authorize, activeLease(active), "RESUME", modelIDs); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("ordinary execution authorized a reopened inbox: %v", err)
 	}
@@ -446,13 +454,16 @@ func testWorkMessageRevocation(t *testing.T, ctx context.Context, service *platf
 
 // checkDeliveryStream proves the metadata-only claim resolves to the exact original bytes through the stream boundary.
 // checkDeliveryStream проверяет, что по метаданным квитанции поток возвращает байты исходной закреплённой ревизии.
-func checkDeliveryStream(t *testing.T, ctx context.Context, service *platformservice.Service, worker value.Principal, lease command.LeaseInput, intent *runtimecontract.SessionDeliveryIntent, content string) runtimecontract.SessionDeliveryArtifactBinding {
+func checkDeliveryStream(t *testing.T, ctx context.Context, repository *Repository, worker value.Principal, lease command.LeaseInput, intent *runtimecontract.SessionDeliveryIntent, content string) runtimecontract.SessionDeliveryArtifactBinding {
 	t.Helper()
 	binding := runtimecontract.SessionDeliveryArtifactBinding{DeliveryRef: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, Attachment: intent.Attachments[0]}
-	transfer, err := service.OpenSessionDeliveryArtifact(ctx, worker, lease, binding)
-	if err != nil {
-		t.Fatal("stream admission denied", err)
-	}
+	service, trace := tracedLeaseReader(t, ctx, repository, queryRuntimeLeaseForUpdateSelectRuntimeLeasesOrganizationIdRef)
+	var transfer platformrepo.DeliveryArtifactTransfer
+	checkRuntimeLeaseUpdate(t, ctx, repository, trace, lease, 30*time.Second, nil, func(ctx context.Context) error {
+		var err error
+		transfer, err = service.OpenSessionDeliveryArtifact(ctx, worker, lease, binding)
+		return err
+	})
 	h := sha256.New()
 	size, err := io.Copy(h, transfer.Reader)
 	closeErr := transfer.Reader.Close()
@@ -461,8 +472,6 @@ func checkDeliveryStream(t *testing.T, ctx context.Context, service *platformser
 		transfer.Artifact.ProjectRef == "" || transfer.Artifact.Digest != "sha256:"+binding.Attachment.SHA256 {
 		t.Fatal("wrong streamed revision or digest")
 	}
-	if err := transfer.Confirm(ctx); err != nil {
-		t.Fatal("fresh claim rejected at completion", err)
-	}
+	checkRuntimeLeaseUpdate(t, ctx, repository, trace, lease, 30*time.Second, nil, transfer.Confirm)
 	return binding
 }

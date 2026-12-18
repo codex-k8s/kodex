@@ -2037,14 +2037,12 @@ func decodeStoredRuntimeEnvironment(rawValues, rawSecrets []byte, values *[]runt
 	return nil
 }
 
-// lease reads the exact tenant/lease projection with optional row locking and checks fence hash,
-// generation, CLAIMED state and application-clock expiry. Any read error maps to NotFound; only
-// now strictly after expiry is rejected. It returns internal locators without checking fresh root
-// authority, deadline or workload ownership here.
-// lease читает точную tenant/lease projection с необязательной блокировкой строки и сверяет fence
-// hash, generation, CLAIMED state и expiry по часам приложения. Любая read error даёт NotFound;
-// отклоняется лишь now строго после expiry. Возвращает внутренние locators без проверки свежих
-// root authority, deadline либо workload ownership здесь.
+// lease checks the exact tenant, fence, generation, CLAIMED state and expiry. Only a missing row
+// maps to NotFound. A serialization conflict on renewal is unavailable, with a safe marker for
+// callers that can retry the whole read after a proven rollback.
+// lease проверяет организацию, ограждение, поколение, состояние CLAIMED и срок. Только отсутствие
+// строки даёт NotFound. Конфликт с продлением означает недоступность и помечается для тех путей,
+// где можно повторить всё чтение после подтверждённого отката.
 func (repository *Repository) lease(ctx context.Context, tx pgx.Tx, scope scope, payload command.LeaseInput, lock bool) (map[string]any, error) {
 	leaseQuery := queryRuntimeLeaseSelectRuntimeLeasesOrganizationIdRef
 	if lock {
@@ -2054,8 +2052,11 @@ func (repository *Repository) lease(ctx context.Context, tx pgx.Tx, scope scope,
 	var generation int64
 	var expiresAt time.Time
 	err := tx.QueryRow(ctx, leaseQuery, scope.organizationID, payload.LeaseRef).Scan(&leaseID, &runID, &nodeID, &rootRunID, &projectID, &projectRef, &runRef, &nodeRef, &storedDigest, &generation, &state, &expiresAt, &turnRef, &runtimeRevisionID)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) && !accessInfrastructureFailure(err) {
 		return nil, errs.ErrNotFound
+	}
+	if err != nil {
+		return nil, assistantLockedReadError(err, errs.ErrUnavailable)
 	}
 	digest := sha256.Sum256([]byte(payload.Fence))
 	if storedDigest != hex.EncodeToString(digest[:]) || generation != payload.Generation || state != "CLAIMED" || time.Now().After(expiresAt) {

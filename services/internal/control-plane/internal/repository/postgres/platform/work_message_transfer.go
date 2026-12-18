@@ -4,7 +4,6 @@ import (
 	"context"
 	_ "embed"
 	"errors"
-	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -56,21 +55,25 @@ func (repository *Repository) OpenSessionDeliveryArtifact(ctx context.Context, p
 // authorizeDeliveryTransfer удерживает блокировки исполнителя и доставки только на время проверки.
 // Для восстановления нужны допуски модели и возобновления. Чтение фиксируется только после сверки исходной ревизии в конце потока.
 func (repository *Repository) authorizeDeliveryTransfer(ctx context.Context, principal value.Principal, input command.LeaseInput, binding runtimecontract.SessionDeliveryArtifactBinding, completed *workMessageAttachmentFile) (workMessageAttachmentFile, error) {
+	var file workMessageAttachmentFile
+	err := repository.checkDeliveryLease(ctx, principal, input, func(ctx context.Context, tx pgx.Tx, current scope, lease deliveryLease) error {
+		var err error
+		file, err = repository.checkDeliveryTransfer(ctx, tx, current, lease, input.Generation, binding, completed)
+		return err
+	})
+	if err != nil {
+		return workMessageAttachmentFile{}, err
+	}
+	return file, nil
+}
+
+// checkDeliveryTransfer resolves a single exact claim and audits completion in the same locked snapshot.
+// checkDeliveryTransfer разрешает точную квитанцию и фиксирует завершение в том же заблокированном снимке.
+func (repository *Repository) checkDeliveryTransfer(ctx context.Context, tx pgx.Tx, current scope, lease deliveryLease, generation int64, binding runtimecontract.SessionDeliveryArtifactBinding, completed *workMessageAttachmentFile) (workMessageAttachmentFile, error) {
 	var zero workMessageAttachmentFile
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	current, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
-	if err != nil {
-		return zero, err
-	}
-	defer rollbackWorkMessageTx(ctx, tx)
-	lease, err := repository.resolveDeliveryLease(ctx, tx, current, input)
-	if err != nil {
-		return zero, err
-	}
 	var recoverInbox bool
-	err = tx.QueryRow(ctx, workMessageTransferClaim, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "session_id": lease.sessionID, "lease_id": lease.leaseID, "generation": input.Generation,
+	err := tx.QueryRow(ctx, workMessageTransferClaim, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "session_id": lease.sessionID, "lease_id": lease.leaseID, "generation": generation,
 		"delivery_ref": binding.DeliveryRef, "claim_token": binding.ClaimToken, "native_id": binding.NativeID,
 	}).Scan(&recoverInbox)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -132,9 +135,6 @@ func (repository *Repository) authorizeDeliveryTransfer(ctx context.Context, pri
 			if err != nil || tag.RowsAffected() != 1 {
 				return zero, errs.ErrUnavailable
 			}
-		}
-		if tx.Commit(ctx) != nil {
-			return zero, errs.ErrUnavailable
 		}
 		return file, nil
 	}
