@@ -5189,6 +5189,8 @@ const ru = {
     chatHint: "Добавить оригиналы файлов до 512 МиБ суммарно. {formats}",
     activeHint:
       "К сообщению можно приложить до 8 файлов общим объёмом до 8 МиБ. {formats}",
+    limitBlocked: "Загрузка приостановлена",
+    excess: "Лимит превышен на {size}",
     activeLimit:
       "К сообщению можно приложить до 8 файлов общим объёмом до 8 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
     uploadTimeout:
@@ -11261,6 +11263,8 @@ const en = {
     dropHint: "or drag them here",
     chatHint: "Attach original files up to 512 MiB in total. {formats}",
     activeHint: "Attach up to 8 files, 8 MiB in total. {formats}",
+    limitBlocked: "Upload paused",
+    excess: "{size} over the limit",
     activeLimit:
       "Attach up to 8 files, 8 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
     uploadTimeout:

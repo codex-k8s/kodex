@@ -9,6 +9,7 @@ import {
   attachmentComposerState,
   attachmentQueueState,
   createAttachmentUploadQueue,
+  formatAttachmentSize,
   stageAttachments,
   type AttachmentUploadRequest,
   type AttachmentUploadQueueItem,
@@ -39,6 +40,24 @@ async function flushQueue(): Promise<void> {
 }
 
 describe("attachment composer model", () => {
+  it.each(["ru", "en"])(
+    "различает превышение даже на один байт (%s)",
+    (locale) => {
+      const limits = attachmentLimits("SESSION_TURN", false);
+      const selection = attachmentComposerState(
+        attachmentQueueState(
+          stageAttachments([], [file("single.xls", limits.bytes + 1)]),
+        ),
+        [],
+        limits,
+      );
+      expect(selection.overLimit).toBe(true);
+      expect(selection.ready).toBe(false);
+      expect(
+        formatAttachmentSize(selection.totalBytes - limits.bytes, locale),
+      ).toMatch(/^1\D/);
+    },
+  );
   it("принимает оригиналы документов и изображений, отклоняет пустые файлы и неподдерживаемые форматы", () => {
     for (const extension of [
       "PDF",

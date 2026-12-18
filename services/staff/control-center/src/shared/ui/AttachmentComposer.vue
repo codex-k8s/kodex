@@ -949,7 +949,11 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           />
           <small>
             {{ formatAttachmentSize(item.size, locale) }} ·
-            {{ t(`attachments.states.${item.state}`) }}
+            {{
+              state.overLimit && item.state === "QUEUED"
+                ? t("attachments.limitBlocked")
+                : t(`attachments.states.${item.state}`)
+            }}
           </small>
           <span v-if="item.error" class="attachment-composer__error">
             {{ item.error }}
@@ -1011,7 +1015,14 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           })
         }}
       </span>
-      <span>
+      <span v-if="state.totalBytes > limits.bytes">
+        {{
+          t("attachments.excess", {
+            size: formatAttachmentSize(state.totalBytes - limits.bytes, locale),
+          })
+        }}
+      </span>
+      <span v-else>
         {{ formatAttachmentSize(state.totalBytes, locale) }} /
         {{ formatAttachmentSize(limits.bytes, locale) }}
       </span>
