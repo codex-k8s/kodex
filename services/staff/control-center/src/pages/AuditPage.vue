@@ -128,8 +128,13 @@ function loadSelectedProject(): void {
 }
 
 useCursorInfiniteScroll({
+  cursor: () => platform.auditNextPageToken,
   sentinel,
-  enabled: () => hasMore.value && !loadingMore.value,
+  enabled: () =>
+    !platform.problems.auditMore &&
+    !platform.loading.audit &&
+    hasMore.value &&
+    !loadingMore.value,
   loadMore,
 });
 

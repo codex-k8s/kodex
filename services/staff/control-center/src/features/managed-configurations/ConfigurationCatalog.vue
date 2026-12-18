@@ -201,6 +201,7 @@ onBeforeUnmount(() => {
   generation += 1;
 });
 useCursorInfiniteScroll({
+  cursor: nextPageToken,
   root: list,
   sentinel,
   enabled: () =>

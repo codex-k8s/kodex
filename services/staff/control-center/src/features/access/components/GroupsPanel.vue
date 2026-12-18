@@ -18,7 +18,7 @@ const props = defineProps<{
   bindingsUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
 }>();
 const emit = defineEmits<{
   search: [query: string, pageSize: number];
@@ -36,7 +36,9 @@ const pageSize = useAccessCursorList({
   itemSelector: ".group-table__row",
   itemCount: () => props.groups.length,
   estimatedItemHeight: 62,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: (size) => emit("more", query.value.trim(), size),
 });
 const searchScheduler = createSearchScheduler((value) =>
@@ -215,7 +217,7 @@ watch(
           </template>
         </aside>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>

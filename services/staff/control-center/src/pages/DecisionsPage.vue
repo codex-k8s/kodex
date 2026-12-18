@@ -166,6 +166,7 @@ function loadCatalog(more = false): Promise<void> {
   );
 }
 useCursorInfiniteScroll({
+  cursor: catalog.pageToken,
   root: decisionListRoot,
   sentinel: decisionListSentinel,
   enabled: () =>

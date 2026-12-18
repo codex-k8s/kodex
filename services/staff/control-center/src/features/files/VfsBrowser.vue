@@ -415,9 +415,11 @@ function open(node: VfsNode): void {
   query.value = "";
 }
 useCursorInfiniteScroll({
+  cursor: nextPageToken,
   root: scrollRoot,
   sentinel,
-  enabled: () => Boolean(nextPageToken.value) && !loading.value,
+  enabled: () =>
+    !problem.value && Boolean(nextPageToken.value) && !loading.value,
   loadMore: () => load(true),
 });
 watch(

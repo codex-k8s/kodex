@@ -129,10 +129,14 @@ onBeforeUnmount(() => {
   stop();
 });
 useCursorInfiniteScroll({
+  cursor: () => page.value?.nextPageToken,
   root: itemList,
   sentinel,
   enabled: () =>
-    Boolean(page.value?.nextPageToken) && !loading.value && !props.busy,
+    !problem.value &&
+    Boolean(page.value?.nextPageToken) &&
+    !loading.value &&
+    !props.busy,
   loadMore: () => load(true),
 });
 </script>

@@ -257,9 +257,12 @@ const revisionPageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 useCursorInfiniteScroll({
+  cursor: () => recipe.value && store.revisionNextPageToken[recipe.value.ref],
+  contextKey: () => recipe.value?.ref ?? "",
   root: revisionRoot,
   sentinel: revisionSentinel,
   enabled: () =>
+    !store.problem &&
     Boolean(recipe.value && store.revisionNextPageToken[recipe.value.ref]) &&
     !store.loadingDetail &&
     !store.loadingMoreRevisions,

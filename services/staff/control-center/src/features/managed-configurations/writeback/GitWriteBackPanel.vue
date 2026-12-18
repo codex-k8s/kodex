@@ -71,9 +71,11 @@ const blocked = computed(
     state.value.signal.aborted,
 );
 useCursorInfiniteScroll({
+  cursor: () => state.value?.cursor,
   root: historyRoot,
   sentinel: historySentinel,
-  enabled: () => Boolean(state.value?.cursor) && !blocked.value,
+  enabled: () =>
+    !state.value?.problem && Boolean(state.value?.cursor) && !blocked.value,
   loadMore: () => state.value?.history(true, historyPageSize.value),
 });
 const reason = computed(() => preparationReason(props.configuration));

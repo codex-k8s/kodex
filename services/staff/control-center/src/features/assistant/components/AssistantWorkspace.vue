@@ -979,6 +979,7 @@ for (const [root, sentinel, visible] of [
   ],
 ] as const) {
   useCursorInfiniteScroll({
+    cursor: () => store.nextPageToken,
     root,
     sentinel,
     enabled: () =>

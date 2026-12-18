@@ -28,7 +28,7 @@ const agent: Agent = {
 };
 
 describe("AgentCatalog", () => {
-  it("показывает серверный query и доступный fallback cursor-подгрузки", async () => {
+  it("показывает серверный query и метку подгрузки при прокрутке", async () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: "/:pathMatch(.*)*", component: { render: () => null } }],
@@ -42,7 +42,7 @@ describe("AgentCatalog", () => {
           projectRef: "project_sales",
           query: "аналитик",
           pageSize: 20,
-          hasMore: true,
+          nextPageToken: "next",
           loadingMore: false,
         }),
     });

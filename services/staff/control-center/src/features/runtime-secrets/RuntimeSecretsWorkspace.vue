@@ -153,9 +153,11 @@ async function retryCatalog(): Promise<void> {
 }
 
 useCursorInfiniteScroll({
+  cursor: () => store.nextPageToken,
   root: scrollRoot,
   sentinel,
-  enabled: () => store.hasMore && !store.loading && !store.loadingMore,
+  enabled: () =>
+    !store.problem && store.hasMore && !store.loading && !store.loadingMore,
   loadMore: () => store.loadMore(pageSize.value),
 });
 

@@ -146,6 +146,7 @@ const loader: AsyncEntityLoader<PickerEntry> = async (request) => {
 
 const {
   hasMore,
+  nextCursor,
   initialLoading,
   items,
   total,
@@ -303,6 +304,7 @@ watch(
 );
 onScopeDispose(() => resizeObserver?.disconnect());
 useCursorInfiniteScroll({
+  cursor: nextCursor,
   root: list,
   sentinel,
   enabled: infiniteScrollEnabled,

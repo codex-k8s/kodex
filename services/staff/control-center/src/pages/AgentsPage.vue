@@ -123,6 +123,7 @@ watch(
 
 watch(projectRef, () => {
   dialog.value = false;
+  catalogQuery.value = "";
 });
 watch(catalogQuery, (value) => {
   if (searchTimer !== undefined) window.clearTimeout(searchTimer);
@@ -211,7 +212,12 @@ onBeforeUnmount(() => {
         v-model:page-size="pageSize"
         :agents="list"
         :project-ref="projectRef"
-        :has-more="catalog.hasMore"
+        :next-page-token="
+          catalog.projectRef === projectRef &&
+          catalog.query === catalogQuery.trim()
+            ? catalog.nextPageToken
+            : undefined
+        "
         :loading-more="catalog.loadingMore"
         @load-more="catalog.loadMore(pageSize)"
       />

@@ -154,6 +154,7 @@ onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
 });
 useCursorInfiniteScroll({
+  cursor: cursor,
   root: scrollRoot,
   sentinel,
   enabled: () => Boolean(cursor.value) && !loading.value && !problem.value,

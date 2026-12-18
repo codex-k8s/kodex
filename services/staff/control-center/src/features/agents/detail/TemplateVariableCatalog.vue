@@ -67,6 +67,7 @@ const loader: ReturnType<typeof createTemplateVariableLoader> = (request) =>
       });
 const {
   hasMore,
+  nextCursor,
   items,
   loadMore,
   loadMoreError,
@@ -121,6 +122,7 @@ const groups = computed(() =>
 watch(activeScope, () => refresh(), { flush: "sync" });
 
 useCursorInfiniteScroll({
+  cursor: nextCursor,
   root: list,
   sentinel,
   enabled: () => hasMore.value && !loadingMore.value && !loadMoreError.value,

@@ -104,6 +104,7 @@ const pageSize = useAdaptiveCursorPageSize({
 });
 
 useCursorInfiniteScroll({
+  cursor: pageToken,
   root: scrollRoot,
   sentinel,
   enabled: () =>
@@ -202,6 +203,7 @@ function applyRealtimeSnapshot(): void {
   generation += 1;
   cursors.clear();
   const snapshot = platform.realtimeSnapshot("PROJECT");
+  pageToken.value = undefined;
   items.value = trashMode.value
     ? platform.projectTrashList
     : platform.projectList;

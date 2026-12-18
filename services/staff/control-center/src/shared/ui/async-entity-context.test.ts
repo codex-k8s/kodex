@@ -225,6 +225,65 @@ describe("смена контекста async selector", () => {
     expect(collection.total.value).toBeUndefined();
     scope.stop();
   });
+  it("один раз запрашивает курсор при ошибке, цикле и позднем пересечении", async () => {
+    const callbacks: IntersectionObserverCallback[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          callbacks.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const enabled = ref(true);
+    const cursor = ref("a");
+    const contextKey = ref("first");
+    const loadMore = vi.fn();
+    const scope = effectScope();
+    scope.run(() =>
+      useCursorInfiniteScroll({
+        sentinel: shallowRef({} as Element),
+        enabled,
+        cursor,
+        contextKey,
+        loadMore,
+      }),
+    );
+    const intersect = () =>
+      callbacks.at(-1)?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    intersect();
+    intersect();
+    enabled.value = false;
+    await nextTick();
+    enabled.value = true;
+    await nextTick();
+    intersect();
+    expect(loadMore).toHaveBeenCalledOnce();
+    cursor.value = "b";
+    intersect();
+    await nextTick();
+    intersect();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    cursor.value = "a";
+    await nextTick();
+    intersect();
+    contextKey.value = "second";
+    intersect();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    await nextTick();
+    intersect();
+    cursor.value = "";
+    cursor.value = "a";
+    await nextTick();
+    intersect();
+    expect(loadMore).toHaveBeenCalledTimes(4);
+    scope.stop();
+  });
   it("наблюдает уже установленный sentinel и не читает скрытую историю", async () => {
     const callbacks: IntersectionObserverCallback[] = [];
     const roots: (Element | Document | null)[] = [];

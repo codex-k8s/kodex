@@ -20,7 +20,7 @@ const props = defineProps<{
   agentsByProject: Record<string, Agent[]>;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
 }>();
 const { t } = useI18n();
 const emit = defineEmits<{
@@ -52,7 +52,9 @@ const pageSize = useAdaptiveCursorPageSize({
 useCursorInfiniteScroll({
   root: listRoot,
   sentinel,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: () =>
     emit(
       "more",
@@ -286,7 +288,7 @@ function isDirect(binding: AccessBinding): boolean {
           </div>
         </article>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>

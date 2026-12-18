@@ -384,12 +384,17 @@ const boundAgentPageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 useCursorInfiniteScroll({
+  cursor: () =>
+    current.value && runtime.environmentAgentCursors[current.value.ref],
+  contextKey: () => current.value?.ref ?? "",
   root: boundAgentList,
   sentinel: boundAgentSentinel,
   enabled: () =>
+    !runtime.problems[`environment-agents:${current.value?.ref ?? ""}`] &&
     Boolean(
       current.value && runtime.environmentAgentCursors[current.value.ref],
-    ) && !runtime.loading[`environment-agents:${current.value?.ref ?? ""}`],
+    ) &&
+    !runtime.loading[`environment-agents:${current.value?.ref ?? ""}`],
   loadMore: () =>
     current.value &&
     runtime.loadEnvironmentAgents(
@@ -1311,12 +1316,17 @@ async function remove(): Promise<void> {
 }
 
 useCursorInfiniteScroll({
+  cursor: () =>
+    environmentRef.value &&
+    runtime.environmentVersionCursors[environmentRef.value],
+  contextKey: () => environmentRef.value ?? "",
   root: versionList,
   sentinel: versionSentinel,
   enabled: () => {
     const ref = environmentRef.value;
     return Boolean(
       ref &&
+      !runtime.problems[`environment-versions:${ref}`] &&
       runtime.environmentVersionCursors[ref] &&
       !runtime.loading[`environment-versions:${ref}`],
     );

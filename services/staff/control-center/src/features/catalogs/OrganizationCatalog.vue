@@ -80,6 +80,7 @@ const pageSize = useAdaptiveCursorPageSize({
   estimatedColumns: 1,
 });
 useCursorInfiniteScroll({
+  cursor: pageToken,
   sentinel,
   enabled: () => Boolean(pageToken.value) && !loading.value && !problem.value,
   loadMore: () => load(true),

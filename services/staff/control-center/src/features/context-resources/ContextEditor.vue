@@ -376,10 +376,14 @@ async function loadHistory(more = false): Promise<void> {
   }
 }
 useCursorInfiniteScroll({
+  cursor: historyCursor,
   root: historyList,
   sentinel: historySentinel,
   enabled: () =>
-    historyOpen.value && Boolean(historyCursor.value) && !historyLoading.value,
+    !historyProblem.value &&
+    historyOpen.value &&
+    Boolean(historyCursor.value) &&
+    !historyLoading.value,
   loadMore: () => loadHistory(true),
 });
 

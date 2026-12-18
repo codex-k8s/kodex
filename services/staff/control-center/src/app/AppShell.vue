@@ -139,12 +139,15 @@ const realtimeStarted = ref(false);
 const searchCoordinator = new SearchCoordinator();
 
 useCursorInfiniteScroll({
+  cursor: () => platform.searchNextPageToken,
+  contextKey: () => platform.searchQuery,
   root: searchResultsRoot,
   sentinel: searchSentinel,
   enabled: () =>
+    !platform.problems.search &&
     searchOpen.value &&
     Boolean(platform.searchNextPageToken) &&
-    !platform.loading.search &&
+    !searchPending.value &&
     !platform.loading.searchMore &&
     !platform.problems.searchMore,
   loadMore: () => platform.loadMoreSearch(searchPageSize.value),

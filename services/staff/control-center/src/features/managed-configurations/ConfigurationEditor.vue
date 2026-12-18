@@ -570,9 +570,11 @@ async function load(more = false): Promise<void> {
   });
 }
 useCursorInfiniteScroll({
+  cursor: pageToken,
   root: historyList,
   sentinel: historySentinel,
   enabled: () =>
+    !problem.value &&
     historyOpen.value &&
     Boolean(pageToken.value) &&
     !busy.value &&
@@ -580,9 +582,11 @@ useCursorInfiniteScroll({
   loadMore: () => load(true),
 });
 useCursorInfiniteScroll({
+  cursor: pageToken,
   root: diffList,
   sentinel: diffSentinel,
   enabled: () =>
+    !problem.value &&
     diffOpen.value &&
     Boolean(pageToken.value) &&
     !busy.value &&
@@ -590,9 +594,11 @@ useCursorInfiniteScroll({
   loadMore: () => load(true),
 });
 useCursorInfiniteScroll({
+  cursor: () => impactValue.value?.nextPageToken,
   root: impactList,
   sentinel: impactSentinel,
   enabled: () =>
+    !impactProblem.value &&
     impactOpen.value &&
     Boolean(impactValue.value?.nextPageToken) &&
     !impactLoading.value &&

@@ -279,6 +279,7 @@ async function refresh(more = false): Promise<void> {
 }
 
 useCursorInfiniteScroll({
+  cursor: () => page.value?.nextPageToken,
   root: impactList,
   sentinel: impactSentinel,
   enabled: () =>

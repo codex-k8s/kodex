@@ -153,9 +153,11 @@ onBeforeUnmount(() => {
   clearTimeout(timer);
 });
 useCursorInfiniteScroll({
+  cursor: () => page.value?.nextPageToken,
   root: rows,
   sentinel,
-  enabled: () => Boolean(page.value?.nextPageToken) && !loading.value,
+  enabled: () =>
+    !problem.value && Boolean(page.value?.nextPageToken) && !loading.value,
   loadMore: () => load(true),
 });
 </script>

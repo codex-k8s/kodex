@@ -20,7 +20,7 @@ const props = defineProps<{
   permissionRegistryUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
 }>();
 const emit = defineEmits<{
   create: [];
@@ -45,7 +45,9 @@ const pageSize = useAccessCursorList({
   itemSelector: ".role-table__row",
   itemCount: () => props.roles.length,
   estimatedItemHeight: 60,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: (size) => emit("more", query.value.trim(), size),
 });
 const searchScheduler = createSearchScheduler((value) =>
@@ -332,7 +334,7 @@ watch(
           </template>
         </aside>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>

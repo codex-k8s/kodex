@@ -11,6 +11,7 @@ interface AccessCursorListOptions {
   itemCount: () => number;
   estimatedItemHeight: number;
   enabled: () => boolean;
+  cursor: () => string | undefined;
   loadMore: (pageSize: number) => void;
 }
 
@@ -27,6 +28,7 @@ export function useAccessCursorList(options: AccessCursorListOptions) {
     root: options.listRoot,
     sentinel: options.sentinel,
     enabled: options.enabled,
+    cursor: options.cursor,
     loadMore: () => options.loadMore(pageSize.value),
   });
   return pageSize;

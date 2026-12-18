@@ -678,9 +678,14 @@ const infiniteScrollContext = computed(() =>
   ]),
 );
 useCursorInfiniteScroll({
+  cursor: collection.nextCursor,
   root: scrollRoot,
   sentinel,
-  enabled: hasMore,
+  enabled: () =>
+    hasMore.value &&
+    !initialLoading.value &&
+    !loadingMore.value &&
+    !listProblem.value,
   contextKey: infiniteScrollContext,
   loadMore,
 });

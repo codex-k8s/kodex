@@ -67,6 +67,8 @@ const canLoadMore = computed(
   () => settled.value && Boolean(store.projectNextPageToken[scopeKey.value]),
 );
 useCursorInfiniteScroll({
+  cursor: () => store.projectNextPageToken[scopeKey.value],
+  contextKey: scopeKey,
   sentinel,
   enabled: canLoadMore,
   loadMore: () =>

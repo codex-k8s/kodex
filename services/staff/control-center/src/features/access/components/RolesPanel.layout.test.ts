@@ -69,7 +69,7 @@ describe("RolesPanel", () => {
         h(RolesPanel, {
           roles: [role],
           permissions: [],
-          hasMore: false,
+          nextPageToken: "",
         }),
     });
     app.use(

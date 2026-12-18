@@ -109,18 +109,24 @@ const showEmpty = computed(
 );
 const canLoadMore = computed(() => settled.value && Boolean(cursor.value));
 useCursorInfiniteScroll({
+  cursor: cursor,
   root: scrollRoot,
   sentinel,
   enabled: canLoadMore,
   loadMore: () => load(false),
 });
 useCursorInfiniteScroll({
+  cursor: () =>
+    selected.value && runtime.environmentAgentCursors[selected.value.ref],
+  contextKey: () => selected.value?.ref ?? "",
   root: agentList,
   sentinel: agentSentinel,
   enabled: () =>
+    !runtime.problems[`environment-agents:${selected.value?.ref ?? ""}`] &&
     Boolean(
       selected.value && runtime.environmentAgentCursors[selected.value.ref],
-    ) && !runtime.loading[`environment-agents:${selected.value?.ref ?? ""}`],
+    ) &&
+    !runtime.loading[`environment-agents:${selected.value?.ref ?? ""}`],
   loadMore: () =>
     selected.value &&
     runtime.loadEnvironmentAgents(

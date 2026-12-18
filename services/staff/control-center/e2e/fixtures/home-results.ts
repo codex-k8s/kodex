@@ -153,11 +153,7 @@ export async function checkHomeResults(
     fileCard.getByRole("link", { name: "Все файлы", exact: true }),
   ).toHaveAttribute("href", "/files");
   await runCard.getByRole("link", { name: "Все запуски", exact: true }).click();
-  await expect(page.locator(".run-table__row")).toHaveCount(30);
-  await page
-    .locator(".runs-board")
-    .getByRole("button", { name: "Показать ещё" })
-    .click();
+  await page.locator(".run-table__row").nth(29).scrollIntoViewIfNeeded();
   await expect(page.locator(".run-table__row")).toHaveCount(31);
   await page.goto("/");
   await expect(fileCard.locator("header > span")).toHaveText("6");

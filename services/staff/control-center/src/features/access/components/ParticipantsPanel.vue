@@ -35,7 +35,7 @@ const props = defineProps<{
   projectMembershipsUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
   mutationBusy?: boolean;
 }>();
 const emit = defineEmits<{
@@ -60,7 +60,9 @@ const pageSize = useAccessCursorList({
   itemSelector: ".access-table__row",
   itemCount: () => props.subjects.length,
   estimatedItemHeight: 88,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: (size) => emit("more", query.value.trim(), size),
 });
 
@@ -491,7 +493,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
           <p v-else class="muted">{{ $t("access.participants.selectHint") }}</p>
         </aside>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>
