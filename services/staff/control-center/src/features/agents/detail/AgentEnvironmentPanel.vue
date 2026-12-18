@@ -152,8 +152,9 @@ const webReadStatus = computed(() => {
   }
   const { mode, rules } = environment.currentVersion.policy.network.webAccess;
   if (
-    mode !== "ALLOWLIST_READ_ONLY" ||
-    !rules.some((rule) => rule.httpMethods.includes("GET"))
+    mode === "NONE" ||
+    (mode.startsWith("ALLOWLIST") &&
+      !rules.some((rule) => rule.httpMethods.includes("GET")))
   ) {
     return { badge: "DISABLED", reason: "getRuleRequired" } as const;
   }
@@ -501,6 +502,19 @@ onBeforeUnmount(() => {
             />
           </div>
           <p>{{ $t(`runtime.managedWebRead.${webReadStatus.reason}`) }}</p>
+          <p
+            v-if="
+              view.environment.currentVersion.policy.network.webAccess
+                .excludedDomains?.length
+            "
+          >
+            {{ $t("runtime.exclusions") }} ·
+            {{
+              view.environment.currentVersion.policy.network.webAccess.excludedDomains.join(
+                ", ",
+              )
+            }}
+          </p>
         </section>
         <section
           v-if="

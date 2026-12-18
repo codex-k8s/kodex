@@ -437,6 +437,20 @@ function openSection(section: EditorSection): void {
   activeSection.value = section;
 }
 
+async function showCommandMode() {
+  openSection("POLICY");
+  await nextTick();
+
+  const selector =
+    document.querySelector<HTMLElement>(
+      '#environment-panel-policy [name="workspace-command-mode"]',
+    ) ??
+    document.querySelector<HTMLElement>(
+      "#environment-panel-policy .managed-workspace-option input",
+    );
+  selector?.scrollIntoView({ block: "center" });
+  selector?.focus({ preventScroll: true });
+}
 async function moveSection(event: KeyboardEvent, index: number): Promise<void> {
   const last = sections.length - 1;
   let next = index;
@@ -524,6 +538,9 @@ function applyRestoredInput(value: RuntimeEnvironmentInput): void {
     networkDestinations: [...value.policy.networkDestinations],
     webAccess: {
       mode: value.policy.webAccess.mode,
+      ...(value.policy.webAccess.excludedDomains?.length
+        ? { excludedDomains: [...value.policy.webAccess.excludedDomains] }
+        : {}),
       rules: value.policy.webAccess.rules.map((item) => ({
         ...item,
         httpMethods: [...item.httpMethods],
@@ -1806,6 +1823,13 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
+                <button
+                  type="button"
+                  class="button button--secondary command-settings"
+                  @click="showCommandMode"
+                >
+                  {{ $t("runtime.configureCommands") }}
+                </button>
                 <RuntimeEnvironmentToolsEditor
                   v-if="!imageProblem"
                   :expanded-mode="expandedCommandMode"
@@ -1891,7 +1915,15 @@ onBeforeUnmount(() => {
                   <div class="section-header">
                     <div>
                       <h3>{{ $t("runtime.effectivePolicyPreview") }}</h3>
-                      <p>{{ $t("runtime.effectivePolicyPreviewHelp") }}</p>
+                      <p>
+                        {{
+                          $t(
+                            publishedPolicy
+                              ? "runtime.publishedPolicyHelp"
+                              : "runtime.effectivePolicyPreviewHelp",
+                          )
+                        }}
+                      </p>
                     </div>
                     <StatusBadge
                       :state="publishedPolicy ? 'PUBLISHED' : 'DRAFT'"
@@ -1914,6 +1946,31 @@ onBeforeUnmount(() => {
                       <div>
                         <dt>{{ $t("runtime.kubernetesNamespace") }}</dt>
                         <dd><code>kodex-runtime</code></dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.webAccessMode") }}</dt>
+                        <dd>
+                          {{
+                            $t(
+                              `runtime.webAccessModeLabel.${publishedPolicy.network.webAccess.mode}`,
+                            )
+                          }}
+                        </dd>
+                      </div>
+                      <div
+                        v-if="
+                          publishedPolicy.network.webAccess.excludedDomains
+                            ?.length
+                        "
+                      >
+                        <dt>{{ $t("runtime.exclusions") }}</dt>
+                        <dd>
+                          {{
+                            publishedPolicy.network.webAccess.excludedDomains.join(
+                              ", ",
+                            )
+                          }}
+                        </dd>
                       </div>
                       <div>
                         <dt>{{ $t("runtime.effectiveEgressRules") }}</dt>
@@ -2467,9 +2524,13 @@ onBeforeUnmount(() => {
   margin: 5px 0 10px;
   color: var(--text-secondary);
 }
+.command-settings {
+  justify-self: start;
+}
 .environment-editor {
   display: grid;
-  min-height: 520px;
+  min-width: 0;
+  align-content: start;
   gap: 20px;
 }
 .editor-section {

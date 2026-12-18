@@ -2316,12 +2316,19 @@ const ru = {
     },
     mandatoryDestination: "Обязательно",
     scopedAccessEnabled: "Доступ в разрешённой области",
-    webAccessMode: "Режим публичного HTTPS-транспорта",
+    configureCommands: "Настроить режим команд и права на файлы",
+    webAccessMode: "Прямой доступ в интернет",
+    exclusions: "Исключённые домены",
+    exclusionsHelp:
+      "По одному в строке. *.example.org исключает следующий уровень, **.example.org — домен и все поддомены.",
+    invalidExclusions:
+      "Укажите до 64 разных доменов без протокола, пути и IP-адреса.",
     webAccessModeLabel: {
       NONE: "Без веб-доступа",
       ALLOWLIST_READ_ONLY: "Указанные домены · только чтение",
       ALLOWLIST_FULL: "Указанные домены · чтение и изменение",
-      FULL_PUBLIC: "Полный публичный доступ",
+      PUBLIC_READ_ONLY: "Все публичные сайты · только чтение",
+      FULL_PUBLIC: "Все публичные сайты · чтение и изменение",
     },
     webAccessModeHelp: {
       NONE: "Публичный HTTPS-транспорт среды выключен.",
@@ -2329,20 +2336,22 @@ const ru = {
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD и OPTIONS.",
       ALLOWLIST_FULL:
         "Для указанных доменов можно выбрать непустой набор из GET, HEAD, OPTIONS, POST, PUT, PATCH и DELETE.",
+      PUBLIC_READ_ONLY:
+        "Сотрудник может читать публичные сайты. Для чтения разрешены GET, HEAD и OPTIONS.",
       FULL_PUBLIC:
-        "При наличии отдельно настроенного веб-клиента правило допускает публичные HTTPS-адреса через прокси платформы с защитой внутренней сети.",
+        "Дополнительно разрешены POST, PUT, PATCH и DELETE для программ с доступом через управляемый прокси.",
     },
     webAccessToolBoundary:
-      "Встроенные веб-чтение и веб-поиск OpenCode отключены. В режиме «Только чтение» сотрудник OpenCode может вызвать read_public_web для разрешённых GET. Помощникам этот инструмент недоступен. Команды окружения выполняются без веб-прокси.",
+      "Подключения MCP используют свои разрешения. Для сотрудника доступен read_public_web при разрешённом GET, скачивание требует права создания файла. HTTP без шифрования доступен только в публичных режимах. Закрытые адреса недоступны.",
     managedWebRead: {
       title: "Управляемое веб-чтение",
       configured: "Условия настроены",
       bindingUnavailable: "Не удалось подтвердить закреплённую ревизию среды.",
       environmentUnavailable: "Закреплённая среда не готова к запуску.",
       getRuleRequired:
-        "Для запуска сотрудника требуется опубликованный режим «Указанные домены · только чтение» хотя бы с одним правилом GET.",
+        "Разрешите публичное чтение или GET хотя бы для одного домена.",
       limits:
-        "Для запуска сотрудника учитываются только домены из правил GET. Права проверяются при обращении. В чатах помощников этот инструмент недоступен.",
+        "Адрес и перенаправления проверяются при каждом обращении. Для помощников прямое чтение недоступно.",
       accessHelp:
         "Управляемое веб-чтение для запуска сотрудника зависит от опубликованных правил в разделе «Рабочее окружение». Права проверяются при обращении. В чатах помощников этот инструмент недоступен.",
     },
@@ -2354,6 +2363,8 @@ const ru = {
     effectivePolicyPreview: "Итоговые правила доступа",
     effectivePolicyPreviewHelp:
       "После публикации здесь появятся действующие правила, которые проверил и рассчитал сервер.",
+    publishedPolicyHelp:
+      "Показаны настройки опубликованной версии. Правки черновика вступят в силу после публикации и выбора новой версии для сотрудника.",
     serverCalculated: "Рассчитано сервером",
     afterPublish: "После публикации",
     effectivePolicyAfterPublish:
@@ -8571,12 +8582,19 @@ const en = {
     },
     mandatoryDestination: "Required",
     scopedAccessEnabled: "Scoped access",
-    webAccessMode: "Public HTTPS transport mode",
+    configureCommands: "Configure commands and file permissions",
+    webAccessMode: "Direct internet access",
+    exclusions: "Excluded domains",
+    exclusionsHelp:
+      "One per line. *.example.org excludes direct subdomains. **.example.org excludes the domain and all subdomains.",
+    invalidExclusions:
+      "Enter up to 64 distinct domains without protocols, paths or IP addresses.",
     webAccessModeLabel: {
       NONE: "No web access",
       ALLOWLIST_READ_ONLY: "Allowlist: read only",
       ALLOWLIST_FULL: "Allowlist: read and write",
-      FULL_PUBLIC: "Full public access",
+      PUBLIC_READ_ONLY: "All public sites · read only",
+      FULL_PUBLIC: "All public sites · read and write",
     },
     webAccessModeHelp: {
       NONE: "Public HTTPS transport is disabled for this environment.",
@@ -8584,11 +8602,12 @@ const en = {
         "Choose any non-empty subset of GET, HEAD and OPTIONS for the listed domains.",
       ALLOWLIST_FULL:
         "Choose any non-empty subset of GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE for the listed domains.",
+      PUBLIC_READ_ONLY: "Public sites may be read with GET, HEAD and OPTIONS.",
       FULL_PUBLIC:
-        "If a separate web client is configured, this rule allows public HTTPS destinations through the managed proxy with protection for internal networks.",
+        "Also permits POST, PUT, PATCH and DELETE for programs connected to the managed proxy.",
     },
     webAccessToolBoundary:
-      "Built-in OpenCode web reading and web search are disabled. In read-only mode OpenCode employees can use read_public_web for allowed GET requests. Assistants cannot use this tool. Environment commands run without the web proxy.",
+      "MCP connections have separate permissions. Employees can use read_public_web for permitted GET requests. Downloads require file creation rights. Plain HTTP is only available in public modes. Private addresses are blocked.",
     managedWebRead: {
       title: "Managed web reading",
       configured: "Requirements configured",
@@ -8596,9 +8615,9 @@ const en = {
         "The pinned environment revision could not be verified.",
       environmentUnavailable: "The pinned environment is not ready to run.",
       getRuleRequired:
-        "Agent runs require the published read-only allowlist mode with at least one GET rule.",
+        "Allow public reads or grant GET for at least one domain.",
       limits:
-        "Agent runs use only domains listed in GET rules. Permissions are checked when the tool is called. The tool is unavailable in assistant chats.",
+        "Each destination and redirect is checked on access. Direct reading is unavailable to assistants.",
       accessHelp:
         "Managed web reading for agent runs depends on the published rules under Work environment. Permissions are checked when the tool is called. The tool is unavailable in assistant chats.",
     },
@@ -8610,6 +8629,8 @@ const en = {
     effectivePolicyPreview: "Effective policy preview",
     effectivePolicyPreviewHelp:
       "The draft is sent as typed policy; after publishing this view shows the authoritative normalized server policy.",
+    publishedPolicyHelp:
+      "These settings belong to the published version. Draft changes take effect after publishing and selecting the new version for the employee.",
     serverCalculated: "Calculated by server",
     afterPublish: "After publishing",
     effectivePolicyAfterPublish:

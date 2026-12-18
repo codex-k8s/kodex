@@ -146,6 +146,11 @@ function parsePolicy(
     !isRecord(value.resources) ||
     !isRecord(value.webAccess) ||
     !Array.isArray(value.webAccess.rules) ||
+    (value.webAccess.excludedDomains !== undefined &&
+      (!Array.isArray(value.webAccess.excludedDomains) ||
+        !value.webAccess.excludedDomains.every(
+          (name) => typeof name === "string",
+        ))) ||
     !Object.entries(value.resources).every(([key, item]) =>
       key === "workspacePermissions"
         ? validWorkspacePermissions(item)

@@ -120,6 +120,7 @@ export const runtimeWebAccessModes = [
   "NONE",
   "ALLOWLIST_READ_ONLY",
   "ALLOWLIST_FULL",
+  "PUBLIC_READ_ONLY",
   "FULL_PUBLIC",
 ] as const satisfies readonly RuntimeWebAccessMode[];
 export const runtimeWebReadMethods = ["GET", "HEAD", "OPTIONS"] as const;
@@ -197,6 +198,9 @@ export function editableRuntimeEnvironmentPolicy(
     networkDestinations: runtimeNetworkDestinations(),
     webAccess: {
       mode: policy.network.webAccess.mode,
+      ...(policy.network.webAccess.excludedDomains?.length
+        ? { excludedDomains: [...policy.network.webAccess.excludedDomains] }
+        : {}),
       rules: policy.network.webAccess.rules.map((rule) => ({
         ...rule,
         httpMethods: [...rule.httpMethods],
@@ -340,6 +344,13 @@ export function normalizeRuntimeEnvironmentInput(
       networkDestinations: [...input.policy.networkDestinations],
       webAccess: {
         mode: input.policy.webAccess.mode,
+        ...(input.policy.webAccess.excludedDomains?.length
+          ? {
+              excludedDomains: input.policy.webAccess.excludedDomains
+                .map((domain) => domain.trim().toLowerCase())
+                .sort(),
+            }
+          : {}),
         rules: input.policy.webAccess.rules.map((item) => ({
           domainPattern: item.domainPattern.trim().toLowerCase(),
           protocol: item.protocol,
@@ -608,6 +619,7 @@ function validateRuntimePolicy(
   validateRuntimeWebAccess(
     policy.webAccess.mode,
     policy.webAccess.rules,
+    policy.webAccess.excludedDomains ?? [],
     problems,
   );
 }
@@ -615,6 +627,7 @@ function validateRuntimePolicy(
 function validateRuntimeWebAccess(
   mode: RuntimeWebAccessMode,
   rules: readonly RuntimeWebAccessRule[],
+  excluded: readonly string[],
   problems: EnvironmentFormProblem[],
 ): void {
   if (!runtimeWebAccessModes.includes(mode)) {
@@ -624,7 +637,28 @@ function validateRuntimeWebAccess(
     });
     return;
   }
-  if (mode === "NONE" || mode === "FULL_PUBLIC") {
+  const domainPattern =
+    /^(?:\*\*\.|\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+  const publicMode = mode === "FULL_PUBLIC" || mode === "PUBLIC_READ_ONLY";
+  if (excluded.length) {
+    const denied = excluded.map((domain) => domain.trim().toLowerCase());
+    if (
+      !publicMode ||
+      excluded.length > 64 ||
+      new Set(denied).size !== denied.length ||
+      denied.some(
+        (domain) =>
+          domain.length > 253 ||
+          !domainPattern.test(domain) ||
+          isIPv4Literal(domain.replace(/^\*\*?\./, "")),
+      )
+    )
+      problems.push({
+        field: "policy.webAccess.excludedDomains",
+        message: "runtime.invalidExclusions",
+      });
+  }
+  if (mode === "NONE" || publicMode) {
     if (rules.length)
       problems.push({
         field: "policy.webAccess.rules",
@@ -639,8 +673,6 @@ function validateRuntimeWebAccess(
     });
     return;
   }
-  const domainPattern =
-    /^(?:\*\*\.|\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
   const seen = new Set<string>();
   for (const [index, rule] of rules.entries()) {
     const domain = rule.domainPattern.trim().toLowerCase();

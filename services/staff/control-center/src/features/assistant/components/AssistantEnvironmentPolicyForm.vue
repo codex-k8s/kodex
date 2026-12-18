@@ -129,10 +129,19 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
   if (!record(webAccess)) return undefined;
   const typedWebAccess = webAccess as RuntimeWebAccess;
   if (
-    !["NONE", "ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL", "FULL_PUBLIC"].includes(
-      typedWebAccess.mode,
-    ) ||
-    !Array.isArray(typedWebAccess.rules)
+    ![
+      "NONE",
+      "ALLOWLIST_READ_ONLY",
+      "ALLOWLIST_FULL",
+      "FULL_PUBLIC",
+      "PUBLIC_READ_ONLY",
+    ].includes(typedWebAccess.mode) ||
+    !Array.isArray(typedWebAccess.rules) ||
+    (typedWebAccess.excludedDomains !== undefined &&
+      (!Array.isArray(typedWebAccess.excludedDomains) ||
+        !typedWebAccess.excludedDomains.every(
+          (name) => typeof name === "string",
+        )))
   )
     return undefined;
   return {
@@ -167,6 +176,9 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       value.networkDestinations as RuntimeEnvironmentPolicyInput["networkDestinations"],
     webAccess: {
       mode: typedWebAccess.mode,
+      ...(typedWebAccess.excludedDomains?.length
+        ? { excludedDomains: [...typedWebAccess.excludedDomains] }
+        : {}),
       rules: typedWebAccess.rules.map((rule) => ({
         ...rule,
         httpMethods: [...rule.httpMethods],

@@ -392,6 +392,37 @@ describe("runtime environment form", () => {
     );
   });
 
+  it("проверяет независимые исключения для обоих публичных режимов", () => {
+    const input = {
+      name: "Окружение",
+      description: "",
+      imageArtifactRef: "imgart_main",
+      tools: [],
+      values: [],
+      secretBindings: [],
+      policy: defaultRuntimeEnvironmentPolicy(),
+    };
+    for (const mode of ["PUBLIC_READ_ONLY", "FULL_PUBLIC"] as const) {
+      input.policy.webAccess = {
+        mode,
+        rules: [],
+        excludedDomains: ["**.example.org", "blocked.example.net"],
+      };
+      expect(validateEnvironmentInput(input)).toEqual([]);
+      for (const domains of [
+        ["*"],
+        ["192.168.1.1"],
+        ["docs.example.com", "DOCS.EXAMPLE.COM"],
+        ["example.org:443"],
+      ]) {
+        input.policy.webAccess.excludedDomains = domains;
+        expect(validateEnvironmentInput(input)).toContainEqual({
+          field: "policy.webAccess.excludedDomains",
+          message: "runtime.invalidExclusions",
+        });
+      }
+    }
+  });
   it("разрешает только доменные allowlist-шаблоны и отклоняет wildcard и IP", () => {
     const input = {
       name: "Окружение",

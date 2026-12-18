@@ -2,7 +2,7 @@
 import RuntimeTimeoutField from "./RuntimeTimeoutField.vue";
 import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
-import { computed, ref, useId } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import WorkspacePackageHelp from "./WorkspacePackageHelp.vue";
 import {
   isByteQuota,
@@ -12,8 +12,7 @@ import {
   type ByteQuota,
   type QuotaUnit,
 } from "./workspace-quotas";
-import { useI18n } from "vue-i18n";
-import { addSearchSource, searchSources } from "./search-sources";
+import RuntimeWorkspacePermissions from "./RuntimeWorkspacePermissions.vue";
 
 import {
   emptyRuntimeVolume,
@@ -49,12 +48,31 @@ const props = withDefaults(
 const emit = defineEmits<{
   "update:policy": [value: RuntimeEnvironmentPolicyInput];
 }>();
-const { locale } = useI18n();
-function useSource(host: (typeof searchSources)[number]) {
-  const webAccess = addSearchSource(props.policy.webAccess, host);
-  if (!props.disabled && webAccess !== props.policy.webAccess)
-    emit("update:policy", { ...props.policy, webAccess });
+function updateExclusions(event: Event) {
+  if (props.disabled || !(event.target instanceof HTMLTextAreaElement)) return;
+  const excludedDomains = event.target.value
+    .split(/[\n,]/)
+    .map((name) => name.trim())
+    .filter(Boolean);
+  emit("update:policy", {
+    ...props.policy,
+    webAccess: { ...props.policy.webAccess, excludedDomains },
+  });
 }
+const exclusions = ref("");
+const exclusionsField = ref<HTMLTextAreaElement>();
+watch(
+  () => props.policy.webAccess,
+  (list) => {
+    if (
+      !exclusionsField.value ||
+      exclusionsField.value.ownerDocument.activeElement !==
+        exclusionsField.value
+    )
+      exclusions.value = list.excludedDomains?.join("\n") ?? "";
+  },
+  { immediate: true },
+);
 const fieldPrefix = `runtime-policy-${useId()}`;
 const effectiveResources = computed(() =>
   effectiveRuntimeResources(props.policy.resources),
@@ -117,7 +135,10 @@ function changeManagedWorkspace(event: Event): void {
   )
     return;
   const resources = { ...props.policy.resources };
-  if (!target.checked) delete resources.workspaceCommands;
+  if (!target.checked) {
+    delete resources.workspaceCommands;
+    delete resources.workspacePermissions;
+  }
   emit("update:policy", {
     ...props.policy,
     resources,
@@ -270,27 +291,42 @@ function removeVolume(index: number): void {
   });
 }
 
+let deferredRules: RuntimeWebAccessRule[] = [];
+let deferredExclusions: string[] = [];
 function changeWebAccessMode(event: Event): void {
   if (props.disabled) return;
   const target = event.target;
   if (!(target instanceof HTMLSelectElement)) return;
   const mode = target.value as RuntimeWebAccessMode;
   const allowedMethods = runtimeWebMethodsForMode(mode);
-  const rules =
-    mode === "NONE" || mode === "FULL_PUBLIC"
-      ? []
-      : props.policy.webAccess.rules.length
-        ? props.policy.webAccess.rules.map((rule) => {
-            const retained = rule.httpMethods.filter((method) =>
-              allowedMethods.includes(method),
-            );
-            return {
-              ...rule,
-              httpMethods: retained.length ? retained : [...allowedMethods],
-            };
-          })
-        : [emptyRuntimeWebAccessRule(mode)];
-  emit("update:policy", { ...props.policy, webAccess: { mode, rules } });
+  const previous = props.policy.webAccess;
+  if (previous.mode.startsWith("ALLOWLIST")) deferredRules = previous.rules;
+  if (previous.mode === "FULL_PUBLIC" || previous.mode === "PUBLIC_READ_ONLY")
+    deferredExclusions = previous.excludedDomains ?? [];
+  const rules = !mode.startsWith("ALLOWLIST")
+    ? []
+    : deferredRules.length
+      ? deferredRules.map((rule) => {
+          const retained = rule.httpMethods.filter((method) =>
+            allowedMethods.includes(method),
+          );
+          return {
+            ...rule,
+            httpMethods: retained.length ? retained : [...allowedMethods],
+          };
+        })
+      : [emptyRuntimeWebAccessRule(mode)];
+  emit("update:policy", {
+    ...props.policy,
+    webAccess: {
+      mode,
+      rules,
+      ...((mode === "FULL_PUBLIC" || mode === "PUBLIC_READ_ONLY") &&
+      deferredExclusions.length
+        ? { excludedDomains: [...deferredExclusions] }
+        : {}),
+    },
+  });
 }
 
 function toggleWebMethod(
@@ -422,6 +458,11 @@ function changeWebRule(index: number, event: Event): void {
           <small>{{ $t("runtime.commandLimits") }}</small>
         </div>
         <WorkspacePackageHelp />
+        <RuntimeWorkspacePermissions
+          :policy="policy"
+          :disabled="disabled"
+          @update:policy="emit('update:policy', $event)"
+        />
         <label v-if="commandMode === 'DENYLIST'" class="field">
           <span>{{ $t("runtime.deniedCommands") }}</span>
           <textarea
@@ -724,6 +765,9 @@ function changeWebRule(index: number, event: Event): void {
             <option value="ALLOWLIST_FULL">
               {{ $t("runtime.webAccessModeLabel.ALLOWLIST_FULL") }}
             </option>
+            <option value="PUBLIC_READ_ONLY">
+              {{ $t("runtime.webAccessModeLabel.PUBLIC_READ_ONLY") }}
+            </option>
             <option value="FULL_PUBLIC">
               {{ $t("runtime.webAccessModeLabel.FULL_PUBLIC") }}
             </option>
@@ -733,34 +777,26 @@ function changeWebRule(index: number, event: Event): void {
           {{ $t(`runtime.webAccessModeHelp.${policy.webAccess.mode}`) }}
           {{ $t("runtime.webAccessToolBoundary") }}
         </p>
-        <div
-          v-if="policy.webAccess.mode === 'ALLOWLIST_READ_ONLY'"
-          class="search-sources"
+        <label
+          v-if="
+            policy.webAccess.mode === 'PUBLIC_READ_ONLY' ||
+            policy.webAccess.mode === 'FULL_PUBLIC'
+          "
+          class="field"
         >
-          <strong>{{
-            locale.startsWith("ru") ? "Источники поиска" : "Search sources"
-          }}</strong>
-          <p class="secondary-text">
-            {{
-              locale.startsWith("ru")
-                ? "Кнопка добавит GET для одного домена. Для Яндекса, DuckDuckGo или Google добавьте домен своего сервера SearXNG с выдачей JSON и разрешите GET. После публикации выберите поисковик в инструкциях сотрудника."
-                : "Each button adds GET for one host. For Yandex, DuckDuckGo or Google, allow GET for your own JSON-enabled SearXNG host. After publishing, select the search engine in employee instructions."
-            }}
-          </p>
-          <button
-            v-for="host in searchSources"
-            :key="host"
-            type="button"
-            class="button"
-            :disabled="
-              disabled ||
-              addSearchSource(policy.webAccess, host) === policy.webAccess
-            "
-            @click="useSource(host)"
-          >
-            <Plus :size="15" aria-hidden="true" />{{ host }}
-          </button>
-        </div>
+          <span>{{ $t("runtime.exclusions") }}</span>
+          <textarea
+            ref="exclusionsField"
+            v-model="exclusions"
+            name="web-access-exclusions"
+            :disabled="disabled"
+            rows="3"
+            spellcheck="false"
+            placeholder="**.example.org"
+            @input="updateExclusions"
+          />
+          <small>{{ $t("runtime.exclusionsHelp") }}</small>
+        </label>
         <template v-if="policy.webAccess.mode.startsWith('ALLOWLIST')">
           <article
             v-for="(rule, index) in policy.webAccess.rules"
@@ -928,16 +964,6 @@ function changeWebRule(index: number, event: Event): void {
 <style scoped src="./runtime-policy-rows.css"></style>
 
 <style scoped>
-.search-sources {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.search-sources p {
-  flex: 1 0 100%;
-  margin: 0;
-}
 .web-access-editor {
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);

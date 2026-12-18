@@ -150,8 +150,9 @@ describe("Условия управляемого веб-чтения", () => {
       "DISABLED",
       "getRuleRequired",
     ],
-    ["ALLOWLIST_FULL", ["GET"], true, true, "DISABLED", "getRuleRequired"],
-    ["FULL_PUBLIC", [], true, true, "DISABLED", "getRuleRequired"],
+    ["ALLOWLIST_FULL", ["GET"], true, true, "READY", "limits"],
+    ["FULL_PUBLIC", [], true, true, "READY", "limits"],
+    ["PUBLIC_READ_ONLY", [], true, true, "READY", "limits"],
     ["NONE", [], true, true, "DISABLED", "getRuleRequired"],
     [
       "ALLOWLIST_READ_ONLY",
