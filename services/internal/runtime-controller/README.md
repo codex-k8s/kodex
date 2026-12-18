@@ -4,8 +4,8 @@ title: runtime-controller
 type: service
 status: approved
 owner: developer
-version: 3.4.0
-updated: 2026-11-09
+version: 3.4.1
+updated: 2026-12-18
 ---
 
 # runtime-controller
@@ -53,11 +53,16 @@ Typed Skills/Memory materialization и карта owner→controller→runner о
 эти виды. Исполняемый input требует явный `context_snapshot`, даже для пустого
 контекста. Changed pins меняют RuntimeRevision и warm compatibility digests.
 
-Канонический input — `kodex.agent-runner-input.v9`, схема находится в
-`contracts/runtime-controller/v9/agent-runner-input.schema.json`, типы — в
+Канонический input — `kodex.agent-runner-input.v10`, схема находится в
+`contracts/runtime-controller/v10/agent-runner-input.schema.json`, типы — в
 `libs/go/runtimecontract`. Input связывает organization/project/agent/session/
 turn/run/node/attempt, revision digest, role image digest, bounded input,
 capabilities и credential references. Payload не назначает owner или lineage.
+Перед созданием Pod для хода или прогрева `Manager.validateImage` сравнивает
+ревизию и SHA-256 контракта образа с действующей политикой. Рендеры закрепляют
+SHA-256 вывода `jq -cS .` для JSON-схемы с завершающим переводом строки.
+Изменение обязательных или необязательных полей требует
+[согласованного перехода политики](../../../docs/operations/runner-policy-release.md#изменение-схемы-входа-runner).
 
 `assistant_scope=NONE|SYSTEM|PROJECT` — единственный runtime discriminator;
 старого `system_assistant` и совместимого decoder нет. PROJECT требует точные
