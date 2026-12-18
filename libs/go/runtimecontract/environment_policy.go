@@ -49,6 +49,9 @@ const (
 	// RuntimeWebAccessFullPublic selects managed public-web access without per-domain rules.
 	// RuntimeWebAccessFullPublic выбирает управляемый публичный веб-доступ без правил отдельных доменов.
 	RuntimeWebAccessFullPublic = "FULL_PUBLIC"
+	// RuntimeWebAccessPublicReadOnly permits public reading without permitting methods that write.
+	// RuntimeWebAccessPublicReadOnly допускает чтение публичных адресов без методов записи.
+	RuntimeWebAccessPublicReadOnly = "PUBLIC_READ_ONLY"
 	// RuntimeWebProtocolHTTPS is the sole admitted protocol for web allowlist rules.
 	// RuntimeWebProtocolHTTPS — единственный допускаемый протокол доменных веб-правил.
 	RuntimeWebProtocolHTTPS = "HTTPS"
@@ -156,8 +159,9 @@ type RuntimeWebAccessRule struct {
 // RuntimeWebAccess selects one closed public-web mode and its mode-compatible domain rules.
 // RuntimeWebAccess выбирает один закрытый режим публичного веб-доступа и совместимые доменные правила.
 type RuntimeWebAccess struct {
-	Mode  string                 `json:"mode"`
-	Rules []RuntimeWebAccessRule `json:"rules"`
+	Mode            string                 `json:"mode"`
+	Rules           []RuntimeWebAccessRule `json:"rules"`
+	ExcludedDomains []string               `json:"excluded_domains,omitempty"`
 }
 
 // RuntimeNetworkPolicy combines mandatory deny-by-default service egress with optional managed web access.
@@ -293,6 +297,10 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 		return RuntimeEnvironmentPolicy{}, err
 	}
 	network := RuntimeNetworkPolicy{DenyByDefault: input.Network.DenyByDefault, Egress: append([]RuntimeNetworkEgress{}, input.Network.Egress...), WebAccess: RuntimeWebAccess{Mode: input.Network.WebAccess.Mode, Rules: append([]RuntimeWebAccessRule{}, input.Network.WebAccess.Rules...)}}
+	for _, domain := range input.Network.WebAccess.ExcludedDomains {
+		network.WebAccess.ExcludedDomains = append(network.WebAccess.ExcludedDomains, strings.ToLower(strings.TrimSpace(domain)))
+	}
+	sort.Strings(network.WebAccess.ExcludedDomains)
 	if network.WebAccess.Mode == "" {
 		network.WebAccess.Mode = RuntimeWebAccessNone
 	}
@@ -540,10 +548,18 @@ func validateRuntimeNetwork(value RuntimeNetworkPolicy) error {
 // validateRuntimeWebAccess checks mode-compatible rule counts, scoped domains, HTTPS/443, and exact method subsets.
 // validateRuntimeWebAccess проверяет число правил режима, доменные шаблоны, HTTPS/443 и точные подмножества методов.
 func validateRuntimeWebAccess(value RuntimeWebAccess) error {
-	if !containsString([]string{RuntimeWebAccessNone, RuntimeWebAccessAllowlistReadOnly, RuntimeWebAccessAllowlistFull, RuntimeWebAccessFullPublic}, value.Mode) {
+	if !containsString([]string{RuntimeWebAccessNone, RuntimeWebAccessAllowlistReadOnly, RuntimeWebAccessAllowlistFull, RuntimeWebAccessFullPublic, RuntimeWebAccessPublicReadOnly}, value.Mode) {
 		return errors.New("runtime web access mode is invalid")
 	}
-	if value.Mode == RuntimeWebAccessNone || value.Mode == RuntimeWebAccessFullPublic {
+	if len(value.ExcludedDomains) > 64 || (len(value.ExcludedDomains) > 0 && !value.isPublic()) {
+		return errors.New("runtime web exclusions are invalid for selected mode")
+	}
+	for idx, domain := range value.ExcludedDomains {
+		if !validRuntimeDomainPattern(domain) || (idx > 0 && value.ExcludedDomains[idx-1] >= domain) {
+			return errors.New("runtime web domain exclusion is invalid")
+		}
+	}
+	if value.Mode == RuntimeWebAccessNone || value.isPublic() {
 		if len(value.Rules) != 0 {
 			return errors.New("runtime web access rules are invalid for selected mode")
 		}
@@ -576,7 +592,7 @@ func validateRuntimeWebAccess(value RuntimeWebAccess) error {
 // runtimeWebAccessMethods returns a fresh closed method set, narrowing read-only mode to GET/HEAD/OPTIONS.
 // runtimeWebAccessMethods возвращает новый закрытый набор методов, сужая режим чтения до GET/HEAD/OPTIONS.
 func runtimeWebAccessMethods(mode string) []string {
-	if mode == RuntimeWebAccessAllowlistReadOnly {
+	if mode == RuntimeWebAccessAllowlistReadOnly || mode == RuntimeWebAccessPublicReadOnly {
 		return []string{RuntimeHTTPMethodGet, RuntimeHTTPMethodHead, RuntimeHTTPMethodOptions}
 	}
 	return []string{RuntimeHTTPMethodDelete, RuntimeHTTPMethodGet, RuntimeHTTPMethodHead, RuntimeHTTPMethodOptions, RuntimeHTTPMethodPatch, RuntimeHTTPMethodPost, RuntimeHTTPMethodPut}
@@ -665,6 +681,9 @@ func digestRuntimeNetwork(value RuntimeNetworkPolicy) string {
 		parts = append(parts, item.Destination, item.Protocol, strconv.FormatInt(int64(item.Port), 10))
 	}
 	parts = append(parts, value.WebAccess.Mode)
+	for _, domain := range value.WebAccess.ExcludedDomains {
+		parts = append(parts, "exclude", domain)
+	}
 	for _, rule := range value.WebAccess.Rules {
 		parts = append(parts, rule.DomainPattern, rule.Protocol, strconv.FormatInt(int64(rule.Port), 10))
 		parts = append(parts, rule.HTTPMethods...)

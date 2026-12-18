@@ -160,10 +160,28 @@ func validateRuntimeWebAccessGrant(claims RuntimeWebAccessGrant) error {
 	return nil
 }
 
+// isPublic selects the two managed web profiles with optional exclusions.
+// isPublic выбирает два режима управляемой публичной сети с возможностью исключений.
+func (access RuntimeWebAccess) isPublic() bool {
+	return access.Mode == RuntimeWebAccessFullPublic || access.Mode == RuntimeWebAccessPublicReadOnly
+}
+
 // RuntimeWebAccessAllowsHost checks a domain rule or unrestricted public-mode host access.
 // RuntimeWebAccessAllowsHost проверяет доменное правило или доступ к хосту в полном публичном режиме.
 func RuntimeWebAccessAllowsHost(access RuntimeWebAccess, hostname string) bool {
-	return runtimeWebAccessRule(access, hostname) != nil || access.Mode == RuntimeWebAccessFullPublic
+	hostname = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
+	if strings.Contains(hostname, "*") || !validRuntimeDomainPattern(hostname) {
+		return false
+	}
+	if access.isPublic() {
+		for _, domain := range access.ExcludedDomains {
+			if runtimeDomainMatches(domain, hostname) {
+				return false
+			}
+		}
+		return true
+	}
+	return runtimeWebAccessRule(access, hostname) != nil
 }
 
 // RuntimeWebAccessAllowsRequest checks the exact HTTP method after managed proxy TLS termination;
@@ -172,8 +190,8 @@ func RuntimeWebAccessAllowsHost(access RuntimeWebAccess, hostname string) bool {
 // проверка лишь CONNECT-хоста превратила бы режим чтения в неограниченный туннель.
 func RuntimeWebAccessAllowsRequest(access RuntimeWebAccess, hostname, method string) bool {
 	method = strings.ToUpper(strings.TrimSpace(method))
-	if access.Mode == RuntimeWebAccessFullPublic {
-		return containsString(runtimeWebAccessMethods(RuntimeWebAccessAllowlistFull), method)
+	if access.isPublic() {
+		return RuntimeWebAccessAllowsHost(access, hostname) && containsString(runtimeWebAccessMethods(access.Mode), method)
 	}
 	rule := runtimeWebAccessRule(access, hostname)
 	if rule == nil {
@@ -194,22 +212,23 @@ func runtimeWebAccessRule(access RuntimeWebAccess, hostname string) *RuntimeWebA
 	}
 	for index := range access.Rules {
 		rule := &access.Rules[index]
-		pattern := rule.DomainPattern
-		switch {
-		case strings.HasPrefix(pattern, "**."):
-			suffix := strings.TrimPrefix(pattern, "**.")
-			if hostname == suffix || strings.HasSuffix(hostname, "."+suffix) {
-				return rule
-			}
-		case strings.HasPrefix(pattern, "*."):
-			suffix := strings.TrimPrefix(pattern, "*.")
-			prefix := strings.TrimSuffix(hostname, "."+suffix)
-			if prefix != hostname && prefix != "" && !strings.Contains(prefix, ".") {
-				return rule
-			}
-		case hostname == pattern:
+		if runtimeDomainMatches(rule.DomainPattern, hostname) {
 			return rule
 		}
 	}
 	return nil
+}
+
+// runtimeDomainMatches tests a normalized host against a validated exact or scoped DNS pattern.
+// runtimeDomainMatches сравнивает нормализованный узел с проверенным именем или шаблоном поддоменов.
+func runtimeDomainMatches(pattern, hostname string) bool {
+	if strings.HasPrefix(pattern, "**.") {
+		suffix := strings.TrimPrefix(pattern, "**.")
+		return hostname == suffix || strings.HasSuffix(hostname, "."+suffix)
+	}
+	if strings.HasPrefix(pattern, "*.") {
+		prefix, found := strings.CutSuffix(hostname, strings.TrimPrefix(pattern, "*"))
+		return found && prefix != "" && !strings.Contains(prefix, ".")
+	}
+	return pattern == hostname
 }

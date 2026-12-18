@@ -427,6 +427,9 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 			WorkspaceLimits:      result.Resources.WorkspaceLimits, WorkspaceCommands: result.Resources.WorkspaceCommands,
 		}
 	}
+	if input.WebAccess.ExcludedDomains != nil {
+		result.WebAccess.ExcludedDomains = append([]string(nil), (*input.WebAccess.ExcludedDomains)...)
+	}
 	for _, rule := range input.WebAccess.Rules {
 		methods := make([]string, 0, len(rule.HttpMethods))
 		for _, method := range rule.HttpMethods {
@@ -465,6 +468,8 @@ func runtimeWebAccessMode(value string) controlplanev1.RuntimeWebAccessMode {
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL
 	case "FULL_PUBLIC":
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC
+	case "PUBLIC_READ_ONLY":
+		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY
 	default:
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_UNSPECIFIED
 	}

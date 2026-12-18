@@ -4763,6 +4763,7 @@ const (
 	RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_READ_ONLY RuntimeWebAccessMode = 2
 	RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL      RuntimeWebAccessMode = 3
 	RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC         RuntimeWebAccessMode = 4
+	RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY    RuntimeWebAccessMode = 5
 )
 
 // Enum value maps for RuntimeWebAccessMode.
@@ -4773,6 +4774,7 @@ var (
 		2: "RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_READ_ONLY",
 		3: "RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL",
 		4: "RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC",
+		5: "RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY",
 	}
 	RuntimeWebAccessMode_value = map[string]int32{
 		"RUNTIME_WEB_ACCESS_MODE_UNSPECIFIED":         0,
@@ -4780,6 +4782,7 @@ var (
 		"RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_READ_ONLY": 2,
 		"RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL":      3,
 		"RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC":         4,
+		"RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY":    5,
 	}
 )
 
@@ -63770,11 +63773,12 @@ func (x *RuntimeWebAccessRule) GetHttpMethods() []string {
 }
 
 type RuntimeWebAccess struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	Mode          RuntimeWebAccessMode    `protobuf:"varint,1,opt,name=mode,proto3,enum=controlplane.v1.RuntimeWebAccessMode" json:"mode,omitempty"`
-	Rules         []*RuntimeWebAccessRule `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState  `protogen:"open.v1"`
+	Mode            RuntimeWebAccessMode    `protobuf:"varint,1,opt,name=mode,proto3,enum=controlplane.v1.RuntimeWebAccessMode" json:"mode,omitempty"`
+	Rules           []*RuntimeWebAccessRule `protobuf:"bytes,2,rep,name=rules,proto3" json:"rules,omitempty"`
+	ExcludedDomains []string                `protobuf:"bytes,3,rep,name=excluded_domains,json=excludedDomains,proto3" json:"excluded_domains,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RuntimeWebAccess) Reset() {
@@ -63817,6 +63821,13 @@ func (x *RuntimeWebAccess) GetMode() RuntimeWebAccessMode {
 func (x *RuntimeWebAccess) GetRules() []*RuntimeWebAccessRule {
 	if x != nil {
 		return x.Rules
+	}
+	return nil
+}
+
+func (x *RuntimeWebAccess) GetExcludedDomains() []string {
+	if x != nil {
+		return x.ExcludedDomains
 	}
 	return nil
 }
@@ -106986,10 +106997,11 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x0edomain_pattern\x18\x01 \x01(\tR\rdomainPattern\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12\x12\n" +
 	"\x04port\x18\x03 \x01(\x05R\x04port\x12!\n" +
-	"\fhttp_methods\x18\x04 \x03(\tR\vhttpMethods\"\x8a\x01\n" +
+	"\fhttp_methods\x18\x04 \x03(\tR\vhttpMethods\"\xb5\x01\n" +
 	"\x10RuntimeWebAccess\x129\n" +
 	"\x04mode\x18\x01 \x01(\x0e2%.controlplane.v1.RuntimeWebAccessModeR\x04mode\x12;\n" +
-	"\x05rules\x18\x02 \x03(\v2%.controlplane.v1.RuntimeWebAccessRuleR\x05rules\"\x80\x01\n" +
+	"\x05rules\x18\x02 \x03(\v2%.controlplane.v1.RuntimeWebAccessRuleR\x05rules\x12)\n" +
+	"\x10excluded_domains\x18\x03 \x03(\tR\x0fexcludedDomains\"\x80\x01\n" +
 	"\x1eRuntimeKubernetesAccessProfile\x12@\n" +
 	"\x04kind\x18\x01 \x01(\x0e2,.controlplane.v1.RuntimeKubernetesAccessKindR\x04kind\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\"\x8d\x01\n" +
@@ -110899,13 +110911,14 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x16RuntimeNetworkProtocol\x12(\n" +
 	"$RUNTIME_NETWORK_PROTOCOL_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cRUNTIME_NETWORK_PROTOCOL_TCP\x10\x01\x12 \n" +
-	"\x1cRUNTIME_NETWORK_PROTOCOL_UDP\x10\x02*\xe7\x01\n" +
+	"\x1cRUNTIME_NETWORK_PROTOCOL_UDP\x10\x02*\x95\x02\n" +
 	"\x14RuntimeWebAccessMode\x12'\n" +
 	"#RUNTIME_WEB_ACCESS_MODE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cRUNTIME_WEB_ACCESS_MODE_NONE\x10\x01\x12/\n" +
 	"+RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_READ_ONLY\x10\x02\x12*\n" +
 	"&RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL\x10\x03\x12'\n" +
-	"#RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC\x10\x04*v\n" +
+	"#RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC\x10\x04\x12,\n" +
+	"(RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY\x10\x05*v\n" +
 	"\x1bRuntimeKubernetesAccessKind\x12.\n" +
 	"*RUNTIME_KUBERNETES_ACCESS_KIND_UNSPECIFIED\x10\x00\x12'\n" +
 	"#RUNTIME_KUBERNETES_ACCESS_KIND_NONE\x10\x01*\xd2\x04\n" +

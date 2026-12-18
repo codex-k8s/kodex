@@ -197,15 +197,14 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 			"httpMethods":   append([]string(nil), rule.HTTPMethods...),
 		})
 	}
-	if webRules == nil {
-		webRules = []map[string]any{}
+	webAccess := map[string]any{"mode": policy.Network.WebAccess.Mode, "rules": webRules}
+	if len(policy.Network.WebAccess.ExcludedDomains) > 0 {
+		webAccess["excludedDomains"] = append([]string(nil), policy.Network.WebAccess.ExcludedDomains...)
 	}
 	result := map[string]any{
 		"resources": resourceInput,
 		"volumes":   volumes, "networkDestinations": destinations,
-		"webAccess": map[string]any{
-			"mode": policy.Network.WebAccess.Mode, "rules": webRules,
-		},
+		"webAccess":        webAccess,
 		"kubernetesAccess": policy.KubernetesAccess.Kind,
 	}
 	if policy.ManagedWorkspace {

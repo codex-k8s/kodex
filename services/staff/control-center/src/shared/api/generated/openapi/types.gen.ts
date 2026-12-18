@@ -1883,7 +1883,7 @@ export type RuntimeNetworkDestination = 'DNS' | 'RUNTIME_CALLBACK' | 'PROVIDER_P
 
 export type RuntimeNetworkProtocol = 'TCP' | 'UDP';
 
-export type RuntimeWebAccessMode = 'NONE' | 'ALLOWLIST_READ_ONLY' | 'ALLOWLIST_FULL' | 'FULL_PUBLIC';
+export type RuntimeWebAccessMode = 'NONE' | 'ALLOWLIST_READ_ONLY' | 'ALLOWLIST_FULL' | 'FULL_PUBLIC' | 'PUBLIC_READ_ONLY';
 
 export type RuntimeWebAccessRule = {
     domainPattern: string;
@@ -1895,6 +1895,7 @@ export type RuntimeWebAccessRule = {
 export type RuntimeWebAccess = {
     mode: RuntimeWebAccessMode;
     rules: Array<RuntimeWebAccessRule>;
+    excludedDomains?: Array<string>;
 };
 
 export type RuntimeKubernetesAccessKind = 'NONE';

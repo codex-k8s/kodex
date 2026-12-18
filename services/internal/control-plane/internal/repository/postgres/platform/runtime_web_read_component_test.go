@@ -25,7 +25,7 @@ import (
 // TestRuntimeWebReadAuthorityComponent проверяет допуск через фактическую аренду, отзыв прав
 // инициатора, смену точной привязки окружения и журнал инструмента без содержимого.
 func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
-	for _, mode := range []string{runtimecontract.RuntimeWebAccessAllowlistReadOnly, runtimecontract.RuntimeWebAccessAllowlistFull, runtimecontract.RuntimeWebAccessFullPublic} {
+	for _, mode := range []string{runtimecontract.RuntimeWebAccessAllowlistReadOnly, runtimecontract.RuntimeWebAccessAllowlistFull, runtimecontract.RuntimeWebAccessFullPublic, runtimecontract.RuntimeWebAccessPublicReadOnly} {
 		t.Run(mode, func(t *testing.T) { checkWebReadMode(t, mode) })
 	}
 }
@@ -71,7 +71,8 @@ func checkWebReadMode(t *testing.T, mode string) {
 		},
 	}
 	var excluded error = errs.ErrForbidden
-	if mode == runtimecontract.RuntimeWebAccessFullPublic {
+	if mode == runtimecontract.RuntimeWebAccessFullPublic || mode == runtimecontract.RuntimeWebAccessPublicReadOnly {
+		policy.Network.WebAccess.ExcludedDomains = []string{"**.private.example.com"}
 		policy.Network.WebAccess.Rules = []runtimecontract.RuntimeWebAccessRule{}
 		excluded = nil
 	}
@@ -115,6 +116,7 @@ func checkWebReadMode(t *testing.T, mode string) {
 		{"allowed", digest, allowedURL, authorizer, lease, nil},
 		{"response recheck", digest, allowedURL, authorizer, lease, nil},
 		{"HTTP outside HTTPS rule", digest, "http://docs.example.com/", authorizer, lease, excluded},
+		{"excluded private subtree", digest, "https://a.private.example.com/", authorizer, lease, errs.ErrForbidden},
 		{"wrong host", digest, "https://other.example.com/", authorizer, lease, excluded},
 		{"GET excluded", digest, "https://status.example.com/", authorizer, lease, excluded},
 		{"ip literal", digest, "https://127.0.0.1/", authorizer, lease, errs.ErrInvalid},

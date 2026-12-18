@@ -54,7 +54,7 @@ SELECT agent.ref,agent.name,COALESCE(agent.system_key='system-assistant',false),
            AND revision.safe_snapshot->>'assistantScope'='NONE'
            AND revision.safe_snapshot->>'runtimeProvider'='opencode'
            AND agent.enabled AND agent.state IN ('READY','RUNNING')
-           AND (revision.safe_snapshot#>>'{environmentPolicy,network,web_access,mode}'='FULL_PUBLIC'
+           AND (revision.safe_snapshot#>>'{environmentPolicy,network,web_access,mode}' IN ('FULL_PUBLIC','PUBLIC_READ_ONLY')
                 OR (revision.safe_snapshot#>>'{environmentPolicy,network,web_access,mode}' IN ('ALLOWLIST_READ_ONLY','ALLOWLIST_FULL')
                     AND revision.safe_snapshot#>'{environmentPolicy,network,web_access,rules}' @> '[{"http_methods":["GET"]}]'::jsonb)),false)
          WHEN @grant_ref='' THEN true

@@ -385,7 +385,7 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 			EphemeralStorageRequestMib: value.Resources.EphemeralStorageRequestMiB,
 			EphemeralStorageLimitMib:   value.Resources.EphemeralStorageLimitMiB,
 		}, Network: &controlplanev1.RuntimeNetworkPolicy{DenyByDefault: value.Network.DenyByDefault,
-			WebAccess: &controlplanev1.RuntimeWebAccess{Mode: castRuntimeWebAccessMode(value.Network.WebAccess.Mode)}},
+			WebAccess: &controlplanev1.RuntimeWebAccess{Mode: castRuntimeWebAccessMode(value.Network.WebAccess.Mode), ExcludedDomains: append([]string(nil), value.Network.WebAccess.ExcludedDomains...)}},
 		KubernetesAccess: &controlplanev1.RuntimeKubernetesAccessProfile{
 			Kind: castRuntimeKubernetesAccessKind(value.KubernetesAccess.Kind), Namespace: value.KubernetesAccess.Namespace,
 		}, ResourcesDigest: value.ResourcesDigest, VolumesDigest: value.VolumesDigest,
@@ -428,6 +428,8 @@ func castRuntimeWebAccessMode(value string) controlplanev1.RuntimeWebAccessMode 
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL
 	case runtimecontract.RuntimeWebAccessFullPublic:
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC
+	case runtimecontract.RuntimeWebAccessPublicReadOnly:
+		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY
 	default:
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_UNSPECIFIED
 	}

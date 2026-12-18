@@ -10393,6 +10393,7 @@ const (
 	RuntimeWebAccessModeALLOWLISTREADONLY RuntimeWebAccessMode = "ALLOWLIST_READ_ONLY"
 	RuntimeWebAccessModeFULLPUBLIC        RuntimeWebAccessMode = "FULL_PUBLIC"
 	RuntimeWebAccessModeNONE              RuntimeWebAccessMode = "NONE"
+	RuntimeWebAccessModePUBLICREADONLY    RuntimeWebAccessMode = "PUBLIC_READ_ONLY"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeWebAccessMode enum.
@@ -10405,6 +10406,8 @@ func (e RuntimeWebAccessMode) Valid() bool {
 	case RuntimeWebAccessModeFULLPUBLIC:
 		return true
 	case RuntimeWebAccessModeNONE:
+		return true
+	case RuntimeWebAccessModePUBLICREADONLY:
 		return true
 	default:
 		return false
@@ -21176,8 +21179,9 @@ type RuntimeVolumeKind string
 
 // RuntimeWebAccess defines model for RuntimeWebAccess.
 type RuntimeWebAccess struct {
-	Mode  RuntimeWebAccessMode   `json:"mode"`
-	Rules []RuntimeWebAccessRule `json:"rules"`
+	ExcludedDomains *[]string              `json:"excludedDomains,omitempty"`
+	Mode            RuntimeWebAccessMode   `json:"mode"`
+	Rules           []RuntimeWebAccessRule `json:"rules"`
 }
 
 // RuntimeWebAccessMode defines model for RuntimeWebAccessMode.

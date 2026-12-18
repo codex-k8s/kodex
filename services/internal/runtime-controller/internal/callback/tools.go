@@ -428,8 +428,9 @@ func environmentPolicySchema() map[string]any {
 			"items": enumSchema("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")},
 	})
 	webAccess := objectSchema([]string{"mode", "rules"}, map[string]any{
-		"mode":  enumSchema("NONE", "ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL", "FULL_PUBLIC"),
-		"rules": map[string]any{"type": "array", "maxItems": 64, "items": webAccessRule},
+		"mode":            enumSchema("NONE", "ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL", "FULL_PUBLIC", "PUBLIC_READ_ONLY"),
+		"excludedDomains": map[string]any{"type": "array", "maxItems": 64, "uniqueItems": true, "items": map[string]any{"type": "string", "maxLength": 253}},
+		"rules":           map[string]any{"type": "array", "maxItems": 64, "items": webAccessRule},
 	})
 	return objectSchema([]string{"resources", "volumes", "networkDestinations", "webAccess", "kubernetesAccess"}, map[string]any{
 		"managedWorkspace": map[string]any{"type": "boolean"},

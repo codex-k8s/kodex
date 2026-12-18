@@ -508,6 +508,10 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 		if mode == "UNSPECIFIED" {
 			mode = "NONE"
 		}
+		if len(webAccess.GetExcludedDomains()) > 0 {
+			denied := append([]string(nil), webAccess.GetExcludedDomains()...)
+			result.WebAccess.ExcludedDomains = &denied
+		}
 		result.WebAccess.Mode = generated.RuntimeWebAccessMode(mode)
 		if !result.WebAccess.Mode.Valid() {
 			return nil, false

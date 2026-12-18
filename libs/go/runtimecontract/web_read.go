@@ -141,7 +141,7 @@ func RuntimeWebAccessAllowsGET(access RuntimeWebAccess, endpoint *url.URL) bool 
 	}
 	raw := endpoint.String()
 	target, err := ParsePublicWebURL(raw)
-	return err == nil && target.String() == raw && (target.Scheme == "https" || access.Mode == RuntimeWebAccessFullPublic) && RuntimeWebAccessAllowsRequest(access, target.Hostname(), RuntimeHTTPMethodGet)
+	return err == nil && target.String() == raw && (target.Scheme == "https" || access.isPublic()) && RuntimeWebAccessAllowsRequest(access, target.Hostname(), RuntimeHTTPMethodGet)
 }
 
 // RuntimeWebReaderAvailable advertises the tool only for an ordinary turn with a pinned network policy allowing GET.
@@ -155,7 +155,7 @@ func RuntimeWebReaderAvailable(input RunnerInput) bool {
 		validateRuntimeNetwork(network) != nil || input.EnvironmentPolicy.NetworkDigest != digestRuntimeNetwork(network) {
 		return false
 	}
-	if network.WebAccess.Mode == RuntimeWebAccessFullPublic {
+	if network.WebAccess.isPublic() {
 		return true
 	}
 	for _, rule := range network.WebAccess.Rules {

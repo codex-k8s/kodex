@@ -1021,7 +1021,7 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 			EphemeralStorageLimitMiB:   resources.GetEphemeralStorageLimitMib(),
 		},
 		Network: runtimecontract.RuntimeNetworkPolicy{DenyByDefault: value.GetNetwork().GetDenyByDefault(),
-			WebAccess: runtimecontract.RuntimeWebAccess{Mode: runtimeWebAccessMode(value.GetNetwork().GetWebAccess().GetMode()), Rules: []runtimecontract.RuntimeWebAccessRule{}}},
+			WebAccess: runtimecontract.RuntimeWebAccess{ExcludedDomains: append([]string(nil), value.GetNetwork().GetWebAccess().GetExcludedDomains()...), Mode: runtimeWebAccessMode(value.GetNetwork().GetWebAccess().GetMode()), Rules: []runtimecontract.RuntimeWebAccessRule{}}},
 		KubernetesAccess: runtimecontract.RuntimeKubernetesAccessProfile{
 			Kind:      runtimepolicywire.KubernetesAccessKindFromProto(value.GetKubernetesAccess().GetKind()),
 			Namespace: value.GetKubernetesAccess().GetNamespace(),

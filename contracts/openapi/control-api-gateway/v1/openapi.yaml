@@ -15084,7 +15084,7 @@ components:
       enum: [TCP, UDP]
     RuntimeWebAccessMode:
       type: string
-      enum: [NONE, ALLOWLIST_READ_ONLY, ALLOWLIST_FULL, FULL_PUBLIC]
+      enum: [NONE, ALLOWLIST_READ_ONLY, ALLOWLIST_FULL, FULL_PUBLIC, PUBLIC_READ_ONLY]
     RuntimeWebAccessRule:
       type: object
       additionalProperties: false
@@ -15117,6 +15117,15 @@ components:
           type: array
           maxItems: 64
           items: { $ref: "#/components/schemas/RuntimeWebAccessRule" }
+        excludedDomains:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 3
+            maxLength: 253
+            pattern: '^(?:\*\*\.|\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$'
     RuntimeKubernetesAccessKind:
       type: string
       enum: [NONE]

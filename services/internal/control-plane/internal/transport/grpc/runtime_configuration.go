@@ -287,7 +287,7 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	for _, destination := range input.GetNetworkDestinations() {
 		destinations = append(destinations, runtimepolicywire.NetworkDestinationFromProto(destination))
 	}
-	webAccess := runtimecontract.RuntimeWebAccess{Mode: domainRuntimeWebAccessMode(input.GetWebAccess().GetMode())}
+	webAccess := runtimecontract.RuntimeWebAccess{ExcludedDomains: append([]string(nil), input.GetWebAccess().GetExcludedDomains()...), Mode: domainRuntimeWebAccessMode(input.GetWebAccess().GetMode())}
 	for _, rule := range input.GetWebAccess().GetRules() {
 		webAccess.Rules = append(webAccess.Rules, runtimecontract.RuntimeWebAccessRule{
 			DomainPattern: rule.GetDomainPattern(), Protocol: rule.GetProtocol(), Port: rule.GetPort(), HTTPMethods: append([]string(nil), rule.GetHttpMethods()...),
@@ -369,6 +369,8 @@ func domainRuntimeWebAccessMode(value controlplanev1.RuntimeWebAccessMode) strin
 		return runtimecontract.RuntimeWebAccessAllowlistFull
 	case controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC:
 		return runtimecontract.RuntimeWebAccessFullPublic
+	case controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY:
+		return runtimecontract.RuntimeWebAccessPublicReadOnly
 	default:
 		return ""
 	}

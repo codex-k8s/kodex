@@ -236,10 +236,24 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	webMode := runtimecontract.RuntimeWebAccessNone
 	webRulesRaw := []any{}
+	var excludedDomains []string
 	if rawWebAccess, supplied := item["webAccess"]; supplied {
 		webAccess, valid := rawWebAccess.(map[string]any)
-		if !valid || !onlyAssistantFields(webAccess, "mode", "rules") || !hasAssistantFields(webAccess, "mode", "rules") {
+		if !valid || !onlyAssistantFields(webAccess, "mode", "rules", "excludedDomains") || !hasAssistantFields(webAccess, "mode", "rules") {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		if raw, ok := webAccess["excludedDomains"]; ok {
+			entries, valid := raw.([]any)
+			if !valid || len(entries) > 64 {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			for _, entry := range entries {
+				domain, ok := entry.(string)
+				if !ok {
+					return runtimecontract.RuntimeEnvironmentPolicy{}, false
+				}
+				excludedDomains = append(excludedDomains, domain)
+			}
 		}
 		var modeOK, rulesOK bool
 		webMode, modeOK = webAccess["mode"].(string)
@@ -296,7 +310,7 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 			EphemeralStorageRequestMiB: numbers[4], EphemeralStorageLimitMiB: numbers[5],
 		},
 		Volumes: volumes, NetworkDestinations: destinations,
-		WebAccess: runtimecontract.RuntimeWebAccess{Mode: webMode, Rules: webRules}, KubernetesAccess: access,
+		WebAccess: runtimecontract.RuntimeWebAccess{Mode: webMode, Rules: webRules, ExcludedDomains: excludedDomains}, KubernetesAccess: access,
 	})
 	return policy, err == nil
 }

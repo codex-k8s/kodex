@@ -6811,6 +6811,7 @@ enum RuntimeWebAccessMode {
   RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_READ_ONLY = 2;
   RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL = 3;
   RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC = 4;
+  RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY = 5;
 }
 
 enum RuntimeKubernetesAccessKind {
@@ -6927,6 +6928,7 @@ message RuntimeWebAccessRule {
 message RuntimeWebAccess {
   RuntimeWebAccessMode mode = 1;
   repeated RuntimeWebAccessRule rules = 2;
+  repeated string excluded_domains = 3;
 }
 
 message RuntimeKubernetesAccessProfile {
