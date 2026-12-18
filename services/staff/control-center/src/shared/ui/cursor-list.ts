@@ -64,12 +64,15 @@ export function useAdaptiveCursorPageSize(
         window.innerHeight - Math.max(0, bounds.top) - 24,
       ),
     );
-    const elements = [
-      ...container.querySelectorAll<HTMLElement>(options.itemSelector),
-    ]
-      .map((element) => ({ element, bounds: element.getBoundingClientRect() }))
-      .filter(({ bounds: item }) => item.width > 0 && item.height > 0)
-      .slice(0, 20);
+    // Стоимость измерения не должна расти с числом загруженных страниц.
+    const elements: { bounds: DOMRect }[] = [];
+    for (const element of container.querySelectorAll<HTMLElement>(
+      options.itemSelector,
+    )) {
+      const item = element.getBoundingClientRect();
+      if (item.width > 0 && item.height > 0) elements.push({ bounds: item });
+      if (elements.length === 20) break;
+    }
     const first = elements[0]?.bounds;
     const itemHeight = first?.height ?? options.estimatedItemHeight;
     const columns = first
@@ -127,4 +130,19 @@ export function useAdaptiveCursorPageSize(
       window.removeEventListener("resize", scheduleMeasure);
   });
   return pageSize;
+}
+
+// Постоянная граница блоков сохраняет ключи и фокус при добавлении страниц.
+// Сворачивать можно лишь уже измеренный блок, который больше не растёт.
+export function measuredListPages<T>(items: readonly T[]) {
+  const size = 32;
+  const pages = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    pages.push({
+      offset,
+      enabled: items.length > size * 3 && offset + size <= items.length,
+      items: items.slice(offset, offset + size),
+    });
+  }
+  return pages;
 }

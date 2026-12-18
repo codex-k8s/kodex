@@ -587,6 +587,11 @@ describe("AsyncEntityPicker", () => {
   function mountKeyboardPicker(loader: ReturnType<typeof vi.fn>) {
     const props = reactive({ loadPage: loader, disabled: false });
     interface State {
+      renderedItems: Ref<{ index: number }[]>;
+      scrollTop: Ref<number>;
+      activeDescendant: Ref<string | undefined>;
+      moveActive(direction: 1 | -1): void;
+      list: Ref<HTMLElement | undefined>;
       handlePopoverOpen(value: boolean): void;
       handleTriggerArrowDown(): void;
       handlePopoverReady(): void;
@@ -614,6 +619,38 @@ describe("AsyncEntityPicker", () => {
     return { state, props, unmount: () => app.unmount() };
   }
 
+  it("ограничивает DOM окна из 10000 вариантов и восстанавливает навигацию стрелками", async () => {
+    vi.useFakeTimers();
+    const loader = vi.fn().mockResolvedValue({
+      items: Array.from({ length: 10000 }, (_, index) => ({
+        ref: String(index),
+        title: String(index),
+      })),
+    });
+    const picker = mountKeyboardPicker(loader);
+    try {
+      picker.state.handlePopoverOpen(true);
+      await vi.runAllTimersAsync();
+      expect(picker.state.items.value).toHaveLength(10000);
+      expect(picker.state.renderedItems.value.length).toBeLessThan(20);
+      picker.state.scrollTop.value = 64 * 5000;
+      expect(picker.state.activeDescendant.value).toBeUndefined();
+      expect(picker.state.renderedItems.value[0]?.index).toBeGreaterThan(4900);
+      vi.stubGlobal("document", { getElementById: () => null });
+      picker.state.list.value = {
+        scrollTop: 64 * 5000,
+        clientHeight: 360,
+      } as HTMLElement;
+      picker.state.moveActive(1);
+      expect(picker.state.activeDescendant.value).toBeTruthy();
+      await nextTick();
+      picker.state.handlePopoverOpen(false);
+      expect(picker.state.scrollTop.value).toBe(0);
+    } finally {
+      picker.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
   it("повторное открытие сохраняет шесть строк, догруженный хвост и cursor", async () => {
     vi.useFakeTimers();
     const firstPage = Array.from({ length: 6 }, (_, index) => ({

@@ -11,7 +11,11 @@ import AsyncState from "@/shared/ui/AsyncState.vue";
 import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
@@ -39,6 +43,7 @@ const selectedProject = computed<AsyncEntityOption | undefined>(() => {
 });
 const showTechnical = computed(() => route.query.technical === "1");
 const list = computed(() => platform.auditEvents);
+const pages = computed(() => measuredListPages(list.value));
 const hasMore = computed(() => Boolean(platform.auditNextPageToken));
 const loadingMore = computed(() => Boolean(platform.loading.auditMore));
 const listRoot = ref<HTMLElement>();
@@ -219,6 +224,7 @@ onUnmounted(() => {
         ref="listRoot"
         class="audit-table"
         role="table"
+        :aria-rowcount="hasMore ? -1 : list.length + 1"
         :aria-label="$t('audit.title')"
       >
         <div class="audit-table__header" role="row">
@@ -228,38 +234,49 @@ onUnmounted(() => {
           ><strong role="columnheader">{{ $t("audit.resource") }}</strong
           ><strong role="columnheader">{{ $t("audit.outcome") }}</strong>
         </div>
-        <article
-          v-for="event in list"
-          :key="event.ref"
-          class="audit-table__row"
-          role="row"
+        <MeasuredListPage
+          v-for="page in pages"
+          :key="page.offset"
+          :enabled="page.enabled"
         >
-          <time role="cell" :datetime="event.occurredAt">{{
-            new Date(event.occurredAt).toLocaleString()
-          }}</time>
-          <div role="cell">
-            <strong>{{ event.initiator.displayName }}</strong
-            ><small>{{ auditLabel("executorValue", event.executor) }}</small>
-          </div>
-          <div role="cell">
-            <strong>{{ actionSummary(event) }}</strong>
-            <details class="audit-technical">
-              <summary>{{ $t("audit.technicalDetails") }}</summary>
-              <small>{{ $t("audit.operationCode") }}: {{ event.action }}</small>
-            </details>
-          </div>
-          <div role="cell">
-            <strong>{{ resourceName(event) }}</strong
-            ><small
-              v-if="
-                resourceName(event) !==
-                auditLabel('resourceTypeValue', event.resourceType)
-              "
-              >{{ auditLabel("resourceTypeValue", event.resourceType) }}</small
-            >
-          </div>
-          <StatusBadge role="cell" :state="event.outcome" />
-        </article>
+          <article
+            v-for="(event, index) in page.items"
+            :aria-rowindex="page.offset + index + 2"
+            :key="event.ref"
+            class="audit-table__row"
+            role="row"
+          >
+            <time role="cell" :datetime="event.occurredAt">{{
+              new Date(event.occurredAt).toLocaleString()
+            }}</time>
+            <div role="cell">
+              <strong>{{ event.initiator.displayName }}</strong
+              ><small>{{ auditLabel("executorValue", event.executor) }}</small>
+            </div>
+            <div role="cell">
+              <strong>{{ actionSummary(event) }}</strong>
+              <details class="audit-technical">
+                <summary>{{ $t("audit.technicalDetails") }}</summary>
+                <small
+                  >{{ $t("audit.operationCode") }}: {{ event.action }}</small
+                >
+              </details>
+            </div>
+            <div role="cell">
+              <strong>{{ resourceName(event) }}</strong
+              ><small
+                v-if="
+                  resourceName(event) !==
+                  auditLabel('resourceTypeValue', event.resourceType)
+                "
+                >{{
+                  auditLabel("resourceTypeValue", event.resourceType)
+                }}</small
+              >
+            </div>
+            <StatusBadge role="cell" :state="event.outcome" />
+          </article>
+        </MeasuredListPage>
       </div>
       <div
         v-if="hasMore || loadingMore || platform.problems.auditMore"
@@ -328,7 +345,7 @@ onUnmounted(() => {
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-.audit-table__row + .audit-table__row {
+.audit-table__row {
   border-top: 1px solid var(--border);
 }
 .audit-table__row div {

@@ -3,6 +3,8 @@ import { ArrowRight, ChevronDown, ChevronRight } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
@@ -50,6 +52,7 @@ function targetAvatar(target: LogicalWork["target"]) {
         : agentImage(target.ref),
   };
 }
+const pages = computed(() => measuredListPages(props.works));
 const formatter = computed(
   () =>
     new Intl.DateTimeFormat(locale.value, {
@@ -83,136 +86,145 @@ function formattedDate(value: string): string {
           </th>
         </tr>
       </thead>
-      <tbody v-for="work in works" :key="work.rootRunRef">
-        <tr class="run-table__row">
-          <th scope="row">
-            <div class="runs-board__identity">
-              <button
-                v-if="work.sessions.length"
-                class="icon-button runs-board__toggle"
-                type="button"
-                :aria-expanded="isExpanded(work)"
-                :aria-label="
-                  t(
-                    isExpanded(work)
-                      ? 'chatNavigation.collapse'
-                      : 'chatNavigation.expand',
-                    { name: work.title },
-                  )
-                "
-                @click="emit('expand', work.rootRunRef, !isExpanded(work))"
-              >
-                <ChevronDown
-                  v-if="isExpanded(work)"
-                  :size="17"
-                  aria-hidden="true"
-                />
-                <ChevronRight v-else :size="17" aria-hidden="true" />
-              </button>
-              <span v-else class="runs-board__toggle" aria-hidden="true" />
-              <ChatAvatar v-bind="targetAvatar(work.target)" />
-              <div class="runs-board__text">
-                <RouterLink :to="logicalWorkPath(work)" :title="work.title">{{
-                  work.title
-                }}</RouterLink>
-                <small
-                  v-if="work.projectRef && projectNames?.[work.projectRef]"
-                  >{{ projectNames[work.projectRef] }}</small
-                >
-                <small
-                  class="runs-board__queue"
-                  v-if="queueHints?.has(work.rootRunRef)"
-                >
-                  {{ message(queueHints.get(work.rootRunRef) ?? "") }}
-                </small>
-              </div>
-            </div>
-          </th>
-          <td>
-            <div
-              class="runs-board__target"
-              :title="work.target.displayName"
-              tabindex="0"
-            >
-              <EntityIcon
-                :kind="work.target.type === 'WORKFLOW' ? 'WORKFLOW' : 'AGENT'"
-                :size="14"
-              />
-              <span>{{ work.target.displayName }}</span>
-            </div>
-          </td>
-          <td>
-            <div class="runs-board__text">
-              <span :title="work.initiatorName">{{ work.initiatorName }}</span>
-              <small>{{ t(`runs.source.${work.source}`) }}</small>
-            </div>
-          </td>
-          <td><StatusBadge :state="work.state" /></td>
-          <td>
-            <time :datetime="work.lastUsedAt">{{
-              formattedDate(work.lastUsedAt)
-            }}</time>
-          </td>
-          <td>
-            <RouterLink
-              :to="logicalWorkPath(work, undefined, true)"
-              class="button button--ghost runs-board__action"
-              :aria-label="
-                t('chatNavigation.openWorkChat', { name: work.title })
-              "
-              :title="t('chatNavigation.openWorkChat', { name: work.title })"
-              ><ArrowRight :size="17" aria-hidden="true"
-            /></RouterLink>
-          </td>
-        </tr>
-        <template v-if="isExpanded(work)">
-          <tr
-            v-for="child in work.sessions"
-            :key="child.sessionRef"
-            class="run-table__row run-table__row--session"
-          >
-            <th scope="row" class="runs-board__child">
+      <MeasuredListPage
+        v-for="page in pages"
+        :key="page.offset"
+        :enabled="page.enabled"
+        :columns="6"
+      >
+        <template v-for="work in page.items" :key="work.rootRunRef">
+          <tr class="run-table__row">
+            <th scope="row">
               <div class="runs-board__identity">
-                <ChatAvatar
-                  kind="agent"
-                  :entity-ref="child.agentRef"
-                  :name="child.title"
-                  :image-url="agentImage(child.agentRef)"
-                />
+                <button
+                  v-if="work.sessions.length"
+                  class="icon-button runs-board__toggle"
+                  type="button"
+                  :aria-expanded="isExpanded(work)"
+                  :aria-label="
+                    t(
+                      isExpanded(work)
+                        ? 'chatNavigation.collapse'
+                        : 'chatNavigation.expand',
+                      { name: work.title },
+                    )
+                  "
+                  @click="emit('expand', work.rootRunRef, !isExpanded(work))"
+                >
+                  <ChevronDown
+                    v-if="isExpanded(work)"
+                    :size="17"
+                    aria-hidden="true"
+                  />
+                  <ChevronRight v-else :size="17" aria-hidden="true" />
+                </button>
+                <span v-else class="runs-board__toggle" aria-hidden="true" />
+                <ChatAvatar v-bind="targetAvatar(work.target)" />
                 <div class="runs-board__text">
-                  <RouterLink
-                    :to="logicalWorkPath(work, child.sessionRef)"
-                    :title="sessionLabel(child, work.sessions)"
-                    :aria-label="sessionLabel(child, work.sessions)"
-                    >{{ child.title }}</RouterLink
+                  <RouterLink :to="logicalWorkPath(work)" :title="work.title">{{
+                    work.title
+                  }}</RouterLink>
+                  <small
+                    v-if="work.projectRef && projectNames?.[work.projectRef]"
+                    >{{ projectNames[work.projectRef] }}</small
                   >
-                  <small v-if="sessionNumber(child, work.sessions)">{{
-                    t("chatNavigation.sessionNumber", {
-                      index: sessionNumber(child, work.sessions),
-                    })
-                  }}</small>
+                  <small
+                    class="runs-board__queue"
+                    v-if="queueHints?.has(work.rootRunRef)"
+                  >
+                    {{ message(queueHints.get(work.rootRunRef) ?? "") }}
+                  </small>
                 </div>
               </div>
             </th>
-            <td colspan="2" />
-            <td><StatusBadge :state="child.state" /></td>
             <td>
-              <time :datetime="child.lastUsedAt">{{
-                formattedDate(child.lastUsedAt)
+              <div
+                class="runs-board__target"
+                :title="work.target.displayName"
+                tabindex="0"
+              >
+                <EntityIcon
+                  :kind="work.target.type === 'WORKFLOW' ? 'WORKFLOW' : 'AGENT'"
+                  :size="14"
+                />
+                <span>{{ work.target.displayName }}</span>
+              </div>
+            </td>
+            <td>
+              <div class="runs-board__text">
+                <span :title="work.initiatorName">{{
+                  work.initiatorName
+                }}</span>
+                <small>{{ t(`runs.source.${work.source}`) }}</small>
+              </div>
+            </td>
+            <td><StatusBadge :state="work.state" /></td>
+            <td>
+              <time :datetime="work.lastUsedAt">{{
+                formattedDate(work.lastUsedAt)
               }}</time>
             </td>
             <td>
               <RouterLink
-                :to="logicalWorkPath(work, child.sessionRef)"
+                :to="logicalWorkPath(work, undefined, true)"
                 class="button button--ghost runs-board__action"
-                :aria-label="`${t('common.open')}: ${sessionLabel(child, work.sessions)}`"
-                :title="t('common.open')"
+                :aria-label="
+                  t('chatNavigation.openWorkChat', { name: work.title })
+                "
+                :title="t('chatNavigation.openWorkChat', { name: work.title })"
                 ><ArrowRight :size="17" aria-hidden="true"
               /></RouterLink>
             </td>
           </tr>
+          <template v-if="isExpanded(work)">
+            <tr
+              v-for="child in work.sessions"
+              :key="child.sessionRef"
+              class="run-table__row run-table__row--session"
+            >
+              <th scope="row" class="runs-board__child">
+                <div class="runs-board__identity">
+                  <ChatAvatar
+                    kind="agent"
+                    :entity-ref="child.agentRef"
+                    :name="child.title"
+                    :image-url="agentImage(child.agentRef)"
+                  />
+                  <div class="runs-board__text">
+                    <RouterLink
+                      :to="logicalWorkPath(work, child.sessionRef)"
+                      :title="sessionLabel(child, work.sessions)"
+                      :aria-label="sessionLabel(child, work.sessions)"
+                      >{{ child.title }}</RouterLink
+                    >
+                    <small v-if="sessionNumber(child, work.sessions)">{{
+                      t("chatNavigation.sessionNumber", {
+                        index: sessionNumber(child, work.sessions),
+                      })
+                    }}</small>
+                  </div>
+                </div>
+              </th>
+              <td colspan="2" />
+              <td><StatusBadge :state="child.state" /></td>
+              <td>
+                <time :datetime="child.lastUsedAt">{{
+                  formattedDate(child.lastUsedAt)
+                }}</time>
+              </td>
+              <td>
+                <RouterLink
+                  :to="logicalWorkPath(work, child.sessionRef)"
+                  class="button button--ghost runs-board__action"
+                  :aria-label="`${t('common.open')}: ${sessionLabel(child, work.sessions)}`"
+                  :title="t('common.open')"
+                  ><ArrowRight :size="17" aria-hidden="true"
+                /></RouterLink>
+              </td>
+            </tr>
+          </template>
         </template>
-      </tbody>
+      </MeasuredListPage>
     </table>
     <ScrollLoader
       :cursor="nextPageToken"
@@ -358,7 +370,8 @@ function formattedDate(value: string): string {
   border-block-end: 1px solid var(--border-strong);
   border-end-start-radius: 6px;
 }
-.run-table__row--session:not(:last-child) .runs-board__identity::after {
+.run-table__row--session:has(+ .run-table__row--session)
+  .runs-board__identity::after {
   content: "";
   position: absolute;
   inset-inline-start: 0;
@@ -470,7 +483,8 @@ function formattedDate(value: string): string {
     gap: 6px;
     grid-template-areas: "name name open" "target target target" "author author author" "state time time";
   }
-  .run-table__row--session:not(:last-child) .runs-board__identity::after {
+  .run-table__row--session:has(+ .run-table__row--session)
+    .runs-board__identity::after {
     bottom: -55px;
   }
   .run-table__row--session {
