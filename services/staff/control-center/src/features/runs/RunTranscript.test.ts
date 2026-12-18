@@ -1298,10 +1298,10 @@ describe("RunTranscript: managed инструменты", () => {
           : 'aria-label="Details: Environment catalog"',
       );
       expect(details).toContain(
-        locale === "ru" ? "Безопасные параметры" : "Safe parameters",
+        locale === "ru" ? "Параметры вызова" : "Call parameters",
       );
       expect(details).toContain(
-        locale === "ru" ? "Безопасный результат" : "Safe result",
+        locale === "ru" ? "Результат вызова" : "Call result",
       );
       const duration =
         locale === "ru" ? "Длительность: 10 мс" : "Duration: 10 ms";
@@ -1431,7 +1431,7 @@ describe("RunTranscript: managed инструменты", () => {
       expect(html).toContain("SHA-256 входных данных");
       expect(html).not.toMatch(/<details[^>]*\bopen\b/);
       expect(html).toMatch(
-        /<details[^>]*><summary[^>]*>Подробности[^]*?Безопасный результат[^]*?Идентификатор вызова/,
+        /<details[^>]*><summary[^>]*>Подробности[^]*?Результат вызова[^]*?Идентификатор вызова/,
       );
     },
   );
@@ -2575,6 +2575,7 @@ it("показывает веб-адрес, отдельный поиск, фо�
   expect(visible).toContain("GET https://example.org/find");
   expect(visible).toContain("Поиск · сводка расходов");
   expect(visible).toContain("text/html · 125 байт");
+  expect(html).toContain("В истории доступна только сводка");
   expect(html).not.toContain("HIDDEN_DETAILS");
   expect(html).not.toContain('href="https://example.org');
 });
@@ -2593,6 +2594,7 @@ it("показывает фактическую схему HTTP и текст с
     "text/html · 88 B",
   );
   expect(html).toContain("GET http://example.org/doc");
+  expect(html).not.toContain("В истории доступна только сводка");
   expect(html).toContain("Данные &lt;i&gt;только текст&lt;/i&gt;");
   expect(html).not.toContain('href="http://example.org');
 });
@@ -2736,6 +2738,7 @@ describe("Проверенные действия сотрудника в обы
       "Передано",
     ])
       expect(html).toContain(text);
+    expect(html).toContain("Часть данных скрыта");
     expect(html).not.toMatch(/<script>|NEVER|userActivity/);
   });
   it("оставляет действия и параметры внутри раскрытия даже при группировке", async () => {

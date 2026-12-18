@@ -1372,11 +1372,7 @@ function time(value: string): string {
                                 .activityRestricted === true
                             "
                           >
-                            {{
-                              locale.startsWith("ru")
-                                ? "Нет доступа к подробностям вызова."
-                                : "Tool details are restricted."
-                            }}
+                            {{ $t("runs.toolDetailsRestricted") }}
                           </p>
                           <template v-else-if="item.toolResult?.activity">
                             <pre
@@ -1508,6 +1504,21 @@ function time(value: string): string {
                           >
                             {{ $t("runs.toolResultUnavailable") }}
                           </p>
+                          <small v-if="item.toolResult?.details?.masked">{{
+                            $t("runs.toolValueMasked")
+                          }}</small>
+                          <small
+                            v-else-if="
+                              !item.toolResult?.details &&
+                              item.toolCall.safeParameters
+                                .activityRestricted !== true &&
+                              item.toolCall.state === 'SUCCEEDED' &&
+                              (item.toolResult?.web?.output ||
+                                item.toolResult?.activity?.output)
+                            "
+                          >
+                            {{ $t("runs.toolSummaryOnly") }}
+                          </small>
                         </section>
                         <details
                           v-if="nativeTools.has(item.toolCall.tool)"

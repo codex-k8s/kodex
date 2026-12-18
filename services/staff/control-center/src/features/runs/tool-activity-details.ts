@@ -354,6 +354,7 @@ export function userToolDetails(call: RunToolCall, locale: string) {
   const fields = call.safeParameters.userActivity;
   if (!isRecord(fields)) return;
   const ru = locale.startsWith("ru");
+  let masked = false;
   function text(value: unknown) {
     if (
       typeof value !== "string" ||
@@ -361,8 +362,10 @@ export function userToolDetails(call: RunToolCall, locale: string) {
       /authorization|bearer\s|cookie|password|secret|token|api[-_ ]?key|private key|gh[pousr]_|github_pat_|sk-[a-zA-Z0-9_-]+|[\p{Cf}]/iu.test(
         value,
       )
-    )
+    ) {
+      if (typeof value === "string") masked = true;
       return;
+    }
     return value;
   }
   const lines: string[] = [];
@@ -386,6 +389,7 @@ export function userToolDetails(call: RunToolCall, locale: string) {
           byteCount(fields.originalBytes, ru),
         )
       : undefined,
+    masked,
     output: lines.join("\n"),
     truncated: fields.truncated === true,
   };

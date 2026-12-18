@@ -23,6 +23,13 @@ const visible = computed(() =>
 watch(visible, () => {
   copied.value = undefined;
 });
+watch(
+  () => props.value,
+  () => {
+    structured.value = false;
+    copied.value = undefined;
+  },
+);
 async function copy() {
   const text = visible.value;
   try {
