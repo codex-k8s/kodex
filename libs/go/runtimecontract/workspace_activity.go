@@ -95,7 +95,7 @@ func WorkspaceActivityRequest(tool string, raw json.RawMessage) map[string]any {
 		if activityPath(input.Destination) {
 			fields["path"] = input.Destination
 		}
-	case WorkspaceToolList, WorkspaceToolRead, WorkspaceToolWrite:
+	case WorkspaceToolList, WorkspaceToolRead, WorkspaceToolDownload, WorkspaceToolWrite:
 		if activityPath(input.Path) {
 			fields["path"] = input.Path
 		}
@@ -149,7 +149,7 @@ func ValidWorkspaceActivity(tool string, value any) bool {
 		case "status":
 			valid = tool == WorkspaceToolExecute && closedString(v, "SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED") || tool == WorkspaceToolWrite && v == "STAGED"
 		case "path":
-			valid = closedString(tool, WorkspaceToolList, WorkspaceToolRead, WorkspaceToolWrite, WorkspaceToolCheckout) && activityPath(text)
+			valid = closedString(tool, WorkspaceToolList, WorkspaceToolRead, WorkspaceToolDownload, WorkspaceToolWrite, WorkspaceToolCheckout) && activityPath(text)
 		case "sourcePath":
 			valid = tool == WorkspaceToolWrite && activityPath(text)
 		case "offsetBytes":
@@ -157,7 +157,7 @@ func ValidWorkspaceActivity(tool string, value any) bool {
 		case "maximumBytes":
 			valid = tool == WorkspaceToolRead && boundedInteger(v, 4, 32768)
 		case "bytes":
-			valid = closedString(tool, WorkspaceToolRead, WorkspaceToolCheckout) && boundedInteger(v, 0, 8<<20)
+			valid = closedString(tool, WorkspaceToolRead, WorkspaceToolCheckout) && boundedInteger(v, 0, 8<<20) || tool == WorkspaceToolDownload && boundedInteger(v, 0, 1<<30)
 		case "files":
 			valid = closedString(tool, WorkspaceToolList, WorkspaceToolCheckout) && boundedInteger(v, 0, 10000)
 		case "more":

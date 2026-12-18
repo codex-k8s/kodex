@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	// PublicWebReadTool identifies the controller-owned bounded public HTTPS reader in the primary MCP catalog.
-	// PublicWebReadTool обозначает принадлежащий контроллеру ограниченный инструмент чтения публичного HTTPS в основном каталоге MCP.
+	// PublicWebReadTool identifies the controller-owned bounded public web reader in the primary MCP catalog.
+	// PublicWebReadTool обозначает принадлежащий контроллеру ограниченный инструмент чтения публичной сети в основном каталоге MCP.
 	PublicWebReadTool = "read_public_web"
 	// RuntimeWebReadProxyHost pins the TLS identity of the controller-only proxy listener.
 	// RuntimeWebReadProxyHost закрепляет TLS-идентичность прокси для контроллера.
@@ -31,8 +31,8 @@ const (
 // errRuntimeWebReadURL безопасно возвращается до проверки полномочий владельца и не раскрывает переданный адрес.
 var errRuntimeWebReadURL = errors.New("runtime public web URL is invalid")
 
-// RuntimeWebReadGrant binds one HTTPS request URI to a short lifetime inside the signed proxy grant.
-// RuntimeWebReadGrant связывает один HTTPS request URI с коротким сроком действия внутри подписанного права прокси.
+// RuntimeWebReadGrant binds one HTTP(S) request URI to a short lifetime inside the signed proxy grant.
+// RuntimeWebReadGrant связывает один HTTP(S) request URI с коротким сроком действия внутри подписанного права прокси.
 type RuntimeWebReadGrant struct {
 	URL                string `json:"url"`
 	IssuedAtUnixMilli  int64  `json:"issued_at_unix_milli"`
@@ -44,16 +44,32 @@ type RuntimeWebReadGrant struct {
 // ParseRuntimeWebReadURL приводит HTTPS origin к канонической форме и сохраняет точный экранированный адрес запроса.
 // Допустимость публичного адреса по-прежнему проверяется шлюзом через свежие DNS и TLS.
 func ParseRuntimeWebReadURL(raw string) (*url.URL, error) {
+	target, err := ParsePublicWebURL(raw)
+	if err != nil || target.Scheme != "https" {
+		return nil, errRuntimeWebReadURL
+	}
+	return target, nil
+}
+
+// ParsePublicWebURL accepts only public DNS names with their scheme's default port.
+// Callers still check the environment policy before signing and the gateway verifies DNS.
+// ParsePublicWebURL принимает только публичные DNS-имена со стандартным портом схемы.
+// Перед подписью вызывающий проверяет политику окружения, шлюз проверяет DNS.
+func ParsePublicWebURL(raw string) (*url.URL, error) {
 	if raw == "" || len(raw) > maximumRuntimeWebReadURLBytes || strings.ContainsAny(raw, "#\\") ||
 		strings.ContainsFunc(raw, func(character rune) bool { return character < '!' || character > '~' }) {
 		return nil, errRuntimeWebReadURL
 	}
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil {
+	if err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" || parsed.Opaque != "" || parsed.User != nil {
 		return nil, errRuntimeWebReadURL
 	}
+	port := ":443"
+	if parsed.Scheme == "http" {
+		port = ":80"
+	}
 	host := strings.ToLower(parsed.Hostname())
-	if !validRuntimeWebReadHostname(host) || !strings.EqualFold(parsed.Host, host) && !strings.EqualFold(parsed.Host, host+":443") {
+	if !validRuntimeWebReadHostname(host) || !strings.EqualFold(parsed.Host, host) && !strings.EqualFold(parsed.Host, host+port) {
 		return nil, errRuntimeWebReadURL
 	}
 	parsed.Host = ""
@@ -117,28 +133,30 @@ func RuntimeProxyWebPathAllowed(target *url.URL) bool {
 	return true
 }
 
-// RuntimeWebAccessAllowsGET tests the canonical target against the published read-only policy and its existing rule order.
-// RuntimeWebAccessAllowsGET проверяет канонический адрес по опубликованной политике чтения и действующему порядку её правил.
+// RuntimeWebAccessAllowsGET tests the canonical target against the published GET policy and its existing rule order.
+// RuntimeWebAccessAllowsGET проверяет канонический адрес по опубликованной политике GET и действующему порядку её правил.
 func RuntimeWebAccessAllowsGET(access RuntimeWebAccess, endpoint *url.URL) bool {
-	if access.Mode != RuntimeWebAccessAllowlistReadOnly || endpoint == nil || validateRuntimeWebAccess(access) != nil {
+	if endpoint == nil || validateRuntimeWebAccess(access) != nil {
 		return false
 	}
 	raw := endpoint.String()
-	target, err := ParseRuntimeWebReadURL(raw)
-	return err == nil && target.String() == raw && RuntimeWebAccessAllowsRequest(access, target.Hostname(), RuntimeHTTPMethodGet)
+	target, err := ParsePublicWebURL(raw)
+	return err == nil && target.String() == raw && (target.Scheme == "https" || access.Mode == RuntimeWebAccessFullPublic) && RuntimeWebAccessAllowsRequest(access, target.Hostname(), RuntimeHTTPMethodGet)
 }
 
-// RuntimeWebReaderAvailable advertises the tool only for an ordinary turn with a pinned read-only network policy and GET rule.
+// RuntimeWebReaderAvailable advertises the tool only for an ordinary turn with a pinned network policy allowing GET.
 // The owner must authorize the actual request against current execution and policy before any network access.
-// RuntimeWebReaderAvailable объявляет инструмент только для обычного хода с закреплённой политикой чтения и правилом GET.
+// RuntimeWebReaderAvailable объявляет инструмент только для обычного хода с закреплённой политикой сети, разрешающей GET.
 // До обращения к сети владелец сверяет фактический запрос с текущим исполнением и политикой.
 func RuntimeWebReaderAvailable(input RunnerInput) bool {
 	network := input.EnvironmentPolicy.Network
 	if input.Mode != RunnerModeTurn || input.AssistantScope != AssistantScopeNone || input.Provider != "opencode" ||
 		input.ProjectRef == "" || input.LeaseRef == "" || input.LeaseFence == "" || input.LeaseGeneration < 1 ||
-		network.WebAccess.Mode != RuntimeWebAccessAllowlistReadOnly ||
 		validateRuntimeNetwork(network) != nil || input.EnvironmentPolicy.NetworkDigest != digestRuntimeNetwork(network) {
 		return false
+	}
+	if network.WebAccess.Mode == RuntimeWebAccessFullPublic {
+		return true
 	}
 	for _, rule := range network.WebAccess.Rules {
 		if containsString(rule.HTTPMethods, RuntimeHTTPMethodGet) {
@@ -148,8 +166,8 @@ func RuntimeWebReaderAvailable(input RunnerInput) bool {
 	return false
 }
 
-// TargetAt returns the canonical HTTPS target only while the exact signed lifetime is active.
-// TargetAt выдаёт канонический HTTPS-адрес только в пределах точного подписанного срока.
+// TargetAt returns the canonical web target only while the exact signed lifetime is active.
+// TargetAt выдаёт канонический веб-адрес только в пределах точного подписанного срока.
 func (grant RuntimeWebReadGrant) TargetAt(now time.Time) (*url.URL, bool) {
 	millis := now.UnixMilli()
 	if millis < grant.IssuedAtUnixMilli || millis >= grant.ExpiresAtUnixMilli {
@@ -166,19 +184,19 @@ func (grant RuntimeWebReadGrant) validTarget() *url.URL {
 		grant.ExpiresAtUnixMilli-grant.IssuedAtUnixMilli != runtimeWebReadTTL.Milliseconds() {
 		return nil
 	}
-	target, err := ParseRuntimeWebReadURL(grant.URL)
+	target, err := ParsePublicWebURL(grant.URL)
 	if err != nil || target.String() != grant.URL {
 		return nil
 	}
 	return target
 }
 
-// MaxWebImageBytes bounds one untrusted upstream response on both sides of the private callback.
-// MaxWebImageBytes ограничивает один ответ внешнего сайта с обеих сторон закрытого вызова.
-const MaxWebImageBytes = 16 << 20
+// WebFileDigestTrailer is emitted only after the owner reauthorizes the complete stream.
+// WebFileDigestTrailer передаётся только после повторного допуска полного потока владельцем.
+const WebFileDigestTrailer = "X-Kodex-SHA256"
 
-// RuntimeWebImageAvailable requires both workspace writes and current public GET authorization.
-// RuntimeWebImageAvailable требует одновременно записи в рабочий каталог и допуска к публичному GET.
-func RuntimeWebImageAvailable(input RunnerInput) bool {
+// RuntimeWebDownloadAvailable requires both workspace writes and current public GET authorization.
+// RuntimeWebDownloadAvailable требует одновременно записи в рабочий каталог и допуска к публичному GET.
+func RuntimeWebDownloadAvailable(input RunnerInput) bool {
 	return RuntimeWorkspaceToolsAvailable(input) && RuntimeWebReaderAvailable(input)
 }

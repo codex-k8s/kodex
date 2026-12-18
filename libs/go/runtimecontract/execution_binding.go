@@ -74,8 +74,8 @@ func RuntimeExecutionBindingDigests(input RunnerInput) (string, string, error) {
 	materialization := input
 	materialization.ExecutionBindingDigest, materialization.MCPBindingDigest = "", ""
 	methods := runtimeCallbackMethods[:]
-	if RuntimeWebImageAvailable(input) {
-		methods = append(append([]string(nil), methods...), "POST web-image")
+	if RuntimeWebDownloadAvailable(input) {
+		methods = append(append([]string(nil), methods...), "POST web-file")
 	}
 	if HasSessionDeliveryCallbacks(input) {
 		methods = append(append([]string(nil), methods...), runtimeSessionDeliveryMethods[:]...)

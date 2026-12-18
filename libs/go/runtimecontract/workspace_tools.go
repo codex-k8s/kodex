@@ -40,6 +40,9 @@ const (
 	// WorkspaceToolWrite changes local bytes, without publishing an artifact or a repository commit.
 	// WorkspaceToolWrite меняет локальные bytes без публикации артефакта либо commit в репозиторий.
 	WorkspaceToolWrite = "write_workspace_file"
+	// WorkspaceToolDownload saves an authorized public GET into a new local file.
+	// WorkspaceToolDownload сохраняет разрешённый публичный GET в новый локальный файл.
+	WorkspaceToolDownload = "download_public_file"
 	// WorkspaceToolExecute selects an owner-published environment command, never a provider shell.
 	// WorkspaceToolExecute выбирает опубликованную команду окружения, не shell процесса провайдера.
 	WorkspaceToolExecute = "run_workspace_tool"
@@ -119,6 +122,9 @@ func RuntimeWorkspaceToolNames(input RunnerInput) []string {
 		return nil
 	}
 	names := []string{WorkspaceToolList, WorkspaceToolRead, WorkspaceToolWrite}
+	if RuntimeWebDownloadAvailable(input) {
+		names = append(names, WorkspaceToolDownload)
+	}
 	if RuntimeWorkspaceExecutorAvailable(input) {
 		names = append(names, WorkspaceToolExecute)
 	}

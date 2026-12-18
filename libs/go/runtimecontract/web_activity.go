@@ -18,7 +18,7 @@ var privateWebValue = regexp.MustCompile("(?i)(?:token|secret|passw|authorizatio
 // Полная строка параметров, правила редиректов и данные авторизации не передаются.
 func PublicWebActivity(raw string) map[string]any {
 	fields := map[string]any{"method": RuntimeHTTPMethodGet}
-	target, err := ParseRuntimeWebReadURL(raw)
+	target, err := ParsePublicWebURL(raw)
 	if err != nil {
 		return fields
 	}
@@ -36,7 +36,7 @@ func PublicWebActivity(raw string) map[string]any {
 // PublicWebParameters добавляет читаемую поисковую фразу отдельно от нормализованного адреса.
 func PublicWebParameters(raw string) map[string]any {
 	fields := PublicWebActivity(raw)
-	target, err := ParseRuntimeWebReadURL(raw)
+	target, err := ParsePublicWebURL(raw)
 	if err != nil {
 		return fields
 	}

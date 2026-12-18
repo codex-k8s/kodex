@@ -66,12 +66,12 @@ func SignRuntimeProxyAccessGrant(key []byte, workloadRef, networkDigest string, 
 	return signRuntimeProxyClaims(key, claims)
 }
 
-// SignRuntimeWebReadGrant signs one exact HTTPS target without broad web or model-provider authority.
+// SignRuntimeWebReadGrant signs one exact HTTP(S) target without broad web or model-provider authority.
 // The controller calls it only after authorizing the current workload and target.
-// SignRuntimeWebReadGrant подписывает один точный HTTPS-адрес без общих сетевых полномочий или прав провайдера.
+// SignRuntimeWebReadGrant подписывает один точный HTTP(S)-адрес без общих сетевых полномочий или прав провайдера.
 // Контроллер вызывает её после проверки текущего workload и адреса.
 func SignRuntimeWebReadGrant(key []byte, workloadRef, networkDigest, rawURL string, now time.Time) (string, error) {
-	target, err := ParseRuntimeWebReadURL(rawURL)
+	target, err := ParsePublicWebURL(rawURL)
 	if err != nil {
 		return "", err
 	}
