@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -15,9 +16,9 @@ import (
 )
 
 // TestWorkMessageBinaryRevision exercises exact version reads after a newer upload. A mismatched
-// digest, a stale storage tag or a text descriptor for binary bytes rejects the whole delivery.
+// digest, a stale storage tag or an incorrect size rejects the stream.
 // TestWorkMessageBinaryRevision проверяет чтение точной ревизии после следующей загрузки.
-// Подмена хеша, устаревшая метка хранилища или текстовый тип для двоичных данных отклоняют досылку.
+// Подмена хеша, устаревшая метка хранилища или неверный размер исключают выдачу потока.
 func TestWorkMessageBinaryRevision(t *testing.T) {
 	t.Parallel()
 	store := objectstoragetest.NewVersioned()
@@ -43,9 +44,13 @@ func TestWorkMessageBinaryRevision(t *testing.T) {
 			Ref: "art_doc", Name: "акт.pdf", MediaType: "application/pdf", SHA256: hex.EncodeToString(sum[:]), SizeBytes: int64(len(old)),
 		}, key: key, version: first.VersionID, etag: first.ETag,
 	}
-	files, reason, err := repository.materializeWorkMessageAttachments(t.Context(), []workMessageAttachmentFile{input})
-	if err != nil || reason != "" || len(files) != 1 || !bytes.Equal(files[0].Content, old) || files[0].SHA256 != input.SHA256 {
-		t.Fatalf("pinned document delivery failed: %s %v", reason, err)
+	download, err := repository.openDeliveryFile(t.Context(), input)
+	if err != nil {
+		t.Fatal("open pinned original", err)
+	}
+	body, err := io.ReadAll(download.Reader)
+	if closeErr := download.Reader.Close(); err != nil || closeErr != nil || !bytes.Equal(body, old) || download.Artifact.Digest != "sha256:"+input.SHA256 {
+		t.Fatal("streamed wrong file version")
 	}
 	for _, mutate := range []func(*workMessageAttachmentFile){
 		func(file *workMessageAttachmentFile) { file.SHA256 = strings.Repeat("0", 64) },
@@ -54,13 +59,8 @@ func TestWorkMessageBinaryRevision(t *testing.T) {
 	} {
 		invalid := input
 		mutate(&invalid)
-		if out, _, err := repository.materializeWorkMessageAttachments(t.Context(), []workMessageAttachmentFile{input, invalid}); !errors.Is(err, errs.ErrUnavailable) || len(out) != 0 {
-			t.Fatal("inconsistent storage metadata exposed a partial delivery")
+		if out, err := repository.openDeliveryFile(t.Context(), invalid); !errors.Is(err, errs.ErrUnavailable) || out.Reader != nil {
+			t.Fatal("inconsistent storage metadata exposed a stream")
 		}
-	}
-	text := input
-	text.Name, text.MediaType = "акт.txt", "text/plain"
-	if out, reason, err := repository.materializeWorkMessageAttachments(t.Context(), []workMessageAttachmentFile{input, text}); err != nil || len(out) != 0 || reason != workMessageAttachmentFormatUnsupported {
-		t.Fatal("binary document was admitted as text")
 	}
 }

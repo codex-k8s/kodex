@@ -1154,7 +1154,7 @@ type MembershipInput struct {
 // optional выбор плана влияния. Ссылки и SelectedItemRefs остаются вводом для разрешения владельцем,
 // не подтверждениями или grants.
 type AgentInput struct {
-	FileSizeLimitMib, DeliverySizeLimitMib                                                                  *int32
+	FileSizeLimitMib                                                                                        *int32
 	PlanRef                                                                                                 string
 	SelectedItemRefs                                                                                        []string
 	InitialCapabilities                                                                                     []string

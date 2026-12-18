@@ -1381,7 +1381,6 @@ export type InstructionVersionPage = {
 
 export type Agent = {
     fileSizeLimitMib?: number;
-    deliverySizeLimitMib?: number;
     ref: OpaqueRef;
     version: number;
     projectRef: OpaqueRef;
@@ -1425,7 +1424,6 @@ export type AgentInstructionsBinding = {
 
 export type AgentInput = {
     fileSizeLimitMib?: number;
-    deliverySizeLimitMib?: number;
     name: string;
     purpose: string;
     roleDescription: string;
@@ -6457,12 +6455,10 @@ export type SetSearchServiceRequest = {
 export type FileLimits = {
     version: number;
     fileSizeLimitMib: number;
-    deliverySizeLimitMib: number;
 };
 
 export type SetFileLimitsRequest = {
     fileSizeLimitMib: number;
-    deliverySizeLimitMib: number;
 };
 
 export type ArtifactScanningSettings = {

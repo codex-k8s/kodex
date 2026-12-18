@@ -674,7 +674,7 @@ type AgentAvatar struct {
 // ссылки возможностей и аватар. System и assistant-backed — описательное серверное состояние, не
 // привилегии от создания значения.
 type Agent struct {
-	FileSizeLimitMib, DeliverySizeLimitMib                            int32
+	FileSizeLimitMib                                                  int32
 	AssistantBacked                                                   bool `json:"-"`
 	CurrentRunRef                                                     string
 	InstructionBinding                                                *AgentInstructionsBinding

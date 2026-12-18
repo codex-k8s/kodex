@@ -183,7 +183,6 @@ const currentProfile = computed<AgentProfileDraft>(() => ({
   name: agent.value?.name ?? "",
   purpose: agent.value?.purpose ?? "",
   fileSizeLimitMib: agent.value?.fileSizeLimitMib || "",
-  deliverySizeLimitMib: agent.value?.deliverySizeLimitMib || "",
   roleDescription: agent.value?.roleDescription ?? "",
 }));
 const profileDirty = computed(
@@ -315,7 +314,6 @@ function syncProfile(value = agent.value): void {
     name: value.name,
     purpose: value.purpose,
     fileSizeLimitMib: value.fileSizeLimitMib || "",
-    deliverySizeLimitMib: value.deliverySizeLimitMib || "",
     roleDescription: value.roleDescription,
   };
 }
@@ -485,7 +483,6 @@ async function saveProfile(): Promise<void> {
         name: profileDraft.value.name.trim(),
         purpose: profileDraft.value.purpose.trim(),
         fileSizeLimitMib: profileDraft.value.fileSizeLimitMib || 0,
-        deliverySizeLimitMib: profileDraft.value.deliverySizeLimitMib || 0,
         roleDescription: profileDraft.value.roleDescription.trim(),
         roleDefinitionRef: agent.value.roleDefinitionRef,
         runtimeRef: agent.value.runtimeRef,

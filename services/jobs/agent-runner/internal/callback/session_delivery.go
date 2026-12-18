@@ -97,6 +97,29 @@ func (client *Client) AuthorizeSessionDelivery(ctx context.Context, input model.
 	}
 }
 
+// OpenDeliveryArtifact opens one claim-bound stream through the private file HTTP client.
+// The caller must close it and verify the actual count and digest before making a file visible.
+// OpenDeliveryArtifact открывает поток точного назначения через закрытый файловый HTTP-клиент.
+// Вызывающий закрывает поток и сверяет длину и дайджест байтов до публикации файла.
+func (client *Client) OpenDeliveryArtifact(ctx context.Context, input model.Input, binding runtimecontract.SessionDeliveryArtifactBinding) (io.ReadCloser, error) {
+	if !binding.Valid() {
+		return nil, errors.New("invalid session delivery artifact binding")
+	}
+	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-artifact", binding)
+	if err != nil {
+		return nil, err
+	}
+	file := binding.Attachment
+	if response.StatusCode != http.StatusOK || response.ContentLength != file.SizeBytes ||
+		response.Header.Get("Content-Type") != file.MediaType || response.Header.Get("X-Kodex-Artifact-Digest") != "sha256:"+file.SHA256 ||
+		len(response.Header.Values("Content-Type")) != 1 || len(response.Header.Values("X-Kodex-Artifact-Digest")) != 1 ||
+		response.Header.Get("Content-Encoding") != "" || response.Uncompressed {
+		_ = response.Body.Close()
+		return nil, errors.New("session delivery artifact response rejected")
+	}
+	return response.Body, nil
+}
+
 // sessionDeliveryRequest posts to the exact callback path and does not inherit caller headers.
 // sessionDeliveryRequest отправляет запрос на точный callback path без пользовательских заголовков.
 func (client *Client) sessionDeliveryRequest(ctx context.Context, input model.Input, method string, payload any) (*http.Response, error) {
@@ -119,7 +142,13 @@ func (client *Client) sessionDeliveryRequest(ctx context.Context, input model.In
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	bindExecutionHeaders(request, input, method)
-	response, err := client.http.Do(request)
+	transport := client.http
+	if binding, ok := payload.(runtimecontract.SessionDeliveryArtifactBinding); ok {
+		transport = client.files
+		request.Header.Set("Accept", binding.Attachment.MediaType)
+		request.Header.Set("Accept-Encoding", "identity")
+	}
+	response, err := transport.Do(request)
 	if err != nil {
 		return nil, errors.New("session delivery callback is unavailable")
 	}

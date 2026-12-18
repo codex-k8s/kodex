@@ -264,17 +264,7 @@ func (store *fileStore) stageLeaf(ctx context.Context, parent int, folder string
 			return errFiles
 		}
 	} else {
-		leaf, e := unix.Openat(fd, file.FileName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o640)
-		if e != nil {
-			return errFiles
-		}
-		output := os.NewFile(uintptr(leaf), "result-file")
-		digest, writeErr := copyResult(ctx, output, *file)
-		file.SHA256 = digest
-		modeErr := output.Chmod(0o640)
-		syncErr := output.Sync()
-		closeErr := output.Close()
-		if errors.Join(writeErr, modeErr, syncErr, closeErr) != nil {
+		if writeStagedLeaf(ctx, fd, file) != nil {
 			return errFiles
 		}
 	}
@@ -282,4 +272,22 @@ func (store *fileStore) stageLeaf(ctx context.Context, parent int, folder string
 		return errFiles
 	}
 	return nil
+}
+
+// writeStagedLeaf creates a single file exclusively relative to a private, already opened directory.
+// It closes the bounded source and output, retaining the observed hash for the caller's check.
+// writeStagedLeaf создаёт файл без замены относительно уже открытого закрытого каталога.
+// Закрывает ограниченный источник и выходной файл, сохраняя вычисленный хеш для сверки.
+func writeStagedLeaf(ctx context.Context, fd int, file *runtimecontract.RunnerArtifact) error {
+	leaf, e := unix.Openat(fd, file.FileName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o640)
+	if e != nil {
+		return errFiles
+	}
+	output := os.NewFile(uintptr(leaf), "result-file")
+	digest, writeErr := copyResult(ctx, output, *file)
+	file.SHA256 = digest
+	modeErr := output.Chmod(0o640)
+	syncErr := output.Sync()
+	closeErr := output.Close()
+	return errors.Join(writeErr, modeErr, syncErr, closeErr)
 }

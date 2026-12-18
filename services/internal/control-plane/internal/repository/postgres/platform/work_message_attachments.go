@@ -2,11 +2,8 @@ package platform
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"errors"
-	"io"
 	"strings"
 	"time"
 
@@ -79,7 +76,10 @@ type workMessageAttachmentSet struct {
 // адресата и суммарного объёма файлов.
 type workMessageAttachmentFile struct {
 	runtimecontract.SessionDeliveryAttachment
-	key, version, etag string
+	key, version, etag                          string
+	projectRef, scanState, previewState, source string
+	artifactVersion                             int64
+	createdAt                                   time.Time
 }
 
 // PreflightWorkMessageAttachments returns per-recipient eligibility without admitting a message
@@ -269,20 +269,21 @@ func (repository *Repository) loadWorkMessageAttachmentPins(ctx context.Context,
 	for rows.Next() {
 		var file workMessageAttachmentFile
 		var digest string
-		var fileMib, deliveryMib int32
-		if rows.Scan(&file.Ref, &file.Name, &file.MediaType, &digest, &file.SizeBytes, &file.key, &file.version, &file.etag, &fileMib, &deliveryMib) != nil {
+		var fileMib int32
+		if rows.Scan(&file.Ref, &file.Name, &file.MediaType, &digest, &file.SizeBytes, &file.key, &file.version, &file.etag, &fileMib, &file.Revision, &file.artifactVersion, &file.projectRef,
+			&file.scanState, &file.previewState, &file.source, &file.createdAt) != nil {
 			return nil, "", errs.ErrUnavailable
 		}
 		normalized, ok := runtimecontract.NormalizeDocumentMediaType(file.Name, file.MediaType)
-		if !ok || file.SizeBytes <= 0 || file.SizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes-total || file.key == "" {
-			return nil, workMessageAttachmentFormatUnsupported, nil
-		}
-		total += file.SizeBytes
-		if exceedsFileLimit(file.SizeBytes, limits.FileSizeLimitMib, fileMib) || exceedsFileLimit(total, limits.DeliverySizeLimitMib, deliveryMib) {
-			return nil, "FILE_SIZE_LIMIT_EXCEEDED", nil
-		}
 		file.MediaType = normalized
 		file.SHA256 = strings.TrimPrefix(digest, "sha256:")
+		if !ok || !file.Valid() || file.key == "" || file.artifactVersion < 1 {
+			return nil, workMessageAttachmentFormatUnsupported, nil
+		}
+		if exceedsFileLimit(file.SizeBytes, limits.FileSizeLimitMib, fileMib) || file.SizeBytes > runtimecontract.MaximumSessionDeliveryAttachmentBytes-total {
+			return nil, "FILE_SIZE_LIMIT_EXCEEDED", nil
+		}
+		total += file.SizeBytes
 		files = append(files, file)
 	}
 	if rows.Err() != nil {
@@ -292,35 +293,4 @@ func (repository *Repository) loadWorkMessageAttachmentPins(ctx context.Context,
 		return nil, workMessageAttachmentAccessDenied, nil
 	}
 	return files, "", nil
-}
-
-// materializeWorkMessageAttachments reads and verifies the exact bytes and signature of each
-// previously authorized exact revision. It never uses an input URL or a current revision alias.
-// materializeWorkMessageAttachments читает и сверяет байты и сигнатуры разрешённых
-// ревизий. Не использует URL из запроса и ссылку на изменяемую текущую ревизию.
-func (repository *Repository) materializeWorkMessageAttachments(ctx context.Context, files []workMessageAttachmentFile) ([]runtimecontract.SessionDeliveryAttachment, string, error) {
-	result := make([]runtimecontract.SessionDeliveryAttachment, 0, len(files))
-	for _, file := range files {
-		object, err := repository.objects.Get(ctx, file.key, file.version)
-		if err != nil {
-			return nil, "", mapObjectStorageError(err)
-		}
-		if object.Digest != "sha256:"+file.SHA256 || object.SizeBytes != file.SizeBytes ||
-			file.version != "" && file.version != object.VersionID || file.etag != "" && file.etag != object.ETag {
-			_ = object.Body.Close()
-			return nil, "", errs.ErrUnavailable
-		}
-		content, err := io.ReadAll(io.LimitReader(object.Body, file.SizeBytes+1))
-		closeErr := object.Body.Close()
-		digest := sha256.Sum256(content)
-		if err != nil || closeErr != nil || int64(len(content)) != file.SizeBytes || hex.EncodeToString(digest[:]) != file.SHA256 {
-			return nil, "", errs.ErrUnavailable
-		}
-		if !runtimecontract.ValidDocumentContent(file.Name, file.MediaType, content) {
-			return nil, workMessageAttachmentFormatUnsupported, nil
-		}
-		file.Content = content
-		result = append(result, file.SessionDeliveryAttachment)
-	}
-	return result, "", nil
 }

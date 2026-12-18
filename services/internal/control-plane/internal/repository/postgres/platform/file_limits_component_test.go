@@ -22,11 +22,11 @@ func TestInstallationFileLimitsComponent(t *testing.T) {
 		t.Fatal("unexpected scanner fixture")
 	}
 	initial, err := readFileLimits(ctx, pool)
-	if err != nil || initial != (entity.FileLimits{FileSizeLimitMib: 512, DeliverySizeLimitMib: 8, Version: 1}) {
+	if err != nil || initial != (entity.FileLimits{FileSizeLimitMib: 512, Version: 1}) {
 		t.Fatalf("unexpected installation defaults: %+v %v", initial, err)
 	}
 	mutation := value.Mutation{IdempotencyKey: "installation-file-limits", ExpectedVersion: &initial.Version}
-	input := entity.FileLimits{FileSizeLimitMib: 3, DeliverySizeLimitMib: 2}
+	input := entity.FileLimits{FileSizeLimitMib: 3}
 	if _, err := service.SetFileLimits(ctx, owner, mutation, input); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("unrelated method granted file administration: %v", err)
 	}
@@ -36,17 +36,15 @@ func TestInstallationFileLimitsComponent(t *testing.T) {
 		t.Fatalf("service actor granted file administration: %v", err)
 	}
 	for _, bad := range []entity.FileLimits{
-		{FileSizeLimitMib: 0, DeliverySizeLimitMib: 1},
-		{FileSizeLimitMib: 513, DeliverySizeLimitMib: 1},
-		{FileSizeLimitMib: 1, DeliverySizeLimitMib: 0},
-		{FileSizeLimitMib: 1, DeliverySizeLimitMib: 9},
+		{FileSizeLimitMib: 0},
+		{FileSizeLimitMib: 513},
 	} {
 		if _, err := service.SetFileLimits(ctx, owner, mutation, bad); !errors.Is(err, errs.ErrInvalid) {
 			t.Fatalf("invalid input reached storage: %+v %v", bad, err)
 		}
 	}
 	first, err := service.SetFileLimits(ctx, owner, mutation, input)
-	if err != nil || first != (entity.FileLimits{FileSizeLimitMib: 3, DeliverySizeLimitMib: 2, Version: 2}) {
+	if err != nil || first != (entity.FileLimits{FileSizeLimitMib: 3, Version: 2}) {
 		t.Fatalf("file limits not applied: %+v %v", first, err)
 	}
 	readOwner := owner

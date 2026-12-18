@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -42,18 +41,17 @@ var queryFileLimitsChangeLock string
 //go:embed sql/file_limits_update.sql
 var queryFileLimitsUpdate string
 
-// validFileLimits enforces both transport ceilings without permitting inheritance at installation level.
-// validFileLimits проверяет оба транспортных предела и запрещает наследование на уровне установки.
+// validFileLimits enforces the transport ceiling without permitting inheritance at installation level.
+// validFileLimits проверяет транспортный предел и запрещает наследование на уровне установки.
 func validFileLimits(limits entity.FileLimits) bool {
-	return limits.FileSizeLimitMib >= 1 && limits.FileSizeLimitMib <= int32(platformrepo.MaximumArtifactBytes>>20) &&
-		limits.DeliverySizeLimitMib >= 1 && limits.DeliverySizeLimitMib <= int32(runtimecontract.MaximumSessionDeliveryAttachmentBytes>>20)
+	return limits.FileSizeLimitMib >= 1 && limits.FileSizeLimitMib <= int32(platformrepo.MaximumArtifactBytes>>20)
 }
 
 // scanFileLimits treats missing or invalid installation state as unavailable on every path.
 // scanFileLimits считает отсутствие или повреждение настроек установки отказом на всех путях чтения.
 func scanFileLimits(row pgx.Row) (entity.FileLimits, error) {
 	var limits entity.FileLimits
-	if row.Scan(&limits.FileSizeLimitMib, &limits.DeliverySizeLimitMib, &limits.Version) != nil ||
+	if row.Scan(&limits.FileSizeLimitMib, &limits.Version) != nil ||
 		!validFileLimits(limits) || limits.Version < 1 {
 		return entity.FileLimits{}, errs.ErrUnavailable
 	}
@@ -151,7 +149,7 @@ func applyFileLimits(ctx context.Context, tx pgx.Tx, current scope, mutation val
 		}
 		var result entity.FileLimits
 		if json.Unmarshal(raw, &result) != nil || result.FileSizeLimitMib != limits.FileSizeLimitMib ||
-			result.DeliverySizeLimitMib != limits.DeliverySizeLimitMib || result.Version > locked.Version ||
+			result.Version > locked.Version ||
 			(result.Version != limits.Version && result.Version != limits.Version+1) {
 			return entity.FileLimits{}, errs.ErrConflict
 		}
@@ -166,7 +164,7 @@ func applyFileLimits(ctx context.Context, tx pgx.Tx, current scope, mutation val
 	result := locked
 	if limits != locked {
 		result, err = scanFileLimits(tx.QueryRow(ctx, queryFileLimitsUpdate,
-			limits.Version, limits.FileSizeLimitMib, limits.DeliverySizeLimitMib))
+			limits.Version, limits.FileSizeLimitMib))
 		if err != nil {
 			return entity.FileLimits{}, err
 		}

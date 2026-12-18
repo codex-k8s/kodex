@@ -5024,12 +5024,11 @@ const ru = {
     fileLimits: {
       title: "Лимиты файлов",
       system:
-        "Задайте пределы для всей установки. Для каждого сотрудника можно установить более низкие значения.",
+        "Один лимит действует для новых заданий и всех следующих сообщений. В профиле сотрудника его можно уменьшить.",
       inherit:
         "Оставьте поле пустым, чтобы использовать системный лимит. Действует меньшее из двух значений.",
       automatic: "По настройкам системы",
-      file: "Один файл, МиБ (1–512)",
-      delivery: "Все файлы в досылке, МиБ (1–8)",
+      file: "Максимальный размер файла, МиБ (1–512)",
     },
     artifactScanning: {
       title: "Антивирусная проверка",
@@ -5188,11 +5187,11 @@ const ru = {
       "PDF, PNG, JPEG, DOC, DOCX, XLS, XLSX, PPT, PPTX, ODS, ODT, TXT, MD",
     chatHint: "Добавить оригиналы файлов до 512 МиБ суммарно. {formats}",
     activeHint:
-      "К сообщению можно приложить до 8 файлов общим объёмом до 8 МиБ. {formats}",
+      "К сообщению можно приложить до 8 файлов общим объёмом до 512 МиБ. {formats}",
     limitBlocked: "Загрузка приостановлена",
     excess: "Лимит превышен на {size}",
     activeLimit:
-      "К сообщению можно приложить до 8 файлов общим объёмом до 8 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
+      "К сообщению можно приложить до 8 файлов общим объёмом до 512 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
     uploadTimeout:
       "Время ожидания загрузки истекло. Проверьте, появился ли файл, прежде чем отправлять его снова.",
     invalidFile:
@@ -11100,12 +11099,11 @@ const en = {
     fileLimits: {
       title: "File limits",
       system:
-        "Set installation-wide limits. You can set lower limits for individual agents.",
+        "The same size limit applies to new tasks and subsequent messages. Individual agents can have a lower limit.",
       inherit:
         "Leave blank to inherit the system limit. The lower limit applies.",
       automatic: "Use system limit",
-      file: "Per file, MiB (1–512)",
-      delivery: "Per follow-up message, MiB (1–8)",
+      file: "Maximum file size, MiB (1–512)",
     },
     artifactScanning: {
       title: "Malware scanning",
@@ -11262,11 +11260,11 @@ const en = {
     add: "Add files",
     dropHint: "or drag them here",
     chatHint: "Attach original files up to 512 MiB in total. {formats}",
-    activeHint: "Attach up to 8 files, 8 MiB in total. {formats}",
+    activeHint: "Attach up to 8 files, 512 MiB in total. {formats}",
     limitBlocked: "Upload paused",
     excess: "{size} over the limit",
     activeLimit:
-      "Attach up to 8 files, 8 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
+      "Attach up to 8 files, 512 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
     uploadTimeout:
       "The upload timed out. Check whether the file appeared before sending it again.",
     invalidFile:

@@ -16,22 +16,20 @@ import (
 // TestArtifactScanningFileLimits проверяет обязательные поля HTTP, версию команды RPC и лимиты в ответе и представлении администратора.
 func TestArtifactScanningFileLimits(t *testing.T) {
 	t.Parallel()
-	settings := &cp.FileLimits{FileSizeLimitMib: 123, DeliverySizeLimitMib: 4, Version: 2}
+	settings := &cp.FileLimits{FileSizeLimitMib: 123, Version: 2}
 	for _, tc := range []struct {
-		fields         string
-		file, delivery int32
-		valid          bool
+		fields string
+		file   int32
+		valid  bool
 	}{
-		{"", 0, 0, false},
-		{`,"fileSizeLimitMib":1`, 1, 0, false},
-		{`,"deliverySizeLimitMib":1`, 0, 1, false},
-		{`,"fileSizeLimitMib":512,"deliverySizeLimitMib":8`, 512, 8, true},
-		{`,"fileSizeLimitMib":513`, 0, 0, false},
-		{`,"deliverySizeLimitMib":9`, 0, 0, false},
-		{`,"fileSizeLimitMib":0`, 0, 0, false},
-		{`,"deliverySizeLimitMib":null`, 0, 0, false},
-		{`,"fileSizeLimitMib":1,"fileSizeLimitMib":2`, 0, 0, false},
-		{`,"FileSizeLimitMib":1`, 0, 0, false},
+		{"", 0, false},
+		{`,"fileSizeLimitMib":1`, 1, true},
+		{`,"fileSizeLimitMib":512`, 512, true},
+		{`,"fileSizeLimitMib":1,"extra":2`, 0, false},
+		{`,"fileSizeLimitMib":513`, 0, false},
+		{`,"fileSizeLimitMib":0`, 0, false},
+		{`,"fileSizeLimitMib":1,"fileSizeLimitMib":2`, 0, false},
+		{`,"FileSizeLimitMib":1`, 0, false},
 	} {
 		recorder := &catalogRPCRecorder{response: &cp.SetArtifactScanningResponse{FileLimits: settings}}
 		server := &Server{control: &controlplaneclient.Client{Command: cp.NewPlatformCommandServiceClient(recorder)}}
@@ -45,18 +43,18 @@ func TestArtifactScanningFileLimits(t *testing.T) {
 			continue
 		}
 		command, ok := recorder.request.(*cp.SetArtifactScanningRequest)
-		if !ok || command.GetMutation().GetExpectedVersion() != 1 || command.GetFileLimits().GetFileSizeLimitMib() != tc.file || command.GetFileLimits().GetDeliverySizeLimitMib() != tc.delivery {
+		if !ok || command.GetMutation().GetExpectedVersion() != 1 || command.GetFileLimits().GetFileSizeLimitMib() != tc.file {
 			t.Fatalf("incorrect RPC proposal for %s", tc.fields)
 		}
 		var response generated.FileLimits
-		if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &response) != nil || response.FileSizeLimitMib != 123 || response.DeliverySizeLimitMib != 4 {
+		if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &response) != nil || response.FileSizeLimitMib != 123 {
 			t.Fatalf("incorrect settings response for %s", tc.fields)
 		}
 	}
 	writer := httptest.NewRecorder()
 	writeReadRPCResult(writer, &cp.GetAdministrationResponse{State: &cp.AdministrationState{FileLimits: settings}}, nil, "state", "")
 	var state generated.AdministrationState
-	if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &state) != nil || state.FileLimits == nil || state.FileLimits.FileSizeLimitMib != 123 || state.FileLimits.DeliverySizeLimitMib != 4 {
+	if writer.Code != http.StatusOK || json.Unmarshal(writer.Body.Bytes(), &state) != nil || state.FileLimits == nil || state.FileLimits.FileSizeLimitMib != 123 {
 		t.Fatal("administration view lost file limits")
 	}
 }

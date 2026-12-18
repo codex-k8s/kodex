@@ -69,7 +69,7 @@ func TestFileReceiptWaitsForModelPolicy(t *testing.T) {
 func TestBrokerAttachmentPendingRecovery(t *testing.T) {
 	intent := syntheticBrokerDelivery("ses_fixture")
 	intent.Mode = "QUEUE"
-	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "price.xls", MediaType: "application/vnd.ms-excel", SizeBytes: 512, SHA256: strings.Repeat("a", 64)}}
+	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "price.xls", MediaType: "application/vnd.ms-excel", SizeBytes: 512, SHA256: strings.Repeat("a", 64)}}
 	var mu sync.Mutex
 	var digest string
 	var posted []bool

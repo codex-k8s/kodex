@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,18 +22,36 @@ func deliveryFixture(t *testing.T) (*Handler, runtimecontract.SessionDeliveryInt
 	t.Helper()
 	handler, _ := handlerFixture(t)
 	handler.store.input.SessionRef = "ses_fixture"
-	intent := runtimecontract.SessionDeliveryIntent{SessionRef: "ses_fixture", NativeID: "msg_" + strings.Repeat("a", 64), Mode: "QUEUE", NativeMode: "QUEUE",
+	intent := runtimecontract.SessionDeliveryIntent{Ref: "dlv_" + strings.Repeat("x", 24), ClaimToken: "dlc_" + strings.Repeat("t", 24), SessionRef: "ses_fixture", NativeID: "msg_" + strings.Repeat("a", 64), Mode: "QUEUE", NativeMode: "QUEUE",
 		Attachments: []runtimecontract.SessionDeliveryAttachment{
-			{Ref: "art_note1", Name: "заметка.md", MediaType: "text/markdown", Content: []byte("Синтетическое вложение\n")},
-			{Ref: "art_xls01", Name: "лист.xls", MediaType: "application/vnd.ms-excel", Content: append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, make([]byte, 504)...)},
+			{Ref: "art_" + strings.Repeat("a", 24), Revision: 5, Name: "заметка.md", MediaType: "text/markdown"},
+			{Ref: "art_" + strings.Repeat("b", 24), Revision: 2, Name: "лист.xls", MediaType: "application/vnd.ms-excel"},
 		}}
 	for i := range intent.Attachments {
 		file := &intent.Attachments[i]
-		digest := sha256.Sum256(file.Content)
+		digest := sha256.Sum256(deliveryBytes(*file))
 		file.SHA256 = hex.EncodeToString(digest[:])
-		file.SizeBytes = int64(len(file.Content))
+		file.SizeBytes = int64(len(deliveryBytes(*file)))
 	}
 	return handler, intent
+}
+
+// deliveryBytes returns a synthetic original independently of the manifest.
+// deliveryBytes возвращает синтетический оригинал отдельно от манифеста.
+func deliveryBytes(file runtimecontract.SessionDeliveryAttachment) []byte {
+	if file.Name == "заметка.md" {
+		return []byte("Синтетическое вложение\n")
+	}
+	return append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, make([]byte, 504)...)
+}
+
+// openDeliveryFixture supplies the test bytes only after a syntactically valid claim.
+// openDeliveryFixture выдаёт тестовые байты только после проверки формата назначения.
+func openDeliveryFixture(_ context.Context, _ runtimecontract.RunnerInput, b runtimecontract.SessionDeliveryArtifactBinding) (io.ReadCloser, error) {
+	if !b.Valid() {
+		return nil, errFiles
+	}
+	return io.NopCloser(bytes.NewReader(deliveryBytes(b.Attachment))), nil
 }
 
 // allowDelivery admits only the test session and one exact identity with MODEL authority.
@@ -51,13 +70,13 @@ func TestDeliveryWorkspaceOriginals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery); reason != "" || err != nil {
+	if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery, openDeliveryFixture); reason != "" || err != nil {
 		t.Fatal(reason, err)
 	}
 	for i, file := range files {
 		path := filepath.Join(handler.store.root, file.Path)
 		data, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(data, intent.Attachments[i].Content) {
+		if err != nil || !bytes.Equal(data, deliveryBytes(intent.Attachments[i])) {
 			t.Fatal("original changed", err)
 		}
 		before, err := os.Stat(path)
@@ -65,7 +84,7 @@ func TestDeliveryWorkspaceOriginals(t *testing.T) {
 			t.Fatal("unexpected file access", err)
 		}
 		intent.ReadbackOnly = true
-		if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery); reason != "" || err != nil {
+		if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery, openDeliveryFixture); reason != "" || err != nil {
 			t.Fatal(reason, err)
 		}
 		after, err := os.Stat(path)
@@ -79,7 +98,7 @@ func TestDeliveryWorkspaceOriginals(t *testing.T) {
 	}
 	value, err := handler.call(t.Context(), "workspace-read-delivery", runtimecontract.WorkspaceToolRead, args)
 	read, ok := value.(FileRead)
-	if err != nil || !ok || read.SHA256 != files[0].SHA256 || read.Text != string(intent.Attachments[0].Content) {
+	if err != nil || !ok || read.SHA256 != files[0].SHA256 || read.Text != string(deliveryBytes(intent.Attachments[0])) {
 		t.Fatal("tool could not read delivered file", err)
 	}
 }
@@ -89,7 +108,7 @@ func TestDeliveryWorkspaceOriginals(t *testing.T) {
 // TestDeliveryWorkspaceGuards проверяет всю партию до размещения и отказ при отзыве,
 // неопределённости полномочий, подмене файла, превышении квот и недопустимых путях.
 func TestDeliveryWorkspaceGuards(t *testing.T) {
-	for _, scenario := range []string{"revoked", "unknown", "profile", "foreign session", "replaced bytes", "bad length", "bad digest", "duplicate ref", "duplicate name", "traversal", "control", "missing readback", "quota"} {
+	for _, scenario := range []string{"revoked", "unknown", "profile", "foreign session", "replaced bytes", "bad length", "bad digest", "stale claim", "no revision", "total overflow", "duplicate ref", "duplicate name", "traversal", "control", "missing readback", "quota"} {
 		t.Run(scenario, func(t *testing.T) {
 			handler, intent := deliveryFixture(t)
 			authorize := allowDelivery
@@ -108,7 +127,13 @@ func TestDeliveryWorkspaceGuards(t *testing.T) {
 			case "foreign session":
 				intent.SessionRef = "ses_other"
 			case "replaced bytes":
-				last.Content[0] ^= 1
+				last.SHA256 = strings.Repeat("f", 64)
+			case "stale claim":
+				intent.ClaimToken = ""
+			case "no revision":
+				last.Revision = 0
+			case "total overflow":
+				last.SizeBytes = runtimecontract.MaximumSessionDeliveryAttachmentBytes
 			case "bad length":
 				last.SizeBytes++
 			case "bad digest":
@@ -133,7 +158,7 @@ func TestDeliveryWorkspaceGuards(t *testing.T) {
 					t.Fatal("set quota fixture")
 				}
 			}
-			reason, err := handler.PrepareSessionDelivery(t.Context(), intent, authorize)
+			reason, err := handler.PrepareSessionDelivery(t.Context(), intent, authorize, openDeliveryFixture)
 			if scenario == "unknown" {
 				if err == nil || reason != "" {
 					t.Fatal("uncertainty was settled")
@@ -170,7 +195,7 @@ func TestDeliveryWorkspaceReplay(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery); reason != "" || err != nil {
+				if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery, openDeliveryFixture); reason != "" || err != nil {
 					t.Fatal(reason, err)
 				}
 				var err error
@@ -182,7 +207,7 @@ func TestDeliveryWorkspaceReplay(t *testing.T) {
 				case "hard link":
 					err = os.Link(path, filepath.Join(filepath.Dir(foreign), "alias"))
 				case "edited":
-					err = os.WriteFile(path, bytes.Repeat([]byte("!"), len(intent.Attachments[0].Content)), 0o640)
+					err = os.WriteFile(path, bytes.Repeat([]byte("!"), len(deliveryBytes(intent.Attachments[0]))), 0o640)
 				case "extra":
 					err = os.WriteFile(filepath.Join(directory, "extra"), []byte("extra"), 0o640)
 				}
@@ -190,11 +215,121 @@ func TestDeliveryWorkspaceReplay(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery); reason != "ATTACHMENT_UNAVAILABLE" || err != nil {
+			if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery, openDeliveryFixture); reason != "ATTACHMENT_UNAVAILABLE" || err != nil {
 				t.Fatal("unsafe replay", reason, err)
 			}
 			if data, err := os.ReadFile(foreign); err != nil || string(data) != "untouched" {
 				t.Fatal("foreign file changed", err)
+			}
+		})
+	}
+}
+
+// TestLargeDeliveryStreamsAndReplays streams a document larger than the inline read limit,
+// confirms all pins on the single open, then rechecks the published file without another fetch.
+// TestLargeDeliveryStreamsAndReplays передаёт документ больше предела встроенного чтения,
+// проверяет привязки при единственном открытии и повторно сверяет опубликованный файл на месте.
+func TestLargeDeliveryStreamsAndReplays(t *testing.T) {
+	handler, intent := deliveryFixture(t)
+	intent.Attachments = intent.Attachments[:1]
+	file := &intent.Attachments[0]
+	chunk := strings.Repeat("x", 64<<10)
+	// source makes a fresh synthetic 17 MiB stream using one shared immutable chunk.
+	// source создаёт синтетический поток 17 МиБ из одного неизменяемого фрагмента.
+	source := func() io.Reader {
+		parts := make([]io.Reader, 17*16)
+		for i := range parts {
+			parts[i] = strings.NewReader(chunk)
+		}
+		return io.MultiReader(parts...)
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, source())
+	if err != nil || n <= maximumInlineFileBytes {
+		t.Fatal("invalid large test stream")
+	}
+	file.SizeBytes, file.SHA256 = n, hex.EncodeToString(hash.Sum(nil))
+	opens := 0
+	open := func(_ context.Context, input runtimecontract.RunnerInput, b runtimecontract.SessionDeliveryArtifactBinding) (io.ReadCloser, error) {
+		if input.SessionRef != intent.SessionRef || b.DeliveryRef != intent.Ref || b.ClaimToken != intent.ClaimToken || b.NativeID != intent.NativeID || b.Attachment != *file {
+			t.Fatal("stream lost claim or file pin")
+		}
+		opens++
+		return io.NopCloser(source()), nil
+	}
+	for _, replay := range []bool{false, true} {
+		intent.ReadbackOnly = replay
+		if reason, err := handler.PrepareSessionDelivery(t.Context(), intent, allowDelivery, open); err != nil || reason != "" || opens != 1 {
+			t.Fatal("large transfer or replay", reason, err, opens)
+		}
+	}
+}
+
+// TestDeliveryWorkspaceStreamAbort verifies a batch stays private and is discarded on
+// cancellation, truncated bytes, transport failure or owner denial before publication.
+// TestDeliveryWorkspaceStreamAbort проверяет изоляцию и очистку партии в случае отмены,
+// короткого чтения, ошибки передачи или отзыва права перед публикацией.
+func TestDeliveryWorkspaceStreamAbort(t *testing.T) {
+	for _, scenario := range []string{"cancel", "truncated", "excess", "revoked", "unknown", "transport"} {
+		t.Run(scenario, func(t *testing.T) {
+			handler, intent := deliveryFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			calls, opens := 0, 0
+			permit := func(context.Context, runtimecontract.RunnerInput, runtimecontract.SessionDeliveryAccessRequest) (bool, error) {
+				calls++
+				if calls == 2 && scenario == "unknown" {
+					return false, errors.New("owner unavailable")
+				}
+				return calls < 2 || scenario != "revoked", nil
+			}
+			work := filepath.Join(handler.store.root, "work")
+			open := func(ctx context.Context, input runtimecontract.RunnerInput, b runtimecontract.SessionDeliveryArtifactBinding) (io.ReadCloser, error) {
+				if calls != 1 {
+					t.Fatal("stream opened before authorization")
+				}
+				opens++
+				if opens == 1 {
+					return openDeliveryFixture(ctx, input, b)
+				}
+				entries, err := os.ReadDir(work)
+				if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), stagingPrefix) {
+					t.Fatal("unpublished files became visible")
+				}
+				info, err := entries[0].Info()
+				if err != nil || info.Mode().Perm() != 0o700 {
+					t.Fatal("staging directory is not private")
+				}
+				switch scenario {
+				case "cancel":
+					cancel()
+				case "truncated":
+					return io.NopCloser(strings.NewReader("x")), nil
+				case "excess":
+					return io.NopCloser(strings.NewReader(strings.Repeat("x", 513))), nil
+				case "transport":
+					return nil, io.ErrUnexpectedEOF
+				}
+				return openDeliveryFixture(ctx, input, b)
+			}
+			reason, err := handler.PrepareSessionDelivery(ctx, intent, permit, open)
+			switch scenario {
+			case "cancel", "unknown":
+				if err == nil || reason != "" {
+					t.Fatal("ambiguous request settled")
+				}
+			case "revoked":
+				if reason != "ATTACHMENT_ACCESS_DENIED" || err != nil {
+					t.Fatal("revocation not respected")
+				}
+			default:
+				if reason != "ATTACHMENT_UNAVAILABLE" || err != nil {
+					t.Fatal("broken stream accepted")
+				}
+			}
+			entries, err := os.ReadDir(work)
+			if err != nil || len(entries) != 0 || opens != 2 {
+				t.Fatal("batch not discarded")
 			}
 		})
 	}

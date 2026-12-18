@@ -1,9 +1,8 @@
 package entity
 
-// FileLimits records the versioned installation ceilings for files and attachments sent to active sessions.
-// FileLimits хранит версию общих пределов для файлов и вложений, досылаемых в активные сессии.
+// FileLimits records the installation file limit applied to new and active sessions.
+// FileLimits хранит версию общего ограничения размера файлов для новых и активных сессий.
 type FileLimits struct {
-	FileSizeLimitMib     int32
-	DeliverySizeLimitMib int32
-	Version              int64
+	FileSizeLimitMib int32
+	Version          int64
 }

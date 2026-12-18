@@ -14,22 +14,14 @@ const props = defineProps<{ settings: FileLimits }>();
 const emit = defineEmits<{ refresh: [] }>();
 const current = ref(props.settings);
 const file = ref<number | "">(current.value.fileSizeLimitMib);
-const delivery = ref<number | "">(current.value.deliverySizeLimitMib);
 const busy = ref(false);
 const problem = ref<AppProblem>();
-const dirty = computed(
-  () =>
-    file.value !== current.value.fileSizeLimitMib ||
-    delivery.value !== current.value.deliverySizeLimitMib,
-);
-const valid = computed(
-  () => validFileLimit(file.value, 512) && validFileLimit(delivery.value, 8),
-);
+const dirty = computed(() => file.value !== current.value.fileSizeLimitMib);
+const valid = computed(() => validFileLimit(file.value, 512));
 
 function reset(settings: FileLimits) {
   current.value = settings;
   file.value = settings.fileSizeLimitMib;
-  delivery.value = settings.deliverySizeLimitMib;
 }
 
 watch(
@@ -40,17 +32,9 @@ watch(
 );
 
 async function save() {
-  if (
-    !file.value ||
-    !delivery.value ||
-    !valid.value ||
-    !dirty.value ||
-    busy.value
-  )
-    return;
+  if (!file.value || !valid.value || !dirty.value || busy.value) return;
   const body = {
     fileSizeLimitMib: file.value,
-    deliverySizeLimitMib: delivery.value,
   };
   busy.value = true;
   problem.value = undefined;
@@ -72,11 +56,7 @@ async function save() {
 
 <template>
   <form class="panel" @submit.prevent="save">
-    <FileLimitFields
-      v-model:file="file"
-      v-model:delivery="delivery"
-      :disabled="busy"
-    />
+    <FileLimitFields v-model:file="file" :disabled="busy" />
     <ProblemNotice v-if="problem" :problem="problem" compact />
     <div class="limit-actions">
       <button

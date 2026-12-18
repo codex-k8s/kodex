@@ -994,7 +994,8 @@ message Agent {
   AgentInstructionsBinding instruction_binding = 23;
   string current_run_ref = 24;
   int32 file_size_limit_mib = 25;
-  int32 delivery_size_limit_mib = 26;
+  reserved 26;
+  reserved "delivery_size_limit_mib";
 }
 
 message AgentInstructionsBinding {
@@ -2924,7 +2925,8 @@ message CreateAgentRequest {
   string initial_instructions = 8;
   string role_definition_ref = 9;
   optional int32 file_size_limit_mib = 10;
-  optional int32 delivery_size_limit_mib = 11;
+  reserved 11;
+  reserved "delivery_size_limit_mib";
 }
 message CreateAgentResponse {
   Agent agent = 1;
@@ -2939,7 +2941,8 @@ message UpdateAgentRequest {
   string runtime_ref = 7;
   string role_definition_ref = 8;
   optional int32 file_size_limit_mib = 9;
-  optional int32 delivery_size_limit_mib = 10;
+  reserved 10;
+  reserved "delivery_size_limit_mib";
 }
 message UpdateAgentResponse {
   Agent agent = 1;
@@ -4710,11 +4713,18 @@ message ReadExecutionArtifactResponse {
   Artifact artifact = 1;
   bytes content = 2;
 }
+message SessionDeliveryArtifactBinding {
+  string delivery_ref = 1;
+  string claim_token = 2;
+  string native_id = 3;
+  SessionDeliveryAttachment attachment = 4;
+}
 message StreamExecutionArtifactRequest {
   string lease_ref = 1;
   string fence = 2;
   int64 generation = 3;
   string artifact_ref = 4;
+  SessionDeliveryArtifactBinding delivery = 5;
 }
 message StreamExecutionArtifactResponse {
   oneof part {
@@ -11074,7 +11084,9 @@ message SessionDeliveryAttachment {
   string media_type = 3;
   string sha256 = 4;
   int64 size_bytes = 5;
-  bytes content = 6;
+  reserved 6;
+  reserved "content";
+  int64 revision = 7;
 }
 message RecordSessionDeliveryRequest {
   string lease_ref = 1;
@@ -11101,7 +11113,8 @@ message ArtifactScanningSettings {
 
 message FileLimits {
   int32 file_size_limit_mib = 1;
-  int32 delivery_size_limit_mib = 2;
+  reserved 2;
+  reserved "delivery_size_limit_mib";
   int64 version = 3;
 }
 
@@ -11116,7 +11129,8 @@ message SetArtifactScanningRequest {
 
 message SetFileLimitsRequest {
   int32 file_size_limit_mib = 1;
-  int32 delivery_size_limit_mib = 2;
+  reserved 2;
+  reserved "delivery_size_limit_mib";
 }
 
 message SetArtifactScanningResponse {

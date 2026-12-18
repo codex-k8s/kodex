@@ -1,0 +1,169 @@
+package platform
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"time"
+
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
+)
+
+// workMessageTransferClaim locks the exact nonterminal recipient and identifies checkpoint recovery.
+// workMessageTransferClaim блокирует точного незавершённого адресата и определяет восстановление из снимка.
+//
+//go:embed sql/work_message_transfer_claim.sql
+var workMessageTransferClaim string
+
+// OpenSessionDeliveryArtifact admits only the stream operation, never an ordinary execution artifact
+// grant. The storage reader outlives the short owner transaction. Completion resolves the same
+// claim and object pin again, including loss of sender or recipient access during the stream.
+// OpenSessionDeliveryArtifact принимает только потоковую операцию без обычного допуска к файлам
+// исполнения. Поток живёт дольше короткой транзакции. Перед завершением заново проверяются права
+// автора и получателя, точная квитанция и закреплённая версия объекта.
+func (repository *Repository) OpenSessionDeliveryArtifact(ctx context.Context, principal value.Principal, input command.LeaseInput, binding runtimecontract.SessionDeliveryArtifactBinding) (platformrepo.DeliveryArtifactTransfer, error) {
+	var transfer platformrepo.DeliveryArtifactTransfer
+	if principal.CallerWorkload != "runtime-controller" || principal.Permission != "platform.runtime.execution.artifact.stream" {
+		return transfer, errs.ErrForbidden
+	}
+	if !binding.Valid() || input.LeaseRef == "" || input.Fence == "" || input.Generation < 1 {
+		return transfer, errs.ErrInvalid
+	}
+	file, err := repository.authorizeDeliveryTransfer(ctx, principal, input, binding, true)
+	if err != nil {
+		return transfer, err
+	}
+	download, err := repository.openDeliveryFile(ctx, file)
+	if err != nil {
+		return transfer, err
+	}
+	transfer.ArtifactDownload = download
+	transfer.Confirm = func(ctx context.Context) error {
+		current, err := repository.authorizeDeliveryTransfer(ctx, principal, input, binding, false)
+		if err != nil {
+			return err
+		}
+		if current != file {
+			return errs.ErrConflict
+		}
+		return nil
+	}
+	return transfer, nil
+}
+
+// authorizeDeliveryTransfer holds the writer and delivery locks only through the pin check.
+// A recovery needs both model and resume permission. Only the opening decision records an audit.
+// authorizeDeliveryTransfer удерживает блокировки исполнителя и доставки только на время проверки.
+// Для восстановления нужны допуски модели и возобновления. В аудит попадает только открытие потока.
+func (repository *Repository) authorizeDeliveryTransfer(ctx context.Context, principal value.Principal, input command.LeaseInput, binding runtimecontract.SessionDeliveryArtifactBinding, audit bool) (workMessageAttachmentFile, error) {
+	var zero workMessageAttachmentFile
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	current, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+	if err != nil {
+		return zero, err
+	}
+	defer rollbackWorkMessageTx(ctx, tx)
+	lease, err := repository.resolveDeliveryLease(ctx, tx, current, input)
+	if err != nil {
+		return zero, err
+	}
+	var recoverInbox bool
+	err = tx.QueryRow(ctx, workMessageTransferClaim, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "session_id": lease.sessionID, "lease_id": lease.leaseID, "generation": input.Generation,
+		"delivery_ref": binding.DeliveryRef, "claim_token": binding.ClaimToken, "native_id": binding.NativeID,
+	}).Scan(&recoverInbox)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return zero, errs.ErrForbidden
+	}
+	if err != nil {
+		return zero, errs.ErrUnavailable
+	}
+	purposes := []string{"MODEL"}
+	if recoverInbox {
+		purposes = append(purposes, "RESUME")
+	}
+	var set workMessageAttachmentSet
+	for _, purpose := range purposes {
+		var id string
+		err = tx.QueryRow(ctx, workMessageAuthorizeNative, pgx.StrictNamedArgs{
+			"organization_id": current.organizationID, "session_id": lease.sessionID, "lease_id": lease.leaseID, "purpose": purpose, "native_ids": []string{binding.NativeID},
+		}).Scan(&id, &set.id, &set.actorID, &set.projectID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return zero, errs.ErrForbidden
+		}
+		if err != nil {
+			return zero, errs.ErrUnavailable
+		}
+		if id != binding.NativeID || set.id == "" {
+			return zero, errs.ErrForbidden
+		}
+	}
+	agentID, reason, err := resolveWorkMessageAttachmentAgent(ctx, tx, current.organizationID, set.projectID, lease.sessionID, "", lease.leaseID)
+	if err != nil {
+		return zero, err
+	}
+	if reason != "" {
+		return zero, errs.ErrForbidden
+	}
+	files, reason, err := repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set)
+	if err != nil {
+		return zero, err
+	}
+	if reason != "" {
+		return zero, errs.ErrForbidden
+	}
+	for _, file := range files {
+		if file.SessionDeliveryAttachment != binding.Attachment {
+			continue
+		}
+		if audit {
+			auditRef, err := newRef("aud")
+			if err != nil {
+				return zero, errs.ErrUnavailable
+			}
+			tag, err := tx.Exec(ctx, workMessageAttachmentAudit, pgx.StrictNamedArgs{
+				"audit_ref": auditRef, "actor_id": set.actorID, "artifact_ref": file.Ref, "organization_id": current.organizationID,
+				"lease_id": lease.leaseID, "correlation": current.correlationRef,
+			})
+			if err != nil || tag.RowsAffected() != 1 {
+				return zero, errs.ErrUnavailable
+			}
+		}
+		if tx.Commit(ctx) != nil {
+			return zero, errs.ErrUnavailable
+		}
+		return file, nil
+	}
+	return zero, errs.ErrForbidden
+}
+
+// openDeliveryFile validates object storage metadata against the selected immutable version
+// and leaves bounded body verification and EOF to the shared stream sender.
+// openDeliveryFile сверяет метаданные объекта с закреплённой ревизией. Ограничение потока,
+// проверку тела и конца файла выполняет общий отправитель.
+func (repository *Repository) openDeliveryFile(ctx context.Context, file workMessageAttachmentFile) (platformrepo.ArtifactDownload, error) {
+	var download platformrepo.ArtifactDownload
+	object, err := repository.objects.Get(ctx, file.key, file.version)
+	if err != nil {
+		return download, mapObjectStorageError(err)
+	}
+	if object.Digest != "sha256:"+file.SHA256 || object.SizeBytes != file.SizeBytes ||
+		file.version != "" && object.VersionID != file.version || file.etag != "" && object.ETag != file.etag {
+		_ = object.Body.Close()
+		return download, errs.ErrUnavailable
+	}
+	download.Reader = object.Body
+	download.Artifact = entity.Artifact{
+		Ref: file.Ref, ProjectRef: file.projectRef, FileName: file.Name, MediaType: file.MediaType, Digest: object.Digest,
+		SizeBytes: file.SizeBytes, Revision: file.Revision, Version: file.artifactVersion, Source: file.source,
+		CreatedAt: file.createdAt, ScanState: file.scanState, PreviewState: file.previewState,
+	}
+	return download, nil
+}

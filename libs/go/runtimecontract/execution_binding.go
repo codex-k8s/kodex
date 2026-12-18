@@ -22,6 +22,7 @@ var runtimeCallbackMethods = [...]string{
 // runtimeSessionDeliveryMethods перечисляет закрытые методы доставки в отдельную сессию работы.
 var runtimeSessionDeliveryMethods = [...]string{
 	"POST delivery-access",
+	"POST delivery-artifact",
 	"POST delivery-claim",
 	"POST delivery-receipt",
 }

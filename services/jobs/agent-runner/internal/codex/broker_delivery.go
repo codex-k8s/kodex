@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/managedworkspace"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
@@ -51,11 +52,6 @@ func validBrokerDelivery(input model.Input, intent runtimecontract.SessionDelive
 	if len(intent.Attachments) > 0 {
 		if _, err := managedworkspace.DeliveryManifest(intent); err != nil {
 			return false
-		}
-		for _, file := range intent.Attachments {
-			if file.Content != nil {
-				return false
-			}
 		}
 	}
 	switch intent.Mode {
@@ -149,14 +145,9 @@ func relayBrokerDeliveries(ctx context.Context, owner SessionDeliveryOwner, inpu
 				continue
 			}
 			if len(intent.Attachments) > 0 {
-				metadata := intent
-				metadata.Attachments = slices.Clone(intent.Attachments)
-				for i := range metadata.Attachments {
-					metadata.Attachments[i].Content = nil
-				}
 				reason := "ATTACHMENT_UNAVAILABLE"
-				if validBrokerDelivery(input, metadata) {
-					prepare, cancelPrepare := context.WithTimeout(ctx, 10*time.Second)
+				if validBrokerDelivery(input, intent) {
+					prepare, cancelPrepare := context.WithTimeout(ctx, filetransfer.TotalTimeout)
 					reason, err = owner.PrepareSessionDelivery(prepare, intent)
 					cancelPrepare()
 					if err != nil {
@@ -169,7 +160,6 @@ func relayBrokerDeliveries(ctx context.Context, owner SessionDeliveryOwner, inpu
 					})
 					continue
 				}
-				intent = metadata
 			} else if !validBrokerDelivery(input, intent) {
 				return
 			}

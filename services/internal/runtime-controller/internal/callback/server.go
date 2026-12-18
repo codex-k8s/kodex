@@ -350,9 +350,13 @@ func (server *Server) route(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	switch parts[3] {
-	case "delivery-access":
+	case "delivery-access", "delivery-artifact":
 		if request.Method != http.MethodPost || request.URL.RawPath != "" || request.URL.ForceQuery {
 			http.NotFound(writer, request)
+			return
+		}
+		if parts[3] == "delivery-artifact" {
+			server.deliveryArtifact(writer, request, parts[2])
 			return
 		}
 		server.authorizeSessionDeliveries(writer, request, parts[2])

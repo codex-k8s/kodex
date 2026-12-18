@@ -90,10 +90,10 @@ func (repository *Repository) ClaimSessionDelivery(ctx context.Context, principa
 	return intent, nil
 }
 
-// claimWorkMessageAttachments rechecks sender and actual node capability before reading exact
-// bytes. It records an audited handoff only under a lease still active after storage I/O.
-// claimWorkMessageAttachments повторно проверяет автора и точный узел до чтения байтов.
-// После чтения фиксирует аудит выдачи только при действующей аренде.
+// claimWorkMessageAttachments returns only the complete authorized manifest. Storage opens and
+// disclosure audits belong to the subsequent claim-bound stream.
+// claimWorkMessageAttachments возвращает только полный разрешённый манифест. Объект открывается
+// и выдача записывается в аудит при запросе потока с точной квитанцией доставки.
 func (repository *Repository) claimWorkMessageAttachments(ctx context.Context, tx pgx.Tx, current scope, lease deliveryLease, set workMessageAttachmentSet) ([]runtimecontract.SessionDeliveryAttachment, string, error) {
 	agentID, reason, err := resolveWorkMessageAttachmentAgent(ctx, tx, current.organizationID, set.projectID, lease.sessionID, "", lease.leaseID)
 	if reason != "" || err != nil {
@@ -103,34 +103,9 @@ func (repository *Repository) claimWorkMessageAttachments(ctx context.Context, t
 	if reason != "" || err != nil {
 		return nil, reason, err
 	}
-	attachments, reason, err := repository.materializeWorkMessageAttachments(ctx, files)
-	if reason != "" || err != nil {
-		return nil, reason, err
-	}
-	currentAgentID, reason, err := resolveWorkMessageAttachmentAgent(ctx, tx, current.organizationID, set.projectID, lease.sessionID, "", lease.leaseID)
-	if reason != "" || err != nil {
-		return nil, reason, err
-	}
-	if currentAgentID != agentID {
-		return nil, workMessageAttachmentSessionUnavailable, nil
-	}
-	set.count = int64(len(files))
-	_, reason, err = repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, set)
-	if reason != "" || err != nil {
-		return nil, reason, err
-	}
-	for _, file := range attachments {
-		auditRef, err := newRef("aud")
-		if err != nil {
-			return nil, "", errs.ErrUnavailable
-		}
-		tag, err := tx.Exec(ctx, workMessageAttachmentAudit, pgx.StrictNamedArgs{
-			"audit_ref": auditRef, "actor_id": set.actorID, "artifact_ref": file.Ref,
-			"organization_id": current.organizationID, "lease_id": lease.leaseID, "correlation": current.correlationRef,
-		})
-		if err != nil || tag.RowsAffected() != 1 {
-			return nil, "", errs.ErrUnavailable
-		}
+	attachments := make([]runtimecontract.SessionDeliveryAttachment, len(files))
+	for i := range files {
+		attachments[i] = files[i].SessionDeliveryAttachment
 	}
 	return attachments, "", nil
 }

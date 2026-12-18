@@ -57,6 +57,16 @@ const queuedWorkflowInitialStepFixtureVersion int64 = 20261210000100
 // resultPurgeFixtureVersion ограничивает проверку удаления каталогом с точным каскадом папок результатов.
 const resultPurgeFixtureVersion int64 = 20261217000400
 
+// sessionDeliveryLimitsFixtureVersion requires one file limit for launches and streamed follow-ups.
+// sessionDeliveryLimitsFixtureVersion требует единый предел размера файла для запуска и потоковой досылки.
+const sessionDeliveryLimitsFixtureVersion int64 = 20261218000200
+
+// sessionDeliveryLimitsCatalogPinJSON pins both privilege profiles and the exact migration history.
+// sessionDeliveryLimitsCatalogPinJSON закрепляет оба профиля прав и точную историю миграций.
+//
+//go:embed testdata/session_delivery_limits_catalog.json
+var sessionDeliveryLimitsCatalogPinJSON []byte
+
 // agentFileLimitsFixtureVersion selects the schema that enforces agent file and delivery limits.
 // agentFileLimitsFixtureVersion указывает версию схемы с пределами файлов и досылок сотрудника.
 const agentFileLimitsFixtureVersion int64 = 20261218000100
@@ -168,6 +178,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = queuedWorkflowInitialStepCatalogPinJSON
 	case resultPurgeFixtureVersion:
 		raw = resultPurgeCatalogPinJSON
+	case sessionDeliveryLimitsFixtureVersion:
+		raw = sessionDeliveryLimitsCatalogPinJSON
 	case agentFileLimitsFixtureVersion:
 		raw = agentFileLimitsCatalogPinJSON
 	default:
@@ -195,7 +207,8 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == workflowConfluenceFixtureVersion || version == chatDeliveryFixtureVersion ||
 		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
-		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion
+		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
+		version == sessionDeliveryLimitsFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

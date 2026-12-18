@@ -342,14 +342,17 @@ func TestCoordinatorWorkMessageResumeComponent(t *testing.T) {
 		lease := leaseInput(item)
 		intent, err := service.ClaimSessionDelivery(ctx, claimWorker, lease)
 		if err != nil || intent == nil || intent.SessionRef != root.SessionRef || len(intent.Attachments) != 1 {
-			t.Fatal("exact coordinator delivery did not receive bytes", err)
+			t.Fatal("coordinator delivery did not receive the exact manifest", err)
 		}
 		attachment := intent.Attachments[0]
 		digest := sha256.Sum256([]byte(content))
 		if attachment.Ref != file.Ref || attachment.Name != "coordinator-note.md" || attachment.MediaType != "text/markdown" ||
-			attachment.SizeBytes != int64(len(content)) || attachment.SHA256 != hex.EncodeToString(digest[:]) || string(attachment.Content) != content {
+			attachment.SizeBytes != int64(len(content)) || attachment.SHA256 != hex.EncodeToString(digest[:]) || !attachment.Valid() {
 			t.Fatal("coordinator received bytes outside the selected immutable file")
 		}
+		streamWorker := worker
+		streamWorker.Permission = "platform.runtime.execution.artifact.stream"
+		checkDeliveryStream(t, ctx, service, streamWorker, lease, intent, content)
 		for _, purpose := range []string{"RESUME", "MODEL"} {
 			if err := service.AuthorizeSessionDeliveries(ctx, authorizeWorker, lease, purpose, []string{intent.NativeID}); err != nil {
 				t.Fatalf("authorize %s for the exact current coordinator: %v", purpose, err)

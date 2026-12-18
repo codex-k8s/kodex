@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -219,7 +220,7 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	if _, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "work-delivery-unsupported-message"}, input); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("unsupported files reached admission: %v", err)
 	}
-	content := "Проверка точного UTF-8 файла.\n"
+	content := strings.Repeat("x", 8<<20) + "Проверка точного UTF-8 файла.\n"
 	input.AttachmentSetRef = makeSet("work-delivery-generation-file", "ready.md", "text/markdown", content)
 	preflight("", "ATTACHMENT_ACCESS_DENIED")
 	message, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "work-delivery-file-message"}, input)
@@ -240,9 +241,39 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	}
 	file := intent.Attachments[0]
 	expectedDigest := sha256.Sum256([]byte(content))
-	if string(file.Content) != content || file.Name != "ready.md" || file.MediaType != "text/markdown" ||
+	if !file.Valid() || file.Name != "ready.md" || file.MediaType != "text/markdown" ||
 		file.SHA256 != hex.EncodeToString(expectedDigest[:]) || file.SizeBytes != int64(len(content)) {
 		t.Fatal("delivery body does not match the author-selected immutable revision")
+	}
+	streamWorker := worker
+	streamWorker.Permission = "platform.runtime.execution.artifact.stream"
+	binding := checkDeliveryStream(t, ctx, service, streamWorker, activeLease(active), intent, content)
+	deny := func(lease command.LeaseInput, b runtimecontract.SessionDeliveryArtifactBinding) {
+		t.Helper()
+		if opened, err := service.OpenSessionDeliveryArtifact(ctx, streamWorker, lease, b); err == nil || opened.Reader != nil {
+			t.Fatal("foreign or stale claim opened a delivery stream")
+		}
+	}
+	deny(activeLease(activeChild), binding)
+	stale := activeLease(active)
+	stale.Generation++
+	deny(stale, binding)
+	for _, mutate := range []func(*runtimecontract.SessionDeliveryArtifactBinding){
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) { b.Attachment.Revision++ },
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) { b.Attachment.SizeBytes++ },
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) { b.Attachment.SHA256 = strings.Repeat("a", 64) },
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) { b.Attachment.Name = "replacement.md" },
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) {
+			b.ClaimToken = "dlc_" + strings.Repeat("a", 24)
+		},
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) {
+			b.DeliveryRef = "dlv_" + strings.Repeat("a", 24)
+		},
+		func(b *runtimecontract.SessionDeliveryArtifactBinding) { b.NativeID = "msg_" + strings.Repeat("a", 64) },
+	} {
+		bad := binding
+		mutate(&bad)
+		deny(activeLease(active), bad)
 	}
 	authorize := worker
 	authorize.Permission = "platform.runtime.session-deliveries.authorize"
@@ -257,6 +288,7 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	if err := service.RecordSessionDelivery(ctx, recordWorker, activeLease(active), receipt); err != nil {
 		t.Fatalf("record exact attachment receipt: %v", err)
 	}
+	deny(activeLease(active), binding)
 	admittedFile, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "work-delivery-revoked-admitted-file"}, input)
 	if err != nil || len(admittedFile.Recipients) != 2 {
 		t.Fatalf("setup for an already admitted attachment: %v", err)
@@ -265,6 +297,13 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	if err != nil || pendingFile == nil || len(pendingFile.Attachments) != 1 {
 		t.Fatalf("fixture could not claim the file before revocation: %v", err)
 	}
+	inflight, err := service.OpenSessionDeliveryArtifact(ctx, streamWorker, activeLease(active), runtimecontract.SessionDeliveryArtifactBinding{
+		DeliveryRef: pendingFile.Ref, ClaimToken: pendingFile.ClaimToken, NativeID: pendingFile.NativeID, Attachment: pendingFile.Attachments[0],
+	})
+	if err != nil {
+		t.Fatal("failed to start transfer before revocation", err)
+	}
+	_ = inflight.Reader.Close()
 	pendingReceipt := runtimecontract.SessionDeliveryReceipt{Ref: pendingFile.Ref, ClaimToken: pendingFile.ClaimToken, NativeID: pendingFile.NativeID, State: "ADMITTED"}
 	if err := service.RecordSessionDelivery(ctx, recordWorker, activeLease(active), pendingReceipt); err != nil {
 		t.Fatalf("fixture could not record admission before revocation: %v", err)
@@ -273,6 +312,9 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 		t.Fatalf("setup for revoked capability: %v", err)
 	}
 	revoke()
+	if err := inflight.Confirm(ctx); err == nil {
+		t.Fatal("stale claim confirmed a transfer after revocation")
+	}
 	if err := service.AuthorizeSessionDeliveries(ctx, authorize, activeLease(active), "MODEL", modelIDs); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("retained native file pins bypassed current capability: %v", err)
 	}
@@ -368,4 +410,27 @@ func testWorkMessageRevocation(t *testing.T, ctx context.Context, service *platf
 		items[1].Recipients[0].State != "FAILED" || items[1].Recipients[0].Reason != "ACCESS_REVOKED" {
 		t.Fatalf("revocation outcomes are not distinguishable: %v", err)
 	}
+}
+
+// checkDeliveryStream proves the metadata-only claim resolves to the exact original bytes through the stream boundary.
+// checkDeliveryStream проверяет, что по метаданным квитанции поток возвращает байты исходной закреплённой ревизии.
+func checkDeliveryStream(t *testing.T, ctx context.Context, service *platformservice.Service, worker value.Principal, lease command.LeaseInput, intent *runtimecontract.SessionDeliveryIntent, content string) runtimecontract.SessionDeliveryArtifactBinding {
+	t.Helper()
+	binding := runtimecontract.SessionDeliveryArtifactBinding{DeliveryRef: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, Attachment: intent.Attachments[0]}
+	transfer, err := service.OpenSessionDeliveryArtifact(ctx, worker, lease, binding)
+	if err != nil {
+		t.Fatal("stream admission denied", err)
+	}
+	h := sha256.New()
+	size, err := io.Copy(h, transfer.Reader)
+	closeErr := transfer.Reader.Close()
+	if err != nil || closeErr != nil || size != int64(len(content)) || hex.EncodeToString(h.Sum(nil)) != binding.Attachment.SHA256 ||
+		transfer.Artifact.Ref != binding.Attachment.Ref || transfer.Artifact.Revision != binding.Attachment.Revision ||
+		transfer.Artifact.ProjectRef == "" || transfer.Artifact.Digest != "sha256:"+binding.Attachment.SHA256 {
+		t.Fatal("wrong streamed revision or digest")
+	}
+	if err := transfer.Confirm(ctx); err != nil {
+		t.Fatal("fresh claim rejected at completion", err)
+	}
+	return binding
 }

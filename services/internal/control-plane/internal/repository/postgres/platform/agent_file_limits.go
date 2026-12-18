@@ -15,11 +15,11 @@ import (
 //go:embed sql/attachment_agent_file_limit.sql
 var agentFileLimitQuery string
 
-// validAgentFileLimits checks both optional overrides, reserving zero for inheritance.
-// validAgentFileLimits проверяет обе настройки, ноль означает наследование.
+// validAgentFileLimits checks the optional override, reserving zero for inheritance.
+// validAgentFileLimits проверяет настройку, ноль означает наследование.
 func validAgentFileLimits(input command.AgentInput) bool {
-	f, d := input.FileSizeLimitMib, input.DeliverySizeLimitMib
-	return (f == nil || *f >= 0 && *f <= 512) && (d == nil || *d >= 0 && *d <= 8)
+	f := input.FileSizeLimitMib
+	return f == nil || *f >= 0 && *f <= 512
 }
 
 // exceedsFileLimit applies the smaller positive bound without rounding the original bytes.

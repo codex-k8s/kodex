@@ -99,11 +99,41 @@ func TestDocumentDeliveryBudgets(t *testing.T) {
 	for range MaximumSessionDeliveryAttachments {
 		intent.Attachments = append(intent.Attachments, SessionDeliveryAttachment{
 			Name: strings.Repeat("<", 251) + ".pdf", MediaType: "application/pdf", Ref: strings.Repeat("x", 128),
-			SHA256: strings.Repeat("a", 64), Content: body[:MaximumSessionDeliveryAttachmentBytes/MaximumSessionDeliveryAttachments],
+			SHA256: strings.Repeat("a", 64), SizeBytes: MaximumSessionDeliveryAttachmentBytes / MaximumSessionDeliveryAttachments, Revision: 1,
 		})
 	}
 	encoded, err := json.Marshal(intent)
-	if err != nil || len(encoded) >= MaximumSessionDeliveryWireBytes {
+	if err != nil || len(encoded) >= MaximumSessionDeliveryWireBytes || bytes.Contains(encoded, []byte(`"content"`)) {
 		t.Fatal("session delivery payload exceeds the private wire budget")
+	}
+}
+
+// TestDeliveryFileBinding verifies a metadata-only transfer above the old frame budget and malformed identities.
+// TestDeliveryFileBinding проверяет передачу метаданных сверх старого порога и отказ при ошибке идентификатора.
+func TestDeliveryFileBinding(t *testing.T) {
+	id := strings.Repeat("X", 24)
+	binding := SessionDeliveryArtifactBinding{
+		DeliveryRef: "dlv_" + id, ClaimToken: "dlc_" + id, NativeID: "msg_" + strings.Repeat("3", 64),
+		Attachment: SessionDeliveryAttachment{Ref: "art_" + id, Name: "report.xls", MediaType: "application/vnd.ms-excel", Revision: 2, SizeBytes: 512 << 20, SHA256: strings.Repeat("1", 64)},
+	}
+	if !binding.Valid() {
+		t.Fatal("valid pinned revision rejected")
+	}
+	for _, change := range []func(*SessionDeliveryArtifactBinding){
+		func(b *SessionDeliveryArtifactBinding) { b.ClaimToken = b.DeliveryRef },
+		func(b *SessionDeliveryArtifactBinding) { b.DeliveryRef += " " },
+		func(b *SessionDeliveryArtifactBinding) { b.NativeID = "" },
+		func(b *SessionDeliveryArtifactBinding) { b.Attachment.Ref = "art_../" },
+		func(b *SessionDeliveryArtifactBinding) { b.Attachment.Name = "../report.xls" },
+		func(b *SessionDeliveryArtifactBinding) { b.Attachment.MediaType = "text/plain" },
+		func(b *SessionDeliveryArtifactBinding) { b.Attachment.SizeBytes++ },
+		func(b *SessionDeliveryArtifactBinding) { b.Attachment.Revision = 0 },
+		func(b *SessionDeliveryArtifactBinding) { b.Attachment.SHA256 = "11" },
+	} {
+		candidate := binding
+		change(&candidate)
+		if candidate.Valid() {
+			t.Fatal("invalid delivery binding accepted")
+		}
 	}
 }

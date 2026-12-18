@@ -151,7 +151,7 @@ func (server *Server) RemoveProjectMembership(ctx context.Context, request *cont
 // CreateAgent передаёт начальные agent fields и instructions owner create command с enabled=true и
 // возвращает назначенного агента.
 func (server *Server) CreateAgent(ctx context.Context, request *controlplanev1.CreateAgentRequest) (*controlplanev1.CreateAgentResponse, error) {
-	payload := command.AgentInput{ProjectRef: request.GetProjectRef(), RoleDefinitionRef: request.GetRoleDefinitionRef(), Name: request.GetName(), Purpose: request.GetPurpose(), RoleDescription: request.GetRoleDescription(), FileSizeLimitMib: request.FileSizeLimitMib, DeliverySizeLimitMib: request.DeliverySizeLimitMib, AvatarURL: request.GetAvatarUrl(), RuntimeRef: request.GetRuntimeRef(), Instructions: request.GetInitialInstructions(), Enabled: true}
+	payload := command.AgentInput{ProjectRef: request.GetProjectRef(), RoleDefinitionRef: request.GetRoleDefinitionRef(), Name: request.GetName(), Purpose: request.GetPurpose(), RoleDescription: request.GetRoleDescription(), FileSizeLimitMib: request.FileSizeLimitMib, AvatarURL: request.GetAvatarUrl(), RuntimeRef: request.GetRuntimeRef(), Instructions: request.GetInitialInstructions(), Enabled: true}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_CreateAgent_FullMethodName, command.CreateAgent, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CreateAgentResponse {
 		return &controlplanev1.CreateAgentResponse{Agent: castAgent(*result.Agent)}
 	})
@@ -162,7 +162,7 @@ func (server *Server) CreateAgent(ctx context.Context, request *controlplanev1.C
 // UpdateAgent преобразует редактируемые agent presentation и runtime fields без неявной замены
 // instructions либо включения агента.
 func (server *Server) UpdateAgent(ctx context.Context, request *controlplanev1.UpdateAgentRequest) (*controlplanev1.UpdateAgentResponse, error) {
-	payload := command.AgentInput{Ref: request.GetAgentRef(), RoleDefinitionRef: request.GetRoleDefinitionRef(), Name: request.GetName(), Purpose: request.GetPurpose(), RoleDescription: request.GetRoleDescription(), FileSizeLimitMib: request.FileSizeLimitMib, DeliverySizeLimitMib: request.DeliverySizeLimitMib, AvatarURL: request.GetAvatarUrl(), RuntimeRef: request.GetRuntimeRef()}
+	payload := command.AgentInput{Ref: request.GetAgentRef(), RoleDefinitionRef: request.GetRoleDefinitionRef(), Name: request.GetName(), Purpose: request.GetPurpose(), RoleDescription: request.GetRoleDescription(), FileSizeLimitMib: request.FileSizeLimitMib, AvatarURL: request.GetAvatarUrl(), RuntimeRef: request.GetRuntimeRef()}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_UpdateAgent_FullMethodName, command.UpdateAgent, request.GetMutation(), payload, func(result command.Result) *controlplanev1.UpdateAgentResponse {
 		return &controlplanev1.UpdateAgentResponse{Agent: castAgent(*result.Agent)}
 	})

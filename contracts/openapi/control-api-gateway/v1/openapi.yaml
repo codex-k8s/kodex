@@ -13947,7 +13947,6 @@ components:
         ]
       properties:
         fileSizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 512 }
-        deliverySizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 8 }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         version: { type: integer, format: int64, minimum: 1 }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -14009,7 +14008,6 @@ components:
       required: [name, purpose, roleDescription]
       properties:
         fileSizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 512 }
-        deliverySizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 8 }
         name: { type: string, minLength: 1, maxLength: 120 }
         purpose: { type: string, minLength: 1, maxLength: 1000 }
         roleDescription: { type: string, minLength: 1, maxLength: 1000 }
@@ -25562,18 +25560,16 @@ components:
     FileLimits:
       type: object
       additionalProperties: false
-      required: [fileSizeLimitMib, deliverySizeLimitMib, version]
+      required: [fileSizeLimitMib, version]
       properties:
         version: { type: integer, format: int64, minimum: 1 }
         fileSizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 512 }
-        deliverySizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 8 }
     SetFileLimitsRequest:
       type: object
       additionalProperties: false
-      required: [fileSizeLimitMib, deliverySizeLimitMib]
+      required: [fileSizeLimitMib]
       properties:
         fileSizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 512 }
-        deliverySizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 8 }
     ArtifactScanningSettings:
       type: object
       additionalProperties: false

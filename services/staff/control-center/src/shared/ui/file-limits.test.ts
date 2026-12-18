@@ -10,23 +10,19 @@ vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 
 describe("Пределы входящих файлов", () => {
   it("допускает пропуск только при наследовании и проверяет границы", () => {
-    for (const limit of [8, 512]) {
-      expect(validFileLimit("", limit)).toBe(false);
-      expect(validFileLimit("", limit, true)).toBe(true);
-      for (const value of [0, -1, 1.5, NaN, limit + 1])
-        expect(validFileLimit(value, limit, true)).toBe(false);
-      expect(validFileLimit(limit, limit)).toBe(true);
-    }
+    const limit = 512;
+    expect(validFileLimit("", limit)).toBe(false);
+    expect(validFileLimit("", limit, true)).toBe(true);
+    for (const value of [0, -1, 1.5, NaN, limit + 1])
+      expect(validFileLimit(value, limit, true)).toBe(false);
+    expect(validFileLimit(limit, limit)).toBe(true);
   });
-  it("учитывает оба поля при синхронизации черновика", () => {
+  it("учитывает размер файла при синхронизации черновика", () => {
     const draft = { name: "a", purpose: "b", roleDescription: "c" };
     expect(sameProfileDraft(draft, { ...draft, fileSizeLimitMib: "" })).toBe(
       true,
     );
     expect(sameProfileDraft(draft, { ...draft, fileSizeLimitMib: 17 })).toBe(
-      false,
-    );
-    expect(sameProfileDraft(draft, { ...draft, deliverySizeLimitMib: 3 })).toBe(
       false,
     );
   });
@@ -38,8 +34,7 @@ describe("Пределы входящих файлов", () => {
         i18n.global.locale.value = locale;
         for (const inherit of [true, false]) {
           const app = createSSRApp({
-            render: () =>
-              h(FileLimitFields, { inherit, file: 32, delivery: 5 }),
+            render: () => h(FileLimitFields, { inherit, file: 32 }),
           });
           app.use(i18n);
           const html = await renderToString(app);
@@ -47,7 +42,7 @@ describe("Пределы входящих файлов", () => {
             locale === "ru" ? "Лимиты файлов" : "File limits",
           );
           expect(html).toContain('value="32"');
-          expect(html).toContain('value="5"');
+          expect(html.match(/type="number"/g)).toHaveLength(1);
           expect(html.includes("required")).toBe(!inherit);
         }
         expect(

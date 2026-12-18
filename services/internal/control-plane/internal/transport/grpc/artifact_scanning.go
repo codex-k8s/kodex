@@ -19,7 +19,7 @@ func (server *Server) SetArtifactScanning(ctx context.Context, request *controlp
 				return nil, errs.ErrInvalid
 			}
 			limits, err := server.service.SetFileLimits(ctx, p, mutation(request.GetMutation()), entity.FileLimits{
-				FileSizeLimitMib: proposed.GetFileSizeLimitMib(), DeliverySizeLimitMib: proposed.GetDeliverySizeLimitMib(),
+				FileSizeLimitMib: proposed.GetFileSizeLimitMib(),
 			})
 			if err != nil {
 				return nil, err
@@ -51,5 +51,5 @@ func castArtifactScanning(settings entity.ArtifactScanningSettings) *controlplan
 // castFileLimits exposes the exact persisted limits and the version required by the next update.
 // castFileLimits передаёт сохранённые пределы и версию для следующего изменения.
 func castFileLimits(limits entity.FileLimits) *controlplanev1.FileLimits {
-	return &controlplanev1.FileLimits{FileSizeLimitMib: limits.FileSizeLimitMib, DeliverySizeLimitMib: limits.DeliverySizeLimitMib, Version: limits.Version}
+	return &controlplanev1.FileLimits{FileSizeLimitMib: limits.FileSizeLimitMib, Version: limits.Version}
 }

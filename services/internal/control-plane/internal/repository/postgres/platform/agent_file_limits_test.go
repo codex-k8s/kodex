@@ -16,10 +16,10 @@ func TestAgentFileLimitInheritance(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
-		file, delivery int32
-		ok             bool
-	}{{-1, 2, false}, {512, 8, true}, {0, 0, true}, {1, 9, false}, {513, 0, false}, {3, -1, false}} {
-		if validAgentFileLimits(command.AgentInput{FileSizeLimitMib: &c.file, DeliverySizeLimitMib: &c.delivery}) != c.ok {
+		file int32
+		ok   bool
+	}{{-1, false}, {512, true}, {0, true}, {1, true}, {513, false}} {
+		if validAgentFileLimits(command.AgentInput{FileSizeLimitMib: &c.file}) != c.ok {
 			t.Fatalf("unexpected validation for %+v", c)
 		}
 	}

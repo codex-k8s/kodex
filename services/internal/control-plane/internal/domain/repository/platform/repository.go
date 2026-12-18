@@ -146,6 +146,15 @@ type ArtifactDownload struct {
 	GrantRef string
 }
 
+// DeliveryArtifactTransfer carries an open immutable revision and a fresh authorization check for completion.
+// DeliveryArtifactTransfer передаёт открытую ревизию и повторную проверку права перед завершением потока.
+type DeliveryArtifactTransfer struct {
+	ArtifactDownload
+	// Confirm reopens the authorization transaction after the last byte, without reading storage twice.
+	// Confirm заново проверяет полномочия после последнего байта без повторного чтения объекта.
+	Confirm func(context.Context) error
+}
+
 // ProofPrincipalInput carries an already authenticated external subject/session context or stable
 // service identity with exact workload/operation/request/project selectors. External IDs and
 // OwnerClaim still require owner resolution; browser payload cannot mint internal authority.
@@ -974,6 +983,9 @@ type Repository interface {
 	// CancelWorkMessage requests cancellation under the message author's expected version.
 	// CancelWorkMessage запрашивает отмену от автора с ожидаемой версией.
 	CancelWorkMessage(context.Context, value.Principal, value.Mutation, string, string) (entity.WorkMessage, error)
+	// OpenSessionDeliveryArtifact binds a streamed revision to one exact active recipient and lease.
+	// OpenSessionDeliveryArtifact связывает поток ревизии с одним активным получателем и его арендой.
+	OpenSessionDeliveryArtifact(context.Context, value.Principal, command.LeaseInput, runtimecontract.SessionDeliveryArtifactBinding) (DeliveryArtifactTransfer, error)
 	// ClaimSessionDelivery resolves a pending recipient only under the exact live execution lease.
 	// ClaimSessionDelivery разрешает адресата только по точной действующей аренде исполнения.
 	ClaimSessionDelivery(context.Context, value.Principal, command.LeaseInput) (*runtimecontract.SessionDeliveryIntent, error)

@@ -59,5 +59,5 @@ func (proxy *MCPProxy) PrepareSessionDelivery(ctx context.Context, intent runtim
 	if proxy.workspace == nil || proxy.files == nil {
 		return "ATTACHMENT_UNAVAILABLE", nil
 	}
-	return proxy.workspace.PrepareSessionDelivery(ctx, intent, proxy.files.AuthorizeSessionDelivery)
+	return proxy.workspace.PrepareSessionDelivery(ctx, intent, proxy.files.AuthorizeSessionDelivery, proxy.files.OpenDeliveryArtifact)
 }

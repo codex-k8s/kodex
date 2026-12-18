@@ -22,8 +22,8 @@ import (
 // syntheticBrokerDelivery creates bounded, inert identities shared by the tests below.
 // syntheticBrokerDelivery задаёт ограниченные синтетические идентификаторы для следующих проверок.
 func syntheticBrokerDelivery(session string) runtimecontract.SessionDeliveryIntent {
-	return runtimecontract.SessionDeliveryIntent{Ref: "dlv_fixture", SessionRef: session,
-		NativeID: "msg_" + strings.Repeat("1", 64), Mode: "CANCEL_PENDING", NativeMode: "QUEUE", Revision: 1, ClaimToken: "fixture-claim-token"}
+	return runtimecontract.SessionDeliveryIntent{Ref: "dlv_" + strings.Repeat("r", 24), SessionRef: session,
+		NativeID: "msg_" + strings.Repeat("1", 64), Mode: "CANCEL_PENDING", NativeMode: "QUEUE", Revision: 1, ClaimToken: "dlc_" + strings.Repeat("t", 24)}
 }
 
 // TestBrokerCommandsBindTheSession proves one closed command crosses the same live socket and a
@@ -120,18 +120,17 @@ func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 	intent.Mode, intent.NativeMode, intent.Text = "STEER", "STEER", ""
 	content := []byte("# Synthetic owner attachment")
 	digest := sha256.Sum256(content)
-	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "fixture.md",
-		MediaType: "text/markdown", SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:]), Content: content}}
-	intent.Attachments[0].Content = nil
+	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "fixture.md",
+		MediaType: "text/markdown", SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:])}}
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("attachment claim without the exact runtime capability was accepted")
 	}
 	input.Capabilities = append(input.Capabilities, runtimecontract.ArtifactCapability)
-	intent.Attachments[0].Content = content
-	if validBrokerDelivery(input, intent) {
+	raw, err := json.Marshal(intent)
+	var legacy runtimecontract.SessionDeliveryIntent
+	if err != nil || strictDecode([]byte(strings.Replace(string(raw), `"attachments":[{`, `"attachments":[{"content":"eA==",`, 1)), &legacy) == nil {
 		t.Fatal("raw attachment crossed the provider boundary")
 	}
-	intent.Attachments[0].Content = nil
 	if !validBrokerDelivery(input, intent) {
 		t.Fatal("authorized attachment metadata rejected with capability")
 	}
@@ -150,12 +149,11 @@ func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	intent.Mode, intent.NativeMode = "STEER", "STEER"
 	content := []byte("# Coordinator attachment\n")
 	digest := sha256.Sum256(content)
-	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "fixture.md", MediaType: "text/markdown",
-		SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:]), Content: content}}
+	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "fixture.md", MediaType: "text/markdown",
+		SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:])}}
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("an ordinary input without file capability accepted attachment bytes")
 	}
-	intent.Attachments[0].Content = nil
 	input.WorkMessagePump = true
 	if !validBrokerDelivery(input, intent) || len(input.Capabilities) != 0 {
 		t.Fatal("a dedicated pump needs runtime file tools to accept an owner frame")
@@ -253,8 +251,8 @@ func TestBrokerCancellationRejectsPayload(t *testing.T) {
 	content := []byte("revoked test")
 	hash := sha256.Sum256(content)
 	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{
-		Ref: "art_revoke_test", Name: "fixture.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(hash[:]),
-		SizeBytes: int64(len(content)), Content: content,
+		Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "fixture.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(hash[:]),
+		SizeBytes: int64(len(content)),
 	}}
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("cancel frame can carry revoked attachments")

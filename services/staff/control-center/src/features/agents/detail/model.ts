@@ -30,7 +30,6 @@ export type ApplyBoundary = "next-run" | "next-turn" | "published";
 
 export interface AgentProfileDraft {
   fileSizeLimitMib?: number | "";
-  deliverySizeLimitMib?: number | "";
   name: string;
   purpose: string;
   roleDescription: string;
@@ -201,8 +200,6 @@ export function sameProfileDraft(
 ): boolean {
   return (
     (draft.fileSizeLimitMib ?? "") === (current.fileSizeLimitMib ?? "") &&
-    (draft.deliverySizeLimitMib ?? "") ===
-      (current.deliverySizeLimitMib ?? "") &&
     draft.name === current.name &&
     draft.purpose === current.purpose &&
     draft.roleDescription === current.roleDescription

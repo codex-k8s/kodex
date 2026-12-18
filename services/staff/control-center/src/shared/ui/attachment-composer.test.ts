@@ -116,12 +116,13 @@ describe("attachment composer model", () => {
     },
   );
 
-  it("для активного хода проверяет число файлов и байты независимо, а для продолжения возвращает обычный лимит", () => {
+  it("для активного хода и первого сообщения применяет один предел размера и отдельно проверяет число файлов", () => {
     const working = attachmentLimits("SESSION_TURN", true);
+    expect(working.bytes).toBe(attachmentAggregateLimitBytes);
     const existing = Array.from({ length: 8 }, (_, index) => ({
       name: `notes-${String(index)}.md`,
       ref: `file_${String(index)}`,
-      size: 1024 * 1024,
+      size: attachmentAggregateLimitBytes / 8,
       mediaType: "text/markdown",
     }));
     const queue = attachmentQueueState([]);

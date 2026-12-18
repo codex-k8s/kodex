@@ -14584,7 +14584,6 @@ type Agent struct {
 
 	// CurrentRunRef Точный доступный активный запуск сотрудника по owner projection; отсутствует без доступной текущей работы.
 	CurrentRunRef         *OpaqueRef                `json:"currentRunRef,omitempty"`
-	DeliverySizeLimitMib  *int32                    `json:"deliverySizeLimitMib,omitempty"`
 	DraftInstructions     *InstructionVersion       `json:"draftInstructions,omitempty"`
 	Enabled               bool                      `json:"enabled"`
 	FileSizeLimitMib      *int32                    `json:"fileSizeLimitMib,omitempty"`
@@ -14702,11 +14701,10 @@ type AgentEffectiveCapabilityPage struct {
 
 // AgentInput defines model for AgentInput.
 type AgentInput struct {
-	DeliverySizeLimitMib *int32  `json:"deliverySizeLimitMib,omitempty"`
-	FileSizeLimitMib     *int32  `json:"fileSizeLimitMib,omitempty"`
-	InitialInstructions  *string `json:"initialInstructions,omitempty"`
-	Name                 string  `json:"name"`
-	Purpose              string  `json:"purpose"`
+	FileSizeLimitMib    *int32  `json:"fileSizeLimitMib,omitempty"`
+	InitialInstructions *string `json:"initialInstructions,omitempty"`
+	Name                string  `json:"name"`
+	Purpose             string  `json:"purpose"`
 
 	// RoleDefinitionRef Непрозрачный ref роли из авторитетного каталога; при отсутствии сервер атомарно создаёт роль агента
 	RoleDefinitionRef *OpaqueRef `json:"roleDefinitionRef,omitempty"`
@@ -15809,9 +15807,8 @@ type ExplainAccessResult struct {
 
 // FileLimits defines model for FileLimits.
 type FileLimits struct {
-	DeliverySizeLimitMib int32 `json:"deliverySizeLimitMib"`
-	FileSizeLimitMib     int32 `json:"fileSizeLimitMib"`
-	Version              int64 `json:"version"`
+	FileSizeLimitMib int32 `json:"fileSizeLimitMib"`
+	Version          int64 `json:"version"`
 }
 
 // GateResolution defines model for GateResolution.
@@ -21654,8 +21651,7 @@ type SetArtifactScanningRequestArtifactMode string
 
 // SetFileLimitsRequest defines model for SetFileLimitsRequest.
 type SetFileLimitsRequest struct {
-	DeliverySizeLimitMib int32 `json:"deliverySizeLimitMib"`
-	FileSizeLimitMib     int32 `json:"fileSizeLimitMib"`
+	FileSizeLimitMib int32 `json:"fileSizeLimitMib"`
 }
 
 // SetMaintenanceModeRequest defines model for SetMaintenanceModeRequest.

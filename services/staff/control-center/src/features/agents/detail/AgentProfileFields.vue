@@ -22,7 +22,6 @@ const roleDescriptionId = useId();
 const valid = computed(() =>
   Boolean(
     validFileLimit(props.modelValue.fileSizeLimitMib, 512, true) &&
-    validFileLimit(props.modelValue.deliverySizeLimitMib, 8, true) &&
     props.modelValue.name.trim() &&
     props.modelValue.name.length <= 120 &&
     props.modelValue.purpose.trim() &&
@@ -84,9 +83,7 @@ function update(
     inherit
     :disabled="disabled"
     :file="modelValue.fileSizeLimitMib"
-    :delivery="modelValue.deliverySizeLimitMib"
     @update:file="update('fileSizeLimitMib', $event)"
-    @update:delivery="update('deliverySizeLimitMib', $event)"
   />
 </template>
 

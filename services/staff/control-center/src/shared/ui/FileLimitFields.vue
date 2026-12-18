@@ -4,7 +4,6 @@ defineProps<{
   inherit?: boolean;
 }>();
 const file = defineModel<number | "">("file");
-const delivery = defineModel<number | "">("delivery");
 </script>
 
 <template>
@@ -33,20 +32,6 @@ const delivery = defineModel<number | "">("delivery");
         "
       />
     </label>
-    <label class="field">
-      <span>{{ $t("administration.fileLimits.delivery") }}</span>
-      <input
-        v-model.number="delivery"
-        type="number"
-        min="1"
-        max="8"
-        step="1"
-        :required="!inherit"
-        :placeholder="
-          inherit ? $t('administration.fileLimits.automatic') : undefined
-        "
-      />
-    </label>
   </fieldset>
 </template>
 
@@ -58,7 +43,7 @@ const delivery = defineModel<number | "">("delivery");
   border: 0;
   display: grid;
   grid-column: 1 / -1;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 legend {

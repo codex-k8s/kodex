@@ -36,9 +36,10 @@ export function attachmentLimits(
   purpose: AttachmentSetPurpose,
   workMessage: boolean,
 ) {
-  return purpose === "SESSION_TURN" && workMessage
-    ? { bytes: 8 * 1024 * 1024, count: 8 }
-    : { bytes: attachmentAggregateLimitBytes, count: Infinity };
+  return {
+    bytes: attachmentAggregateLimitBytes,
+    count: purpose === "SESSION_TURN" && workMessage ? 8 : Infinity,
+  };
 }
 
 export type AttachmentUploadState =

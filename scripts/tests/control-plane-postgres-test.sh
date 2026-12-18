@@ -654,7 +654,7 @@ fi
     fail 'current SSH owner profile requires schema 051'
   fi
   case "$schema_version" in
-    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100|20261217000100|20261217000300|20261217000400|20261218000100)
+    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100|20261217000100|20261217000300|20261217000400|20261218000100|20261218000200)
       schema_proof=workflow-file-provenance-migration-postcondition.sql
       schema_verifier=validateCurrentMigrationFixture
       expected_history=$(printf '0\n'; find "$repository_root/services/internal/control-plane/cmd/cli/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | cut -d_ -f1 | sort)
@@ -738,7 +738,7 @@ fi
         20261205000300: "a4f9d3c88f4e6352c8156fde941744de3967a14a2e5ecd54f8db108ce02e11fe",
         20261205000400: "e64f6090d9f79f74d821fb01038786d220ef6c3600f1efabdf7d227f987799b6",
       };
-      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700, 20261209001000, 20261209001100, 20261209001200, 20261209001300, 20261209001400, 20261210000100, 20261210000200, 20261214000100, 20261217000100, 20261217000300, 20261217000400, 20261218000100].entries()) {
+      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700, 20261209001000, 20261209001100, 20261209001200, 20261209001300, 20261209001400, 20261210000100, 20261210000200, 20261214000100, 20261217000100, 20261217000300, 20261217000400, 20261218000100, 20261218000200].entries()) {
         const file = process.argv[offset + 4];
         const pin = JSON.parse(readFileSync(file, "utf8"));
         if (pin.version !== version || !/^[a-f0-9]{64}$/.test(pin.catalogDigest)) {
@@ -774,8 +774,9 @@ fi
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/runtime_capacity_pause_catalog.json" \
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/vfs_result_files_catalog.json" \
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/vfs_result_purge_catalog.json" \
-      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/agent_file_limits_catalog.json"
-  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 || "$schema_version" == 20261209001000 || "$schema_version" == 20261209001100 || "$schema_version" == 20261209001200 || "$schema_version" == 20261209001300 || "$schema_version" == 20261209001400 || "$schema_version" == 20261210000100 || "$schema_version" == 20261210000200 || "$schema_version" == 20261214000100 || "$schema_version" == 20261217000100 || "$schema_version" == 20261217000300 || "$schema_version" == 20261217000400 || "$schema_version" == 20261218000100 ]]; then
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/agent_file_limits_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/session_delivery_limits_catalog.json"
+  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 || "$schema_version" == 20261209001000 || "$schema_version" == 20261209001100 || "$schema_version" == 20261209001200 || "$schema_version" == 20261209001300 || "$schema_version" == 20261209001400 || "$schema_version" == 20261210000100 || "$schema_version" == 20261210000200 || "$schema_version" == 20261214000100 || "$schema_version" == 20261217000100 || "$schema_version" == 20261217000300 || "$schema_version" == 20261217000400 || "$schema_version" == 20261218000100 || "$schema_version" == 20261218000200 ]]; then
     psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" \
       --no-password -X -qAt -v ON_ERROR_STOP=1 --file "$repository_root/tools/release/chat-pins-migration-postcondition.sql" | \
       jq -e --argjson version "$schema_version" '
