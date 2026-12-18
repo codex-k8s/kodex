@@ -20,6 +20,7 @@ const engineFailures = new Map<string, [string, string]>([
 const workspaceNames = new Map<string, [string, string]>([
   ["run_workspace_tool", ["Работа в терминале", "Terminal action"]],
   ["create_workspace_directory", ["Создание папки", "Create directory"]],
+  ["install_workspace_package", ["Установка пакета", "Install package"]],
   ["remove_workspace_entry", ["Удаление файла или папки", "Remove entry"]],
   ["list_workspace_files", ["Список файлов", "File list"]],
   ["read_workspace_file", ["Чтение файла", "Read file"]],
