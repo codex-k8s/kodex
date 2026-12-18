@@ -127,6 +127,7 @@ async function editor(localized = false) {
     app.use(localized ? i18n : createI18n({ legacy: false, locale: "ru" })),
   )) as unknown as {
     activeSection: Ref<string>;
+    policySelected: Ref<boolean>;
     input: RuntimeEnvironmentInput;
     nameFieldValue: Ref<string>;
     descriptionFieldValue: Ref<string>;
@@ -250,21 +251,29 @@ it("показывает незаполненные обязательные п�
   ]);
 });
 
-it("при сохранении срока свыше недели возвращает фокус к полю без записи черновика", async () => {
-  route.params.environmentRef = "";
-  const state = await editor();
-  const focus = vi.fn();
-  vi.stubGlobal("document", {
-    getElementById: () => ({
-      querySelector: () => ({ focus, scrollIntoView: vi.fn() }),
-    }),
-  });
-  state.input.policy.resources.turnSeconds = 8 * 86400;
-  await state.save();
-  expect(state.activeSection.value).toBe("POLICY");
-  expect(focus).toHaveBeenCalledOnce();
-  expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
-});
+it.each([
+  { turnSeconds: 8 * 86400 },
+  { cpuRequestMilli: 2800, cpuLimitMilli: 2000 },
+  { memoryRequestMib: 5000, memoryLimitMib: 4096 },
+])(
+  "при ошибке в ресурсах %j возвращает фокус к полю без записи черновика",
+  async (changes) => {
+    route.params.environmentRef = "";
+    const state = await editor();
+    const focus = vi.fn();
+    vi.stubGlobal("document", {
+      getElementById: () => ({
+        querySelector: () => ({ focus, scrollIntoView: vi.fn() }),
+      }),
+    });
+    Object.assign(state.input.policy.resources, changes);
+    state.policySelected.value = true;
+    await state.save();
+    expect(state.activeSection.value).toBe("POLICY");
+    expect(focus).toHaveBeenCalledOnce();
+    expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
+  },
+);
 
 describe("ошибка страницы после повторного чтения", () => {
   const oldProblem = () =>

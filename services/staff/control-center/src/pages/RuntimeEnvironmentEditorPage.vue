@@ -353,7 +353,12 @@ watch(
   cancelImageRequest,
   { flush: "sync" },
 );
-const validation = computed(() => validateEnvironmentInput(input));
+const validation = computed(() =>
+  validateEnvironmentInput(input).filter(
+    ({ field }) => policySelected.value || !field.startsWith("policy."),
+  ),
+);
+const validationList = ref<HTMLElement>();
 const preparationProblems = computed(() =>
   environmentRef.value || serverDraft.value
     ? []
@@ -892,19 +897,24 @@ async function persistDraft(attachReference: boolean): Promise<boolean> {
     !draftDirty.value
   )
     return false;
-  if (
-    validationErrors.value.some(
-      ({ message }) => message === "runtime.timeoutRangeError",
-    )
-  ) {
+  const invalidPolicy = validationErrors.value.find(({ field }) =>
+    field.startsWith("policy."),
+  );
+  if (invalidPolicy) {
+    if (leaveOpen.value) finishLeave(false);
+    problem.value = undefined;
     openSection("POLICY");
     await nextTick();
     if (disposed || activeSection.value !== "POLICY") return false;
-    const field = document
-      .getElementById(sectionPanelId("POLICY"))
-      ?.querySelector<HTMLInputElement>(
-        'input[name^="runtime-timeout-"][aria-invalid="true"]',
-      );
+    const panel = document.getElementById(sectionPanelId("POLICY"));
+    const field =
+      panel?.querySelector<HTMLElement>(
+        '[aria-invalid="true"]:not(:disabled)',
+      ) ??
+      panel?.querySelector<HTMLElement>(
+        ".workspace-packages:has([role=alert]) input",
+      ) ??
+      validationList.value;
     field?.focus({ preventScroll: true });
     field?.scrollIntoView({ block: "center" });
     return false;
@@ -2193,6 +2203,8 @@ onBeforeUnmount(() => {
               </ul>
               <ul
                 v-if="validationErrors.length"
+                ref="validationList"
+                tabindex="-1"
                 class="validation-list"
                 role="alert"
               >
