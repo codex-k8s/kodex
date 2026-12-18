@@ -202,6 +202,45 @@ describe("Сверка истории активного чата", () => {
       scope.stop();
     }
   });
+  it.each([
+    "read_public_web",
+    "context7_query_docs",
+    "CODEX_SHELL",
+    "delegate_agent",
+  ])(
+    "перечитывает %s с правами инициатора и удаляет ответ при отзыве",
+    async (tool) => {
+      const { scope, chat, append, events, integrationRevision } = openedChat();
+      const details = () =>
+        chat.snapshot.value?.executions[0]?.events[0]?.toolCall?.safeParameters
+          .userActivity;
+      try {
+        await vi.advanceTimersByTimeAsync(1000);
+        append("TOOL_CALL_RECORDED", false, {
+          ref: "tcl_synthetic",
+          state: "SUCCEEDED",
+          durationMs: 12,
+          safeResult: "",
+          tool,
+          safeParameters: { userActivity: { response: "Начало страницы" } },
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(details()).toEqual({ response: "Начало страницы" });
+        const saved = events[0];
+        if (!saved?.toolCall) throw new Error("Missing synthetic call");
+        events[0] = {
+          ...saved,
+          toolCall: { ...saved.toolCall, safeParameters: {} },
+        };
+        integrationRevision.value++;
+        expect(details()).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(details()).toBeUndefined();
+      } finally {
+        scope.stop();
+      }
+    },
+  );
   it.each([false, true])(
     "сбрасывает детали после отзыва в другой вкладке даже без фокуса и нового события чата, отладка %s",
     async (debug) => {

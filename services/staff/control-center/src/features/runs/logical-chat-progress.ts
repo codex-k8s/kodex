@@ -88,14 +88,8 @@ export function advanceChatProgress(
   return { run, graph, events };
 }
 
-// Подробности команды и веб-запроса зависят от действующих полномочий.
-// В рассылке их нет, поэтому курсор с таким событием подтверждаем чтением.
+// Любой инструмент может получить подробности, доступные только инициатору.
+// WebSocket передаёт уведомление, а историю запрашиваем с текущими правами.
 export function needsToolDetails(event: RunEvent): boolean {
-  const call = event.toolCall;
-  return (
-    !!call &&
-    (call.tool === "invoke_integration" ||
-      (call.tool === "CODEX_DYNAMIC_TOOL" &&
-        call.safeParameters.namespace === "workspace"))
-  );
+  return !!event.toolCall;
 }

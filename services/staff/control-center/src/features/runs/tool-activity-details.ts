@@ -22,6 +22,7 @@ const workspaceNames = new Map<string, [string, string]>([
   ["list_workspace_files", ["Список файлов", "File list"]],
   ["read_workspace_file", ["Чтение файла", "Read file"]],
   ["write_workspace_file", ["Запись файла", "Write file"]],
+  ["download_public_file", ["Загрузка файла", "Download file"]],
   ["checkout_repository", ["Получение репозитория", "Repository checkout"]],
 ]);
 // Ключи из runtimecontract/search_activity.go определяют действие. Для старой
@@ -312,7 +313,7 @@ export function toolActivityDetails(
       if (call.state === "SUCCEEDED") {
         if (count(detail.files, 10000))
           output.push(formatLine(ru ? "Записи" : "Entries", detail.files));
-        if (count(detail.bytes, 8 << 20))
+        if (count(detail.bytes, Number.MAX_SAFE_INTEGER))
           output.push(byteCount(detail.bytes, ru));
         if (detail.more === true)
           output.push(ru ? "Есть продолжение" : "More available");
@@ -341,5 +342,41 @@ export function toolActivityDetails(
     input: input.join("\n"),
     output: output.join("\n"),
     summary: [input[0], output[0]].filter(Boolean).join(" · "),
+  };
+}
+
+// Текст поступает из авторизованного чтения события. Не интерпретируем HTML,
+// Markdown или ссылки и не пытаемся извлечь ответ из служебной квитанции.
+export function userToolDetails(call: RunToolCall, locale: string) {
+  const fields = call.safeParameters.userActivity;
+  if (!isRecord(fields)) return;
+  const ru = locale.startsWith("ru");
+  function text(value: unknown) {
+    if (
+      typeof value !== "string" ||
+      value.length > 4096 ||
+      /authorization|bearer\s|cookie|password|secret|token|api[-_ ]?key|private key|gh[pousr]_|github_pat_|sk-[a-zA-Z0-9_-]+|[\p{Cf}]/iu.test(
+        value,
+      )
+    )
+      return;
+    return value;
+  }
+  const lines: string[] = [];
+  if (call.state !== "RUNNING") {
+    const response = text(fields.response);
+    if (response) lines.push(response);
+    for (const stream of ["stdout", "stderr"]) {
+      const content = text(fields[stream]);
+      if (content !== undefined)
+        lines.push(stream + "\n" + (content || (ru ? "Пусто" : "Empty")));
+    }
+    const error = text(fields.error);
+    if (error) lines.push(formatLine(ru ? "Ошибка" : "Error", error));
+  }
+  return {
+    request: text(fields.request),
+    output: lines.join("\n"),
+    truncated: fields.truncated === true,
   };
 }

@@ -2,6 +2,7 @@
 import {
   integrationOperation,
   toolActivityDetails,
+  userToolDetails,
   workspaceToolLabel,
 } from "./tool-activity-details";
 import { webReadDetails } from "./public-web-activity";
@@ -195,6 +196,7 @@ const displayItems = computed(() => {
       const toolResult = item.toolCall
         ? {
             web,
+            details: userToolDetails(item.toolCall, locale.value),
             activity,
             fileRead,
             catalog,
@@ -547,7 +549,7 @@ function structuredToolResult(result: string): boolean {
   }
 }
 const protectedToolField =
-  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|^input$/i;
+  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|userActivity|^input$/i;
 const opaqueToolRef =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 function sanitizeToolValue(value: unknown, depth = 0): unknown {
@@ -1271,7 +1273,12 @@ function time(value: string): string {
                             </dl>
                           </template>
                           <pre
-                            v-if="item.toolResult?.activity"
+                            v-if="item.toolResult?.details?.request"
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{ item.toolResult.details.request }}</code></pre>
+                          <pre
+                            v-else-if="item.toolResult?.activity"
                             class="run-tool-code"
                             tabindex="0"
                           ><code>{{ item.toolResult.activity.input || "—" }}</code></pre>
@@ -1348,13 +1355,26 @@ function time(value: string): string {
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
+                          <pre
+                            v-if="item.toolResult?.details?.output"
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{ item.toolResult.details.output }}</code></pre>
+                          <small v-if="item.toolResult?.details?.truncated">{{
+                            $t("runs.toolResultTruncated")
+                          }}</small>
                           <template v-if="item.toolResult?.activity">
                             <pre
                               v-if="item.toolResult.activity.output"
                               class="run-tool-code"
                               tabindex="0"
                             ><code>{{ item.toolResult.activity.output }}</code></pre>
-                            <p v-else-if="!nativeResultLabel(item.toolCall)">
+                            <p
+                              v-else-if="
+                                !nativeResultLabel(item.toolCall) &&
+                                !item.toolResult.details?.output
+                              "
+                            >
                               {{ $t("runs.toolResultUnavailable") }}
                             </p>
                           </template>
@@ -1459,10 +1479,18 @@ function time(value: string): string {
                             }}</small>
                           </template>
                           <SafeMarkdown
-                            v-else-if="item.toolResult?.metadata"
+                            v-else-if="
+                              item.toolResult?.metadata &&
+                              !item.toolResult.details?.output
+                            "
                             :content="item.toolResult.metadata"
                           />
-                          <p v-else-if="!nativeResultLabel(item.toolCall)">
+                          <p
+                            v-else-if="
+                              !nativeResultLabel(item.toolCall) &&
+                              !item.toolResult?.details?.output
+                            "
+                          >
                             {{ $t("runs.toolResultUnavailable") }}
                           </p>
                         </section>

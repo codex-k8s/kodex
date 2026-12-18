@@ -156,6 +156,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
           events: entry.events.map((event) => {
             if (!event.toolCall || !needsToolDetails(event)) return event;
             const safeParameters = { ...event.toolCall.safeParameters };
+            delete safeParameters.userActivity;
             delete safeParameters.searchActivity;
             delete safeParameters.workspaceActivity;
             return {
@@ -212,9 +213,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       if (
         request ||
         snapshot.value?.executions.some(({ events }) =>
-          events.some(
-            ({ toolCall }) => toolCall?.tool === "invoke_integration",
-          ),
+          events.some(needsToolDetails),
         )
       )
         revalidate();

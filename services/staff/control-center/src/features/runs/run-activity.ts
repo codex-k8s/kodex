@@ -223,6 +223,7 @@ export function ordinaryChatItem(item: RunActivityItem): boolean {
     (item.eventType === "TOOL_CALL_RECORDED" &&
       !item.phase &&
       item.toolCall?.state === "SUCCEEDED" &&
+      !item.toolCall.safeParameters.userActivity &&
       chatServiceTools.has(item.toolCall.tool))
   )
     return false;

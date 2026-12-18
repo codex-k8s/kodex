@@ -2639,6 +2639,43 @@ describe("Проверенные действия сотрудника в обы
       }).use(i18n),
     );
   }
+  it("показывает вывод, ошибки и полученный текст как текст без отладки", async () => {
+    const command = workspace("run_workspace_tool", { exitCode: 7 });
+    if (!command.toolCall) throw new Error("Missing synthetic call");
+    command.toolCall.safeParameters.userActivity = {
+      request: "python3 -c print(42) · work/docs",
+      stdout: "42",
+      stderr: "warning on line 3",
+      truncated: true,
+    };
+    const html = await chat([
+      command,
+      activity("tcl_read", "read_public_web", {
+        method: "GET",
+        url: "https://example.org/news",
+        userActivity: { response: "<script>blocked()</script>" },
+      }),
+      activity("tcl_delegate", "delegate_agent", {
+        userActivity: {
+          request: "Подготовить отчёт",
+          response: "Передано",
+          error: "Bearer NEVER",
+        },
+      }),
+    ]);
+    for (const text of [
+      "python3 -c print(42)",
+      "stdout",
+      "stderr",
+      "warning on line 3",
+      "Показана только часть ответа",
+      "&lt;script&gt;blocked()",
+      "Подготовить отчёт",
+      "Передано",
+    ])
+      expect(html).toContain(text);
+    expect(html).not.toMatch(/<script>|NEVER|userActivity/);
+  });
   it("оставляет действия и параметры внутри раскрытия даже при группировке", async () => {
     const html = await chat([
       search("op.4561657f86a58366", {
