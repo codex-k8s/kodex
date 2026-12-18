@@ -2578,6 +2578,25 @@ it("показывает веб-адрес, отдельный поиск, фо�
   expect(html).not.toContain("HIDDEN_DETAILS");
   expect(html).not.toContain('href="https://example.org');
 });
+it("показывает фактическую схему HTTP и текст страницы без активной разметки", async () => {
+  const html = await render(
+    "read_public_web",
+    {
+      method: "GET",
+      url: "http://example.org/doc",
+      userActivity: {
+        response: "Данные <i>только текст</i>",
+        originalBytes: 39,
+      },
+    },
+    "ru",
+    "text/html · 88 B",
+  );
+  expect(html).toContain("GET http://example.org/doc");
+  expect(html).toContain("Данные &lt;i&gt;только текст&lt;/i&gt;");
+  expect(html).not.toContain('href="http://example.org');
+});
+
 it("скрывает недопустимые параметры и произвольный ответ для веб-чтения", async () => {
   const html = await render(
     "read_public_web",

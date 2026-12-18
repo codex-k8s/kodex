@@ -7,7 +7,7 @@ export const privateField =
 const failureMessages = new Map([
   [
     "PUBLIC_WEB_INPUT_INVALID",
-    ["Некорректный адрес HTTPS.", "Invalid HTTPS address."],
+    ["Некорректный адрес HTTP или HTTPS.", "Invalid HTTP or HTTPS address."],
   ],
   [
     "PUBLIC_WEB_DENIED",
@@ -31,7 +31,7 @@ const failureMessages = new Map([
 export function publicActivityAddress(raw: unknown) {
   if (
     typeof raw !== "string" ||
-    !raw.startsWith("https://") ||
+    !/^https?:\/\//u.test(raw) ||
     raw.length > 2048 ||
     /[?#@\\\s]/.test(raw)
   )

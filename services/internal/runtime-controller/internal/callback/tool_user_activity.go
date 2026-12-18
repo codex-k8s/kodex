@@ -3,9 +3,11 @@ package callback
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	"github.com/codex-k8s/kodex/libs/go/repositorybundle"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"golang.org/x/net/html"
 )
 
 // attachUserActivity selects caller-visible values only after the operation's own evidence checks.
@@ -23,7 +25,14 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 	switch tool {
 	case runtimecontract.PublicWebReadTool:
 		if page, ok := result.(publicWebText); success && ok {
-			detail["response"] = page.Content
+			switch page.MediaType {
+			case "text/html":
+				detail["response"] = publicPageText(page.Content)
+			case "application/json":
+				detail["response"] = runtimecontract.ActivityJSON(json.RawMessage(page.Content))
+			default:
+				detail["response"] = page.Content
+			}
 		}
 		if toolErr != nil {
 			detail["error"] = receipt
@@ -174,4 +183,47 @@ func integrationActivityOutput(summary string, search bool) string {
 		return text
 	}
 	return runtimecontract.ActivityJSON(decoded)
+}
+
+// publicPageText extracts text and public absolute links from the bounded page.
+// Scripts, hidden fields, form values and link credentials must not reach the history.
+// publicPageText извлекает текст и публичные абсолютные ссылки из ограниченной страницы.
+// Скрипты, скрытые поля, значения форм и реквизиты ссылок не попадают в историю.
+func publicPageText(source string) string {
+	doc, err := html.Parse(strings.NewReader(source))
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	var visit func(*html.Node)
+	visit = func(node *html.Node) {
+		var address string
+		switch node.Type {
+		case html.ElementNode:
+			switch node.Data {
+			case "script", "style", "noscript", "template", "textarea", "form", "iframe", "svg", "object":
+				return
+			}
+			for _, attr := range node.Attr {
+				if attr.Key == "hidden" || attr.Key == "aria-hidden" && attr.Val == "true" {
+					return
+				}
+				if node.Data == "a" && attr.Key == "href" {
+					address, _ = runtimecontract.PublicWebActivity(attr.Val)["url"].(string)
+				}
+			}
+		case html.TextNode:
+			if text := strings.Join(strings.Fields(node.Data), " "); text != "" {
+				lines = append(lines, text)
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+		if address != "" {
+			lines = append(lines, address)
+		}
+	}
+	visit(doc)
+	return strings.Join(lines, "\n")
 }
