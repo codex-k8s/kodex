@@ -166,7 +166,7 @@ async function renderPanel(
         definitions: { synthetic: currentDefinition },
         coreReady,
         busyRef: "",
-        hasMore,
+        cursor: hasMore ? "next" : undefined,
         search,
         ...directory,
       }),

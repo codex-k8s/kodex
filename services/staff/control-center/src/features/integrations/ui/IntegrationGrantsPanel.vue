@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import {
   Bot,
@@ -44,7 +45,6 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { requestSignal } from "@/shared/api/client";
 import {
-  useCursorInfiniteScroll,
   type AsyncEntityOption,
   type AsyncEntityOptionPage,
 } from "@/shared/ui/async-entity-picker";
@@ -68,7 +68,8 @@ const props = defineProps<{
   busy: boolean;
   search?: string;
   loading?: boolean;
-  hasMore?: boolean;
+  cursor?: string;
+  pageFailed?: boolean;
   filterConnection?: IntegrationConnection;
   filterConnectionRef: string;
   loadFilterConnections: (
@@ -130,13 +131,6 @@ const availableApprovalPolicies = computed(() =>
   allowedIntegrationApprovalPolicies(capabilityCandidate.value?.capability),
 );
 const scrollRoot = ref<HTMLElement>();
-const sentinel = ref<HTMLElement>();
-useCursorInfiniteScroll({
-  root: scrollRoot,
-  sentinel,
-  enabled: () => props.hasMore && !props.loading,
-  loadMore: () => emit("more"),
-});
 const availableApprovalScopePaths = computed(() =>
   approvalScopeOptions(capabilityCandidate.value?.capability.inputSchema),
 );
@@ -1268,7 +1262,14 @@ function goBack(): void {
         <p v-if="loading && grants.length" class="grant-loading" role="status">
           {{ t("common.loading") }}
         </p>
-        <span ref="sentinel" class="grant-sentinel" aria-hidden="true" />
+        <ScrollLoader
+          :root="scrollRoot"
+          :cursor="cursor"
+          :context-key="search"
+          :busy="loading"
+          :failed="pageFailed"
+          @load="emit('more')"
+        />
       </div>
     </div>
 
@@ -2107,11 +2108,6 @@ function goBack(): void {
   margin: 0;
   color: var(--muted);
   font-size: 0.78rem;
-}
-.grant-sentinel {
-  display: block;
-  width: 1px;
-  height: 1px;
 }
 @media (max-width: 1060px) {
   .grant-list-column {

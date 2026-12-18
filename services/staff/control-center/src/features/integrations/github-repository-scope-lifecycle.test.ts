@@ -93,6 +93,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("GitHub scope: пользовательский lifecycle", () => {
+  it("не запускает TEST из сохранённой страницы и ждёт подтверждения новой версии после явного поиска", async () => {
+    const initial = { ...discovered, nextPage: 2 };
+    const scope = effectScope();
+    const current = ref(connection());
+    current.value.credential = { ...credential, githubDiscovery: initial };
+    const model = required(
+      scope.run(() => useGitHubRepositoryScope(current, vi.fn())),
+    );
+    expect(model.nextDiscoveryPage.value).toBeUndefined();
+    await model.discover(2);
+    expect(sdk.testPersonalIntegrationCredential).not.toHaveBeenCalled();
+    sdk.getPersonalIntegrationCredential.mockResolvedValueOnce(
+      response({ ...credential, version: 5, githubDiscovery: initial }),
+    );
+    const pending = model.discover(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    await pending;
+    expect(model.nextDiscoveryPage.value).toBeUndefined();
+    current.value.credential = {
+      ...credential,
+      version: 5,
+      githubDiscovery: initial,
+    };
+    expect(model.nextDiscoveryPage.value).toBe(2);
+    current.value.credential = {
+      ...credential,
+      version: 6,
+      githubDiscovery: initial,
+    };
+    await model.discover(2);
+    expect(sdk.testPersonalIntegrationCredential).toHaveBeenCalledTimes(1);
+    scope.stop();
+  });
   it("одним Test получает собственную страницу, сохраняет observed ID/name с OCC и очищает старое наблюдение", async () => {
     const scope = effectScope();
     const changed = vi.fn();

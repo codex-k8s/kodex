@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
@@ -108,7 +109,12 @@ async function load(): Promise<void> {
 }
 
 async function observe(more = false): Promise<void> {
-  if (observing.value || checkingModel.value) return;
+  if (
+    observing.value ||
+    checkingModel.value ||
+    (more && !observedPage.value?.nextPageToken)
+  )
+    return;
   if (!more) {
     observedPage.value = undefined;
     exactModel.value = undefined;
@@ -126,11 +132,19 @@ async function observe(more = false): Promise<void> {
       lifetime.signal,
       previous,
     );
-    observedPage.value = previous
-      ? { ...page, items: [...previous.items, ...page.items] }
-      : page;
+    if (lifetime.signal.aborted) return;
+    const combined = previous ? [...previous.items, ...page.items] : page.items;
+    if (
+      (previous && previous.nextPageToken === page.nextPageToken) ||
+      new Set(combined.map((item) => item.id)).size !== combined.length
+    )
+      throw new Error("Repeated model catalog page");
+    observedPage.value = { ...page, items: combined };
   } catch (error) {
-    observedPage.value = undefined;
+    if (
+      ["forbidden", "unauthorized", "not-found"].includes(asProblem(error).kind)
+    )
+      observedPage.value = undefined;
     if (!lifetime.signal.aborted) observationProblem.value = asProblem(error);
   } finally {
     observing.value = false;
@@ -215,29 +229,58 @@ async function checkModel(modelId: string): Promise<void> {
   }
 }
 
+let discoveryRequest: AbortController | undefined;
+watch(showImport, (open) => {
+  if (open) return;
+  discoveryRequest?.abort();
+  discoveryRequest = undefined;
+  discovering.value = false;
+});
 async function findImportedOffers(more = false): Promise<void> {
-  if (!providerId.value || discovering.value) return;
+  if (
+    !providerId.value ||
+    discovering.value ||
+    (more && !discoveryPage.value?.nextPageToken)
+  )
+    return;
+  const controller = new AbortController();
+  discoveryRequest = controller;
+  const signal = AbortSignal.any([controller.signal, lifetime.signal]);
   discovering.value = true;
   discoveryProblem.value = undefined;
-  if (!more) appliedCatalogSearch = catalogSearch.value;
+  if (!more) {
+    appliedCatalogSearch = catalogSearch.value;
+    discoveryPage.value = undefined;
+  }
   try {
     const previous = more ? discoveryPage.value : undefined;
     const page = await loadModelDiscovery(
       appliedCatalogSearch,
       previous?.nextPageToken ?? "",
-      lifetime.signal,
+      signal,
       {
         ...defaultModelDiscoveryFilters(),
         providerId: providerId.value,
       },
     );
-    discoveryPage.value = previous
-      ? { ...page, items: [...previous.items, ...page.items] }
-      : page;
+    if (signal.aborted) return;
+    const combined = previous ? [...previous.items, ...page.items] : page.items;
+    if (
+      (previous &&
+        (previous.nextPageToken === page.nextPageToken ||
+          previous.source.catalogSha256 !== page.source.catalogSha256)) ||
+      combined.some((item) => item.providerId !== providerId.value) ||
+      new Set(combined.map((item) => item.modelId)).size !== combined.length
+    )
+      throw new Error("Inconsistent discovery page");
+    discoveryPage.value = { ...page, items: combined };
   } catch (error) {
-    if (!lifetime.signal.aborted) discoveryProblem.value = asProblem(error);
+    if (!signal.aborted) discoveryProblem.value = asProblem(error);
   } finally {
-    discovering.value = false;
+    if (discoveryRequest === controller) {
+      discoveryRequest = undefined;
+      discovering.value = false;
+    }
   }
 }
 
@@ -378,15 +421,13 @@ function archive(offer: ProviderModelOffer): void {
             {{ $t(admissionLabel(observedPage.catalogStatus, model, true)) }}
           </li>
         </ul>
-        <button
-          v-if="observedPage.nextPageToken"
-          type="button"
-          class="button"
-          :disabled="observing || !!checkingModel"
-          @click="observe(true)"
-        >
-          {{ $t("modelDiscovery.more") }}
-        </button>
+        <ScrollLoader
+          :cursor="observedPage.nextPageToken"
+          :context-key="accountRef"
+          :busy="observing || !!checkingModel"
+          :failed="!!observationProblem"
+          @load="observe(true)"
+        />
       </template>
       <button
         type="button"
@@ -457,15 +498,13 @@ function archive(offer: ProviderModelOffer): void {
           <code>{{ model.modelId }}</code>
         </li>
       </ul>
-      <button
-        v-if="discoveryPage?.nextPageToken"
-        type="button"
-        class="button"
-        :disabled="discovering"
-        @click="findImportedOffers(true)"
-      >
-        {{ $t("modelDiscovery.more") }}
-      </button>
+      <ScrollLoader
+        :cursor="discoveryPage?.nextPageToken"
+        :context-key="providerId"
+        :busy="discovering"
+        :failed="!!discoveryProblem"
+        @load="findImportedOffers(true)"
+      />
     </template>
 
     <ProviderModelOfferForm

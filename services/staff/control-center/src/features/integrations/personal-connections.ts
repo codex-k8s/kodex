@@ -138,7 +138,7 @@ export function usePersonalConnections(
       (more && (loading.value || !nextPageToken.value))
     )
       return;
-    closeEditor();
+    if (!more) closeEditor();
     const token = more ? nextPageToken.value : undefined;
     const operation = begin();
     loading.value = true;

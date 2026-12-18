@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import { RefreshCw, ShieldCheck, Trash2 } from "@lucide/vue";
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
@@ -63,7 +64,11 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
         <RefreshCw :size="17" aria-hidden="true" />
       </button>
     </header>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="model.load()" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="nextPageToken ? undefined : () => model.load()"
+    />
     <div
       v-if="items.length"
       class="personal-consents__table-wrap"
@@ -161,15 +166,12 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
       /></span>
       <h3>{{ t("integrationConsents.empty") }}</h3>
     </div>
-    <button
-      v-if="nextPageToken"
-      class="button"
-      type="button"
-      :disabled="loading || !!busyRef"
-      @click="model.load(true)"
-    >
-      {{ t("integrationConsents.more") }}
-    </button>
+    <ScrollLoader
+      :cursor="nextPageToken"
+      :busy="loading || !!busyRef"
+      :failed="!!problem"
+      @load="model.load(true)"
+    />
   </section>
 </template>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, ref, toRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
@@ -48,8 +49,13 @@ const model =
     () => emit("scopeUpdated"),
   );
 const { busy, problem, page, selected, kind, saved, canDiscover } = model;
+const repositoryList = ref<HTMLElement>();
+const nextDiscoveryPage = model.nextDiscoveryPage;
 const canChoose = computed(
-  () => !shared || shared.current.value.state === "CONNECTED",
+  () =>
+    !shared ||
+    shared.current.value.state === "CONNECTED" ||
+    (busy.value && !!page.value),
 );
 const canSave = computed(() =>
   shared
@@ -153,6 +159,7 @@ async function save() {
     >
       {{ copy.refreshVerification }}
     </button>
+    <p v-if="canChoose">{{ copy.discoverPages }}</p>
     <button
       v-if="canChoose"
       class="button"
@@ -205,7 +212,8 @@ async function save() {
         <input v-model="search" type="search" maxlength="201" />
       </label>
       <ul
-        v-if="kind === 'SELECTED' && visibleRepositories.length"
+        v-if="kind === 'SELECTED' && page"
+        ref="repositoryList"
         class="github-scope__repositories"
       >
         <li v-for="repo in visibleRepositories" :key="repo.id">
@@ -231,9 +239,24 @@ async function save() {
             >
           </label>
         </li>
+        <li v-if="nextDiscoveryPage">
+          <ScrollLoader
+            :root="repositoryList"
+            :cursor="String(nextDiscoveryPage)"
+            :busy="!canDiscover"
+            :failed="!!problem"
+            @load="model.discover(nextDiscoveryPage)"
+          />
+        </li>
       </ul>
       <p
-        v-if="kind === 'SELECTED' && page && !visibleRepositories.length"
+        v-if="
+          kind === 'SELECTED' &&
+          page &&
+          !visibleRepositories.length &&
+          !busy &&
+          !nextDiscoveryPage
+        "
         role="status"
       >
         {{
@@ -242,15 +265,7 @@ async function save() {
             : t("personalConnections.githubScope.empty")
         }}
       </p>
-      <button
-        v-if="page?.nextPage"
-        class="button"
-        type="button"
-        :disabled="!canDiscover"
-        @click="model.discover(page.nextPage)"
-      >
-        {{ t("personalConnections.githubScope.next") }}
-      </button>
+
       <button
         class="button"
         type="button"

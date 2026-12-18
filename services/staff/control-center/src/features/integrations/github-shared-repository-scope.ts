@@ -56,7 +56,14 @@ export function useGitHubSharedRepositoryScope(
   const kind = ref<GitHubScopeKind>("ALL_ACCESSIBLE");
   const selected = ref<GitHubRepositoryChoice[]>([]);
 
+  const discoveryVersion = ref<number>();
+  const nextDiscoveryPage = computed(() =>
+    current.value.version === discoveryVersion.value
+      ? page.value?.nextPage
+      : undefined,
+  );
   function sync(value: IntegrationConnection) {
+    discoveryVersion.value = undefined;
     current.value = value;
     const scope = githubConfiguredScope(value.publicConfiguration);
     kind.value = scope.kind;
@@ -97,6 +104,7 @@ export function useGitHubSharedRepositoryScope(
     controller?.abort();
     controller = new AbortController();
     const signal = AbortSignal.any([owner, controller.signal]);
+    discoveryVersion.value = undefined;
     busy.value = true;
     problem.value = undefined;
     saved.value = false;
@@ -191,10 +199,15 @@ export function useGitHubSharedRepositoryScope(
       const result =
         observed.githubDiscovery &&
         githubDiscoveryView(observed.githubDiscovery);
-      if (cursor !== undefined && result?.page !== cursor)
+      if (
+        cursor !== undefined &&
+        (result?.page !== cursor ||
+          (cursor !== 1 && result.identityId !== page.value?.identityId))
+      )
         throw new Error("GitHub discovery cursor changed");
       if (result) {
         page.value = result;
+        if (cursor !== undefined) discoveryVersion.value = observed.version;
       }
       return;
     }
@@ -237,8 +250,12 @@ export function useGitHubSharedRepositoryScope(
     canVerify,
     resumeVerification,
     current,
+    nextDiscoveryPage,
     discover(cursor = 1) {
-      if (canDiscover.value)
+      if (
+        canDiscover.value &&
+        (cursor === 1 || (cursor > 1 && cursor === nextDiscoveryPage.value))
+      )
         return run((signal) => test(current.value, cursor, signal));
     },
     verifyConnection() {

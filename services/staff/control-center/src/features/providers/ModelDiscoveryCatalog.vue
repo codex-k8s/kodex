@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { useModelDiscovery } from "./model-discovery";
@@ -26,16 +28,15 @@ const {
   loading,
   failed,
   loaded,
+  cancelSearch,
   search,
 } = useModelDiscovery();
 
+const expanded = ref(false);
 function opened(event: Event): void {
-  if (
-    (event.currentTarget as HTMLDetailsElement).open &&
-    !loaded.value &&
-    !loading.value
-  )
-    void search();
+  expanded.value = (event.currentTarget as HTMLDetailsElement).open;
+  if (!expanded.value) cancelSearch();
+  else if (!loaded.value && !failed.value && !loading.value) void search();
 }
 </script>
 
@@ -131,7 +132,17 @@ function opened(event: Event): void {
         >
       </fieldset>
     </form>
-    <p v-if="failed" role="alert">{{ t("modelDiscovery.failed") }}</p>
+    <p v-if="failed" role="alert">
+      {{ t("modelDiscovery.failed") }}
+      <button
+        v-if="!nextPageToken"
+        type="button"
+        class="button"
+        @click="search()"
+      >
+        {{ t("common.retry") }}
+      </button>
+    </p>
     <p v-if="connectMissing" role="status">
       {{ t("modelDiscovery.connectionUnavailable") }}
     </p>
@@ -346,14 +357,13 @@ function opened(event: Event): void {
         </li>
       </ul>
     </section>
-    <button
-      v-if="nextPageToken"
-      type="button"
-      :disabled="loading"
-      @click="search(true)"
-    >
-      {{ t("modelDiscovery.more") }}
-    </button>
+    <ScrollLoader
+      v-if="expanded"
+      :cursor="nextPageToken"
+      :busy="loading"
+      :failed="failed"
+      @load="search(true)"
+    />
   </details>
 </template>
 

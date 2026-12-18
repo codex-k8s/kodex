@@ -40,6 +40,8 @@ interface ProvidersState {
   query: string;
   loading: boolean;
   loadingMore: boolean;
+  accountsPageFailed: boolean;
+  definitionsPageFailed: boolean;
   busyRefs: string[];
   pollingRefs: string[];
   problem?: AppProblem;
@@ -57,6 +59,8 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
   const automaticRefreshes = new Map<string, Promise<ProviderAccount>>();
   let loadGeneration = 0;
   let loadController: AbortController | undefined;
+  let accountsPage: AbortController | undefined;
+  let definitionsPage: AbortController | undefined;
   return defineStore(id, {
     state: (): ProvidersState => ({
       catalogUnavailable: false,
@@ -69,6 +73,8 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       query: "",
       loading: false,
       loadingMore: false,
+      accountsPageFailed: false,
+      definitionsPageFailed: false,
       busyRefs: [],
       pollingRefs: [],
       problem: undefined,
@@ -80,7 +86,20 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
       snapshotReady: false,
     }),
     actions: {
+      cancelPages(): void {
+        loadGeneration++;
+        loadController?.abort();
+        accountsPage?.abort();
+        definitionsPage?.abort();
+        accountsPage = definitionsPage = undefined;
+        this.loading = false;
+        this.loadingMore = false;
+        this.definitionsLoadingMore = false;
+        this.accountsPageFailed = false;
+        this.definitionsPageFailed = false;
+      },
       applyUnavailableCatalog(): void {
+        this.cancelPages();
         this.stopAllPolling();
         if (this.accounts.length) this.accounts = [];
         if (this.snapshotAccounts.length) this.snapshotAccounts = [];
@@ -90,6 +109,7 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         if (this.snapshotNextActions.length) this.snapshotNextActions = [];
         this.snapshotReady = false;
         this.catalogUnavailable = true;
+        this.definitionsNextPageToken = "";
       },
       applySnapshot(
         accounts: ProviderAccount[],
@@ -133,6 +153,7 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         else this.resumeDeviceAuthorizationPolling();
       },
       restoreSnapshot(): void {
+        this.cancelPages();
         this.query = "";
         if (!sameSnapshotValue(this.accounts, this.snapshotAccounts))
           this.accounts = [...this.snapshotAccounts];
@@ -161,17 +182,32 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         }
       },
       async loadMoreDefinitions(pageSize = 20): Promise<void> {
-        if (!this.definitionsNextPageToken || this.definitionsLoadingMore)
+        if (
+          this.loading ||
+          !this.definitionsNextPageToken ||
+          this.definitionsLoadingMore
+        )
           return;
+        const controller = new AbortController();
+        definitionsPage = controller;
+        const token = this.definitionsNextPageToken;
+        this.definitionsPageFailed = false;
         this.definitionsLoadingMore = true;
         this.problem = undefined;
         try {
           const page = await loadProviderDefinitions(
             "",
-            this.definitionsNextPageToken,
-            requestSignal(),
+            token,
+            requestSignal(controller.signal),
             pageSize,
           );
+          if (
+            controller.signal.aborted ||
+            this.definitionsNextPageToken !== token
+          )
+            return;
+          if (page.nextPageToken === token)
+            throw new Error("Repeated provider definition cursor");
           const definitions = new Map(
             this.definitions.map((definition) => [definition.key, definition]),
           );
@@ -186,9 +222,15 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
             this.snapshotDefinitionsNextPageToken = page.nextPageToken;
           }
         } catch (error) {
-          this.problem = asProblem(error);
+          if (!controller.signal.aborted) {
+            this.definitionsPageFailed = true;
+            this.problem = asProblem(error);
+          }
         } finally {
-          this.definitionsLoadingMore = false;
+          if (definitionsPage === controller) {
+            definitionsPage = undefined;
+            this.definitionsLoadingMore = false;
+          }
         }
       },
       async load(
@@ -196,7 +238,10 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         accountPageSize = 20,
         definitionPageSize = 20,
       ): Promise<void> {
+        this.cancelPages();
         this.query = (query ?? this.query).trim();
+        this.accountsNextPageToken = "";
+        this.definitionsNextPageToken = "";
         if (!this.query && this.snapshotReady) {
           this.restoreSnapshot();
           return;
@@ -250,7 +295,11 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         }
       },
       async loadMore(pageSize = 20): Promise<void> {
-        if (!this.accountsNextPageToken || this.loadingMore) return;
+        if (this.loading || !this.accountsNextPageToken || this.loadingMore)
+          return;
+        const controller = new AbortController();
+        accountsPage = controller;
+        this.accountsPageFailed = false;
         this.loadingMore = true;
         this.problem = undefined;
         const token = this.accountsNextPageToken;
@@ -260,13 +309,21 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
           const page = await loadProviderAccounts(
             query,
             token,
-            requestSignal(),
+            requestSignal(controller.signal),
             undefined,
             undefined,
             pageSize,
             personal,
           );
-          if (generation !== loadGeneration || query !== this.query) return;
+          if (
+            generation !== loadGeneration ||
+            query !== this.query ||
+            this.accountsNextPageToken !== token ||
+            controller.signal.aborted
+          )
+            return;
+          if (page.nextPageToken === token)
+            throw new Error("Repeated provider account cursor");
           for (const account of page.items)
             this.accounts = upsertProviderAccount(this.accounts, account);
           this.accountsNextPageToken = page.nextPageToken;
@@ -277,10 +334,15 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
             this.snapshotNextActions = [...page.nextActions];
           }
         } catch (error) {
-          if (generation === loadGeneration && query === this.query)
+          if (generation === loadGeneration && query === this.query) {
+            this.accountsPageFailed = true;
             this.problem = asProblem(error);
+          }
         } finally {
-          this.loadingMore = false;
+          if (accountsPage === controller) {
+            accountsPage = undefined;
+            this.loadingMore = false;
+          }
         }
       },
       async create(

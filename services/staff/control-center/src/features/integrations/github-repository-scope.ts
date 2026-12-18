@@ -143,7 +143,21 @@ export function useGitHubRepositoryScope(
   let controller: AbortController | undefined;
   let generation = 0;
   let disposed = false;
+  // Продолжение TEST возможно только после явного запроса первой страницы
+  // и чтения новой версии той же привязки из родительского списка.
+  const discoveryVersion = ref<number>();
+  const nextDiscoveryPage = computed(() => {
+    const credential = connection.value.credential;
+    return credential &&
+      credential.state === "READY" &&
+      credential.version === discoveryVersion.value &&
+      credential.githubDiscovery?.identityId === page.value?.identityId &&
+      credential.githubDiscovery?.page === page.value?.page
+      ? page.value?.nextPage
+      : undefined;
+  });
   function invalidate() {
+    discoveryVersion.value = undefined;
     generation++;
     controller?.abort();
     controller = undefined;
@@ -223,9 +237,11 @@ export function useGitHubRepositoryScope(
       busy.value ||
       disposed ||
       !credential ||
+      (cursor !== 1 && (!cursor || nextDiscoveryPage.value !== cursor)) ||
       credential.state === "CHECKING"
     )
       return;
+    discoveryVersion.value = undefined;
     const operation = start();
     busy.value = true;
     problem.value = undefined;
@@ -292,9 +308,13 @@ export function useGitHubRepositoryScope(
           throw new Error("GitHub discovery is unavailable");
         }
         const result = githubDiscoveryView(observed.githubDiscovery);
-        if (result.page !== cursor)
+        if (
+          result.page !== cursor ||
+          (cursor !== 1 && result.identityId !== page.value?.identityId)
+        )
           throw new Error("GitHub discovery cursor changed");
         page.value = result;
+        discoveryVersion.value = observed.version;
         changed();
         return;
       }
@@ -316,6 +336,7 @@ export function useGitHubRepositoryScope(
     )
       return;
     const target = connection.value;
+    discoveryVersion.value = undefined;
     const operation = start();
     busy.value = true;
     problem.value = undefined;
@@ -387,6 +408,7 @@ export function useGitHubRepositoryScope(
     kind,
     saved,
     discover,
+    nextDiscoveryPage,
     toggle,
     save,
     canDiscover: computed(

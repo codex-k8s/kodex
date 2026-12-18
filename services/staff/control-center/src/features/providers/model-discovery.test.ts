@@ -40,6 +40,35 @@ afterEach(() => {
 });
 
 describe("справочный каталог моделей", () => {
+  it("не смешивает разные каталоги и сохраняет курсор для повтора", async () => {
+    const scope = effectScope();
+    const state = scope.run(() => useModelDiscovery());
+    if (!state) throw new Error("Missing model catalog");
+    api.loadModelDiscovery.mockResolvedValueOnce({
+      ...page(),
+      nextPageToken: "n",
+    });
+    await state.search();
+    for (const result of [
+      {
+        ...page(),
+        source: { ...page().source, catalogSha256: "0".repeat(64) },
+      },
+      { ...page(), nextPageToken: "n" },
+    ]) {
+      api.loadModelDiscovery.mockResolvedValueOnce(result);
+      await state.search(true);
+      expect(state.failed.value).toBe(true);
+      expect(state.nextPageToken.value).toBe("n");
+      expect(state.source.value).toEqual(page().source);
+    }
+    api.loadModelDiscovery.mockResolvedValueOnce(page());
+    await state.search(true);
+    expect(state.failed.value).toBe(false);
+    expect(state.nextPageToken.value).toBe("");
+    scope.stop();
+  });
+
   it("отбрасывает старый ответ после нового поиска", async () => {
     let finish!: (value: ModelDiscoveryPage) => void;
     api.loadModelDiscovery.mockImplementationOnce(

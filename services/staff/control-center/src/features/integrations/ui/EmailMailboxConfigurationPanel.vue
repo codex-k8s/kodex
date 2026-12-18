@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import {
   computed,
   onBeforeUnmount,
@@ -21,7 +22,6 @@ import CodeEditor from "@/shared/ui/CodeEditor.vue";
 import CodeDiff from "@/shared/ui/CodeDiff.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import EmailMailboxFields from "./EmailMailboxFields.vue";
@@ -49,9 +49,7 @@ const problemMessage = useProblemMessage();
 const editor = reactive(mailboxEditor(props.connection.ref));
 const credentials = ref<EmailMailboxCredential[]>([]);
 const credentialCatalog = ref<HTMLElement>();
-const credentialSentinel = ref<HTMLElement>();
 const mailboxCatalog = ref<HTMLElement>();
-const mailboxSentinel = ref<HTMLElement>();
 const mailboxPageSize = useAdaptiveCursorPageSize({
   container: mailboxCatalog,
   itemSelector: ".mailbox-panel__item",
@@ -63,7 +61,7 @@ const mailboxPageSize = useAdaptiveCursorPageSize({
 });
 const credentialPageSize = useAdaptiveCursorPageSize({
   container: credentialCatalog,
-  itemSelector: "option",
+  itemSelector: ".mailbox-panel__credential",
   itemCount: () => credentials.value.length,
   estimatedViewportHeight: 432,
   estimatedItemHeight: 36,
@@ -145,13 +143,16 @@ async function newConfiguration(): Promise<void> {
   if (await canClose()) editor.newConfiguration();
 }
 function search(): void {
+  editor.nextPageToken = "";
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     if (!disposed) void editor.catalog();
   }, 250);
 }
 async function loadCredentials(more = false): Promise<void> {
-  if (locked.value || editor.uncertain) return;
+  if (locked.value || editor.uncertain || (more && !credentialCursor.value))
+    return;
+  if (!more) credentialCursor.value = "";
   credentialBusy.value = true;
   credentialProblem.value = undefined;
   const kind = credentialKind.value;
@@ -163,7 +164,13 @@ async function loadCredentials(more = false): Promise<void> {
       more ? credentialCursor.value : undefined,
       credentialPageSize.value,
     );
-    if (disposed) return;
+    if (disposed || kind !== credentialKind.value) return;
+    if (
+      more &&
+      credentialCursor.value &&
+      page.nextPageToken === credentialCursor.value
+    )
+      throw new Error("Repeated mailbox credential cursor");
     const previous = credentials.value.filter(
       (item) => item.kind !== kind || more,
     );
@@ -221,18 +228,6 @@ onBeforeUnmount(() => {
   editor.dispose();
   emit("busy", false);
 });
-useCursorInfiniteScroll({
-  root: mailboxCatalog,
-  sentinel: mailboxSentinel,
-  enabled: () => Boolean(editor.nextPageToken) && !locked.value,
-  loadMore: () => editor.catalog(true, mailboxPageSize.value),
-});
-useCursorInfiniteScroll({
-  root: credentialCatalog,
-  sentinel: credentialSentinel,
-  enabled: () => Boolean(credentialCursor.value) && !locked.value,
-  loadMore: () => loadCredentials(true),
-});
 </script>
 
 <template>
@@ -252,7 +247,7 @@ useCursorInfiniteScroll({
     >
       {{ t("mailbox.retryExact") }}
     </button>
-    <details ref="credentialCatalog">
+    <details>
       <summary>{{ t("mailbox.catalog") }} · {{ editor.total }}</summary>
       <label class="field"
         ><span>{{ t("mailbox.search") }}</span
@@ -275,14 +270,14 @@ useCursorInfiniteScroll({
           {{ item.configuration.name }} · {{ item.revision.revision }}
           <StatusBadge :state="item.revision.state" />
         </button>
-        <div
-          v-if="editor.nextPageToken"
-          ref="mailboxSentinel"
-          class="mailbox-panel__sentinel"
-          role="status"
-        >
-          <span v-if="editor.busy">{{ t("common.loading") }}</span>
-        </div>
+        <ScrollLoader
+          :root="mailboxCatalog"
+          :cursor="editor.nextPageToken"
+          :context-key="editor.query"
+          :busy="locked || editor.uncertain"
+          :failed="!!editor.problem"
+          @load="editor.catalog(true, mailboxPageSize)"
+        />
       </div>
       <button
         class="button"
@@ -435,13 +430,23 @@ useCursorInfiniteScroll({
       >
         {{ t("vfs.refresh") }}
       </button>
-      <div
-        v-if="credentialCursor"
-        ref="credentialSentinel"
-        class="mailbox-panel__sentinel"
-        role="status"
-      >
-        <span v-if="credentialBusy">{{ t("common.loading") }}</span>
+      <div ref="credentialCatalog" class="mailbox-panel__catalog">
+        <span
+          v-for="credential in credentials.filter(
+            (item) => item.kind === credentialKind,
+          )"
+          :key="JSON.stringify([credential.name, credential.generation])"
+          class="mailbox-panel__credential"
+          >{{ credential.name }} · {{ credential.generation }}</span
+        >
+        <ScrollLoader
+          :root="credentialCatalog"
+          :cursor="credentialCursor"
+          :context-key="credentialKind"
+          :busy="locked || editor.uncertain"
+          :failed="!!credentialProblem"
+          @load="loadCredentials(true)"
+        />
       </div>
     </details>
     <ul v-if="editor.diagnostics.length" class="mailbox-panel__diagnostics">
@@ -499,9 +504,6 @@ useCursorInfiniteScroll({
   display: grid;
   max-height: 432px;
   overflow: auto;
-}
-.mailbox-panel__sentinel {
-  min-height: 1px;
 }
 .mailbox-panel__metadata {
   display: grid;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ownerInvalidationSignal } from "@/shared/api/owner-lifetime";
@@ -42,6 +43,9 @@ const availableEvents = ["FINISHED", "FAILED", "HUMAN_GATE"] as const;
 const events = ref<NotificationEvent[]>([...availableEvents]);
 const items = ref<InteractionDeliveryView[]>([]);
 const nextPage = ref<string>();
+const fetching = ref(false);
+const pageError = ref(false);
+const pageCursors = new Set<string>();
 const scope = computed(() =>
   JSON.stringify([props.projectRef, props.audience]),
 );
@@ -60,13 +64,16 @@ function stop() {
 onScopeDispose(stop);
 
 async function refresh(loadForm = false, more = false) {
+  if (more && (!nextPage.value || busy.value || fetching.value)) return;
   stop();
   if (owner.aborted) return;
+  fetching.value = true;
   const started = scope.value;
   const controller = new AbortController();
   request = controller;
   const signal = AbortSignal.any([owner, controller.signal]);
   const current = () => !signal.aborted && scope.value === started;
+  const token = more ? nextPage.value : undefined;
   try {
     const [value, history] = await Promise.all([
       readMattermostSubscription(props.projectRef, signal, props.audience),
@@ -74,14 +81,15 @@ async function refresh(loadForm = false, more = false) {
         props.projectRef,
         signal,
         props.audience,
-        more ? nextPage.value : undefined,
+        token,
       ),
     ]);
     if (!current()) return;
     if (
       more &&
       history.nextPageToken &&
-      history.nextPageToken === nextPage.value
+      (history.nextPageToken === token ||
+        pageCursors.has(history.nextPageToken))
     )
       throw new Error("Mattermost delivery cursor did not advance");
     const previous = subscription.value;
@@ -93,15 +101,37 @@ async function refresh(loadForm = false, more = false) {
         previous.state !== value.subscription.state)
     )
       emit("changed", value.subscription);
+    const sameScope =
+      !loadForm &&
+      previous?.ref === value.subscription?.ref &&
+      canManage.value === value.canManage;
     canManage.value = value.canManage;
-    items.value = more
-      ? [
-          ...new Map(
-            [...items.value, ...history.items].map((item) => [item.ref, item]),
-          ).values(),
-        ]
-      : history.items;
-    nextPage.value = history.nextPageToken;
+    if (!sameScope && token) {
+      items.value = [];
+      nextPage.value = undefined;
+      pageCursors.clear();
+      void refresh(true);
+      return;
+    }
+    if (token) {
+      pageCursors.add(token);
+      items.value = [
+        ...new Map(
+          [...items.value, ...history.items].map((item) => [item.ref, item]),
+        ).values(),
+      ];
+      nextPage.value = history.nextPageToken;
+    } else if (sameScope && pageCursors.size) {
+      const merged = new Map(history.items.map((item) => [item.ref, item]));
+      for (const row of items.value)
+        if (!merged.has(row.ref)) merged.set(row.ref, row);
+      items.value = [...merged.values()];
+    } else {
+      pageCursors.clear();
+      items.value = history.items;
+      nextPage.value = history.nextPageToken;
+    }
+    pageError.value = false;
     if (loadForm) {
       connection.value = value.subscription?.connectionRef ?? "";
       selectedConnection.value = undefined;
@@ -116,8 +146,18 @@ async function refresh(loadForm = false, more = false) {
   } catch (error) {
     if (current()) {
       problem.value = asProblem(error);
+      pageError.value = more;
+      if (
+        ["forbidden", "unauthorized", "not-found"].includes(problem.value.kind)
+      ) {
+        items.value = [];
+        nextPage.value = undefined;
+        pageError.value = false;
+      }
       ready.value = false;
     }
+  } finally {
+    if (current()) fetching.value = false;
   }
 }
 
@@ -126,7 +166,9 @@ watch(
   () => {
     ready.value = false;
     busy.value = false;
+    pageError.value = false;
     subscription.value = undefined;
+    pageCursors.clear();
     items.value = [];
     nextPage.value = undefined;
     recipient.value = "";
@@ -136,7 +178,7 @@ watch(
 );
 
 async function change(action: MattermostSubscriptionInput["action"]) {
-  if (!ready.value || !canManage.value || busy.value) return;
+  if (!ready.value || !canManage.value || busy.value || fetching.value) return;
   if (
     action === "SAVE" &&
     (!connection.value || !hasRecipient.value || !events.value.length)
@@ -145,6 +187,7 @@ async function change(action: MattermostSubscriptionInput["action"]) {
   if (action !== "SAVE" && !subscription.value) return;
   stop();
   if (owner.aborted) return;
+  fetching.value = true;
   const started = scope.value;
   const controller = new AbortController();
   request = controller;
@@ -184,6 +227,7 @@ async function change(action: MattermostSubscriptionInput["action"]) {
   } finally {
     if (current()) {
       busy.value = false;
+      fetching.value = false;
       emit("saving", false);
       if (saved) void refresh();
     }
@@ -201,14 +245,18 @@ const loadConnections = (
   <section class="mattermost-notifications">
     <h3>{{ t("telegramNotifications.mattermost.title") }}</h3>
     <p v-if="!ready && !problem" role="status">{{ t("common.loading") }}</p>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="refresh(true)" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="pageError ? undefined : () => refresh(true)"
+    />
     <StatusBadge
       v-if="subscription"
       :state="subscription.state"
       :label="t(`telegramNotifications.mattermost.state.${subscription.state}`)"
     />
     <form v-if="canManage" @submit.prevent="change('SAVE')">
-      <fieldset :disabled="!ready || busy">
+      <fieldset :disabled="!ready || busy || fetching">
         <AsyncEntityPicker
           :model-value="connection"
           :selected="selectedConnection"
@@ -284,14 +332,13 @@ const loadConnections = (
         </RouterLink>
       </li>
     </ul>
-    <button
-      v-if="nextPage"
-      type="button"
-      class="button"
-      @click="refresh(false, true)"
-    >
-      {{ t("telegramNotifications.more") }}
-    </button>
+    <ScrollLoader
+      :cursor="nextPage"
+      :context-key="scope"
+      :busy="busy || fetching"
+      :failed="pageError"
+      @load="refresh(false, true)"
+    />
   </section>
 </template>
 

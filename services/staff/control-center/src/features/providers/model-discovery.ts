@@ -56,6 +56,12 @@ export function useModelDiscovery() {
   }
   lifetime.addEventListener("abort", invalidated, { once: true });
 
+  function cancelSearch(): void {
+    controller?.abort();
+    controller = undefined;
+    loading.value = false;
+  }
+
   async function search(more = false): Promise<void> {
     if (lifetime.aborted) {
       lifetime = ownerInvalidationSignal();
@@ -66,6 +72,7 @@ export function useModelDiscovery() {
     const active = new AbortController();
     controller = active;
     if (!more) {
+      loaded.value = false;
       items.value = [];
       nextPageToken.value = "";
       source.value = undefined;
@@ -83,7 +90,24 @@ export function useModelDiscovery() {
         appliedFilters,
       );
       if (active.signal.aborted || controller !== active) return;
-      items.value = more ? [...items.value, ...page.items] : page.items;
+      if (
+        more &&
+        (page.nextPageToken === nextPageToken.value ||
+          source.value?.catalogSha256 !== page.source.catalogSha256 ||
+          page.groupBy !== groupBy.value ||
+          total.value !== page.total)
+      )
+        throw new Error("Model discovery page changed snapshot");
+      const combined = more ? [...items.value, ...page.items] : page.items;
+      if (
+        new Set(
+          combined.map((item) =>
+            JSON.stringify([item.providerId, item.modelId]),
+          ),
+        ).size !== combined.length
+      )
+        throw new Error("Repeated model discovery page");
+      items.value = combined;
       source.value = page.source;
       total.value = page.total;
       nextPageToken.value = page.nextPageToken;
@@ -111,6 +135,7 @@ export function useModelDiscovery() {
     loading,
     failed,
     loaded,
+    cancelSearch,
     search,
   };
 }

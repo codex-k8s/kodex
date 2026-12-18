@@ -329,9 +329,40 @@ function loadPersonalDirectory(more = false): void {
   void mailboxes.load(more);
 }
 
+const directoryCursor = computed(() => {
+  const tokens = [
+    connectionFilter.value !== "MINE" && connectionCursor.value,
+    connectionFilter.value !== "SHARED" &&
+      personal.query.value === connectionSearch.value.trim() &&
+      personal.nextPageToken.value,
+    connectionFilter.value !== "SHARED" &&
+      mailboxes.query.value === connectionSearch.value.trim() &&
+      mailboxes.nextPageToken.value,
+  ];
+  return tokens.some(Boolean) ? JSON.stringify(tokens) : undefined;
+});
+const directoryFailure = computed(
+  () =>
+    !!(
+      (connectionFilter.value !== "MINE" &&
+        connectionProblem.value &&
+        connectionCursor.value) ||
+      (connectionFilter.value !== "SHARED" &&
+        ((personal.problem.value && personal.nextPageToken.value) ||
+          (mailboxes.problem.value && mailboxes.nextPageToken.value)))
+    ),
+);
 function loadDirectoryPage(): void {
-  if (connectionFilter.value !== "MINE") void loadConnections(true);
-  if (connectionFilter.value !== "SHARED") loadPersonalDirectory(true);
+  const retry = directoryFailure.value;
+  if (connectionFilter.value !== "MINE" && (!retry || connectionProblem.value))
+    void loadConnections(true);
+  if (
+    connectionFilter.value === "SHARED" ||
+    personal.query.value !== connectionSearch.value.trim()
+  )
+    return;
+  if (!retry || personal.problem.value) void personal.load(true);
+  if (!retry || mailboxes.problem.value) void mailboxes.load(true);
 }
 function refreshConnectionDirectory(): void {
   if (connectionFilter.value !== "MINE") void loadConnections();
@@ -415,13 +446,7 @@ function applyCatalogSnapshot(): boolean {
   return true;
 }
 async function loadCatalogPage(more = false): Promise<void> {
-  if (
-    more &&
-    (!catalogNextPageToken.value ||
-      catalogLoading.value ||
-      catalogProblem.value)
-  )
-    return;
+  if (more && (!catalogNextPageToken.value || catalogLoading.value)) return;
   catalogController?.abort();
   const request = new AbortController();
   catalogController = request;
@@ -450,7 +475,10 @@ async function loadCatalogPage(more = false): Promise<void> {
       : page.items;
     if (
       new Set(items.map((item) => item.key)).size !== items.length ||
-      (more && page.nextPageToken && catalogCursors.has(page.nextPageToken))
+      (more &&
+        page.nextPageToken &&
+        (page.nextPageToken === catalogNextPageToken.value ||
+          catalogCursors.has(page.nextPageToken)))
     )
       throw new Error("Invalid integration catalog page");
     if (!more) {
@@ -1980,7 +2008,9 @@ onBeforeUnmount(() => {
               connectionFilter !== 'MINE'
             "
             :problem="connectionProblem"
-            @retry="reloadIntegrationWorkspace"
+            :on-retry="
+              connectionCursor ? undefined : reloadIntegrationWorkspace
+            "
           />
           <IntegrationKubernetesOperations
             v-if="activeSection === 'CONNECTIONS' && kubernetesOperation"
@@ -2001,12 +2031,18 @@ onBeforeUnmount(() => {
             <ProblemNotice
               v-if="connectionFilter !== 'SHARED' && personal.problem.value"
               :problem="personal.problem.value"
-              @retry="loadPersonalDirectory()"
+              :on-retry="
+                personal.nextPageToken.value ? undefined : () => personal.load()
+              "
             />
             <ProblemNotice
               v-if="connectionFilter !== 'SHARED' && mailboxes.problem.value"
               :problem="mailboxes.problem.value"
-              @retry="loadPersonalDirectory()"
+              :on-retry="
+                mailboxes.nextPageToken.value
+                  ? undefined
+                  : () => mailboxes.load()
+              "
             />
             <IntegrationConnectionsPanel
               :connections="connections"
@@ -2023,10 +2059,8 @@ onBeforeUnmount(() => {
                   (connectionLoading || platform.loading.integrations)) ||
                 (connectionFilter !== 'SHARED' && personalLoading)
               "
-              :has-more="
-                (connectionFilter !== 'MINE' && !!connectionCursor) ||
-                (connectionFilter !== 'SHARED' && personalHasMore)
-              "
+              :cursor="directoryCursor"
+              :page-failed="directoryFailure"
               @update:search="connectionSearch = $event"
               @update:filter="selectConnectionFilter"
               @more="loadDirectoryPage"
@@ -2072,7 +2106,7 @@ onBeforeUnmount(() => {
               :search="catalogSearch"
               :category="catalogCategory"
               :loading="catalogLoading"
-              :has-more="!!catalogNextPageToken"
+              :cursor="catalogNextPageToken"
               :problem="catalogProblem"
               @more="loadCatalogPage(true)"
               @retry="loadCatalogPage()"
@@ -2141,7 +2175,8 @@ onBeforeUnmount(() => {
             :busy="busy"
             :search="connectionSearch"
             :loading="connectionLoading"
-            :has-more="!grantConnectionRef && !!connectionCursor"
+            :cursor="grantConnectionRef ? undefined : connectionCursor"
+            :page-failed="!!connectionProblem"
             @open-wizard="beginGrantWizard"
             @close-wizard="closeGrantWizard"
             @filter-connection="selectGrantFilter"

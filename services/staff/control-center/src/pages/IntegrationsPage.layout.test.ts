@@ -66,7 +66,8 @@ describe("IntegrationsPage layout", () => {
     expect(pageSource).toContain('itemSelector: ".connection-row"');
     expect(connectionsTemplate).toContain('<table class="connection-table">');
     expect(connectionsTemplate).toContain('class="connection-row"');
-    expect(connectionsTemplate).toContain('ref="sentinel"');
+    expect(connectionsTemplate).toContain("<ScrollLoader");
+    expect(connectionsTemplate).toContain(':cursor="cursor"');
     expect(connectionsTemplate).not.toContain('class="connection-card"');
     expect(connectionsSource).toContain(".connection-table-wrap {");
     expect(connectionsSource).toContain("overflow-x: auto;");

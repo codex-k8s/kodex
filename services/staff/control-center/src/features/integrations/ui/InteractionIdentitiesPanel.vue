@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { Plus, RefreshCw, ShieldX } from "@lucide/vue";
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -14,7 +15,6 @@ import type { AsyncEntityOptionPage } from "@/shared/ui/async-entity-picker";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import {
   createInteractionIdentity,
@@ -28,7 +28,6 @@ const fieldPrefix = `interaction-identity-${useId()}`;
 const { t } = useI18n();
 const items = ref<InteractionIdentity[]>([]);
 const list = ref<HTMLElement>();
-const sentinel = ref<HTMLElement>();
 const pageSize = useAdaptiveCursorPageSize({
   container: list,
   itemSelector: ".identity-row",
@@ -74,7 +73,10 @@ async function load(more = false): Promise<void> {
     if (current !== generation) return;
     if (
       more &&
-      page.items.some((item) => items.value.some((old) => old.ref === item.ref))
+      (cursor.value === page.nextPageToken ||
+        page.items.some((item) =>
+          items.value.some((old) => old.ref === item.ref),
+        ))
     )
       throw new Error("Repeated interaction identity page");
     items.value = more ? [...items.value, ...page.items] : page.items;
@@ -186,12 +188,6 @@ onBeforeUnmount(() => {
   generation += 1;
   controller?.abort();
 });
-useCursorInfiniteScroll({
-  root: list,
-  sentinel,
-  enabled: () => Boolean(cursor.value) && !loading.value && !busy.value,
-  loadMore: () => load(true),
-});
 </script>
 <template>
   <section class="identity-panel">
@@ -215,7 +211,11 @@ useCursorInfiniteScroll({
         <Plus :size="17" />{{ t("identity.bind") }}
       </button>
     </header>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="cursor ? undefined : () => load()"
+    />
     <p v-if="loading" role="status">{{ t("common.loading") }}</p>
     <p v-else-if="loaded && !items.length">{{ t("common.empty") }}</p>
     <div ref="list" class="identity-list">
@@ -254,14 +254,14 @@ useCursorInfiniteScroll({
           <ShieldX :size="18" />
         </button>
       </article>
-      <div
-        v-if="cursor"
-        ref="sentinel"
-        class="identity-list__sentinel"
-        role="status"
-      >
-        <span v-if="loading">{{ t("common.loading") }}</span>
-      </div>
+      <ScrollLoader
+        :root="list"
+        :cursor="cursor"
+        :context-key="connection.ref"
+        :busy="loading || busy"
+        :failed="!!problem"
+        @load="load(true)"
+      />
     </div>
   </section>
   <ModalDialog
@@ -377,9 +377,6 @@ useCursorInfiniteScroll({
   padding: 12px 44px 12px 0;
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
-}
-.identity-list__sentinel {
-  min-height: 1px;
 }
 .identity-row > button {
   position: absolute;

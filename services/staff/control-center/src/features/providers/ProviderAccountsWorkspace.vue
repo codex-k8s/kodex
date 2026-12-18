@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import {
   Check,
@@ -49,7 +50,6 @@ import type {
   AsyncEntityOption,
   AsyncEntityOptionPage,
 } from "@/shared/ui/async-entity-picker";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import {
   loadExactProviderDefinition,
@@ -185,7 +185,6 @@ const createForm = reactive({
 });
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const definitionsRoot = ref<HTMLElement>();
-const definitionsSentinel = ref<HTMLElement>();
 const definitionsPageSize = useAdaptiveCursorPageSize({
   container: definitionsRoot,
   itemSelector: ".provider-readiness__row",
@@ -194,20 +193,12 @@ const definitionsPageSize = useAdaptiveCursorPageSize({
   estimatedColumns: 1,
 });
 const accountsRoot = ref<HTMLElement>();
-const accountsSentinel = ref<HTMLElement>();
 const accountsPageSize = useAdaptiveCursorPageSize({
   container: accountsRoot,
   itemSelector: ".provider-account-row",
   itemCount: () => accounts.value.length,
   estimatedItemHeight: 72,
   estimatedColumns: 1,
-});
-useCursorInfiniteScroll({
-  root: definitionsRoot,
-  sentinel: definitionsSentinel,
-  enabled: () =>
-    Boolean(definitionsNextPageToken.value) && !definitionsLoadingMore.value,
-  loadMore: () => store.loadMoreDefinitions(definitionsPageSize.value),
 });
 
 watch(
@@ -240,15 +231,6 @@ function closeOffers(): void {
     emit("close-model-account");
   offersAccount.value = undefined;
 }
-useCursorInfiniteScroll({
-  root: accountsRoot,
-  sentinel: accountsSentinel,
-  enabled: () =>
-    Boolean(accountsNextPageToken.value) &&
-    !loading.value &&
-    !loadingMore.value,
-  loadMore: () => store.loadMore(accountsPageSize.value),
-});
 
 const canCreate = computed(() =>
   pageAllowsAccountCreation(pageNextActions.value),
@@ -994,6 +976,7 @@ onBeforeUnmount(() => {
   closeRegistration();
   resetRegistrationPublication();
   closeCreate();
+  store.cancelPages();
   store.stopAllPolling();
   if (props.personal) store.$reset();
   apiKey.value = "";
@@ -1189,18 +1172,12 @@ onBeforeUnmount(() => {
           </tr>
         </tbody>
       </table>
-      <div
-        v-if="definitionsNextPageToken"
-        ref="definitionsSentinel"
-        class="provider-readiness__more"
-      >
-        <LoaderCircle
-          v-if="definitionsLoadingMore"
-          class="spin"
-          :size="16"
-          aria-hidden="true"
-        />
-      </div>
+      <ScrollLoader
+        :cursor="definitionsNextPageToken"
+        :busy="definitionsLoadingMore || loading"
+        :failed="store.definitionsPageFailed"
+        @load="store.loadMoreDefinitions(definitionsPageSize)"
+      />
     </section>
 
     <AsyncState
@@ -1431,18 +1408,14 @@ onBeforeUnmount(() => {
               </tr>
             </tbody>
           </table>
-          <div
-            v-if="accountsNextPageToken"
-            ref="accountsSentinel"
-            class="providers-load-more"
-          >
-            <LoaderCircle
-              v-if="loadingMore"
-              class="spin"
-              :size="16"
-              aria-hidden="true"
-            />
-          </div>
+          <ScrollLoader
+            :root="accountsRoot"
+            :cursor="accountsNextPageToken"
+            :busy="loadingMore || loading || search.trim() !== store.query"
+            :failed="store.accountsPageFailed"
+            :context-key="store.query"
+            @load="store.loadMore(accountsPageSize)"
+          />
         </div>
         <section v-else class="empty-state">
           <KeyRound :size="28" aria-hidden="true" />
@@ -2048,9 +2021,6 @@ onBeforeUnmount(() => {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.provider-readiness__more {
-  min-height: 24px;
-}
 .provider-readiness ul {
   margin: 0;
   padding-left: 16px;
@@ -2146,10 +2116,6 @@ onBeforeUnmount(() => {
 }
 .provider-account-row__actions .icon-button--danger {
   color: var(--danger);
-}
-.providers-load-more {
-  display: flex;
-  justify-content: center;
 }
 .provider-form,
 .authorization-dialog,

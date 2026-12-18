@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import { Copy, Info, FileCode2, Plus, Search, ShieldCheck } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
@@ -17,7 +18,6 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import type { AppProblem } from "@/shared/api/problem";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
 const props = defineProps<{
@@ -26,7 +26,8 @@ const props = defineProps<{
   search: string;
   category: string;
   loading?: boolean;
-  hasMore?: boolean;
+  cursor?: string;
+
   problem?: AppProblem;
 }>();
 
@@ -51,12 +52,6 @@ const presentedPackages = computed(() =>
 const fieldPrefix = `integration-catalog-${useId()}`;
 const expandedKey = ref("");
 const copySource = ref<ConfigurationCopySource>();
-const sentinel = ref<HTMLElement>();
-useCursorInfiniteScroll({
-  sentinel,
-  enabled: () => props.hasMore && !props.loading && !props.problem,
-  loadMore: () => emit("more"),
-});
 function copied(configuration: ManagedConfiguration): void {
   copySource.value = undefined;
   emit("copied", configuration);
@@ -129,7 +124,11 @@ function categoryLabel(category: string): string {
         </select>
       </label>
     </div>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="emit('retry')" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="cursor ? undefined : () => emit('retry')"
+    />
     <p v-if="loading && !packages.length" role="status">
       {{ t("common.loading") }}
     </p>
@@ -392,13 +391,19 @@ function categoryLabel(category: string): string {
           </tr>
         </tbody>
       </table>
-      <span ref="sentinel" class="catalog-sentinel" aria-hidden="true" />
     </div>
-    <div v-else-if="!loading && !problem" class="catalog-empty">
+    <div v-else-if="!cursor && !loading && !problem" class="catalog-empty">
       <EntityIcon kind="INTEGRATION" :size="28" />
       <h3>{{ t("integrationsRedesign.noPackages") }}</h3>
       <p>{{ t("integrationsRedesign.noPackagesHint") }}</p>
     </div>
+    <ScrollLoader
+      :cursor="cursor"
+      :context-key="JSON.stringify([search, category])"
+      :busy="loading"
+      :failed="!!problem"
+      @load="emit('more')"
+    />
   </section>
 </template>
 
@@ -480,10 +485,6 @@ function categoryLabel(category: string): string {
   min-width: 180px;
   color: var(--muted);
   font-size: 0.8rem;
-}
-.catalog-sentinel {
-  display: block;
-  height: 1px;
 }
 .package-table-wrap {
   overflow-x: auto;

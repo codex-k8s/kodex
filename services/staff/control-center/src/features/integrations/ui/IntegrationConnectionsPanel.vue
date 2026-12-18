@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import {
   Box,
@@ -33,7 +34,6 @@ import type {
   MyEmailMailbox,
   PersonalIntegrationConnection,
 } from "@/shared/api/generated/openapi/types.gen";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -52,7 +52,8 @@ const props = defineProps<{
   busyAction?: "TEST" | "ENABLE" | "DISABLE";
   search?: string;
   loading?: boolean;
-  hasMore?: boolean;
+  cursor?: string;
+  pageFailed?: boolean;
   personal?: readonly PersonalIntegrationConnection[];
   mailboxes?: readonly MyEmailMailbox[];
   filter?: IntegrationConnectionFilter;
@@ -97,12 +98,6 @@ const rows = computed(() => {
   if (props.filter === "MINE")
     return items.filter((item) => item.personal || item.mailbox);
   return items;
-});
-const sentinel = ref<HTMLElement>();
-useCursorInfiniteScroll({
-  sentinel,
-  enabled: () => props.hasMore && !props.loading,
-  loadMore: () => emit("more"),
 });
 
 function definition(
@@ -245,7 +240,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
       </label>
       <span class="result-count">{{
         t(
-          hasMore
+          cursor
             ? "integrationsRedesign.connectionsLoadedCount"
             : "integrationsRedesign.connectionCount",
           { count: rows.length },
@@ -258,7 +253,7 @@ function capabilityPreview(connection: IntegrationConnection): string {
         !rows.length &&
         !search?.trim() &&
         !loading &&
-        !hasMore &&
+        !cursor &&
         (!filter || filter === 'ALL')
       "
       class="core-readiness"
@@ -647,19 +642,15 @@ function capabilityPreview(connection: IntegrationConnection): string {
           </tr>
         </tbody>
       </table>
-      <span ref="sentinel" class="connection-sentinel" aria-hidden="true" />
     </div>
-    <p v-else-if="loading" role="status">{{ t("common.loading") }}</p>
-    <button
-      v-else-if="hasMore"
-      type="button"
-      class="button connection-more"
-      @click="emit('more')"
-    >
-      {{ t("personalConnections.more") }}
-    </button>
+    <p v-else-if="loading && !cursor" role="status">
+      {{ t("common.loading") }}
+    </p>
     <div
-      v-else-if="!coreReady || search?.trim() || (filter && filter !== 'ALL')"
+      v-else-if="
+        !cursor &&
+        (!coreReady || search?.trim() || (filter && filter !== 'ALL'))
+      "
       class="connection-empty"
     >
       <PowerOff :size="28" aria-hidden="true" />
@@ -742,6 +733,13 @@ function capabilityPreview(connection: IntegrationConnection): string {
         </button>
       </template>
     </ModalDialog>
+    <ScrollLoader
+      :cursor="cursor"
+      :context-key="JSON.stringify([filter, search])"
+      :busy="loading"
+      :failed="pageFailed"
+      @load="emit('more')"
+    />
   </section>
 </template>
 
@@ -800,9 +798,6 @@ function capabilityPreview(connection: IntegrationConnection): string {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: var(--accent);
-}
-.connection-more {
-  justify-self: start;
 }
 .connection-search {
   display: flex;
@@ -932,10 +927,6 @@ function capabilityPreview(connection: IntegrationConnection): string {
 }
 .connection-actions .icon-button--danger {
   color: var(--danger);
-}
-.connection-sentinel {
-  display: block;
-  height: 1px;
 }
 .spin {
   animation: connection-spin 0.8s linear infinite;

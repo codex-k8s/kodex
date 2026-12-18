@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
@@ -11,7 +12,6 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { KnownMutationRejection } from "@/shared/api/mutation-rejection";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
 import { loadProviderAccount } from "./api";
@@ -46,7 +46,6 @@ const blocked = computed(
   () => loading.value || busy.value || recoveryPending.value,
 );
 const blockerList = ref<HTMLElement>();
-const blockerSentinel = ref<HTMLElement>();
 const blockerPageSize = useAdaptiveCursorPageSize({
   container: blockerList,
   itemSelector: ".provider-lifecycle__items > li:not(.cursor-sentinel)",
@@ -55,12 +54,6 @@ const blockerPageSize = useAdaptiveCursorPageSize({
   estimatedItemHeight: 72,
   minimum: 6,
   maximum: 100,
-});
-useCursorInfiniteScroll({
-  root: blockerList,
-  sentinel: blockerSentinel,
-  enabled: () => Boolean(page.value?.nextPageToken) && !blocked.value,
-  loadMore: () => load(false),
 });
 let generation = 0;
 let controller = new AbortController();
@@ -89,7 +82,7 @@ async function load(reset: boolean): Promise<void> {
   if (
     busy.value ||
     ownerSignal.aborted ||
-    (!reset && !page.value?.nextPageToken)
+    (!reset && (loading.value || !page.value?.nextPageToken))
   )
     return;
   const previous = reset ? undefined : page.value;
@@ -144,15 +137,27 @@ async function load(reset: boolean): Promise<void> {
     page.value = next;
   } catch (error) {
     if (current !== generation) return;
-    clearProjection();
     problem.value = asProblem(error);
-    emit("unavailable", props.account.ref);
+    if (
+      !previous ||
+      ["forbidden", "unauthorized", "not-found", "conflict"].includes(
+        problem.value.kind,
+      )
+    ) {
+      clearProjection();
+      emit("unavailable", props.account.ref);
+    }
   } finally {
     if (current === generation) loading.value = false;
   }
 }
 function search(): void {
   clearTimeout(searchTimer);
+  controller.abort();
+  generation++;
+  page.value = undefined;
+  items.value = [];
+  selected.value = [];
   searchTimer = setTimeout(() => {
     void load(true);
   }, 300);
@@ -186,7 +191,8 @@ async function rereadAccount(): Promise<void> {
 async function submit(): Promise<void> {
   const current = currentAccount.value;
   const action = confirmation.value;
-  if (!current || !page.value || !action || blocked.value) return;
+  if (!current || !page.value || !action || blocked.value || problem.value)
+    return;
   if (action === "DELETE" && !current.nextActions.includes("DELETE")) return;
   if (
     action === "CANCEL_QUEUED" &&
@@ -263,7 +269,11 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="provider-lifecycle">
-    <ProblemNotice v-if="problem" :problem="problem" @retry="rereadAccount" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="page?.nextPageToken ? undefined : rereadAccount"
+    />
     <button
       type="button"
       class="button"
@@ -374,12 +384,16 @@ onBeforeUnmount(() => {
               </p>
             </div>
           </li>
-          <li
-            v-if="page.nextPageToken"
-            ref="blockerSentinel"
-            class="cursor-sentinel"
-            aria-hidden="true"
-          />
+          <li v-if="page.nextPageToken" class="cursor-sentinel">
+            <ScrollLoader
+              :root="blockerList"
+              :cursor="page.nextPageToken"
+              :context-key="JSON.stringify([account.ref, kind, query])"
+              :busy="blocked"
+              :failed="!!problem"
+              @load="load(false)"
+            />
+          </li>
         </ul>
         <p>{{ t("providerLifecycle.selected", { count: selected.length }) }}</p>
         <button
@@ -416,7 +430,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="button button--danger"
-          :disabled="blocked"
+          :disabled="blocked || !!problem"
           @click="submit"
         >
           {{ t("providerLifecycle.confirm") }}</button

@@ -41,6 +41,8 @@ export function useTelegramNotifications(
   const connectionPage = ref<string>();
   const deliveries = ref<InteractionDeliveryView[]>([]);
   const deliveryPage = ref<string>();
+  const deliveryFailure = ref(false);
+  const deliveryCursors = new Set<string>();
   const connectionRef = ref("");
   const hours = ref<number | "">("");
   const maxEffects = ref<number | "">("");
@@ -49,6 +51,7 @@ export function useTelegramNotifications(
   let active = !owner.aborted;
   let generation = 0;
   let request: AbortController | undefined;
+  let loadingDeliveries = false;
   let reconcilePending = false;
   let draftInitialized = false;
   const stale = computed(
@@ -81,7 +84,15 @@ export function useTelegramNotifications(
     }
   });
 
+  function closeHistory() {
+    if (loadingDeliveries) {
+      const queued = reconcilePending;
+      stopReading();
+      if (queued) reconcile();
+    }
+  }
   function stopReading() {
+    loadingDeliveries = false;
     generation++;
     request?.abort();
     request = undefined;
@@ -103,6 +114,8 @@ export function useTelegramNotifications(
     deliveries.value = [];
     connectionPage.value = undefined;
     deliveryPage.value = undefined;
+    deliveryFailure.value = false;
+    deliveryCursors.clear();
     connectionRef.value = "";
     hours.value = "";
     maxEffects.value = "";
@@ -138,15 +151,24 @@ export function useTelegramNotifications(
       },
     };
   }
-  function failed(error: unknown) {
-    problem.value = asProblem(error);
-    if (
-      ["forbidden", "unauthorized", "not-found"].includes(problem.value.kind)
-    ) {
+  function failed(error: unknown, history = false) {
+    const failure = asProblem(error);
+    const denied = ["forbidden", "unauthorized", "not-found"].includes(
+      failure.kind,
+    );
+    if (history && !denied) {
+      deliveryFailure.value = true;
+      return;
+    }
+    problem.value = failure;
+    if (denied) {
       canManage.value = false;
       subscription.value = undefined;
       baseline.value = undefined;
       deliveries.value = [];
+      deliveryPage.value = undefined;
+      deliveryCursors.clear();
+      deliveryFailure.value = false;
       connections.value = [];
       ready.value = false;
     }
@@ -181,11 +203,26 @@ export function useTelegramNotifications(
           : Promise.resolve(undefined),
       ]);
       if (!operation.current() || scope !== project()) return;
+      const retainPages =
+        !explicit &&
+        deliveryCursors.size > 0 &&
+        subscription.value?.ref === value.subscription?.ref &&
+        subscription.value?.scopeDigest === value.subscription?.scopeDigest &&
+        canManage.value === value.canManage;
       setSnapshotValue(subscription, value.subscription);
       if (!refreshRequired.value) problem.value = undefined;
       canManage.value = value.canManage;
-      setSnapshotValue(deliveries, history.items);
-      deliveryPage.value = history.nextPageToken;
+      if (retainPages) {
+        const merged = new Map(history.items.map((item) => [item.ref, item]));
+        for (const item of deliveries.value)
+          if (!merged.has(item.ref)) merged.set(item.ref, item);
+        setSnapshotValue(deliveries, [...merged.values()]);
+      } else {
+        deliveryCursors.clear();
+        deliveryFailure.value = false;
+        setSnapshotValue(deliveries, history.items);
+        deliveryPage.value = history.nextPageToken;
+      }
       if (choices || !canManage.value) {
         connections.value = choices?.items ?? [];
         connectionPage.value = choices?.nextPageToken;
@@ -272,19 +309,17 @@ export function useTelegramNotifications(
   async function more(kind: "connections" | "deliveries") {
     const token =
       kind === "connections" ? connectionPage.value : deliveryPage.value;
-    const existing =
-      kind === "connections" ? connections.value : deliveries.value;
     if (
       !active ||
       !visible() ||
       busy.value ||
       !ready.value ||
       !token ||
-      existing.length >= 100 ||
       ownerRequestSignal().aborted
     )
       return;
     const operation = begin();
+    loadingDeliveries = kind === "deliveries";
     const scope = project();
     try {
       if (kind === "connections") {
@@ -296,7 +331,7 @@ export function useTelegramNotifications(
           connections.value.map((item) => [item.ref, item]),
         );
         for (const item of page.items) merged.set(item.ref, item);
-        connections.value = [...merged.values()].slice(0, 100);
+        connections.value = [...merged.values()];
         connectionPage.value = page.nextPageToken;
       } else {
         const page = await port.readDeliveries(
@@ -306,18 +341,25 @@ export function useTelegramNotifications(
           audience(),
         );
         if (!operation.current() || scope !== project()) return;
-        if (page.nextPageToken === token)
+        if (
+          page.nextPageToken &&
+          (page.nextPageToken === token ||
+            deliveryCursors.has(page.nextPageToken))
+        )
           throw new Error("Interaction delivery cursor did not advance");
+        deliveryCursors.add(token);
+        deliveryFailure.value = false;
         const merged = new Map(
           deliveries.value.map((item) => [item.ref, item]),
         );
         for (const item of page.items) merged.set(item.ref, item);
-        deliveries.value = [...merged.values()].slice(0, 100);
+        deliveries.value = [...merged.values()];
         deliveryPage.value = page.nextPageToken;
       }
     } catch (error) {
-      if (operation.current()) failed(error);
+      if (operation.current()) failed(error, kind === "deliveries");
     } finally {
+      if (operation.current()) loadingDeliveries = false;
       operation.finish();
     }
   }
@@ -374,6 +416,7 @@ export function useTelegramNotifications(
     connectionPage,
     deliveries,
     deliveryPage,
+    deliveryFailure,
     connectionRef,
     hours,
     maxEffects,
@@ -383,6 +426,7 @@ export function useTelegramNotifications(
     reportWatchFailure,
     save,
     more,
+    closeHistory,
     chooseConnection,
     loadConnectionOptions,
   };
