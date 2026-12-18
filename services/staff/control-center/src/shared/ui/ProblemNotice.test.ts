@@ -50,24 +50,30 @@ describe("ProblemNotice", () => {
       "ru",
       "Модель временно перегружена",
       "Проверьте синтаксис шаблона.",
+      "Сервис временно недоступен. Проверьте результат операции перед повтором.",
       "Не удалось выполнить действие",
     ],
     [
       "en",
       "The model is temporarily overloaded",
       "Check the template syntax.",
+      "The service is temporarily unavailable. Check the outcome before trying again.",
       "The action could not be completed",
     ],
   ] as const)(
     "переводит ошибки и скрывает внутреннюю диагностику в %s",
-    async (locale, explanation, diagnostic, fallback) => {
+    async (locale, explanation, diagnostic, unavailable, fallback) => {
       const previous = i18n.global.locale.value;
       i18n.global.locale.value = locale;
       try {
-        for (const code of ["PROVIDER_OVERLOADED", "NEW_INTERNAL_FAILURE"]) {
+        for (const [code, status, expected] of [
+          ["PROVIDER_OVERLOADED", 500, explanation],
+          ["NEW_INTERNAL_FAILURE", 500, unavailable],
+          ["NEW_INTERNAL_FAILURE", 400, fallback],
+        ] as const) {
           const problem = new AppProblem({
-            status: 500,
-            kind: "unavailable",
+            status,
+            kind: status === 500 ? "unavailable" : "unknown",
             code,
             title: "INTERNAL_TITLE",
             detail: "INTERNAL_DETAIL",
@@ -86,9 +92,7 @@ describe("ProblemNotice", () => {
             render: () => h(ProblemNotice, { problem }),
           });
           const html = await renderToString(app.use(i18n));
-          expect(html).toContain(
-            code === "PROVIDER_OVERLOADED" ? explanation : fallback,
-          );
+          expect(html).toContain(expected);
           expect(html).toContain(diagnostic);
           expect(html).toContain("5:7");
           expect(html).not.toMatch(
