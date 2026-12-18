@@ -407,8 +407,8 @@ func TestWorkingCopiesRequireBoundExecution(t *testing.T) {
 	input.ProjectRef, input.AgentRef, input.SessionRef, input.OrganizationRef = binding.ProjectRef, binding.AgentRef, binding.SessionRef, binding.OrganizationRef
 	input.RoleRuntimeContractRevision = binding.RoleRuntimeContractRevision
 	input.WorkspaceStorage = binding.WorkspaceStorage
-	if filetransfer.UseWorkingCopies(input) {
-		t.Fatal("corporate profile lost its attachments")
+	if !filetransfer.UseWorkingCopies(input) {
+		t.Fatal("corporate profile lost its working copies")
 	}
 	input.EnvironmentPolicy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
 	if !filetransfer.UseWorkingCopies(input) {

@@ -105,7 +105,7 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 		prepare: func(ctx context.Context, _ model.Input, _ *callback.Client) (preparedTurn, string, error) {
 			return preparedTurn{ctx: ctx, proxy: proxy, cancel: func() {}}, "", nil
 		},
-		execute: func(context.Context, model.Input, []byte, string, string, func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
+		execute: func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 			executions++
 			cancel()
 			return codex.Result{Outcome: "FAILED", Usage: usage}, context.Canceled

@@ -63,17 +63,37 @@ func (client *Client) ServeSessionDeliveryAccess(writer http.ResponseWriter, req
 		http.Error(writer, "invalid model file authorization request", http.StatusBadRequest)
 		return
 	}
-	response, err := client.sessionDeliveryRequest(request.Context(), input, "delivery-access", access)
-	if err != nil {
+	allowed, err := client.AuthorizeSessionDelivery(request.Context(), input, access)
+	switch {
+	case err != nil:
 		http.Error(writer, "model file authorization is unavailable", http.StatusServiceUnavailable)
-		return
+	case allowed:
+		writer.WriteHeader(http.StatusNoContent)
+	default:
+		writer.WriteHeader(http.StatusForbidden)
+	}
+}
+
+// AuthorizeSessionDelivery distinguishes an explicit denial from uncertain transport for
+// both workspace preparation and the independent checks before each model request.
+// AuthorizeSessionDelivery отличает явный отказ от сбоя связи при подготовке файлов
+// и при независимых проверках перед каждым запросом к модели.
+func (client *Client) AuthorizeSessionDelivery(ctx context.Context, input model.Input, access runtimecontract.SessionDeliveryAccessRequest) (bool, error) {
+	if !access.Valid() {
+		return false, errors.New("invalid session delivery access")
+	}
+	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-access", access)
+	if err != nil {
+		return false, err
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {
-	case http.StatusNoContent, http.StatusForbidden:
-		writer.WriteHeader(response.StatusCode)
+	case http.StatusNoContent:
+		return true, nil
+	case http.StatusForbidden:
+		return false, nil
 	default:
-		http.Error(writer, "model file authorization is unavailable", http.StatusServiceUnavailable)
+		return false, errors.New("owner session delivery authorization is unavailable")
 	}
 }
 

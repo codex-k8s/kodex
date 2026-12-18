@@ -56,6 +56,13 @@ type turnProxyFixture struct {
 	closed bool
 }
 
+// PrepareSessionDelivery forbids implicit workspace access from completion-only tests.
+// PrepareSessionDelivery исключает неожиданный доступ к файлам в проверках завершения.
+func (proxy *turnProxyFixture) PrepareSessionDelivery(context.Context, runtimecontract.SessionDeliveryIntent) (string, error) {
+	proxy.t.Fatal("unexpected file delivery")
+	return "", nil
+}
+
 // SocketPath returns only a synthetic endpoint marker used to assert prepared-turn argument routing.
 // SocketPath возвращает лишь synthetic endpoint marker для проверки передачи аргументов prepared turn.
 func (*turnProxyFixture) SocketPath() string { return "synthetic-mcp-socket" }

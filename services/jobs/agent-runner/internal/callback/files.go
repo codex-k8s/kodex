@@ -1,7 +1,6 @@
 package callback
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,7 +12,6 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
-	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
 )
 
 // ServeCatalogFile validates the catalog route and enforces a downstream write deadline, then rebuilds a ticket-authenticated upstream request without caller headers or URL authority. After validating metadata it streams and hashes the body, aborting partial responses on mismatch; upstream controller owns spool/owner verification.
@@ -69,13 +67,11 @@ func (client *Client) ServeCatalogFile(writer http.ResponseWriter, request *http
 	}
 }
 
-// ServeNativeAttachment transfers a freshly checked input attachment through the owner callback.
-// It keeps the complete verified bytes private until the callback has closed and checked its digest.
-// ServeNativeAttachment передаёт вложение после повторной проверки владельцем. Байты выдаются после проверки digest.
+// ServeNativeAttachment verifies owner access and the exact stream. The bridge returns only the digest.
+// ServeNativeAttachment сверяет допуск владельца и точный поток. Мост возвращает только дайджест.
 func (client *Client) ServeNativeAttachment(writer http.ResponseWriter, request *http.Request, input model.Input) {
 	artifact, err := filetransfer.NativeAttachmentRequest(input, request)
-	verifyOnly := filetransfer.UseWorkingCopies(input) || filetransfer.ExceedsInlineBudget(input)
-	if err != nil || artifact.SizeBytes < 1 || artifact.SizeBytes > runtimecontract.MaximumInputArtifactBytes || !verifyOnly && artifact.SizeBytes > native.MaximumAttachmentBytes {
+	if err != nil || artifact.SizeBytes < 1 || artifact.SizeBytes > runtimecontract.MaximumInputArtifactBytes {
 		http.NotFound(writer, request)
 		return
 	}
@@ -88,28 +84,11 @@ func (client *Client) ServeNativeAttachment(writer http.ResponseWriter, request 
 		return
 	}
 	defer control.SetWriteDeadline(time.Time{})
-	if verifyOnly {
-		// Recheck the version and access without retaining another copy of a potentially large file.
-		// Повторно проверяем версию и доступ, не сохраняя ещё одну копию большого файла.
-		if err := client.WriteArtifact(ctx, input, artifact, io.Discard); err != nil {
-			http.Error(writer, "workspace attachment validation failed", http.StatusBadGateway)
-			return
-		}
-		writer.Header().Set("X-Kodex-Artifact-Digest", artifact.Digest)
-		writer.Header().Set("Cache-Control", "no-store")
-		writer.WriteHeader(http.StatusNoContent)
+	if err := client.WriteArtifact(ctx, input, artifact, io.Discard); err != nil {
+		http.Error(writer, "workspace attachment validation failed", http.StatusBadGateway)
 		return
 	}
-	var bytesRead bytes.Buffer
-	defer func() { clear(bytesRead.Bytes()) }()
-	if err := client.WriteArtifact(ctx, input, artifact, &bytesRead); err != nil {
-		http.Error(writer, "runtime attachment transfer was rejected", http.StatusBadGateway)
-		return
-	}
-	writer.Header().Set("Content-Length", strconv.FormatInt(artifact.SizeBytes, 10))
-	writer.Header().Set("Content-Type", artifact.MediaType)
 	writer.Header().Set("X-Kodex-Artifact-Digest", artifact.Digest)
 	writer.Header().Set("Cache-Control", "no-store")
-	writer.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = writer.Write(bytesRead.Bytes())
+	writer.WriteHeader(http.StatusNoContent)
 }

@@ -34,31 +34,9 @@ func NativeAttachmentRequest(input runtimecontract.RunnerInput, request *http.Re
 	return runtimecontract.RunnerInputArtifact{}, errDescriptor
 }
 
-// UseWorkingCopies avoids converting files into model input only for a bound persistent workspace
-// with verified editable copies, command execution and an explicit expanded policy.
-// UseWorkingCopies исключает преобразование файлов во вход модели лишь при закреплённой рабочей
-// области с проверенными копиями, доступным исполнителем и явно расширенным режимом команд.
+// UseWorkingCopies mirrors the conditions under which the initializer creates editable copies.
+// UseWorkingCopies повторяет условия, при которых инициализатор создаёт редактируемые копии.
 func UseWorkingCopies(input runtimecontract.RunnerInput) bool {
 	return !input.WorkMessagePump && input.WorkspaceStorage != nil && input.WorkspaceStorage.ValidateForInput(input) == nil &&
-		input.EnvironmentPolicy.Resources.WorkspaceCommands.Expanded() && runtimecontract.RuntimeWorkspaceExecutorAvailable(input)
-}
-
-// ExceedsInlineBudget keeps a large set of originals in the file catalog. The callback
-// verifies current access and the exact object bytes even when no data URI is sent.
-// ExceedsInlineBudget оставляет крупные оригиналы в файловом каталоге. Владелец
-// перепроверяет права и байты конкретной версии даже без вставки данных в запрос.
-func ExceedsInlineBudget(input runtimecontract.RunnerInput) bool {
-	if input.AttachmentSetRef == "" {
-		return false
-	}
-	remaining := int64(runtimecontract.MaximumNativeAttachmentBytes)
-	for _, file := range input.InputArtifacts {
-		if file.Scope == runtimecontract.AttachmentScopeInput && file.AttachmentSetRef == input.AttachmentSetRef {
-			if file.SizeBytes < 1 || file.SizeBytes > remaining {
-				return true
-			}
-			remaining -= file.SizeBytes
-		}
-	}
-	return false
+		runtimecontract.RuntimeWorkspaceToolsAvailable(input)
 }

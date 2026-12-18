@@ -205,8 +205,8 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 			logMCPStartupFailure(ctx, logger, err)
 		}
 		return prepared, code, err
-	}, execute: func(ctx context.Context, input model.Input, prompt []byte, socket, token string, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
-		return codex.ExecuteViaBroker(ctx, input, prompt, socket, token, activity, client)
+	}, execute: func(ctx context.Context, input model.Input, prompt []byte, proxy turnMCPProxy, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
+		return codex.ExecuteViaBroker(ctx, input, prompt, proxy.SocketPath(), proxy.LocalBearerToken(), activity, deliveryOwner{client, proxy})
 	}, checkWorkspace: checkWorkspaceProcess,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
 	if mode == "runtime-session" {
@@ -242,9 +242,19 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	}
 }
 
-// turnMCPProxy exposes only the prepared turn's local MCP endpoint, local bearer and bounded close operation, allowing unit tests to replace process plumbing without bypassing callback authority.
-// turnMCPProxy предоставляет лишь локальный MCP endpoint подготовленного хода, local bearer и ограниченное закрытие, позволяя unit-тестам заменить процессную обвязку без обхода callback authority.
+// deliveryOwner binds the execution ticket to the same writer gate as the current turn's tools.
+// deliveryOwner объединяет билет исполнения и общую блокировку инструментов текущего хода.
+type deliveryOwner struct {
+	*callback.Client
+	turnMCPProxy
+}
+
+// turnMCPProxy scopes the local endpoint, file delivery and shutdown to one prepared turn.
+// turnMCPProxy ограничивает локальный адрес, доставку файлов и остановку одним подготовленным ходом.
 type turnMCPProxy interface {
+	// PrepareSessionDelivery installs only authorized original files before broker admission.
+	// PrepareSessionDelivery размещает допущенные оригиналы до передачи сообщения брокеру.
+	PrepareSessionDelivery(context.Context, runtimecontract.SessionDeliveryIntent) (string, error)
 	// SocketPath returns the prepared local Unix endpoint used by the provider broker, not a remotely supplied tool destination.
 	// SocketPath возвращает подготовленный локальный Unix endpoint provider broker, не удалённый tool destination клиента.
 	SocketPath() string
@@ -268,7 +278,7 @@ type preparedTurn struct {
 // turnRuntime передаёт подготовку, broker, workspace probe, запись отказа и logging. Тесты заменяют эти зависимости без настоящего провайдера.
 type turnRuntime struct {
 	prepare          func(context.Context, model.Input, *callback.Client) (preparedTurn, string, error)
-	execute          func(context.Context, model.Input, []byte, string, string, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
+	execute          func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
 	checkWorkspace   func(context.Context) error
 	workspaceFailure func(error) error
 	logger           *slog.Logger
@@ -347,7 +357,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		}
 	}
 	activityFailed := false
-	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy.SocketPath(), prepared.proxy.LocalBearerToken(), func(activity runtimecontract.RuntimeActivity) error {
+	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy, func(activity runtimecontract.RuntimeActivity) error {
 		if err := activity.Validate(); err != nil {
 			activityFailed = true
 			return errors.New("runtime activity is invalid")

@@ -9,11 +9,9 @@ fail() {
 script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repository_root="$(cd -- "$script_directory/../.." && pwd -P)"
 
-for command_name in go jq kubectl yq bwrap python3; do
+for command_name in go jq kubectl yq bwrap; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
-
-python3 -ISB "$script_directory/agent-runner-document-reader-test.py"
 
 (
   cd "$repository_root/libs/go/runtimecontract"

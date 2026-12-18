@@ -62,13 +62,10 @@ func (failure *APIError) Error() string { return "OpenCode API request rejected"
 // Client talks only to one private loopback server. Its methods do not authorize a Kodex session.
 // Client обращается к одному private loopback server; его методы не авторизуют сессию Kodex.
 type Client struct {
-	// ImageInput is pinned from the verified model profile before the first turn or delivery.
-	// ImageInput задаётся проверенным профилем модели до первого хода или доставки.
-	ImageInput bool
-	origin     string
-	username   string
-	password   string
-	http       *http.Client
+	origin   string
+	username string
+	password string
+	http     *http.Client
 }
 
 // Event is an upstream observation. Neither an event type nor its text grants tool authority.

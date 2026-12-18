@@ -112,8 +112,8 @@ func TestBrokerDeliveryReceiptRequiresObservedProcess(t *testing.T) {
 	}
 }
 
-// TestBrokerAttachmentsRequireCapabilityAndExactText verifies the active claim's bytes before native admission.
-// TestBrokerAttachmentsRequireCapabilityAndExactText проверяет право и байты активного claim до native admission.
+// TestBrokerAttachmentsRequireCapabilityAndExactText checks that only verified metadata crosses the broker.
+// TestBrokerAttachmentsRequireCapabilityAndExactText проверяет передачу только допущенных метаданных брокеру.
 func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 	input := nativeHandshakeInput()
 	intent := syntheticBrokerDelivery(input.SessionRef)
@@ -122,27 +122,28 @@ func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 	digest := sha256.Sum256(content)
 	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "fixture.md",
 		MediaType: "text/markdown", SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:]), Content: content}}
+	intent.Attachments[0].Content = nil
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("attachment claim without the exact runtime capability was accepted")
 	}
 	input.Capabilities = append(input.Capabilities, runtimecontract.ArtifactCapability)
+	intent.Attachments[0].Content = content
+	if validBrokerDelivery(input, intent) {
+		t.Fatal("raw attachment crossed the provider boundary")
+	}
+	intent.Attachments[0].Content = nil
 	if !validBrokerDelivery(input, intent) {
-		t.Fatal("native attachment claim rejected with capability")
+		t.Fatal("authorized attachment metadata rejected with capability")
 	}
-	files, err := sealedBrokerAttachments(t.Context(), false, intent.Attachments)
-	if err != nil || len(files) != 1 {
-		t.Fatal("exact verified attachment bytes were lost")
-	}
-	intent.Attachments[0].Content[0] = '!'
-	if _, err := sealedBrokerAttachments(t.Context(), false, intent.Attachments); err == nil {
-		t.Fatal("changed bytes were accepted")
+	turn, err := nativeWorkMessageInput(intent)
+	if err != nil || len(turn.Files) != 0 || !turn.WorkDelivery || !strings.Contains(turn.Text, "work/delivery-"+intent.NativeID+"/fixture.md") || !strings.Contains(turn.Text, intent.Attachments[0].SHA256) || strings.Contains(turn.Text, string(content)) {
+		t.Fatal("model input did not preserve the path-only delivery")
 	}
 }
 
 // TestBrokerPumpAttachmentRequiresOwnerWake verifies that the dedicated attachment route can
-// carry exact bytes without broad runtime tools, and cannot wake the queue after revocation.
-// TestBrokerPumpAttachmentRequiresOwnerWake проверяет передачу точных байтов без общих
-// файловых инструментов и отказ в возобновлении очереди после отзыва права.
+// carry metadata without inline file parts, and cannot wake the queue after revocation.
+// TestBrokerPumpAttachmentRequiresOwnerWake проверяет передачу метаданных без содержимого файлов и отказ в возобновлении очереди после отзыва права.
 func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	input := nativeHandshakeInput()
 	intent := syntheticBrokerDelivery(input.SessionRef)
@@ -154,6 +155,7 @@ func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("an ordinary input without file capability accepted attachment bytes")
 	}
+	intent.Attachments[0].Content = nil
 	input.WorkMessagePump = true
 	if !validBrokerDelivery(input, intent) || len(input.Capabilities) != 0 {
 		t.Fatal("a dedicated pump needs runtime file tools to accept an owner frame")
@@ -183,9 +185,9 @@ func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err != nil {
 		t.Fatal("valid owner grant did not authorize wake", err)
 	}
-	turn, err := nativeWorkMessageInput(t.Context(), false, intent)
-	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 1 {
-		t.Fatal("owner-verified bytes did not become a native attachment", err)
+	turn, err := nativeWorkMessageInput(intent)
+	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 0 || !strings.Contains(turn.Text, "fixture.md") || strings.Contains(turn.Text, string(content)) {
+		t.Fatal("owner-verified path did not reach the model", err)
 	}
 	revoked.Store(true)
 	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err == nil {
