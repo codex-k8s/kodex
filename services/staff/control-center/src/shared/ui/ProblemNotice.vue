@@ -9,6 +9,7 @@ import IntegrationCredentialPreflightNotice from "./IntegrationCredentialPreflig
 
 const props = defineProps<{
   problem?: AppProblem;
+  fallbackKey?: string;
   compact?: boolean;
   onRetry?: () => void;
 }>();
@@ -37,9 +38,12 @@ const message = computed(() => {
     return translator.t("runtime.personalAccountHelp");
   return problemMessage(
     props.problem?.code ?? "",
-    props.problem?.status === 0 && props.problem.kind === "unavailable"
-      ? "errors.connectionLost"
-      : "errors.default",
+    props.fallbackKey ??
+      (props.problem?.status === 0 && props.problem.kind === "unavailable"
+        ? "errors.connectionLost"
+        : props.problem?.kind === "unavailable" && props.problem.status >= 500
+          ? "errors.UNAVAILABLE"
+          : "errors.default"),
   );
 });
 </script>

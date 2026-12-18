@@ -839,6 +839,7 @@ const sections = computed(() =>
       return [
         {
           ...group,
+          summarized: group.items.length >= 4,
           tools: Boolean(
             props.groupTools &&
             group.items[0]?.toolCall &&
@@ -1080,13 +1081,13 @@ function time(value: string): string {
             <li
               v-if="group.tools"
               :class="
-                group.items.length >= 4
+                group.summarized
                   ? 'run-transcript__tool-group'
                   : 'run-transcript__tool-sequence'
               "
             >
-              <details v-tool-group="group.items.length >= 4">
-                <summary v-if="group.items.length >= 4">
+              <details v-tool-group="group.summarized">
+                <summary v-if="group.summarized">
                   {{ group.items[0]?.actor || $t("runs.platformActor") }} ·
                   {{ $t("runs.toolGroup", { count: group.items.length }) }}
                   <span
@@ -1125,7 +1126,8 @@ function time(value: string): string {
                   embedded
                   :group-tools="false"
                   chronological
-                  :active-item-id="null"
+                  :active-item-id="group.summarized ? null : activeItemId"
+                  :closed-execution-keys="closedExecutionKeys"
                   :conversation="conversation"
                   :debug="debug"
                   @download="emit('download', $event)"

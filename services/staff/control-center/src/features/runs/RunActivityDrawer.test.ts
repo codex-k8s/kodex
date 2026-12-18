@@ -148,6 +148,7 @@ async function render(
             activityItemCount: "Записей: {count}",
             noNodeActivity: "Сообщений пока нет",
             toolParameters: "Безопасные параметры",
+            toolDetails: "Подробности",
             toolResult: "Безопасный результат",
             artifactUnavailable: "Описание файла недоступно",
             toolDuration: "Длительность: {duration} мс",
@@ -800,6 +801,31 @@ describe("RunActivityDrawer", () => {
         snapshots,
       );
       expect(html).not.toContain('class="run-transcript__work"');
+    },
+  );
+
+  it.each([1, 2, 3, 4, 5])(
+    "сохраняет один индикатор при %i вызовах и появлении сводки",
+    async (count) => {
+      const calls = Array.from({ length: count }, (_, index) => ({
+        ...completedTool,
+        ref: "evt_call_" + String(index),
+        sequence: 2 + index,
+        toolCall: {
+          ...required(completedTool.toolCall),
+          ref: "call_" + String(index),
+          ...(index === count - 1
+            ? { state: "RUNNING" as const, revision: 1 }
+            : {}),
+        },
+      }));
+      const html = await render([pinnedNode], [event, ...calls]);
+      expect(html.match(/class="run-transcript__work"/g)).toHaveLength(1);
+      const summary = html.match(
+        /<summary[^>]*>[^<]*Вызовы инструментов[\s\S]*?<\/summary>/,
+      )?.[0];
+      if (count < 4) expect(summary).toBeUndefined();
+      else expect(summary).toContain('class="run-transcript__work"');
     },
   );
 

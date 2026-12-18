@@ -46,6 +46,11 @@ function retryAuthentication(): void {
       <template v-else>
         <ProblemNotice
           :problem="session.problem"
+          :fallback-key="
+            !session.loginFailed && session.problem?.kind === 'unavailable'
+              ? 'auth.sessionUnavailable'
+              : undefined
+          "
           @retry="retryAuthentication"
         />
         <!-- Повторяем только чтение состояния входа. Прежняя команда не воспроизводится. -->
