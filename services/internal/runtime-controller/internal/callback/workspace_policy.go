@@ -17,7 +17,7 @@ func workspacePolicyTool() map[string]any {
 		"outputSchema": objectSchema([]string{"profile", "input_digest", "tools", "commands", "maximum_bytes", "maximum_files"}, map[string]any{
 			"profile":      map[string]any{"const": "managed-workspace-v1"},
 			"input_digest": stringSchema(64, 64),
-			"tools":        map[string]any{"type": "array", "maxItems": 5, "items": stringSchema(1, 64)},
+			"tools":        map[string]any{"type": "array", "maxItems": 6, "items": stringSchema(1, 64)},
 			"command_policy": objectSchema([]string{"mode"}, map[string]any{
 				"mode":            enumSchema(runtimecontract.WorkspaceCommandsCorporate, runtimecontract.WorkspaceCommandsYOLO, runtimecontract.WorkspaceCommandsDenylist),
 				"denied_commands": map[string]any{"type": "array", "maxItems": 128, "items": stringSchema(1, 160)},

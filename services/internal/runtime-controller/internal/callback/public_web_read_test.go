@@ -55,6 +55,7 @@ func TestFollowPublicWebReadClosesDeniedPaths(t *testing.T) {
 	}{
 		{name: "initial denial", denyAt: 1, wantChecks: 1},
 		{name: "redirect denied before request", denyAt: 2, location: "https://example.org/final", wantChecks: 2, wantFetches: 1},
+		{name: "redirect refuses downgrade", location: "http://example.com/final", wantChecks: 1, wantFetches: 1},
 		{name: "redirect rejects private address", location: "https://127.0.0.1/final", wantChecks: 1, wantFetches: 1},
 		{name: "revoke before releasing response", denyAt: 2, wantChecks: 2, wantFetches: 1},
 	}

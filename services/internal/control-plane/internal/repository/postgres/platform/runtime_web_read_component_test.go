@@ -100,6 +100,7 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	}{
 		{"allowed", digest, allowedURL, authorizer, lease, nil},
 		{"response recheck", digest, allowedURL, authorizer, lease, nil},
+		{"HTTP outside HTTPS rule", digest, "http://docs.example.com/", authorizer, lease, errs.ErrForbidden},
 		{"wrong host", digest, "https://other.example.com/", authorizer, lease, errs.ErrForbidden},
 		{"GET excluded", digest, "https://status.example.com/", authorizer, lease, errs.ErrForbidden},
 		{"ip literal", digest, "https://127.0.0.1/", authorizer, lease, errs.ErrInvalid},
