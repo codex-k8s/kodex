@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"google.golang.org/grpc/metadata"
+
 	emailbridgeapi "github.com/codex-k8s/kodex/libs/go/emailbridgeapi"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
@@ -121,6 +123,11 @@ func (writer *localizedResponseWriter) Unwrap() http.ResponseWriter { return wri
 func (server *Server) localizationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		locale := texti18n.ResolveAcceptLanguage(request.Header.Get("Accept-Language"))
+		// Только точная локаль PWA. Язык ответа при неизвестном заголовке
+		// не доказывает выбор пользователя и не отправляется как подсказка.
+		if values := request.Header.Values("Accept-Language"); len(values) == 1 && values[0] == locale {
+			request = request.WithContext(metadata.AppendToOutgoingContext(request.Context(), "x-kodex-ui-locale", locale))
+		}
 		next.ServeHTTP(&localizedResponseWriter{ResponseWriter: writer, texts: server.texts, locale: locale,
 			diagnostic: requestDiagnostic{ctx: request.Context(), logger: server.logger,
 				route: internalobservability.Route(request.URL.Path), method: diagnosticMethod(request.Method)}}, request)

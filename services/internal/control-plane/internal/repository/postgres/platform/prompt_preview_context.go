@@ -295,8 +295,18 @@ func (repository *Repository) promptPreviewAttachmentsTx(ctx context.Context, tx
 	}
 	var set sealedAttachmentSet
 	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{"organization_id": current.organizationID,
-		"project_id": projectID, "attachment_set_ref": ref, "purpose": purpose}).Scan(&set.ID, &set.Ref, &set.ManifestDigest, &set.Purpose, &set.ItemCount, &set.TotalSizeBytes); err != nil {
-		return errs.ErrNotFound
+		"project_id": projectID, "attachment_set_ref": ref, "purpose": purpose}).Scan(&set.ID, &set.Ref, &set.ManifestDigest, &set.Purpose, &set.ItemCount, &set.TotalSizeBytes, &set.MaxSizeBytes); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.ErrNotFound
+		}
+		return errs.ErrUnavailable
+	}
+	limits, err := readFileLimits(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if exceedsFileLimit(set.MaxSizeBytes, limits.FileSizeLimitMib, 0) {
+		return errs.ErrFileSizeLimitExceeded
 	}
 	if err := repository.promptPreviewAttachmentSetTx(ctx, tx, current, projectID, snapshot, set, false); err != nil {
 		return err
@@ -413,6 +423,10 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot.Variables["organization.ref"], snapshot.Variables["user.ref"], snapshot.Variables["task"] = current.organizationRef, execution.actorRef, purpose
 	snapshot.Variables["organization.name"] = organizationName
 	snapshot.Variables["user.name"] = execution.actorName
+	snapshot.Variables["user.locale"] = ""
+	if execution.actorID == current.actorID && execution.actorRef == current.actorRef {
+		snapshot.Variables["user.locale"] = current.presentationLocale
+	}
 	snapshot.Variables["environment.ref"] = view.Environment.CurrentVersion.Ref
 	bindWorkingContext(&snapshot, view.Environment.CurrentVersion.Policy, "", "", -1)
 	tools := make([]runtimecontract.RuntimeEnvironmentTool, 0, len(view.Environment.CurrentVersion.Tools))

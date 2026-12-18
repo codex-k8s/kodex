@@ -2,10 +2,12 @@
 SELECT COALESCE(project.language, 'en'), agent.version,
        CASE WHEN root.target_type = 'WORKFLOW' AND NOT root.work_message_pump THEN root.target_ref ELSE '' END,
        COALESCE(version.ref, ''), COALESCE(version.version_number, 0), version.spec,
-       COALESCE(delegator.ref, ''), COALESCE(delegator.name, ''), agent.purpose, agent.role_description
+       COALESCE(delegator.ref, ''), COALESCE(delegator.name, ''), agent.purpose, agent.role_description,
+       CASE WHEN root.presentation_metadata->>'userLocale' IN ('ru', 'en')
+            THEN root.presentation_metadata->>'userLocale' ELSE '' END
 FROM control_plane.run_nodes node
 JOIN control_plane.runs run ON run.id = node.run_id
-JOIN control_plane.runs root ON root.id = run.root_run_id
+JOIN control_plane.runs root ON root.id = run.root_run_id AND root.organization_id = node.organization_id
 JOIN control_plane.agents agent ON agent.id = node.agent_id
 LEFT JOIN control_plane.run_nodes parent
        ON parent.id = node.parent_node_id AND parent.organization_id = node.organization_id

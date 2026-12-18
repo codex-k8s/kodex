@@ -2173,6 +2173,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	rawInput := asJSON(payload.Input)
 	var runID string
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertRunsRefProjectIdTargetType, pgx.StrictNamedArgs{
+		"ui_locale":                      scope.presentationLocale,
 		"run_ref":                        runRef,
 		"organization_id":                scope.organizationID,
 		"project_id":                     projectID,

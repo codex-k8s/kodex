@@ -105,7 +105,8 @@ func (server *Server) ListTemplateVariables(ctx context.Context, request *contro
 			filter.TemplateContext = &query.TemplateVariableContext{AgentRef: request.GetAgentRef(), RuntimeRevisionRef: request.GetRuntimeRevisionRef(),
 				TargetKind: request.GetTargetKind(), TargetRef: request.GetTargetRef(), ExpectedContextDigest: request.GetExpectedContextDigest(), Preview: castPromptPreviewContext(request.GetContext())}
 		}
-		result, err := server.service.ListPromptContextVariables(ctx, p, filter)
+		localized := value.WithPresentationLocale(ctx, requestLocale(ctx, p.CallerWorkload))
+		result, err := server.service.ListPromptContextVariables(localized, p, filter)
 		if err != nil {
 			return nil, err
 		}

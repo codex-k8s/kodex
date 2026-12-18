@@ -7366,10 +7366,11 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	runAttachmentSetRef := finalizedAttachmentSetRef(t, ctx, service, owner, project.Project.Ref,
 		"RUN_INPUT", "lifecycle-run-attachment-set", secondRevision.Ref)
 	testReadonlyArtifactClaim(t, ctx, repository, service, owner, worker, runtimeReader, project.Project.Ref, agent.Agent.Ref, runAttachmentSetRef, secondRevision.Ref)
+	ctx = value.WithPresentationLocale(ctx, "ru")
 	launch, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "lifecycle-launch-1"}, Payload: command.LaunchRunInput{
 			ProjectRef: project.Project.Ref, Title: "Answer customer", TitleSource: "USER_EDITED", Task: "Prepare an answer about delivery status.",
-			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Agent.Ref}, Input: map[string]any{"ticket": "SUP-42"},
+			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Agent.Ref}, Input: map[string]any{"ticket": "SUP-42", "userLocale": "en"},
 			AttachmentSetRef: runAttachmentSetRef,
 		}})
 	if err != nil || launch.Run == nil || launch.Graph == nil || launch.Run.State != "RUNNING" || launch.Run.TitleSource != "USER_EDITED" || len(launch.Graph.Nodes) != 2 {
@@ -7405,6 +7406,31 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	if err != nil || metadata.Run == nil || metadata.Run.Title != launch.Run.Title ||
 		metadata.Run.TitleSource != "USER_EDITED" || metadata.Run.ActivitySummary != "Preparing the support response" {
 		t.Fatalf("propose run metadata without overriding user title: run=%#v err=%v", metadata.Run, err)
+	}
+	viewer, err := repository.ResolvePrincipal(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readbackCtx := value.WithPresentationLocale(ctx, "en")
+	initial, err := repository.GetPromptMaterializationSnapshot(readbackCtx, viewer, "RUN", launch.Run.Ref)
+	if err != nil || initial.Variables["user.locale"] != "ru" || initial.Variables["project.locale"] != "en" {
+		t.Fatalf("request language did not survive claim and readback: %v", err)
+	}
+	current, err := repository.resolveScope(readbackCtx, viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := repository.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	err = repository.hydrateRuntimePromptContext(readbackCtx, tx, current, initial.Variables["node.ref"], &initial, runtimecontract.RuntimeEnvironmentPolicy{}, 0)
+	if err != nil || initial.Variables["user.locale"] != "ru" {
+		t.Fatalf("activity summary overwrote the root language: %v", err)
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	catalog, ok := lease["artifacts"].([]map[string]any)
 	if !ok || len(catalog) != 2 {

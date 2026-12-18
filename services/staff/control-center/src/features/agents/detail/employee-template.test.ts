@@ -22,13 +22,23 @@ describe("шаблон нового сотрудника", () => {
         "agent.purpose",
         "runtime.policy",
         "runtime.delegator",
+        "user.locale",
+        "installation.locale",
         "project.locale",
         "workflow.ref",
         "step.key",
         "user.name",
       ])
         expect(source).toContain("." + field);
-      expect(source).toContain("workspace_download_public_file");
+      for (const tool of [
+        "workspace_download_public_file",
+        "workspace_install_workspace_package",
+        "workspace_run_workspace_tool",
+        "workspace_create_workspace_directory",
+        "workspace_remove_workspace_entry",
+        "workspace_write_workspace_file",
+      ])
+        expect(source).toContain(tool);
       expect(source).not.toContain("source_url");
     },
   );

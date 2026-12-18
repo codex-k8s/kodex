@@ -1481,7 +1481,7 @@ func (repository *Repository) addAssistantTurnWithAttachmentPolicy(ctx context.C
 	if err := tx.QueryRow(ctx, queryConfigurationAddassistantturncommandInsertRunsRefProjectIdTargetType,
 		runRef, scope.organizationID, projectID, sessionID, payload.Content, scope.actorID,
 		resolvedContext.Route, resolvedContext.EntityKind, resolvedContext.EntityRef,
-		dispatchPriority, identity.Ref,
+		dispatchPriority, identity.Ref, scope.presentationLocale,
 	).Scan(&runID); err != nil {
 		return commandOutcome{}, fmt.Errorf("insert system assistant run: %w", errs.ErrUnavailable)
 	}

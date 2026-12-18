@@ -23,7 +23,7 @@ func TestEmployeeTemplate(t *testing.T) {
 			if !HasTaskMessage(source) || strings.Count(source, "{{task_message}}") != 1 || !strings.HasSuffix(source, "{{task_message}}") {
 				t.Fatalf("invalid task marker: %v", Validate(source, Catalog()))
 			}
-			owner := Snapshot{TargetKind: TargetAgent, TargetRef: "agt_example", ProjectRef: "prj_example", TemplateRef: "preview_example", TemplateDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Locale: locale, ServiceTemplateRevision: ServiceTemplateRevision, Variables: map[string]string{"agent.name": "Name", "agent.description": "{{.task}}", "project.locale": locale}}
+			owner := Snapshot{TargetKind: TargetAgent, TargetRef: "agt_example", ProjectRef: "prj_example", TemplateRef: "preview_example", TemplateDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Locale: locale, ServiceTemplateRevision: ServiceTemplateRevision, Variables: map[string]string{"agent.name": "Name", "agent.description": "{{.task}}", "project.locale": locale, "user.locale": "", "installation.locale": "en", "runtime.policy": `{"managed_workspace":true,"workspace_max_files":321}`}}
 			result, err := MaterializeEditorPreview(source, owner)
 			if err != nil || !result.Complete {
 				t.Fatalf("preview failed: %v, %v", err, result.Diagnostics)
@@ -32,10 +32,11 @@ func TestEmployeeTemplate(t *testing.T) {
 			if locale == "ru" {
 				example = "Пример задачи"
 			}
-			if !strings.HasSuffix(result.EditorPreview, example) || strings.Count(result.EditorPreview, example) != 1 || !strings.Contains(result.EditorPreview, "{{.task}}") {
+			if strings.Contains(result.EditorPreview, `"workspace_max_files":321`) || !strings.HasSuffix(result.EditorPreview, example) || strings.Count(result.EditorPreview, example) != 1 || !strings.Contains(result.EditorPreview, "{{.task}}") {
 				t.Fatal("example task or description lost literal position")
 			}
 			owner.Variables["agent.purpose"] = "Example profession"
+			owner.Variables["user.locale"] = "ru"
 			const task = "line 1\n{{.agent.name}} {{task_message}}"
 			owner.Variables["task"] = task
 			owner.Variables["runtime.policy"] = "{}"

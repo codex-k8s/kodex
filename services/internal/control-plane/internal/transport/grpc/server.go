@@ -21,6 +21,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -102,6 +103,19 @@ func principal(ctx context.Context, method string) (value.Principal, error) {
 		return value.Principal{}, status.Error(codes.Unauthenticated, "verified authorization context is required")
 	}
 	return result, nil
+}
+
+// requestLocale accepts a single display hint from the verified web gateway, never a permission.
+// requestLocale принимает единственную языковую подсказку проверенного веб-шлюза без влияния на права.
+func requestLocale(ctx context.Context, workload string) string {
+	if workload != "control-api-gateway" {
+		return ""
+	}
+	values := metadata.ValueFromIncomingContext(ctx, "x-kodex-ui-locale")
+	if len(values) == 1 && (values[0] == "ru" || values[0] == "en") {
+		return values[0]
+	}
+	return ""
 }
 
 // mutation copies expected-version presence and trims the idempotency key; nil input yields an
@@ -278,6 +292,7 @@ func execute(ctx context.Context, service *platformservice.Service, method strin
 	if err != nil {
 		return command.Result{}, err
 	}
+	ctx = value.WithPresentationLocale(ctx, requestLocale(ctx, p.CallerWorkload))
 	commandMutation := mutation(requestMutation)
 	if commandMutation.IdempotencyKey == "" {
 		commandMutation.IdempotencyKey = "rpc-" + p.CorrelationRef

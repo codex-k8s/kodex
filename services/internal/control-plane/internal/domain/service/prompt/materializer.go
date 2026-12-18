@@ -401,6 +401,8 @@ func Catalog() map[string]string {
 		"runtime.environment.tools": "",
 		"agent.purpose":             "",
 		"agent.description":         "",
+		"user.locale":               "",
+		"installation.locale":       "",
 		"project.locale":            "",
 		"runtime.delegator":         "",
 		"runtime.policy":            "",
@@ -509,7 +511,7 @@ func allowedTemplateFunction(name string) bool {
 // инструментов, доступные в итерации шаблона.
 func allowedTemplateItemField(name string) bool {
 	switch name {
-	case "artifact_ref", "revision_ref", "name", "media_type", "size", "sha256", "path", "source", "version", "purpose", "description", "ref", "capability":
+	case "artifact_ref", "revision_ref", "name", "media_type", "size", "sha256", "path", "source", "version", "purpose", "description", "command", "ref", "capability":
 		return true
 	default:
 		return false
@@ -572,9 +574,9 @@ func validationTemplateData() map[string]any {
 		"path": "/workspace/input/set_example/files/0001-example.txt", "source": "INPUT",
 		"version": int64(1), "purpose": "PROMPT_INPUT",
 	}
-	tool := map[string]any{"name": "example", "description": "Example tool"}
+	tool := map[string]any{"name": "example", "description": "Example tool", "command": "example"}
 	data := canonicalTemplateData(nil)
-	for _, name := range []string{"agent.purpose", "agent.description", "project.locale", "runtime.delegator", "runtime.policy", "runtime.employee_template"} {
+	for _, name := range []string{"agent.purpose", "agent.description", "user.locale", "installation.locale", "project.locale", "runtime.delegator", "runtime.policy", "runtime.employee_template"} {
 		setNestedTemplateValue(data, name, "")
 	}
 	for _, name := range []string{"input", "session", "run", "workflow", "gate", "project"} {

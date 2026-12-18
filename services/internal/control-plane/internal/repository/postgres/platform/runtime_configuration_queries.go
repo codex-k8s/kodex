@@ -352,6 +352,8 @@ func templateVariableCatalog() []entity.TemplateVariable {
 	items := []entity.TemplateVariable{
 		{Name: "agent.purpose", Type: "string", Description: "Назначение сотрудника", Example: "{{ .agent.purpose }}", Source: "AGENT"},
 		{Name: "agent.description", Type: "string", Description: "Описание роли сотрудника", Example: "{{ .agent.description }}", Source: "AGENT"},
+		{Name: "user.locale", Type: "string", Description: "Язык интерфейса инициатора при отправке запроса, если передан", Example: "{{ .user.locale }}", Source: "USER"},
+		{Name: "installation.locale", Type: "string", Description: "Базовый язык интерфейса установки", Example: "{{ .installation.locale }}", Source: "RUNTIME"},
 		{Name: "project.locale", Type: "string", Description: "Язык проекта", Example: "{{ .project.locale }}", Source: "PROJECT"},
 		{Name: "runtime.delegator", Type: "string", Description: "Имя и ссылка делегирующего сотрудника при наличии прямой связи", Example: "{{ .runtime.delegator }}", Source: "RUNTIME"},
 		{Name: "runtime.policy", Type: "string", Description: "Ресурсы, сроки, команды и доступ к сети из текущей версии окружения", Example: "{{ .runtime.policy }}", Source: "RUNTIME"},
@@ -390,7 +392,7 @@ func templateVariableCatalog() []entity.TemplateVariable {
 		{Name: "runtime.environment.image.digest", Type: "string", Description: "Digest exact runtime image", Example: "{{ .runtime.environment.image.digest }}", Source: "RUNTIME"},
 		{Name: "runtime.environment.image.reference", Type: "string", Description: "Exact reference runtime image", Example: "{{ .runtime.environment.image.reference }}", Source: "RUNTIME"},
 		{Name: "runtime.environment.ref", Type: "reference", Description: "Ссылка опубликованного окружения", Example: "{{ .runtime.environment.ref }}", Source: "RUNTIME"},
-		{Name: "runtime.environment.tools", Type: "collection", Description: "Проверенные инструменты exact runtime image", Example: "{{ range .runtime.environment.tools }}{{ .name }}: {{ .description }}{{ end }}", Source: "RUNTIME", Collection: true, ItemType: "tool_descriptor", RangeExample: "{{ range .runtime.environment.tools }}{{ .name }}: {{ .description }}{{ end }}", ItemFields: []entity.TemplateVariableField{{Name: "name", Type: "string", Description: "Имя инструмента"}, {Name: "description", Type: "string", Description: "Безопасное описание инструмента"}}},
+		{Name: "runtime.environment.tools", Type: "collection", Description: "Проверенные инструменты exact runtime image", Example: "{{ range .runtime.environment.tools }}{{ .name }}: {{ .description }}{{ end }}", Source: "RUNTIME", Collection: true, ItemType: "tool_descriptor", RangeExample: "{{ range .runtime.environment.tools }}{{ .name }}: {{ .description }}{{ end }}", ItemFields: []entity.TemplateVariableField{{Name: "name", Type: "string", Description: "Имя инструмента"}, {Name: "description", Type: "string", Description: "Безопасное описание инструмента"}, {Name: "command", Type: "string", Description: "Имя программы в образе"}}},
 		promptFileCollection("session.files", "Immutable inputs текущей сессии", "SESSION"),
 		{Name: "session.files_count", Type: "integer", Description: "Количество доступных файлов текущей сессии", Example: "{{ .session.files_count }}", Source: "SESSION"},
 		{Name: "session.files_dir", Type: "string", Description: "Корневой каталог файлов текущей сессии", Example: "{{ .session.files_dir }}", Source: "SESSION"},

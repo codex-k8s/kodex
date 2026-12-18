@@ -11,6 +11,7 @@ import (
 	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -50,6 +51,7 @@ func (server *Server) PreviewPromptTemplate(ctx context.Context, request *contro
 	if err != nil {
 		return nil, err
 	}
+	ctx = value.WithPresentationLocale(ctx, requestLocale(ctx, p.CallerWorkload))
 	previewContext := castPromptPreviewContext(request.GetContext())
 	var result promptservice.Materialization
 	if request.GetEditorMode() {

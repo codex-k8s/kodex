@@ -69,7 +69,7 @@ func promptStructuredVariables(
 		if strings.TrimSpace(tool.Name) == "" || strings.TrimSpace(tool.Description) == "" {
 			return nil, fmt.Errorf("prompt runtime tool descriptor is invalid")
 		}
-		toolDescriptors = append(toolDescriptors, map[string]any{"name": tool.Name, "description": tool.Description})
+		toolDescriptors = append(toolDescriptors, map[string]any{"name": tool.Name, "description": tool.Description, "command": tool.Command})
 	}
 	inputScope := promptFileScope(inputFiles, inputFilesDir, inputManifestPath)
 	inputScope["workspace"] = map[string]any{

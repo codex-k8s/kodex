@@ -24,7 +24,7 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 	for name, reason := range owner.UnavailableVariables {
 		preview.UnavailableVariables[name] = reason
 	}
-	for _, name := range []string{"agent.ref", "agent.name", "agent.purpose", "agent.description", "project.locale", "project.ref", "project.name",
+	for _, name := range []string{"agent.ref", "agent.name", "agent.purpose", "agent.description", "user.locale", "installation.locale", "project.locale", "project.ref", "project.name",
 		"organization.ref", "organization.name", "user.ref", "user.name", "target.ref"} {
 		if owner.UnavailableVariables[name] == "" {
 			preview.Variables[name] = owner.Variables[name]
@@ -37,7 +37,7 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 		task, automation, message = "Пример задачи", "Пример автоматизации", "Пример входных данных"
 	}
 	examples := map[string]string{
-		"runtime.policy":          `{"managed_workspace":false,"resources":{"cpu_limit_milli":500,"memory_limit_mib":1024},"web_access":{"mode":"DISABLED"}}`,
+		"runtime.policy":          `{"managed_workspace":false,"resources":{"cpu_limit_milli":500,"memory_limit_mib":1024},"web_access":{"mode":"NONE"}}`,
 		"runtime.environment.ref": "environment_example", "runtime.environment.image.reference": "image.example/worker",
 		"runtime.delegator": "", "workflow.ref": "", "workflow.name": "", "workflow.purpose": "", "step.key": "", "step.name": "",
 		"runtime.employee_template": EmployeeTemplate(owner.Locale),

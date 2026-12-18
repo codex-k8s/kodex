@@ -187,6 +187,10 @@ func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 0 || !strings.Contains(turn.Text, "fixture.md") || strings.Contains(turn.Text, string(content)) {
 		t.Fatal("owner-verified path did not reach the model", err)
 	}
+	prefix := intent.Text + "\n\n"
+	if !strings.HasPrefix(turn.Text, prefix) || !json.Valid([]byte(strings.TrimPrefix(turn.Text, prefix))) {
+		t.Fatal("work delivery added instructions outside the attachment manifest")
+	}
 	revoked.Store(true)
 	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err == nil {
 		t.Fatal("the same pump was able to reuse a revoked owner grant")

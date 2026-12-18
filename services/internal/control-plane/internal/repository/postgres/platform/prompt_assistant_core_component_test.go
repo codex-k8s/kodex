@@ -59,6 +59,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 	r := newSyntheticRuntimeComponentRepository(t, ctx, pool)
 	prepareObservedWarmFixture(t, ctx, r)
 	owner := resolvedTestPrincipal(t, ctx, r, platformrepo.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002", CallerWorkload: "control-api-gateway", Operation: "platform.assistant.turns.add"}, "control-api-gateway")
+	ctx = value.WithPresentationLocale(ctx, "ru")
 	worker := resolvedTestPrincipal(t, ctx, r, platformrepo.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim"}, "runtime-controller")
 	service, err := platformservice.New(r)
 	if err != nil {
@@ -165,6 +166,9 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			assertEditablePrompt(t, stored)
 			if stored.ProjectRef != projectRef || stored.ContextPin.AgentRef != agentRef {
 				t.Fatal("screen context changed canonical assistant identity or lost project pins")
+			}
+			if stored.Variables["user.locale"] != "ru" || prospective.Variables["user.locale"] != "ru" || stored.Variables["installation.locale"] != "en" {
+				t.Fatal("web locale was not pinned in preview and claimed assistant turn")
 			}
 			if !reflect.DeepEqual(stored.AssistantCore, prospective.AssistantCore) || stored.TemplateRef != prospective.TemplateRef || stored.TemplateDigest != prospective.TemplateDigest {
 				t.Fatal("preview and run diverged on immutable instructions")
