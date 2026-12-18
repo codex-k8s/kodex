@@ -320,6 +320,46 @@ func TestPublicDownloadModes(t *testing.T) {
 	}
 }
 
+// TestWorkspaceLargeWebDownload verifies that a streamed response without a declared length
+// can fill the configured quota exactly and that one additional byte leaves no visible file.
+// TestWorkspaceLargeWebDownload проверяет загрузку потока неизвестного размера до самой квоты
+// и отсутствие частичного файла при превышении квоты на один байт.
+func TestWorkspaceLargeWebDownload(t *testing.T) {
+	data := bytes.Repeat([]byte{0, 255, 17, 127}, (4<<20)+1)
+	args := json.RawMessage(`{"path":"work/binary","url":"https://example.com/image?q=NEVER"}`)
+	for _, over := range []bool{false, true} {
+		h, _ := downloadFixture(t, data)
+		limit := int64(len(data))
+		if over {
+			limit--
+		}
+		policy, err := runtimecontract.RuntimeWorkspacePolicyWithLimits(&runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limit, MaxFiles: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.store.input.WorkspacePolicy = policy
+		result, err := h.call(t.Context(), "workspace-large-download", runtimecontract.WorkspaceToolDownload, args)
+		work := filepath.Join(h.store.root, "work")
+		if over {
+			if err == nil || result != nil {
+				t.Fatal("oversized download accepted")
+			}
+			if entries, err := os.ReadDir(work); err != nil || len(entries) != 0 {
+				t.Fatal("incomplete download was not discarded", err)
+			}
+			continue
+		}
+		sum := sha256.Sum256(data)
+		if err != nil || result.(map[string]any)["sha256"] != hex.EncodeToString(sum[:]) {
+			t.Fatal("large download failed", err)
+		}
+		got, err := os.ReadFile(filepath.Join(work, "binary"))
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatal("large binary file changed", err)
+		}
+	}
+}
+
 // TestWorkspaceDownloadAndIntegrationsAreIndependent verifies both directions of catalog isolation.
 // TestWorkspaceDownloadAndIntegrationsAreIndependent проверяет независимость допусков в обоих каталогах.
 func TestWorkspaceDownloadAndIntegrationsAreIndependent(t *testing.T) {
