@@ -12,12 +12,64 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// commonToolParameters keeps exact legacy shape checks independent of the restricted extension.
+// commonToolParameters сохраняет строгую проверку общей квитанции отдельно от закрытого расширения.
+func commonToolParameters(params map[string]any) map[string]any {
+	if _, exists := params[runtimecontract.UserActivityKey]; !exists {
+		return params
+	}
+	result := maps.Clone(params)
+	delete(result, runtimecontract.UserActivityKey)
+	return result
+}
+
+// validUserToolActivity checks typed provenance before storage and before readback.
+// validUserToolActivity проверяет происхождение типизированных полей перед записью и чтением.
+func validUserToolActivity(input command.RunToolCallInput) bool {
+	params := input.SafeParameters
+	detail, exists := params[runtimecontract.UserActivityKey]
+	if !exists {
+		return true
+	}
+	integration := input.GrantRef != "" && !runtimecontract.IsRuntimeFileTool(input.Tool)
+	streams := input.Tool == runtimecontract.NativeToolKindShell || input.Tool == runtimecontract.NativeToolKindDynamicTool && params["namespace"] == "workspace" && params["tool"] == runtimecontract.WorkspaceToolExecute
+	if !runtimecontract.ValidUserActivity(detail, input.State == "RUNNING", streams, integration) {
+		return false
+	}
+	if integration {
+		connection, _ := params["connection_ref"].(string)
+		if connection == "" || params["capability_key"] != input.CapabilityRef {
+			return false
+		}
+		if search, ok := params["searchActivity"].(map[string]any); ok {
+			data := detail.(map[string]any)
+			if search["grantVersion"] != data["grantVersion"] || search["connectionVersion"] != data["connectionVersion"] {
+				return false
+			}
+		}
+	}
+	if strings.HasPrefix(input.Tool, "CODEX_") {
+		values := maps.Clone(params)
+		id, _ := values["codex_item_id"].(string)
+		delete(values, "codex_item_id")
+		call := runtimecontract.NativeToolCall{CallID: id, Revision: input.Revision, Kind: input.Tool, State: input.State, DurationMS: input.DurationMS, SafeParameters: values, SafeResult: input.SafeResult}
+		if values["namespace"] == "workspace" && !strings.HasPrefix(id, "workspace-") {
+			return false
+		}
+		return call.Validate() == nil
+	}
+	return toolCapabilityMatches(input.Tool, input.CapabilityRef, input.GrantRef != "", true)
+}
+
 // validActivityDetails verifies the typed extension before any durable effect. Old receipts
 // retain their previous contract without synthesized details.
 // validActivityDetails проверяет расширение до записи. Старые квитанции сохраняют прежний
 // контракт без восстановления отсутствующих данных.
 func validActivityDetails(input command.RunToolCallInput) bool {
-	params := input.SafeParameters
+	if _, exists := input.SafeParameters["activityRestricted"]; exists || !validUserToolActivity(input) {
+		return false
+	}
+	params := commonToolParameters(input.SafeParameters)
 	if fields, present := params["searchActivity"]; present {
 		connection, _ := params["connection_ref"].(string)
 		return input.Tool == "invoke_integration" && input.GrantRef != "" && len(params) == 3 && params["capability_key"] == input.CapabilityRef &&
@@ -43,6 +95,7 @@ func validActivityDetails(input command.RunToolCallInput) bool {
 func toolNotification(call *entity.RunToolCall) entity.RunToolCall {
 	notification := *call
 	notification.SafeParameters = maps.Clone(call.SafeParameters)
+	delete(notification.SafeParameters, runtimecontract.UserActivityKey)
 	delete(notification.SafeParameters, "searchActivity")
 	delete(notification.SafeParameters, "workspaceActivity")
 	return notification
@@ -52,7 +105,7 @@ func toolNotification(call *entity.RunToolCall) entity.RunToolCall {
 // reuses the active snapshot and resolves at most one grant set per emitting agent on this page.
 // restrictActivityDetails работает после run.view до разделения обычной и отладочной проекций.
 // В том же снимке для каждого сотрудника на странице разрешается один набор действующих прав.
-func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pgx.Tx, current scope, projectRef string, events []entity.RunEvent) error {
+func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pgx.Tx, current scope, projectRef string, initiator bool, events []entity.RunEvent) error {
 	grants := map[string][]runtimecontract.RunnerIntegrationGrant{}
 	var workspaceChecked, workspaceAllowed bool
 	for i := range events {
@@ -62,7 +115,22 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 			continue
 		}
 		params := tool.SafeParameters
-		if _, ok := params["workspaceActivity"]; ok {
+		_, hadDetails := params[runtimecontract.UserActivityKey]
+		if !initiator {
+			*tool = toolNotification(tool)
+			if hadDetails {
+				tool.SafeParameters["activityRestricted"] = true
+			}
+			continue
+		}
+		if _, ok := params[runtimecontract.UserActivityKey]; ok {
+			if !validUserToolActivity(command.RunToolCallInput{Tool: tool.Tool, Revision: tool.Revision, State: tool.State, DurationMS: tool.DurationMS, SafeResult: tool.SafeResult, SafeParameters: params, GrantRef: tool.GrantRef, CapabilityRef: tool.CapabilityRef}) {
+				delete(params, runtimecontract.UserActivityKey)
+			}
+		}
+		_, workspace := params["workspaceActivity"]
+		_, detail := params[runtimecontract.UserActivityKey]
+		if workspace || detail && (strings.HasPrefix(tool.Tool, "CODEX_") || runtimecontract.IsRuntimeFileTool(tool.Tool) || tool.Tool == runtimecontract.WorkspacePolicyTool) {
 			if !workspaceChecked {
 				authority, err := repository.capabilityAuthority(ctx, tx, current, projectRef, event.Actor.Ref)
 				if err != nil {
@@ -71,12 +139,18 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 				workspaceAllowed = authority.allowed("artifact.view", entity.AccessScope{Kind: "RESOURCE_KIND", ProjectRef: projectRef, ResourceKind: "ARTIFACT"})
 				workspaceChecked = true
 			}
+			if !workspaceAllowed {
+				if detail {
+					params["activityRestricted"] = true
+				}
+				delete(params, runtimecontract.UserActivityKey)
+			}
 			name, _ := params["tool"].(string)
 			if !workspaceAllowed || tool.Tool != runtimecontract.NativeToolKindDynamicTool || params["namespace"] != "workspace" || !runtimecontract.ValidWorkspaceActivity(name, params["workspaceActivity"]) {
 				delete(params, "workspaceActivity")
 			}
 		}
-		if _, ok := params["searchActivity"]; !ok {
+		if _, ok := params["searchActivity"]; !ok && !(detail && tool.GrantRef != "" && !runtimecontract.IsRuntimeFileTool(tool.Tool)) {
 			continue
 		}
 		ref := event.Actor.Ref
@@ -87,11 +161,29 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 			}
 			grants[ref] = runtimeRevisionGrants(allowed)
 		}
+		if !canReadIntegrationActivity(tool, grants[ref]) {
+			if detail {
+				params["activityRestricted"] = true
+			}
+			delete(params, runtimecontract.UserActivityKey)
+		}
 		if !canReadSearchActivity(tool, grants[ref]) {
 			delete(params, "searchActivity")
 		}
 	}
 	return nil
+}
+
+// canReadIntegrationActivity binds user content to the original connection and grant generation.
+// canReadIntegrationActivity сверяет содержимое с исходными версиями подключения и разрешения.
+func canReadIntegrationActivity(tool *entity.RunToolCall, grants []runtimecontract.RunnerIntegrationGrant) bool {
+	detail, _ := tool.SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	for _, grant := range grants {
+		if grant.Ref == tool.GrantRef && grant.CapabilityKey == tool.CapabilityRef && grant.ConnectionRef == tool.SafeParameters["connection_ref"] && detail["grantVersion"] == strconv.FormatInt(grant.GrantVersion, 10) && detail["connectionVersion"] == strconv.FormatInt(grant.ConnectionVersion, 10) {
+			return true
+		}
+	}
+	return false
 }
 
 // canReadSearchActivity requires the exact original grant and connection versions. A new grant

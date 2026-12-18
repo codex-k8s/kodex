@@ -25,9 +25,9 @@ var queryRunHistoryVisibility string
 // runHistoryVisibility отделяет физическую семью событий от иных дочерних связей и
 // привязывает каждый узел к актуальному владельцу в том же снимке авторизации.
 type runHistoryVisibility struct {
-	runs, family map[string]bool
-	nodeRuns     map[string]string
-	complete     bool
+	runs, family        map[string]bool
+	nodeRuns            map[string]string
+	complete, initiator bool
 }
 
 // readRunHistoryVisibility evaluates the standard run.view rule in the same transaction that
@@ -49,7 +49,7 @@ func readRunHistoryVisibility(ctx context.Context, tx pgx.Tx, current scope, roo
 		var ref string
 		var inFamily, allowed bool
 		var nodes []string
-		if err := rows.Scan(&ref, &inFamily, &allowed, &nodes); err != nil {
+		if err := rows.Scan(&ref, &inFamily, &allowed, &nodes, &visibility.initiator); err != nil {
 			return runHistoryVisibility{}, errs.ErrUnavailable
 		}
 		visibility.runs[ref] = allowed

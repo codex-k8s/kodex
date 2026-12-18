@@ -69,6 +69,11 @@ SELECT agent.ref,agent.name,COALESCE(agent.system_key='system-assistant',false),
            SELECT 1
            FROM jsonb_array_elements(COALESCE(revision.safe_snapshot->'integrationGrants','[]'::jsonb)) integration_grant(value)
            WHERE integration_grant.value->>'ref'=@grant_ref AND integration_grant.value->>'capabilityKey'=@capability_ref
+             AND (@activity_grant_version::text='' OR (
+               integration_grant.value->>'grantVersion'=@activity_grant_version
+               AND integration_grant.value->>'connectionVersion'=@activity_connection_version
+               AND integration_grant.value->>'connectionRef'=@activity_connection_ref
+             ))
          )
        END
 FROM control_plane.runtime_revisions revision

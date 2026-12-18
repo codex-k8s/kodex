@@ -2037,7 +2037,7 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		return nil, 0, false, errs.ErrUnavailable
 	}
 	rows.Close()
-	if err := repository.restrictActivityDetails(ctx, tx, scope, run.ProjectRef, result); err != nil {
+	if err := repository.restrictActivityDetails(ctx, tx, scope, run.ProjectRef, visibility.initiator, result); err != nil {
 		return nil, 0, false, err
 	}
 	complete := len(result) < int(limit) || len(result) > 0 && result[len(result)-1].Sequence == graph.Sequence

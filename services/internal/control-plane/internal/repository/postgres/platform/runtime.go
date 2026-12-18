@@ -240,7 +240,7 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 	filePurpose := ""
 	if runtimecontract.IsRuntimeFileTool(payload.Tool) {
 		filePurpose, _ = payload.SafeParameters["purpose"].(string)
-		if len(payload.SafeParameters) != 1 || !contains([]string{runtimecontract.FilePurposeProject, runtimecontract.FilePurposeRunResult, runtimecontract.FilePurposeSkill, runtimecontract.FilePurposeWorkspaceInput}, filePurpose) ||
+		if len(commonToolParameters(payload.SafeParameters)) != 1 || !contains([]string{runtimecontract.FilePurposeProject, runtimecontract.FilePurposeRunResult, runtimecontract.FilePurposeSkill, runtimecontract.FilePurposeWorkspaceInput}, filePurpose) ||
 			!strings.HasPrefix(payload.GrantRef, "vfc_") || payload.CapabilityRef != "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
@@ -251,10 +251,15 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 	}
 	var actorRef, actorName string
 	var systemAssistant, eligibleConfigurationAssistant, grantAllowed bool
+	detail, _ := payload.SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	grantVersion, _ := detail["grantVersion"].(string)
+	connectionVersion, _ := detail["connectionVersion"].(string)
+	connectionRef, _ := payload.SafeParameters["connection_ref"].(string)
 	if err := tx.QueryRow(ctx, queryRuntimeRecordtoolcallSelectActorAndGrant, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID, "node_id": lease["nodeID"], "generation": payload.Generation,
 		"grant_ref": payload.GrantRef, "capability_ref": payload.CapabilityRef,
 		"tool": payload.Tool, "purpose": filePurpose,
+		"activity_grant_version": grantVersion, "activity_connection_version": connectionVersion, "activity_connection_ref": connectionRef,
 	}).Scan(&actorRef, &actorName, &systemAssistant, &eligibleConfigurationAssistant, &grantAllowed); errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
 	} else if err != nil {
@@ -266,7 +271,7 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if payload.Tool == runtimecontract.WorkspacePolicyTool {
-		if len(payload.SafeParameters) != 0 || payload.GrantRef != "" {
+		if len(commonToolParameters(payload.SafeParameters)) != 0 || payload.GrantRef != "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if err := repository.requireRuntimeArtifactWrite(ctx, tx, scope, lease); err != nil {
@@ -325,7 +330,7 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 // serialization сохраняет прежнее asJSON поведение.
 func validToolCallProjection(input command.RunToolCallInput) bool {
 	if input.Tool == runtimecontract.PublicWebReadTool &&
-		(!runtimecontract.ValidPublicWebActivity(input.SafeParameters, input.SafeResult) ||
+		(!runtimecontract.ValidPublicWebActivity(commonToolParameters(input.SafeParameters), input.SafeResult) ||
 			input.CapabilityRef != "" || input.GrantRef != "") {
 		return false
 	}

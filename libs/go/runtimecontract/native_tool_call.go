@@ -3,14 +3,15 @@ package runtimecontract
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"regexp"
 	"unicode/utf8"
 )
 
 const (
-	// NativeToolKindShell identifies a bounded shell-activity projection without command or output text.
-	// NativeToolKindShell обозначает ограниченную проекцию shell-действия без текста команды и вывода.
+	// NativeToolKindShell identifies a bounded shell-activity projection with optional restricted details.
+	// NativeToolKindShell обозначает ограниченную проекцию shell-действия с необязательными закрытыми подробностями.
 	NativeToolKindShell = "CODEX_SHELL"
 	// NativeToolKindFileChange identifies summarized file edits with bounded path hints.
 	// NativeToolKindFileChange обозначает сводку изменений файлов с ограниченными подсказками путей.
@@ -64,9 +65,9 @@ const (
 var nativeToolCallIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 
 // NativeToolCall projects the lifecycle of a native provider item using closed metadata fields;
-// raw commands, output, diffs, URLs, queries, prompts, and provider results have no fields here.
+// the optional initiator-only extension is validated separately from common metadata.
 // NativeToolCall проецирует lifecycle нативного элемента провайдера закрытыми полями метаданных;
-// для сырых команд, вывода, diff, URL, запросов, prompt и результатов провайдера полей здесь нет.
+// дополнительные данные инициатора проверяются отдельно от общих метаданных.
 type NativeToolCall struct {
 	CallID         string         `json:"call_id"`
 	Revision       int64          `json:"revision"`
@@ -99,11 +100,19 @@ func (request RunnerNativeToolCallRequest) Validate() error {
 // Validate проверяет идентичность, версию lifecycle, длительность, видовые метаданные и бюджет
 // параметров 3 KiB, оставляющий место для серверных полей корреляции.
 func (call NativeToolCall) Validate() error {
+	values := call.SafeParameters
+	if detail, exists := values[UserActivityKey]; exists {
+		if !ValidUserActivity(detail, call.State == NativeToolStateRunning, call.Kind == NativeToolKindShell || call.Kind == NativeToolKindDynamicTool && values["namespace"] == "workspace" && values["tool"] == WorkspaceToolExecute, false) {
+			return errors.New("native activity details are invalid")
+		}
+		values = maps.Clone(values)
+		delete(values, UserActivityKey)
+	}
 	if !nativeToolCallIDPattern.MatchString(call.CallID) ||
 		!nativeToolKind(call.Kind) ||
 		!validNativeToolLifecycle(call) ||
 		call.DurationMS < 0 || call.DurationMS > 86_400_000 ||
-		!validNativeToolParameters(call.Kind, call.SafeParameters) {
+		!validNativeToolParameters(call.Kind, values) {
 		return errors.New("native tool call is invalid")
 	}
 	encoded, err := json.Marshal(call.SafeParameters)

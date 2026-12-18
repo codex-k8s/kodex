@@ -1,0 +1,185 @@
+package runtimecontract
+
+import (
+	"encoding/json"
+	"maps"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// UserActivityKey names an initiator-only extension, excluded from notification payloads.
+// UserActivityKey обозначает расширение для инициатора, исключённое из уведомлений.
+const UserActivityKey = "userActivity"
+
+// activityMask replaces sensitive text before it reaches any durable transport.
+// activityMask заменяет закрытые данные до отправки по любому сохраняемому каналу.
+const activityMask = "•••"
+
+// activitySecret detects authentication material, personal addresses, private files and connection strings.
+// activitySecret распознаёт реквизиты, личные адреса, закрытые файлы и строки подключения.
+var activitySecret = regexp.MustCompile(`(?i)(?:authorization|bearer\b|\bbasic\s+[a-z0-9+/=]+|cookie|secret|token|password|passwd|passphrase|парол|секрет|токен|credential|private|api[-_ ]?key|access[-_ ]?key|signature|(?:client|signing|session|ssh)[-_ ]?key|\.env\b|\.ssh|\.netrc|\.npmrc|\.pem\b|\.p12\b|\.key\b|id_rsa|id_ed25519|kubeconfig|-----BEGIN|gh[pousr]_|github_pat_|glpat-|sk-[a-z0-9_-]+|AKIA[A-Z0-9]{16}|eyJ[a-z0-9_-]+\.|\S+@\S+|(?:postgres(?:ql)?|mysql|redis|amqp|mongodb|ftp)\S*://|(?:^|[\s"'])-(?:p|u|H)[^\s]*[\s"']|(?:^|[^a-z0-9])(?:auth|pwd|key|dsn|pat|sig)[\s"']*[:=]|[a-z0-9_+/=-]{48,})`)
+
+// activityLink isolates HTTP addresses before removing queries, fragments and user information.
+// activityLink выделяет HTTP-адреса перед удалением параметров, фрагментов и реквизитов.
+var activityLink = regexp.MustCompile(`(?i)https?://[^\s<>"'\x60\\)\]]+`)
+
+// activityText filters complete values before clipping. Ambiguous multiline credentials close the whole value.
+// activityText очищает целые значения до сокращения. Неоднозначные многострочные реквизиты скрывают всё значение.
+func activityText(value string) string {
+	if !utf8.ValidString(value) || strings.ContainsFunc(value, func(r rune) bool { return !unicode.IsPrint(r) && r != '\n' && r != '\t' && r != '\r' }) {
+		return activityMask
+	}
+	value = strings.ReplaceAll(value, "\r", "")
+	value = activityLink.ReplaceAllStringFunc(value, func(raw string) string {
+		target, _, _ := strings.Cut(raw, "?")
+		target, _, _ = strings.Cut(target, "#")
+		if strings.ContainsAny(target, "@%") || activitySecret.MatchString(target) {
+			return activityMask
+		}
+		return target
+	})
+	if activitySecret.MatchString(value) {
+		return activityMask
+	}
+	return value
+}
+
+// ActivityJSON serializes selected input or response fields as text, masking private subtrees first.
+// ActivityJSON выводит выбранные параметры или результат текстом после сокрытия закрытых поддеревьев.
+func ActivityJSON(value any) string {
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) > 1<<20 {
+		return activityMask
+	}
+	var decoded any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if decoder.Decode(&decoded) != nil {
+		return activityMask
+	}
+	raw, err = json.Marshal(activityFields(decoded, 0))
+	if err != nil {
+		return activityMask
+	}
+	return string(raw)
+}
+
+// activityFields masks sensitive fields and entire argument lists containing an authentication switch.
+// activityFields скрывает закрытые поля и списки аргументов с параметрами авторизации.
+func activityFields(value any, depth int) any {
+	if depth > 16 {
+		return activityMask
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if activitySecret.MatchString(key) || closedString(strings.ToLower(key), "headers", "env", "cursor", "base64", "payload", "raw", "key", "auth", "pwd", "dsn", "pat", "sig") {
+				delete(v, key)
+				v[activityMask] = activityMask
+				continue
+			}
+			v[key] = activityFields(child, depth+1)
+		}
+	case []any:
+		for i, child := range v {
+			if arg, ok := child.(string); ok && (activitySecret.MatchString(arg) || arg == "-p" || arg == "-u" || arg == "-H") {
+				return activityMask
+			}
+			v[i] = activityFields(child, depth+1)
+		}
+	case string:
+		return activityText(v)
+	}
+	return value
+}
+
+// AddUserActivity stores a bounded projection alongside the legacy receipt. Each stream gets space
+// even when a large request or response would otherwise consume the entire transport budget.
+// AddUserActivity записывает ограниченную проекцию рядом с квитанцией. Каждому потоку остаётся место
+// даже при запросе или ответе больше транспортного ограничения.
+func AddUserActivity(parameters map[string]any, fields map[string]any, budget int) {
+	if len(fields) == 0 {
+		return
+	}
+	detail := maps.Clone(fields)
+	size := 0
+	for key, v := range detail {
+		if text, ok := v.(string); ok {
+			detail[key] = activityText(text)
+			if key != "grantVersion" && key != "connectionVersion" {
+				size += len(text)
+			}
+		}
+	}
+	detail["originalBytes"] = size
+	parameters[UserActivityKey] = detail
+	for {
+		raw, err := json.Marshal(parameters)
+		if err != nil {
+			break
+		}
+		if len(raw) <= budget {
+			return
+		}
+		key := ""
+		longest := ""
+		for _, name := range []string{"response", "request", "stdout", "stderr", "error"} {
+			if text, _ := detail[name].(string); len(text) > len(longest) {
+				key, longest = name, text
+			}
+		}
+		if longest == "" {
+			break
+		}
+		end := len(longest) - min((len(longest)+1)/2, len(raw)-budget+16)
+		for end > 0 && !utf8.RuneStart(longest[end]) {
+			end--
+		}
+		detail[key] = activityText(longest[:end])
+		detail["truncated"] = true
+	}
+	delete(parameters, UserActivityKey)
+}
+
+// ValidUserActivity checks the restricted field set and rejects premature results and unmasked data.
+// ValidUserActivity проверяет состав полей и отклоняет преждевременный результат и открытые реквизиты.
+func ValidUserActivity(value any, running, streams, integration bool) bool {
+	fields, ok := value.(map[string]any)
+	if !ok || len(fields) == 0 {
+		return false
+	}
+	for key, v := range fields {
+		if key == "originalBytes" && boundedInteger(v, 0, 1<<30) {
+			continue
+		}
+		if key == "truncated" && v == true {
+			continue
+		}
+		text, ok := v.(string)
+		if !ok || len(text) > 4096 || activityText(text) != text {
+			return false
+		}
+		switch key {
+		case "request":
+		case "response", "error":
+			if running {
+				return false
+			}
+		case "stdout", "stderr":
+			if running || !streams {
+				return false
+			}
+		case "grantVersion", "connectionVersion":
+			n, err := strconv.ParseInt(text, 10, 64)
+			if !integration || err != nil || n < 1 || strconv.FormatInt(n, 10) != text {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return !integration || fields["grantVersion"] != nil && fields["connectionVersion"] != nil
+}
