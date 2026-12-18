@@ -48,8 +48,14 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			arguments = objectSchema([]string{"path"}, map[string]any{"path": workspacePathSchema(), "offset_bytes": integerSchema(0, maximumFileBytes), "maximum_bytes": integerSchema(4, 32768)})
 			output = objectSchema([]string{"text", "sha256", "size_bytes", "offset_bytes", "next_offset_bytes"}, map[string]any{"text": textSchema(32768), "sha256": textSchema(64), "size_bytes": integerSchema(0, maximumFileBytes), "offset_bytes": integerSchema(0, maximumFileBytes), "next_offset_bytes": integerSchema(0, maximumFileBytes)})
 		case runtimecontract.WorkspaceToolWrite:
-			description = "Supply exactly one of text (UTF-8) or source_path (existing file or folder under work, copied to outbox/name with ABSENT). With source_path always supply explanation describing the purpose of the file or folder. Include only nonempty files and folders, no links. Explain the result to the user in your final answer. STAGED confirms the local snapshot only. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
+			description = "With source_path always supply explanation describing the purpose of the file or folder. Include only nonempty files and folders, no links. Explain the result to the user in your final answer. STAGED confirms the local snapshot only. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
 			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "source_path": workspacePathSchema(), "explanation": textSchema(2048), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
+			sources := "text (UTF-8) or source_path (existing file or folder under work, copied to outbox/name with ABSENT)"
+			if runtimecontract.RuntimeWebImageAvailable(input) {
+				sources += " or source_url (direct public HTTPS image, up to 16 MiB, from a permitted site; use only path=work/name.jpg, .jpeg, .png, .gif or .webp matching the image type and expected_sha256=ABSENT; no hidden paths). A URL saves original bytes in work only. To deliver, then use source_path"
+				arguments["properties"].(map[string]any)["source_url"] = textSchema(2048)
+			}
+			description = "Supply exactly one of " + sources + ". " + description
 			output = objectSchema([]string{"sha256"}, map[string]any{"sha256": textSchema(64), "staged_path": textSchema(1024), "status": map[string]any{"enum": []string{"STAGED"}}})
 		case runtimecontract.WorkspaceToolExecute:
 			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."

@@ -17,7 +17,7 @@ import (
 // ClaimSessionDelivery requests one owner-claimed input using this execution's ticket and bindings.
 // ClaimSessionDelivery запрашивает одно намерение владельца с ticket и привязками текущего исполнения.
 func (client *Client) ClaimSessionDelivery(ctx context.Context, input model.Input) (runtimecontract.SessionDeliveryIntent, bool, error) {
-	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-claim", nil)
+	response, err := client.boundCallbackRequest(ctx, input, "delivery-claim", nil)
 	if err != nil {
 		return runtimecontract.SessionDeliveryIntent{}, false, err
 	}
@@ -38,7 +38,7 @@ func (client *Client) ClaimSessionDelivery(ctx context.Context, input model.Inpu
 // ConfirmSessionDelivery submits a receipt for the exact owner claim without interpreting ambiguous HTTP responses.
 // ConfirmSessionDelivery отправляет квитанцию той же записи владельца, сохраняя неопределённость ответа HTTP.
 func (client *Client) ConfirmSessionDelivery(ctx context.Context, input model.Input, receipt runtimecontract.SessionDeliveryReceipt) error {
-	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-receipt", receipt)
+	response, err := client.boundCallbackRequest(ctx, input, "delivery-receipt", receipt)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func (client *Client) AuthorizeSessionDelivery(ctx context.Context, input model.
 	if !access.Valid() {
 		return false, errors.New("invalid session delivery access")
 	}
-	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-access", access)
+	response, err := client.boundCallbackRequest(ctx, input, "delivery-access", access)
 	if err != nil {
 		return false, err
 	}
@@ -105,7 +105,7 @@ func (client *Client) OpenDeliveryArtifact(ctx context.Context, input model.Inpu
 	if !binding.Valid() {
 		return nil, errors.New("invalid session delivery artifact binding")
 	}
-	response, err := client.sessionDeliveryRequest(ctx, input, "delivery-artifact", binding)
+	response, err := client.boundCallbackRequest(ctx, input, "delivery-artifact", binding)
 	if err != nil {
 		return nil, err
 	}
@@ -120,15 +120,15 @@ func (client *Client) OpenDeliveryArtifact(ctx context.Context, input model.Inpu
 	return response.Body, nil
 }
 
-// sessionDeliveryRequest posts to the exact callback path and does not inherit caller headers.
-// sessionDeliveryRequest отправляет запрос на точный callback path без пользовательских заголовков.
-func (client *Client) sessionDeliveryRequest(ctx context.Context, input model.Input, method string, payload any) (*http.Response, error) {
+// boundCallbackRequest posts to the exact callback path and does not inherit caller headers.
+// boundCallbackRequest отправляет запрос на точный callback path без пользовательских заголовков.
+func (client *Client) boundCallbackRequest(ctx context.Context, input model.Input, method string, payload any) (*http.Response, error) {
 	var raw []byte
 	if payload != nil {
 		var err error
 		raw, err = json.Marshal(payload)
 		if err != nil || len(raw) > 8<<10 {
-			return nil, errors.New("invalid session delivery receipt")
+			return nil, errors.New("invalid callback body")
 		}
 		defer clear(raw)
 	}
@@ -136,21 +136,26 @@ func (client *Client) sessionDeliveryRequest(ctx context.Context, input model.In
 	endpoint.Path = "/v1/executions/" + url.PathEscape(input.LeaseRef) + "/" + method
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(raw))
 	if err != nil {
-		return nil, errors.New("invalid session delivery callback request")
+		return nil, errors.New("invalid bound callback request")
 	}
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	bindExecutionHeaders(request, input, method)
 	transport := client.http
-	if binding, ok := payload.(runtimecontract.SessionDeliveryArtifactBinding); ok {
+	switch binding := payload.(type) {
+	case webImageRequest:
+		transport = client.files
+		request.Header.Set("Accept", "image/jpeg, image/png, image/gif, image/webp")
+		request.Header.Set("Accept-Encoding", "identity")
+	case runtimecontract.SessionDeliveryArtifactBinding:
 		transport = client.files
 		request.Header.Set("Accept", binding.Attachment.MediaType)
 		request.Header.Set("Accept-Encoding", "identity")
 	}
 	response, err := transport.Do(request)
 	if err != nil {
-		return nil, errors.New("session delivery callback is unavailable")
+		return nil, errors.New("bound callback is unavailable")
 	}
 	return response, nil
 }

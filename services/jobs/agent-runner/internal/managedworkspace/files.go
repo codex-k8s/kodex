@@ -353,12 +353,12 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 	defer lock.Close()
 	defer base.Close()
 	source := runtimecontract.RunnerArtifact{FileName: path.Base(relative), SizeBytes: int64(len(data)), Open: func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }}
-	return store.writeUnderLock(ctx, lock, base, selector, relative, source, expected, nil)
+	return store.writeUnderLock(ctx, lock, base, selector, relative, source, expected, nil, nil)
 }
 
 // writeUnderLock keeps the same writer fence through the final source check and no-replace rename.
 // writeUnderLock сохраняет общую блокировку до контрольной сверки источника и установки файла без замены.
-func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, source runtimecontract.RunnerArtifact, expected string, unchanged func() bool) (string, error) {
+func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, source runtimecontract.RunnerArtifact, expected string, unchanged func() bool, image *pendingImage) (string, error) {
 	if relative == "" {
 		return "", errFiles
 	}
@@ -374,7 +374,11 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if err != nil {
 		return "", err
 	}
-	defer parent.Close()
+	if image == nil {
+		defer parent.Close()
+	} else {
+		image.parent = parent
+	}
 	var before unix.Stat_t
 	statErr := unix.Fstatat(int(parent.Fd()), name, &before, unix.AT_SYMLINK_NOFOLLOW)
 	oldBytes := int64(0)
@@ -417,7 +421,7 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 		return "", errFiles
 	}
 	temporary := stagingFilePrefix + hex.EncodeToString(random)
-	fd, err := unix.Openat(int(parent.Fd()), temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o660)
+	fd, err := unix.Openat(int(parent.Fd()), temporary, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return "", errFiles
 	}
@@ -427,11 +431,20 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if strings.HasPrefix(selector, "outbox/") {
 		mode = 0o640
 	}
-	if err := file.Chmod(mode); err != nil {
-		file.Close()
-		return "", errFiles
-	}
 	digest, err := copyResult(ctx, file, source)
+	if err == nil && source.SHA256 != "" && source.SHA256 != digest {
+		err = errFiles
+	}
+	if err == nil && image != nil {
+		if expected != "ABSENT" || unchanged == nil || !unchanged() || ctx.Err() != nil {
+			err = errFiles
+		} else {
+			err = unix.Fstat(fd, &image.identity)
+		}
+	}
+	if err == nil {
+		err = file.Chmod(mode)
+	}
 	if err == nil {
 		err = file.Sync()
 	}
@@ -442,7 +455,21 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	if expected == "ABSENT" {
 		flags = unix.RENAME_NOREPLACE
 	}
-	if ctx.Err() != nil || unchanged != nil && !unchanged() || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil || unix.Fsync(int(parent.Fd())) != nil {
+	if image != nil {
+		current, e := resultMetadata(int(parent.Fd()), temporary)
+		if e != nil || !image.sameFile(current) {
+			return "", errFiles
+		}
+	} else if unchanged != nil && !unchanged() {
+		return "", errFiles
+	}
+	if ctx.Err() != nil || unix.Renameat2(int(parent.Fd()), temporary, int(parent.Fd()), name, flags) != nil {
+		return "", errFiles
+	}
+	if image != nil {
+		image.name = name
+	}
+	if unix.Fsync(int(parent.Fd())) != nil {
 		return "", errFiles
 	}
 	return digest, nil
@@ -547,5 +574,5 @@ func (store *fileStore) stageResult(ctx context.Context, source, target, expecte
 	return store.writeUnderLock(ctx, lock, outbox, target, name, file[0], expected, func() bool {
 		after, err := resultMetadata(work, relative)
 		return err == nil && sameFileMetadata(before, after)
-	})
+	}, nil)
 }

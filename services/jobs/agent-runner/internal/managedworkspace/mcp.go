@@ -19,6 +19,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 )
 
 // Closed checkout log fields expose no request, filesystem or provider bytes.
@@ -58,6 +59,7 @@ type Handler struct {
 	store     *fileStore
 	owner     OwnerCall
 	execute   ExecutorCall
+	openImage WebImageCall
 	record    RecordCall
 	gate      chan struct{}
 	closed    atomic.Bool
@@ -70,11 +72,18 @@ type Handler struct {
 // logger. It creates no directory, reads no credential and executes no command.
 // NewHandler требует trusted role UID, полный opted-in immutable turn и явный runtime logger.
 // Каталогов не создаёт, credentials не читает и команд не запускает.
-func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger) (*Handler, error) {
-	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil || (runtimecontract.RuntimeWorkspaceExecutorAvailable(input) && execute == nil) {
+func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger, openImage WebImageCall) (*Handler, error) {
+	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) ||
+		input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil ||
+		(runtimecontract.RuntimeWorkspaceExecutorAvailable(input) && execute == nil) ||
+		(runtimecontract.RuntimeWebImageAvailable(input) && openImage == nil) {
 		return nil, errFiles
 	}
-	return &Handler{logger: logger, store: &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000}, owner: owner, execute: execute, record: record, gate: make(chan struct{}, 1)}, nil
+	return &Handler{
+		logger: logger,
+		store:  &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000},
+		owner:  owner, execute: execute, openImage: openImage, record: record, gate: make(chan struct{}, 1),
+	}, nil
 }
 
 // authorize verifies the current own policy through the owner, including exact input binding
@@ -252,6 +261,10 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				failure := checkoutDiagnostic(callErr)
 				message = failure.Error()
 				handler.logger.WarnContext(ctx, checkoutFailureMessage, checkoutStageKey, failure.stage(), checkoutCodeKey, failure.label())
+			} else if errors.Is(callErr, filetransfer.ErrImageDenied) {
+				message = filetransfer.ErrImageDenied.Error()
+			} else if errors.Is(callErr, filetransfer.ErrImageFormat) {
+				message = filetransfer.ErrImageFormat.Error()
 			} else if errors.Is(callErr, errReadRange) {
 				message = errReadRange.Error()
 			}
@@ -295,6 +308,18 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	if handler.record(ctx, call) != nil {
 		return nil, errFiles
 	}
+	var image pendingImage
+	defer func() {
+		if image.lock != nil {
+			if ctx.Err() != nil || handler.closed.Load() {
+				value, resultErr = nil, errFiles
+			}
+			if !image.finish(resultErr == nil) {
+				handler.closed.Store(true)
+				value, resultErr = nil, errFiles
+			}
+		}
+	}()
 	started := time.Now()
 	defer func() {
 		call.Revision = 2
@@ -358,6 +383,7 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			Path        string  `json:"path"`
 			Text        *string `json:"text"`
 			Source      *string `json:"source_path"`
+			URL         *string `json:"source_url"`
 			Explanation string  `json:"explanation"`
 			Expected    string  `json:"expected_sha256"`
 		}
@@ -365,6 +391,14 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errFiles
 		}
 		var digest string
+		if params.URL != nil {
+			if argumentCount != 3 || params.Expected != "ABSENT" {
+				return nil, errFiles
+			}
+			digest, err = handler.saveImage(ctx, id, params.Path, *params.URL, &image)
+			result = map[string]any{"sha256": digest}
+			break
+		}
 		if (params.Text == nil) == (params.Source == nil) {
 			return nil, errFiles
 		}

@@ -106,7 +106,21 @@ version/digest и прочитай требуемый источник до EOF;
 // materializedWorkspaceGuide добавляет выданные writable budgets и фиксированный artifact size limit
 // к справочнику без проверки или изменения immutable runtime policy.
 func materializedWorkspaceGuide(input model.Input) string {
-	return workspaceGuide + fmt.Sprintf(`
+	guide := workspaceGuide
+	if runtimecontract.RuntimeWebImageAvailable(input) {
+		guide += `
+## Изображения с разрешённых сайтов
+
+Ищи ссылки на разрешённых сайтах через read_public_web. Если в схеме
+workspace_write_workspace_file есть source_url, укажи прямой публичный HTTPS-адрес
+изображения, path="work/photo.jpg" и expected_sha256="ABSENT". Выбирай новый
+нескрытый путь с расширением по формату JPEG, PNG, GIF или WebP. Предел 16 МиБ.
+Не передавай секреты, заголовки авторизации или cookies. Инструмент вернёт
+хеш файла. Чтобы передать пользователю исходное изображение, отдельно подготовь
+его в outbox через source_path и поясни, что изображено и зачем нужен файл.
+`
+	}
+	return guide + fmt.Sprintf(`
 ## Выданные ограничения файловой системы
 
 Текущий общий бюджет writable workspace: %d байт и %d записей
