@@ -88,7 +88,7 @@ func TestCommandCWDAndEnvironmentAreExplicit(t *testing.T) {
 func TestCommandOutputAndExitRemainTruthful(t *testing.T) {
 	request := ExecutorRequest{Command: "bash", Directory: "work", TimeoutSeconds: 2, Arguments: []string{"-c", "printf bad >&2; exit 7"}}
 	result, err := runCommandInWork(context.Background(), request, t.TempDir(), func() error { return nil })
-	if err != nil || result.Status != "FAILED" || result.ExitCode != 7 || result.Output != "bad" {
+	if err != nil || result.Status != "FAILED" || result.ExitCode != 7 || result.Output != "bad" || result.streams == nil || result.streams.Stderr != "bad" || result.streams.Stdout != "" {
 		t.Fatal(result, err)
 	}
 	result, err = runCommandInWork(context.Background(), request, t.TempDir(), func() error { return errExecutor })

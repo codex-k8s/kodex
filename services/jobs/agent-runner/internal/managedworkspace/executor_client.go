@@ -86,12 +86,13 @@ func (client *ExecutorClient) Call(ctx context.Context, value ExecutorRequest) (
 		return CommandResult{}, errExecutor
 	}
 	defer response.Body.Close()
-	raw, err = io.ReadAll(io.LimitReader(response.Body, maximumCommandOutput*6+4097))
-	var result CommandResult
-	if err != nil || response.StatusCode != http.StatusOK || len(raw) > maximumCommandOutput*6+4096 || internalrpcauth.DecodeStrictJSON(raw, &result) != nil {
+	raw, err = io.ReadAll(io.LimitReader(response.Body, maximumCommandOutput*12+4097))
+	var result executorResponse
+	if err != nil || response.StatusCode != http.StatusOK || len(raw) > maximumCommandOutput*12+4096 || internalrpcauth.DecodeStrictJSON(raw, &result) != nil {
 		return CommandResult{}, errExecutor
 	}
-	return result, nil
+	result.CommandResult.streams = result.Streams
+	return result.CommandResult, nil
 }
 
 // Close releases idle local connections after the owner has obtained explicit quiescence.

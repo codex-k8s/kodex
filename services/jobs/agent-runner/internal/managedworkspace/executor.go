@@ -67,29 +67,64 @@ type ExecutorRequest struct {
 // CommandResult различает observed exit, timeout и unknown outcome. Успех внешнего CI не
 // подразумевается; transport/process uncertainty никогда не вызывает автоматический повтор.
 type CommandResult struct {
+	streams   *commandStreams
 	Status    string `json:"status"`
 	ExitCode  int    `json:"exit_code"`
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`
 }
 
+// commandStreams separates actual file descriptors while sharing the combined output limit.
+// commandStreams разделяет фактические потоки с общим ограничением размера вывода.
+type commandStreams struct {
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
+}
+
+// executorResponse carries stream boundaries only over the local socket, preserving the MCP result.
+// executorResponse передаёт границы потоков только по локальному сокету, сохраняя прежний ответ MCP.
+type executorResponse struct {
+	CommandResult
+	Streams *commandStreams `json:"streams,omitempty"`
+}
+
+// stderrWriter labels child diagnostics before the shared capture lock is taken.
+// stderrWriter помечает диагностику процесса до захвата общей блокировки.
+type stderrWriter struct{ capture *cappedOutput }
+
+// Write retains stderr in the same order as the combined capture.
+// Write сохраняет stderr в том же порядке, что и объединённую запись.
+func (w stderrWriter) Write(value []byte) (int, error) { return w.capture.writeStream(value, true) }
+
 // cappedOutput serializes concurrent stdout/stderr writes and discards overflow without blocking
 // a child on logging. It retains no environment, authentication data or separate durable log.
 // cappedOutput сериализует stdout/stderr и отбрасывает overflow без блокировки child на логах.
 // Environment, auth data и отдельного durable log не хранит.
 type cappedOutput struct {
-	mu        sync.Mutex
-	data      []byte
-	truncated bool
+	stdout, stderr []byte
+	mu             sync.Mutex
+	data           []byte
+	truncated      bool
 }
 
 // Write retains only the bounded prefix and acknowledges all input to avoid pipe-induced retries.
 // Write сохраняет лишь ограниченный префикс и подтверждает весь input без pipe-induced retry.
 func (output *cappedOutput) Write(value []byte) (int, error) {
+	return output.writeStream(value, false)
+}
+
+// writeStream preserves the admitted bytes once per descriptor and once in arrival order.
+// writeStream сохраняет принятые байты по дескриптору и в порядке поступления.
+func (output *cappedOutput) writeStream(value []byte, diagnostic bool) (int, error) {
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	n := min(len(value), maximumCommandOutput-len(output.data))
 	output.data = append(output.data, value[:n]...)
+	if diagnostic {
+		output.stderr = append(output.stderr, value[:n]...)
+	} else {
+		output.stdout = append(output.stdout, value[:n]...)
+	}
 	output.truncated = output.truncated || n < len(value)
 	return len(value), nil
 }
@@ -234,7 +269,7 @@ func executorHTTPHandler(lifecycle context.Context, executor *commandExecutor, a
 		if r.Context().Err() != nil {
 			return
 		}
-		body, err := json.Marshal(result)
+		body, err := json.Marshal(executorResponse{CommandResult: result, Streams: result.streams})
 		if err != nil {
 			return
 		}
@@ -553,7 +588,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	command.Stdin = bytes.NewReader(nil)
 	output := &cappedOutput{}
 	command.Stdout = output
-	command.Stderr = output
+	command.Stderr = stderrWriter{capture: output}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	command.WaitDelay = 2 * time.Second
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
@@ -564,7 +599,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	if cleanup() != nil {
 		return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
 	}
-	result := CommandResult{Status: "SUCCEEDED", ExitCode: 0, Output: strings.ToValidUTF8(string(output.data), "�"), Truncated: output.truncated}
+	result := CommandResult{streams: &commandStreams{Stdout: strings.ToValidUTF8(string(output.stdout), "�"), Stderr: strings.ToValidUTF8(string(output.stderr), "�")}, Status: "SUCCEEDED", ExitCode: 0, Output: strings.ToValidUTF8(string(output.data), "�"), Truncated: output.truncated}
 	if ctx.Err() != nil {
 		result.Status = "TIMED_OUT"
 		if errors.Is(parent.Err(), context.Canceled) {

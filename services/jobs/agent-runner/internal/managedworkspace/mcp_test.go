@@ -77,9 +77,9 @@ func TestLocalMCPUsesFreshOwnerBeforeEffectAndBeforeReturningBytes(t *testing.T)
 	if err == nil || value != nil {
 		t.Fatal("revoked owner released bytes", value, err)
 	}
-	raw, _ := json.Marshal(calls)
+	raw, _ := json.Marshal((*calls)[2:])
 	if strings.Contains(string(raw), "synthetic source") {
-		t.Fatal("native audit contains file bytes")
+		t.Fatal("revoked read exposed file bytes")
 	}
 }
 
@@ -281,14 +281,14 @@ func TestWorkspaceMCPNegotiatesItsImplementedProtocol(t *testing.T) {
 }
 
 // TestWorkspaceActivitySnapshots verifies immutable phase-specific command results and public
-// file coordinates without writing process output or document contents into either callback.
+// file coordinates with the initiator's command streams but without credentials in either callback.
 // TestWorkspaceActivitySnapshots проверяет неизменяемые снимки команды и координаты файлов
-// без записи вывода процесса и содержимого документов в обе версии события.
+// с потоками команды инициатора и без реквизитов в обеих версиях события.
 func TestWorkspaceActivitySnapshots(t *testing.T) {
 	handler, calls := handlerFixture(t)
 	handler.store.input.EnvironmentTools = []runtimecontract.RuntimeEnvironmentTool{{Name: "Bash", Command: "bash"}}
 	handler.execute = func(context.Context, ExecutorRequest) (CommandResult, error) {
-		return CommandResult{Status: "FAILED", ExitCode: 7, Output: "NEVER", Truncated: true}, nil
+		return CommandResult{Status: "FAILED", ExitCode: 7, Output: "42bad", streams: &commandStreams{Stdout: "42", Stderr: "bad"}, Truncated: true}, nil
 	}
 	if _, err := handler.call(t.Context(), "workspace-commands", runtimecontract.WorkspaceToolExecute, json.RawMessage(`{"command":"bash","arguments":["convert.sh","file.pdf"],"directory":"work","timeout_seconds":20}`)); err != nil {
 		t.Fatal(err)
@@ -298,11 +298,17 @@ func TestWorkspaceActivitySnapshots(t *testing.T) {
 	if start["exitCode"] != nil || start["command"] != "bash" || end["exitCode"] != 7 || end["outputBytes"] != 5 || end["truncated"] != true || end["status"] != "FAILED" || (*calls)[1].State != "FAILED" {
 		t.Fatal("phase or command result lost")
 	}
-	if _, err := handler.call(t.Context(), "workspace-write", runtimecontract.WorkspaceToolWrite, json.RawMessage(`{"path":"work/test.txt","text":"NEVER","expected_sha256":"ABSENT"}`)); err != nil {
+	if _, err := handler.call(t.Context(), "workspace-write", runtimecontract.WorkspaceToolWrite, json.RawMessage(`{"path":"work/test.txt","text":"safe token=NEVER","expected_sha256":"ABSENT"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handler.call(t.Context(), "workspace-read", runtimecontract.WorkspaceToolRead, json.RawMessage(`{"path":"work/test.txt","maximum_bytes":4}`)); err != nil {
 		t.Fatal(err)
+	}
+	first := (*calls)[0].SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	last := (*calls)[1].SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	page := (*calls)[5].SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	if first["stdout"] != nil || last["stdout"] != "42" || last["stderr"] != "bad" || page["response"] != "safe" {
+		t.Fatal("incorrect command or page details")
 	}
 	read := (*calls)[5].SafeParameters["workspaceActivity"].(map[string]any)
 	raw, _ := json.Marshal(*calls)
