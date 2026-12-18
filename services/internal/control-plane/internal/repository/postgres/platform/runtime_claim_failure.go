@@ -137,6 +137,10 @@ const runtimeClaimEligibilityChanged = "i18n:RUNTIME_CLAIM_ELIGIBILITY_CHANGED"
 // runtimeInputInvalidCode обозначает закрытый отказ доступности без раскрытия изменённых прав или входа.
 const runtimeInputInvalidCode = "RUNTIME_INPUT_INVALID"
 
+// runtimeRecipeRefreshFailed terminates work when an approved image can no longer be prepared.
+// runtimeRecipeRefreshFailed останавливает работу при невозможности подготовить утверждённый образ.
+const runtimeRecipeRefreshFailed = "RUNTIME_RECIPE_REFRESH_FAILED"
+
 // runtimeDefaultImageStale identifies an admitted run that lost its trusted bootstrap image before claim.
 // runtimeDefaultImageStale отмечает запуск, утративший доверенный штатный образ до выдачи аренды.
 const runtimeDefaultImageStale = "DEFAULT_ROLE_IMAGE_STALE"
@@ -301,7 +305,7 @@ func (repository *Repository) failRuntimeGraphWithGateExpiry(ctx context.Context
 	evidenceBudget := expiredGateID == "" && input.Kind == command.CompleteIntegrationInvocation && code == workflowEvidenceDeliveryLimit && summary == "i18n:"+workflowEvidenceDeliveryLimit
 	imagePreparation := expiredGateID == "" && runtimeImagePreparationFailure(input, code, summary)
 	claimFailure := expiredGateID == "" && input.Kind == command.ClaimExecution && summary == "i18n:"+code &&
-		(code == runtimeCheckpointMissing || code == runtimeDefaultImageStale && candidate.staleDefaultImage)
+		(code == runtimeCheckpointMissing || code == runtimeRecipeRefreshFailed || code == runtimeDefaultImageStale && candidate.staleDefaultImage)
 	if !ordinary && !claimFailure && !expiry && !ownerRejected && !ownedReadBudget && !evidenceBudget && !imagePreparation {
 		return errs.ErrInvalid
 	}

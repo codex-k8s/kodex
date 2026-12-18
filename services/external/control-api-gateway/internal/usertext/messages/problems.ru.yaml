@@ -28,6 +28,8 @@ RUNTIME_STARTUP_TIMEOUT:
   other: "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора."
 RUNTIME_PREPARING_IMAGES:
   other: "Подготовка образов. Исполнение начнётся автоматически."
+RUNTIME_RECIPE_REFRESH_FAILED:
+  other: "Не удалось обновить образ окружения. Запуск остановлен. Попросите администратора проверить сборку и допуск образа."
 RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
   other: "Не удалось загрузить образ из реестра. Повторите запуск после восстановления доступа."
 RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:

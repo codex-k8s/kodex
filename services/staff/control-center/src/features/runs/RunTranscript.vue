@@ -51,7 +51,7 @@ import {
   isUnboundRunCancellation,
   ordinaryChatItem,
   distinctChatFailures,
-  isImageRejection,
+  chatImageFailureCode,
   presentRunTranscriptItems,
   type RunActivityItem,
   type RunChatNotice,
@@ -838,7 +838,7 @@ const showLaunchNotice = computed(() => {
   if (!notice) return false;
   // Сводку отказа заменяет только реально показанная запись этой попытки.
   // Смена фильтра или неполная страница не должна скрывать причину.
-  const failure = notice.imageRejection;
+  const failure = notice.imageFailure;
   if (failure)
     return !sections.value.some((section) =>
       section.groups.some((group) =>
@@ -846,7 +846,7 @@ const showLaunchNotice = computed(() => {
           (item) =>
             item.graphFailure?.runRef === notice.runRef &&
             item.graphFailure.version === failure.version &&
-            isImageRejection(item) &&
+            chatImageFailureCode(item) === failure.code &&
             (!item.execution || item.execution.attempt === failure.attempt) &&
             item.summary === notice.text,
         ),

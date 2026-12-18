@@ -82,6 +82,17 @@ WITH latest AS MATERIALIZED (
     FROM targets target
     WHERE control_plane.agent_runtime_contract_ready(target.organization_id, target.project_id, target.agent_refs,
         @role_runtime_contract_revision, @role_runtime_contract_sha256, @default_role_image_digest)
+       -- Точный допуск неизменной редакции проверяется при чтении снимка продолжения.
+       OR EXISTS (
+           SELECT 1 FROM control_plane.agents a
+           JOIN control_plane.agent_runtime_environment_bindings binding ON binding.agent_id=a.id AND binding.organization_id=a.organization_id
+           JOIN control_plane.runtime_environment_versions v ON v.id=binding.environment_version_id AND v.organization_id=a.organization_id
+           JOIN control_plane.image_artifacts image ON image.id=v.role_image_artifact_id AND image.organization_id=a.organization_id
+           WHERE a.organization_id=target.organization_id AND a.project_id=target.project_id AND a.ref=ANY(target.agent_refs)
+             AND image.signature_identity<>'platform-owned-bootstrap' AND image.promotion_state='PROMOTED'
+             AND image.admission_state='ACCEPTED' AND image.project_id=target.project_id
+             AND (image.role_runtime_contract_revision<>@role_runtime_contract_revision OR image.role_runtime_contract_sha256<>@role_runtime_contract_sha256)
+       )
 ), prepared AS (
     SELECT latest.*, target.target_spec, target.agent_refs,
            config.provider, config.model, policy.account_candidates, overlay.content AS overlay,

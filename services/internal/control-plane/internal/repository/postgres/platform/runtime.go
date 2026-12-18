@@ -733,6 +733,17 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			if err := repository.validateRequiredWorkflowAuthorities(ctx, tx, scope, candidate.rootRunID); err != nil {
 				return commandOutcome{}, err
 			}
+			if uint64(candidate.roleRuntimeContractRevision) != repository.roleImages.RoleRuntimeContractRevision || candidate.roleRuntimeContractSHA256 != repository.roleImages.RoleRuntimeContractSHA256 {
+				eligibilityStage = "recipe_refresh"
+				changed, err := repository.refreshQueuedImage(ctx, tx, scope, candidate)
+				if changed && err == nil {
+					capacityWaitingChanged = true
+					if firstRunRef == "" {
+						firstProjectID, firstProjectRef, firstRunRef = candidate.projectID, candidate.projectRef, candidate.runRef
+					}
+				}
+				return commandOutcome{}, err
+			}
 			runtimeProvider, modelProvider, err := repository.runtimeProviderSelection(candidate.provider, candidate.model)
 			if err != nil {
 				return commandOutcome{}, err
@@ -1376,7 +1387,12 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}
 		slog.WarnContext(ctx, runtimeCandidateEligibilityDiagnosticMessage, "safe_stage", eligibilityStage,
 			"error_class", runtimeEligibilityErrorClass(candidateErr), runtimeEligibilityReasonAttribute, runtimeEligibilityReason(candidateErr), "run_ref", candidate.runRef, "node_ref", candidate.nodeRef)
-		if err := repository.failRuntimeCandidateGraph(ctx, tx, scope, input, candidate); err != nil {
+		if eligibilityStage == "recipe_refresh" {
+			err = repository.failRuntimeGraph(ctx, tx, scope, input, candidate, runtimeRecipeRefreshFailed, "i18n:"+runtimeRecipeRefreshFailed)
+		} else {
+			err = repository.failRuntimeCandidateGraph(ctx, tx, scope, input, candidate)
+		}
+		if err != nil {
 			return commandOutcome{}, err
 		}
 		if firstRunRef == "" {

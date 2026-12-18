@@ -27,9 +27,6 @@ const (
 	// workspaceSnapshotFailedReason identifies a final snapshot blocker for the current workspace.
 	// workspaceSnapshotFailedReason обозначает окончательный отказ снимка текущей рабочей области.
 	workspaceSnapshotFailedReason = "WORKSPACE_SNAPSHOT_FAILED"
-	// launchImageBuildingReason denotes an existing or newly scheduled build without a run.
-	// launchImageBuildingReason обозначает уже начатую или новую сборку без запуска задачи.
-	launchImageBuildingReason = "ROLE_IMAGE_BUILD_PENDING"
 	// launchImageReviewReason denotes image work that needs explicit intervention.
 	// launchImageReviewReason обозначает необходимость явного действия с образом.
 	launchImageReviewReason = "ROLE_IMAGE_REVIEW_REQUIRED"
@@ -82,7 +79,7 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		if rpcErrorHasClosedReason(err, managedkubernetes.ConfigurationPlanUnsupportedReason) {
 			name = managedkubernetes.ConfigurationPlanUnsupportedReason
 		}
-		for _, reason := range []string{launchImageBuildingReason, launchImageReviewReason, "LEGACY_REWORK_SCOPE_UNSUPPORTED", "LEGACY_REWORK_WRITE_REQUIRES_RECONCILIATION", "LEGACY_REWORK_PARENT_BUSY", "LEGACY_REWORK_DELIVERY_BLOCKED", "LEGACY_REWORK_READ_LIMIT"} {
+		for _, reason := range []string{launchImageReviewReason, "LEGACY_REWORK_SCOPE_UNSUPPORTED", "LEGACY_REWORK_WRITE_REQUIRES_RECONCILIATION", "LEGACY_REWORK_PARENT_BUSY", "LEGACY_REWORK_DELIVERY_BLOCKED", "LEGACY_REWORK_READ_LIMIT"} {
 			if rpcErrorHasClosedReason(err, reason) {
 				name = reason
 				break

@@ -93,6 +93,24 @@ func (repository *Repository) requestPromotion(ctx context.Context, input roleim
 		return entity.RoleImagePromotionReceipt{}, errs.ErrConflict
 	}
 
+	receipt, err := repository.queueVerifiedPromotion(ctx, tx, current, lockedRecipe, lockedArtifact, input.Mutation.Operation)
+	if err != nil {
+		return entity.RoleImagePromotionReceipt{}, err
+	}
+	if err := repository.storeRoleImageReceipt(ctx, tx, current, input.Mutation.Operation,
+		input.Mutation.IdempotencyKey, input.Mutation.IntentDigest,
+		"ROLE_IMAGE_PROMOTION_REQUEST", receipt); err != nil {
+		return entity.RoleImagePromotionReceipt{}, err
+	}
+	if err := committed(tx, ctx); err != nil {
+		return entity.RoleImagePromotionReceipt{}, err
+	}
+	return receipt, nil
+}
+
+// queueVerifiedPromotion binds a request to locked, authorized evidence in the caller transaction.
+// queueVerifiedPromotion связывает запрос с проверенными под блокировкой доказательствами в транзакции вызывающего.
+func (repository *Repository) queueVerifiedPromotion(ctx context.Context, tx pgx.Tx, current scope, lockedRecipe lockedRecipe, lockedArtifact lockedArtifact, operation string) (entity.RoleImagePromotionReceipt, error) {
 	receiptRef, err := newRef("imgprom")
 	if err != nil {
 		return entity.RoleImagePromotionReceipt{}, errs.ErrUnavailable
@@ -104,7 +122,7 @@ func (repository *Repository) requestPromotion(ctx context.Context, input roleim
 		"ref": receiptRef, "organization_id": current.organizationID,
 		"project_id": lockedRecipe.ProjectID, "recipe_id": lockedRecipe.ID,
 		"image_artifact_id":          lockedArtifact.ID,
-		"expected_provenance_sha256": input.ExpectedProvenanceSHA256,
+		"expected_provenance_sha256": lockedArtifact.Artifact.ProvenanceSHA256,
 		"manifest_digest":            lockedArtifact.Artifact.ManifestDigest,
 		"receipt_sha256":             receiptSHA256, "requested_by": current.actorID,
 	}).Scan(&requestID, &state, &createdAt); err != nil {
@@ -117,7 +135,7 @@ func (repository *Repository) requestPromotion(ctx context.Context, input roleim
 		"recipe_version":                        lockedArtifact.Artifact.RecipeVersion,
 		"recipe_generation":                     lockedArtifact.Artifact.RecipeGeneration,
 		"spec_sha256":                           lockedArtifact.Artifact.SpecSHA256,
-		"expected_provenance_sha256":            input.ExpectedProvenanceSHA256,
+		"expected_provenance_sha256":            lockedArtifact.Artifact.ProvenanceSHA256,
 		"manifest_digest":                       lockedArtifact.Artifact.ManifestDigest,
 		"immutable_build_sha256":                lockedArtifact.Artifact.ImmutableBuildSHA256,
 		"sbom_sha256":                           lockedArtifact.Artifact.SBOMSHA256,
@@ -135,27 +153,19 @@ func (repository *Repository) requestPromotion(ctx context.Context, input roleim
 		return entity.RoleImagePromotionReceipt{}, mapRoleImageWriteError(err)
 	}
 	receipt := entity.RoleImagePromotionReceipt{
-		Ref: receiptRef, RecipeRef: input.RecipeRef, ImageArtifactRef: input.ArtifactRef,
-		ProvenanceSHA256: input.ExpectedProvenanceSHA256,
+		Ref: receiptRef, RecipeRef: lockedRecipe.Recipe.Ref, ImageArtifactRef: lockedArtifact.Artifact.Ref,
+		ProvenanceSHA256: lockedArtifact.Artifact.ProvenanceSHA256,
 		ManifestDigest:   lockedArtifact.Artifact.ManifestDigest,
 		ReceiptSHA256:    receiptSHA256, State: state, CreatedAt: createdAt,
 	}
 	if err := repository.auditRoleImage(ctx, tx, current, lockedRecipe.ProjectID,
-		input.Mutation.Operation, "ROLE_IMAGE", input.RecipeRef,
+		operation, "ROLE_IMAGE", lockedRecipe.Recipe.Ref,
 		"i18n:ROLE_IMAGE_PROMOTION_REQUESTED"); err != nil {
 		return entity.RoleImagePromotionReceipt{}, err
 	}
 	if err := repository.emitPlatformEventSnapshot(ctx, tx, current, "ROLE_IMAGE_PROMOTION_REQUESTED",
-		lockedRecipe.Recipe.ProjectRef, input.RecipeRef, "i18n:ROLE_IMAGE_PROMOTION_REQUESTED",
+		lockedRecipe.Recipe.ProjectRef, lockedRecipe.Recipe.Ref, "i18n:ROLE_IMAGE_PROMOTION_REQUESTED",
 		int64(lockedRecipe.Recipe.Version), "QUEUED"); err != nil {
-		return entity.RoleImagePromotionReceipt{}, err
-	}
-	if err := repository.storeRoleImageReceipt(ctx, tx, current, input.Mutation.Operation,
-		input.Mutation.IdempotencyKey, input.Mutation.IntentDigest,
-		"ROLE_IMAGE_PROMOTION_REQUEST", receipt); err != nil {
-		return entity.RoleImagePromotionReceipt{}, err
-	}
-	if err := committed(tx, ctx); err != nil {
 		return entity.RoleImagePromotionReceipt{}, err
 	}
 	return receipt, nil

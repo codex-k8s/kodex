@@ -142,7 +142,6 @@ it.each(["open", "restricted", "no-edit", "revoked"] as const)(
         reason: "RUNTIME_NOT_READY",
       },
       checking: false,
-      reason: "review",
     };
     interface State {
       recipeLink: Ref<unknown>;
@@ -161,15 +160,13 @@ it.each(["open", "restricted", "no-edit", "revoked"] as const)(
       }),
     );
     app.provide(ssrContextKey, { modules: new Set<string>() });
-    app
-      .use(pinia)
-      .use(
-        createI18n({
-          legacy: false,
-          locale: "ru",
-          messages: { ru: { launchImage: launchImageMessages.ru } },
-        }),
-      );
+    app.use(pinia).use(
+      createI18n({
+        legacy: false,
+        locale: "ru",
+        messages: { ru: { launchImage: launchImageMessages.ru } },
+      }),
+    );
     app.mount({});
     try {
       expect(readRuntime).toHaveBeenCalledTimes(

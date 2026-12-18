@@ -9,16 +9,14 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import type { EnvironmentImagePin } from "@/features/runtime/environment-image-editor-link";
 
-export function launchImageReason(problem?: AppProblem) {
-  if (
-    problem?.status !== 409 ||
-    problem.kind !== "conflict" ||
-    problem.retryable ||
-    problem.integrationCredentialIssues.length
-  )
-    return;
-  if (problem.code === "ROLE_IMAGE_BUILD_PENDING") return "pending";
-  if (problem.code === "ROLE_IMAGE_REVIEW_REQUIRED") return "review";
+export function requiresImageReview(problem?: AppProblem): boolean {
+  return (
+    problem?.status === 409 &&
+    problem.kind === "conflict" &&
+    !problem.retryable &&
+    !problem.integrationCredentialIssues.length &&
+    problem.code === "ROLE_IMAGE_REVIEW_REQUIRED"
+  );
 }
 
 // Подсказка проверяет тот же контракт окружения до права на файлы.

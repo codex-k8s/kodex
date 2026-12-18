@@ -12,7 +12,6 @@ import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import {
   buildRunActivityItems,
-  imageRejectionCode,
   type PresentedRunEvent,
 } from "@/features/runs/run-activity";
 import type {
@@ -172,15 +171,50 @@ describe("RunActivityDrawer", () => {
     ref: "nod_root",
     type: "ROOT_PROCESS",
   };
-  it("оставляет один отказ образа при загрузке истории и все три события в отладке", async () => {
-    const text = serverTokenTranslations[imageRejectionCode][0];
+  it("показывает подготовку образа только для выбранного запуска", async () => {
+    const text = serverTokenTranslations.RUNTIME_PREPARING_IMAGES[0];
+    const queued = {
+      ...run,
+      state: "QUEUED",
+      queueReason: "PREPARING_IMAGES",
+    } as const;
+    async function renderQueue(runRef: string) {
+      const app = createSSRApp({
+        render: () =>
+          h(RunActivityDrawer, {
+            run: queued,
+            nodes: [{ ...pinnedNode, state: "QUEUED" }],
+            initialNodeRef: pinnedNode.ref,
+            events: [],
+            open: true,
+            artifacts: [],
+            launchNotice: { runRef, text },
+          }),
+      });
+      return renderToString(app.use(i18n));
+    }
+    expect(await renderQueue(run.ref)).toContain(text);
+    expect(await renderQueue("run_other")).not.toContain(text);
+  });
+  it.each([
+    "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+    "RUNTIME_RECIPE_REFRESH_FAILED",
+  ] as const)("в чате один отказ %s, в отладке три события", async (code) => {
+    const text = serverTokenTranslations[code][0];
     const fromGateway =
-      "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.";
+      code === "RUNTIME_RECIPE_REFRESH_FAILED"
+        ? serverTokenTranslations[code][1]
+        : "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.";
     const failure = {
       state: "FAILED",
-      safeErrorCode: imageRejectionCode,
+      safeErrorCode: code,
     } as const;
-    const failedRun = { ...run, ...failure, version: 4, lastEventSequence: 3 };
+    const failedRun = {
+      ...run,
+      ...failure,
+      version: 4,
+      lastEventSequence: 3,
+    };
     const failedRoot = { ...root, ...failure };
     const failedAgent = { ...pinnedNode, ...failure };
     function receipt(sequence: number, entry?: RunNode): PresentedRunEvent {
@@ -229,15 +263,21 @@ describe("RunActivityDrawer", () => {
               ? undefined
               : {
                   runRef: run.ref,
-                  imageRejection: { version: 4, attempt: 1 },
+                  imageFailure: { code, version: 4, attempt: 1 },
                   text,
                 },
           }),
       });
       return renderToString(app.use(i18n));
     }
-    expect(text).toContain("Повторите запуск");
-    expect(text).toContain("обратитесь к администратору");
+    if (code === "RUNTIME_RECIPE_REFRESH_FAILED") {
+      expect(text).toContain("Запуск остановлен");
+      expect(text).toContain("проверить сборку и допуск образа");
+      expect(text).not.toContain("Повторите запуск");
+    } else {
+      expect(text).toContain("Повторите запуск");
+      expect(text).toContain("обратитесь к администратору");
+    }
     expect((await chat(items, true)).split(text)).toHaveLength(2);
     expect((await chat([])).split(text)).toHaveLength(2);
     expect(
@@ -245,10 +285,7 @@ describe("RunActivityDrawer", () => {
     ).toHaveLength(2);
     expect(
       (
-        await chat([
-          agent,
-          { ...outcome, displaySummary: `i18n:${imageRejectionCode}` },
-        ])
+        await chat([agent, { ...outcome, displaySummary: `i18n:${code}` }])
       ).split(text),
     ).toHaveLength(2);
     const html = await chat(items);

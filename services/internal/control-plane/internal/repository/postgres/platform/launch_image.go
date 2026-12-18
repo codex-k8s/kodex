@@ -7,7 +7,6 @@ import (
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	roleimagerepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/roleimage"
-	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -23,33 +22,19 @@ var queryLaunchImageTargets string
 //go:embed sql/launch_image__existing.sql
 var queryLaunchImageExisting string
 
-// launchImageRequired carries the authorized launch target out of a discarded launch savepoint.
-// launchImageRequired передаёт проверенную цель после отката незавершённого запуска.
-type launchImageRequired struct {
-	projectID, projectRef string
-	agents                []string
-}
-
-// Error deliberately excludes target identities from client-visible errors.
-// Error исключает идентификаторы целей из клиентских ошибок.
-func (*launchImageRequired) Error() string { return "runtime image contract is unavailable" }
-
-// Unwrap keeps all other call paths closed without scheduling work.
-// Unwrap сохраняет закрытый отказ без постановки задачи для остальных путей.
-func (*launchImageRequired) Unwrap() error { return errs.ErrConflict }
-
 // launchImageTarget binds an immutable published recipe generation to the locked source environment.
 // launchImageTarget связывает опубликованную версию рецепта с заблокированным окружением.
 type launchImageTarget struct {
-	AgentRef, RevisionID string
-	RecipeRef            string
-	Generation           uint64
-	SpecDigest           string
+	AgentRef, RevisionID                                           string
+	RecipeRef                                                      string
+	Generation                                                     uint64
+	SpecDigest                                                     string
+	RevisionRef, PublisherRef, VersionRef, BindingRef, ArtifactRef string
 }
 
-// launchContractReady checks every selected agent against the installed contract and default image.
-// launchContractReady сверяет каждого выбранного сотрудника с установленным контрактом и штатным образом.
-func (repository *Repository) launchContractReady(ctx context.Context, tx pgx.Tx, organizationID, projectID string, agents []string) (bool, error) {
+// installedContractReady checks every selected agent against the installed contract and default image.
+// installedContractReady сверяет каждого выбранного сотрудника с установленным контрактом и штатным образом.
+func (repository *Repository) installedContractReady(ctx context.Context, tx pgx.Tx, organizationID, projectID string, agents []string) (bool, error) {
 	var runtimeContractReady bool
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
 		"organization_id":                organizationID,
@@ -64,45 +49,33 @@ func (repository *Repository) launchContractReady(ctx context.Context, tx pgx.Tx
 	return runtimeContractReady, nil
 }
 
-// applyWithLaunchPreparation keeps the validated launch within a savepoint. If only a custom image is
-// missing, discard the entire launch before preparing the image. No successful run receipt is fabricated.
-// applyWithLaunchPreparation выполняет проверяемый запуск внутри точки сохранения. Если нет образа,
-// полностью откатывает запуск перед подготовкой. Успешная квитанция запуска не создаётся.
-func (repository *Repository) applyWithLaunchPreparation(ctx context.Context, tx pgx.Tx, current scope, input command.Command) (commandOutcome, error) {
-	if input.Principal.CallerWorkload != "control-api-gateway" || (input.Kind != command.LaunchRun && input.Kind != command.AddSessionTurn && input.Kind != command.RetryRun) {
-		return repository.applyCommand(ctx, tx, current, input)
+// launchContractReady allows queuing a verified refresh without treating the old image as executable.
+// launchContractReady допускает ожидание проверяемой пересборки без разрешения исполнять старый образ.
+func (repository *Repository) launchContractReady(ctx context.Context, tx pgx.Tx, org, project string, agents []string) (bool, error) {
+	ready, err := repository.installedContractReady(ctx, tx, org, project, agents)
+	if err != nil || ready {
+		return ready, err
 	}
-	launch, err := tx.Begin(ctx)
-	if err != nil {
-		return commandOutcome{}, errs.ErrUnavailable
-	}
-	outcome, err := repository.applyCommand(ctx, launch, current, input)
-	if err == nil {
-		if launch.Commit(ctx) != nil {
-			return commandOutcome{}, errs.ErrUnavailable
-		}
-		return outcome, nil
-	}
-	if launch.Rollback(ctx) != nil {
-		return commandOutcome{}, errs.ErrUnavailable
-	}
-	var missing *launchImageRequired
-	if !errors.As(err, &missing) {
-		return commandOutcome{}, err
-	}
+	targets, err := repository.refreshableLaunchTargets(ctx, tx, org, project, agents)
+	return len(targets) > 0, err
+}
+
+// refreshableLaunchTargets requires each participant to be ready or pinned to a verified published source.
+// refreshableLaunchTargets проверяет готовность каждого участника либо привязку к проверенному исходнику.
+func (repository *Repository) refreshableLaunchTargets(ctx context.Context, tx pgx.Tx, org, project string, agents []string) ([]launchImageTarget, error) {
 	rows, err := tx.Query(ctx, queryLaunchImageTargets, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "project_id": missing.projectID, "agents": missing.agents,
+		"organization_id": org, "project_id": project, "agents": agents, "base_digest": repository.roleImages.TrustedRoleBaseDigest,
 		"contract_revision": repository.roleImages.RoleRuntimeContractRevision, "contract_digest": repository.roleImages.RoleRuntimeContractSHA256,
 	})
 	if err != nil {
-		return commandOutcome{}, errs.ErrUnavailable
+		return nil, errs.ErrUnavailable
 	}
 	targets, err := pgx.CollectRows(rows, pgx.RowToStructByPos[launchImageTarget])
 	if err != nil {
-		return commandOutcome{}, errs.ErrUnavailable
+		return nil, errs.ErrUnavailable
 	}
 	if len(targets) == 0 {
-		return commandOutcome{}, errs.ErrConflict
+		return nil, nil
 	}
 	// Не начинать частичную сборку, если остальные участники процесса недоступны.
 	selected := make(map[string]bool, len(targets))
@@ -110,41 +83,57 @@ func (repository *Repository) applyWithLaunchPreparation(ctx context.Context, tx
 		selected[target.AgentRef] = true
 	}
 	var others []string
-	for _, agent := range missing.agents {
+	for _, agent := range agents {
 		if !selected[agent] {
 			others = append(others, agent)
 		}
 	}
 	if len(others) != 0 {
-		ready, err := repository.launchContractReady(ctx, tx, current.organizationID, missing.projectID, others)
+		ready, err := repository.installedContractReady(ctx, tx, org, project, others)
 		if err != nil {
-			return commandOutcome{}, err
+			return nil, err
 		}
 		if !ready {
-			return commandOutcome{}, errs.ErrConflict
+			return nil, nil
 		}
 	}
-	last := ""
-	for _, target := range targets {
-		if last == target.RecipeRef {
-			continue
-		}
-		if err := repository.prepareLaunchImage(ctx, tx, current, missing, target); err != nil {
-			return commandOutcome{}, err
-		}
-		last = target.RecipeRef
-	}
-	return commandOutcome{}, errs.ErrLaunchImageBuilding
+	return targets, nil
 }
 
-// prepareLaunchImage requires exact build authority, a trusted unchanged base and an active managed
-// source. All callers share one recipe lock. Incomplete work, failed builds and pending promotions
-// are never replaced. Builder grants and admission stay in the regular image pipeline.
-// prepareLaunchImage требует права сборки, неизменной доверенной базы и действующего исходника.
-// Блокировка рецепта общая. Подготовка не заменяет открытую работу, неудачную сборку или публикацию.
-// Полномочия исполнителя и допуск остаются в штатном процессе сборки.
-func (repository *Repository) prepareLaunchImage(ctx context.Context, tx pgx.Tx, current scope, missing *launchImageRequired, target launchImageTarget) error {
-	input := roleimagerepo.ManageInput{Action: "REQUEST_BUILD", ScopeKind: "PROJECT", ProjectRef: missing.projectRef, RecipeRef: target.RecipeRef}
+// prepareLaunchImage rechecks the previous publisher's current authority, never the launching user's
+// ability to manage images. Only a locked queued node may publish and rebind its own environment.
+// prepareLaunchImage проверяет актуальные права прежнего издателя без расширения прав инициатора.
+// Только заблокированный узел очереди может опубликовать образ и сменить свою привязку.
+func (repository *Repository) prepareLaunchImage(ctx context.Context, tx pgx.Tx, worker scope, projectID, projectRef string, target launchImageTarget, candidate *claimableExecution) error {
+	var current scope
+	err := tx.QueryRow(ctx, queryRepositoryResolvescopeSelectMembershipsOrganizationIdSubjectIdActive, target.PublisherRef, worker.organizationRef).Scan(&current.organizationID, &current.organizationRef, &current.actorID, &current.actorRef, &current.actorName, &current.role)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errs.ErrConflict
+	}
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	if current.organizationID != worker.organizationID {
+		return errs.ErrConflict
+	}
+	previous, err := lockRoleImageArtifact(ctx, tx, current, target.ArtifactRef)
+	if err != nil {
+		return err
+	}
+	proof, err := readLockedPromotionRequest(ctx, tx, current, previous.ID)
+	if err != nil {
+		return errs.ErrUnavailable
+	}
+	if proof.RequestedBy != current.actorID || proof.State != "PROMOTED" || !promotionRequestMatches(proof, previous) ||
+		!exactPromotionEvidence(previous.Artifact) || previous.PromotionState != "PROMOTED" ||
+		previous.Artifact.ProjectRef != projectRef || previous.Artifact.RecipeRef != target.RecipeRef ||
+		previous.Artifact.RecipeGeneration != target.Generation || previous.Artifact.SpecSHA256 != target.SpecDigest ||
+		!exactSHA256(previous.Artifact.PromotionReadbackSHA256) {
+		return errs.ErrConflict
+	}
+	current.authorityProjectID = projectID
+	current.correlationRef = worker.correlationRef
+	input := roleimagerepo.ManageInput{Action: "REQUEST_BUILD", ScopeKind: "PROJECT", ProjectRef: projectRef, RecipeRef: target.RecipeRef}
 	if err := repository.authorizeRoleImageManage(ctx, tx, current, input); err != nil {
 		if errors.Is(err, errs.ErrForbidden) || errors.Is(err, errs.ErrNotFound) {
 			return errs.ErrConflict
@@ -155,7 +144,7 @@ func (repository *Repository) prepareLaunchImage(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
-	if managed == nil || managed.projectID != missing.projectID || managed.currentRevisionID != target.RevisionID {
+	if managed == nil || managed.projectID != projectID || managed.currentRevisionID != target.RevisionID {
 		return errs.ErrConflict
 	}
 	locked, err := scanLockedRecipe(tx.QueryRow(ctx, queryRoleImagesLockRecipe, current.organizationID, target.RecipeRef))
@@ -164,7 +153,7 @@ func (repository *Repository) prepareLaunchImage(ctx context.Context, tx pgx.Tx,
 	}
 	recipe := locked.Recipe
 	recipe.Ref = target.RecipeRef
-	if locked.ProjectID != missing.projectID || recipe.ProjectRef != missing.projectRef || recipe.State != "ACTIVE" ||
+	if locked.ProjectID != projectID || recipe.ProjectRef != projectRef || recipe.State != "ACTIVE" ||
 		recipe.ScopeKind != "PROJECT" || recipe.Generation != target.Generation || recipe.SpecSHA256 != target.SpecDigest ||
 		recipe.SpecSHA256 != roleImageDigest(recipe.Input) || shippedRoleImage(recipe) ||
 		recipe.Input.BaseImageDigest == "" || recipe.Input.BaseImageDigest != repository.roleImages.TrustedRoleBaseDigest ||
@@ -174,16 +163,24 @@ func (repository *Repository) prepareLaunchImage(ctx context.Context, tx pgx.Tx,
 	refresh := !repository.roleImageRecipePolicyCurrent(recipe)
 	recipe.PolicyRevision, recipe.PolicySHA256 = repository.roleImages.PolicyRevision, repository.roleImages.PolicySHA256
 	recipe.RoleRuntimeContractRevision, recipe.RoleRuntimeContractSHA256 = repository.roleImages.RoleRuntimeContractRevision, repository.roleImages.RoleRuntimeContractSHA256
-	var stage string
+	var stage, artifactRef string
 	var busy bool
 	err = tx.QueryRow(ctx, queryLaunchImageExisting, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "recipe_id": locked.ID, "generation": recipe.Generation, "input_digest": roleImageBuildDigest(recipe),
-	}).Scan(&stage, &busy)
+	}).Scan(&stage, &artifactRef, &busy)
 	if err != nil {
 		return errs.ErrUnavailable
 	}
 	switch stage {
-	case "CANCELLED", "DEAD_LETTER", "COMPLETED":
+	case "COMPLETED":
+		if refresh || artifactRef == "" {
+			return errs.ErrLaunchImageReview
+		}
+		if candidate == nil {
+			return nil
+		}
+		return repository.advanceLaunchImage(ctx, tx, current, worker, locked, *managed, target, *candidate, artifactRef)
+	case "CANCELLED", "DEAD_LETTER":
 		return errs.ErrLaunchImageReview
 	case "":
 		if busy {
@@ -210,7 +207,7 @@ func (repository *Repository) prepareLaunchImage(ctx context.Context, tx pgx.Tx,
 	if err != nil || tag.RowsAffected() != 1 {
 		return errs.ErrUnavailable
 	}
-	if err := repository.auditRoleImage(ctx, tx, current, missing.projectID, "role_image.launch_build", "ROLE_IMAGE_RECIPE", recipe.Ref, "i18n:ROLE_IMAGE_RECIPE_CHANGED"); err != nil {
+	if err := repository.auditRoleImage(ctx, tx, worker, projectID, "role_image.launch_build", "ROLE_IMAGE_RECIPE", recipe.Ref, "i18n:ROLE_IMAGE_RECIPE_CHANGED"); err != nil {
 		return err
 	}
 	return repository.emitPlatformEventSnapshot(ctx, tx, current, "ROLE_IMAGE_RECIPE_CHANGED", recipe.ProjectRef, recipe.Ref, "i18n:ROLE_IMAGE_RECIPE_CHANGED", int64(recipe.Version), "")

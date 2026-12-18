@@ -733,10 +733,8 @@ LEFT JOIN LATERAL (
       AND artifact.admission_state = 'ACCEPTED'
       AND artifact.promotion_state = 'PROMOTED'
       AND artifact.promoted_reference <> ''
-      -- Передача устаревшего образа блокируется после точной проверки
-      -- привязки, чтобы уже принятая работа не зависла в очереди навсегда.
-      AND (artifact.signature_identity='platform-owned-bootstrap'
-           OR (artifact.role_runtime_contract_revision = $3 AND artifact.role_runtime_contract_sha256 = $4))
+      -- Устаревший образ попадёт только в подготовку под блокировкой узла.
+      -- Исполнение возможно после новой выборки с действующим контрактом.
     LIMIT 1
 ) role_image ON true
 CROSS JOIN LATERAL (

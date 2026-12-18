@@ -4,8 +4,8 @@ title: Идентификация и доступ
 type: domain
 status: approved
 owner: architect
-version: 1.3.1
-updated: 2026-10-26
+version: 1.4.0
+updated: 2026-12-18
 ---
 
 # Идентификация и доступ
@@ -96,8 +96,8 @@ Permission registry содержит отдельные разрешения б�
 | Permission | Exact target | Fresh re-auth | Дополнительный инвариант |
 |---|---|---|---|
 | `secret.reveal` | Secret version | обязательна | одноразовый reveal grant, `no-store`, значение возвращает только `secret-broker` |
-| `image.build` | RoleImage revision | обязательна | сборка только после policy/admission preview; permission не разрешает promotion |
-| `image.promote` | успешно собранная RoleImage revision | обязательна | точный digest, provenance и допустимый target registry |
+| `image.build` | Редакция рецепта | не требуется | Прямая команда требует права на рецепт. Платформа проверяет политику и каждую сборку. Подтверждение владельца не требуется |
+| `image.promote` | прямая публикация допущенной сборки | обязательна | точный digest, provenance и допустимый target registry |
 | `environment.privileged.manage` | RuntimeEnvironment revision | обязательна | effective resources, network и Kubernetes RBAC не превышают actor grants и installation admission policy |
 | `prompt.full.view` | Session/Turn/Prompt revision | обязательна | отдельный защищённый read без secret values и provider credentials |
 | `artifact.delete` | Artifact | не обязательна | только soft delete с отзывом новых binding и 30-дневным retention |
@@ -105,7 +105,14 @@ Permission registry содержит отдельные разрешения б�
 | `artifact.purge` | удалённый Artifact | обязательна | необратимое удаление object versions после impact preview |
 | `session.cancel` | Session или её active Turn | не обязательна | аварийная остановка остаётся доступной без step-up, но требует exact permission и server-owned lifecycle check |
 
-Fresh re-auth подтверждается OIDC-провайдером не ранее чем за пять минут до
+Запуск сотрудника не выдаёт пользователю `image.build` или `image.promote`.
+Для ранее опубликованной и закреплённой редакции сервер сам обновляет
+совместимость с контрактом исполнения. Сборка, допуск, публикация и применение
+идут без подтверждения владельца. Основание и границы такой операции
+описаны в [правилах обновления образов](images-supply-chain.md#обновление-при-запуске).
+Права на редактирование рецепта этим путём получить нельзя.
+
+Для операций, требующих повторного входа, Fresh re-auth подтверждается OIDC-провайдером не ранее чем за пять минут до
 операции и должен удовлетворять минимальным `acr`/`amr` permission policy.
 После callback `control-api-gateway` получает короткоживущий одноразовый action
 proof, связанный с browser session, Subject, permission, exact target, nonce и

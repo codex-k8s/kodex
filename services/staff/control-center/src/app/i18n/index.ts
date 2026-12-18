@@ -2722,8 +2722,8 @@ const ru = {
     saveAndBuild: "Сохранить и собрать",
     requestBuild: "Собрать",
     rebuild: "Пересобрать",
-    rebuildConfirm:
-      "Новая сборка заменит прежний результат. Незавершённая проверка прежнего образа будет отменена. Пересобрать образ?",
+    rebuildHint:
+      "Новая сборка заменит прежний результат. Незавершённая проверка прежнего образа будет отменена.",
     cancelBuild: "Остановить сборку",
     cancelBuildConfirm:
       "Остановить эту сборку? Рецепт образа останется доступен для повторной сборки.",
@@ -3039,7 +3039,8 @@ const ru = {
     attachmentEligibility: {
       AVAILABLE: "Вложения доступны.",
       TARGET_UNAVAILABLE: "Выбранная цель недоступна для запуска с вложениями.",
-      RUNTIME_NOT_READY: "Среда выполнения выбранной цели пока не готова.",
+      RUNTIME_NOT_READY:
+        "Вложения пока недоступны. Дождитесь готовности окружения или отправьте задание без файлов.",
       AGENT_CAPABILITY_REQUIRED:
         "Не всем исполнителям предоставлена возможность «Файлы».",
       SESSION_UNAVAILABLE: "Вложения для продолжения этой сессии недоступны.",
@@ -6452,7 +6453,8 @@ const en = {
     defaultApproval: "Default approval",
     externalPackages: "Packages from GitHub",
     otherRepository: "Repository outside the connection scope.",
-    explicitScope: "Select specific repositories and configure a service identity.",
+    explicitScope:
+      "Select specific repositories and configure a service identity.",
     requiresGitHub: "Select a GitHub connection for this package.",
     packageHelp:
       "Fill in the codex-k8s/kodex-integrations repository and file path. Select a GitHub connection and enter a reviewed commit.",
@@ -7559,8 +7561,8 @@ const en = {
     saveAndBuild: "Save and build",
     requestBuild: "Build",
     rebuild: "Rebuild",
-    rebuildConfirm:
-      "The new build will replace the previous result. Any unfinished admission check for the previous image will be cancelled. Rebuild the image?",
+    rebuildHint:
+      "The new build will replace the previous result. Any unfinished admission check for the previous image will be cancelled.",
     cancelBuild: "Stop build",
     cancelBuildConfirm:
       "Stop this build? The image recipe will remain available for another build.",
@@ -9127,7 +9129,8 @@ const en = {
       AVAILABLE: "Attachments are available.",
       TARGET_UNAVAILABLE:
         "The selected target is unavailable for a run with attachments.",
-      RUNTIME_NOT_READY: "The selected target runtime is not ready.",
+      RUNTIME_NOT_READY:
+        "Attachments are unavailable. Wait for the environment to be ready or submit the task without files.",
       AGENT_CAPABILITY_REQUIRED:
         "Some participants do not have the Files capability.",
       SESSION_UNAVAILABLE:

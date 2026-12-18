@@ -462,9 +462,9 @@ func (repository *Repository) readContinuationTargetSnapshot(ctx context.Context
 		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
 		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
 	}
-	var ready bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, contract).Scan(&ready); err != nil {
-		return failure(errs.ErrUnavailable)
+	ready, contractErr := repository.launchContractReady(ctx, tx, current.organizationID, candidate.ProjectID, agentRefs)
+	if contractErr != nil {
+		return failure(contractErr)
 	}
 	if !ready {
 		if readBlocker {

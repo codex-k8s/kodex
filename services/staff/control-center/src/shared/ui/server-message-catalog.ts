@@ -74,6 +74,10 @@ export const serverTokenTranslations = {
     "Подготовка образов. Исполнение начнётся автоматически.",
     "Preparing images. Execution will start automatically.",
   ],
+  RUNTIME_RECIPE_REFRESH_FAILED: [
+    "Не удалось обновить образ окружения. Запуск остановлен. Попросите администратора проверить сборку и допуск образа.",
+    "Could not update the environment image. The run stopped. Ask an administrator to check the build and image approval.",
+  ],
   RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE: [
     "Не удалось загрузить образ из реестра. Повторите запуск после восстановления доступа.",
     "The image could not be pulled from the registry. Retry the run when access is restored.",
@@ -388,13 +392,9 @@ export const serverTokenTranslations = {
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
   ],
-  ROLE_IMAGE_BUILD_PENDING: [
-    "Образ поставлен на сборку. Запуск не создан. Дождитесь допуска образа и обновления окружения, затем запустите задачу снова.",
-    "The image build is pending. No run was created. Wait for image approval and the environment update, then start the task again.",
-  ],
   ROLE_IMAGE_REVIEW_REQUIRED: [
-    "Запуск не создан. Проверьте сборку и допуск образа, затем обновите окружение.",
-    "No run was created. Check the image build and approval, then update the environment.",
+    "Запуск не создан. Попросите администратора проверить сборку и допуск образа.",
+    "No run was created. Ask an administrator to check the build and image approval.",
   ],
   WORKSPACE_SNAPSHOT_FAILED: [
     "Не удалось сохранить снимок рабочей области. История доступна. Для продолжения откройте новый чат.",

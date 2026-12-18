@@ -5,11 +5,13 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	domainerrs "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	roleimagerepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/roleimage"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	roleimageservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/roleimage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
@@ -17,12 +19,12 @@ import (
 )
 
 // testRoleImageApplicationAccess drives the disposable owner/service access scenario from project
-// creation through metadata-only viewing, exact build/source roles, source edits and
+// creation through metadata-only viewing, exact build rights without a fresh login, edits and
 // archive/restore/build cancellation. It checks signed project scope, cursor actor/filter binding,
 // literal search and source redaction before and after revocation, including receipt replay and
 // managed history; worker claim and restored-image impact are separate explicit steps.
 // testRoleImageApplicationAccess проводит сценарий доступа через owner/service в disposable БД: от
-// создания проекта до чтения одних metadata, точных build/source roles, правок source и
+// создания проекта до чтения метаданных, точного права сборки без повторного входа, правок и
 // archive/restore/build cancellation. Проверяет signed project scope, привязку cursor к
 // actor/filter, буквальный поиск и скрытие source до и после отзыва полномочий, включая receipt
 // replay и managed history; worker claim и impact восстановленного образа проверяются отдельными
@@ -132,8 +134,8 @@ func testRoleImageApplicationAccess(t *testing.T, ctx context.Context, repositor
 	if listed.SourceAvailable || listed.Input.Dockerfile != "" || listed.Input.InstallationBlock != "" {
 		t.Fatal("metadata viewer received recipe source")
 	}
-	copyVersion := int64(created.Recipe.Version)
-	if _, err := service.Execute(ctx, command.Command{Kind: command.CopyRoleImageConfiguration, Principal: candidate, Mutation: value.Mutation{IdempotencyKey: "cfg-copy-source-denied", ExpectedVersion: &copyVersion}, Payload: command.ManagedConfigurationInput{RecipeRef: created.Recipe.Ref, ProjectRef: project.Ref, Name: "Forbidden source copy"}}); !errors.Is(err, domainerrs.ErrForbidden) && !errors.Is(err, domainerrs.ErrNotFound) {
+	createdVersion := int64(created.Recipe.Version)
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CopyRoleImageConfiguration, Principal: candidate, Mutation: value.Mutation{IdempotencyKey: "cfg-copy-source-denied", ExpectedVersion: &createdVersion}, Payload: command.ManagedConfigurationInput{RecipeRef: created.Recipe.Ref, ProjectRef: project.Ref, Name: "Forbidden source copy"}}); !errors.Is(err, domainerrs.ErrForbidden) && !errors.Is(err, domainerrs.ErrNotFound) {
 		t.Fatalf("metadata viewer copied private source: %v", err)
 	}
 	filtered, _, filteredTotal, err := repository.List(ctx, roleImageCandidate, roleimagerepo.Filter{ProjectRef: project.Ref, Query: "Application RBAC", State: "ACTIVE", Page: query.Page{Size: 1}})
@@ -185,6 +187,22 @@ func testRoleImageApplicationAccess(t *testing.T, ctx context.Context, repositor
 		Name: "Denied image", Mutation: roleImageTestMutation("role-image-access-denied-create", "CREATE", nil),
 	}); !errors.Is(err, domainerrs.ErrNotFound) {
 		t.Fatalf("viewer created role image without image.build: %v", err)
+	}
+
+	catalog, _ := promotionComponentCatalog(t)
+	images, err := roleimageservice.New(repository, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builder := candidate
+	builder.Permission = "platform.role-images.recipes.manage"
+	builder.CredentialAuthenticatedAt = time.Now().UTC().Add(-30 * time.Minute)
+	buildRequest := roleimagerepo.ManageInput{
+		Principal: builder, Action: "REQUEST_BUILD", ProjectRef: project.Ref, RecipeRef: created.Recipe.Ref,
+		Mutation: value.Mutation{IdempotencyKey: "role-image-access-request-build", ExpectedVersion: &createdVersion},
+	}
+	if _, err := images.Manage(ctx, buildRequest); !errors.Is(err, domainerrs.ErrNotFound) {
+		t.Fatalf("viewer requested a build without image.build: %v", err)
 	}
 
 	builderRole := createRoleImageAccessRole(t, ctx, service, owner, "role-image-builder-role", "Exact role image builder", []string{"image.build"}, []string{"RESOURCE_INSTANCE"})
@@ -254,10 +272,8 @@ func testRoleImageApplicationAccess(t *testing.T, ctx context.Context, repositor
 		t.Fatalf("project restoration replay changed immutable source: %v", err)
 	}
 	buildVersion := int64(restored.Recipe.Version)
-	requested, err := repository.Manage(ctx, roleimagerepo.ManageInput{
-		Principal: roleImageCandidate, Action: "REQUEST_BUILD", ProjectRef: project.Ref, RecipeRef: current.Ref,
-		Mutation: roleImageTestMutation("role-image-access-request-build", "REQUEST_BUILD", &buildVersion),
-	})
+	buildRequest.Mutation.ExpectedVersion = &buildVersion
+	requested, err := images.Manage(ctx, buildRequest)
 	if err != nil || requested.Build == nil {
 		t.Fatalf("exact builder request build failed: result=%#v err=%v", requested, err)
 	}
@@ -303,10 +319,7 @@ func testRoleImageApplicationAccess(t *testing.T, ctx context.Context, repositor
 		Payload:  command.AccessBindingInput{BindingRef: sourceBinding.Ref}}); err != nil {
 		t.Fatalf("revoke image source authority: %v", err)
 	}
-	replayed, err := repository.Manage(ctx, roleimagerepo.ManageInput{
-		Principal: roleImageCandidate, Action: "REQUEST_BUILD", ProjectRef: project.Ref, RecipeRef: current.Ref,
-		Mutation: roleImageTestMutation("role-image-access-request-build", "REQUEST_BUILD", &buildVersion),
-	})
+	replayed, err := images.Manage(ctx, buildRequest)
 	if err != nil || replayed.Build == nil || replayed.Build.Ref != requested.Build.Ref || replayed.Build.SourceAvailable || replayed.Build.Dockerfile != "" || replayed.Recipe.SourceAvailable || replayed.Recipe.Input.InstallationBlock != "" {
 		t.Fatalf("build receipt replay did not recheck source authority: %v", err)
 	}

@@ -351,6 +351,7 @@ async function mountBuildCommands(candidate?: RoleImageArtifact) {
     builds: { [recipe.ref]: [build] as RoleImageBuild[] },
     artifacts: { [recipe.ref]: candidate },
     promotionReceipts: {} as Record<string, RoleImagePromotionReceipt>,
+    mutating: false,
     promote: vi.fn().mockResolvedValue(undefined),
     command: vi.fn().mockResolvedValue(undefined),
     loadSupportingCatalogs: vi.fn().mockResolvedValue(undefined),
@@ -565,6 +566,7 @@ describe("явная пересборка образа", () => {
       recipe.nextActions = ["REQUEST_BUILD"];
       const html = await summary();
       expect(html).toContain(i18n.global.t("roleImages.rebuild"));
+      expect(html).toContain(i18n.global.t("roleImages.rebuildHint"));
       expect(html).not.toMatch(/<button[^>]*button--primary[^>]*disabled/);
     },
   );
@@ -574,27 +576,18 @@ describe("явная пересборка образа", () => {
     expect(html).toContain(i18n.global.t("roleImages.requestBuild"));
     expect(html).not.toContain(i18n.global.t("roleImages.rebuild"));
   });
-  it("пересборка требует один styled confirmation; отмена не вызывает command", async () => {
+  it("пересборка сразу отправляет одну команду без подтверждения", async () => {
     recipe.nextActions = ["REQUEST_BUILD"];
     const { store, setup } = await mountBuildCommands();
     const pending = setup.requestBuild();
-    expect(confirmationState.open).toBe(true);
-    expect(confirmationState.message).toBe(
-      i18n.global.t("roleImages.rebuildConfirm"),
-    );
-    expect(store.command).not.toHaveBeenCalled();
-    await setup.requestBuild();
-    resolveConfirmation(false);
-    await pending;
-    expect(store.command).not.toHaveBeenCalled();
-    const confirmed = setup.requestBuild();
-    resolveConfirmation(true);
-    await confirmed;
+    expect(confirmationState.open).toBe(false);
     expect(store.command).toHaveBeenCalledExactlyOnceWith(
       propsScope(),
       recipe,
       "REQUEST_BUILD",
     );
+    await pending;
+    expect(store.promote).not.toHaveBeenCalled();
   });
   it("первая сборка не требует подтверждения", async () => {
     recipe.nextActions = ["REQUEST_BUILD"];
@@ -604,34 +597,20 @@ describe("явная пересборка образа", () => {
     expect(confirmationState.open).toBe(false);
     expect(store.command).toHaveBeenCalledTimes(1);
   });
-  it("активная попытка или отсутствие nextAction не открывает confirmation и не вызывает command", async () => {
-    const { store, setup } = await mountBuildCommands();
-    await setup.requestBuild();
-    recipe.nextActions = ["REQUEST_BUILD"];
-    store.builds[recipe.ref] = [{ ...build, stage: "SOLVING" }];
-    await setup.requestBuild();
-    expect(confirmationState.open).toBe(false);
-    expect(store.command).not.toHaveBeenCalled();
-  });
-  it.each(["recipe", "build", "scope", "active", "permission"] as const)(
-    "изменение %s во время confirmation не подтверждает другой запрос",
+  it.each(["scope", "active", "permission", "mutating"] as const)(
+    "блокирует пересборку при изменении состояния до нажатия кнопки (%s)",
     async (change) => {
       recipe.nextActions = ["REQUEST_BUILD"];
       const { store, props, setup } = await mountBuildCommands();
-      const pending = setup.requestBuild();
-      expect(confirmationState.open).toBe(true);
-      const currentRecipe = store.recipes[recipe.ref];
-      const currentBuild = store.builds[recipe.ref]?.[0];
-      if (!currentRecipe || !currentBuild)
-        throw new Error("Synthetic build identity is unavailable");
-      if (change === "recipe") currentRecipe.version += 1;
-      if (change === "build") currentBuild.version += 1;
       if (change === "scope")
         props.organizationScope.organizationRef = "org_foreign";
-      if (change === "active") currentBuild.stage = "SOLVING";
-      if (change === "permission") currentRecipe.nextActions = [];
-      resolveConfirmation(true);
-      await pending;
+      if (change === "active")
+        store.builds[recipe.ref] = [{ ...build, stage: "SOLVING" }];
+      if (change === "permission")
+        store.recipes[recipe.ref] = { ...recipe, nextActions: [] };
+      if (change === "mutating") store.mutating = true;
+      await setup.requestBuild();
+      expect(confirmationState.open).toBe(false);
       expect(store.command).not.toHaveBeenCalled();
     },
   );

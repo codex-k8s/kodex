@@ -31,7 +31,7 @@ import {
 } from "@/features/new-run/api";
 import LaunchImageNotice from "@/features/new-run/components/LaunchImageNotice.vue";
 import {
-  launchImageReason,
+  requiresImageReview,
   useLaunchImageRefresh,
 } from "@/features/new-run/launch-image";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
@@ -500,7 +500,7 @@ const attachmentEligibility = ref<RunAttachmentEligibility>();
 const attachmentEligibilityBusy = ref(false);
 const attachmentEligibilityProblem = ref<AppProblem>();
 const attachmentEligibilityReload = ref(0);
-const imageReason = computed(() => launchImageReason(problem.value));
+const imageReviewRequired = computed(() => requiresImageReview(problem.value));
 let imageContextVersion = 0;
 watch(
   [
@@ -514,13 +514,13 @@ watch(
   ],
   () => {
     imageContextVersion++;
-    if (imageReason.value) problem.value = undefined;
+    if (imageReviewRequired.value) problem.value = undefined;
   },
   { flush: "sync" },
 );
 useLaunchImageRefresh(
   () =>
-    imageReason.value && canLaunch.value && launchOwner()
+    imageReviewRequired.value && canLaunch.value && launchOwner()
       ? projectRef.value
       : undefined,
   () => form.targetRef,
@@ -922,7 +922,7 @@ async function submit(): Promise<void> {
   } catch (error) {
     if (current()) {
       const failure = asProblem(error);
-      if (!launchImageReason(failure) || imageContext === imageContextVersion)
+      if (!requiresImageReview(failure) || imageContext === imageContextVersion)
         problem.value = failure;
     }
   } finally {
@@ -1555,8 +1555,7 @@ watch(
               />
             </section>
             <LaunchImageNotice
-              v-if="imageReason"
-              :reason="imageReason"
+              v-if="imageReviewRequired"
               :project-ref="projectRef"
               :agent="
                 form.targetType === 'AGENT'

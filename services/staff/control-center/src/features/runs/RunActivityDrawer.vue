@@ -347,7 +347,10 @@ watch(
     </div>
     <p v-else-if="notStarted" class="run-activity-drawer__empty" role="status">
       {{
-        launchNotice?.imageRejection
+        launchNotice?.imageFailure ||
+        (activeRun?.state === "QUEUED" &&
+          activeRun.queueReason === "PREPARING_IMAGES" &&
+          launchNotice?.runRef === activeRun.ref)
           ? launchNotice.text
           : $t("runs.activityNotStarted")
       }}

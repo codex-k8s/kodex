@@ -13,7 +13,7 @@ WITH graph AS MATERIALIZED (
     SET state = CASE WHEN materialization_state='PLANNED' THEN 'CANCELLED'
                      WHEN id = @failed_node_id::uuid OR type = 'ROOT_PROCESS' THEN 'FAILED'
                      ELSE 'CANCELLED' END,
-        safe_error_code = @safe_error_code, safe_error_message = '', next_actions = '{}',
+        safe_error_code = @safe_error_code, safe_error_message = '', progress_summary = '', next_actions = '{}',
         finished_at = clock_timestamp(), version = version + 1
     WHERE run_id IN (SELECT id FROM graph) AND state IN ('PLANNED', 'QUEUED', 'RUNNING', 'WAITING')
     RETURNING ref, state

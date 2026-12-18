@@ -224,16 +224,7 @@ func (repository *Repository) resolveAttachmentLaunchTarget(ctx context.Context,
 // attachmentRuntimeContractReady проверяет всех целевых агентов относительно настроенных
 // role-runtime contract revision/digest и default image через отдельный авторитетный SQL.
 func (repository *Repository) attachmentRuntimeContractReady(ctx context.Context, tx pgx.Tx, organizationID, projectID string, refs []string) (bool, error) {
-	var ready bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
-		"organization_id": organizationID, "project_id": projectID, "agent_refs": refs,
-		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
-		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
-		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}).Scan(&ready); err != nil {
-		return false, errs.ErrUnavailable
-	}
-	return ready, nil
+	return repository.launchContractReady(ctx, tx, organizationID, projectID, refs)
 }
 
 // attachmentAgentsAllowed requires the artifact capability for the exact tenant/project agent list

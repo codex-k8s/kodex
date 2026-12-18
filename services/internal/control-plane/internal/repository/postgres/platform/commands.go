@@ -164,13 +164,7 @@ func (repository *Repository) Execute(ctx context.Context, input command.Command
 		return command.Result{}, err
 	}
 	if !expiredExecution {
-		outcome, err = repository.applyWithLaunchPreparation(ctx, tx, scope, input)
-		if errors.Is(err, errs.ErrLaunchImageBuilding) {
-			if commitErr := tx.Commit(ctx); commitErr != nil {
-				return command.Result{}, errs.ErrUnavailable
-			}
-			return command.Result{}, err
-		}
+		outcome, err = repository.applyCommand(ctx, tx, scope, input)
 	}
 	if err != nil {
 		return command.Result{}, err
@@ -2065,12 +2059,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		personalLaunchTargets(targetAgentRefs, personalWorkflow), personalLaunchContext{source: source, sessionRef: payload.SessionRef, targetType: payload.Target.Type, targetRef: payload.Target.Ref}); err != nil {
 		return commandOutcome{}, err
 	}
-	runtimeContractReady, err := repository.launchContractReady(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+	runtimeContractReady, err := repository.installedContractReady(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("validate run runtime contract: %w", err)
-	}
-	if !runtimeContractReady && (source != "CONTROL_CENTER" || input.Principal.CallerWorkload != "control-api-gateway") {
-		return commandOutcome{}, errs.ErrConflict
 	}
 	attachmentKind := "RUN_INPUT"
 	if payload.Target.Type == "WORKFLOW" {
@@ -2144,7 +2135,18 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		return commandOutcome{}, err
 	}
 	if !runtimeContractReady {
-		return commandOutcome{}, &launchImageRequired{projectID: projectID, projectRef: payload.ProjectRef, agents: targetAgentRefs}
+		targets, err := repository.refreshableLaunchTargets(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if len(targets) == 0 {
+			return commandOutcome{}, errs.ErrConflict
+		}
+		for _, target := range targets {
+			if err := repository.prepareLaunchImage(ctx, tx, scope, projectID, payload.ProjectRef, target, nil); err != nil {
+				return commandOutcome{}, err
+			}
+		}
 	}
 	runRef, _ := newRef("run")
 	title := strings.TrimSpace(payload.Title)

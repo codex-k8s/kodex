@@ -112,7 +112,7 @@ func TestWriteRPCProblemMapsTrustedResourceInUseReason(t *testing.T) {
 // получает точную неповторяемую ошибку только для доверенной причины без метаданных.
 func TestWriteRPCProblemMapsWorkspaceSnapshotOnlyFromClosedPrecondition(t *testing.T) {
 	t.Parallel()
-	for _, reason := range []string{workspaceSnapshotFailedReason, launchImageBuildingReason, launchImageReviewReason} {
+	for _, reason := range []string{workspaceSnapshotFailedReason, launchImageReviewReason} {
 		for _, test := range []struct {
 			name, domain, wantCode string
 			metadata               map[string]string

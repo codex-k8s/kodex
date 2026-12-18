@@ -110,31 +110,50 @@ const chatServiceTools = new Set([
 export interface RunChatNotice {
   runRef: string;
   text: string;
-  imageRejection?: Pick<Run, "version" | "attempt">;
+  imageFailure?: Pick<Run, "version" | "attempt"> & { code: ImageFailureCode };
 }
 
-export const imageRejectionCode = "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED";
+const imageFailureCodes = [
+  "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  "RUNTIME_RECIPE_REFRESH_FAILED",
+] as const;
+type ImageFailureCode = (typeof imageFailureCodes)[number];
+
+export function isImageFailureCode(code?: string): code is ImageFailureCode {
+  return imageFailureCodes.some((candidate) => candidate === code);
+}
 
 // HTTP уже может содержать перевод шлюза, тогда как поток передаёт ключ.
 // Меняем только точную служебную сводку. Текст сотрудника остаётся авторским.
-const imageRejectionSummaries = new Set<string>([
-  imageRejectionCode,
-  `i18n:${imageRejectionCode}`,
-  ...serverTokenTranslations[imageRejectionCode],
-  "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
-  "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+const imageFailureSummaries = new Map<string, ImageFailureCode>([
+  [
+    "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
+    "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  ],
+  [
+    "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+    "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  ],
 ]);
+for (const code of imageFailureCodes) {
+  imageFailureSummaries.set(code, code);
+  imageFailureSummaries.set(`i18n:${code}`, code);
+  for (const text of serverTokenTranslations[code])
+    imageFailureSummaries.set(text, code);
+}
 
-export function isImageRejection(item: RunActivityItem): boolean {
+export function chatImageFailureCode(
+  item: RunActivityItem,
+): ImageFailureCode | undefined {
   const failure = item.graphFailure;
-  return Boolean(
-    failure &&
-    (failure.code === undefined || failure.code === imageRejectionCode) &&
+  if (!failure || !item.summary) return;
+  const code = imageFailureSummaries.get(item.summary);
+  if (
+    (failure.code === undefined || failure.code === code) &&
     (item.executionSafeErrorCode === undefined ||
-      item.executionSafeErrorCode === imageRejectionCode) &&
-    item.summary &&
-    imageRejectionSummaries.has(item.summary),
-  );
+      item.executionSafeErrorCode === code)
+  )
+    return code;
 }
 
 // Один отказ до начала исполнения закрывает узел, корень и запуск.
@@ -142,11 +161,10 @@ export function isImageRejection(item: RunActivityItem): boolean {
 export function distinctChatFailures<T extends RunActivityItem>(
   entries: T[],
 ): T[] {
-  const items = entries.map((item) =>
-    isImageRejection(item)
-      ? { ...item, summary: `i18n:${imageRejectionCode}` }
-      : item,
-  );
+  const items = entries.map((item) => {
+    const code = chatImageFailureCode(item);
+    return code ? { ...item, summary: `i18n:${code}` } : item;
+  });
   const runs = new Set<string>();
   const attempts = new Set<string>();
   const runKey = (item: T) =>
@@ -173,8 +191,8 @@ export function distinctChatFailures<T extends RunActivityItem>(
     )
       continue;
     const imageFailure =
-      item.executionSafeErrorCode === imageRejectionCode &&
-      item.summary === `i18n:${imageRejectionCode}`;
+      isImageFailureCode(item.executionSafeErrorCode) &&
+      item.summary === `i18n:${item.executionSafeErrorCode}`;
     if (
       item.executionNodeType === "AGENT_EXECUTION" &&
       (item.executionSafeErrorCode === "RUNTIME_INPUT_INVALID" || imageFailure)

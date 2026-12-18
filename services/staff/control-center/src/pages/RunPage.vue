@@ -100,7 +100,7 @@ import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import {
   decodeRunChatReadingPosition,
-  imageRejectionCode,
+  isImageFailureCode,
   type RunChatNotice,
 } from "@/features/runs/run-activity";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
@@ -226,7 +226,9 @@ const queueMessage = computed(() =>
 const runSubtitle = computed(
   () =>
     safeRuntimeText(queueMessage.value) ??
-    safeRuntimeText(run.value?.currentActivity) ??
+    (run.value?.state === "FAILED"
+      ? undefined
+      : safeRuntimeText(run.value?.currentActivity)) ??
     run.value?.target.displayName,
 );
 const presentedGraph = computed(() =>
@@ -239,7 +241,10 @@ const presentedGraph = computed(() =>
             safeRuntimeText(node.role) ??
             translator.t(`runs.nodeTypes.${node.type}`),
           inputSummary: safeRuntimeText(node.inputSummary),
-          progressSummary: safeRuntimeText(node.progressSummary),
+          progressSummary:
+            node.state === "FAILED" && isImageFailureCode(node.safeErrorCode)
+              ? serverMessage(`i18n:${node.safeErrorCode}`)
+              : safeRuntimeText(node.progressSummary),
         })),
         edges: graph.value.edges.map((edge) => ({
           ...edge,
@@ -650,7 +655,7 @@ const imageFailureNotice = computed<RunChatNotice | undefined>(() => {
     !fullChat.value ||
     chatDebug.value ||
     current?.state !== "FAILED" ||
-    current.safeErrorCode !== imageRejectionCode ||
+    !isImageFailureCode(current.safeErrorCode) ||
     (chatHeader.value?.execution?.run.ref !== current.ref &&
       (logicalChat.value ||
         selectedChatSessionRef.value ||
@@ -659,14 +664,34 @@ const imageFailureNotice = computed<RunChatNotice | undefined>(() => {
     return;
   return {
     runRef: current.ref,
-    text: serverMessage(`i18n:${imageRejectionCode}`),
-    imageRejection: { version: current.version, attempt: current.attempt },
+    text: serverMessage(`i18n:${current.safeErrorCode}`),
+    imageFailure: {
+      code: current.safeErrorCode,
+      version: current.version,
+      attempt: current.attempt,
+    },
   };
 });
 const launchNotice = computed(() => {
   if (imageFailureNotice.value) return imageFailureNotice.value;
   const current = actionRun.value;
-  if (!fullChat.value || !current) return;
+  if (!fullChat.value) return;
+  // До загрузки истории показываем очередь только для открытого запуска.
+  // Доступность команд по-прежнему определяется снимком всей работы.
+  if (!current) {
+    const anchor = run.value;
+    if (
+      !anchor ||
+      logicalChat.value ||
+      logicalChatProblem.value ||
+      selectedChatSessionRef.value ||
+      graphChatNodeRef.value ||
+      anchor.queueReason !== "PREPARING_IMAGES"
+    )
+      return;
+    const text = safeRuntimeText(queueMessage.value);
+    return text ? { runRef: anchor.ref, text } : undefined;
+  }
   const text =
     chatQueueMessage.value ??
     safeRuntimeText(runtimeStartupMessage(current, actionNodes.value));

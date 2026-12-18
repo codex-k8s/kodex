@@ -23,7 +23,6 @@ function renderNotice(vnode: VNode): Promise<string> {
       messages: {
         ru: {
           serverMessages: {
-            ROLE_IMAGE_BUILD_PENDING: "Образ поставлен на сборку",
             ROLE_IMAGE_REVIEW_REQUIRED: "Проверьте сборку",
           },
           common: {
@@ -40,27 +39,21 @@ function renderNotice(vnode: VNode): Promise<string> {
 }
 
 describe("ProblemNotice", () => {
-  it.each([
-    ["ROLE_IMAGE_BUILD_PENDING", "Образ поставлен на сборку"],
-    ["ROLE_IMAGE_REVIEW_REQUIRED", "Проверьте сборку"],
-  ])(
-    "поясняет отказ запуска %s без автоматического повтора",
-    async (code, message) => {
-      const problem = new AppProblem({
-        status: 409,
-        code,
-        retryable: false,
-        kind: "conflict",
-        title: "Скрыто",
-      });
-      const html = await renderNotice(
-        h(ProblemNotice, { problem, onRetry: vi.fn() }),
-      );
-      expect(html).toContain(message);
-      expect(html).not.toContain("Скрыто");
-      expect(html).not.toContain("Повторить");
-    },
-  );
+  it("поясняет отказ запуска до проверки образа без автоматического повтора", async () => {
+    const problem = new AppProblem({
+      status: 409,
+      code: "ROLE_IMAGE_REVIEW_REQUIRED",
+      retryable: false,
+      kind: "conflict",
+      title: "Скрыто",
+    });
+    const html = await renderNotice(
+      h(ProblemNotice, { problem, onRetry: vi.fn() }),
+    );
+    expect(html).toContain("Проверьте сборку");
+    expect(html).not.toContain("Скрыто");
+    expect(html).not.toContain("Повторить");
+  });
 
   it("отличает используемый объект от конфликта версии", async () => {
     const html = await renderNotice(

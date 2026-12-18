@@ -1,6 +1,5 @@
 export const launchImageMessages = {
   ru: {
-    pending: "При отправке образ ещё собирался. Запуск не создан.",
     review: "Для запуска нужна проверка образа. Запуск не создан.",
     draft: "Черновик остался в форме. Отправьте его вручную после проверки.",
     action:
@@ -22,7 +21,6 @@ export const launchImageMessages = {
     catalog: "Образы проекта",
   },
   en: {
-    pending: "An image build was pending at submission. No run was created.",
     review: "The image requires review. No run was created.",
     draft: "Your draft remains in the form. Submit it manually after checking.",
     action:

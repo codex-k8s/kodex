@@ -15,7 +15,6 @@ import type {
 import { launchImageHint, projectAgentImage } from "../launch-image";
 
 const props = defineProps<{
-  reason: "pending" | "review";
   projectRef: string;
   agent?: Agent;
   workflowRevision?: string;
@@ -104,7 +103,7 @@ const recipeLink = computed(() => {
 
 <template>
   <section class="panel stack">
-    <strong>{{ t(`launchImage.${reason}`) }}</strong>
+    <strong>{{ t("launchImage.review") }}</strong>
     <p role="status">{{ t(`launchImage.${hint}`) }}</p>
     <p v-if="hint === 'blocked' || hint === 'unknown'">
       {{ t("launchImage.action") }}

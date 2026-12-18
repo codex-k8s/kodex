@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"reflect"
 	"sort"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -20,7 +21,7 @@ import (
 // окружение с артефактом плана, сохраняя values, secret revision pins, tools и policy. Записывает
 // событие окружения и точный managed binding в транзакции вызывающего метода, проверяет
 // возвращённые связи; commit и перепривязку агентов не выполняет.
-func (r *Repository) publishRoleImageEnvironment(ctx context.Context, tx pgx.Tx, s scope, input command.Command, row roleImageImpactRow, item entity.RoleImageImpactItem, expected int64, projectID string) (entity.RuntimeEnvironmentSet, error) {
+func (r *Repository) publishRoleImageEnvironment(ctx context.Context, tx pgx.Tx, s scope, input command.Command, row roleImageImpactRow, item entity.RoleImageImpactItem, expected int64, projectID string, automatic bool) (entity.RuntimeEnvironmentSet, error) {
 	plan := row.public
 	var empty entity.RuntimeEnvironmentSet
 	if _, _, err := r.environmentImpactTarget(ctx, tx, s, item.EnvironmentRef, item.SourceVersionRef); err != nil {
@@ -51,6 +52,19 @@ func (r *Repository) publishRoleImageEnvironment(ctx context.Context, tx pgx.Tx,
 	}
 	if source.Ref != item.SourceVersionRef || source.Digest != item.SourceVersionDigest || source.Image.RecipeRef != plan.RecipeRef || source.Image.ArtifactRef == plan.ArtifactRef {
 		return empty, errs.ErrConflict
+	}
+	// Another waiting agent may already have published this replacement. Never overwrite a
+	// newer environment or inherit unrelated edits made while the image was being built.
+	// Другой ожидающий сотрудник мог уже опубликовать замену. Не затираем более новую
+	// версию и не переносим посторонние правки, сделанные во время сборки.
+	if automatic && environment.CurrentVersion.Ref != source.Ref {
+		live := environment.CurrentVersion
+		if live.Image.ArtifactRef != plan.ArtifactRef || !reflect.DeepEqual(live.Values, source.Values) ||
+			!reflect.DeepEqual(live.Tools, source.Tools) || !reflect.DeepEqual(live.SecretDescriptors, source.SecretDescriptors) ||
+			!reflect.DeepEqual(live.Policy, source.Policy) {
+			return empty, errs.ErrVersionMismatch
+		}
+		return environment, nil
 	}
 	secrets := make([]entity.RuntimeSecretBinding, 0, len(source.SecretDescriptors))
 	for _, secret := range source.SecretDescriptors {
@@ -101,7 +115,7 @@ func (r *Repository) publishRoleImageEnvironment(ctx context.Context, tx pgx.Tx,
 // environment version дальше. Сохраняет все item outcomes, завершает план и обновляет set OCC во
 // внешней транзакции; финальные commit и command receipt принадлежат вызывающему методу, прежнее
 // игнорирование rollback errors сохранено.
-func (r *Repository) applyRoleImageImpact(ctx context.Context, tx pgx.Tx, s scope, set managedSet, input command.Command) (commandOutcome, error) {
+func (r *Repository) applyRoleImageImpact(ctx context.Context, tx pgx.Tx, s scope, set managedSet, input command.Command, automatic bool) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.ManagedConfigurationInput)
 	if !ok || payload.PlanRef == "" || len(payload.Consumers) > 0 || len(payload.SelectedItemRefs) > maximumRoleImageImpactItems {
 		return commandOutcome{}, errs.ErrInvalid
@@ -163,7 +177,7 @@ func (r *Repository) applyRoleImageImpact(ctx context.Context, tx pgx.Tx, s scop
 		if err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
-		created, applyErr := r.publishRoleImageEnvironment(ctx, batch, s, input, row, source, expected, set.projectID)
+		created, applyErr := r.publishRoleImageEnvironment(ctx, batch, s, input, row, source, expected, set.projectID, automatic)
 		if applyErr != nil {
 			_ = batch.Rollback(ctx)
 			outcome := secretDraftImpactError(applyErr)

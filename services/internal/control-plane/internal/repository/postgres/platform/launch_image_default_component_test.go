@@ -83,7 +83,7 @@ func TestLaunchImageContractRefreshComponent(t *testing.T) {
 		{command.AddSessionTurn, owner, nil, command.SessionTurnInput{SessionRef: task.SessionRef, RunRef: task.Ref, Task: "Continue after readiness"}},
 	} {
 		result, err := service.Execute(ctx, command.Command{Kind: test.kind, Principal: test.actor, Mutation: value.Mutation{IdempotencyKey: "contract-denied-" + string(test.kind), ExpectedVersion: test.version}, Payload: test.input})
-		if !errors.Is(err, errs.ErrConflict) || errors.Is(err, errs.ErrLaunchImageBuilding) || result.Run != nil {
+		if !errors.Is(err, errs.ErrConflict) || result.Run != nil {
 			t.Fatalf("%s admitted an outdated contract: %v", test.kind, err)
 		}
 	}

@@ -30,6 +30,8 @@ INTERNAL:
   other: Internal error
 RUNTIME_PREPARING_IMAGES:
   other: "Preparing images. Execution will start automatically."
+RUNTIME_RECIPE_REFRESH_FAILED:
+  other: "Could not update the environment image. The run stopped. Ask an administrator to check the build and image approval."
 RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
   other: "The image could not be pulled from the registry. Retry the run when access is restored."
 RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:

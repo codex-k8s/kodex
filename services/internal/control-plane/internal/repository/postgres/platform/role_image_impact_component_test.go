@@ -272,6 +272,13 @@ func promoteComponentImage(t *testing.T, ctx context.Context, r *Repository, ima
 	if _, err := images.Promote(ctx, roleimagerepo.PromotionRequestInput{Principal: owner, Mutation: value.Mutation{IdempotencyKey: "role-impact-promote-" + target.Ref, ExpectedVersion: &version}, RecipeRef: recipe.Ref, ArtifactRef: target.Ref, ExpectedProvenanceSHA256: target.ProvenanceSHA256}); err != nil {
 		t.Fatal(err)
 	}
+	completeComponentPromotion(t, ctx, r, images, owner, target)
+}
+
+// completeComponentPromotion exercises worker fences after either manual or automatic submission.
+// completeComponentPromotion проверяет выдачу полномочий после ручной либо автоматической постановки.
+func completeComponentPromotion(t *testing.T, ctx context.Context, r *Repository, images *roleimageservice.Service, owner value.Principal, target entity.ImageArtifact) {
+	t.Helper()
 	worker := owner
 	worker.CallerWorkload = "image-promotion"
 	worker.Permission = "platform.role-images.promotion.claim"

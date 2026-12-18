@@ -13,7 +13,10 @@ import RunPage from "@/pages/RunPage.vue";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem } from "@/shared/api/problem";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
-import { runActivityFixture } from "@/test-utils/run-activity-fixture";
+import {
+  runActivityFixture,
+  runActivityNodeFixture,
+} from "@/test-utils/run-activity-fixture";
 
 beforeAll(() => {
   vi.stubGlobal("window", {
@@ -26,12 +29,21 @@ beforeAll(() => {
 
 afterAll(() => vi.unstubAllGlobals());
 
-it("показывает отказ проверки образа в чате до загрузки истории", async () => {
+it.each([
+  "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  "RUNTIME_RECIPE_REFRESH_FAILED",
+  "RUNTIME_PREPARING_IMAGES",
+] as const)("показывает %s в чате до загрузки истории", async (code) => {
   const pinia = createPinia();
-  const run = runActivityFixture({ activitySummary: "", lastEventSequence: 3 });
-  const safeErrorCode = "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED";
+  const run = runActivityFixture({
+    activitySummary: "",
+    lastEventSequence: 3,
+  });
   const platform = usePlatformStore(pinia);
-  platform.runs[run.ref] = { ...run, state: "FAILED", safeErrorCode };
+  platform.runs[run.ref] =
+    code === "RUNTIME_PREPARING_IMAGES"
+      ? { ...run, state: "QUEUED", queueReason: "PREPARING_IMAGES" }
+      : { ...run, state: "FAILED", safeErrorCode: code };
   platform.graphs[run.ref] = {
     runRef: run.ref,
     revision: run.graphRevision,
@@ -49,12 +61,55 @@ it("показывает отказ проверки образа в чате д
     .use(pinia)
     .use(router)
     .use(
+      createI18n({
+        legacy: false,
+        locale: "ru",
+        messages: { ru: messages() },
+      }),
+    );
+  const html = await renderToString(app);
+  const text = serverTokenTranslations[code][0];
+  expect(html.split(text)).toHaveLength(2);
+  expect(html.slice(html.indexOf("run-activity-drawer__body"))).toContain(text);
+});
+
+it("убирает обещание автоматического старта из графа после ошибки сборки", async () => {
+  const pinia = createPinia();
+  const platform = usePlatformStore(pinia);
+  const run = runActivityFixture({ activitySummary: "", lastEventSequence: 3 });
+  const node = runActivityNodeFixture(run.ref);
+  const failure = {
+    state: "FAILED",
+    safeErrorCode: "RUNTIME_RECIPE_REFRESH_FAILED",
+  } as const;
+  const waiting = "i18n:RUNTIME_PREPARING_IMAGES";
+  platform.runs[run.ref] = { ...run, ...failure, currentActivity: waiting };
+  platform.graphs[run.ref] = {
+    runRef: run.ref,
+    revision: run.graphRevision,
+    sequence: run.lastEventSequence,
+    nodes: [{ ...node, ...failure, progressSummary: waiting }],
+    edges: [],
+  };
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/runs/:runRef", component: RunPage }],
+  });
+  await router.push(`/runs/${run.ref}?nodeRef=${node.ref}`);
+  const app = createSSRApp(RunPage);
+  app
+    .use(pinia)
+    .use(router)
+    .use(
       createI18n({ legacy: false, locale: "ru", messages: { ru: messages() } }),
     );
   const html = await renderToString(app);
-  const text = serverTokenTranslations[safeErrorCode][0];
-  expect(html.split(text)).toHaveLength(2);
-  expect(html.slice(html.indexOf("run-activity-drawer__body"))).toContain(text);
+  expect(html).toContain(
+    serverTokenTranslations.RUNTIME_RECIPE_REFRESH_FAILED[0],
+  );
+  expect(html).not.toContain(
+    serverTokenTranslations.RUNTIME_PREPARING_IMAGES[0],
+  );
 });
 
 function messages() {
@@ -62,6 +117,10 @@ function messages() {
     workboard: { projectAssistantCommand: "Команда помощнику проекта" },
     assistant: { open: "Открыть Kodex" },
     serverMessages: {
+      RUNTIME_RECIPE_REFRESH_FAILED:
+        serverTokenTranslations.RUNTIME_RECIPE_REFRESH_FAILED[0],
+      RUNTIME_PREPARING_IMAGES:
+        serverTokenTranslations.RUNTIME_PREPARING_IMAGES[0],
       RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
         serverTokenTranslations.RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED[0],
       RUN_COORDINATION_ROLE: "Координатор запуска",

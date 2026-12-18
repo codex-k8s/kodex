@@ -13,7 +13,6 @@ import (
 	roleimageservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/roleimage"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
-	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
@@ -33,9 +32,9 @@ func TestLaunchImagePreparationComponent(t *testing.T) {
 }
 
 // testLaunchImagePreparation verifies both terminal branches with independent catalogs. Admission
-// evidence is synthetic. The owner commands still enforce promotion and explicit consumer selection.
+// evidence is synthetic. The worker must complete promotion and select only the waiting consumer.
 // testLaunchImagePreparation проверяет оба исхода на независимых каталогах. Подтверждения допуска
-// синтетические. Команды владельца требуют публикации и явного выбора потребителей.
+// синтетические. Исполнитель завершает публикацию и выбирает только ожидающего потребителя.
 func testLaunchImagePreparation(t *testing.T, apply bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -108,7 +107,7 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 			t.Fatalf("unexpected build count: got %d expected %d error %v", len(detail.Builds), builds, err)
 		}
 		var sessions, runs, audits, events int
-		if err := pool.QueryRow(ctx, queryLaunchImageEffects, project.Ref, created.Recipe.Ref, promoted.Recipe.Version+1).Scan(&sessions, &runs, &audits, &events); err != nil || sessions != 1 || runs != 1 || audits != builds-1 || events != builds-1 {
+		if err := pool.QueryRow(ctx, queryLaunchImageEffects, project.Ref, created.Recipe.Ref, promoted.Recipe.Version+1).Scan(&sessions, &runs, &audits, &events); err != nil || sessions != builds || runs != builds || audits != builds-1 || events != builds-1 {
 			t.Fatalf("unexpected launch effects: %d sessions %d runs %d audits %d events %v", sessions, runs, audits, events, err)
 		}
 	}
@@ -120,7 +119,7 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 	if err := r.ConfigureRoleImages(stale); err != nil {
 		t.Fatal(err)
 	}
-	if err := launch(owner, "untrusted"); !errors.Is(err, errs.ErrConflict) || errors.Is(err, errs.ErrLaunchImageBuilding) {
+	if err := launch(owner, "untrusted"); !errors.Is(err, errs.ErrConflict) {
 		t.Fatalf("untrusted base entered build: %v", err)
 	}
 	inspect(1)
@@ -128,17 +127,13 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 	if err := r.ConfigureRoleImages(stale); err != nil {
 		t.Fatal(err)
 	}
-	if err := launch(reader, "denied"); !errors.Is(err, errs.ErrConflict) || errors.Is(err, errs.ErrLaunchImageBuilding) {
-		t.Fatalf("launch privilege escalated: %v", err)
-	}
-	inspect(1)
 	replies := make(chan error, 2)
-	for _, key := range []string{"concurrent-one", "concurrent-two"} {
-		go func() { replies <- launch(owner, key) }()
+	for range 2 {
+		go func() { replies <- launch(reader, "concurrent-one") }()
 	}
 	for range 2 {
-		if err := <-replies; !errors.Is(err, errs.ErrLaunchImageBuilding) {
-			t.Fatalf("launch did not prepare a missing image: %v", err)
+		if err := <-replies; err != nil {
+			t.Fatalf("launch did not queue the authorized work: %v", err)
 		}
 	}
 	inspect(2)
@@ -153,7 +148,7 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 		t.Fatal("build did not pin the new contract", err)
 	}
 	assertManagedRoleImageBuild(t, ctx, r, detail.Recipe, claim.Build)
-	if err := launch(owner, "concurrent-one"); !errors.Is(err, errs.ErrLaunchImageBuilding) {
+	if err := launch(reader, "concurrent-one"); err != nil {
 		t.Fatalf("launch replaced claimed work: %v", err)
 	}
 	inspect(2)
@@ -162,11 +157,11 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 			t.Helper()
 			result, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: runtimeWorker, Mutation: value.Mutation{IdempotencyKey: "launch-claim-" + key}, Payload: command.LeaseInput{WorkloadInstance: "runtime-launch", Limit: 1, ImagePreparationSupported: true}})
 			if err != nil || len(result.RuntimeItems) != 0 || result.ImagePreparation != nil {
-				t.Fatalf("%s: claim issued authority before explicit rebind: %v", key, err)
+				t.Fatalf("%s: claim issued authority before a verified rebind: %v", key, err)
 			}
 			run, graph, err := service.GetRunGraph(ctx, reader, queued.Ref)
-			if err != nil || run.State != queued.State || run.SessionRef != queued.SessionRef || run.EventSequence != queued.EventSequence {
-				t.Fatalf("%s: waiting work changed: %v", key, err)
+			if err != nil || run.State != "QUEUED" || run.SessionRef != queued.SessionRef || run.QueueReason != "PREPARING_IMAGES" {
+				t.Fatalf("%s: waiting work changed: %v state=%s reason=%s failure=%s", key, err, run.State, run.QueueReason, run.SafeErrorCode)
 			}
 			pending := 0
 			for _, node := range graph.Nodes {
@@ -182,44 +177,9 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 		blocked("building")
 		replacement := seedAdmittedPromotionArtifact(t, ctx, r, resolved, detail.Recipe, claim.Build)
 		blocked("admitted")
-		promoteComponentImage(t, ctx, r, images, promoter, detail.Recipe, replacement)
-		blocked("promoted")
-		if err := launch(owner, "before-rebind"); !errors.Is(err, errs.ErrLaunchImageReview) {
-			t.Fatal("published image bypassed an explicit binding", err)
-		}
-		inspect(2)
-		current, err := r.resolveScope(ctx, resolved)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var configurationRef string
-		if pool.QueryRow(ctx, queryRoleImageManagedConfiguration, current.organizationID, detail.Recipe.Ref).Scan(&configurationRef) != nil {
-			t.Fatal("missing managed configuration")
-		}
-		configuration, revisions, _, _, err := service.ListManagedConfigurationHistory(ctx, owner, configurationRef, query.Page{Size: 20})
-		if err != nil || len(revisions) != 1 || revisions[0].State != "PUBLISHED" {
-			t.Fatal("contract refresh changed the published source", err)
-		}
-		input := command.ManagedConfigurationInput{ConfigurationRef: configurationRef, RevisionRef: revisions[0].Ref}
-		plan := execute(command.PrepareRoleImageImpactPlan, "prepare-impact", &configuration.Version, input).RoleImageImpactPlan
-		if plan == nil || plan.ArtifactRef != replacement.Ref || plan.BuildRef != claim.Build.Ref {
-			t.Fatal("incorrect promoted target")
-		}
-		page, err := service.GetRoleImageImpactPlan(ctx, owner, plan.Ref, "", query.Page{Size: 20})
-		if err != nil || len(page.Items) != 2 {
-			t.Fatal("unexpected set of affected consumers", err)
-		}
-		input.PlanRef, input.ImpactDigest = plan.Ref, plan.Digest
-		for _, item := range page.Items {
-			if item.EnvironmentRef != environment.Ref || item.SourceVersionRef != environment.CurrentVersion.Ref {
-				t.Fatal("foreign environment selected")
-			}
-			input.SelectedItemRefs = append(input.SelectedItemRefs, item.Ref)
-		}
-		applied := execute(command.RebindRoleImage, "apply-impact", &configuration.Version, input).RoleImageImpactPlan
-		if applied == nil || applied.State != "APPLIED" {
-			t.Fatal("impact plan was not applied")
-		}
+		blocked("promotion already requested")
+		completeComponentPromotion(t, ctx, r, images, promoter, replacement)
+		blocked("automatic rebind")
 		view, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
 		if err != nil || view.Environment.CurrentVersion.Image.ArtifactRef != replacement.Ref || len(view.Environment.CurrentVersion.Values) != 1 || view.Environment.CurrentVersion.Values[0].Value != "preserved" {
 			t.Fatal("rebind lost environment settings", err)
@@ -237,6 +197,14 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 	}
 	if err := launch(owner, "after-cancel"); !errors.Is(err, errs.ErrLaunchImageReview) {
 		t.Fatalf("cancelled work restarted: %v", err)
+	}
+	result, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: runtimeWorker, Mutation: value.Mutation{IdempotencyKey: "launch-claim-cancelled"}, Payload: command.LeaseInput{WorkloadInstance: "runtime-launch", Limit: 1, ImagePreparationSupported: true}})
+	if err != nil || len(result.RuntimeItems) != 0 || result.ImagePreparation != nil {
+		t.Fatalf("cancelled build leaked a claim: %v", err)
+	}
+	stopped, _, err := service.GetRunGraph(ctx, reader, queued.Ref)
+	if err != nil || stopped.State != "FAILED" || stopped.SafeErrorCode != runtimeRecipeRefreshFailed {
+		t.Fatalf("wrong failure after cancellation: %s %s %v", stopped.State, stopped.SafeErrorCode, err)
 	}
 	inspect(2)
 }

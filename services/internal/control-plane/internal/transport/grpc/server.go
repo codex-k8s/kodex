@@ -336,8 +336,6 @@ func transportError(err error) error {
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrPersonalModelAccountRequired.Error(), "PERSONAL_MODEL_ACCOUNT_REQUIRED")
 	case errors.Is(err, errs.ErrInstallationMaintenance):
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrInstallationMaintenance.Error(), "INSTALLATION_MAINTENANCE")
-	case errors.Is(err, errs.ErrLaunchImageBuilding):
-		return statusErrorWithReason(codes.FailedPrecondition, "role image build is pending", errs.LaunchImageBuilding)
 	case errors.Is(err, errs.ErrLaunchImageReview):
 		return statusErrorWithReason(codes.FailedPrecondition, "role image requires review", errs.LaunchImageReview)
 	case errors.Is(err, errs.ErrWorkspaceSnapshotFailed):

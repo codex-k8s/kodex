@@ -41,7 +41,7 @@ interface FormState {
   attachmentComposer: Ref<{ finalize(): Promise<string>; clear(): void }>;
   attachmentState: Ref<{ folderMap?: string; count: number }>;
   folderTask: Ref<string | undefined>;
-  imageReason: Ref<string | undefined>;
+  imageReviewRequired: Ref<boolean>;
   attachmentEligibility: Ref<{ eligible: boolean } | undefined>;
   canSubmit: Ref<boolean>;
   submit(): Promise<void>;
@@ -54,7 +54,8 @@ it.each([
   "unmount",
   "revoked",
   "project",
-  "pending",
+  "queued",
+  "review-revoked",
   "review",
   "unknown",
   "stale",
@@ -67,7 +68,11 @@ it.each([
   async (change) => {
     checkEligibility
       .mockReset()
-      .mockResolvedValue({ eligible: true, reason: "AVAILABLE" });
+      .mockResolvedValue(
+        change === "queued"
+          ? { eligible: false, reason: "RUNTIME_NOT_READY" }
+          : { eligible: true, reason: "AVAILABLE" },
+      );
     const storage = memoryStorage();
     vi.stubGlobal(
       "window",
@@ -194,8 +199,30 @@ it.each([
         }
         return;
       }
+      if (change === "queued") {
+        expect(form.attachmentEligibility.value?.eligible).toBe(false);
+        form.attachmentState.value.count = 1;
+        expect(form.canSubmit.value).toBe(false);
+        form.attachmentState.value.count = 0;
+        launch.mockResolvedValueOnce({
+          ref: "run_fixture",
+          state: "QUEUED",
+          queueReason: "PREPARING_IMAGES",
+        } as Run);
+        await form.submit();
+        expect(router.currentRoute.value.fullPath).toBe(
+          "/projects/prj_fixture/runs/run_fixture?chat=1",
+        );
+        expect(form.form.task).toBe("");
+        expect(form.imageReviewRequired.value).toBe(false);
+        platform.roleImageRealtimeRevision++;
+        window.dispatchEvent(new Event("focus"));
+        await nextTick();
+        expect(launch).toHaveBeenCalledOnce();
+        return;
+      }
       if (
-        change === "pending" ||
+        change === "review-revoked" ||
         change === "review" ||
         change === "unknown" ||
         change === "stale"
@@ -208,10 +235,7 @@ it.each([
         const failure = new AppProblem({
           status: change === "unknown" ? 503 : 409,
           kind: change === "unknown" ? "unavailable" : "conflict",
-          code:
-            change === "review"
-              ? "ROLE_IMAGE_REVIEW_REQUIRED"
-              : "ROLE_IMAGE_BUILD_PENDING",
+          code: "ROLE_IMAGE_REVIEW_REQUIRED",
           retryable: change === "unknown",
         });
         const response = createDeferred<Run>();
@@ -230,13 +254,13 @@ it.each([
         expect(form.form.task).toBe("Черновик до входа");
         expect(clear).not.toHaveBeenCalled();
         if (change === "unknown" || change === "stale") {
-          expect(form.imageReason.value).toBeUndefined();
+          expect(form.imageReviewRequired.value).toBe(false);
           window.dispatchEvent(new Event("focus"));
           expect(checkEligibility).not.toHaveBeenCalled();
           expect(launch).toHaveBeenCalledOnce();
           return;
         }
-        expect(form.imageReason.value).toBe(change);
+        expect(form.imageReviewRequired.value).toBe(true);
         expect(checkEligibility).toHaveBeenCalledOnce();
         platform.roleImageRealtimeRevision++;
         await nextTick();
@@ -252,13 +276,13 @@ it.each([
         expect(form.attachmentEligibility.value?.eligible).toBe(true);
         expect(launch).toHaveBeenCalledOnce();
         expect(clear).not.toHaveBeenCalled();
-        if (change === "review") {
+        if (change === "review-revoked") {
           const project = platform.projects.prj_fixture;
           if (!project) throw new Error("Missing test project");
           project.nextActions = [];
           await nextTick();
           window.dispatchEvent(new Event("focus"));
-          expect(form.imageReason.value).toBeUndefined();
+          expect(form.imageReviewRequired.value).toBe(false);
           expect(checkEligibility).toHaveBeenCalledTimes(4);
           expect(form.form.task).toBe("Черновик до входа");
           return;

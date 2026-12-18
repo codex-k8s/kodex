@@ -121,7 +121,6 @@ function toggleBuildSource(ref: string, event: Event): void {
   else openedBuildSources.value.delete(ref);
 }
 const confirmationAction = ref<"ARCHIVE" | "RESTORE">();
-const buildConfirmationPending = ref(false);
 const promotionPending = ref(false);
 const copyOpen = ref(false);
 const copySource = computed(() =>
@@ -380,7 +379,6 @@ const requestBuildBlocked = computed(
   () =>
     store.mutating ||
     hasLocalChanges.value ||
-    buildConfirmationPending.value ||
     Boolean(currentBuild.value && buildIsActive(currentBuild.value)),
 );
 const canSave = computed(
@@ -686,52 +684,13 @@ async function runCommand(
   }
 }
 
-function buildRequestRecipe() {
-  const current = recipe.value;
-  return !disposed &&
-    current &&
-    canRequestBuild(current) &&
-    !requestBuildBlocked.value
-    ? current
-    : undefined;
-}
-
 async function requestBuild(): Promise<void> {
-  const current = buildRequestRecipe();
-  if (!current) return;
-  const previous = currentBuild.value;
-  const expected = {
-    scopeKey: scopeKey.value,
-    recipeRef: current.ref,
-    recipeVersion: current.version,
-    generation: current.generation,
-    buildRef: previous?.ref,
-    buildVersion: previous?.version,
-  };
-  if (previous) {
-    buildConfirmationPending.value = true;
-    let confirmed = false;
-    try {
-      confirmed = await requestConfirmation({
-        title: t("roleImages.rebuild"),
-        message: t("roleImages.rebuildConfirm"),
-        confirmLabel: t("roleImages.rebuild"),
-        tone: "primary",
-      });
-    } finally {
-      buildConfirmationPending.value = false;
-    }
-    if (!confirmed) return;
-  }
-  const fresh = buildRequestRecipe();
+  const current = recipe.value;
   if (
-    !fresh ||
-    scopeKey.value !== expected.scopeKey ||
-    fresh.ref !== expected.recipeRef ||
-    fresh.version !== expected.recipeVersion ||
-    fresh.generation !== expected.generation ||
-    currentBuild.value?.ref !== expected.buildRef ||
-    currentBuild.value?.version !== expected.buildVersion
+    disposed ||
+    !current ||
+    !canRequestBuild(current) ||
+    requestBuildBlocked.value
   )
     return;
   await runCommand("REQUEST_BUILD");
@@ -975,6 +934,7 @@ onBeforeUnmount(() => {
             class="button button--primary"
             type="button"
             :disabled="requestBuildBlocked"
+            :title="currentBuild ? t('roleImages.rebuildHint') : undefined"
             @click="requestBuild"
           >
             <Hammer :size="16" aria-hidden="true" />
