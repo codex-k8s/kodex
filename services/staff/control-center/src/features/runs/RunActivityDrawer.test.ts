@@ -173,10 +173,16 @@ describe("RunActivityDrawer", () => {
     ref: "nod_root",
     type: "ROOT_PROCESS",
   };
-  it.each(["ru", "en"] as const)(
-    "показывает причину отказа из итоговой сводки в %s и код только в отладке",
-    async (locale) => {
-      const code = "RUNTIME_ARTIFACT_INVALID";
+  it.each([
+    ["ru", "RUNTIME_ARTIFACT_INVALID"],
+    ["en", "RUNTIME_ARTIFACT_INVALID"],
+    ["ru", "RESULT_ARCHIVE_FILE_LIMIT"],
+    ["en", "RESULT_ARCHIVE_FILE_LIMIT"],
+    ["ru", "RESULT_PUBLICATION_BLOCKED"],
+    ["en", "RESULT_PUBLICATION_BLOCKED"],
+  ] as const)(
+    "показывает причину отказа из итоговой сводки в %s и код %s только в отладке",
+    async (locale, code) => {
       const text = serverTokenTranslations[code][locale === "ru" ? 0 : 1];
       const failure = { state: "FAILED", safeErrorCode: code } as const;
       const agent = { ...pinnedNode, ...failure };
@@ -189,7 +195,7 @@ describe("RunActivityDrawer", () => {
         node: agent,
         runState: "FAILED",
         nodeState: "FAILED",
-        summary: code,
+        summary: code.startsWith("RESULT_") ? `i18n:${code}` : code,
         displaySummary: required(
           presentRuntimeText(code, (value) => value, "FINAL_MESSAGE"),
         ),

@@ -392,6 +392,14 @@ export const serverTokenTranslations = {
     "Файл слишком большой. Отправьте файл меньшего размера или попросите администратора увеличить лимит.",
     "The file is too large. Send a smaller file or ask an administrator to raise the limit.",
   ],
+  RESULT_ARCHIVE_FILE_LIMIT: [
+    "Результаты не опубликованы. В архиве слишком много файлов для антивирусной проверки. Попросите сотрудника разбить архив на части или обратитесь к администратору.",
+    "Results were not published. The archive contains too many files for the antivirus scan. Ask the employee to split it into smaller archives or contact an administrator.",
+  ],
+  RESULT_PUBLICATION_BLOCKED: [
+    "Результаты не опубликованы. Файл не прошёл проверку безопасности. Проверьте формат и содержимое файлов или обратитесь к администратору.",
+    "Results were not published. A file failed a security check. Review the file formats and contents or contact an administrator.",
+  ],
   RUNTIME_ARTIFACT_INVALID: [
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
