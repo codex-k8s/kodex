@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { useCursorInfiniteScroll } from "./async-entity-picker";
 
 const props = defineProps<{
@@ -11,35 +11,17 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ load: [] }>();
 const marker = ref<HTMLElement>();
-const requested = new Set<string>();
-const current = ref("");
-watch(
-  [() => props.contextKey, () => !!props.cursor],
-  () => {
-    requested.clear();
-    current.value = "";
-  },
-  { flush: "sync" },
-);
-function load(retry = false) {
-  const key = props.cursor;
-  if (!key || props.busy || (!retry && (props.failed || requested.has(key))))
-    return;
-  requested.add(key);
-  current.value = key;
-  emit("load");
+function retry() {
+  if (props.cursor && props.failed && !props.busy) emit("load");
 }
 useCursorInfiniteScroll({
   root: computed(() => props.root),
   sentinel: marker,
-  enabled: () =>
-    !!props.cursor &&
-    !props.busy &&
-    !props.failed &&
-    props.cursor !== current.value,
-  contextKey: () => JSON.stringify([props.contextKey, props.cursor]),
+  cursor: () => props.cursor,
+  enabled: () => !props.busy && !props.failed,
+  contextKey: () => props.contextKey ?? "",
   rootMargin: "160px 0px",
-  loadMore: () => load(),
+  loadMore: () => emit("load"),
 });
 </script>
 <template>
@@ -51,7 +33,7 @@ useCursorInfiniteScroll({
     aria-live="polite"
   >
     <span v-if="busy">{{ $t("common.loading") }}</span>
-    <button v-else-if="failed" class="button" type="button" @click="load(true)">
+    <button v-else-if="failed" class="button" type="button" @click="retry">
       {{ $t("common.retry") }}
     </button>
   </div>
