@@ -10498,6 +10498,27 @@ func (e RuntimeWorkspaceCommandsMode) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeWorkspacePackagesMode.
+const (
+	RuntimeWorkspacePackagesModeMIRRORS RuntimeWorkspacePackagesMode = "MIRRORS"
+	RuntimeWorkspacePackagesModeNONE    RuntimeWorkspacePackagesMode = "NONE"
+	RuntimeWorkspacePackagesModePUBLIC  RuntimeWorkspacePackagesMode = "PUBLIC"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeWorkspacePackagesMode enum.
+func (e RuntimeWorkspacePackagesMode) Valid() bool {
+	switch e {
+	case RuntimeWorkspacePackagesModeMIRRORS:
+		return true
+	case RuntimeWorkspacePackagesModeNONE:
+		return true
+	case RuntimeWorkspacePackagesModePUBLIC:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SSHIdentitySetupPolicy.
 const (
 	INITIATORREQUIRED SSHIdentitySetupPolicy = "INITIATOR_REQUIRED"
@@ -13755,25 +13776,25 @@ func (e ListModelDiscoveryParamsReasoning) Valid() bool {
 
 // Defines values for ListModelDiscoveryParamsCache.
 const (
-	BOTH     ListModelDiscoveryParamsCache = "BOTH"
-	EXPLICIT ListModelDiscoveryParamsCache = "EXPLICIT"
-	IMPLICIT ListModelDiscoveryParamsCache = "IMPLICIT"
-	NONE     ListModelDiscoveryParamsCache = "NONE"
-	UNKNOWN  ListModelDiscoveryParamsCache = "UNKNOWN"
+	ListModelDiscoveryParamsCacheBOTH     ListModelDiscoveryParamsCache = "BOTH"
+	ListModelDiscoveryParamsCacheEXPLICIT ListModelDiscoveryParamsCache = "EXPLICIT"
+	ListModelDiscoveryParamsCacheIMPLICIT ListModelDiscoveryParamsCache = "IMPLICIT"
+	ListModelDiscoveryParamsCacheNONE     ListModelDiscoveryParamsCache = "NONE"
+	ListModelDiscoveryParamsCacheUNKNOWN  ListModelDiscoveryParamsCache = "UNKNOWN"
 )
 
 // Valid indicates whether the value is a known member of the ListModelDiscoveryParamsCache enum.
 func (e ListModelDiscoveryParamsCache) Valid() bool {
 	switch e {
-	case BOTH:
+	case ListModelDiscoveryParamsCacheBOTH:
 		return true
-	case EXPLICIT:
+	case ListModelDiscoveryParamsCacheEXPLICIT:
 		return true
-	case IMPLICIT:
+	case ListModelDiscoveryParamsCacheIMPLICIT:
 		return true
-	case NONE:
+	case ListModelDiscoveryParamsCacheNONE:
 		return true
-	case UNKNOWN:
+	case ListModelDiscoveryParamsCacheUNKNOWN:
 		return true
 	default:
 		return false
@@ -20861,6 +20882,9 @@ type RuntimeResourcePolicy struct {
 	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
 	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
 
+	// WorkspacePackages Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+	WorkspacePackages *RuntimeWorkspacePackages `json:"workspacePackages,omitempty"`
+
 	// WorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
 	WorkspacePermissions *RuntimeWorkspacePermissions `json:"workspacePermissions,omitempty"`
 }
@@ -20889,6 +20913,9 @@ type RuntimeResourcePolicyInput struct {
 	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
 	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
 	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+
+	// WorkspacePackages Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+	WorkspacePackages *RuntimeWorkspacePackages `json:"workspacePackages,omitempty"`
 
 	// WorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
 	WorkspacePermissions *RuntimeWorkspacePermissions `json:"workspacePermissions,omitempty"`
@@ -21223,6 +21250,17 @@ type RuntimeWorkspaceLimits struct {
 	ResultFileBytes  *int64  `json:"resultFileBytes,omitempty"`
 	ResultTotalBytes *int64  `json:"resultTotalBytes,omitempty"`
 }
+
+// RuntimeWorkspacePackages Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+type RuntimeWorkspacePackages struct {
+	ArtifactDomains *[]string                    `json:"artifactDomains,omitempty"`
+	Mode            RuntimeWorkspacePackagesMode `json:"mode"`
+	NodeRegistryUrl *string                      `json:"nodeRegistryUrl,omitempty"`
+	PythonIndexUrl  *string                      `json:"pythonIndexUrl,omitempty"`
+}
+
+// RuntimeWorkspacePackagesMode defines model for RuntimeWorkspacePackages.Mode.
+type RuntimeWorkspacePackagesMode string
 
 // RuntimeWorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
 type RuntimeWorkspacePermissions struct {

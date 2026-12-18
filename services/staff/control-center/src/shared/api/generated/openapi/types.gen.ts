@@ -1902,6 +1902,7 @@ export type RuntimeKubernetesAccessKind = 'NONE';
 
 export type RuntimeResourcePolicy = {
     workspaceCommands?: RuntimeWorkspaceCommands;
+    workspacePackages?: RuntimeWorkspacePackages;
     workspacePermissions?: RuntimeWorkspacePermissions;
     workspaceLimits?: RuntimeWorkspaceLimits;
     imagePreparationSeconds?: number;
@@ -1936,6 +1937,16 @@ export type RuntimeWorkspaceCommands = {
 };
 
 /**
+ * Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+ */
+export type RuntimeWorkspacePackages = {
+    mode: 'NONE' | 'MIRRORS' | 'PUBLIC';
+    pythonIndexUrl?: string;
+    nodeRegistryUrl?: string;
+    artifactDomains?: Array<string>;
+};
+
+/**
  * Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
  */
 export type RuntimeWorkspacePermissions = {
@@ -1961,6 +1972,7 @@ export type RuntimeWorkspaceLimits = {
  */
 export type RuntimeResourcePolicyInput = {
     workspaceCommands?: RuntimeWorkspaceCommands;
+    workspacePackages?: RuntimeWorkspacePackages;
     workspacePermissions?: RuntimeWorkspacePermissions;
     workspaceLimits?: RuntimeWorkspaceLimits;
     imagePreparationSeconds?: number;

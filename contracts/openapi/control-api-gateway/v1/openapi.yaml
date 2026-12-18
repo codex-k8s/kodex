@@ -15143,6 +15143,7 @@ components:
         ]
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
+        workspacePackages: { $ref: "#/components/schemas/RuntimeWorkspacePackages" }
         workspacePermissions: { $ref: "#/components/schemas/RuntimeWorkspacePermissions" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
         imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
@@ -15182,6 +15183,20 @@ components:
           maxItems: 128
           uniqueItems: true
           items: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$" }
+    RuntimeWorkspacePackages:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      description: Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+      properties:
+        mode: { type: string, enum: [NONE, MIRRORS, PUBLIC] }
+        pythonIndexUrl: { type: string, minLength: 10, maxLength: 512 }
+        nodeRegistryUrl: { type: string, minLength: 10, maxLength: 512 }
+        artifactDomains:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, minLength: 3, maxLength: 253 }
     RuntimeWorkspacePermissions:
       type: object
       additionalProperties: false
@@ -15212,6 +15227,7 @@ components:
       description: Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
       properties:
         workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
+        workspacePackages: { $ref: "#/components/schemas/RuntimeWorkspacePackages" }
         workspacePermissions: { $ref: "#/components/schemas/RuntimeWorkspacePermissions" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
         imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }

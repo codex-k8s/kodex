@@ -6823,6 +6823,7 @@ message RuntimeResourcePolicy {
   RuntimeWorkspaceLimits workspace_limits = 7;
   RuntimeWorkspaceCommands workspace_commands = 8;
   RuntimeWorkspacePermissions workspace_permissions = 21;
+  RuntimeWorkspacePackages workspace_packages = 22;
   optional int64 image_preparation_seconds = 9;
   optional int64 pod_startup_seconds = 10;
   optional int64 turn_seconds = 11;
@@ -6854,6 +6855,7 @@ message RuntimeResourcePolicyInput {
   RuntimeWorkspaceLimits workspace_limits = 7;
   RuntimeWorkspaceCommands workspace_commands = 8;
   RuntimeWorkspacePermissions workspace_permissions = 21;
+  RuntimeWorkspacePackages workspace_packages = 22;
   optional int64 image_preparation_seconds = 9;
   optional int64 pod_startup_seconds = 10;
   optional int64 turn_seconds = 11;
@@ -11242,4 +11244,12 @@ message RuntimeWorkspacePermissions {
   optional bool remove = 4;
   optional bool publish_files = 5;
   optional bool publish_folders = 6;
+}
+
+// Индексы и дополнительные домены для установки зависимостей без секретов.
+message RuntimeWorkspacePackages {
+  string mode = 1;
+  string python_index_url = 2;
+  string node_registry_url = 3;
+  repeated string artifact_domains = 4;
 }
