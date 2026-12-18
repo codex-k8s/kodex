@@ -371,3 +371,19 @@ func TestCommandDeadlineMatchesCatalog(t *testing.T) {
 		})
 	}
 }
+
+// TestActivityCommandWithAttachment retains the script and diagnostics of a failed file read.
+// TestActivityCommandWithAttachment сохраняет сценарий и диагностику неуспешного чтения файла.
+func TestActivityCommandWithAttachment(t *testing.T) {
+	const file = "input/aset_abcdefghijklmnopqrstuvwx/files/0001-_______________________________.XLS"
+	body, err := json.Marshal(map[string]any{"command": "python3", "arguments": []string{"-c", "import xlrd\nbook = xlrd.open_workbook('" + file + "')"}, "directory": "work", "timeout_seconds": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := CommandResult{Status: "FAILED", ExitCode: 1, Output: "UnicodeDecodeError", streams: &commandStreams{Stderr: "UnicodeDecodeError"}}
+	receipt := workspaceActivity(runtimecontract.WorkspaceToolExecute, 4, body, command, nil)
+	detail := receipt[runtimecontract.UserActivityKey].(map[string]any)
+	if !strings.Contains(detail["request"].(string), file) || detail["stderr"] != "UnicodeDecodeError" || !runtimecontract.ValidUserActivity(detail, false, true, false) {
+		t.Fatal("attachment command details lost")
+	}
+}

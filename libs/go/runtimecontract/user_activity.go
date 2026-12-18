@@ -20,7 +20,32 @@ const activityMask = "•••"
 
 // activitySecret detects authentication material, personal addresses, private files and connection strings.
 // activitySecret распознаёт реквизиты, личные адреса, закрытые файлы и строки подключения.
-var activitySecret = regexp.MustCompile(`(?i)(?:authorization|bearer\b|\bbasic\s+[a-z0-9+/=]+|cookie|secret|token|password|passwd|passphrase|парол|секрет|токен|credential|private|api[-_ ]?key|access[-_ ]?key|signature|(?:client|signing|session|ssh)[-_ ]?key|\.env\b|\.ssh|\.netrc|\.npmrc|\.pem\b|\.p12\b|\.key\b|id_rsa|id_ed25519|kubeconfig|-----BEGIN|gh[pousr]_|github_pat_|glpat-|sk-[a-z0-9_-]+|AKIA[A-Z0-9]{16}|eyJ[a-z0-9_-]+\.|\S+@\S+|(?:postgres(?:ql)?|mysql|redis|amqp|mongodb|ftp)\S*://|(?:^|[\s"'])-(?:p|u|H)[^\s]*[\s"']|(?:^|[^a-z0-9])(?:auth|pwd|key|dsn|pat|sig)[\s"']*[:=]|[a-z0-9_+/=-]{48,})`)
+var activitySecret = regexp.MustCompile(`(?i)(?:authorization|bearer\b|\bbasic\s+[a-z0-9+/=]+|cookie|secret|token|password|passwd|passphrase|парол|секрет|токен|credential|private|api[-_ ]?key|access[-_ ]?key|signature|(?:client|signing|session|ssh)[-_ ]?key|\.env\b|\.ssh|\.netrc|\.npmrc|\.pem\b|\.p12\b|\.key\b|id_rsa|id_ed25519|kubeconfig|-----BEGIN|gh[pousr]_|github_pat_|glpat-|sk-[a-z0-9_-]+|AKIA[A-Z0-9]{16}|eyJ[a-z0-9_-]+\.|\S+@\S+|(?:postgres(?:ql)?|mysql|redis|amqp|mongodb|ftp)\S*://|(?:^|[\s"'])-(?:p|u|H)[^\s]*[\s"']|(?:^|[^a-z0-9])(?:auth|pwd|key|dsn|pat|sig)[\s"']*[:=])`)
+
+// activityLongValue guards opaque credentials even in otherwise unlabelled text.
+// activityLongValue защищает непрозрачные реквизиты даже в тексте без названий полей.
+var activityLongValue = regexp.MustCompile(`[a-zA-Z0-9_+/=-]{48,}`)
+
+// activityInputPath matches the generated directory components and numbered prefix of an attachment.
+// activityInputPath распознаёт сгенерированные каталоги и номер вложения в рабочей папке.
+var activityInputPath = regexp.MustCompile(`(^|[^a-zA-Z0-9_+/=-])(/workspace/)?(work/)?input/(aset_[a-zA-Z0-9_-]{24})/files/([0-9]{4,}-)`)
+
+// activitySensitive always checks the original for named secrets. Only the opaque-value heuristic
+// treats the input directory components separately, retaining the entire untrusted file name.
+// activitySensitive всегда проверяет исходник на явные секреты. Только при поиске непрозрачных
+// значений компоненты пути проверяются раздельно, а недоверенное имя файла сохраняется целиком.
+func activitySensitive(value string) bool {
+	if activitySecret.MatchString(value) {
+		return true
+	}
+	if !activityLongValue.MatchString(value) {
+		return false
+	}
+	if !strings.Contains(value, "input/aset_") {
+		return true
+	}
+	return activityLongValue.MatchString(activityInputPath.ReplaceAllString(value, "${1}${2}${3}input.${4}.files.${5}."))
+}
 
 // activityLink isolates HTTP addresses before removing queries, fragments and user information.
 // activityLink выделяет HTTP-адреса перед удалением параметров, фрагментов и реквизитов.
@@ -40,12 +65,12 @@ func activityText(value string) string {
 	value = activityLink.ReplaceAllStringFunc(value, func(raw string) string {
 		target, _, _ := strings.Cut(raw, "?")
 		target, _, _ = strings.Cut(target, "#")
-		if strings.ContainsAny(target, "@%") || activitySecret.MatchString(target) {
+		if strings.ContainsAny(target, "@%") || activitySensitive(target) {
 			return activityMask
 		}
 		return target
 	})
-	if !activitySecret.MatchString(value) {
+	if !activitySensitive(value) {
 		return value
 	}
 	// В многострочном выводе сохраняем соседние записи только у однозначных
@@ -55,7 +80,7 @@ func activityText(value string) string {
 	}
 	lines := strings.Split(value, "\n")
 	for index, line := range lines {
-		if !activitySecret.MatchString(line) {
+		if !activitySensitive(line) {
 			continue
 		}
 		if !activityAssignment.MatchString(line) || strings.HasSuffix(strings.TrimSpace(line), "\\") {
@@ -97,7 +122,7 @@ func activityFields(value any, depth int) any {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, child := range v {
-			if activitySecret.MatchString(key) || closedString(strings.ToLower(key), "headers", "env", "cursor", "base64", "payload", "raw", "key", "auth", "pwd", "dsn", "pat", "sig") {
+			if activitySensitive(key) || closedString(strings.ToLower(key), "headers", "env", "cursor", "base64", "payload", "raw", "key", "auth", "pwd", "dsn", "pat", "sig") {
 				delete(v, key)
 				v[activityMask] = activityMask
 				continue
@@ -106,7 +131,7 @@ func activityFields(value any, depth int) any {
 		}
 	case []any:
 		for i, child := range v {
-			if arg, ok := child.(string); ok && (activitySecret.MatchString(arg) || arg == "-p" || arg == "-u" || arg == "-H") {
+			if arg, ok := child.(string); ok && (activitySensitive(arg) || arg == "-p" || arg == "-u" || arg == "-H") {
 				return activityMask
 			}
 			v[i] = activityFields(child, depth+1)

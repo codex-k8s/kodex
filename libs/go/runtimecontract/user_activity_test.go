@@ -50,3 +50,23 @@ func TestActivityMixedStreams(t *testing.T) {
 		t.Fatal("missing length of masked output")
 	}
 }
+
+// TestActivityAttachmentPath distinguishes normal attachment coordinates from an opaque secret.
+// TestActivityAttachmentPath различает штатный путь вложения и непрозрачный секрет.
+func TestActivityAttachmentPath(t *testing.T) {
+	const input = "input/aset_abcdefghijklmnopqrstuvwx/files/0001-_______________________________.XLS"
+	for _, dir := range []string{"", "work/", "/workspace/", "/workspace/work/"} {
+		script := "import xlrd\nbook = xlrd.open_workbook('" + dir + input + "')"
+		text := ActivityJSON(map[string]any{"arguments": []string{"-c", script}})
+		if !strings.Contains(text, input) || activityText(text) != text {
+			t.Fatal("ordinary attachment path lost")
+		}
+	}
+	for _, sensitive := range []string{"password=NEVER", "Bearer NEVER", ".env", strings.Repeat("x", 48)} {
+		for _, raw := range []string{input + " " + sensitive, sensitive + " " + input, input + "." + sensitive} {
+			if activityText(raw) != activityMask || ValidUserActivity(map[string]any{"request": raw}, false, true, false) {
+				t.Fatal("secret next to attachment path accepted")
+			}
+		}
+	}
+}
