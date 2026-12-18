@@ -35,7 +35,7 @@ func (repository *Repository) OpenSessionDeliveryArtifact(ctx context.Context, p
 	if !binding.Valid() || input.LeaseRef == "" || input.Fence == "" || input.Generation < 1 {
 		return transfer, errs.ErrInvalid
 	}
-	file, err := repository.authorizeDeliveryTransfer(ctx, principal, input, binding, true)
+	file, err := repository.authorizeDeliveryTransfer(ctx, principal, input, binding, nil)
 	if err != nil {
 		return transfer, err
 	}
@@ -45,23 +45,17 @@ func (repository *Repository) OpenSessionDeliveryArtifact(ctx context.Context, p
 	}
 	transfer.ArtifactDownload = download
 	transfer.Confirm = func(ctx context.Context) error {
-		current, err := repository.authorizeDeliveryTransfer(ctx, principal, input, binding, false)
-		if err != nil {
-			return err
-		}
-		if current != file {
-			return errs.ErrConflict
-		}
-		return nil
+		_, err := repository.authorizeDeliveryTransfer(ctx, principal, input, binding, &file)
+		return err
 	}
 	return transfer, nil
 }
 
 // authorizeDeliveryTransfer holds the writer and delivery locks only through the pin check.
-// A recovery needs both model and resume permission. Only the opening decision records an audit.
+// A recovery needs both model and resume permission. Only completion with the original pin records a successful read.
 // authorizeDeliveryTransfer удерживает блокировки исполнителя и доставки только на время проверки.
-// Для восстановления нужны допуски модели и возобновления. В аудит попадает только открытие потока.
-func (repository *Repository) authorizeDeliveryTransfer(ctx context.Context, principal value.Principal, input command.LeaseInput, binding runtimecontract.SessionDeliveryArtifactBinding, audit bool) (workMessageAttachmentFile, error) {
+// Для восстановления нужны допуски модели и возобновления. Чтение фиксируется только после сверки исходной ревизии в конце потока.
+func (repository *Repository) authorizeDeliveryTransfer(ctx context.Context, principal value.Principal, input command.LeaseInput, binding runtimecontract.SessionDeliveryArtifactBinding, completed *workMessageAttachmentFile) (workMessageAttachmentFile, error) {
 	var zero workMessageAttachmentFile
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -123,7 +117,10 @@ func (repository *Repository) authorizeDeliveryTransfer(ctx context.Context, pri
 		if file.SessionDeliveryAttachment != binding.Attachment {
 			continue
 		}
-		if audit {
+		if completed != nil {
+			if file != *completed {
+				return zero, errs.ErrConflict
+			}
 			auditRef, err := newRef("aud")
 			if err != nil {
 				return zero, errs.ErrUnavailable

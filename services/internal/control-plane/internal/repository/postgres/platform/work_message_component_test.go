@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // testActiveWorkMessageDelivery proves durable admission, frozen recipients, lease-scoped native
@@ -176,11 +178,17 @@ func testWorkMessageLeaseReadback(t *testing.T, ctx context.Context, service *pl
 	completeClaimedExecution(t, ctx, service, worker, nextLease, "root-cursor-complete-replacement", false)
 }
 
+// workMessageReadCount counts committed successful delivery reads for one immutable artifact.
+// workMessageReadCount считает подтверждённые успешные чтения одного вложения досылки.
+//
+//go:embed testdata/sql/work_message_read_count.sql
+var workMessageReadCount string
+
 // testWorkMessageAttachments verifies authoritative file preflight, real object bytes, per-agent
 // exclusion and capability revocation after admission. The worker claims are actual owner leases.
 // testWorkMessageAttachments проверяет допуск, реальные байты, частичный отказ и отзыв
 // возможности после приёма. Claim исполнителей использует реальные аренды владельца.
-func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *platformservice.Service, owner, worker value.Principal,
+func testWorkMessageAttachments(t *testing.T, ctx context.Context, pool *pgxpool.Pool, service *platformservice.Service, owner, worker value.Principal,
 	root, child entity.Run, active, activeChild map[string]any, revoke func(),
 ) {
 	t.Helper()
@@ -247,7 +255,26 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	}
 	streamWorker := worker
 	streamWorker.Permission = "platform.runtime.execution.artifact.stream"
+	assertReads := func(want int) {
+		t.Helper()
+		var count int
+		if err := pool.QueryRow(ctx, workMessageReadCount, file.Ref).Scan(&count); err != nil || count != want {
+			t.Fatalf("delivery read audits: got %d, want %d, err=%v", count, want, err)
+		}
+	}
+	assertReads(0)
+	abandoned, err := service.OpenSessionDeliveryArtifact(ctx, streamWorker, activeLease(active), runtimecontract.SessionDeliveryArtifactBinding{
+		DeliveryRef: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, Attachment: file,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := abandoned.Reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertReads(0)
 	binding := checkDeliveryStream(t, ctx, service, streamWorker, activeLease(active), intent, content)
+	assertReads(1)
 	deny := func(lease command.LeaseInput, b runtimecontract.SessionDeliveryArtifactBinding) {
 		t.Helper()
 		if opened, err := service.OpenSessionDeliveryArtifact(ctx, streamWorker, lease, b); err == nil || opened.Reader != nil {
@@ -303,7 +330,11 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	if err != nil {
 		t.Fatal("failed to start transfer before revocation", err)
 	}
-	_ = inflight.Reader.Close()
+	n, err := io.Copy(io.Discard, inflight.Reader)
+	if closeErr := inflight.Reader.Close(); err != nil || closeErr != nil || n != file.SizeBytes {
+		t.Fatal("incomplete delivery before revocation")
+	}
+	assertReads(1)
 	pendingReceipt := runtimecontract.SessionDeliveryReceipt{Ref: pendingFile.Ref, ClaimToken: pendingFile.ClaimToken, NativeID: pendingFile.NativeID, State: "ADMITTED"}
 	if err := service.RecordSessionDelivery(ctx, recordWorker, activeLease(active), pendingReceipt); err != nil {
 		t.Fatalf("fixture could not record admission before revocation: %v", err)
@@ -315,6 +346,7 @@ func testWorkMessageAttachments(t *testing.T, ctx context.Context, service *plat
 	if err := inflight.Confirm(ctx); err == nil {
 		t.Fatal("stale claim confirmed a transfer after revocation")
 	}
+	assertReads(1)
 	if err := service.AuthorizeSessionDeliveries(ctx, authorize, activeLease(active), "MODEL", modelIDs); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("retained native file pins bypassed current capability: %v", err)
 	}
