@@ -1165,7 +1165,7 @@ func collectArtifacts(ctx context.Context, input model.Input, markdown string) (
 	if err := unix.Fstat(int(directory.Fd()), &after); err != nil || before.Ctim != after.Ctim || before.Mtim != after.Mtim || before.Nlink != after.Nlink {
 		return nil, denyCompletionArtifact(err)
 	}
-	if err := input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(artifacts); err != nil {
+	if err := input.EnvironmentPolicy.Resources.ValidateWorkspaceResults(artifacts); err != nil {
 		return nil, denyCompletionArtifact(err)
 	}
 	return artifacts, nil

@@ -130,7 +130,7 @@ func readCompletion(request *http.Request, input runtimecontract.RunnerInput) (r
 	switch {
 	case err != nil:
 		return payload, completionDecodeReason
-	case payload.Validate() != nil || input.EnvironmentPolicy.Resources.WorkspaceLimits.ValidateResults(payload.Artifacts) != nil:
+	case payload.Validate() != nil || input.EnvironmentPolicy.Resources.ValidateWorkspaceResults(payload.Artifacts) != nil:
 		return payload, completionValidateReason
 	case payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest || payload.Attempt != input.Attempt:
 		return payload, completionProvenanceReason

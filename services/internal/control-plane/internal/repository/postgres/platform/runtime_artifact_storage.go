@@ -130,15 +130,15 @@ func (repository *Repository) admitCompletion(ctx context.Context, scope scope, 
 		// публиковать новые objects; исходная валидация bytes сохраняется.
 		return nil, nil
 	}
-	var rawLimits []byte
-	if err := tx.QueryRow(ctx, runtimeArtifactLimitsSQL, scope.organizationID, lease["runtimeRevisionID"], lease["runID"], lease["nodeID"], lease["generation"]).Scan(&rawLimits); err != nil {
+	var rawResources []byte
+	if err := tx.QueryRow(ctx, runtimeArtifactLimitsSQL, scope.organizationID, lease["runtimeRevisionID"], lease["runID"], lease["nodeID"], lease["generation"]).Scan(&rawResources); err != nil {
 		return nil, errs.ErrUnavailable
 	}
-	var limits *runtimecontract.RuntimeWorkspaceLimits
-	if json.Unmarshal(rawLimits, &limits) != nil {
+	var resources runtimecontract.RuntimeResourcePolicy
+	if json.Unmarshal(rawResources, &resources) != nil {
 		return nil, errs.ErrUnavailable
 	}
-	if limits.ValidateResults(files) != nil {
+	if resources.ValidateWorkspaceResults(files) != nil {
 		return nil, errs.ErrInvalid
 	}
 	if err := tx.Commit(ctx); err != nil {
