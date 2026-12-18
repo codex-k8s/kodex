@@ -404,6 +404,11 @@ const serverMessage = useServerMessage();
   text-align: left;
   vertical-align: top;
 }
+/* Длинный заголовок может переноситься над короткими значениями. */
+.safe-markdown :where(th) {
+  min-width: 6rem;
+  text-wrap: balance;
+}
 .safe-markdown .markdown-table-compact {
   min-width: 0;
   white-space: nowrap;

@@ -1945,6 +1945,10 @@ function time(value: string): string {
 .run-transcript--conversation .run-activity-item--agent {
   max-width: min(92%, 760px);
 }
+.run-transcript--conversation
+  .run-activity-item--agent:has(.run-activity-item__message table) {
+  max-width: min(94%, 1040px);
+}
 .run-activity-item--agent > article {
   border-left: 3px solid var(--success);
 }

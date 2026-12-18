@@ -4442,6 +4442,9 @@ onBeforeUnmount(() => {
   background: var(--surface);
   overflow-wrap: anywhere;
 }
+.assistant-message:where(:has(.safe-markdown table)) {
+  width: min(94%, 1040px);
+}
 .assistant-message--user {
   margin-left: auto;
   margin-right: 0;
