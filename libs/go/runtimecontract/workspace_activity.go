@@ -95,7 +95,7 @@ func WorkspaceActivityRequest(tool string, raw json.RawMessage) map[string]any {
 		if activityPath(input.Destination) {
 			fields["path"] = input.Destination
 		}
-	case WorkspaceToolList, WorkspaceToolRead, WorkspaceToolDownload, WorkspaceToolWrite:
+	case WorkspaceToolList, WorkspaceToolRead, WorkspaceToolDownload, WorkspaceToolMkdir, WorkspaceToolRemove, WorkspaceToolWrite:
 		if activityPath(input.Path) {
 			fields["path"] = input.Path
 		}
@@ -149,7 +149,7 @@ func ValidWorkspaceActivity(tool string, value any) bool {
 		case "status":
 			valid = tool == WorkspaceToolExecute && closedString(v, "SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED") || tool == WorkspaceToolWrite && v == "STAGED"
 		case "path":
-			valid = closedString(tool, WorkspaceToolList, WorkspaceToolRead, WorkspaceToolDownload, WorkspaceToolWrite, WorkspaceToolCheckout) && activityPath(text)
+			valid = closedString(tool, WorkspaceToolList, WorkspaceToolRead, WorkspaceToolDownload, WorkspaceToolMkdir, WorkspaceToolRemove, WorkspaceToolWrite, WorkspaceToolCheckout) && activityPath(text)
 		case "sourcePath":
 			valid = tool == WorkspaceToolWrite && activityPath(text)
 		case "offsetBytes":

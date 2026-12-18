@@ -164,7 +164,7 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 	}}
 	var workspaceHandler *managedworkspace.Handler
 	var executorClient *managedworkspace.ExecutorClient
-	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
+	if len(runtimecontract.RuntimeWorkspaceToolNames(input)) > 0 {
 		var execute managedworkspace.ExecutorCall
 		if runtimecontract.RuntimeWorkspaceExecutorAvailable(input) {
 			executorClient = managedworkspace.NewExecutorClient()

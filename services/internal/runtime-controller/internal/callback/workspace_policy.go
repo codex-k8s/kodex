@@ -17,7 +17,10 @@ func workspacePolicyTool() map[string]any {
 		"outputSchema": objectSchema([]string{"profile", "input_digest", "tools", "commands", "maximum_bytes", "maximum_files"}, map[string]any{
 			"profile":      map[string]any{"const": "managed-workspace-v1"},
 			"input_digest": stringSchema(64, 64),
-			"tools":        map[string]any{"type": "array", "maxItems": 6, "items": stringSchema(1, 64)},
+			"tools":        map[string]any{"type": "array", "maxItems": 8, "items": stringSchema(1, 64)},
+			"permissions": objectSchema([]string{"read", "create", "update", "remove", "publish_files", "publish_folders"}, map[string]any{
+				"read": map[string]any{"type": "boolean"}, "create": map[string]any{"type": "boolean"}, "update": map[string]any{"type": "boolean"}, "remove": map[string]any{"type": "boolean"}, "publish_files": map[string]any{"type": "boolean"}, "publish_folders": map[string]any{"type": "boolean"},
+			}),
 			"command_policy": objectSchema([]string{"mode"}, map[string]any{
 				"mode":            enumSchema(runtimecontract.WorkspaceCommandsCorporate, runtimecontract.WorkspaceCommandsYOLO, runtimecontract.WorkspaceCommandsDenylist),
 				"denied_commands": map[string]any{"type": "array", "maxItems": 128, "items": stringSchema(1, 160)},
@@ -46,6 +49,9 @@ func workspacePolicy(input runtimecontract.RunnerInput, arguments map[string]any
 		"tools": runtimecontract.RuntimeWorkspaceToolNames(input), "commands": commands,
 		"maximum_bytes": input.WorkspacePolicy.MaximumWritableBytes,
 		"maximum_files": input.WorkspacePolicy.MaximumFileCount}
+	if p := input.EnvironmentPolicy.Resources.WorkspacePermissions; p != nil {
+		result["permissions"] = p
+	}
 	if policy != nil {
 		result["command_policy"] = policy
 	}

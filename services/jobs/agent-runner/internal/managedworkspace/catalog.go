@@ -33,7 +33,7 @@ func integerSchema(minimum, maximum int64) map[string]any {
 // Tools владеет отдельным job catalog. Descriptors не меняют primary binding digest controller;
 // явный marker get_workspace_policy закрыто проверяет совместимость со старыми runner.
 func Tools(input runtimecontract.RunnerInput) []map[string]any {
-	result := make([]map[string]any, 0, 6)
+	result := make([]map[string]any, 0, 8)
 	for _, name := range runtimecontract.RuntimeWorkspaceToolNames(input) {
 		var description string
 		var arguments, output map[string]any
@@ -51,11 +51,30 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			description = "Download a public file of any type via a permitted GET into a NEW, non-hidden path under work. HTTPS is supported. HTTP requires FULL_PUBLIC. No credentials. Check the returned SHA-256 before use. To deliver, stage separately via write_workspace_file with source_path."
 			arguments = objectSchema([]string{"path", "url"}, map[string]any{"path": textSchema(1024), "url": textSchema(2048)})
 			output = objectSchema([]string{"sha256", "size_bytes"}, map[string]any{"sha256": textSchema(64), "size_bytes": integerSchema(0, input.WorkspacePolicy.MaximumWritableBytes)})
+		case runtimecontract.WorkspaceToolMkdir:
+			description = "Create one new empty directory below work. The parent must exist. Never targets input originals or published results."
+			arguments = objectSchema([]string{"path"}, map[string]any{"path": textSchema(1024)})
+			output = objectSchema([]string{"path"}, map[string]any{"path": textSchema(1024)})
+		case runtimecontract.WorkspaceToolRemove:
+			description = "Remove one file or empty directory below work. Supply its exact SHA-256 or EMPTY_DIRECTORY. Never recursive. Do not retry unknown outcomes."
+			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": textSchema(1024), "expected_sha256": textSchema(64)})
+			output = objectSchema([]string{"path"}, map[string]any{"path": textSchema(1024)})
 		case runtimecontract.WorkspaceToolWrite:
 			description = "With source_path always supply explanation describing the purpose of the file or folder. Include only nonempty files and folders, no links. Explain the result to the user in your final answer. STAGED confirms the local snapshot only. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
 			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "source_path": workspacePathSchema(), "explanation": textSchema(2048), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
 			sources := "text (UTF-8) or source_path (existing file or folder under work, copied to outbox/name with ABSENT)"
 			description = "Supply exactly one of " + sources + ". " + description
+			if p := input.EnvironmentPolicy.Resources.WorkspacePermissions; p != nil {
+				properties := arguments["properties"].(map[string]any)
+				if !p.PublishFiles && !p.PublishFolders {
+					delete(properties, "source_path")
+					delete(properties, "explanation")
+					description = "Write UTF-8 text to work only. Use ABSENT to create a file or the previous SHA-256 to update it. Publication is disabled."
+				} else if !p.Create && !p.Update && !p.PublishFiles {
+					delete(properties, "text")
+					description = "Stage an existing folder from work via source_path and explanation to outbox/name with ABSENT. No direct file writes."
+				}
+			}
 			output = objectSchema([]string{"sha256"}, map[string]any{"sha256": textSchema(64), "staged_path": textSchema(1024), "status": map[string]any{"enum": []string{"STAGED"}}})
 		case runtimecontract.WorkspaceToolExecute:
 			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."

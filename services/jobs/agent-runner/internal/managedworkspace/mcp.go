@@ -95,6 +95,16 @@ func (handler *Handler) authorize(ctx context.Context, id string) error {
 	if err != nil || result["profile"] != "managed-workspace-v1" || result["input_digest"] != handler.store.input.InputDigest {
 		return errFiles
 	}
+	if p := handler.store.input.EnvironmentPolicy.Resources.WorkspacePermissions; p != nil || result["permissions"] != nil {
+		if p == nil {
+			return errFiles
+		}
+		raw, err := json.Marshal(result["permissions"])
+		var observed map[string]any
+		if err != nil || internalrpcauth.DecodeStrictJSON(raw, &observed) != nil || len(observed) != 6 || observed["read"] != p.Read || observed["create"] != p.Create || observed["update"] != p.Update || observed["remove"] != p.Remove || observed["publish_files"] != p.PublishFiles || observed["publish_folders"] != p.PublishFolders {
+			return errFiles
+		}
+	}
 	if policy := handler.store.input.EnvironmentPolicy.Resources.WorkspaceCommands; policy != nil || result["command_policy"] != nil {
 		raw, err := json.Marshal(result["command_policy"])
 		var observed runtimecontract.RuntimeWorkspaceCommands
@@ -378,6 +388,16 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errReadRange
 		}
 		result, err = handler.store.read(ctx, params.Path, params.Offset, maximum)
+	case runtimecontract.WorkspaceToolMkdir, runtimecontract.WorkspaceToolRemove:
+		var params struct {
+			Path     string `json:"path"`
+			Expected string `json:"expected_sha256"`
+		}
+		if internalrpcauth.DecodeStrictJSON(arguments, &params) != nil {
+			return nil, errFiles
+		}
+		err = handler.changeEntry(ctx, id, name, params.Path, params.Expected)
+		result = map[string]any{"path": params.Path}
 	case runtimecontract.WorkspaceToolDownload:
 		var params struct {
 			Path string `json:"path"`

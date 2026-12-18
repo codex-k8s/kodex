@@ -139,6 +139,9 @@ func (store *fileStore) readAt(parent int, name string) ([]byte, error) {
 // read selects a UTF-8 chunk without splitting codepoints and commits to the entire file's hash.
 // read выбирает UTF-8 chunk без разрыва codepoints и связывает результат хешем полного файла.
 func (store *fileStore) read(ctx context.Context, selector string, offset, maximum int64) (FileRead, error) {
+	if !store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Read {
+		return FileRead{}, errFiles
+	}
 	if offset < 0 || maximum < 4 || maximum > 32768 {
 		return FileRead{}, errFiles
 	}
@@ -168,6 +171,9 @@ func (store *fileStore) read(ctx context.Context, selector string, offset, maxim
 // list перечисляет один confined каталог, проверяет каждую запись и возвращает стабильную страницу
 // по имени. Cursor пагинации не даёт полномочий и не выбирает filesystem root.
 func (store *fileStore) list(ctx context.Context, selector, after string) ([]File, bool, error) {
+	if !store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Read {
+		return nil, false, errFiles
+	}
 	lock, base, relative, err := store.lock(ctx, selector)
 	if err != nil {
 		return nil, false, err
@@ -359,6 +365,14 @@ func (store *fileStore) writeBytes(ctx context.Context, selector string, data []
 // writeUnderLock keeps the same writer fence through the final source check and no-replace rename.
 // writeUnderLock сохраняет общую блокировку до контрольной сверки источника и установки файла без замены.
 func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File, selector, relative string, source runtimecontract.RunnerArtifact, expected string, unchanged func() bool, download *pendingDownload) (string, error) {
+	p := store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions()
+	if strings.HasPrefix(selector, "outbox/") {
+		if !p.PublishFiles {
+			return "", errFiles
+		}
+	} else if expected == "ABSENT" && !p.Create || expected != "ABSENT" && !p.Update {
+		return "", errFiles
+	}
 	if relative == "" {
 		return "", errFiles
 	}
@@ -567,6 +581,9 @@ func (store *fileStore) stageResult(ctx context.Context, source, target, expecte
 		return "", errFiles
 	}
 	if before.Mode&unix.S_IFMT == unix.S_IFDIR {
+		if !store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().PublishFolders {
+			return "", errFiles
+		}
 		return store.stageFolder(ctx, int(lock.Fd()), work, relative, path.Base(target), explanation, before)
 	}
 	if !store.eligibleSource(before) {
