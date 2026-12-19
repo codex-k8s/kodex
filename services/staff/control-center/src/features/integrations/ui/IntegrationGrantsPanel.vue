@@ -1093,9 +1093,15 @@ function goBack(): void {
         <p>{{ t("integrationsRedesign.grantsDescription") }}</p>
       </div>
       <div class="grant-heading-actions">
-        <span class="result-count">{{
-          t("integrationsRedesign.grantCount", { count: grants.length })
-        }}</span>
+        <span
+          v-if="grants.length || (!loading && !pageFailed && !cursor)"
+          class="result-count"
+          >{{
+            t("integrationsRedesign.grantCount", {
+              count: cursor ? grants.length.toString() + "+" : grants.length,
+            })
+          }}</span
+        >
         <button
           class="button button--primary"
           type="button"
@@ -1254,14 +1260,11 @@ function goBack(): void {
             </tbody>
           </table>
         </div>
-        <div v-else class="grant-empty">
+        <div v-else-if="!loading && !pageFailed && !cursor" class="grant-empty">
           <ShieldCheck :size="26" aria-hidden="true" />
           <h3>{{ t("integrations.noGrants") }}</h3>
           <p>{{ t("integrationsRedesign.noGrantsHint") }}</p>
         </div>
-        <p v-if="loading && grants.length" class="grant-loading" role="status">
-          {{ t("common.loading") }}
-        </p>
         <ScrollLoader
           :root="scrollRoot"
           :cursor="cursor"
@@ -2096,12 +2099,6 @@ function goBack(): void {
   justify-items: center;
   gap: 7px;
   padding: 42px 18px;
-  text-align: center;
-}
-.grant-loading {
-  margin: 0;
-  padding: 10px 13px;
-  color: var(--muted);
   text-align: center;
 }
 .grant-existing-note {

@@ -40,6 +40,9 @@ interface State {
   connections: ComputedRef<IntegrationConnection[]>;
   connectionCursor: Ref<string>;
   integrationsLoaded: Ref<boolean>;
+  grantCount: ComputedRef<number | undefined>;
+  grantsLoading: ComputedRef<boolean>;
+  connectionLoading: Ref<boolean>;
   applyConnectionSnapshot(): boolean;
 }
 const disposers: (() => void)[] = [];
@@ -114,6 +117,19 @@ async function mount(seed?: (platform: Platform) => void) {
 }
 
 describe("Список организационных подключений из realtime", () => {
+  it("отличает ожидание первого снимка от пустого списка разрешений", async () => {
+    const { state, platform } = await mount();
+    expect(state.grantsLoading.value).toBe(true);
+    expect(state.grantCount.value).toBeUndefined();
+    snapshot(platform, []);
+    await nextTick();
+    expect(state.grantsLoading.value).toBe(false);
+    expect(state.grantCount.value).toBe(0);
+    state.connectionLoading.value = true;
+    expect(state.grantsLoading.value).toBe(true);
+    expect(state.grantCount.value).toBeUndefined();
+  });
+
   it("показывает уже полученный глобальный снимок при открытии страницы", async () => {
     const { state } = await mount((platform) =>
       snapshot(platform, [connection]),

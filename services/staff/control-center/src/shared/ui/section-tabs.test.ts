@@ -62,6 +62,8 @@ describe("Управление вкладками", () => {
   it("оставляет видимой выбранную вкладку при сужении окна и освобождает наблюдатель", () => {
     const { group, tabs } = fixture();
     const disconnect = vi.fn();
+    const observe = vi.fn();
+    const unobserve = vi.fn();
     let update: (() => void) | undefined;
     vi.stubGlobal(
       "ResizeObserver",
@@ -69,7 +71,8 @@ describe("Управление вкладками", () => {
         constructor(callback: () => void) {
           update = callback;
         }
-        observe = vi.fn();
+        observe = observe;
+        unobserve = unobserve;
         disconnect = disconnect;
       },
     );
@@ -84,13 +87,35 @@ describe("Управление вкладками", () => {
     try {
       mount(group);
       expect(group.scrollLeft).toBe(0);
+      expect(observe).toHaveBeenCalledWith(tabs[0], { box: "border-box" });
+      expect(observe).toHaveBeenCalledWith(tabs[1], { box: "border-box" });
       Object.assign(group, { clientWidth: 220 });
       update?.();
       expect(group.scrollLeft).toBe(80);
+      // Счётчик появился после загрузки без изменения ширины родителя.
+      group.scrollLeft = 0;
+      const selected = tabs[1];
+      if (!selected) throw new Error("Нет выбранной вкладки");
+      Object.assign(selected, {
+        getBoundingClientRect: () => ({ left: 150, right: 337.25 }),
+      });
+      update?.();
+      expect(group.scrollLeft).toBe(118);
       group.scrollLeft = 0;
       Object.assign(group.ownerDocument, { activeElement: tabs[2] });
       update?.();
       expect(group.scrollLeft).toBe(230);
+      const removed = tabs.shift();
+      const added = { ...selected };
+      tabs.push(added);
+      Object.assign(group, { querySelector: () => tabs[0] });
+      const updated = vSectionTabs.updated as (
+        el: HTMLElement,
+        binding: object,
+      ) => void;
+      updated(group, {});
+      expect(unobserve).toHaveBeenCalledWith(removed);
+      expect(observe).toHaveBeenCalledWith(added, { box: "border-box" });
       unmount(group);
       expect(disconnect).toHaveBeenCalledOnce();
     } finally {

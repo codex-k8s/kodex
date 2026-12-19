@@ -859,6 +859,9 @@ watch(
   refreshTestFeedback,
 );
 const grantConnectionRef = ref("");
+const grantFilterLoading = ref(false);
+const grantFilterProblem = ref<AppProblem>();
+let grantFilterGeneration = 0;
 const wizardConnectionRef = ref("");
 const wizardConnectionLoading = ref(false);
 const wizardConnectionProblem = ref<AppProblem>();
@@ -974,6 +977,24 @@ const visiblePackages = computed(() =>
   ),
 );
 const allGrants = computed(() => flattenIntegrationGrants(connections.value));
+const directoryPending = computed(
+  () =>
+    connectionLoading.value ||
+    (!connectionSearch.value.trim() &&
+      !integrationsLoaded.value &&
+      !platform.problems.integrations &&
+      !connectionProblem.value),
+);
+const grantsLoading = computed(() =>
+  grantConnectionRef.value ? grantFilterLoading.value : directoryPending.value,
+);
+const grantCount = computed(() =>
+  directoryPending.value ||
+  connectionProblem.value ||
+  platform.problems.integrations
+    ? undefined
+    : allGrants.value.length,
+);
 const visibleGrants = computed(() =>
   grantConnectionRef.value
     ? grantFilterConnection.value
@@ -1792,19 +1813,24 @@ async function loadGrantFilterConnections(
 }
 
 async function selectGrantFilter(connectionRef: string): Promise<void> {
+  const generation = ++grantFilterGeneration;
   grantConnectionRef.value = connectionRef;
+  grantFilterProblem.value = undefined;
+  grantFilterLoading.value = !!connectionRef;
   if (!connectionRef) return;
   connectionSearch.value = "";
   try {
     await platform.readConnection(connectionRef);
   } catch (error) {
-    if (grantConnectionRef.value === connectionRef)
-      problem.value = asProblem(error);
+    if (generation === grantFilterGeneration)
+      grantFilterProblem.value = asProblem(error);
+  } finally {
+    if (generation === grantFilterGeneration) grantFilterLoading.value = false;
   }
 }
 
 function searchGrantList(query: string): void {
-  grantConnectionRef.value = "";
+  void selectGrantFilter("");
   connectionSearch.value = query;
 }
 
@@ -1980,7 +2006,8 @@ onBeforeUnmount(() => {
           :connection-count="directoryCount"
           :connections-has-more="!!connectionCursor || personalHasMore"
           :package-count="packages.length"
-          :grant-count="allGrants.length"
+          :grant-count="grantCount"
+          :grants-have-more="!!connectionCursor"
           @select="selectSection"
         />
 
@@ -2018,13 +2045,23 @@ onBeforeUnmount(() => {
           <ProblemNotice
             v-if="
               connectionProblem &&
-              activeSection === 'CONNECTIONS' &&
-              connectionFilter !== 'MINE'
+              ((activeSection === 'CONNECTIONS' &&
+                connectionFilter !== 'MINE') ||
+                (activeSection === 'GRANTS' && !grantConnectionRef))
             "
             :problem="connectionProblem"
             :on-retry="
-              connectionCursor ? undefined : reloadIntegrationWorkspace
+              connectionCursor
+                ? undefined
+                : connectionSearch.trim()
+                  ? () => loadConnections()
+                  : reloadIntegrationWorkspace
             "
+          />
+          <ProblemNotice
+            v-if="activeSection === 'GRANTS' && grantFilterProblem"
+            :problem="grantFilterProblem"
+            :on-retry="() => selectGrantFilter(grantConnectionRef)"
           />
           <IntegrationKubernetesOperations
             v-if="activeSection === 'CONNECTIONS' && kubernetesOperation"
@@ -2070,7 +2107,7 @@ onBeforeUnmount(() => {
               :mailboxes="mailboxes.items.value"
               :loading="
                 (connectionFilter !== 'MINE' &&
-                  (connectionLoading || platform.loading.integrations)) ||
+                  (directoryPending || platform.loading.integrations)) ||
                 (connectionFilter !== 'SHARED' && personalLoading)
               "
               :cursor="directoryCursor"
@@ -2188,9 +2225,11 @@ onBeforeUnmount(() => {
             :capability-key="grant.capabilityKey"
             :busy="busy"
             :search="connectionSearch"
-            :loading="connectionLoading"
+            :loading="grantsLoading"
             :cursor="grantConnectionRef ? undefined : connectionCursor"
-            :page-failed="!!connectionProblem"
+            :page-failed="
+              grantConnectionRef ? !!grantFilterProblem : !!connectionProblem
+            "
             @open-wizard="beginGrantWizard"
             @close-wizard="closeGrantWizard"
             @filter-connection="selectGrantFilter"

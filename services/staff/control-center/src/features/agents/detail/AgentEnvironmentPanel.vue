@@ -491,6 +491,9 @@ onBeforeUnmount(() => {
           </template>
           {{ $t("runtime.webAccessToolBoundary") }}
         </p>
+        <p class="environment-web-access__help">
+          {{ $t("runtime.integrationNetworkHelp") }}
+        </p>
         <section
           v-if="webReadStatus"
           class="environment-tools"

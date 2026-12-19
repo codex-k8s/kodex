@@ -2430,7 +2430,12 @@ const ru = {
         "Для чтения доступны HTTPS на порту 443 и HTTP на порту 80. Программы с доступом к управляемому прокси могут также отправлять POST, PUT, PATCH и DELETE по HTTPS.",
     },
     webAccessToolBoundary:
-      "Эта настройка не открывает сеть командам в рабочей папке. Интеграции MCP используют свои разрешения. Закрытые адреса недоступны.",
+      "Эти правила действуют для прямого доступа к сайтам. Команды в рабочей папке не получают сетевой доступ автоматически. Закрытые адреса недоступны.",
+    integrationNetworkHelp:
+      "Для поиска и чтения через MCP нужны активное подключение и разрешение на действие. Домен сервиса в окружение добавлять не нужно.",
+    integrationGrantsLink: "Разрешения интеграций",
+    projectAssistantIntegrationHelp:
+      "Попросите помощника проекта подготовить план подключения. Проверьте проект, действие и порядок подтверждения, затем примените план.",
     webAccessReadBoundary:
       "Инструменты чтения и скачивания используют только GET. Для скачивания также нужно право создавать файлы.",
     managedWebRead: {
@@ -3744,7 +3749,7 @@ const ru = {
     approvalScopeUnavailable:
       "Для этой возможности нет доступных типизированных полей. Выдать разрешение с повторным согласованием нельзя.",
     revoke: "Отозвать",
-    noGrants: "У подключения пока нет выданных разрешений.",
+    noGrants: "Разрешений не найдено",
     grantBoundary:
       "Разрешение действует только для выбранной возможности и выбранного ИИ-сотрудника или Процесса.",
     risk: {
@@ -3963,7 +3968,7 @@ const ru = {
       state: "Состояние",
       actions: "Действия",
     },
-    searchGrantConnections: "Найти разрешения по подключению",
+    searchGrantConnections: "Поиск по подключению",
     connectionPicker: "Подключение",
     allConnections: "Все подключения",
     targetKind: {
@@ -3972,7 +3977,7 @@ const ru = {
       UNKNOWN: "Получатель не определён",
     },
     noGrantsHint:
-      "Выберите управляемое подключение, Проект, получателя и capability.",
+      "Проверьте фильтр или выберите подключение, проект, получателя и действие, чтобы выдать разрешение.",
     grantEditorTitle: "Выдать разрешение",
     grantWizard: {
       open: "Выдать разрешения",
@@ -8822,7 +8827,12 @@ const en = {
         "Reading supports HTTPS on port 443 and HTTP on port 80. Programs with managed proxy access can also use POST, PUT, PATCH and DELETE over HTTPS.",
     },
     webAccessToolBoundary:
-      "This setting does not grant network access to workspace commands. MCP integrations have separate permissions. Private addresses are blocked.",
+      "These rules apply to direct website access. Workspace commands do not automatically get network access. Private addresses are blocked.",
+    integrationNetworkHelp:
+      "MCP search and page reading need an active connection and a grant for the action. The service domain is not required in the environment.",
+    integrationGrantsLink: "View integration grants",
+    projectAssistantIntegrationHelp:
+      "Ask the project assistant to prepare a connection plan. Check the project, action and approval policy before applying the plan.",
     webAccessReadBoundary:
       "The read and download tools use GET only. Downloads also require permission to create files.",
     managedWebRead: {
@@ -9986,7 +9996,7 @@ const en = {
     approvalScopeUnavailable:
       "This capability has no eligible typed fields. A reusable approval grant cannot be issued.",
     revoke: "Revoke",
-    noGrants: "No grants have been assigned to this connection.",
+    noGrants: "No grants found",
     grantBoundary:
       "The grant applies only to the selected capability and the selected AI employee or Process.",
     risk: {
@@ -10202,7 +10212,7 @@ const en = {
       state: "State",
       actions: "Actions",
     },
-    searchGrantConnections: "Find grants by connection",
+    searchGrantConnections: "Find by connection",
     connectionPicker: "Connection",
     allConnections: "All connections",
     targetKind: {
@@ -10211,7 +10221,7 @@ const en = {
       UNKNOWN: "Unknown recipient",
     },
     noGrantsHint:
-      "Choose a manageable connection, Project, recipient, and capability.",
+      "Check the filter or select a connection, project, recipient and action to issue a grant.",
     grantEditorTitle: "Issue a grant",
     grantWizard: {
       open: "Issue grants",

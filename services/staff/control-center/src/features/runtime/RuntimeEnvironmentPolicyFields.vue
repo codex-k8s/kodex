@@ -835,6 +835,7 @@ function changeWebRule(index: number, event: Event): void {
             {{ $t("runtime.webAccessReadBoundary") }}
           </p>
           <p>{{ $t("runtime.webAccessToolBoundary") }}</p>
+          <p>{{ $t("runtime.integrationNetworkHelp") }}</p>
         </div>
         <label
           v-if="

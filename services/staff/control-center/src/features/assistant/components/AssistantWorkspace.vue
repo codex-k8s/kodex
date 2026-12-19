@@ -3740,6 +3740,18 @@ onBeforeUnmount(() => {
             </button>
           </section>
           <section v-if="settingsTab === 'CAPABILITIES'">
+            <p>{{ $t("runtime.integrationNetworkHelp") }}</p>
+            <p v-if="store.assistantScope === 'PROJECT'">
+              {{ $t("runtime.projectAssistantIntegrationHelp") }}
+            </p>
+            <button
+              v-else-if="store.assistantScope === 'SYSTEM'"
+              type="button"
+              class="button"
+              @click="settingsTab = 'INTEGRATIONS'"
+            >
+              {{ $t("runtime.integrationGrantsLink") }}
+            </button>
             <EffectiveCapabilityCatalog
               v-if="
                 activeSettingsAgentRef && activeSettingsProjectRef !== undefined

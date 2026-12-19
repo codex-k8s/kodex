@@ -10,7 +10,8 @@ defineProps<{
   connectionCount: number;
   connectionsHasMore: boolean;
   packageCount: number;
-  grantCount: number;
+  grantCount?: number;
+  grantsHaveMore?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -56,9 +57,12 @@ const tabs: Array<{
       <span v-else-if="tab.count === 'packages'" class="tab-count">{{
         packageCount
       }}</span>
-      <span v-else-if="tab.count === 'grants'" class="tab-count">{{
-        grantCount
-      }}</span>
+      <span v-else-if="tab.count === 'grants'" class="tab-count">
+        <template v-if="grantCount != null && (grantCount || !grantsHaveMore)">
+          {{ grantCount }}{{ grantsHaveMore ? "+" : "" }}
+        </template>
+        <span v-else aria-hidden="true">…</span>
+      </span>
     </button>
   </nav>
 </template>

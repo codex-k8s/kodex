@@ -24,8 +24,9 @@ function revealTab(group: HTMLElement, selected: HTMLButtonElement) {
   if (group.scrollWidth <= group.clientWidth) return;
   const { left, right } = group.getBoundingClientRect();
   const rect = selected.getBoundingClientRect();
-  if (rect.left < left) group.scrollLeft += rect.left - left;
-  else if (rect.right > right) group.scrollLeft += rect.right - right;
+  if (rect.left < left) group.scrollLeft += Math.floor(rect.left - left);
+  else if (rect.right > right)
+    group.scrollLeft += Math.ceil(rect.right - right);
 }
 
 // Стрелки перемещают фокус. Enter и пробел оставляем кнопке, чтобы навигация
@@ -59,7 +60,24 @@ export function moveTabFocus(event: KeyboardEvent) {
   revealTab(group, destination);
 }
 
-const groupObservers = new WeakMap<HTMLElement, ResizeObserver>();
+const groupObservers = new WeakMap<
+  HTMLElement,
+  { observer: ResizeObserver; observed: Set<HTMLButtonElement> }
+>();
+
+// Счётчик, перевод или новая соседняя вкладка могут сдвинуть выбранную
+// кнопку за край, хотя ширина самой полосы не менялась.
+function observeTabs(group: HTMLElement) {
+  const state = groupObservers.get(group);
+  if (!state) return;
+  const current = new Set(tabs(group));
+  for (const button of state.observed)
+    if (!current.has(button)) state.observer.unobserve(button);
+  for (const button of current)
+    if (!state.observed.has(button))
+      state.observer.observe(button, { box: "border-box" });
+  state.observed = current;
+}
 
 export const vSectionTabs: ObjectDirective<HTMLElement> = {
   mounted(group) {
@@ -75,9 +93,11 @@ export const vSectionTabs: ObjectDirective<HTMLElement> = {
       else revealActiveTab(group);
     });
     observer.observe(group);
-    groupObservers.set(group, observer);
+    groupObservers.set(group, { observer, observed: new Set() });
+    observeTabs(group);
   },
   updated(group, { value, oldValue }) {
+    observeTabs(group);
     if (
       value !== oldValue ||
       !group.querySelector(
@@ -88,7 +108,7 @@ export const vSectionTabs: ObjectDirective<HTMLElement> = {
   },
   unmounted(group) {
     group.removeEventListener("keydown", moveTabFocus);
-    groupObservers.get(group)?.disconnect();
+    groupObservers.get(group)?.observer.disconnect();
     groupObservers.delete(group);
   },
 };
