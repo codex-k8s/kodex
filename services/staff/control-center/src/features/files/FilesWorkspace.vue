@@ -1637,7 +1637,7 @@ onBeforeUnmount(() => {
           <div v-else class="files-list" role="list">
             <div class="files-list__head desktop-only" aria-hidden="true">
               <span>{{ $t("files.file") }}</span>
-              <span>{{ $t("files.usedBy") }}</span>
+              <span class="files-list__binding">{{ $t("files.usedBy") }}</span>
               <span>{{ $t("files.revision") }}</span>
               <span>{{ $t("common.status") }}</span>
               <span>{{ $t("files.addedAt") }}</span>
@@ -2215,6 +2215,7 @@ onBeforeUnmount(() => {
   color: var(--danger, #b42318);
 }
 .files-workspace__scroll {
+  container: file-list / inline-size;
   min-width: 0;
   max-height: 68vh;
   overflow: auto;
@@ -2269,7 +2270,7 @@ onBeforeUnmount(() => {
   color: var(--danger, #b42318);
 }
 .files-list {
-  min-width: 720px;
+  min-width: 0;
   background: var(--surface);
 }
 .files-list__head,
@@ -2492,9 +2493,33 @@ onBeforeUnmount(() => {
     max-height: none;
     overflow: visible;
   }
-  .files-list {
-    min-width: 0;
+  .files-workspace__layout--embedded {
+    display: flex;
+    flex-direction: column;
   }
+  .files-workspace__layout--embedded .file-details {
+    order: -1;
+    border-bottom: 1px solid var(--border);
+  }
+  .file-details {
+    max-height: none;
+    padding: 16px 0;
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+}
+/* Ширина списка меняется и без изменения окна при открытии сведений. */
+@container file-list (width < 720px) {
+  .files-list__head,
+  .file-list-row {
+    grid-template-columns: minmax(0, 1fr) 48px 100px 110px;
+  }
+  .files-list__binding,
+  .file-list-row__binding {
+    display: none;
+  }
+}
+@container file-list (width < 640px) {
   .files-list__head {
     display: none;
   }
@@ -2512,27 +2537,12 @@ onBeforeUnmount(() => {
     display: inline-flex;
     margin-right: auto;
   }
-  .file-list-row__binding,
   .file-list-row__date,
   .file-list-row > .mono {
     display: none;
   }
   .file-list-row .status-badge {
     display: none;
-  }
-  .files-workspace__layout--embedded {
-    display: flex;
-    flex-direction: column;
-  }
-  .files-workspace__layout--embedded .file-details {
-    order: -1;
-    border-bottom: 1px solid var(--border);
-  }
-  .file-details {
-    max-height: none;
-    padding: 16px 0;
-    border-top: 1px solid var(--border);
-    border-left: 0;
   }
   .files-list .file-collection-item__actions {
     position: static;

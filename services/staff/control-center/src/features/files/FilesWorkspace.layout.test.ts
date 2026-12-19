@@ -72,6 +72,10 @@ describe("FilesWorkspace contract", () => {
   });
 
   it("оставляет действиям отдельное место и сжимает текстовые колонки", () => {
+    expect(source).toContain("container: file-list / inline-size");
+    expect(source).toContain("@container file-list (width < 720px)");
+    expect(source).toContain("@container file-list (width < 640px)");
+    expect(source).not.toContain("min-width: 720px;");
     expect(source).toMatch(
       /grid-template-columns:\s*minmax\(0, 1\.5fr\) minmax\(0, 1fr\)\s*48px 100px 110px;/,
     );
