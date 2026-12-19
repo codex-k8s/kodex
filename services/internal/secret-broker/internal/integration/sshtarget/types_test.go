@@ -127,7 +127,7 @@ func TestHostKeysPermitModernRawAlgorithmsOnly(t *testing.T) {
 		}
 	}
 	signer, _ := fixturePrivateKey(t)
-	certificate := &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity}
+	certificate := &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidPrincipals: []string{"host.example.invalid"}, ValidBefore: ssh.CertTimeInfinity}
 	if err := certificate.SignCert(rand.Reader, signer); err != nil {
 		t.Fatal("sign synthetic certificate")
 	}
@@ -136,7 +136,7 @@ func TestHostKeysPermitModernRawAlgorithmsOnly(t *testing.T) {
 	if pinErr != nil || certificatePin.matches(certificate) {
 		t.Fatal("digest pin introduced certificate authority")
 	}
-	if len(hostKeyAlgorithms(&ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity})) != 0 {
+	if len(hostKeyAlgorithms(&ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidPrincipals: []string{"host.example.invalid"}, ValidBefore: ssh.CertTimeInfinity})) != 0 {
 		t.Fatal("certificate introduced implicit host authority")
 	}
 }
