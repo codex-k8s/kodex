@@ -107,7 +107,23 @@ func TestAssistantAgentRuntimeConfigurationProjectionExcludesPrivateData(t *test
 	if json.Unmarshal(raw, &snapshot) != nil || len(snapshot) != 18 || snapshot["configured_tools"].([]any)[0] != "Настроенный git" || snapshot["published_version_ref"] != view.EnvironmentBinding.VersionRef {
 		t.Fatal("binding pins or configured tool names lost")
 	}
+	managed := view
+	managed.Environment.CurrentVersion.Policy, err = projectWorkspaceDefaults()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := assistantAgentRuntimeConfigurationJSON(agent, managed, &inventory, inventoryDigest)
+	if err != nil || !bytes.Equal(projected, raw) {
+		t.Fatal("managed workspace must preserve the same public resource projection", err)
+	}
+	managed.Environment.CurrentVersion.Policy.ManagedWorkspace = false
+	if _, err := assistantAgentRuntimeConfigurationJSON(agent, managed, &inventory, inventoryDigest); !errors.Is(err, errs.ErrUnavailable) {
+		t.Fatal("unmanaged workspace accepted a managed command policy")
+	}
 	for _, mutate := range []func(*entity.AgentRuntimeConfigurationView){
+		func(v *entity.AgentRuntimeConfigurationView) {
+			v.Environment.CurrentVersion.Policy = runtimecontract.RuntimeEnvironmentPolicy{}
+		},
 		func(v *entity.AgentRuntimeConfigurationView) { v.EnvironmentBinding.AgentRef = "agt_foreign123" },
 		func(v *entity.AgentRuntimeConfigurationView) { v.EnvironmentBinding.EnvironmentRef = "renv_foreign123" },
 		func(v *entity.AgentRuntimeConfigurationView) { v.EnvironmentBinding.VersionRef = "renvv_foreign123" },
