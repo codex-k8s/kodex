@@ -63,6 +63,8 @@ function renderTools(
             toolCommand: "Команда",
             toolUsageHint: "Подсказка",
             imageInventoryUnavailable: "Каталог недоступен",
+            missingToolSelection: "Недоступные программы",
+            clearMissingTools: "Убрать из выбора",
             errors: { toolDescriptionRequired: "Добавьте описание" },
           },
         },
@@ -211,6 +213,25 @@ it("не разрешает команду при недоступном invento
   expect(source.default).toContain("runtime.imageInventoryUnavailable");
   expect(state).toHaveProperty("toggle");
 });
+
+it.each([undefined, "YOLO", "DENYLIST"] as const)(
+  "позволяет явно убрать оставшиеся команды от прежнего образа (%s)",
+  async (expandedMode) => {
+    const options = { inventoryAvailable: false, expandedMode };
+    const { html, tools } = renderTools(false, "ru", options);
+    const rendered = await html;
+    expect(rendered).toContain("Недоступные программы");
+    expect(rendered).toContain("tool-37");
+    expect(rendered).toContain("Убрать из выбора");
+    expect(tools).toHaveLength(38);
+    expect(await renderTools(true, "ru", options).html).not.toContain(
+      "Убрать из выбора",
+    );
+    expect(
+      await renderTools(false, "ru", { ...options, loading: true }).html,
+    ).not.toContain("Убрать из выбора");
+  },
+);
 
 it.each(["YOLO", "DENYLIST"] as const)(
   "отличает %s от списка разрешённых программ без каталога",

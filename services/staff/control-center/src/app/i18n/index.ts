@@ -2176,7 +2176,10 @@ const ru = {
     verifiedTools: "Проверенные инструменты",
     imageInventoryStatusShort: "Состав недоступен",
     imageInventoryUnavailable:
-      "У этой ревизии нет проверенного состава программ. Откройте настройки образа для новой сборки или выберите другой образ с проверенным составом.",
+      "У этой ревизии нет проверенного списка программ. Чтобы разрешить отдельные команды, выберите образ с проверенным списком или соберите его по рецепту. Без списка в корпоративном режиме команды отключены.",
+    missingToolSelection:
+      "Эти команды не подтверждены для выбранного образа. Уберите их из черновика или выберите другой образ.",
+    clearMissingTools: "Убрать неподтверждённые команды",
     imageInventoryInvalidShort: "Состав не подтверждён",
     imageInventoryInvalid:
       "Данные проверки состава этой ревизии некорректны. Проверьте сборку в настройках образа или выберите другой образ с проверенным составом.",
@@ -8541,7 +8544,10 @@ const en = {
     verifiedTools: "Verified tools",
     imageInventoryStatusShort: "Inventory unavailable",
     imageInventoryUnavailable:
-      "This revision has no verified tool inventory. Open the image settings to build a new version, or choose an image with verified inventory.",
+      "This revision has no verified program list. To allow individual commands, select an image with a verified list or build one from a recipe. Corporate mode disables commands without a list.",
+    missingToolSelection:
+      "These commands are unverified for the selected image. Remove them from the draft or choose another image.",
+    clearMissingTools: "Remove unverified commands",
     imageInventoryInvalidShort: "Inventory unverified",
     imageInventoryInvalid:
       "This revision has invalid verification data. Check the build in the image settings, or choose an image with verified inventory.",
