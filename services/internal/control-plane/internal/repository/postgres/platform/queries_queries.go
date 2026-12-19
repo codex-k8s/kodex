@@ -3,10 +3,10 @@ package platform
 import _ "embed"
 
 var (
-	// queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton reads installation bootstrap/onboarding timestamps and the resolved organization ACTIVE-project count; caller scope authorization is separate from these aggregate values.
-	// queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton читает installation timestamps bootstrap/onboarding и количество ACTIVE-проектов разрешённой организации; авторизация области вызывающего выполняется отдельно от этих агрегатов.
-	//go:embed sql/queries_getbootstrapstate_select_projects_organization_id_lifecycle_singleton.sql
-	queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton string
+	// queryQueriesGetbootstrapstateInstallation reads the installation milestones without counting hidden projects.
+	// queryQueriesGetbootstrapstateInstallation читает этапы установки без подсчёта скрытых проектов.
+	//go:embed sql/queries_getbootstrapstate_installation.sql
+	queryQueriesGetbootstrapstateInstallation string
 	// queryQueriesGetplatformeventcursorSelectInstallationPlatformSequence reads the singleton platform event high-watermark without changing it; the cursor alone grants no tenant subscription or resource access.
 	// queryQueriesGetplatformeventcursorSelectInstallationPlatformSequence читает singleton high-watermark платформенных событий без изменения; сам курсор не предоставляет подписку арендатора и доступ к ресурсу.
 	//go:embed sql/queries_getplatformeventcursor_select_installation_platform_sequence.sql

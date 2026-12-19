@@ -23,12 +23,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// GetBootstrapState resolves the actor and system assistant, reads bootstrap/onboarding timestamps
-// and organization project count, then derives onboarding actions. STT configuration errors become
+// GetBootstrapState resolves the actor and system assistant, reads installation milestones
+// and derives onboarding and organization editing actions. STT configuration errors become
 // safe availability reasons rather than failing bootstrap; Ready is configuration readback, not a
 // live transcription probe. Reads are separate rather than one snapshot.
-// GetBootstrapState разрешает субъекта и системного помощника, читает отметки bootstrap/onboarding
-// и число проектов организации, затем вычисляет действия onboarding. Ошибки конфигурации STT
+// GetBootstrapState разрешает субъекта и системного помощника, читает этапы установки
+// и вычисляет доступ к onboarding и редактированию организации. Ошибки конфигурации STT
 // превращаются в безопасные причины недоступности без отказа всего bootstrap; Ready отражает
 // конфигурацию, а не реальную транскрипцию. Чтения выполняются отдельно, не в одном снимке.
 func (repository *Repository) GetBootstrapState(ctx context.Context, principal value.Principal) (platformrepo.BootstrapState, error) {
@@ -42,7 +42,7 @@ func (repository *Repository) GetBootstrapState(ctx context.Context, principal v
 	}
 	var state platformrepo.BootstrapState
 	var bootstrappedAt, onboardingAt *time.Time
-	err = repository.pool.QueryRow(ctx, queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton, scope.organizationID).Scan(&bootstrappedAt, &onboardingAt, &state.ProjectCount)
+	err = repository.pool.QueryRow(ctx, queryQueriesGetbootstrapstateInstallation).Scan(&bootstrappedAt, &onboardingAt)
 	if err != nil {
 		return platformrepo.BootstrapState{}, errs.ErrUnavailable
 	}
@@ -65,6 +65,9 @@ func (repository *Repository) GetBootstrapState(ctx context.Context, principal v
 	}
 	if !state.OnboardingCompleted && (scope.role == "OWNER" || scope.role == "ADMINISTRATOR") {
 		state.NextActions = []string{"COMPLETE_ONBOARDING"}
+	}
+	if until, accessErr := repository.administrationAccess(ctx, scope); accessErr == nil && (until.IsZero() || time.Now().Before(until)) {
+		state.NextActions = append(state.NextActions, "EDIT")
 	}
 	return state, nil
 }
@@ -3043,7 +3046,11 @@ func (repository *Repository) GetIntegrationConnection(ctx context.Context, prin
 // system/nondeletable и действия роли; это чтение не доказывает готовность исполнения у
 // провайдера.
 func (repository *Repository) getAssistant(ctx context.Context, scope scope) (entity.SystemAssistant, error) {
-	return scanSystemAssistant(repository.pool.QueryRow(ctx, queryQueriesGetassistantSelectAssistantRuntimeOrganizationId, scope.organizationID), scope.role)
+	item, err := scanSystemAssistant(repository.pool.QueryRow(ctx, queryQueriesGetassistantSelectAssistantRuntimeOrganizationId, scope.organizationID), scope.role)
+	if !slices.Contains(item.NextActions, "EDIT") {
+		item.OwnerInstructions = ""
+	}
+	return item, err
 }
 
 // GetSystemAssistant resolves the actor organization and delegates system-assistant
@@ -3267,15 +3274,21 @@ func assistantPlanReceiptMatchesState(state, outcome string) bool {
 	}
 }
 
-// GetAdministration combines separate assistant/definition reads with adapter counts and failed
+// GetAdministration checks organization.manage before reading any administrative data and checks
+// the grant deadline before disclosure. It combines separate assistant/definition reads with adapter counts and failed
 // interaction incidents. It reports the existing fixed CoreReady/summary and selects the web
 // profile from active adapters rather than performing a live health probe or a single consistent
 // snapshot.
-// GetAdministration объединяет отдельные чтения помощника/определений со счётчиком adapters и
+// GetAdministration требует organization.manage до чтения административных данных и проверяет
+// срок разрешения перед выдачей. Объединяет отдельные чтения помощника/определений со счётчиком adapters и
 // неудачными interaction incidents. Возвращает прежние фиксированные CoreReady/summary, выбирает
 // web profile по активным adapters без реальной health проверки и единого согласованного снимка.
 func (repository *Repository) GetAdministration(ctx context.Context, principal value.Principal) (platformrepo.Administration, error) {
 	scope, err := repository.resolveScope(ctx, principal)
+	if err != nil {
+		return platformrepo.Administration{}, err
+	}
+	observation, err := repository.authorizedReleaseUpdate(ctx, scope)
 	if err != nil {
 		return platformrepo.Administration{}, err
 	}
@@ -3310,7 +3323,7 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 		return platformrepo.Administration{}, err
 	}
 	incidentRows.Close()
-	result.ReleaseUpdate = repository.administrationReleaseUpdate(ctx, scope)
+	result.ReleaseUpdate = &observation.Report
 	result.Maintenance, err = repository.administrationMaintenance(ctx, scope)
 	if err != nil {
 		return platformrepo.Administration{}, err
@@ -3325,6 +3338,9 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 			settings, _ := repository.clamavSettings.Get(ctx)
 			result.ArtifactScanning = &settings
 		}
+	}
+	if !observation.ValidUntil.IsZero() && !time.Now().Before(observation.ValidUntil) {
+		return platformrepo.Administration{}, errs.ErrNotFound
 	}
 	return result, nil
 }

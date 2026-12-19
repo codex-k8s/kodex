@@ -94,33 +94,35 @@ func (repository *Repository) GetReleaseUpdateObservation(ctx context.Context, p
 	return repository.authorizedReleaseUpdate(ctx, current)
 }
 
-// administrationReleaseUpdate keeps the protected report optional for callers of the complete administration query.
-// administrationReleaseUpdate сохраняет необязательное поле защищённой проекции при полном чтении администрирования.
-func (repository *Repository) administrationReleaseUpdate(ctx context.Context, current scope) *platformrepo.ReleaseUpdate {
-	observation, err := repository.authorizedReleaseUpdate(ctx, current)
-	if err != nil {
-		return nil
+// administrationAccess checks the organization grant outside any project fence and
+// returns its deadline so readers can suppress a response after the grant expires.
+// administrationAccess проверяет разрешение организации вне проектной области
+// и возвращает срок для отмены выдачи после истечения разрешения.
+func (repository *Repository) administrationAccess(ctx context.Context, current scope) (time.Time, error) {
+	if current.authorityProjectID != "" {
+		return time.Time{}, errs.ErrNotFound
 	}
-	return &observation.Report
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return time.Time{}, errs.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	deadline, err := repository.requireAccessUntil(ctx, tx, current, "organization.manage", organizationTarget(current.organizationRef))
+	if err != nil {
+		return time.Time{}, err
+	}
+	if tx.Commit(ctx) != nil {
+		return time.Time{}, errs.ErrUnavailable
+	}
+	return deadline, nil
 }
 
 // authorizedReleaseUpdate applies organization eligibility and rechecks the permission deadline after reading the configured file.
 // authorizedReleaseUpdate проверяет полномочие организации и его срок после чтения настроенного файла.
 func (repository *Repository) authorizedReleaseUpdate(ctx context.Context, current scope) (platformrepo.ReleaseUpdateObservation, error) {
-	if current.authorityProjectID != "" {
-		return platformrepo.ReleaseUpdateObservation{}, errs.ErrNotFound
-	}
-	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return platformrepo.ReleaseUpdateObservation{}, errs.ErrUnavailable
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	deadline, err := repository.requireAccessUntil(ctx, tx, current, "organization.manage", organizationTarget(current.organizationRef))
+	deadline, err := repository.administrationAccess(ctx, current)
 	if err != nil {
 		return platformrepo.ReleaseUpdateObservation{}, err
-	}
-	if tx.Commit(ctx) != nil {
-		return platformrepo.ReleaseUpdateObservation{}, errs.ErrUnavailable
 	}
 	report := readReleaseUpdateStatus(repository.releaseUpdateStatusFile)
 	if ctx.Err() != nil {
