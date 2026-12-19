@@ -89,7 +89,7 @@ func TestProviderOptionalBootstrapComponent(t *testing.T) {
 		Kind: command.CreateAgent, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "first-run-initial-capabilities"},
 		Payload: command.AgentInput{ProjectRef: result.Project.Ref, Name: "Coordinator", Purpose: "Coordinate project work",
-			RoleDescription: "Coordinate assigned work", Instructions: "Coordinate work using verified project context.",
+			RoleDescription: "Coordinate assigned work", Instructions: "Coordinate work using verified project context.\n\n{{task_message}}",
 			InitialCapabilities: []string{"platform.artifact.manage", "platform.run.launch", "platform.run.delegate"}},
 	})
 	if err != nil || initialAgent.Agent == nil || len(initialAgent.Agent.Capabilities) != 3 {

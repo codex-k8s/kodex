@@ -428,7 +428,7 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 	case command.AddMembership, command.ChangeMembership, command.RemoveMembership:
 		return repository.changeMembership(ctx, tx, scope, input)
 	case command.CreateAgent:
-		return repository.createAgent(ctx, tx, scope, input.Payload)
+		return repository.createAgent(ctx, tx, scope, command.CreateAgent, input.Payload)
 	case command.CreateProjectAssistant:
 		return repository.createProjectAssistant(ctx, tx, scope, input)
 	case command.CreateAssistantRoleImageRecipe:
@@ -930,15 +930,16 @@ func validProjectPermissions(permissions []string) bool {
 	return canView
 }
 
-// createAgent checks project, initial capability authority, avatar and enabled runtime, resolves
-// or creates a role and inserts the agent with canonical runtime bootstrap. It creates published
-// instructions and binding, validates prompt context and returns initial metadata/actions in the
-// same transaction; no provider execution or runtime Pod is launched.
-// createAgent сверяет project, initial capability authority, avatar и enabled runtime, разрешает
-// либо создаёт role и вставляет agent с каноническим runtime bootstrap. Создаёт published
-// instructions и binding, проверяет prompt context и возвращает initial metadata/actions в той же
-// транзакции; provider execution или runtime Pod не запускаются.
-func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope scope, payload any) (commandOutcome, error) {
+// createAgent checks project access, grants and runtime, then creates the role, instructions
+// and binding in one transaction. Only the server's project assistant command supplies an
+// overlay instead of a complete employee template. Neither path rewrites the supplied text.
+// createAgent проверяет доступ к проекту, полномочия и среду, затем создаёт роль, инструкции
+// и привязку в одной транзакции. Только серверная команда создания помощника проекта передаёт
+// дополнение к ядру вместо полного шаблона сотрудника. Оба пути сохраняют переданный текст.
+func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope scope, kind command.Kind, payload any) (commandOutcome, error) {
+	if kind != command.CreateAgent && kind != command.CreateProjectAssistant {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	input, ok := payload.(command.AgentInput)
 	if !ok || !validAgentFileLimits(input) || strings.TrimSpace(input.Name) == "" || input.Instructions != "" && strings.TrimSpace(input.Instructions) == "" {
 		return commandOutcome{}, errs.ErrInvalid
@@ -998,7 +999,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, fmt.Errorf("bootstrap agent runtime configuration: %v: %w", err, errs.ErrUnavailable)
 	}
 	instructionRef, _ := newRef("ins")
-	if input.Instructions == "" {
+	if kind == command.CreateAgent && input.Instructions == "" {
 		var project entity.Project
 		err := tx.QueryRow(ctx, queryConfigurationHydrateassistantoperationSelectProject, scope.organizationID, input.ProjectRef).
 			Scan(&project.Name, &project.Purpose, &project.Language, &project.Version)
@@ -1010,8 +1011,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		}
 		input.Instructions = promptservice.EmployeeTemplateForActor(scope.presentationLocale, project.Language)
 	}
-	input.Instructions = promptservice.PrepareInstructions(input.Instructions)
-	if !promptservice.HasTaskMessage(input.Instructions) {
+	if kind == command.CreateAgent && !promptservice.HasTaskMessage(input.Instructions) {
 		for _, diagnostic := range promptservice.Validate(input.Instructions, promptservice.Catalog()) {
 			if diagnostic.Severity == "ERROR" {
 				return commandOutcome{}, &promptservice.InstructionError{Diagnostic: diagnostic}
@@ -1250,9 +1250,6 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 	case command.CreateInstructions:
 		if strings.TrimSpace(payload.Instructions) == "" {
 			return commandOutcome{}, errs.ErrInvalid
-		}
-		if len(strings.TrimSpace(payload.Instructions)) >= 20 {
-			payload.Instructions = promptservice.PrepareInstructions(payload.Instructions)
 		}
 		digest := sha256.Sum256([]byte(payload.Instructions))
 		tag, err := tx.Exec(ctx, queryCommandsChangeinstructionsUpdateCurrentDraft, agentID, payload.Instructions, hex.EncodeToString(digest[:]), scope.actorID)

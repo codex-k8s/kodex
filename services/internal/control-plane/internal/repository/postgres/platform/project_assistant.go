@@ -449,7 +449,7 @@ func (repository *Repository) createProjectAssistant(ctx context.Context, tx pgx
 	}
 	// Создание использует только project-owned baseline. Системные привязки
 	// окружения, секретов и grants не входят во вход нового агента.
-	created, err := repository.createAgent(ctx, tx, current, command.AgentInput{
+	created, err := repository.createAgent(ctx, tx, current, command.CreateProjectAssistant, command.AgentInput{
 		ProjectRef: payload.ProjectRef, Name: payload.Name, Purpose: payload.Purpose,
 		RoleDescription: "i18n:PROJECT_ASSISTANT_ROLE", Instructions: payload.Instructions,
 		InitialCapabilities: []string{},

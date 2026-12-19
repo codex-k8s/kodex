@@ -3579,10 +3579,13 @@ func testInstructionDraftSave(t *testing.T, ctx context.Context, repository *Rep
 		t.Fatalf("create instruction draft: result=%#v err=%v", first.Agent, err)
 	}
 	assertInstructionCommandProjection(t, ctx, service, owner, first.Agent)
+	if first.Agent.DraftInstructions == nil || first.Agent.DraftInstructions.Content != firstInput.Payload.(command.AgentInput).Instructions {
+		t.Fatal("saving an incomplete draft changed the supplied Markdown")
+	}
 	secondVersion := first.Agent.Version
 	second, err := service.Execute(ctx, command.Command{Kind: command.CreateInstructions, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "instruction-save-second", ExpectedVersion: &secondVersion},
-		Payload:  command.AgentInput{Ref: agent.Ref, Instructions: "Second mutable instruction draft replaces the first content."},
+		Payload:  command.AgentInput{Ref: agent.Ref, Instructions: "Second mutable instruction draft replaces the first content.\n\n{{task_message}}"},
 	})
 	if err != nil || second.Agent == nil || second.Agent.Version != secondVersion+1 {
 		t.Fatalf("replace instruction draft: result=%#v err=%v", second.Agent, err)
@@ -7169,7 +7172,7 @@ func createLifecycleAgent(t *testing.T, ctx context.Context, service *platformse
 	result, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: key}, Payload: command.AgentInput{
 			ProjectRef: projectRef, Name: name, Purpose: "Complete a bounded business task", RoleDescription: name,
-			Instructions: "Complete only the assigned task and return a concise, verifiable result.",
+			Instructions: "Complete only the assigned task and return a concise, verifiable result.\n\n{{task_message}}",
 		}})
 	if err != nil || result.Agent == nil {
 		t.Fatalf("create %s: result=%#v err=%v", key, result.Agent, err)
@@ -7219,7 +7222,7 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	agent, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "lifecycle-agent-1"}, Payload: command.AgentInput{
 			ProjectRef: project.Project.Ref, Name: "Support specialist", Purpose: "Prepare customer responses",
-			RoleDescription: "Customer support specialist", Instructions: "Analyze the request and prepare a clear, safe customer response.",
+			RoleDescription: "Customer support specialist", Instructions: "Analyze the request and prepare a clear, safe customer response.\n\n{{task_message}}",
 		}})
 	if err != nil || agent.Agent == nil {
 		t.Fatalf("create lifecycle agent: result=%#v err=%v", agent.Agent, err)

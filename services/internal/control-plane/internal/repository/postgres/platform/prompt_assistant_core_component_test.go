@@ -131,6 +131,9 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 				}
 			}
 			prospective := preview(agentRef)
+			if scopeKind == "PROJECT" && prospective.TemplateContent != overlay {
+				t.Fatal("project assistant overlay was rewritten")
+			}
 			assertBase(prospective, scopeKind)
 			assertEditablePrompt(t, prospective)
 			previewProjectRef := projectRef

@@ -42,7 +42,7 @@ func repositoryBundleChildState(t *testing.T, f *repositoryBundleFixture, callba
 // testRepositoryBundleNestedOrder соединяет native nested-child delivery и publication settlement в обоих порядках до единственного immutable child continuation; исходный parent получает лишь final pinned callback.
 func testRepositoryBundleNestedOrder(t *testing.T, order string) {
 	f := newRepositoryBundleFixtureMode(t, true)
-	nestedAgent := f.execute(command.CreateAgent, "nested-reader", nil, command.AgentInput{ProjectRef: f.project, Name: "Nested reader", Purpose: "Return independent child evidence", RoleDescription: "Read-only helper", Instructions: "Return one receipt", InitialCapabilities: []string{runtimecontract.ArtifactCapability}}).Agent
+	nestedAgent := f.execute(command.CreateAgent, "nested-reader", nil, command.AgentInput{ProjectRef: f.project, Name: "Nested reader", Purpose: "Return independent child evidence", RoleDescription: "Read-only helper", Instructions: "Return one receipt\n\n{{task_message}}", InitialCapabilities: []string{runtimecontract.ArtifactCapability}}).Agent
 	f.prepare()
 	f.decide("APPROVE")
 	nested, err := f.service.Execute(f.ctx, command.Command{Kind: command.DelegateExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: "bundle-nested-delegate"}, Payload: command.DelegateInput{LeaseRef: f.input.LeaseRef, Fence: f.input.Fence, Generation: f.input.Generation, TargetAgentRef: nestedAgent.Ref, Task: "Return a nested receipt without Git effects"}})

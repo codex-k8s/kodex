@@ -70,6 +70,12 @@ func testBootstrapTaskMessage(t *testing.T) {
 	if err != nil || created.Agent == nil || created.Agent.PublishedInstructions == nil || created.Agent.PublishedInstructions.Content != promptservice.EmployeeTemplate("en") {
 		t.Fatal("missing initial instructions did not create an editable project template", err)
 	}
+	missing := create
+	missing.Mutation.IdempotencyKey = "task-message-required"
+	missing.Payload = command.AgentInput{ProjectRef: project.Project.Ref, Name: "Missing placeholder", Purpose: "Check initial task", RoleDescription: "Test role", Instructions: "Only the user controls this template."}
+	if _, err := service.Execute(ctx, missing); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatal("missing task slot was silently supplied", err)
+	}
 	seed := *created.Agent
 	replayed, err := service.Execute(ctx, create)
 	if err != nil || replayed.Agent == nil || replayed.Agent.Ref != seed.Ref || replayed.Agent.PublishedInstructions == nil || replayed.Agent.PublishedInstructions.Ref != seed.PublishedInstructions.Ref {

@@ -346,7 +346,7 @@ func TestAssistantInstructionDraftRequiresExactAgentAndSeparatePublication(t *te
 	t.Parallel()
 	proposed := entity.AssistantPlanOperation{Type: "CREATE_INSTRUCTION_DRAFT", Key: "draft-agent-instructions",
 		Title: "Prepare instructions", Summary: "Prepare an unpublished instruction draft",
-		Parameters: map[string]any{"agentRef": "agt_current", "instructions": "Coordinate the project and report verified progress."}}
+		Parameters: map[string]any{"agentRef": "agt_current", "instructions": "  Coordinate the project and report verified progress.\n"}}
 	if !assistantOperationMatchesContext("AGENT", "agt_current", proposed) ||
 		assistantOperationMatchesContext("AGENT", "agt_other", proposed) ||
 		assistantOperationMatchesContext("PROJECT", "agt_current", proposed) {
@@ -364,6 +364,9 @@ func TestAssistantInstructionDraftRequiresExactAgentAndSeparatePublication(t *te
 	if err != nil || mapped.Kind != command.CreateInstructions || mapped.Mutation.ExpectedVersion == nil || *mapped.Mutation.ExpectedVersion != 7 {
 		t.Fatalf("instruction plan did not map to draft-only command: %#v, %v", mapped, err)
 	}
+	if mapped.Payload.(command.AgentInput).Instructions != proposed.Parameters["instructions"] {
+		t.Fatal("instruction draft was rewritten before review")
+	}
 	edited := hydrated
 	edited.Parameters = map[string]any{"agentRef": "agt_current", "instructions": "Coordinate delivery and report only verified project progress."}
 	edited.Target.Ref = "agt_forged"
@@ -375,7 +378,7 @@ func TestAssistantInstructionDraftRequiresExactAgentAndSeparatePublication(t *te
 		t.Fatalf("instruction edit did not restore owner snapshot: %#v, %v", rehydrated, err)
 	}
 	for _, invalid := range []map[string]any{
-		{"agentRef": "agt_other", "instructions": "Coordinate delivery and report verified progress."},
+		{"agentRef": "agt_other", "instructions": "Coordinate delivery and report verified progress.\n\n{{task_message}}"},
 		{"agentRef": "agt_current", "instructions": "short"},
 		{"agentRef": "agt_current", "instructions": "Coordinate delivery and report progress.", "publish": true},
 	} {
@@ -826,19 +829,15 @@ func TestAssistantRoleImageUpdateKeepsExactTargetAndClosedFields(t *testing.T) {
 	}
 }
 
-// TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities checks explicit initial
-// capability preservation and rejects duplicates/unsupported kinds, then verifies template
-// context/integration enrichment leaves the input unchanged. Internal
-// localization/index/unknown-variable template fragments must be rejected without running a model.
-// TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities проверяет сохранение явных
-// initial capabilities и отказ при duplicates/unsupported kinds, затем template
-// context/integration enrichment без изменения input. Internal localization/index/unknown-variable
-// fragments должны отклоняться без запуска модели.
+// TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities checks explicit capabilities,
+// rejects invalid sets and requires a complete user-authored task template.
+// TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities проверяет явные возможности,
+// отклоняет неверные наборы и требует авторский шаблон с позицией задания.
 func TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities(t *testing.T) {
 	t.Parallel()
 	input := map[string]any{
 		"projectRef": "prj_example", "name": "Coordinator", "purpose": "Coordinate project work",
-		"roleDescription": "Coordinate assigned work", "instructions": "Coordinate work using verified project context.",
+		"roleDescription": "Coordinate assigned work", "instructions": "  Coordinate work using verified project context.\n\n{{task_message}}\n",
 		"capabilities": []any{"platform.artifact.manage", "platform.run.launch", "platform.run.delegate"},
 	}
 	operation := entity.AssistantPlanOperation{Type: "CREATE_AGENT", Summary: "Create coordinator", Input: input}
@@ -856,20 +855,12 @@ func TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities(t *testing.
 			t.Fatalf("invalid capability input %v accepted: %v", invalid, err)
 		}
 	}
-	templated := withAssistantAgentTemplateContext(input)
-	instructions := assistantString(templated, "instructions")
-	for _, variable := range []string{"{{ .organization.name }}", "{{ .project.name }}", "{{ .agent.name }}"} {
-		if !strings.Contains(instructions, variable) {
-			t.Fatalf("assistant template is missing %s", variable)
+	delete(operation.Input, "capabilities")
+	for _, text := range []string{"Coordinate work using verified project context.", "Coordinate work using {{task_message}} and {{task_message}}."} {
+		operation.Input["instructions"] = text
+		if _, err := assistantOperationCommand(operation); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatal("ambiguous or missing task position accepted")
 		}
-	}
-	for _, fragment := range []string{"{{ range .integrations.items }}", "{{ .name }}", "{{ .description }}", "{{ .capability }}", "{{ else }}"} {
-		if !strings.Contains(instructions, fragment) {
-			t.Fatalf("assistant template is missing dynamic integration fragment %s", fragment)
-		}
-	}
-	if assistantString(input, "instructions") != "Coordinate work using verified project context." {
-		t.Fatal("assistant template hydration mutated the original operation")
 	}
 	for _, invalid := range []string{
 		`Name: {{ index . "i18n:SYSTEM_ASSISTANT_NAME" }}`,
@@ -877,42 +868,36 @@ func TestAssistantCreateAgentProposesOnlyExplicitInitialCapabilities(t *testing.
 		`Product: {{ .Kodex }}`,
 		`Project: {{ .Marketplace }}`,
 	} {
-		operation.Input["instructions"] = "Coordinate work using verified project context. " + invalid
+		operation.Input["instructions"] = "Coordinate work using verified project context. " + invalid + "\n{{task_message}}"
 		if _, err := assistantOperationCommand(operation); !errors.Is(err, errs.ErrInvalid) {
 			t.Fatalf("internal localization key accepted in employee instructions: %v", err)
 		}
 	}
 }
 
-// TestAssistantCreateAgentHydrationReachesApprovedCommand checks pure create hydration through
-// normalization/project binding into CreateAgent, retaining explicit capabilities and injected
-// organization/project/agent/integration template context. The fixture reaches a typed command,
-// not a real approval or persisted agent.
-// TestAssistantCreateAgentHydrationReachesApprovedCommand проверяет чистую create hydration через
-// normalization/project binding в CreateAgent с сохранением явных capabilities и добавленного
-// organization/project/agent/integration template context. Оснастка достигает typed command, не
-// реального approval и не сохранённого агента.
+// TestAssistantCreateAgentHydrationReachesApprovedCommand verifies that the proposal,
+// preview and typed creation command keep the exact Markdown and explicit permissions.
+// TestAssistantCreateAgentHydrationReachesApprovedCommand проверяет сохранность точного Markdown
+// и явных полномочий в предложении, предпросмотре и типизированной команде создания.
 func TestAssistantCreateAgentHydrationReachesApprovedCommand(t *testing.T) {
 	t.Parallel()
 	operation := entity.AssistantPlanOperation{
 		Type: "CREATE_AGENT", Key: "create-coordinator", Title: "Create coordinator", Summary: "Create coordinator",
 		Input: map[string]any{
 			"projectRef": "current", "name": "Coordinator", "purpose": "Coordinate project work",
-			"roleDescription": "Coordinate assigned work", "instructions": "Coordinate work using verified project context.",
+			"roleDescription": "Coordinate assigned work", "instructions": "  Coordinate work using verified project context.\n\n{{task_message}}\n",
 			"capabilities": []any{"platform.artifact.manage", "platform.run.launch", "platform.run.delegate"},
 		},
 	}
-	_, bound := prepareAssistantCreateForTest(t, operation, "prj_example")
+	preview, bound := prepareAssistantCreateForTest(t, operation, "prj_example")
 	mapped, err := assistantOperationCommand(bound)
 	if err != nil {
 		t.Fatal(err)
 	}
 	payload := mapped.Payload.(command.AgentInput)
+	want := operation.Input["instructions"]
 	if payload.ProjectRef != "prj_example" || len(payload.InitialCapabilities) != 3 ||
-		!strings.Contains(payload.Instructions, "{{ .organization.name }}") ||
-		!strings.Contains(payload.Instructions, "{{ .project.name }}") ||
-		!strings.Contains(payload.Instructions, "{{ .agent.name }}") ||
-		!strings.Contains(payload.Instructions, "{{ range .integrations.items }}") {
+		preview.After["instructions"] != want || payload.Instructions != want {
 		t.Fatalf("approved plan lost project, capabilities, or template context: project=%q capabilities=%v instructions_length=%d", payload.ProjectRef, payload.InitialCapabilities, len(payload.Instructions))
 	}
 }

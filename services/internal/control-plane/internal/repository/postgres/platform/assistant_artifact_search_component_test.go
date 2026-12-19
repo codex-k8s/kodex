@@ -129,7 +129,7 @@ func testAssistantArtifactSearch(t *testing.T, ctx context.Context, r *Repositor
 		if err != nil {
 			t.Fatal("foreign helper fixture unavailable")
 		}
-		employee := execute(command.CreateAgent, owner, "self-capability-staff", nil, command.AgentInput{ProjectRef: project, Name: "Employee", Purpose: "Синтетическая проверка сотрудника", RoleDescription: "Обычный сотрудник", Instructions: "Используй только назначенные возможности."}).Agent
+		employee := execute(command.CreateAgent, owner, "self-capability-staff", nil, command.AgentInput{ProjectRef: project, Name: "Employee", Purpose: "Синтетическая проверка сотрудника", RoleDescription: "Обычный сотрудник", Instructions: "Используй только назначенные возможности.\n\n{{task_message}}"}).Agent
 		operation := entity.AssistantPlanOperation{Key: "own-files", Type: "CHANGE_CAPABILITY", Title: "Разрешить работу с файлами", Summary: "Предложить возможность после подтверждения владельца", Parameters: map[string]any{"agentRef": agent, "capabilityKey": runtimecontract.ArtifactCapability, "enabled": true}}
 		for _, invalid := range []struct{ name, field, value string }{
 			{"other helper/project", "agentRef", foreign.AgentRef},

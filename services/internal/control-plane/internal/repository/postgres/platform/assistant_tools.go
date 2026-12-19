@@ -493,9 +493,6 @@ func (repository *Repository) hydrateAssistantOperation(
 	}
 
 	if targetKind, targetName, ok := assistantCreateTarget(operation.Type, operation.Parameters); ok {
-		if operation.Type == "CREATE_AGENT" {
-			operation.Parameters = withAssistantAgentTemplateContext(operation.Parameters)
-		}
 		operation.Action = "CREATE"
 		operation.Target = entity.AssistantPlanTarget{Kind: targetKind, Name: targetName}
 		operation.Before = map[string]any{}
@@ -1066,49 +1063,6 @@ func hydrateAssistantConnectionFields(connection entity.IntegrationConnection, o
 	return operation, nil
 }
 
-// withAssistantAgentTemplateContext prepends missing organization/project/agent template lines and
-// an integration loop to instruction text using literal marker checks. It returns the original map
-// when no prefix is needed, otherwise a shallow copy; this compatibility enrichment is not
-// semantic template validation or an authority source.
-// withAssistantAgentTemplateContext добавляет недостающие строки organization/project/agent и
-// integration loop перед инструкцией по буквальным marker checks. Возвращает исходную карту без
-// нужды в префиксе, иначе поверхностную копию; это дополнение совместимости, не семантическая
-// валидация шаблона и не источник полномочий.
-func withAssistantAgentTemplateContext(parameters map[string]any) map[string]any {
-	instructions, ok := parameters["instructions"].(string)
-	if !ok {
-		return parameters
-	}
-	context := []struct{ variable, label string }{
-		{"organization.name", "Организация"},
-		{"project.name", "Проект"},
-		{"agent.name", "Сотрудник"},
-	}
-	lines := make([]string, 0, len(context))
-	for _, item := range context {
-		if !strings.Contains(instructions, "{{ ."+item.variable+" }}") {
-			lines = append(lines, item.label+": {{ ."+item.variable+" }}")
-		}
-	}
-	if len(lines) == 0 {
-		lines = nil
-	}
-	result := cloneAssistantFields(parameters)
-	prefix := ""
-	if len(lines) != 0 {
-		prefix = strings.Join(lines, "\n") + "\n\n"
-	}
-	if !strings.Contains(instructions, ".integrations.items") {
-		prefix += "Доступные в текущем запуске интеграции:\n" +
-			"{{ range .integrations.items }}- {{ .name }}: {{ .description }} (возможность: {{ .capability }})\n{{ else }}- Интеграции не предоставлены.\n{{ end }}\n"
-	}
-	if prefix == "" {
-		return parameters
-	}
-	result["instructions"] = prefix + "\n" + instructions
-	return result
-}
-
 // hydrateAssistantProjectOperation builds a complete project snapshot and applies only
 // name/purpose/language string edits through the shared change helper. It preserves resolved
 // project identity/version and returns Invalid or Conflict for malformed/no-op changes; final
@@ -1587,14 +1541,16 @@ func assistantOperationCommand(operation entity.AssistantPlanOperation) (command
 				return command.Command{}, errs.ErrInvalid
 			}
 		}
+		instructions, _ := operation.Input["instructions"].(string)
 		payload := command.AgentInput{ProjectRef: assistantString(operation.Input, "projectRef"), RoleDefinitionRef: assistantString(operation.Input, "roleDefinitionRef"),
 			Name: assistantString(operation.Input, "name"), Purpose: assistantString(operation.Input, "purpose"),
 			RoleDescription: assistantString(operation.Input, "roleDescription"), AvatarURL: assistantString(operation.Input, "avatarUrl"),
-			RuntimeRef: assistantString(operation.Input, "runtimeRef"), Instructions: assistantString(operation.Input, "instructions"),
+			RuntimeRef: assistantString(operation.Input, "runtimeRef"), Instructions: instructions,
 			InitialCapabilities: initialCapabilities}
 		if payload.ProjectRef == "" || payload.Name == "" || len(payload.Name) > 160 || payload.Purpose == "" || len(payload.Purpose) > 2000 ||
 			payload.RoleDescription == "" || len(payload.RoleDescription) > 2000 || len(payload.AvatarURL) > 500 || len(payload.Instructions) < 20 || len(payload.Instructions) > 65536 ||
-			strings.Contains(payload.Instructions, "i18n:") || strings.Contains(payload.Instructions, "{{ index .") || !validAssistantPromptTemplate(payload.Instructions) {
+			strings.Contains(payload.Instructions, "i18n:") || strings.Contains(payload.Instructions, "{{ index .") ||
+			!promptservice.HasTaskMessage(payload.Instructions) || !validAssistantPromptTemplate(payload.Instructions) {
 			return command.Command{}, errs.ErrInvalid
 		}
 		result.Kind, result.Payload = command.CreateAgent, payload
@@ -1694,7 +1650,8 @@ func assistantOperationCommand(operation entity.AssistantPlanOperation) (command
 			return command.Command{}, errs.ErrInvalid
 		}
 		expected, valid := assistantInt64(operation.Input, "expectedVersion")
-		payload := command.AgentInput{Ref: assistantString(operation.Input, "agentRef"), Instructions: assistantString(operation.Input, "instructions")}
+		instructions, _ := operation.Input["instructions"].(string)
+		payload := command.AgentInput{Ref: assistantString(operation.Input, "agentRef"), Instructions: instructions}
 		if !valid || expected < 1 || payload.Ref == "" || len(strings.TrimSpace(payload.Instructions)) < 20 || len(payload.Instructions) > 65536 || !validAssistantPromptTemplate(payload.Instructions) {
 			return command.Command{}, errs.ErrInvalid
 		}
@@ -1821,10 +1778,10 @@ func assistantOperationCommand(operation entity.AssistantPlanOperation) (command
 	return result, nil
 }
 
-// validAssistantPromptTemplate rejects template validation diagnostics only when severity is ERROR
-// using the prompt catalog; warnings are allowed and no template execution or publication occurs.
-// validAssistantPromptTemplate отклоняет diagnostics валидации шаблона только при severity ERROR
-// по prompt catalog; предупреждения допускаются, исполнение и публикация не выполняются.
+// validAssistantPromptTemplate checks syntax without rewriting drafts. The task slot
+// is mandatory on employee creation and publication, including drafts edited by a helper.
+// validAssistantPromptTemplate проверяет синтаксис без изменения черновика. Позиция задания
+// обязательна при создании сотрудника и публикации, включая правки помощника.
 func validAssistantPromptTemplate(value string) bool {
 	for _, diagnostic := range promptservice.Validate(value, promptservice.Catalog()) {
 		if diagnostic.Severity == "ERROR" {

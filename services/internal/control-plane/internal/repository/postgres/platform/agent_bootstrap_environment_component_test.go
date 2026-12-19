@@ -89,7 +89,7 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	before := snapshot()
 	// Даже совпадающий default image не разрешает служебный UPDATE updated_at.
 	file := int32(27)
-	created := execute(command.CreateAgent, "same-image-role", nil, command.AgentInput{ProjectRef: project.Ref, FileSizeLimitMib: &file, Name: "Same image", Purpose: "Current preservation", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources."})
+	created := execute(command.CreateAgent, "same-image-role", nil, command.AgentInput{ProjectRef: project.Ref, FileSizeLimitMib: &file, Name: "Same image", Purpose: "Current preservation", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"})
 	saved, err := s.GetAgent(ctx, owner, created.Agent.Ref)
 	if err != nil || saved.FileSizeLimitMib != file {
 		t.Fatal("agent file limits missing after creation")
@@ -137,7 +137,7 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	for i, name := range []string{"Manager", "Architect", "Developer", "Documentation", "Security", "Lexical"} {
 		key := fmt.Sprintf("role-%d", i)
-		input := command.AgentInput{ProjectRef: project.Ref, Name: name, Purpose: "Isolated role", RoleDescription: "Synthetic role", RuntimeRef: "builtin-safe-runtime", Instructions: "Use only explicitly configured project resources."}
+		input := command.AgentInput{ProjectRef: project.Ref, Name: name, Purpose: "Isolated role", RoleDescription: "Synthetic role", RuntimeRef: "builtin-safe-runtime", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"}
 		agent := execute(command.CreateAgent, key, nil, input).Agent
 		if snapshot() != before {
 			t.Fatal("CREATE_AGENT rewrote helper published environment, current, binding or version history")
@@ -154,7 +154,7 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	// Пустой новый project по-прежнему получает новую initial revision и exact pin.
 	second := execute(command.CreateProject, "empty-project", nil, command.ProjectInput{Name: "Fresh bootstrap environment", Language: "en"}).Project
-	agent := execute(command.CreateAgent, "fresh-role", nil, command.AgentInput{ProjectRef: second.Ref, Name: "Fresh", Purpose: "Initial environment", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources."}).Agent
+	agent := execute(command.CreateAgent, "fresh-role", nil, command.AgentInput{ProjectRef: second.Ref, Name: "Fresh", Purpose: "Initial environment", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"}).Agent
 	fresh, err := s.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
 	if err != nil || fresh.Environment.Ref == published.Ref || fresh.Environment.CurrentVersion.Ref == "" || fresh.EnvironmentBinding.VersionRef != fresh.Environment.CurrentVersion.Ref || fresh.Environment.CurrentVersion.Image.Digest != "sha256:"+strings.Repeat("f", 64) {
 		t.Fatal("new project lost bootstrap initialization or exact pin")
