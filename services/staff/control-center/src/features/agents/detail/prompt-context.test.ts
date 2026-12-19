@@ -200,9 +200,18 @@ it("редактор запрашивает каталог и подстанов
   );
   expect(result.editorPreview).toBe("Пример задачи");
   const context = { expectedAgentVersion: 7 };
-  expect(sdk.catalog.mock.calls[0]?.[0]).toHaveProperty("body.context", context);
-  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty("body.context", context);
-  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty("body.editorMode", true);
+  expect(sdk.catalog.mock.calls[0]?.[0]).toHaveProperty(
+    "body.context",
+    context,
+  );
+  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty(
+    "body.context",
+    context,
+  );
+  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty(
+    "body.editorMode",
+    true,
+  );
   expect(target.context?.task).toBe("Входной текст");
 });
 it("для полного примера сверяет и версию контекста открытого редактора", async () => {
@@ -212,7 +221,10 @@ it("для полного примера сверяет и версию конт
     previewContextPrompt(target, "Шаблон", signal, true, false, digest),
   ).rejects.toThrow("Invalid prompt variable snapshot");
   expect(sdk.catalog.mock.calls[1]?.[0]).toMatchObject({
-    body: { expectedContextDigest: digest, context: { expectedAgentVersion: 7 } },
+    body: {
+      expectedContextDigest: digest,
+      context: { expectedAgentVersion: 7 },
+    },
   });
   expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty(
     "body.context",
