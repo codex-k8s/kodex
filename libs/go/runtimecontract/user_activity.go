@@ -32,15 +32,25 @@ var activityInputPath = regexp.MustCompile(`(^|[^a-zA-Z0-9_+/=-])(/workspace/)?(
 
 // activityCommandStart matches a new command in a script or its JSON receipt, excluding line continuations.
 // activityCommandStart выделяет начало команды в скрипте или квитанции JSON, исключая продолжения строк.
-const activityCommandStart = `(^|^\{"arguments":\["-l?c","|[^\\]\n|[^\\]\\n)([ \t]*)`
+const activityCommandStart = `(^|^\{"arguments":\["-l?c","|[^\\][;\n]|[^\\]\\n)([ \t]*)`
 
 // activityMkdirParents identifies the directory flag without allowing arbitrary -p options.
 // activityMkdirParents распознаёт флаг создания каталогов, не разрешая произвольные параметры -p.
 var activityMkdirParents = regexp.MustCompile(activityCommandStart + `(mkdir[ \t]+)-p([ \t]+[[:alnum:]_./\p{L}])`)
 
+// activityFindName admits literal globs in argv and their JSON representation.
+// activityFindName допускает простые маски имён в аргументах и их представлении JSON.
+const activityFindName = `-name[ \t]+(?:'[[:alnum:]_.*?\p{L}-]+'|\\?"[[:alnum:]_.*?\p{L}-]+\\?"|[[:alnum:]_.\p{L}-]+)[ \t]+`
+
 // activityFindFormat accepts only plain selectors before the format switch.
 // activityFindFormat допускает только простые селекторы перед ключом формата.
-var activityFindFormat = regexp.MustCompile(activityCommandStart + `(find[ \t]+[[:alnum:]_./-]+[ \t]+(?:-type[ \t]+[df][ \t]+)?(?:-name[ \t]+(?:'[[:alnum:]_.*?\p{L}-]+'|[[:alnum:]_.\p{L}-]+)[ \t]+)?)-printf[ \t]`)
+var activityFindFormat = regexp.MustCompile(activityCommandStart +
+	`(find[ \t]+[[:alnum:]_./-]+[ \t]+(?:-type[ \t]+[df][ \t]+)?` +
+	`(?:` + activityFindName + `|\\{1,2}\([ \t]+` + activityFindName + `(?:-o[ \t]+` + activityFindName + `)*\\{1,2}\)[ \t]+)?)-printf[ \t]`)
+
+// activityFindLabel recognizes a quoted, literal command label without substitutions.
+// activityFindLabel распознаёт подпись команды в кавычках без подстановок.
+var activityFindLabel = regexp.MustCompile(activityCommandStart + `(echo[ \t]+\\?"[[:alnum:]\p{L} =_.()]*find )-printf([[:alnum:]\p{L} =_.()]*\\?")`)
 
 // activitySensitive always checks the original for named secrets. Only the opaque-value heuristic
 // treats the input directory components separately, retaining the entire untrusted file name.
@@ -52,6 +62,7 @@ func activitySensitive(value string) bool {
 	if strings.Contains(value, "-p") {
 		value = activityMkdirParents.ReplaceAllString(value, "${1}${2}${3}--parents${4}")
 		value = activityFindFormat.ReplaceAllString(value, "${1}${2}${3}printf ")
+		value = activityFindLabel.ReplaceAllString(value, "${1}${2}${3}printf ${4}")
 	}
 	if activitySecret.MatchString(value) {
 		return true

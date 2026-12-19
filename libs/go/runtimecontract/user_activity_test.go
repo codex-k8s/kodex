@@ -74,6 +74,32 @@ func TestActivityMultilineArchive(t *testing.T) {
 	}
 }
 
+// TestActivityCompoundCommands keeps ordinary archive verification visible in both
+// raw arguments and serialized receipts without exempting subsequent authentication switches.
+// TestActivityCompoundCommands сохраняет команды проверки архива в аргументах и квитанции,
+// не исключая из проверки следующие за ними параметры доступа.
+func TestActivityCompoundCommands(t *testing.T) {
+	t.Parallel()
+	for _, script := range []string{
+		`set -e; stat -c "%n %s" Пример; mkdir -p /tmp/check; tar -tzf Пример`,
+		`mkdir -p Сверка; echo "== find -printf (work) =="; find . -type f -name "Пример" -printf "%p %s\n"`,
+		`find . -type f \( -name "*.tar" -o -name "*.zip" \) -printf "%p\n"; ls -la`,
+	} {
+		receipt := func(text string) string {
+			return ActivityJSON(map[string]any{"command": "bash", "arguments": []string{"-c", text}})
+		}
+		raw := receipt(script)
+		if strings.Contains(raw, activityMask) || activityText(raw) != raw || !ValidUserActivity(map[string]any{"request": raw}, true, true, false) {
+			t.Errorf("compound command was hidden: %s", script)
+		}
+		for _, tail := range []string{"client -p NEVER", "client -printf NEVER", "find . -name x; client -u NEVER", "client \\; mkdir -p NEVER", "echo 'x'; echo password=NEVER"} {
+			if strings.Contains(receipt(script+"; "+tail), "NEVER") {
+				t.Error("unsafe value in compound command")
+			}
+		}
+	}
+}
+
 // TestActivityFileDiscovery keeps read-only file discovery arguments and independent output rows.
 // TestActivityFileDiscovery сохраняет параметры поиска файлов и независимые строки результата.
 func TestActivityFileDiscovery(t *testing.T) {
