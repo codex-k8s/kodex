@@ -200,29 +200,19 @@ const leaveOpen = ref(false);
 let leaveTarget: string | undefined;
 let approvedLeaveTarget: string | undefined;
 let initializationGeneration = 0;
-const policySelected = ref(false);
 const draftController = new AbortController();
 let disposed = false;
 const draftReference = computed(() =>
   typeof route.query.draftRef === "string" ? route.query.draftRef : undefined,
 );
-const specification = computed<RuntimeEnvironmentDraftSpecification>(() => {
-  const normalized = normalizeRuntimeEnvironmentInput(input);
-  return {
-    name: normalized.name,
-    description: normalized.description,
-    imageArtifactRef: normalized.imageArtifactRef,
-    tools: normalized.tools,
-    values: normalized.values,
-    secretBindings: normalized.secretBindings,
-    ...(policySelected.value ? { policy: normalized.policy } : {}),
-  };
-});
+const specification = computed<RuntimeEnvironmentDraftSpecification>(() =>
+  normalizeRuntimeEnvironmentInput(input),
+);
 const draftDirty = computed(
   () =>
     !serverDraft.value ||
     environmentDraftFingerprint(specification.value) !==
-      environmentDraftFingerprint(serverDraft.value.specification),
+      environmentDraftFingerprint(draftInput(serverDraft.value)),
 );
 const draftEditable = computed(
   () =>
@@ -233,10 +223,10 @@ const localChanges = computed(
   () =>
     !loadingDraft.value &&
     !!initialFingerprint.value &&
-    environmentDraftFingerprint(specification.value) !==
-      (serverDraft.value
-        ? environmentDraftFingerprint(serverDraft.value.specification)
-        : initialFingerprint.value),
+    (serverDraft.value
+      ? draftDirty.value
+      : environmentDraftFingerprint(specification.value) !==
+        initialFingerprint.value),
 );
 const reauthRestored = ref(false);
 const activeSection = ref<EditorSection>("GENERAL");
@@ -264,14 +254,12 @@ const input = reactive<RuntimeEnvironmentInput>({
 });
 const commandsBlocked = computed(
   () =>
-    policySelected.value &&
     input.policy.managedWorkspace &&
     commandsBlockedByFiles(input.policy.resources.workspacePermissions),
 );
 const expandedCommandMode = computed(() => {
   const mode = input.policy.resources.workspaceCommands?.mode;
-  return policySelected.value &&
-    input.policy.managedWorkspace &&
+  return input.policy.managedWorkspace &&
     (mode === "YOLO" || mode === "DENYLIST")
     ? mode
     : undefined;
@@ -370,11 +358,7 @@ watch(
   cancelImageRequest,
   { flush: "sync" },
 );
-const validation = computed(() =>
-  validateEnvironmentInput(input).filter(
-    ({ field }) => policySelected.value || !field.startsWith("policy."),
-  ),
-);
+const validation = computed(() => validateEnvironmentInput(input));
 const validationList = ref<HTMLElement>();
 const preparationProblems = computed(() =>
   environmentRef.value || serverDraft.value
@@ -542,8 +526,15 @@ function sync(value = current.value): void {
     value.currentVersion.secretDescriptors,
   );
   input.policy = editableRuntimeEnvironmentPolicy(value.currentVersion.policy);
-  policySelected.value = true;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
+}
+
+// Отсутствие правил в старом черновике не должно считаться правкой при открытии.
+function draftInput(draft: RuntimeEnvironmentDraft): RuntimeEnvironmentInput {
+  return {
+    ...draft.specification,
+    policy: draft.specification.policy ?? defaultPolicyDraft(),
+  };
 }
 
 function applyServerDraft(draft: RuntimeEnvironmentDraft): void {
@@ -551,11 +542,7 @@ function applyServerDraft(draft: RuntimeEnvironmentDraft): void {
   if ((draft.environmentRef || undefined) !== environmentRef.value)
     throw new Error("Runtime environment draft target mismatch");
   serverDraft.value = draft;
-  applyRestoredInput({
-    ...draft.specification,
-    policy: draft.specification.policy ?? defaultPolicyDraft(),
-  });
-  policySelected.value = !!draft.specification.policy;
+  applyRestoredInput(draftInput(draft));
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
 }
 
@@ -573,7 +560,6 @@ function resetInput(): void {
       resources: { workspaceCommands: { mode: "YOLO" } },
     },
   });
-  policySelected.value = true;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
 }
 
@@ -1460,13 +1446,6 @@ watch(() => route.hash, revealTimeouts);
 watch(draftReference, (value) => {
   if (value !== serverDraft.value?.ref) void initialize();
 });
-watch(
-  () => input.policy,
-  () => {
-    policySelected.value = true;
-  },
-  { deep: true, flush: "sync" },
-);
 onMounted(() => {
   window.addEventListener("beforeunload", beforeUnload);
   void initialize();
@@ -2014,14 +1993,6 @@ onBeforeUnmount(() => {
                     @update:policy="input.policy = $event"
                   />
                 </div>
-                <label class="policy-selection"
-                  ><input
-                    v-model="policySelected"
-                    id="runtime-environment-policy-selected"
-                    name="runtime-environment-policy-selected"
-                    type="checkbox"
-                  />{{ $t("runtime.includePolicy") }}</label
-                >
               </section>
 
               <section
@@ -2587,15 +2558,6 @@ onBeforeUnmount(() => {
 .environment-draft-state code {
   overflow-wrap: anywhere;
   min-width: 0;
-}
-.policy-selection {
-  border-top: 1px solid var(--hairline);
-  padding-top: 12px;
-  color: var(--text-secondary);
-  font-size: 0.875rem;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .reauth-restored {
   display: flex;

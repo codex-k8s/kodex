@@ -129,7 +129,6 @@ async function editor(localized = false) {
     activeSection: Ref<string>;
     policySection: Ref<string>;
     compactSection: Ref<string>;
-    policySelected: Ref<boolean>;
     input: RuntimeEnvironmentInput;
     nameFieldValue: Ref<string>;
     descriptionFieldValue: Ref<string>;
@@ -232,6 +231,69 @@ function savedDraft(): RuntimeEnvironmentDraft {
   };
 }
 
+describe("сохранение ресурсов и доступа", () => {
+  beforeEach(() => {
+    runtime.environments = {
+      environment_1: {
+        ref: "environment_1",
+        version: 1,
+        nextActions: ["UPDATE"],
+      },
+    };
+  });
+
+  it("не помечает старый черновик изменённым и сохраняет правила при первой правке", async () => {
+    const state = await editor();
+    const draft = savedDraft();
+    state.applyServerDraft(draft);
+    expect(state.draftDirty.value).toBe(false);
+    expect(state.specification.value.policy).toEqual({
+      ...defaultRuntimeEnvironmentPolicy(),
+      resources: {},
+    });
+    state.input.name = "Другое имя";
+    expect(state.draftDirty.value).toBe(true);
+    draftApi.saveEnvironmentDraft.mockResolvedValueOnce({
+      ...draft,
+      version: 2,
+      specification: state.specification.value,
+    });
+    await state.save();
+    expect(draftApi.saveEnvironmentDraft).toHaveBeenCalledExactlyOnceWith(
+      draft,
+      expect.objectContaining({ policy: state.input.policy }),
+      expect.any(AbortSignal),
+    );
+    expect(state.draftDirty.value).toBe(false);
+  });
+
+  it("передаёт в черновик настройки всех панелей при сохранении из истории", async () => {
+    const state = await editor();
+    const draft = savedDraft();
+    state.applyServerDraft(draft);
+    state.input.policy.managedWorkspace = true;
+    state.input.policy.resources = {
+      workspaceCommands: { mode: "YOLO" },
+      turnSeconds: 86400,
+      cpuRequestMilli: 250,
+    };
+    state.input.policy.webAccess = { mode: "PUBLIC_READ_ONLY", rules: [] };
+    state.compactSection.value = "HISTORY";
+    draftApi.saveEnvironmentDraft.mockResolvedValueOnce({
+      ...draft,
+      version: 2,
+      specification: state.specification.value,
+    });
+    await state.save();
+    expect(draftApi.saveEnvironmentDraft).toHaveBeenCalledExactlyOnceWith(
+      draft,
+      expect.objectContaining({ policy: state.input.policy }),
+      expect.any(AbortSignal),
+    );
+    expect(state.draftDirty.value).toBe(false);
+  });
+});
+
 it("показывает незаполненные обязательные поля нового окружения как подготовку к публикации", async () => {
   route.params.environmentRef = "";
   const state = await editor();
@@ -297,7 +359,6 @@ it.each([
       }),
     });
     Object.assign(state.input.policy.resources, changes);
-    state.policySelected.value = true;
     await state.save();
     expect(state.activeSection.value).toBe("POLICY");
     expect(state.policySection.value).toBe(

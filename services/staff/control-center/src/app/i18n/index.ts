@@ -2010,7 +2010,6 @@ const ru = {
     draftInvalid:
       "Окружение не прошло проверку. Проверьте образ, значения и политику доступа.",
     draftValidationFailed: "Проверка черновика завершилась с диагностикой.",
-    includePolicy: "Включить настройки доступа и ресурсов в черновик",
     title: "Runtime и рабочее окружение",
     appliesNextTurn:
       "Опубликованные изменения применятся к следующему ходу через новую RuntimeRevision.",
@@ -8435,7 +8434,6 @@ const en = {
     draftInvalid:
       "Environment validation failed. Check the image, values and access policy.",
     draftValidationFailed: "Draft validation returned diagnostics.",
-    includePolicy: "Include access and resource settings in the draft",
     title: "Runtime and work environment",
     appliesNextTurn:
       "Published changes are applied to the next turn through a new RuntimeRevision.",
