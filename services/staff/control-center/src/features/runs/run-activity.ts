@@ -508,6 +508,10 @@ export function buildRunTranscriptItems(
       scope &&
       !event.message &&
       event.messageKind === "FINAL_MESSAGE" &&
+      // После ответа модели сервер ещё может отклонить публикацию или отменить ход.
+      ![event.nodeState, event.runState].some(
+        (state) => state === "FAILED" || state === "CANCELLED",
+      ) &&
       finalScopes.has(scope)
     )
       continue;

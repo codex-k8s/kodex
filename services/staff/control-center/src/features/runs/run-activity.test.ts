@@ -2939,6 +2939,43 @@ describe("buildRunActivityItems", () => {
     expect(result[0]?.summary).toBe("Полный ответ");
   });
 
+  it.each(["FAILED", "CANCELLED"] as const)(
+    "показывает итог %s после подготовленного сотрудником ответа",
+    (state) => {
+      const base = required(events[0]);
+      const result = buildRunTranscriptItems([
+        {
+          ...base,
+          message: {
+            source: { origin: "ORDINARY" },
+            ref: "msg_final",
+            phase: "FINAL",
+            revision: 1,
+            text: "Подготовил файл",
+          },
+        },
+        {
+          ...base,
+          ref: "evt_terminal",
+          sequence: 4,
+          type: "TURN_COMPLETED",
+          messageKind: "FINAL_MESSAGE",
+          message: undefined,
+          nodeState: state,
+          runState: state,
+          summary:
+            state === "FAILED" ? "RESULT_ARCHIVE_FILE_LIMIT" : "RUN_CANCELLED",
+        },
+      ]);
+      expect(result).toHaveLength(2);
+      expect(result[0]?.summary).toBe("Подготовил файл");
+      expect(result[1]).toMatchObject({ kind: "system", state });
+      if (state === "FAILED") {
+        expect(result[1]?.serviceFailureCode).toBe("RESULT_ARCHIVE_FILE_LIMIT");
+      }
+    },
+  );
+
   it("принимает root discriminator только вместе с exact опубликованным node binding", () => {
     const base = required(events[0]);
     const execution = required(base.execution);

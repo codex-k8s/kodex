@@ -43,7 +43,7 @@ func TestEmployeeTemplate(t *testing.T) {
 			owner.Variables["agent.name"] = "NAME"
 			owner.Variables["runtime.delegator"] = "DELEGATOR"
 			owner.Variables["workflow.ref"] = "wfl_example"
-			owner.Variables["step.key"] = "STAGE"
+			owner.Variables["step.key"] = "STEP_MARKER_2519"
 			owner.Variables["automation.ref"] = "sch_example"
 			owner.Variables["automation.name"] = "SCHEDULE"
 			owner.Variables["automation.task"] = task
@@ -64,10 +64,13 @@ func TestEmployeeTemplate(t *testing.T) {
 					t.Errorf("added hidden content in %s", s.Slot)
 				}
 			}
-			for _, marker := range []string{"NAME", "DELEGATOR", "STAGE", "SCHEDULE", task} {
+			for _, marker := range []string{"NAME", "DELEGATOR", "STEP_MARKER_2519", "SCHEDULE", task} {
 				if strings.Count(rendered.String(), marker) != 1 {
 					t.Errorf("marker %q lost or repeated", marker)
 				}
+			}
+			if !strings.Contains(rendered.String(), "STAGED") {
+				t.Fatal("local staging guidance missing from the editable template")
 			}
 			if strings.Count(result.Prompt, "line 1") != 1 || !strings.Contains(result.Prompt, "sch_example") || automation["text"] != task {
 				t.Fatal("automatic input duplicated task or changed immutable schedule data")
