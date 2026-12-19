@@ -11,7 +11,7 @@ JOIN control_plane.integration_connections c ON c.id=i.connection_id
 JOIN control_plane.integration_definitions d ON d.stable_key=c.definition_key
 JOIN control_plane.integration_grants g ON g.id=i.grant_id AND g.enabled
   AND i.grant_version>0 AND g.version=i.grant_version AND g.approval_policy=i.approval_policy
-JOIN control_plane.run_nodes n ON n.id=i.node_id AND n.state IN ('QUEUED','RUNNING','SUCCEEDED')
+JOIN control_plane.run_nodes n ON n.id=i.node_id AND n.state IN ('QUEUED','RUNNING','SUCCEEDED','FAILED')
 JOIN control_plane.runs r ON r.id=i.run_id
 JOIN control_plane.runs root ON root.id=r.root_run_id
 JOIN control_plane.subjects initiator ON initiator.id=root.initiated_by
@@ -47,9 +47,12 @@ WHERE i.organization_id=$1::uuid
   ) OR (n.state='SUCCEEDED' AND control_plane.workflow_evidence_execution_assigned(i.organization_id,n.id,i.id)) OR (
     -- После остановки OpenCode одобренное действие нужно завершить до выдачи новой
     -- аренды модели. Допуск привязан к checkpoint исходной истёкшей аренды.
-    n.state='QUEUED' AND r.state='RUNNING' AND NOT ($5::boolean OR $7::boolean OR $9::boolean)
+    NOT ($5::boolean OR $7::boolean OR $9::boolean)
+    AND ((n.state='QUEUED' AND r.state='RUNNING' AND n.finished_at IS NULL)
+      OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
+        AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code))
     AND i.risk<>'READ' AND i.approval_policy='HUMAN_EACH_EFFECT'
-    AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED' AND n.finished_at IS NULL
+    AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED'
     AND n.run_id=r.id AND n.root_run_id=root.id AND r.id<>root.id
     AND n.organization_id=i.organization_id AND r.organization_id=i.organization_id AND root.organization_id=i.organization_id
     AND r.project_id=root.project_id AND r.target_type='AGENT' AND root.target_type='WORKFLOW'
@@ -64,7 +67,7 @@ WHERE i.organization_id=$1::uuid
         AND gate.root_run_id=root.id AND gate.project_id=r.project_id
         AND gate.scope_kind='PROJECT' AND gate.state='APPROVED'
     )
-    AND EXISTS (
+    AND ((n.state='QUEUED' AND EXISTS (
       SELECT 1 FROM control_plane.workflow_versions version
       JOIN control_plane.workflows workflow ON workflow.id=version.workflow_id
         AND workflow.organization_id=i.organization_id AND workflow.project_id=r.project_id
@@ -88,7 +91,57 @@ WHERE i.organization_id=$1::uuid
         AND version.id=r.workflow_version_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
         AND revision.generation=(SELECT max(latest.generation) FROM control_plane.runtime_revisions latest
           WHERE latest.node_id=n.id AND latest.organization_id=i.organization_id)
-    )
+    ))
+    -- Провайдер остановился вокруг согласования. Действие принадлежит
+    -- завершённой попытке, поэтому сверяем её намерение, версию и аренду.
+    -- Обычная проверка работника ниже продолжает действовать и при сверке.
+    OR (n.state='FAILED' AND initiator.active AND initiator.organization_id=i.organization_id
+      AND c.organization_id=i.organization_id AND c.lifecycle_state='ACTIVE'
+      AND g.organization_id=i.organization_id AND g.connection_id=c.id AND g.risk=i.risk
+      AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases active WHERE active.node_id=n.id AND active.state='CLAIMED')
+      AND EXISTS (
+        SELECT 1 FROM control_plane.workflow_versions version
+        JOIN control_plane.workflows workflow ON workflow.id=version.workflow_id
+          AND workflow.organization_id=i.organization_id AND workflow.project_id=r.project_id AND workflow.ref=root.target_ref
+        JOIN control_plane.projects project ON project.id=r.project_id AND project.organization_id=i.organization_id AND project.lifecycle='ACTIVE'
+        JOIN control_plane.agents agent ON agent.id=n.agent_id AND agent.organization_id=i.organization_id
+          AND agent.project_id=r.project_id AND agent.enabled AND agent.state='READY' AND agent.ref=r.target_ref
+        JOIN control_plane.catalog_access_targets target ON target.organization_id=i.organization_id AND target.kind='WORKFLOW' AND target.id=workflow.id
+        JOIN control_plane.catalog_access_targets executor ON executor.organization_id=i.organization_id
+          AND executor.kind='AGENT' AND executor.project_id=r.project_id AND executor.id=agent.id
+        JOIN control_plane.run_nodes anchor ON anchor.id=COALESCE(n.workflow_step_origin_node_id,n.id)
+          AND anchor.organization_id=i.organization_id AND anchor.root_run_id=root.id AND anchor.agent_id=n.agent_id
+          AND anchor.workflow_step_key=n.workflow_step_key AND anchor.workflow_business_attempt=1
+        JOIN control_plane.session_turns turn ON turn.id=n.turn_id AND turn.state='FAILED' AND turn.completed_at IS NOT NULL
+          AND turn.organization_id=i.organization_id AND turn.session_id=r.session_id AND turn.run_id=r.id
+        JOIN control_plane.runtime_revisions revision ON revision.organization_id=i.organization_id AND revision.project_id=r.project_id
+          AND revision.node_id=n.id AND revision.run_id=r.id AND revision.root_run_id=root.id AND revision.agent_id=n.agent_id
+          AND revision.session_id=r.session_id AND revision.turn_id=turn.id AND revision.attempt=n.attempt
+        JOIN control_plane.runtime_leases lease ON lease.runtime_revision_id=revision.id AND lease.node_id=n.id
+          AND lease.organization_id=i.organization_id AND lease.run_id=r.id AND lease.state='COMPLETED'
+          AND lease.generation=revision.generation AND lease.input_digest=revision.input_digest
+        CROSS JOIN LATERAL jsonb_array_elements(anchor.workflow_effect_intents) intent(value)
+        WHERE version.organization_id=i.organization_id AND version.id=root.workflow_version_id
+          AND version.id=r.workflow_version_id AND version.spec->>'ExecutionMode'='SERVER_DAG_V1'
+          AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'workflow.launch','WORKFLOW',target.id,
+            target.project_id,target.owner_id,target.related_ids,statement_timestamp(),false)
+          AND control_plane.catalog_resource_visible(i.organization_id,initiator.id,'agent.launch','AGENT',executor.id,
+            executor.project_id,executor.owner_id,executor.related_ids,statement_timestamp(),false)
+          AND intent.value->>'definitionDigest'=i.definition_digest AND intent.value->>'approvalPolicy'=i.approval_policy
+          AND intent.value->>'scopeDigest'=i.resource_scope_digest
+          AND n.workflow_captured_artifacts->>'runtimeRevisionId'=revision.id::text
+          AND n.workflow_captured_artifacts->>'leaseId'=lease.id::text
+          AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_revisions later WHERE later.node_id=n.id AND later.generation>revision.generation)
+          AND intent.value->>'schema'='kodex.workflow-effect-intent.v1'
+          AND intent.value->>'invocationRef'=i.ref AND intent.value->>'effectKey'=i.effect_key
+          AND intent.value->>'inputDigest'=i.input_digest AND intent.value->>'operation'=i.operation
+          AND intent.value->>'connectionRef'=c.ref AND intent.value->>'connectionVersion'=c.version::text
+          AND intent.value->>'grantRef'=g.ref AND intent.value->>'grantVersion'=g.version::text
+          AND intent.value->>'originNodeId'=n.id::text AND intent.value->>'originRunId'=r.id::text
+          AND intent.value->>'originRevisionId'=revision.id::text AND intent.value->>'originLeaseId'=lease.id::text
+          AND intent.value->>'originGeneration'=revision.generation::text AND intent.value->>'originAttempt'=n.attempt::text
+          AND intent.value->>'originBusinessAttempt'=n.workflow_business_attempt::text
+      )))
   ) OR (
     n.state='SUCCEEDED' AND (root.state='WAITING_HUMAN' OR (
       root.state='RUNNING' AND n.finished_at IS NOT NULL AND EXISTS (

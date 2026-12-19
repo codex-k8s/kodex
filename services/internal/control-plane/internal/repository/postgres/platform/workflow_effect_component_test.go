@@ -127,6 +127,16 @@ func TestWorkflowServerGateIsolationComponent(t *testing.T) {
 	runWorkflowEffectRejoinScenario(t, "parallel-open-gates")
 }
 
+// TestWorkflowProviderInterruptionComponent stops the model before and after the
+// decision and counts leases and receipts at the synthetic integration boundary.
+// TestWorkflowProviderInterruptionComponent останавливает модель до и после
+// решения и проверяет выдачу аренд и квитанций на границе тестовой интеграции.
+func TestWorkflowProviderInterruptionComponent(t *testing.T) {
+	for _, mode := range []string{"provider-before", "provider-after", "provider-rejected", "provider-revoked"} {
+		t.Run(mode, func(t *testing.T) { runWorkflowEffectRejoinScenario(t, mode) })
+	}
+}
+
 // runWorkflowEffectRejoinScenario creates one isolated native graph; revocation is an owner command, never fixture SQL.
 // runWorkflowEffectRejoinScenario создаёт isolated native graph; revoke выполняется owner command, а не fixture SQL.
 func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
@@ -303,11 +313,47 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		t.Fatal("read exact effect Gate")
 	}
 	assertOwnerGateApprovalConsequence(t, gate, false, true)
-	f.execute(command.ResolveOwnerGate, "effect-approve", &gate.Version, command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"})
+	stopModel := func() {
+		f.execute(command.CompleteExecution, "effect-interrupt-provider", nil, command.CompleteExecutionInput{
+			LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"),
+			SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "i18n:RUNTIME_PROVIDER_UNAVAILABLE",
+		})
+	}
+	revokeGrant := func() {
+		connection, err = service.GetIntegrationConnection(ctx, owner, connection.Ref)
+		if err != nil {
+			t.Fatal("read fresh owner grant version")
+		}
+		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false})
+	}
+	interrupted := strings.HasPrefix(mode, "provider-")
+	if interrupted && mode != "provider-after" {
+		stopModel()
+	}
+	decision := command.GateResolutionInput{GateRef: gate.Ref, Decision: "APPROVE"}
+	if mode == "provider-rejected" {
+		decision.Decision = "REJECT"
+		decision.Comment = "Операция отменена"
+	}
+	f.execute(command.ResolveOwnerGate, "effect-decide", &gate.Version, decision)
+	if mode == "provider-revoked" {
+		revokeGrant()
+	}
+	if mode == "provider-after" {
+		stopModel()
+	}
 	gateway := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "integration-gateway", Operation: "platform.runtime.integrations.claim"}, "integration-gateway")
 	work, err := service.ClaimIntegrationInvocations(ctx, gateway, "effect-gateway", 1)
+	if mode == "provider-rejected" || mode == "provider-revoked" {
+		p := readWorkflowGateExecutionProof(t, f, origin)
+		if err != nil || len(work) != 0 || p.receipts != 0 {
+			t.Fatal("unapproved or revoked effect issued work or a receipt")
+		}
+		return
+	}
 	if err != nil || len(work) != 1 {
-		t.Fatal("approved effect was not claimable")
+		p := readWorkflowGateExecutionProof(t, f, origin)
+		t.Fatalf("approved effect unavailable: root=%s physical=%s node=%s lease=%s open=%d invocations=%d receipts=%d", p.root, p.physical, p.node, p.lease, p.ownOpen, p.invocations, p.receipts)
 	}
 	summary := `{"number":7,"state":"open","sha":"` + strings.Repeat("a", 40) + `","draft":false}`
 	_, err = service.Execute(ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gateway, Mutation: value.Mutation{IdempotencyKey: "effect-native-complete"}, Payload: command.IntegrationInvocationInput{InvocationRef: stringMap(work[0], "invocationRef"), LeaseRef: stringMap(work[0], "leaseRef"), Fence: stringMap(work[0], "fence"), Generation: runtimeRevisionMapInt64(work[0], "generation"), Success: true, EffectKey: stringMap(work[0], "effectKey"), InputDigest: stringMap(work[0], "inputDigest"), ProviderEffectRef: "github-pull:7", ResultSummary: summary, ResponseDigest: workflowResultSHA([]byte(summary))}})
@@ -318,6 +364,13 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 	receipt := stringMap(state, "effectReceiptRef")
 	if err != nil || receipt == "" {
 		t.Fatal("known native receipt locator unavailable")
+	}
+	if interrupted {
+		p := readWorkflowGateExecutionProof(t, f, origin)
+		work, err = service.ClaimIntegrationInvocations(ctx, gateway, "effect-after-recovery", 1)
+		if err != nil || len(work) != 0 || p.receipts != 1 {
+			t.Fatal("expected one receipt and no repeated lease")
+		}
 	}
 	declaration := `{"schema":"kodex.workflow-result.v1","results":[{"key":"pr","receiptRef":"` + receipt + `"},{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`
 	if mode == "same-node-new-generation" {
@@ -360,7 +413,9 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		}
 		return
 	}
-	f.execute(command.CompleteExecution, "effect-missing-artifact", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: declaration})
+	if !interrupted {
+		f.execute(command.CompleteExecution, "effect-missing-artifact", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(origin), LeaseRef: stringMap(origin, "leaseRef"), Fence: stringMap(origin, "fence"), Generation: runtimeRevisionMapInt64(origin, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: declaration})
+	}
 	completedOrigin := origin
 	if bundle {
 		deferred := f.read()
@@ -384,7 +439,7 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		completedOrigin = ack
 	}
 	snapshot := f.read()
-	if len(snapshot.episodes) != 1 || snapshot.episodes[0].Reason != workflowArtifactRequired {
+	if len(snapshot.episodes) != 1 || (!interrupted && snapshot.episodes[0].Reason != workflowArtifactRequired) {
 		t.Fatal("known WRITE did not survive distinct artifact rejection:", workflowEffectFailureDiagnostic(t, ctx, pool, completedOrigin, receipt, snapshot))
 	}
 	managerWork := f.claims("effect-manager")
@@ -439,11 +494,7 @@ func runWorkflowEffectRejoinScenario(t *testing.T, mode string) {
 		t.Fatal("changed WRITE allocated native work")
 	}
 	if revoke {
-		connection, err = service.GetIntegrationConnection(ctx, owner, connection.Ref)
-		if err != nil {
-			t.Fatal("read fresh owner grant version")
-		}
-		f.execute(command.ChangeIntegrationGrant, "effect-revoke", &connection.Version, command.IntegrationGrantInput{ConnectionRef: connection.Ref, AgentRef: writer.Ref, CapabilityKey: "github.pull_request.create", ApprovalPolicy: "HUMAN_EACH_EFFECT", Enabled: false})
+		revokeGrant()
 		if _, err := resolve(retry, "effect-revoked-rejoin", "github.pull_request.create", input); !errors.Is(err, errs.ErrForbidden) {
 			t.Fatal("historical success replaced current grant authority")
 		}
