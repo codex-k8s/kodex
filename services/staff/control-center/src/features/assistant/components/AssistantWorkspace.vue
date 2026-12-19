@@ -896,16 +896,22 @@ const systemUnavailable = computed(
       assistantRuntimeState.value === "FAILED" ||
       assistantRuntimeState.value === "PROVISIONING"),
 );
-const setupSuggestions = computed(() =>
-  (props.projectRef
-    ? ["agent", "environment", "integration", "launch"]
-    : ["project"]
-  ).map((step) => ({
+const setupSuggestions = computed(() => {
+  const kind = props.context.entityKind;
+  const steps =
+    kind === "RUN"
+      ? ["reviewRun"]
+      : kind && kind !== "PROJECT"
+        ? ["reviewContext"]
+        : props.projectRef
+          ? ["agent", "environment", "integration", "launch"]
+          : ["project"];
+  return steps.map((step) => ({
     step,
     title: t(`assistant.setup.${step}.title`),
     prompt: t(`assistant.setup.${step}.prompt`),
-  })),
-);
+  }));
+});
 const assistantReadinessLabel = computed(() =>
   !props.live
     ? t("app.reconnecting")
@@ -1751,13 +1757,18 @@ async function saveAssistantInstructions(): Promise<void> {
 function scrollToLatest(): void {
   chatFollowing.value = true;
   chatUnread.value = false;
-  chatLog.value?.scrollTo({ top: chatLog.value.scrollHeight });
+  chatLog.value?.scrollTo({
+    top: store.selectedConversation?.turns.length
+      ? chatLog.value.scrollHeight
+      : 0,
+  });
 }
 
 function onChatScroll(): void {
   const log = chatLog.value;
   if (!log) return;
-  chatFollowing.value = isTranscriptNearBottom(log);
+  chatFollowing.value =
+    !store.selectedConversation?.turns.length || isTranscriptNearBottom(log);
   chatScroll.remember();
   if (chatFollowing.value) chatUnread.value = false;
   else cancelLatestRestore();
@@ -1784,6 +1795,15 @@ function suggestSetup(prompt: string): void {
   if (!canSend.value || message.value.trim()) return;
   message.value = prompt;
   void nextTick(() => composer.value?.focus());
+}
+async function openSetupProject(): Promise<void> {
+  const projectRef = props.projectRef;
+  if (!projectRef) return;
+  if (!props.routeScope) {
+    await close();
+    if (open.value) return;
+  }
+  await router.push({ name: "project", params: { projectRef } });
 }
 function prepareAssistantSettings(
   kind: "RUNTIME" | "ENVIRONMENT" | "IMAGE" | "INSTRUCTIONS",
@@ -2705,6 +2725,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :class="{ selected: activeView === 'CHAT' }"
+            :aria-pressed="activeView === 'CHAT'"
             @click="activeView = 'CHAT'"
           >
             <Sparkles :size="16" aria-hidden="true" />
@@ -2713,10 +2734,11 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :class="{ selected: activeView === 'ACTIVITY' }"
+            :aria-pressed="activeView === 'ACTIVITY'"
             @click="activeView = 'ACTIVITY'"
           >
             <Activity :size="16" aria-hidden="true" />
-            {{ $t("runs.activity") }}
+            {{ $t("assistant.contextRun") }}
           </button>
         </nav>
 
@@ -2798,7 +2820,9 @@ onBeforeUnmount(() => {
               <template #header
                 ><strong>{{ contextTitle }}</strong></template
               >
-              <p v-if="!routeScope">{{ context.route }}</p>
+              <p v-if="!routeScope" class="assistant-context-route" dir="auto">
+                {{ context.route }}
+              </p>
               <p v-if="checkedContext" class="assistant-context-details">
                 <span v-if="checkedContextKind">{{
                   $t(`assistant.contextKind.${checkedContextKind}`)
@@ -2945,7 +2969,11 @@ onBeforeUnmount(() => {
                 "
                 class="assistant-empty-state"
               >
-                <Sparkles :size="28" aria-hidden="true" />
+                <Sparkles
+                  class="assistant-ready-icon"
+                  :size="28"
+                  aria-hidden="true"
+                />
                 <template v-if="providerAccountRequired">
                   <h2>{{ $t("assistant.providerAccountRequired") }}</h2>
                   <p>{{ $t("assistant.providerAccountRequiredHelp") }}</p>
@@ -2997,6 +3025,23 @@ onBeforeUnmount(() => {
                         </button>
                       </li>
                     </ol>
+                    <template
+                      v-if="
+                        projectRef &&
+                        context.entityKind &&
+                        context.entityKind !== 'PROJECT'
+                      "
+                    >
+                      <p>{{ $t("assistant.setup.openProjectHelp") }}</p>
+                      <button
+                        type="button"
+                        class="button"
+                        :disabled="store.busy"
+                        @click="openSetupProject"
+                      >
+                        {{ $t("assistant.setup.openProject") }}
+                      </button>
+                    </template>
                   </div>
                 </template>
               </div>
@@ -4393,6 +4438,8 @@ onBeforeUnmount(() => {
 }
 .assistant-drawer__tabs button {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: 38px;
   align-items: center;
   gap: 7px;
@@ -4424,6 +4471,11 @@ onBeforeUnmount(() => {
 .assistant-context-strip svg {
   flex: none;
 }
+.assistant-context-route {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .assistant-context-details {
   grid-column: 1 / -1;
   display: flex;
@@ -4454,6 +4506,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .assistant-chat-log {
+  container-type: inline-size;
   overflow-anchor: none;
   min-height: 0;
   flex: 1 1 auto;
@@ -4473,6 +4526,11 @@ onBeforeUnmount(() => {
 .assistant-empty-state h2,
 .assistant-empty-state p {
   margin: 0;
+}
+@container (max-width: 440px) {
+  .assistant-empty-state .assistant-ready-icon {
+    display: none;
+  }
 }
 .assistant-setup-guide {
   display: grid;
@@ -4498,6 +4556,10 @@ onBeforeUnmount(() => {
 .assistant-setup-guide button {
   min-width: 0;
   width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 40px;
 }
 .assistant-transcript-message--collapsed {
   display: -webkit-box;

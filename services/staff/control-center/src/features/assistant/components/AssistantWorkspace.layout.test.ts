@@ -795,6 +795,13 @@ describe("AssistantWorkspace layout", () => {
     );
     expect(source).toContain('["project"]');
     expect(source).toContain('class="assistant-setup-guide"');
+    expect(source).toMatch(/kind === "RUN"\s*\? \["reviewRun"\]/);
+    expect(template).toContain('class="assistant-context-route"');
+    expect(template).toContain('@click="openSetupProject"');
+    expect(template).toContain("assistant.contextRun");
+    expect(source).toMatch(
+      /turns.length\s*\? chatLog.value.scrollHeight\s*: 0/,
+    );
     expect(source).toContain("message.value = prompt");
     expect(source).not.toContain("store.send(prompt");
   });

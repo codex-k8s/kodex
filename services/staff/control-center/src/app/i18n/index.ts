@@ -5420,8 +5420,8 @@ const ru = {
     contextKind: {
       PROJECT: "Проект",
       AGENT: "Сотрудник",
-      WORKFLOW: "Workflow",
-      RUN: "Run",
+      WORKFLOW: "Процесс",
+      RUN: "Запуск",
       FILE: "Файл",
       ENVIRONMENT: "Окружение",
       INTEGRATION_CONNECTION: "Подключение",
@@ -5550,11 +5550,25 @@ const ru = {
     open: "Открыть Kodex",
     history: "История диалогов",
     chat: "Диалог",
+    contextRun: "Открытый запуск",
     context: "Контекст текущего экрана",
     contextHelp:
       "Опишите, что нужно сделать на текущем экране. Kodex использует только доступные здесь операции и ваши полномочия.",
     setup: {
       title: "С чего начать",
+      reviewRun: {
+        title: "Разобрать открытый запуск",
+        prompt:
+          "Объясни состояние открытого запуска, что уже сделано и что требует моего внимания. Не меняй данные и не запускай новые действия.",
+      },
+      reviewContext: {
+        title: "Разобраться с текущим экраном",
+        prompt:
+          "Расскажи, что можно сделать на этом экране с моими правами. Ничего не меняй.",
+      },
+      openProjectHelp:
+        "Для создания сотрудника или окружения откройте проект и вызовите помощника там.",
+      openProject: "Открыть проект",
       help: "Выберите этап — текст появится в поле сообщения. Создание и изменения произойдут только после вашего подтверждения плана.",
       project: {
         title: "1. Создать проект",
@@ -11735,11 +11749,25 @@ const en = {
     open: "Open Kodex",
     history: "Conversation history",
     chat: "Conversation",
+    contextRun: "Current run",
     context: "Current screen context",
     contextHelp:
       "Describe what to do on the current screen. Kodex uses only operations available here and your permissions.",
     setup: {
       title: "Where to start",
+      reviewRun: {
+        title: "Review this run",
+        prompt:
+          "Explain the current run status, what has been done and what needs my attention. Do not change data or start new actions.",
+      },
+      reviewContext: {
+        title: "Explore this screen",
+        prompt:
+          "Explain what my permissions allow me to do on this screen. Do not make any changes.",
+      },
+      openProjectHelp:
+        "To create an employee or an environment, open the project and start the assistant there.",
+      openProject: "Open project",
       help: "Choose a step to fill the message field. Nothing is created or changed until you confirm a plan.",
       project: {
         title: "1. Create a project",
