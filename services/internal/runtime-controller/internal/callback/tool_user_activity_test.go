@@ -1,11 +1,43 @@
 package callback
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
+
+// TestPlatformSearchActivity keeps ordered results, hides private fields and fits whole rows into the receipt.
+// TestPlatformSearchActivity сохраняет порядок, скрывает закрытые поля и помещает в квитанцию только целые строки.
+func TestPlatformSearchActivity(t *testing.T) {
+	for _, width := range []int{8, 160} {
+		items := make([]map[string]any, 0, 10)
+		for i := range 10 {
+			items = append(items, map[string]any{"kind": "AGENT", "title": strings.Repeat("Я", width), "ref": fmt.Sprintf("agt_fixture_%d", i), "project_ref": "prj_fixture", "state": "ACTIVE", "subtitle": "NEVER", "route": "/NEVER"})
+		}
+		items[1]["title"] = "password=NEVER"
+		params := map[string]any{}
+		attachUserActivity(runtimecontract.RunnerInput{}, "find_platform_resources", "", params, map[string]any{"query": "пример"}, map[string]any{"results": items, "truncated": false}, nil, "", 2)
+		detail, _ := params[runtimecontract.UserActivityKey].(map[string]any)
+		response, _ := detail["response"].(string)
+		var result struct {
+			Items   []map[string]string
+			Omitted int
+			Results map[string]int
+		}
+		if !runtimecontract.ValidUserActivity(detail, false, false, false) || strings.Contains(response, "NEVER") || json.Unmarshal([]byte(response), &result) != nil || len(result.Items) < 2 || len(result.Items)+result.Omitted != 10 || result.Results["AGENT"] != 10 ||
+			(width == 8) != (result.Omitted == 0) {
+			t.Fatalf("incomplete search projection, width %d", width)
+		}
+		for i, row := range result.Items {
+			if row["ref"] != items[i]["ref"] || row["project_ref"] != "prj_fixture" || row["kind"] != "AGENT" || row["title"] == "" {
+				t.Fatalf("invalid search locator %d", i)
+			}
+		}
+	}
+}
 
 // TestOwnReadHistory retains useful policy and process fields only from the actual response.
 // TestOwnReadHistory оставляет сведения о политике и процессе только из фактического ответа.

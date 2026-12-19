@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"maps"
 	"strconv"
 	"strings"
@@ -107,6 +108,7 @@ func toolNotification(call *entity.RunToolCall) entity.RunToolCall {
 // В том же снимке для каждого сотрудника на странице разрешается один набор действующих прав.
 func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pgx.Tx, current scope, projectRef string, initiator bool, events []entity.RunEvent) error {
 	grants := map[string][]runtimecontract.RunnerIntegrationGrant{}
+	var search searchActivityPage
 	var workspaceChecked, workspaceAllowed bool
 	for i := range events {
 		event := &events[i]
@@ -130,6 +132,19 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 		}
 		_, workspace := params["workspaceActivity"]
 		_, detail := params[runtimecontract.UserActivityKey]
+		if detail && tool.Tool == "find_platform_resources" {
+			activity, _ := params[runtimecontract.UserActivityKey].(map[string]any)
+			response, _ := activity["response"].(string)
+			permitted, err := repository.canReadPlatformSearchActivity(ctx, tx, current, &search, response)
+			if err != nil {
+				return err
+			}
+			if !permitted {
+				params["activityRestricted"] = true
+				delete(params, runtimecontract.UserActivityKey)
+			}
+			continue
+		}
 		if workspace || detail && (strings.HasPrefix(tool.Tool, "CODEX_") || runtimecontract.IsRuntimeFileTool(tool.Tool) || tool.Tool == runtimecontract.WorkspacePolicyTool) {
 			if !workspaceChecked {
 				authority, err := repository.capabilityAuthority(ctx, tx, current, projectRef, event.Actor.Ref)
@@ -172,6 +187,63 @@ func (repository *Repository) restrictActivityDetails(ctx context.Context, tx pg
 		}
 	}
 	return nil
+}
+
+// searchActivityTarget names an immutable reference for the same visibility check as the original search.
+// searchActivityTarget задаёт точную ссылку для той же проверки доступа, что выполнялась при поиске.
+type searchActivityTarget struct {
+	Kind       string `json:"kind"`
+	Ref        string `json:"ref"`
+	ProjectRef string `json:"project_ref"`
+}
+
+// searchActivityPage reuses the reader's bindings and exact visibility decisions only within this snapshot.
+// searchActivityPage хранит права читателя и решения по отдельным объектам только в пределах одного снимка.
+type searchActivityPage struct {
+	authority capabilityAuthority
+	visible   map[searchActivityTarget]bool
+}
+
+// canReadPlatformSearchActivity checks every stored match against current access without rerunning the search.
+// canReadPlatformSearchActivity проверяет доступ к каждой сохранённой строке без повторного поиска.
+func (repository *Repository) canReadPlatformSearchActivity(ctx context.Context, tx pgx.Tx, current scope, page *searchActivityPage, response string) (bool, error) {
+	if response == "" {
+		return true, nil
+	}
+	var result struct {
+		Items   []searchActivityTarget
+		Results map[string]int
+	}
+	if json.Unmarshal([]byte(response), &result) != nil || len(result.Items) > maximumAssistantSearchResults || result.Items == nil && result.Results == nil {
+		return false, nil
+	}
+	for _, item := range result.Items {
+		if item.Kind == "" || item.Ref == "" || item.Kind == "SECRET" {
+			return false, nil
+		}
+		if page.visible == nil {
+			authority, err := repository.capabilityAuthority(ctx, tx, current, "", "")
+			if err != nil {
+				return false, err
+			}
+			page.authority = authority
+			page.visible = make(map[searchActivityTarget]bool)
+		}
+		allowed, seen := page.visible[item]
+		if !seen {
+			a := &page.authority
+			var err error
+			allowed, err = repository.resourceVisible(ctx, tx, current, a.subject, a.bindings, item.Kind, item.Ref, item.ProjectRef, a.evaluatedAt)
+			if err != nil {
+				return false, err
+			}
+			page.visible[item] = allowed
+		}
+		if !allowed {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // canReadIntegrationActivity binds user content to the original connection and grant generation.

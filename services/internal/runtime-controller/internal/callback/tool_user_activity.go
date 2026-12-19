@@ -117,11 +117,27 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "query"))
 		if items, ok := data["results"].([]map[string]any); ok && success {
 			counts := map[string]int{}
+			rows := make([]map[string]any, 0, len(items))
 			for _, item := range items {
 				kind, _ := item["kind"].(string)
 				counts[kind]++
+				if kind != "SECRET" {
+					rows = append(rows, activitySelection(item, "kind", "project_ref", "ref", "title", "state"))
+				}
 			}
-			detail["response"] = runtimecontract.ActivityJSON(map[string]any{"results": counts, "truncated": data["truncated"]})
+			// Fit only complete results so that ownership can be rechecked before display.
+			// Оставляем только целые строки для повторной проверки полномочий перед показом.
+			delete(counts, "SECRET")
+			for {
+				response := runtimecontract.ActivityJSON(map[string]any{"results": counts, "truncated": data["truncated"], "items": rows, "omitted": len(items) - len(rows)})
+				detail["response"] = response
+				runtimecontract.AddUserActivity(parameters, detail, 4096)
+				saved, _ := parameters[runtimecontract.UserActivityKey].(map[string]any)
+				if saved["response"] == response || len(rows) == 0 {
+					return
+				}
+				rows = rows[:len(rows)-1]
+			}
 		}
 	case "get_integration_catalog":
 		if arguments["outcomes_read"] != nil {
