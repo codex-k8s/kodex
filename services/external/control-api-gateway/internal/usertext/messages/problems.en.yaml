@@ -218,6 +218,8 @@ PROVIDER_UNAVAILABLE:
   other: The model provider is temporarily unavailable
 PROVIDER_RESPONSE_INVALID:
   other: The model provider returned an invalid response
+RUNTIME_PROVIDER_UNAVAILABLE:
+  other: The model provider is temporarily unavailable. Try again later.
 RUNTIME_UNAVAILABLE:
   other: The agent runtime is temporarily unavailable
 RUNTIME_LIMIT_EXCEEDED:
