@@ -49,9 +49,16 @@ watch(
     // Ветки выше выбранного чата загружаются независимо и меняют его положение.
     // После первого действия пользователя оставляем прокрутку под его управлением.
     const input = new AbortController();
-    const observer = new ResizeObserver(() =>
-      element.scrollIntoView({ block: "nearest", inline: "nearest" }),
-    );
+    const observer = new ResizeObserver(() => {
+      // При откреплении открытого чата выбор переходит к строке под
+      // сотрудником. Соседнее закрепление с фокусом должно остаться видно.
+      const focused = document.activeElement?.closest(".chat-nav-row");
+      if (focused && focused !== element && tree.contains(focused)) {
+        stop();
+        return;
+      }
+      element.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
     const stop = () => {
       observer.disconnect();
       input.abort();

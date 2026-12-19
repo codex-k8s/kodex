@@ -8,7 +8,7 @@ import type {
   ChatPin,
   ChatPinPage,
 } from "@/shared/api/generated/openapi/types.gen";
-import { useChatPins } from "./pins";
+import { pinnedConversation, useChatPins } from "./pins";
 
 vi.mock("@/shared/api/client", () => ({
   requestSignal: (signal?: AbortSignal) =>
@@ -58,6 +58,49 @@ afterEach(() => {
 });
 
 describe("закрепления в навигации", () => {
+  it("сохраняет тему личного чата только для единственной сессии той же работы", () => {
+    const pin: ChatPin = {
+      kind: "SESSION",
+      ref: "session",
+      projectRef: work.projectRef,
+      workRef: work.ref,
+      title: "Сотрудник",
+    };
+    const session = {
+      sessionRef: pin.ref,
+      runRef: work.ref,
+      title: pin.title,
+      lastUsedAt: "2026-12-19T00:00:00Z",
+      state: "SUCCEEDED" as const,
+    };
+    const target = {
+      type: "AGENT" as const,
+      ref: "agent",
+      version: 1,
+      displayName: pin.title,
+    };
+    const chat = {
+      projectRef: work.projectRef,
+      rootRunRef: work.ref,
+      title: work.title,
+      target,
+      sessions: [session],
+    };
+    expect(pinnedConversation(pin, chat)).toEqual({
+      title: work.title,
+      subject: pin.title,
+    });
+    expect(pinnedConversation(pin)).toBeUndefined();
+    for (const other of [
+      { ...chat, projectRef: "other" },
+      { ...chat, rootRunRef: "other" },
+      { ...chat, sessions: [{ ...session, sessionRef: "other" }] },
+      { ...chat, sessions: [session, { ...session, sessionRef: "other" }] },
+      { ...chat, target: { ...target, type: "WORKFLOW" as const } },
+    ])
+      expect(pinnedConversation(pin, other)).toBeUndefined();
+  });
+
   it("переставляет всю ветку с версией сервера и дожидается подтверждения", async () => {
     vi.stubGlobal("BroadcastChannel", undefined);
     vi.mocked(listChatPins).mockResolvedValue(

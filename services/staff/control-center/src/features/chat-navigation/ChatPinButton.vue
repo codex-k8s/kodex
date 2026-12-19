@@ -15,7 +15,7 @@ const emit = defineEmits<{ toggle: [] }>();
     class="icon-button chat-pin-button"
     :class="{ 'chat-pin-button--available': !pinned }"
     type="button"
-    :disabled="disabled"
+    :aria-disabled="disabled"
     :aria-label="
       $t(pinned ? 'chatNavigation.unpin' : 'chatNavigation.pin', {
         name: title,
@@ -26,7 +26,7 @@ const emit = defineEmits<{ toggle: [] }>();
         name: title,
       })
     "
-    @click="emit('toggle')"
+    @click="!disabled && emit('toggle')"
   >
     <ListTree v-if="branch" :size="16" aria-hidden="true" :class="{ pinned }" />
     <PinOff v-else-if="pinned" :size="14" aria-hidden="true" />
@@ -46,6 +46,9 @@ const emit = defineEmits<{ toggle: [] }>();
 .chat-pin-button--available {
   opacity: 0;
   pointer-events: none;
+}
+.chat-pin-button[aria-disabled="true"] {
+  cursor: wait;
 }
 :global(.chat-pin-reveal:hover .chat-pin-button--available),
 :global(.chat-pin-reveal:focus-within .chat-pin-button--available) {

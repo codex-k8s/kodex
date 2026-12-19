@@ -7,6 +7,7 @@ import type {
   ChatPin,
   ChatPinIdentity,
   ChatPinPage,
+  LogicalWork,
 } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { mutateWithRetry } from "@/shared/api/mutation";
@@ -16,6 +17,29 @@ import { chatNodeKey } from "./model";
 
 export function pinKey(identity: ChatPinIdentity): string {
   return chatNodeKey(identity.kind, identity.ref, identity.workRef);
+}
+
+// В дереве личная переписка представлена одной строкой. Закрепление
+// сохраняет адрес сессии, но называется так же, как исходный разговор.
+export function pinnedConversation(
+  pin: ChatPin,
+  work?: Pick<
+    LogicalWork,
+    "projectRef" | "rootRunRef" | "target" | "sessions" | "title"
+  >,
+) {
+  if (
+    pin.kind !== "SESSION" ||
+    !work ||
+    !pin.projectRef ||
+    work.projectRef !== pin.projectRef ||
+    work.rootRunRef !== pin.workRef ||
+    work.target.type !== "AGENT" ||
+    work.sessions.length !== 1 ||
+    work.sessions[0]?.sessionRef !== pin.ref
+  )
+    return;
+  return { title: work.title, subject: work.target.displayName };
 }
 
 function pinIdentity(pin: ChatPin): ChatPinIdentity {
@@ -108,11 +132,11 @@ export function useChatPins(owner: () => string) {
     }
   }
 
-  function toggle(identity: ChatPinIdentity): void {
+  async function toggle(identity: ChatPinIdentity): Promise<void> {
     if (!page.value) return;
     const items = page.value.items.map(pinIdentity);
     const key = pinKey(identity);
-    void save(
+    await save(
       items.some((item) => pinKey(item) === key)
         ? items.filter((item) => pinKey(item) !== key)
         : [...items, identity],

@@ -55,7 +55,7 @@ import {
   targetChatPath,
   type ChatSection,
 } from "./model";
-import { pinKey, useChatPins } from "./pins";
+import { pinKey, pinnedConversation, useChatPins } from "./pins";
 
 const props = defineProps<{
   owner: string;
@@ -143,6 +143,30 @@ const pinned = computed(
 );
 const pinDisabled = computed(() => saving.value || !page.value);
 const pinKeyboardHint = useId();
+const pinList = ref<HTMLElement>();
+
+async function removePin(pin: ChatPin) {
+  const list = pinList.value;
+  const button = document.activeElement;
+  const index = page.value?.items.findIndex(
+    (item) => pinKey(item) === pinKey(pin),
+  );
+  if (!list || index === undefined || index < 0) return;
+  const focused = button instanceof HTMLButtonElement && list.contains(button);
+  await toggle(pin);
+  await nextTick();
+  if (
+    !focused ||
+    button.isConnected ||
+    !list.isConnected ||
+    document.activeElement !== document.body
+  )
+    return;
+  const rows = list.querySelectorAll<HTMLElement>(
+    ".chat-navigation__pin-item .chat-nav-row__link",
+  );
+  (rows[index] ?? rows[index - 1] ?? list).focus();
+}
 const draggingPin = ref<string>();
 const pinDrop = ref<{ key: string; after: boolean }>();
 function clearPinDrag(): void {
@@ -420,12 +444,23 @@ function pinWork(pin: ChatPin) {
       (work) => work.rootRunRef === (pin.workRef ?? pin.ref),
     );
 }
+const conversations = computed(() => {
+  const entries = new Map<string, { title: string; subject: string }>();
+  for (const pin of page.value?.items ?? []) {
+    if (pin.kind !== "SESSION") continue;
+    const chat = pinnedConversation(pin, pinWork(pin));
+    if (chat) entries.set(pinKey(pin), chat);
+  }
+  return entries;
+});
 function pinTitle(pin: ChatPin): string {
   if (pin.kind === "PROJECT_WORKS") return t("chatNavigation.runs");
   if (pin.kind === "WORK_SESSIONS")
     return t("chatNavigation.sessionBranch", { work: pin.title });
   if (pin.kind === "SESSION") {
     const work = pinWork(pin);
+    const conversation = conversations.value.get(pinKey(pin));
+    if (conversation) return conversation.title;
     const child = work?.sessions.find((item) => item.sessionRef === pin.ref);
     if (work && child) return sessionLabel(child, work.sessions);
   }
@@ -692,6 +727,10 @@ function openPin(pin: ChatPin): void {
     />
     <div
       v-if="!page?.items.length || (expanded.pinned ?? true)"
+      ref="pinList"
+      tabindex="-1"
+      role="group"
+      :aria-label="$t('chatNavigation.pinned')"
       class="chat-navigation__group"
     >
       <ProblemNotice
@@ -727,7 +766,12 @@ function openPin(pin: ChatPin): void {
         @drop="completePinDrop($event, pin)"
       >
         <ChatNavRow
-          :title="pin.kind === 'SESSION' ? pin.title : pinTitle(pin)"
+          :title="
+            pin.kind === 'SESSION'
+              ? (conversations.get(pinKey(pin))?.title ?? pin.title)
+              : pinTitle(pin)
+          "
+          :subject="conversations.get(pinKey(pin))?.subject"
           :session-number="pinSessionNumber(pin)"
           :priority="0"
           v-bind="pinAvatar(pin)"
@@ -765,7 +809,7 @@ function openPin(pin: ChatPin): void {
             :title="pinTitle(pin)"
             :pinned="true"
             :disabled="pinDisabled"
-            @toggle="toggle(pin)"
+            @toggle="removePin(pin)"
           />
         </ChatNavRow>
       </div>
