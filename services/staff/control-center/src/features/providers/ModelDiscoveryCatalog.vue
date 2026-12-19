@@ -416,11 +416,28 @@ function opened(event: Event): void {
   list-style: none;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
-.model-discovery__models li {
+.model-discovery__models > li {
   border-block-start: 1px solid var(--border-color, #d9dce4);
   padding-block-start: 1rem;
+}
+.model-discovery__models h4 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+.model-discovery__models > li > p {
+  margin: 0.45rem 0;
+}
+.model-discovery__models .button {
+  max-width: 100%;
+  white-space: normal;
+  margin-block: 0.25rem 0.75rem;
+}
+.model-discovery__models summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
 }
 dl {
   display: grid;
@@ -439,6 +456,7 @@ code {
 @container model-catalog (width < 480px) {
   dl {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0.125rem;
   }
   dt {
     color: var(--muted);
@@ -449,6 +467,10 @@ code {
   .model-discovery__search label {
     min-width: 0;
     width: 100%;
+  }
+  .model-discovery__search :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 </style>
