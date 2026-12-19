@@ -109,3 +109,26 @@ it("сохраняет exact ARTIFACT_REVIEW subject и показывает п�
   expect(html).not.toContain("workflowResults.");
   expect(props).toEqual(before);
 });
+
+it("предупреждает о недостающем праве этапа без автоматического изменения прав", async () => {
+  const props = {
+    stepKey: "report",
+    dependencies: [],
+    requirements: [
+      {
+        key: "report",
+        kind: "ARTIFACT",
+        fileName: "report.md",
+        mediaType: "text/markdown",
+      },
+    ],
+    predecessors: [],
+    disabled: false,
+    requiredCapabilities: [] as string[],
+  };
+  const render = () => renderToString(createSSRApp(Editor, props).use(i18n));
+  expect(await render()).toContain("Этап требует файл");
+  expect(props.requiredCapabilities).toEqual([]);
+  props.requiredCapabilities.push("platform.artifact.manage");
+  expect(await render()).not.toContain("Этап требует файл");
+});

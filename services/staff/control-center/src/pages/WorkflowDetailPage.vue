@@ -859,6 +859,7 @@ onBeforeUnmount(() => {
                   :evidence-profile="form.resultEvidenceProfile"
                   :step-key="step.ref ?? ''"
                   :dependencies="step.dependsOn"
+                  :required-capabilities="step.requiredCapabilityKeys"
                   :requirements="step.resultRequirements"
                   :predecessors="
                     form.steps.slice(0, index).map((prior) => ({

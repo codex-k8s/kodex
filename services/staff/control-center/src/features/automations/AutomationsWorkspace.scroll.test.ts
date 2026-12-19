@@ -82,3 +82,76 @@ it("сохраняет курсор HTTP после записи второй с
     app.unmount();
   }
 });
+
+it("закрывает формы при отзыве действий без изменения версии расписания", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  const source = AutomationsWorkspace as unknown as {
+    setup(
+      props: unknown,
+      context: SetupContext,
+    ): {
+      platform: {
+        schedules: Record<
+          string,
+          {
+            ref: string;
+            projectRef: string;
+            version: number;
+            state: string;
+            nextActions: string[];
+          }
+        >;
+        projects: Record<string, { nextActions: string[] }>;
+      };
+      editorOpen: Ref<boolean>;
+      archiveScheduleRef: Ref<string>;
+      deleteScheduleRef: Ref<string>;
+      openCreate(): void;
+      openEdit(schedule: unknown): void;
+      submitEditor(input: unknown, current?: unknown): Promise<void>;
+      editorProblem: Ref<unknown>;
+    };
+  };
+  let state!: ReturnType<typeof source.setup>;
+  const app = createNoopRenderer().createApp(
+    defineComponent({
+      setup(_props, context) {
+        state = source.setup({ projectRef: "p" }, context);
+        return () => null;
+      },
+    }),
+  );
+  app.provide(ssrContextKey, {});
+  app.use(createI18n({ legacy: false, locale: "ru", messages: { ru: {} } }));
+  app.mount({});
+  try {
+    const row = {
+      ref: "s",
+      projectRef: "p",
+      version: 4,
+      state: "ACTIVE",
+      nextActions: ["EDIT", "ARCHIVE", "DELETE"],
+    };
+    state.platform.projects.p = { nextActions: ["CREATE_SCHEDULE"] };
+    state.platform.schedules.s = row;
+    state.openEdit(row);
+    state.archiveScheduleRef.value = "s";
+    state.deleteScheduleRef.value = "s";
+    await nextTick();
+    expect(state.editorOpen.value).toBe(true);
+    state.platform.schedules.s = { ...row, nextActions: [] };
+    await nextTick();
+    expect(state.editorOpen.value).toBe(false);
+    expect(state.archiveScheduleRef.value).toBe("");
+    expect(state.deleteScheduleRef.value).toBe("");
+    state.openCreate();
+    expect(state.editorOpen.value).toBe(true);
+    state.platform.projects.p = { nextActions: [] };
+    await nextTick();
+    expect(state.editorOpen.value).toBe(false);
+    await state.submitEditor({}, row);
+    expect(state.editorProblem.value).toBeUndefined();
+  } finally {
+    app.unmount();
+  }
+});

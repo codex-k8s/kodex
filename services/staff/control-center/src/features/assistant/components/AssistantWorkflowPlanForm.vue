@@ -903,6 +903,7 @@ watch(
               "
               :step-key="text(step.key)"
               :dependencies="step.dependsOn"
+              :required-capabilities="step.requiredCapabilityKeys"
               :requirements="step.resultRequirements"
               :predecessors="
                 (steps ?? []).slice(0, index).map((prior) => ({
