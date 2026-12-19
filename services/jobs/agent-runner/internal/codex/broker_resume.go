@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
 )
 
@@ -23,7 +24,7 @@ var errWorkMessagePumpUnavailable = errors.New("owner work message delivery is u
 func executeWorkMessagePump(ctx context.Context, client *native.Client, sessionID, location, accessURL, localToken string,
 	commands <-chan runtimecontract.SessionDeliveryIntent, deliver func(runtimecontract.SessionDeliveryReceipt) error,
 	fileAccess *modelFileAccess) (native.TurnResult, string, error) {
-	claim, done := context.WithTimeout(ctx, 6*time.Second)
+	claim, done := context.WithTimeout(ctx, filetransfer.TotalTimeout+6*time.Second)
 	defer done()
 	intent, err := nextWorkMessageWake(claim, client, sessionID, commands, deliver, fileAccess)
 	if err != nil {

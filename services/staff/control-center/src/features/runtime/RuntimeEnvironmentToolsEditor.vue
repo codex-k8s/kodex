@@ -15,6 +15,8 @@ const props = defineProps<{
   loading?: boolean;
   inventoryAvailable: boolean;
   inventoryInvalid?: boolean;
+  commandsBlocked?: boolean;
+  expandedMode?: "YOLO" | "DENYLIST";
 }>();
 const fieldPrefix = `environment-tools-${useId()}`;
 const expandedTools = reactive(new Map<string, boolean>());
@@ -48,6 +50,24 @@ watch(
 const emit = defineEmits<{
   "update:tools": [value: RuntimeEnvironmentTool[]];
 }>();
+
+const missingTools = computed(() => {
+  if (!props.imageSelected || props.inventoryInvalid || props.loading)
+    return [];
+  const available = new Set(
+    props.inventoryAvailable ? props.catalog.map((tool) => tool.name) : [],
+  );
+  return props.tools.filter((tool) => !available.has(tool.command));
+});
+
+function clearMissingTools(): void {
+  if (props.disabled || !missingTools.value.length) return;
+  const removed = new Set(missingTools.value);
+  emit(
+    "update:tools",
+    props.tools.filter((tool) => !removed.has(tool)),
+  );
+}
 
 function selected(command: string): RuntimeEnvironmentTool | undefined {
   return selectedTools.value.get(command);
@@ -96,10 +116,28 @@ function update(
   <div class="environment-tools-editor">
     <div class="tool-heading">
       <div>
-        <h3>{{ $t("runtime.directTools") }}</h3>
-        <p :id="`${fieldPrefix}-help`">{{ $t("runtime.directToolsHelp") }}</p>
+        <h3>
+          {{
+            $t(
+              expandedMode
+                ? `runtime.commandModes.${expandedMode}`
+                : "runtime.directTools",
+            )
+          }}
+        </h3>
+        <p :id="`${fieldPrefix}-help`">
+          {{
+            $t(
+              commandsBlocked
+                ? "runtime.filePermissions.limited"
+                : expandedMode
+                  ? `runtime.commandModeHelp.${expandedMode}`
+                  : "runtime.directToolsHelp",
+            )
+          }}
+        </p>
       </div>
-      <span class="tool-count">
+      <span v-if="!expandedMode" class="tool-count">
         {{
           inventoryAvailable && !loading && catalog.length > 0
             ? $t("runtime.selectedToolsCount", {
@@ -112,6 +150,13 @@ function update(
     </div>
     <div v-if="loading" class="secondary-text" role="status">
       {{ $t("common.loading") }}
+    </div>
+    <div
+      v-else-if="expandedMode && !inventoryInvalid && !catalog.length"
+      class="secondary-text"
+      role="note"
+    >
+      {{ $t("runtime.commandLimits") }}
     </div>
     <div
       v-else-if="imageSelected && inventoryAvailable === false"
@@ -239,6 +284,18 @@ function update(
           : $t("runtime.chooseImageFirst")
       }}
     </p>
+    <div v-if="missingTools.length" class="missing-tools" role="status">
+      <p>{{ $t("runtime.missingToolSelection") }}</p>
+      <code>{{ missingTools.map((tool) => tool.command).join(", ") }}</code>
+      <button
+        v-if="!disabled"
+        class="button"
+        type="button"
+        @click="clearMissingTools"
+      >
+        {{ $t("runtime.clearMissingTools") }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -247,6 +304,16 @@ function update(
   display: grid;
   gap: 10px;
   min-width: 0;
+}
+.missing-tools {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.missing-tools p {
+  margin: 0;
 }
 .tool-catalog {
   display: flex;

@@ -32,6 +32,9 @@ const reasons = new Set([
   "UNSUPPORTED_NATIVE_VERSION",
   "EARLIER_EXECUTION",
   "DEFAULT_ROLE_IMAGE_STALE",
+  "ROLE_RUNTIME_CONTRACT_STALE",
+  "WORKSPACE_WRITER_UNCONFIRMED",
+  "SESSION_EFFECT_PENDING",
   workspaceSnapshotFailedReason,
 ]);
 const archiveErrors = new Set([

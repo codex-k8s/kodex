@@ -64,12 +64,16 @@ export function useAdaptiveCursorPageSize(
         window.innerHeight - Math.max(0, bounds.top) - 24,
       ),
     );
-    const elements = [
-      ...container.querySelectorAll<HTMLElement>(options.itemSelector),
-    ]
-      .map((element) => ({ element, bounds: element.getBoundingClientRect() }))
-      .filter(({ bounds: item }) => item.width > 0 && item.height > 0)
-      .slice(0, 20);
+    // Стоимость измерения не должна расти с числом загруженных страниц.
+    const elements: { bounds: DOMRect }[] = [];
+    for (const element of container.querySelectorAll<HTMLElement>(
+      options.itemSelector,
+    )) {
+      if (element.hasAttribute("data-measured-spacer")) continue;
+      const item = element.getBoundingClientRect();
+      if (item.width > 0 && item.height > 0) elements.push({ bounds: item });
+      if (elements.length === 20) break;
+    }
     const first = elements[0]?.bounds;
     const itemHeight = first?.height ?? options.estimatedItemHeight;
     const columns = first
@@ -127,4 +131,26 @@ export function useAdaptiveCursorPageSize(
       window.removeEventListener("resize", scheduleMeasure);
   });
   return pageSize;
+}
+
+// Постоянная граница блоков сохраняет ключи и фокус при добавлении страниц.
+// Для сгруппированных карточек учитываем весь список, включая короткие
+// группы. При их росте MeasuredListPage повторяет замер по listSize.
+export function measuredListPages<T>(
+  items: readonly T[],
+  groupedCardCount?: number,
+) {
+  const size = groupedCardCount === undefined ? 32 : 8;
+  const pages = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    pages.push({
+      offset,
+      enabled:
+        groupedCardCount === undefined
+          ? items.length > size * 3 && offset + size <= items.length
+          : groupedCardCount > size * 3,
+      items: items.slice(offset, offset + size),
+    });
+  }
+  return pages;
 }

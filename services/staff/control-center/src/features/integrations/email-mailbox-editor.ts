@@ -112,6 +112,12 @@ export function mailboxEditor(connectionRef: string) {
         pageSize,
       );
       if (!current()) return;
+      if (
+        more &&
+        nextPageToken.value &&
+        page.nextPageToken === nextPageToken.value
+      )
+        throw new Error("Repeated mailbox cursor");
       const items = more ? [...list.value, ...page.items] : page.items;
       if (
         new Set(items.map((item) => item.configuration.ref)).size !==

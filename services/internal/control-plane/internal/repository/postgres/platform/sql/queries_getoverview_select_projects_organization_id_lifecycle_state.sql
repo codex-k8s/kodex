@@ -4,9 +4,12 @@ SELECT
      WHERE project.organization_id=@organization_id::uuid AND project.lifecycle='ACTIVE'
        AND (@project_ref='' OR project.ref=@project_ref)
        AND (@authority_project_id='' OR project.id=NULLIF(@authority_project_id,'')::uuid)
-       AND EXISTS(SELECT 1 FROM control_plane.assistant_context_projection_v2(
-           project.organization_id,@actor_id::uuid,NULLIF(@authority_project_id,'')::uuid,
-           'PROJECT',project.ref,statement_timestamp()))),
+       AND EXISTS (
+           SELECT 1 FROM control_plane.catalog_access_targets target
+           WHERE target.organization_id=project.organization_id AND target.kind='PROJECT' AND target.id=project.id
+             AND control_plane.catalog_resource_visible(project.organization_id,@actor_id::uuid,'project.view',target.kind,
+                 target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp())
+       )),
     (SELECT count(*) FROM control_plane.agents agent
      JOIN control_plane.projects project ON project.id=agent.project_id
      JOIN control_plane.subjects creator ON creator.id=agent.created_by

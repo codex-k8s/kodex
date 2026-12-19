@@ -37,7 +37,7 @@ func TestFinalPromptPDLCFileAndCommentUsesClosedParser(t *testing.T) {
 	if _, err := DecodeDeclarationForProfile(string(raw), requirements, GitHubPDLCV1); err != nil {
 		t.Fatal("employee PDLC declaration rejected by actual parser", err)
 	}
-	for _, required := range []string{GitHubPDLCV1, "headReceiptRef", "contentReceiptRef", "github.pull_request.read", "github.repository.content.read", "source_digest", "PR_COMMENT", "CAPTURE_PROGRESS"} {
+	for _, required := range []string{GitHubPDLCV1, "headReceiptRef", "contentReceiptRef", "github.pull_request.read", "github.repository.content.read", "source_digest", "PR_COMMENT", "github.pull_request.comment.create"} {
 		if !strings.Contains(prompt, required) {
 			t.Fatal("employee PDLC instructions lost native evidence contract", required)
 		}
@@ -57,6 +57,9 @@ func finalPromptExample(t *testing.T, prompt string) string {
 	t.Helper()
 	var examples []string
 	for _, line := range strings.Split(prompt, "\n") {
+		if !json.Valid([]byte(line)) {
+			t.Fatal("result contract contains hidden instructions")
+		}
 		if strings.HasPrefix(line, `{"schema":"kodex.workflow-result.v1"`) {
 			examples = append(examples, line)
 		}
@@ -89,7 +92,7 @@ func TestFinalPromptArtifactExamplesUseClosedParser(t *testing.T) {
 	if _, err := DecodeDeclaration(observed, requirements); err == nil {
 		t.Fatal("observed extra requirement fields became accepted")
 	}
-	for _, required := range []string{"только key и source", "не являются полями элемента results", "RUN_RESULT", "целое число", "предыдущего технического хода"} {
+	for _, required := range []string{"CURRENT_COMPLETION", "CAPTURED_ARTIFACT", "RUN_RESULT", "integer", "additionalProperties"} {
 		if !strings.Contains(prompt, required) {
 			t.Fatal("closed artifact instructions missing")
 		}

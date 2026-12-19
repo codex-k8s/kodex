@@ -119,14 +119,14 @@ func testCommitAckArtifact(t *testing.T, ctx context.Context, path, fault string
 		}
 		claimed := items[0]
 		usage := turnUsageFixture()
-		request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "commit-ack-complete"}, LeaseRef: stringMap(claimed, "leaseRef"), Fence: stringMap(claimed, "fence"), Generation: runtimeRevisionMapInt64(claimed, "generation"), Success: true, ResultSummary: "Verified commit ACK fixture", Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "receipt.md", MediaType: "text/markdown", SizeBytes: int64(len(body)), Content: body, Sha256: digestHex}}, Usage: &controlplanev1.TokenUsage{TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}}
+		request := &controlplanev1.CompleteExecutionManifest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: "commit-ack-complete"}, LeaseRef: stringMap(claimed, "leaseRef"), Fence: stringMap(claimed, "fence"), Generation: runtimeRevisionMapInt64(claimed, "generation"), Success: true, ResultSummary: "Verified commit ACK fixture", Artifacts: []*controlplanev1.CompletedArtifactInput{{FileName: "receipt.md", MediaType: "text/markdown", SizeBytes: int64(len(body)), Sha256: digestHex}}, Usage: &controlplanev1.TokenUsage{TotalTokens: usage.TotalTokens, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteInputTokens: usage.CacheWriteInputTokens, OutputTokens: usage.OutputTokens, ReasoningOutputTokens: usage.ReasoningOutputTokens, ModelContextWindow: usage.ModelContextWindow}}
 		checkpoint := nativeCheckpointForClaimFixture(claimed)
 		request.NativeSession = &controlplanev1.NativeSessionCheckpoint{SessionId: checkpoint.SessionID, Version: checkpoint.Version, Generation: checkpoint.Generation, RelativePath: checkpoint.RelativePath, Sha256: checkpoint.SHA256, SizeBytes: checkpoint.SizeBytes}
 		wire, err = proto.Marshal(request)
 		if err != nil {
 			t.Fatal("encode native commit ACK fixture")
 		}
-		_, key = completionPayloadFromWire(t, wire)
+		_, key = completionPayloadFromWire(t, wire, body)
 		operation = "controlplane.complete_execution"
 	}
 	call := func(callCtx context.Context, actor value.Principal, changed bool) (string, error) {
@@ -139,7 +139,7 @@ func testCommitAckArtifact(t *testing.T, ctx context.Context, path, fault string
 			item, err := service.UploadArtifact(callCtx, actor, value.Mutation{IdempotencyKey: key}, platformrepo.ArtifactUpload{ProjectRef: project.Ref, FileName: "receipt.md", MediaType: "text/markdown", SizeBytes: int64(len(content)), Reader: bytes.NewReader(content)})
 			return item.Ref, err
 		}
-		payload, payloadKey := completionPayloadFromWire(t, wire)
+		payload, payloadKey := completionPayloadFromWire(t, wire, body)
 		if changed {
 			payload.ResultSummary = "Different completion intent"
 		}

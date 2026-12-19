@@ -1381,11 +1381,16 @@ for (const { width, height, part, title, navigationOnly } of [
         .locator("#assistant-workspace")
         .evaluate((element) => {
           const rect = element.getBoundingClientRect();
+          // На телефоне панель занимает всю доступную ширину без системной полосы прокрутки.
+          const viewport =
+            innerWidth <= 720
+              ? document.documentElement.clientWidth
+              : innerWidth;
           return {
-            width: rect.width / innerWidth,
+            width: rect.width / viewport,
             height: rect.height / innerHeight,
             horizontalMarginDifference: Math.abs(
-              rect.left - (innerWidth - rect.right),
+              rect.left - (viewport - rect.right),
             ),
             verticalMarginDifference: Math.abs(
               rect.top - (innerHeight - rect.bottom),
@@ -1400,7 +1405,17 @@ for (const { width, height, part, title, navigationOnly } of [
       expect(assistantGeometry.height).toBeCloseTo(expectedFraction, 2);
       expect(assistantGeometry.horizontalMarginDifference).toBeLessThan(2);
       expect(assistantGeometry.verticalMarginDifference).toBeLessThan(2);
-      expect(assistantGeometry.headerHeight).toBe(72);
+      if (width <= 720) {
+        expect(assistantGeometry.headerHeight).toBeGreaterThanOrEqual(72);
+        expect(assistantGeometry.headerHeight).toBeLessThan(132);
+        await expect(
+          page
+            .getByRole("dialog", { name: "Kodex", exact: true })
+            .getByRole("button", { name: "Закрыть", exact: true }),
+        ).toBeInViewport();
+      } else {
+        expect(assistantGeometry.headerHeight).toBe(72);
+      }
       await expect
         .poll(() =>
           page.evaluate(
@@ -1876,7 +1891,11 @@ for (const { width, height, part, title, navigationOnly } of [
         fullPage: true,
       });
       await page.goto("/projects");
-      await expect(page.locator(".project-list__item")).toHaveCount(8);
+      const projectRows = page.locator(".project-list__item");
+      await expect(projectRows.first()).toBeVisible();
+      // У карточек первая страница выше окна. Доходим до границы подгрузки следующей страницы.
+      await page.locator(".projects-list-sentinel").scrollIntoViewIfNeeded();
+      await expect(projectRows).toHaveCount(projects.length);
       await expect(
         page.locator(".project-list__identity > div > a"),
       ).toHaveText(projects.map((project) => project.name));

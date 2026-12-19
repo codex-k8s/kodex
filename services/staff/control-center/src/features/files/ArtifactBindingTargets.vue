@@ -119,9 +119,11 @@ function change(item: ArtifactBindingTarget) {
   emit("change", item, page.value.artifactVersion);
 }
 useCursorInfiniteScroll({
+  cursor: () => page.value?.nextPageToken,
   root: rows,
   sentinel,
-  enabled: () => hasMore.value && !loading.value && !props.busy,
+  enabled: () =>
+    !problem.value && hasMore.value && !loading.value && !props.busy,
   loadMore: () => load(true),
 });
 watch(

@@ -9,6 +9,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/observability"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/searchservices"
 	"io"
 	"log/slog"
 	"net"
@@ -227,6 +228,11 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	if err != nil {
 		return startupFailure(stageConstructIntegrationCredentialMaterializer, err)
 	}
+	searchStore, err := searchservices.InCluster(config.KubernetesAPITimeout)
+	if err != nil {
+		return errors.New("configure search services client")
+	}
+	repository.ConfigureSearchServices(searchStore)
 	providerControl, err := controlplaneclient.Dial(startup, controlplaneclient.Config{
 		RPCProfile: config.RPCProfile, CallerWorkload: "control-plane",
 		Target: config.SecretBrokerTarget, TLSServerName: config.SecretBrokerTLSServerName,
@@ -327,7 +333,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		}()
 		refreshOIDC = proofService.RefreshOIDC
 		verifiedUnary = authorityclient.VerifierUnaryServerInterceptor(authority.Verifier())
-		verifiedStream = authorityclient.VerifierStreamServerInterceptor(authority.Verifier(), controlplanev1.RuntimeWorkService_StreamExecutionArtifact_FullMethodName)
+		verifiedStream = authorityclient.VerifierStreamServerInterceptor(authority.Verifier(), authorityclient.RequestBoundStream{Method: controlplanev1.RuntimeWorkService_StreamExecutionArtifact_FullMethodName}, authorityclient.RequestBoundStream{Method: controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName, Upload: true})
 		verifiedUnary, verifiedStream, err = serviceIdentityReaderWithOIDCMode(service, proofService, verifiedUnary, verifiedStream, oidcverifier.AuthorityMode(config.OIDCAuthorityMode))
 		if err != nil {
 			return startupFailure(stageConstructServiceIdentityReader, err)
@@ -372,7 +378,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	}
 	serverOptions := append(transportOptions,
 		grpc.WaitForHandlers(true),
-		grpc.MaxRecvMsgSize(8<<20),
+		grpc.MaxRecvMsgSize(runtimecontract.MaximumCompletionWireBytes),
 		grpc.ForceServerCodec(grpcserver.StrictProtoCodec()),
 		grpc.ChainUnaryInterceptor(
 			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(_ context.Context, method string, code codes.Code, _ error) {

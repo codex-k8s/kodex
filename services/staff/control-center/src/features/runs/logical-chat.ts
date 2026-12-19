@@ -12,8 +12,14 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
+import { readWithRetry } from "@/shared/api/read-retry";
 
 import { assertRunOwner } from "./run-owner";
+
+const chatReadDelays = [0, 1_000, 2_000] as const;
+// Один корень требует граф, журнал и отдельные проверки прав на вложения.
+// Число сообщений в нём может быть любым.
+export const chatHistoryPageSize = 4;
 
 export interface ChatExecutionHistory {
   run: Run;
@@ -26,23 +32,71 @@ export interface LogicalChatSnapshot {
   executions: ChatExecutionHistory[];
 }
 
+// Адрес чата остаётся у первой работы. Статус и граф относятся к текущему
+// выполнению. Выбор получателей в поле отправки не меняет контекст шапки.
+export function chatHeaderContext(
+  snapshot: LogicalChatSnapshot,
+  sessionRef?: string,
+  recipient?: Run,
+) {
+  const { work, executions } = snapshot;
+  const session = sessionRef
+    ? work.sessions.find((item) => item.sessionRef === sessionRef)
+    : undefined;
+  if (sessionRef && !session) return;
+  const state = session?.state ?? work.state;
+  const root = session
+    ? recipient?.ref === session.runRef && recipient.sessionRef === sessionRef
+      ? recipient.rootRunRef
+      : session.runRef
+    : work.latestRunRef;
+  const latest = executions.find(({ run }) => run.ref === root);
+  // Сводное состояние может определять ещё работающая параллельная ветка.
+  const active = ["QUEUED", "CANCELLING", "WAITING_HUMAN", "RUNNING"].includes(
+    state,
+  );
+  const matching = active
+    ? executions.filter(({ run }) => run.state === state)
+    : [];
+  const execution =
+    !session && active && latest?.run.state !== state
+      ? (matching.at(-1) ?? latest)
+      : latest;
+  // Команда физического корня затрагивает весь граф. Не предлагаем её
+  // для дочерней сессии, при расхождении снимков или нескольких активных ветках.
+  const commandRun =
+    execution &&
+    execution.run.state === state &&
+    (session ? session.runRef === execution.run.ref : matching.length <= 1)
+      ? execution.run
+      : undefined;
+  return { state, execution, commandRun };
+}
+
 export async function readLogicalChat(
   anchor: Run,
   organizationRef: string,
   debug: boolean,
   signal: AbortSignal,
   previous?: LogicalChatSnapshot,
+  unchanged?: (entry: ChatExecutionHistory) => boolean,
+  depth = chatHistoryPageSize,
 ): Promise<LogicalChatSnapshot> {
   assertRunOwner(anchor, organizationRef);
-  const { data } = await unwrap(
-    listRuns({
-      query: {
-        logicalWorksOnly: true,
-        workRef: anchor.rootRunRef,
-        projectRef: anchor.projectRef,
-      },
-      signal: requestSignal(signal),
-    }),
+  const { data } = await readWithRetry(
+    () =>
+      unwrap(
+        listRuns({
+          query: {
+            logicalWorksOnly: true,
+            workRef: anchor.rootRunRef,
+            projectRef: anchor.projectRef,
+          },
+          signal: requestSignal(signal),
+        }),
+      ),
+    chatReadDelays,
+    signal,
   );
   const work = data.works?.[0];
   if (
@@ -51,6 +105,9 @@ export async function readLogicalChat(
     work.projectRef !== anchor.projectRef ||
     !work.executionRootRefs.includes(anchor.rootRunRef) ||
     !work.executionRootRefs.includes(work.rootRunRef) ||
+    work.executionRootRefs.at(-1) !== work.latestRunRef ||
+    (work.earliestActiveRootRef &&
+      !work.executionRootRefs.includes(work.earliestActiveRootRef)) ||
     new Set(work.executionRootRefs).size !== work.executionRootRefs.length ||
     new Set(work.sessions.map((session) => session.sessionRef)).size !==
       work.sessions.length
@@ -64,23 +121,82 @@ export async function readLogicalChat(
     ).map((execution) => [execution.run.ref, execution]),
   );
   const executions: ChatExecutionHistory[] = [];
-  // Запрашиваем ограниченное число физических корней одновременно.
-  for (let offset = 0; offset < work.executionRootRefs.length; offset += 4) {
-    const rootRefs = work.executionRootRefs.slice(offset, offset + 4);
-    executions.push(
-      ...(await Promise.all(
-        rootRefs.map((ref) =>
-          readChatExecutionHistory(
-            ref,
-            work.projectRef,
-            organizationRef,
-            debug,
-            signal,
-            cached.get(ref),
-          ),
-        ),
-      )),
+  // Пока работа идёт, изменения очереди и текущего хода не затрагивают
+  // историю уже завершённых исполнений. Состав работы всегда берём с сервера.
+  const active = ["QUEUED", "CANCELLING", "WAITING_HUMAN", "RUNNING"].includes(
+    work.state,
+  );
+  // Не теряем прочитанную часть при новой досылке. Если нет точной границы
+  // активных веток, загружаем их все до выбора адресата команд.
+  const roots = work.executionRootRefs;
+  const previousFirst =
+    previous?.work.rootRunRef === work.rootRunRef
+      ? previous.executions[0]?.run.ref
+      : undefined;
+  const first = Math.max(
+    0,
+    Math.min(
+      roots.length - depth,
+      previousFirst && roots.includes(previousFirst)
+        ? roots.indexOf(previousFirst)
+        : roots.length,
+      active ? roots.indexOf(work.earliestActiveRootRef ?? "") : roots.length,
+    ),
+  );
+  // При завершении повторно проверяем все графы. Последующие сигналы
+  // соседних работ не должны запускать ту же проверку на каждый сигнал.
+  // Ручное обновление, возврат, переподключение и отзыв прав по-прежнему
+  // запрашивают всю историю без предиката unchanged.
+  const alreadyChecked =
+    previous?.work.state === work.state &&
+    previous.work.latestRunRef === work.latestRunRef &&
+    previous.work.lastUsedAt === work.lastUsedAt &&
+    previous.work.executionRootRefs.length === work.executionRootRefs.length &&
+    work.executionRootRefs.every(
+      (ref, i) => previous.work.executionRootRefs[i] === ref,
     );
+  const sessionRuns = new Set(work.sessions.map((session) => session.runRef));
+  const readExecution = (ref: string) => {
+    const entry = cached.get(ref);
+    if (
+      (active || alreadyChecked) &&
+      entry &&
+      unchanged &&
+      ref !== work.latestRunRef &&
+      !sessionRuns.has(ref) &&
+      entry.run.projectRef === work.projectRef &&
+      entry.run.rootRunRef === ref &&
+      entry.graph.runRef === ref &&
+      ["SUCCEEDED", "FAILED", "CANCELLED"].includes(entry.run.state) &&
+      (entry.events.at(-1)?.sequence ?? 0) === entry.graph.sequence &&
+      entry.run.lastEventSequence === entry.graph.sequence &&
+      unchanged(entry)
+    ) {
+      assertRunOwner(entry.run, organizationRef);
+      return Promise.resolve(entry);
+    }
+    return readChatExecutionHistory(
+      ref,
+      work.projectRef,
+      organizationRef,
+      debug,
+      signal,
+      entry,
+    );
+  };
+  // Чтение графа может повлечь чтение журнала. Оставляем место в очереди
+  // браузера для событий, загрузки вложений и других открытых вкладок.
+  const parallelReads = 2;
+  for (
+    let offset = first;
+    offset < work.executionRootRefs.length;
+    offset += parallelReads
+  ) {
+    const rootRefs = work.executionRootRefs.slice(
+      offset,
+      offset + parallelReads,
+    );
+    executions.push(...(await Promise.all(rootRefs.map(readExecution))));
   }
   return { work, executions };
 }
@@ -94,11 +210,16 @@ export async function readChatExecutionHistory(
   previous?: ChatExecutionHistory,
 ): Promise<ChatExecutionHistory> {
   const path = { runRef: ref };
-  const { data: workspace } = await unwrap(
-    getRunGraph({
-      path,
-      signal: requestSignal(signal),
-    }),
+  const { data: workspace } = await readWithRetry(
+    () =>
+      unwrap(
+        getRunGraph({
+          path,
+          signal: requestSignal(signal),
+        }),
+      ),
+    chatReadDelays,
+    signal,
   );
   const { run, graph } = workspace;
   assertRunOwner(run, organizationRef);
@@ -113,24 +234,47 @@ export async function readChatExecutionHistory(
   )
     throw new Error("Run chat history scope changed");
 
-  const events = [...(previous?.events ?? [])];
+  const events = await readChatEvents(
+    ref,
+    graph.sequence,
+    debug,
+    signal,
+    previous?.events,
+  );
+  return { run, graph, events };
+}
+
+export async function readChatEvents(
+  ref: string,
+  through: number,
+  debug: boolean,
+  signal: AbortSignal,
+  previous: readonly RunEvent[] = [],
+): Promise<RunEvent[]> {
+  const path = { runRef: ref };
+  const events = [...previous];
   const seen = new Set(events.map((event) => event.ref));
   let cursor = events.at(-1)?.sequence ?? 0;
-  while (cursor < graph.sequence) {
-    const { data: page } = await unwrap(
-      listRunEvents({
-        path,
-        query: {
-          afterSequence: cursor,
-          limit: 500,
-          ...(debug ? { debug } : {}),
-        },
-        signal: requestSignal(signal),
-      }),
+  while (cursor < through) {
+    const { data: page } = await readWithRetry(
+      () =>
+        unwrap(
+          listRunEvents({
+            path,
+            query: {
+              afterSequence: cursor,
+              limit: 500,
+              ...(debug ? { debug } : {}),
+            },
+            signal: requestSignal(signal),
+          }),
+        ),
+      chatReadDelays,
+      signal,
     );
     const before = cursor;
     for (const event of page.items) {
-      if (event.sequence > graph.sequence) break;
+      if (event.sequence > through) break;
       if (
         event.sequence !== cursor + 1 ||
         event.runRef !== ref ||
@@ -142,10 +286,10 @@ export async function readChatExecutionHistory(
       seen.add(event.ref);
       cursor = event.sequence;
     }
-    if (cursor < graph.sequence && (page.complete || cursor === before))
+    if (cursor < through && (page.complete || cursor === before))
       throw new Error("Run chat history ended before its snapshot");
   }
-  return { run, graph, events };
+  return events;
 }
 
 export async function readChatRecipient(

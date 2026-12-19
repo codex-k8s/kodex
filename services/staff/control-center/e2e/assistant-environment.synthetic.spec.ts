@@ -244,8 +244,8 @@ for (const width of [1440, 390])
       );
       await expect(webAccessNote).toContainText(
         locale === "ru"
-          ? "Внешние действия доступны через настроенные интеграции."
-          : "Configured integrations provide external actions.",
+          ? "read_public_web для разрешённых GET. Помощникам этот инструмент недоступен."
+          : "read_public_web for allowed GET requests. Assistants cannot use this tool.",
       );
       expect(
         await webAccessNote.evaluate(
@@ -344,6 +344,22 @@ test("Окружение сотрудника показывает услови�
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
+  // При раскрытой навигации у формы остаётся меньше половины широкого окна.
+  await page.setViewportSize({ width: 1120, height: 760 });
+  const panel = page.locator(".environment-layout");
+  await panel.evaluate((element) => {
+    element.style.width = "530px";
+  });
+  expect(
+    await panel.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true);
+  const current = await page.locator(".environment-current").boundingBox();
+  const catalog = await page.locator(".environment-catalog").boundingBox();
+  expect(current && catalog && catalog.y >= current.y + current.height).toBe(
+    true,
+  );
   expect(errors).toEqual([]);
 });
 

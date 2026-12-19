@@ -32,6 +32,7 @@ var errArtifactTransfer = errors.New("runtime artifact transfer binding is inval
 type artifactTransferPin struct {
 	ref, project, name, media, digest string
 	size, revision, version           int64
+	delivery                          *cp.SessionDeliveryArtifactBinding
 }
 
 // matches requires identity/project/digest/size/revision equality and checks
@@ -167,7 +168,7 @@ func (server *Server) verifiedArtifactSpool(ctx context.Context, input runtimeco
 		}
 	}()
 	stream, err := server.control.Runtime.StreamExecutionArtifact(ctx, &cp.StreamExecutionArtifactRequest{
-		LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, ArtifactRef: pin.ref,
+		LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, ArtifactRef: pin.ref, Delivery: pin.delivery,
 	}, grpc.MaxCallRecvMsgSize(runtimecontract.MaximumArtifactTransferChunkBytes+(64<<10)))
 	if err != nil {
 		return nil, nil, err

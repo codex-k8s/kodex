@@ -35,15 +35,30 @@ func interactiveModelAccountSubject(source, actorID string) string {
 	}
 }
 
-// selectReadyProviderAccountForRoot keeps account selection anchored to the original actor and launch source, including delegation and rework.
-// selectReadyProviderAccountForRoot сохраняет исходного инициатора и источник запуска при делегировании и доработке.
+// selectReadyProviderAccountForRoot keeps the original actor and launch source for delegation
+// and rework. Under the account selector's agent lock, require a ready image in the root project
+// before creating a session. A parent lease cannot request a build or change a binding.
+// selectReadyProviderAccountForRoot сохраняет исходного инициатора и источник при делегировании
+// и доработке. До создания сессии проверяет образ в проекте корня под блокировкой сотрудника,
+// взятой при выборе аккаунта. Аренда родителя не даёт прав на сборку или смену привязки.
 func (repository *Repository) selectReadyProviderAccountForRoot(ctx context.Context, tx pgx.Tx, organizationID, rootID, initiatorID, agentRef string) (string, error) {
-	var source string
+	var source, projectID string
 	if err := tx.QueryRow(ctx, queryPersonalModelRootSource,
-		rootID, organizationID, initiatorID).Scan(&source); err != nil {
+		rootID, organizationID, initiatorID).Scan(&source, &projectID); err != nil {
 		return "", errs.ErrUnavailable
 	}
-	return repository.selectReadyProviderAccountForAgent(ctx, tx, organizationID, agentRef, interactiveModelAccountSubject(source, initiatorID))
+	accountID, err := repository.selectReadyProviderAccountForAgent(ctx, tx, organizationID, agentRef, interactiveModelAccountSubject(source, initiatorID))
+	if err != nil {
+		return "", err
+	}
+	ready, err := repository.launchContractReady(ctx, tx, organizationID, projectID, []string{agentRef})
+	if err != nil {
+		return "", err
+	}
+	if !ready {
+		return "", errs.ErrConflict
+	}
+	return accountID, nil
 }
 
 // preflightModelAccountsForLaunch checks all published workflow roles before allocating the first session and returns the first role's account. Stable lock order avoids taking agent locks in workflow step order.

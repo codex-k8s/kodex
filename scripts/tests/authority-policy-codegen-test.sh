@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 125 and .policy.authority_abi_version == 2 and
+  .policy_revision == 126 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -714,7 +714,7 @@ jq -e --slurpfile predecessor "$runtime_inspection_candidate" '
 provider_registration_candidate="$temporary_directory/authority-policy-125.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$provider_registration_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 125 --output "$provider_registration_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$runtime_web_read_candidate" '
@@ -735,6 +735,29 @@ jq -e --slurpfile predecessor "$runtime_web_read_candidate" '
     .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
 ' "$provider_registration_candidate" >/dev/null || fail 'provider route registration policy changes a predecessor binding'
-cmp -s "$provider_registration_candidate" "$canonical" || fail 'generated revision 125 differs from the canonical publisher file'
+search_candidate="$temporary_directory/authority-policy-126.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$search_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$provider_registration_candidate" '
+  {
+    "platform.command.search-services.set": ["PlatformCommandService/SetSearchService", "REQUIRED"],
+    "platform.query.search-services.list": ["PlatformQueryService/ListSearchServices", "FORBIDDEN"]
+  } as $operations |
+  .policy_revision == 126 and
+  ([.policy.operation_bindings[] | select($operations[.operation_id] != null)] as $search |
+    ($search | length) == 2 and all($search[]; .operation_id as $id |
+      .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+      .full_method == ("/controlplane.v1." + $operations[$id][0]) and
+      .authority_proof_producer_id == "control-plane.oidc" and .permission == $id and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:$operations[$id][1],attempt:"FORBIDDEN",idempotency:$operations[$id][1]})) and
+  ((.policy_revision = 125 |
+    .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
+' "$search_candidate" >/dev/null || fail 'search service policy changes a predecessor binding'
+cmp -s "$search_candidate" "$canonical" || fail 'generated revision 126 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

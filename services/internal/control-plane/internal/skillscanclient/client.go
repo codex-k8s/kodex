@@ -208,5 +208,6 @@ func (client *Client) ScanReader(ctx context.Context, body io.Reader, sizeBytes 
 		return value.ArtifactScan{}, errProtocol
 	}
 	return value.ArtifactScan{Engine: before, Infected: infected, Policy: value.ArtifactAntivirusPolicy,
-		Digest: "sha256:" + hex.EncodeToString(digest.Sum(nil)), SizeBytes: sizeBytes, ScannedAt: time.Now().UTC()}, nil
+		ArchiveFileLimit: reply == "stream: Heuristics.Limits.Exceeded.MaxFiles FOUND",
+		Digest:           "sha256:" + hex.EncodeToString(digest.Sum(nil)), SizeBytes: sizeBytes, ScannedAt: time.Now().UTC()}, nil
 }

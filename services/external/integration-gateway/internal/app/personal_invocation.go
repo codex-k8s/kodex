@@ -81,7 +81,7 @@ func executeInvocationClaim(ctx context.Context, owner personalInvocationAdmissi
 	}
 	operation, cancel := context.WithTimeout(ctx, config.OperationTimeout)
 	defer cancel()
-	if err := operation.Err(); err != nil {
+	if err := personalOperationError(operation, time.Now()); err != nil {
 		return empty, err
 	}
 	executed := invocationExecution{claim: work, executed: true}

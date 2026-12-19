@@ -145,9 +145,9 @@ func testArtifactReadWriteBoundary(t *testing.T, ctx context.Context, repository
 	}
 	content := []byte("Readonly context is not write authority.")
 	digest := sha256.Sum256(content)
-	completion := command.CompleteExecutionInput{
+	completion := withCompletionFiles(command.CompleteExecutionInput{
 		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64), Success: true, ResultSummary: "Readonly output",
-		Artifacts: []command.CompletedArtifact{{FileName: "result.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content)), Content: content}}}
+	}, []completionFileFixture{{FileName: "result.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content)), Content: content}})
 	// Without a stopped native checkpoint, denial must leave the lease available for fresh read checks.
 	// Без stopped native checkpoint отказ оставляет аренду для проверки свежих прав чтения.
 	_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,

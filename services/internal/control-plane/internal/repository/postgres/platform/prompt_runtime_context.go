@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	texti18n "github.com/codex-k8s/kodex/libs/go/i18n"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
@@ -33,19 +34,21 @@ var queryPromptWorkflowException string
 
 // hydrateRuntimePromptContext pins the published stage and validates private exception ownership.
 // hydrateRuntimePromptContext закрепляет опубликованный шаг и проверяет принадлежность исключения.
-func (repository *Repository) hydrateRuntimePromptContext(ctx context.Context, tx pgx.Tx, current scope, nodeRef string, snapshot *entity.PromptMaterializationSnapshot) error {
-	var workflowRef, revisionRef string
+func (repository *Repository) hydrateRuntimePromptContext(ctx context.Context, tx pgx.Tx, current scope, nodeRef string, snapshot *entity.PromptMaterializationSnapshot, policy runtimecontract.RuntimeEnvironmentPolicy, targets int) error {
+	var workflowRef, revisionRef, delegatorRef, delegatorName, purpose, description, userLocale string
 	var revision int64
 	var raw []byte
+	var systemLimit, agentLimit int32
 	if err := tx.QueryRow(ctx, queryPromptRuntimeContext, pgx.StrictNamedArgs{"organization_id": current.organizationID, "node_ref": nodeRef}).Scan(
-		&snapshot.Locale, &snapshot.ContextPin.AgentVersion, &workflowRef, &revisionRef, &revision, &raw); err != nil {
+		&snapshot.Locale, &snapshot.ContextPin.AgentVersion, &workflowRef, &revisionRef, &revision, &raw, &delegatorRef, &delegatorName, &purpose, &description, &userLocale,
+		&systemLimit, &agentLimit); err != nil {
 		return errs.ErrConflict
 	}
 	snapshot.ServiceTemplateRevision = promptservice.ServiceTemplateRevision
 	snapshot.ContextPin.AgentRef = snapshot.Variables["agent.ref"]
-	if err := bindPlatformInstructions(snapshot); err != nil {
-		return err
-	}
+	snapshot.Variables["agent.purpose"], snapshot.Variables["agent.description"] = purpose, description
+	snapshot.Variables["user.locale"] = userLocale
+	bindWorkingContext(snapshot, policy, delegatorRef, delegatorName, targets, effectiveFileLimitBytes(systemLimit, agentLimit))
 	if err := repository.hydrateAssistantCoreTx(ctx, tx, current, snapshot); err != nil {
 		return err
 	}
@@ -98,8 +101,8 @@ func promptWorkflowStep(version entity.WorkflowVersion, key string) (entity.Work
 	if version.ExecutionMode == workflowservice.ServerDAGV1 {
 		if _, exception := workflowExceptionStepNumber(key); exception {
 			return entity.WorkflowStep{Key: key, Name: "Разбор исключения процесса", AgentRef: version.CoordinatorAgentRef,
-				Instructions:           "Разобрать причину остановки назначенного шага и подготовить заключение для владельца. Не запускать шаги и не принимать решения владельца.",
-				ExpectedResult:         "Диагностика исключения без изменения обязательных результатов или решения Human Gate.",
+				Instructions:           "WORKFLOW_EXCEPTION_ANALYSIS",
+				ExpectedResult:         "WORKFLOW_EXCEPTION_DIAGNOSTIC",
 				RequiredCapabilityKeys: []string{runtimecontract.ArtifactCapability}}, true
 		}
 		return entity.WorkflowStep{}, false
@@ -186,4 +189,42 @@ type promptWorkflowStepDescriptor struct {
 	ParallelGroup  int32    `json:"parallel_group"`
 	HumanGateAfter bool     `json:"human_gate_after"`
 	GateDecisions  []string `json:"gate_decisions"`
+}
+
+// bindWorkingContext exposes only typed environment data and a verified parent edge to templates.
+// It never reads credentials or infers executable permissions from the prompt.
+// bindWorkingContext открывает шаблонам только параметры окружения и проверенную родительскую связь.
+// Функция не читает секреты и не выводит исполняемые полномочия из текста.
+func bindWorkingContext(snapshot *entity.PromptMaterializationSnapshot, policy runtimecontract.RuntimeEnvironmentPolicy, delegatorRef, delegatorName string, targets int, fileLimitBytes int64) {
+	vars := snapshot.Variables
+	vars["project.locale"] = snapshot.Locale
+	vars["installation.locale"] = texti18n.DefaultLocale
+	vars["runtime.delegator"] = ""
+	if delegatorRef != "" {
+		raw, _ := json.Marshal(map[string]string{"ref": delegatorRef, "name": delegatorName})
+		vars["runtime.delegator"] = string(raw)
+	}
+	metadata := map[string]any{"managed_workspace": policy.ManagedWorkspace, "web_access": policy.Network.WebAccess,
+		"input_file_max_bytes": fileLimitBytes, "input_set_max_bytes": runtimecontract.MaximumInputArtifactBytes}
+	resources := policy.Resources
+	if policy.ManagedWorkspace {
+		if resources.WorkspaceCommands == nil {
+			resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsCorporate}
+		}
+		if resources.WorkspacePackages == nil {
+			resources.WorkspacePackages = &runtimecontract.RuntimeWorkspacePackages{Mode: runtimecontract.WorkspacePackagesNone}
+		}
+		metadata["workspace_permissions"] = resources.EffectiveWorkspacePermissions()
+		if limits, err := runtimecontract.RuntimeWorkspacePolicyWithLimits(resources.WorkspaceLimits); err == nil {
+			metadata["workspace_max_bytes"] = limits.MaximumWritableBytes
+			metadata["workspace_max_files"] = limits.MaximumFileCount
+		}
+		metadata["workspace_commands_permitted_by_files"] = resources.WorkspaceCommandsPermitted()
+	}
+	metadata["resources"] = resources
+	if targets >= 0 {
+		metadata["delegation_candidates"] = targets
+	}
+	raw, _ := json.Marshal(metadata)
+	vars["runtime.policy"] = string(raw)
 }

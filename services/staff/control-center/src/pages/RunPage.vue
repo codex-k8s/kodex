@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  chatReadThrough,
+  trackReadMessages,
+} from "@/features/chat-navigation/read-through";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
@@ -6,7 +10,17 @@ import { downloadBlob } from "@/shared/ui/download-blob";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
-import { Bell, Bot, ListChecks, Sparkles, Workflow } from "@lucide/vue";
+import {
+  Bot,
+  ListChecks,
+  Sparkles,
+  Workflow,
+  UsersRound,
+  Maximize2,
+  RotateCw,
+  Square,
+  Plus,
+} from "@lucide/vue";
 import {
   type ComponentPublicInstance,
   computed,
@@ -15,10 +29,12 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  shallowRef,
   useId,
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { useRoute, useRouter } from "vue-router";
 import {
   authoritativeRunRefreshKey,
@@ -29,7 +45,10 @@ import { useRealtimeStore } from "@/features/realtime/store";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
-import { decodeNotificationRefs } from "@/features/new-run/notification-preferences";
+import {
+  decodeNotificationRefs,
+  notificationSelectionAtSend,
+} from "@/features/new-run/notification-preferences";
 import { useRunNotificationChannels } from "@/features/telegram-notifications/run-selection";
 import {
   openAssistantWorkspace,
@@ -42,6 +61,8 @@ import { validIntegrationConsent } from "@/features/workboard/integration-approv
 import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated/openapi/types.gen";
 import IntegrationIntentPreview from "@/features/workboard/components/IntegrationIntentPreview.vue";
 import { canApproveIntegrationPreview } from "@/features/workboard/integration-effect-preview";
+import RunChatSessions from "@/features/runs/RunChatSessions.vue";
+import { useChatSessionLabel } from "@/shared/lib/chat-session-label";
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
 import RunGraphCanvas from "@/features/runs/RunGraphCanvas.vue";
 import RunTokenUsage from "@/features/runs/RunTokenUsage.vue";
@@ -52,6 +73,8 @@ import {
 import type { PresentedRunEvent } from "@/features/runs/run-activity";
 import {
   runNodeExecutionLabels,
+  runRetryStorageUnavailable,
+  runSessionRecoveryBlocked,
   runSessionStorageBlocker,
   runWorkspaceSnapshotFailed,
   workspaceSnapshotFailedReason,
@@ -78,14 +101,24 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { runPath } from "@/shared/routes";
-import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
+import { chatAgentAvatarLookup, resourceIconPath } from "@/shared/lib/avatar";
 import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
-import { decodeRunChatReadingPosition } from "@/features/runs/run-activity";
+import {
+  decodeRunChatReadingPosition,
+  missingReadingRoot,
+  isImageFailureCode,
+  type RunChatNotice,
+  type RunChatReadingPosition,
+} from "@/features/runs/run-activity";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
-import { readChatRecipient } from "@/features/runs/logical-chat";
+import {
+  chatHeaderContext,
+  readChatRecipient,
+} from "@/features/runs/logical-chat";
 import { useLogicalRunChat } from "@/features/runs/logical-chat-state";
 import {
+  chatRecipientIdentity,
   hasRepeatedChatRecipients,
   selectChatRecipients,
 } from "@/features/runs/chat-recipients";
@@ -96,7 +129,9 @@ import {
   isExecutionControl,
   workMessageTextAllowed,
 } from "@/features/runs/work-messages";
+import ChatChoiceDropdown from "@/shared/ui/ChatChoiceDropdown.vue";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatDebugButton from "@/shared/ui/ChatDebugButton.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import WorkflowReworkPreviewPanel from "@/features/workflows/WorkflowReworkPreviewPanel.vue";
@@ -110,7 +145,10 @@ import PageFrame from "@/shared/ui/PageFrame.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
-import { runtimeQueueMessage } from "@/shared/ui/runtime-queue";
+import {
+  runtimeQueueMessage,
+  runtimeStartupMessage,
+} from "@/shared/ui/runtime-queue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
@@ -133,6 +171,7 @@ const realtime = useRealtimeStore();
 const route = useRoute();
 const router = useRouter();
 const translator = useI18n();
+const problemMessage = useProblemMessage();
 const serverMessage = useServerMessage();
 const runRef = computed(() => String(route.params.runRef));
 const fullChat = computed(() => route.query.chat === "1");
@@ -149,7 +188,11 @@ const routeProjectRef = computed(() =>
     ? route.params.projectRef
     : undefined,
 );
-const run = computed(() => platform.runs[runRef.value]);
+// При переподключении общий каталог очищается до проверки точного маршрута.
+// Сохраняем разметку открытого чата только на время повторного чтения. Этот
+// снимок не подтверждает доступ и не участвует в проверке готовности маршрута.
+const rejoiningChat = shallowRef<Run>();
+const run = computed(() => platform.runs[runRef.value] ?? rejoiningChat.value);
 const runDisplayTitle = computed(() => {
   const current = run.value;
   if (!current) return translator.t("runs.title");
@@ -190,17 +233,17 @@ function safeRuntimeText(
   return presentRuntimeText(value, serverMessage, messageKind);
 }
 
-const queueMessage = computed(() => runtimeQueueMessage(run.value));
+const queueMessage = computed(() =>
+  runtimeQueueMessage(run.value, graph.value?.nodes),
+);
 const runSubtitle = computed(
   () =>
     safeRuntimeText(queueMessage.value) ??
-    safeRuntimeText(run.value?.currentActivity) ??
+    (run.value?.state === "FAILED"
+      ? undefined
+      : safeRuntimeText(run.value?.currentActivity)) ??
     run.value?.target.displayName,
 );
-const runInputSummary = computed(() =>
-  safeRuntimeText(run.value?.inputSummary),
-);
-
 const presentedGraph = computed(() =>
   graph.value
     ? {
@@ -211,7 +254,10 @@ const presentedGraph = computed(() =>
             safeRuntimeText(node.role) ??
             translator.t(`runs.nodeTypes.${node.type}`),
           inputSummary: safeRuntimeText(node.inputSummary),
-          progressSummary: safeRuntimeText(node.progressSummary),
+          progressSummary:
+            node.state === "FAILED" && isImageFailureCode(node.safeErrorCode)
+              ? serverMessage(`i18n:${node.safeErrorCode}`)
+              : safeRuntimeText(node.progressSummary),
         })),
         edges: graph.value.edges.map((edge) => ({
           ...edge,
@@ -316,10 +362,11 @@ const artifactRefs = computed(
   () =>
     new Set(
       run.value && graph.value
-        ? runArtifactReferences(run.value, graph.value)
+        ? visibleArtifactRefs(run.value, graph.value)
         : [],
     ),
 );
+const hydratedArtifacts = new WeakSet<Artifact>();
 let artifactController: AbortController | undefined;
 let artifactHydrationKey: string | undefined;
 let artifactHydrationPromise: Promise<void> | undefined;
@@ -357,15 +404,6 @@ const resultOutcomeState = computed(() => {
   return run.value.state === "SUCCEEDED" ? "OUTCOME_SUCCEEDED" : undefined;
 });
 
-const failedDiagnosticNodes = computed(() =>
-  (graph.value?.nodes ?? []).filter((node) => node.state === "FAILED"),
-);
-
-function delegateDiagnostics(): void {
-  if (!run.value || failedDiagnosticNodes.value.length === 0) return;
-  requestAssistantRunDebug(run.value, failedDiagnosticNodes.value);
-}
-
 const integrationConsents = ref<
   Record<string, IntegrationApprovalConsentSelection>
 >({});
@@ -401,12 +439,58 @@ const runTabOwner = () => {
   return tabOwnerKey(bootstrap?.organizationRef, user?.ref);
 };
 const { canDebug, debugMode, chatDebug } = useChatDebug(runTabOwner);
+watch(
+  () => platform.runCatalogInvalidation,
+  (scope) => {
+    const current = platform.runs[runRef.value];
+    if (
+      scope &&
+      current &&
+      activityVisible.value &&
+      graph.value &&
+      runTabOwner() &&
+      !platform.runProblems[current.ref] &&
+      (!scope.projectRef || scope.projectRef === current.projectRef) &&
+      (!routeProjectRef.value || routeProjectRef.value === current.projectRef)
+    )
+      rejoiningChat.value = current;
+  },
+  { flush: "sync" },
+);
+watch(
+  [
+    runRef,
+    routeProjectRef,
+    runTabOwner,
+    activityVisible,
+    chatDebug,
+    () => platform.bootstrap?.platformRole,
+  ],
+  () => {
+    rejoiningChat.value = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  [
+    () => platform.runProblems[runRef.value],
+    () => platform.runs[runRef.value],
+    () => graph.value?.runRef,
+  ],
+  ([error, current, root]) => {
+    if (error || current || !root) rejoiningChat.value = undefined;
+  },
+  { flush: "sync" },
+);
 const exactChatRecipient = ref<Run>();
 const {
   snapshot: logicalChat,
   problem: logicalChatProblem,
   loading: logicalChatLoading,
   key: logicalChatKey,
+  earlierRoot,
+  loadEarlier,
+  refreshAfterContinuation,
   refresh: refreshLogicalChat,
 } = useLogicalRunChat(() => {
   const anchor = run.value;
@@ -422,22 +506,29 @@ const {
     return undefined;
   return { anchor, organizationRef, ownerKey, debug: chatDebug.value };
 });
+const chatTarget = computed(
+  () => logicalChat.value?.work.target ?? run.value?.target,
+);
 const relatedExecutions = computed(
   () =>
     logicalChat.value?.executions.map((execution) => ({
       run: execution.run,
       nodes: execution.graph.nodes,
       events: presentEvents([...execution.events]),
+      initiatorSummary: execution.run.inputAttachmentSetRef
+        ? safeRuntimeText(execution.run.inputSummary)
+        : undefined,
     })) ?? [],
 );
-const mainChatExecution = computed(() =>
-  relatedExecutions.value.find(
-    (execution) => execution.run.ref === run.value?.rootRunRef,
-  ),
+const mainChatExecution = computed(
+  () =>
+    relatedExecutions.value.find(
+      (execution) => execution.run.ref === run.value?.rootRunRef,
+    ) ?? relatedExecutions.value[0],
 );
 const otherChatExecutions = computed(() =>
   relatedExecutions.value.filter(
-    (execution) => execution.run.ref !== run.value?.rootRunRef,
+    (execution) => execution !== mainChatExecution.value,
   ),
 );
 const activityRuns = computed(() => Object.values(platform.runs));
@@ -574,6 +665,114 @@ const activityTarget = computed(() => {
     ? recipient
     : undefined;
 });
+const chatHeader = computed(() =>
+  fullChat.value && logicalChat.value && !unresolvedGraphTarget.value
+    ? chatHeaderContext(
+        logicalChat.value,
+        selectedChatSessionRef.value,
+        activityTarget.value,
+      )
+    : undefined,
+);
+const actionRun = computed(() =>
+  fullChat.value
+    ? logicalChatProblem.value
+      ? undefined
+      : chatHeader.value?.commandRun
+    : run.value,
+);
+const retryStorageUnavailable = computed(() =>
+  runRetryStorageUnavailable(actionRun.value),
+);
+const retryBlocked = computed(
+  () =>
+    retryStorageUnavailable.value || runSessionRecoveryBlocked(actionRun.value),
+);
+const chatSnapshotFailure = computed(() => {
+  const current = actionRun.value;
+  return (
+    current &&
+    (current.state === "RUNNING" || current.state === "QUEUED") &&
+    (runWorkspaceSnapshotFailed(current, platform.bootstrap?.organizationRef) ||
+      workspaceReadinessFailures.value.has(current.sessionRef))
+  );
+});
+const chatState = computed(() => {
+  if (chatSnapshotFailure.value) return "OUTCOME_NEEDS_ATTENTION";
+  const state = chatHeader.value?.state;
+  const current = actionRun.value;
+  return state === "SUCCEEDED" &&
+    (current?.safeErrorCode ||
+      current?.incidents?.some((incident) => incident.coreAffected))
+    ? "OUTCOME_NEEDS_ATTENTION"
+    : state;
+});
+const actionNodes = computed(() =>
+  fullChat.value
+    ? chatHeader.value?.execution?.graph.nodes
+    : graph.value?.nodes,
+);
+const chatQueueMessage = computed(() =>
+  chatSnapshotFailure.value
+    ? undefined
+    : safeRuntimeText(runtimeQueueMessage(actionRun.value, actionNodes.value)),
+);
+const imageFailureNotice = computed<RunChatNotice | undefined>(() => {
+  const current = run.value;
+  if (
+    !fullChat.value ||
+    chatDebug.value ||
+    current?.state !== "FAILED" ||
+    !isImageFailureCode(current.safeErrorCode) ||
+    (chatHeader.value?.execution?.run.ref !== current.ref &&
+      (logicalChat.value ||
+        selectedChatSessionRef.value ||
+        graphChatNodeRef.value))
+  )
+    return;
+  return {
+    runRef: current.ref,
+    text: serverMessage(`i18n:${current.safeErrorCode}`),
+    imageFailure: {
+      code: current.safeErrorCode,
+      version: current.version,
+      attempt: current.attempt,
+    },
+  };
+});
+const launchNotice = computed(() => {
+  if (imageFailureNotice.value) return imageFailureNotice.value;
+  const current = actionRun.value;
+  if (!fullChat.value) return;
+  // До загрузки истории показываем очередь только для открытого запуска.
+  // Доступность команд по-прежнему определяется снимком всей работы.
+  if (!current) {
+    const anchor = run.value;
+    if (
+      !anchor ||
+      logicalChat.value ||
+      logicalChatProblem.value ||
+      selectedChatSessionRef.value ||
+      graphChatNodeRef.value ||
+      !queueMessage.value
+    )
+      return;
+    const text = safeRuntimeText(queueMessage.value);
+    return text ? { runRef: anchor.ref, text } : undefined;
+  }
+  const text =
+    chatQueueMessage.value ??
+    safeRuntimeText(runtimeStartupMessage(current, actionNodes.value));
+  return text ? { runRef: current.ref, text } : undefined;
+});
+const failedDiagnosticNodes = computed(() =>
+  (actionNodes.value ?? []).filter((node) => node.state === "FAILED"),
+);
+function delegateDiagnostics(): void {
+  if (!actionRun.value || failedDiagnosticNodes.value.length === 0) return;
+  requestAssistantRunDebug(actionRun.value, failedDiagnosticNodes.value);
+}
+
 // Читаем защищённый снимок физического корня даже для уже завершённой ветки.
 // run.changed обновляет его при неизменных версии запуска и курсоре графа.
 watch(
@@ -652,7 +851,8 @@ const staleEnvironmentTarget = computed(() => {
     target?.target.type !== "AGENT" ||
     !target.projectRef ||
     target.sessionReadiness?.sessionRef !== target.sessionRef ||
-    target.sessionReadiness.reason !== "DEFAULT_ROLE_IMAGE_STALE"
+    (target.sessionReadiness.reason !== "DEFAULT_ROLE_IMAGE_STALE" &&
+      target.sessionReadiness.reason !== "ROLE_RUNTIME_CONTRACT_STALE")
   )
     return undefined;
   return { projectRef: target.projectRef, agentRef: target.target.ref };
@@ -694,10 +894,7 @@ const staleEnvironmentLink = computed(() => {
       }
     : undefined;
 });
-const startAgain = computed(() => {
-  const target =
-    activityTarget.value ??
-    (workspaceSendBlocked.value ? run.value : undefined);
+function freshChat(target?: Run) {
   if (!target) return undefined;
   if (target.target.type === "SYSTEM_ASSISTANT") {
     if (target.assistantPin?.scope === "PROJECT" && target.projectRef)
@@ -726,7 +923,16 @@ const startAgain = computed(() => {
     },
     label: "runs.new",
   };
-});
+}
+const startAgain = computed(() =>
+  freshChat(
+    activityTarget.value ??
+      (workspaceSendBlocked.value ? run.value : undefined),
+  ),
+);
+const retryAlternative = computed(() =>
+  retryStorageUnavailable.value ? freshChat(actionRun.value) : undefined,
+);
 const sessionStorageBlocker = computed(() =>
   runSessionStorageBlocker(
     activityTarget.value,
@@ -739,6 +945,7 @@ const canContinueDirectly = computed(() => {
     target?.target.type !== "WORKFLOW" &&
     Boolean(target?.nextActions.includes("ADD_TURN")) &&
     !sessionStorageBlocker.value &&
+    !runSessionRecoveryBlocked(target) &&
     !workspaceReadinessFailures.value.has(target?.sessionRef ?? "")
   );
 });
@@ -784,6 +991,16 @@ const activityDraftContext = () =>
     selectedChatSessionRef.value,
     unresolvedGraphTarget.value ? graphChatNodeRef.value : undefined,
   ]);
+// В общем чате и отдельной сессии может совпадать адресат, но у них разные
+// черновики. Переход туда и обратно также завершает подготовку прежнего хода.
+let continuationGeneration = 0;
+watch(
+  [runTabOwner, activityDraftContext],
+  () => {
+    continuationGeneration++;
+  },
+  { flush: "sync" },
+);
 const turn = useTabValue(
   runTabOwner,
   activityDraftContext,
@@ -798,6 +1015,45 @@ const readingPosition = useTabValue(
   decodeRunChatReadingPosition(undefined),
   decodeRunChatReadingPosition,
 );
+function saveChatPosition(position: RunChatReadingPosition) {
+  const historyStartRef = logicalChat.value?.executions[0]?.run.ref;
+  readingPosition.value =
+    position.bookmark && !position.following && historyStartRef
+      ? { ...position, historyStartRef }
+      : position;
+}
+const restoringHistory = computed(() => {
+  const chat = logicalChat.value;
+  return Boolean(
+    chat &&
+    earlierRoot.value &&
+    missingReadingRoot(
+      readingPosition.value,
+      chat.work.executionRootRefs,
+      chat.executions.length,
+    ),
+  );
+});
+// Не применяем смещение к последней странице, пока строка для восстановления
+// ещё не загружена. Каждая порция заново проверяет состав доступной работы.
+watch(
+  [restoringHistory, earlierRoot, logicalChatLoading, logicalChatProblem],
+  ([restore, cursor, loading, problem]) => {
+    if (restore && cursor && !loading && !problem) void loadEarlier();
+  },
+  { flush: "post" },
+);
+const readThrough = inject(chatReadThrough, undefined);
+if (readThrough)
+  trackReadMessages(
+    readThrough,
+    () =>
+      fullChat.value && !unresolvedGraphTarget.value && !unresolvedSession.value
+        ? logicalChat.value
+        : undefined,
+    () => selectedChatSessionRef.value,
+    () => readingPosition.value.following,
+  );
 const pendingContinuation = useTabValue(
   runTabOwner,
   activityDraftContext,
@@ -987,7 +1243,28 @@ const continuationNotice = computed<
     switch (readiness.reason) {
       case "UNSUPPORTED_NATIVE_VERSION":
         return { message: "runs.chatPriorVersion", action: "START_NEW" };
+      case "WORKSPACE_WRITER_UNCONFIRMED":
+        return {
+          message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+          action: "START_NEW",
+        };
+      case "SESSION_EFFECT_PENDING":
+        return {
+          message: "serverMessages.SESSION_EFFECT_PENDING",
+          action: "REFRESH",
+        };
       case "STORAGE_NOT_LIVE":
+        if (
+          readiness.storageState === "INITIALIZING" &&
+          runRetryStorageUnavailable(target)
+        )
+          return {
+            message:
+              target.safeErrorCode === "RUNTIME_CHECKPOINT_MISSING"
+                ? "serverMessages.RUNTIME_CHECKPOINT_MISSING"
+                : "runs.retryStorageUnavailable",
+            action: "START_NEW",
+          };
         if (readiness.storageState === "PURGED")
           return { message: "runs.chatStoragePurged", action: "START_NEW" };
         if (readiness.storageState === "ERROR")
@@ -1004,9 +1281,13 @@ const continuationNotice = computed<
       case "EARLIER_EXECUTION":
         return { message: "runs.chatEarlierExecution", action: "REFRESH" };
       case "DEFAULT_ROLE_IMAGE_STALE":
+      case "ROLE_RUNTIME_CONTRACT_STALE":
         if (canSend) return undefined;
         return {
-          message: "runtime.environmentDefaultImageStale",
+          message:
+            readiness.reason === "DEFAULT_ROLE_IMAGE_STALE"
+              ? "runtime.environmentDefaultImageStale"
+              : "serverMessages.ROLE_RUNTIME_CONTRACT_STALE",
           action: staleEnvironmentLink.value ? "ENVIRONMENT" : "REFRESH",
         };
     }
@@ -1291,19 +1572,61 @@ const retryWorkMode = computed(() => {
     ? saved.mode
     : undefined;
 });
+const canChooseRecipients = computed(
+  () =>
+    !selectedChatSessionRef.value &&
+    !unresolvedGraphTarget.value &&
+    (participants.value.length > broadcastSessionLimit ||
+      new Set(participants.value.map(chatRecipientIdentity)).size > 1),
+);
+// Оставляем историю и действия заголовка, если сессия заведомо закрыта.
+// Черновик, файлы и выбор другого исполнителя должны остаться доступны.
+const historyOnly = computed(() => {
+  const state = activityTarget.value?.state;
+  return (
+    fullChat.value &&
+    (state === "FAILED" || state === "CANCELLED" || state === "SUCCEEDED") &&
+    continuationNotice.value?.message === workspaceSnapshotMessage &&
+    !canChooseRecipients.value &&
+    !stoppableRecipients.value.length &&
+    !turn.value &&
+    !turnAttachmentState.value.count &&
+    !checkingAttachments.value
+  );
+});
+const recipientOptions = computed(() =>
+  participants.value.map((session) => ({
+    ref: session.sessionRef,
+    label: recipientLabel(session),
+    session,
+  })),
+);
+const recipientSummary = computed(() => {
+  const count = addressedRecipients.value.length;
+  if (!count) return translator.t("runs.delivery.chooseRecipient");
+  if (!chatRecipients.value.length)
+    return translator.t("runs.delivery.everyone", { count });
+  return addressedRecipients.value.map(recipientLabel).join(", ");
+});
+function setRecipients(refs: string[]): void {
+  if (!canChooseRecipients.value) return;
+  const recipients = selectChatRecipients(participants.value, refs);
+  if (recipients.length)
+    chatRecipients.value = recipients.map((session) => session.sessionRef);
+}
+
 const mentionCaret = ref<number>();
-const mentionDismissed = ref("");
+const mentionDismissed = ref(false);
 const mentionList = ref<HTMLElement>();
 const mentionMenuId = `chat-mentions-${useId()}`;
-const mentionToken = computed(() =>
-  JSON.stringify([turn.value, mentionCaret.value]),
-);
+watch([turn, mentionCaret, selectedChatSessionRef, activityVisible], () => {
+  mentionDismissed.value = false;
+});
 const mention = computed(() => {
   if (
     !activityVisible.value ||
-    unresolvedGraphTarget.value ||
-    selectedChatSessionRef.value ||
-    mentionDismissed.value === mentionToken.value
+    !canChooseRecipients.value ||
+    mentionDismissed.value
   )
     return null;
   const end = mentionCaret.value ?? turn.value.length;
@@ -1321,30 +1644,18 @@ const mentionCandidates = computed(() => {
   const pattern = mention.value;
   if (!pattern) return [];
   const query = pattern.query.toLocaleLowerCase();
-  return participants.value
-    .filter(
-      (session) =>
-        !chatRecipients.value.includes(session.sessionRef) &&
-        session.title.toLocaleLowerCase().includes(query),
-    )
-    .slice(0, 8);
+  return participants.value.filter(
+    (session) =>
+      !chatRecipients.value.includes(session.sessionRef) &&
+      recipientLabel(session).toLocaleLowerCase().includes(query),
+  );
 });
+const sessionLabel = useChatSessionLabel();
 function recipientLabel(session: {
   sessionRef: string;
   title: string;
 }): string {
-  const sameTitle = participants.value
-    .filter((entry) => entry.title === session.title)
-    .sort((left, right) => left.sessionRef.localeCompare(right.sessionRef));
-  if (sameTitle.length <= 1) return session.title;
-  const index = sameTitle.findIndex(
-    (entry) => entry.sessionRef === session.sessionRef,
-  );
-  if (index < 0) return session.title;
-  return translator.t("runs.delivery.sessionLabel", {
-    name: session.title,
-    index: index + 1,
-  });
+  return sessionLabel(session, participants.value);
 }
 const chatAvatarUrl = inject(chatAgentAvatarLookup, () => undefined);
 function recipientAvatar(agentRef?: string): string | undefined {
@@ -1355,10 +1666,7 @@ async function addRecipient(sessionRef: string): Promise<void> {
     return;
   const pattern = mention.value;
   if (!chatRecipients.value.includes(sessionRef))
-    chatRecipients.value = selectChatRecipients(participants.value, [
-      ...chatRecipients.value,
-      sessionRef,
-    ]).map((session) => session.sessionRef);
+    setRecipients([...chatRecipients.value, sessionRef]);
   if (!pattern) return;
   turn.value =
     turn.value.slice(0, pattern.start) + turn.value.slice(pattern.end);
@@ -1370,7 +1678,7 @@ function mentionKey(event: KeyboardEvent): void {
   if (!mentionCandidates.value.length || event.isComposing) return;
   if (event.key === "Escape") {
     event.stopPropagation();
-    mentionDismissed.value = mentionToken.value;
+    mentionDismissed.value = true;
     return;
   }
   if (
@@ -1392,7 +1700,7 @@ function mentionListKey(event: KeyboardEvent): void {
   const index = options.findIndex((option) => option === event.target);
   if (event.key === "Escape") {
     event.stopPropagation();
-    mentionDismissed.value = mentionToken.value;
+    mentionDismissed.value = true;
     chatComposer.value?.focus();
   } else if (event.key === "Home" || event.key === "End") {
     event.preventDefault();
@@ -1541,13 +1849,37 @@ watch(
       )
       .join("\n"),
   (next) => {
-    if (next) void refreshLogicalChat();
+    // В первой странице могут быть квитанции остановки из старых ходов.
+    // Перечитываем адресатов и текущие графы как после обычной досылки.
+    if (next) void refreshAfterContinuation();
   },
 );
 watch(
-  () => realtime.platformState.state,
-  (state) => {
-    if (state === "live") void workMessages.refresh();
+  [() => realtime.platformState.state, runRef],
+  ([state, ref], previous, onCleanup) => {
+    if (state !== "live" || ref !== previous[1]) return;
+    void workMessages.refresh();
+    // Поток может восстановиться после исчерпания попыток чтения решений.
+    // Проверяем только неудавшееся чтение и сохраняем паузу сервера.
+    const failure = platform.problems.gates;
+    if (!failure?.retryable || !run.value || !runTabOwner()) return;
+    const ownerScope = ownerRequestSignal();
+    const timer = window.setTimeout(
+      () => {
+        const current = run.value;
+        if (
+          ownerScope.aborted ||
+          runRef.value !== ref ||
+          !current ||
+          platform.problems.gates !== failure ||
+          platform.loading.gates
+        )
+          return;
+        void platform.loadGates(current.projectRef, current.rootRunRef);
+      },
+      (failure.retryAfterSeconds ?? 0) * 1000,
+    );
+    onCleanup(() => window.clearTimeout(timer));
   },
 );
 const targetReadProblem = ref<AppProblem>();
@@ -1603,19 +1935,34 @@ const turnAttachmentScopeKey = computed(() =>
   turnAttachmentScope.value ? JSON.stringify(turnAttachmentScope.value) : "",
 );
 const eligibleTurnAttachmentScope = ref("");
+const canRetryTurnAttachments = ref(false);
 const canAttachToTurn = computed(() =>
   canDeliverWorkMessage.value
     ? canAttachDuringWork.value
     : Boolean(turnAttachmentScopeKey.value) &&
       eligibleTurnAttachmentScope.value === turnAttachmentScopeKey.value,
 );
+const attachmentStatusKey = computed(() => {
+  if (canAttachToTurn.value) return;
+  if (!canDeliverWorkMessage.value) {
+    return activityTarget.value?.projectRef && canContinueDirectly.value
+      ? "runs.chatFilesUnavailable"
+      : undefined;
+  }
+  if (!attachmentAccess.value) return;
+  return waitingForAttachmentSession(attachmentAccess.value)
+    ? "runs.delivery.attachmentSessionPreparing"
+    : "runs.delivery.activeFilesUnavailable";
+});
 watch(
   [
     turnAttachmentScopeKey,
+    retryAttachmentAccess,
     () => realtime.platformSequence,
     () => realtime.platformState.state,
   ],
   async ([scopeKey], previous, onCleanup) => {
+    canRetryTurnAttachments.value = false;
     if (scopeKey !== previous[0]) eligibleTurnAttachmentScope.value = "";
     const scope = turnAttachmentScope.value;
     if (!scope?.actor || !scope.organization || !scopeKey) return;
@@ -1629,8 +1976,11 @@ watch(
         controller.signal,
       );
       eligible = result.eligible && result.runVersion === scope.runVersion;
-    } catch {
-      // Пропущенное или отклонённое чтение блокирует вложения, сохраняя текст.
+    } catch (error) {
+      // Повторяем только проверку доступа. Текст остаётся в черновике,
+      // а явный отказ сервера не предлагает бессмысленную повторную проверку.
+      if (!controller.signal.aborted)
+        canRetryTurnAttachments.value = asProblem(error).retryable;
     }
     if (!controller.signal.aborted)
       eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
@@ -1669,7 +2019,7 @@ async function refreshContinuationTarget(): Promise<void> {
 }
 const gateDialogOpen = ref(false);
 const hasAuthoritativeSnapshot = computed(() =>
-  Boolean(run.value && graph.value),
+  Boolean(platform.runs[runRef.value] && graph.value),
 );
 const fatalLoadProblem = computed(() =>
   hasAuthoritativeSnapshot.value
@@ -1689,14 +2039,32 @@ const refreshKey = computed(() => {
   return authoritativeRunRefreshKey(run.value, platform.events[rootRef] ?? {});
 });
 
+function visibleArtifactRefs(snapshot: Run, snapshotGraph: RunGraph) {
+  const history = logicalChat.value;
+  const first = history?.executions[0];
+  if (
+    first &&
+    history.work.projectRef === snapshot.projectRef &&
+    history.work.executionRootRefs.includes(snapshot.rootRunRef)
+  )
+    return runArtifactReferences(
+      first.run,
+      first.graph,
+      history.executions,
+      chatDebug.value,
+    );
+  return runArtifactReferences(snapshot, snapshotGraph);
+}
+
 async function hydrateSnapshotArtifacts(
   snapshot: Run,
   snapshotGraph: RunGraph,
   missingOnly = false,
 ): Promise<void> {
-  const refs = runArtifactReferences(snapshot, snapshotGraph).filter(
-    (ref) => !missingOnly || !platform.artifacts[ref],
-  );
+  const refs = visibleArtifactRefs(snapshot, snapshotGraph).filter((ref) => {
+    const cached = platform.artifacts[ref];
+    return !missingOnly || !cached || !hydratedArtifacts.has(cached);
+  });
   if (!refs.length) return;
   const key = `${snapshot.ref}:${refs.join(",")}`;
   if (artifactHydrationKey === key && artifactHydrationPromise)
@@ -1708,12 +2076,20 @@ async function hydrateSnapshotArtifacts(
   artifactProblem.value = undefined;
   const reading = hydrateRunArtifacts(
     refs,
-    (artifactRef) =>
-      platform.readArtifact(
+    async (artifactRef) => {
+      const artifact = await platform.readArtifact(
         artifactRef,
         controller.signal,
         snapshot.projectRef,
-      ),
+      );
+      const stored = platform.artifacts[artifactRef];
+      if (
+        stored?.version === artifact.version &&
+        stored.currentRevisionRef === artifact.currentRevisionRef &&
+        stored.digest === artifact.digest
+      )
+        hydratedArtifacts.add(stored);
+    },
     controller.signal,
   );
   artifactHydrationPromise = reading;
@@ -1760,22 +2136,34 @@ async function load(ref = runRef.value): Promise<void> {
   await refreshScheduler.request(ref);
 }
 async function command(action: "CANCEL" | "RETRY") {
-  const current = run.value;
-  if (busy.value || !current?.nextActions.includes(action)) return;
+  const current = actionRun.value;
+  const anchor = runRef.value;
+  if (
+    busy.value ||
+    !current?.nextActions.includes(action) ||
+    (action === "RETRY" && retryBlocked.value)
+  )
+    return;
   const generation = mutationGeneration;
   const project = routeProjectRef.value ?? current.projectRef;
   busy.value = true;
   problem.value = undefined;
   try {
     const next = await platform.changeRun(current, { action });
-    if (!mutationCurrent(generation, current.ref)) return;
+    if (
+      !mutationCurrent(generation, anchor) ||
+      actionRun.value?.ref !== current.ref
+    )
+      return;
     if (action === "RETRY" && next.ref !== runRef.value)
-      await router.replace(runPath(next.ref, project));
+      await router.replace({
+        path: runPath(next.ref, project),
+        query: fullChat.value ? { chat: "1" } : {},
+      });
   } catch (error) {
-    if (mutationCurrent(generation, current.ref))
-      problem.value = asProblem(error);
+    if (mutationCurrent(generation, anchor)) problem.value = asProblem(error);
   } finally {
-    if (mutationCurrent(generation, current.ref)) busy.value = false;
+    if (mutationCurrent(generation, anchor)) busy.value = false;
   }
 }
 async function continueRun() {
@@ -1792,9 +2180,12 @@ async function continueRun() {
   const generation = mutationGeneration;
   const anchor = runRef.value;
   const sessionRef = current.sessionRef;
+  const draftGeneration = continuationGeneration;
   const recipientKey = workspaceRecipientKey.value;
+  const stillAllowed = () => canContinueDirectly.value;
   const stillSelected = () =>
     mutationCurrent(generation, anchor) &&
+    draftGeneration === continuationGeneration &&
     activityTarget.value?.ref === current.ref &&
     activityTarget.value.sessionRef === sessionRef;
   const composer = canAttachToTurn.value
@@ -1805,12 +2196,12 @@ async function continueRun() {
     runRef: current.ref,
     task: turn.value.trim(),
   };
-  const notificationSelection = continuationNotificationSelection.value;
+  const requestedNotifications = continuationNotificationSelection.value;
   busy.value = true;
   problem.value = undefined;
   try {
     const attachmentSetRef = await composer?.finalize();
-    if (!stillSelected()) return;
+    if (!stillSelected() || !stillAllowed()) return;
     if (
       attachmentSetRef &&
       (!canAttachToTurn.value ||
@@ -1825,6 +2216,10 @@ async function continueRun() {
       )
     )
       return;
+    const notificationSelection = notificationSelectionAtSend(
+      requestedNotifications,
+      selectedContinuationNotificationRefs.value,
+    );
     const submission = {
       ...input,
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
@@ -1846,7 +2241,7 @@ async function continueRun() {
     pendingContinuation.value = { input: "", key: "" };
     if (turn.value.trim() === input.task) turn.value = "";
     composer?.clear();
-    void refreshLogicalChat();
+    void refreshAfterContinuation();
   } catch (error) {
     if (stillSelected()) {
       problem.value = asProblem(error);
@@ -1997,9 +2392,27 @@ function openActivity(nodeRef?: string): void {
 }
 function selectActivitySession(ref?: string): void {
   if (fullChat.value) {
-    void router.replace({
-      query: { ...route.query, nodeRef: undefined, sessionRef: ref },
-    });
+    const returnFromSingle =
+      !ref && !!selectedChatSessionRef.value && participants.value.length === 1;
+    const source =
+      returnFromSingle && typeof document !== "undefined"
+        ? document.activeElement
+        : null;
+    void router
+      .replace({
+        query: { ...route.query, nodeRef: undefined, sessionRef: ref },
+      })
+      .then(async (failure) => {
+        if (failure || !returnFromSingle) return;
+        await nextTick();
+        if (
+          source &&
+          !source.isConnected &&
+          document.activeElement === document.body &&
+          !selectedChatSessionRef.value
+        )
+          chatComposer.value?.focus();
+      });
   } else {
     activitySelection.value = ref;
     activityNodeRef.value = undefined;
@@ -2229,9 +2642,64 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <PageFrame class="run-page" :title="runDisplayTitle" :subtitle="runSubtitle"
-    ><template #actions
-      ><div v-if="run" class="run-statuses">
+  <PageFrame
+    class="run-page"
+    :class="{
+      'run-page--chat': fullChat,
+      'run-page--single':
+        fullChat &&
+        chatTarget &&
+        chatState &&
+        participants.length <= 1 &&
+        !selectedChatSessionRef,
+    }"
+    :title="runDisplayTitle"
+    :subtitle="fullChat ? undefined : runSubtitle"
+  >
+    <template v-if="fullChat && chatTarget" #avatar>
+      <ChatAvatar
+        :name="chatTarget.displayName"
+        :title="chatTarget.displayName"
+        :kind="
+          chatTarget.type === 'WORKFLOW'
+            ? 'workflow'
+            : chatTarget.type === 'SYSTEM_ASSISTANT'
+              ? 'kodex'
+              : 'agent'
+        "
+        :entity-ref="chatTarget.ref"
+        :image-url="
+          chatTarget.type === 'WORKFLOW'
+            ? resourceIconPath(
+                platform.workflows[chatTarget.ref]?.iconContentPath,
+              )
+            : recipientAvatar(chatTarget.ref)
+        "
+      />
+    </template>
+    <template #actions>
+      <template v-if="fullChat && run">
+        <StatusBadge
+          v-if="chatState"
+          :state="chatState"
+          :label="chatQueueMessage ? $t('states.QUEUED') : undefined"
+          :tone="
+            chatQueueMessage
+              ? 'warning'
+              : chatState === 'RUNNING'
+                ? 'accent'
+                : undefined
+          "
+          :title="chatQueueMessage ?? $t(`states.${chatState}`)"
+        />
+        <RunChatSessions
+          v-if="!unresolvedGraphTarget && !unresolvedSession"
+          :sessions="participants"
+          :selection="selectedChatSessionRef"
+          @select="selectActivitySession"
+        />
+      </template>
+      <div v-else-if="run" class="run-statuses">
         <span>
           <small>{{ $t("common.status") }}</small>
           <StatusBadge
@@ -2247,11 +2715,16 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <RouterLink
-        v-if="fullChat && run"
+        v-if="fullChat && chatHeader?.execution"
         class="icon-button"
         :aria-label="$t('runs.openGraph')"
         :title="$t('runs.openGraph')"
-        :to="runPath(runRef, routeProjectRef ?? run.projectRef)"
+        :to="
+          runPath(
+            chatHeader.execution.run.ref,
+            chatHeader.execution.run.projectRef,
+          )
+        "
       >
         <Workflow :size="18" aria-hidden="true" />
       </RouterLink>
@@ -2259,64 +2732,103 @@ onBeforeUnmount(() => {
         v-if="
           fullChat && continuationNotice?.action === 'START_NEW' && startAgain
         "
-        class="button button--ghost"
+        class="icon-button"
+        :aria-label="$t(startAgain.label)"
+        :title="$t(startAgain.label)"
         :to="startAgain.path"
       >
-        {{ $t(startAgain.label) }}
+        <Plus :size="18" aria-hidden="true" />
       </RouterLink>
-      <span v-if="run" class="run-connection" role="status">{{
+      <span v-if="run && !fullChat" class="run-connection" role="status">{{
         $t(streamStatusKey)
       }}</span>
       <button
-        v-if="run?.nextActions.includes('CANCEL')"
-        class="button button--danger"
+        v-if="actionRun?.nextActions.includes('CANCEL')"
+        :class="
+          fullChat ? 'icon-button run-chat-cancel' : 'button button--danger'
+        "
+        :aria-label="$t('runs.cancel')"
+        :title="$t('runs.cancel')"
         type="button"
         :disabled="busy"
         @click="command('CANCEL')"
       >
-        {{ $t("runs.cancel") }}</button
+        <Square v-if="fullChat" :size="16" aria-hidden="true" />
+        <template v-else>{{ $t("runs.cancel") }}</template></button
       ><button
         v-if="
-          run?.state === 'FAILED' &&
-          run.target.type !== 'SYSTEM_ASSISTANT' &&
+          actionRun?.state === 'FAILED' &&
+          actionRun.target.type !== 'SYSTEM_ASSISTANT' &&
           failedDiagnosticNodes.length > 0
         "
-        class="button"
+        :class="fullChat ? 'icon-button' : 'button'"
+        :aria-label="$t('runs.delegateDiagnostics')"
+        :title="$t('runs.delegateDiagnostics')"
         type="button"
         :disabled="busy"
         @click="delegateDiagnostics"
       >
         <Bot :size="16" aria-hidden="true" />
-        {{ $t("runs.delegateDiagnostics") }}</button
+        <template v-if="!fullChat">{{
+          $t("runs.delegateDiagnostics")
+        }}</template></button
       ><button
-        v-if="run?.nextActions.includes('RETRY')"
-        class="button button--primary"
+        v-if="actionRun?.nextActions.includes('RETRY') && !retryBlocked"
+        :class="fullChat ? 'icon-button' : 'button button--primary'"
+        :aria-label="$t('runs.retry')"
+        :title="$t('runs.retry')"
         type="button"
         :disabled="busy"
         @click="command('RETRY')"
       >
-        {{ $t("runs.retry") }}
+        <RotateCw v-if="fullChat" :size="16" aria-hidden="true" />
+        <template v-else>{{ $t("runs.retry") }}</template>
       </button></template
     ><AsyncState
-      :loading="platform.runLoading[runRef] && !hasAuthoritativeSnapshot"
+      :loading="
+        platform.runLoading[runRef] &&
+        !hasAuthoritativeSnapshot &&
+        !rejoiningChat
+      "
       :problem="fatalLoadProblem"
       @retry="load"
     >
       <div v-if="run && sessionGraph" class="run-page-body">
         <div class="run-notices" aria-live="polite">
           <div
-            v-if="streamState?.problemTitle"
+            v-if="
+              fullChat &&
+              streamState?.state === 'offline' &&
+              !streamState.problemCode
+            "
             class="offline-banner"
             role="status"
           >
-            {{ streamState.problemTitle }}
+            {{ $t(streamStatusKey) }}
+          </div>
+          <div
+            v-if="streamState?.problemCode"
+            class="offline-banner"
+            role="status"
+          >
+            {{
+              problemMessage(
+                streamState.problemCode,
+                "errors.STREAM_UNAVAILABLE",
+              )
+            }}
           </div>
           <p
-            v-if="run.state === 'FAILED' && run.safeErrorCode"
+            v-if="
+              run.state === 'FAILED' &&
+              run.safeErrorCode &&
+              !imageFailureNotice &&
+              (!fullChat || chatHeader?.execution?.run.ref === run.ref)
+            "
             class="offline-banner"
             role="status"
           >
-            {{ serverMessage(runListSummary(run) ?? "") }}
+            {{ safeRuntimeText(runListSummary(run)) || $t("errors.runFailed") }}
             <code v-if="chatDebug">{{ run.safeErrorCode }}</code>
           </p>
           <ProblemNotice
@@ -2326,7 +2838,17 @@ onBeforeUnmount(() => {
           />
           <ProblemNotice v-if="problem" :problem="problem" compact />
           <p
-            v-if="!fullChat && graphStorageBlocker"
+            v-if="!fullChat && retryStorageUnavailable"
+            class="offline-banner"
+            role="status"
+          >
+            {{ $t("runs.retryStorageUnavailable") }}
+            <RouterLink v-if="retryAlternative" :to="retryAlternative.path">
+              {{ $t("runs.openSeparateChat") }}
+            </RouterLink>
+          </p>
+          <p
+            v-else-if="!fullChat && graphStorageBlocker"
             class="offline-banner"
             role="alert"
           >
@@ -2522,6 +3044,7 @@ onBeforeUnmount(() => {
             fullChat
               ? { class: 'run-page-chat', 'aria-label': $t('runs.activityAll') }
               : {
+                  class: 'run-chat-modal',
                   size: 'xl',
                   title: activityNodeRef
                     ? $t('runs.activityForNode', {
@@ -2537,11 +3060,17 @@ onBeforeUnmount(() => {
             :open="true"
             :run="mainChatExecution?.run ?? run"
             :activity-runs="activityRuns"
+            :launch-notice="launchNotice"
             :nodes="activityNodes"
             :events="activityEvents"
             :other-executions="otherChatExecutions"
+            :earlier-root="earlierRoot"
+            :history-busy="logicalChatLoading"
+            :history-failed="Boolean(logicalChatProblem)"
+            @load-earlier="loadEarlier"
             :work-sessions="logicalChat?.work.sessions"
             :label-session="recipientLabel"
+            :external-session-filter="fullChat"
             :work-messages="workMessages.items.value"
             :command-busy="workMessages.busy.value"
             @cancel-message="workMessages.cancel($event)"
@@ -2549,12 +3078,19 @@ onBeforeUnmount(() => {
             @clarify-message="clarifyMessage"
             :debug="chatDebug"
             :reading-position="readingPosition"
-            @reading-position="readingPosition = $event"
+            @reading-position="saveChatPosition"
             :artifacts="artifactList"
-            :initiator-summary="runInputSummary"
+            :initiator-summary="
+              mainChatExecution && mainChatExecution.run.ref !== run.rootRunRef
+                ? mainChatExecution.initiatorSummary
+                : safeRuntimeText((mainChatExecution?.run ?? run).inputSummary)
+            "
             :selection="selectedChatSessionRef"
             :hide-history="
-              !logicalChat || unresolvedGraphTarget || unresolvedSession
+              !logicalChat ||
+              restoringHistory ||
+              unresolvedGraphTarget ||
+              unresolvedSession
             "
             @download="downloadArtifact"
             @select-session="selectActivitySession"
@@ -2573,12 +3109,12 @@ onBeforeUnmount(() => {
                   graphTargetProblem ??
                   defaultRecipientProblem
                 "
-                compact
                 @retry="retryActivityRead"
               />
               <p
                 v-if="
                   logicalChatLoading ||
+                  (restoringHistory && !logicalChatProblem) ||
                   graphTargetLoading ||
                   targetReadLoading ||
                   (resolvingDefaultRecipients && !defaultRecipientProblem)
@@ -2590,7 +3126,6 @@ onBeforeUnmount(() => {
               <ProblemNotice
                 v-if="workMessages.problem.value"
                 :problem="workMessages.problem.value"
-                compact
                 @retry="workMessages.refresh"
               />
               <p
@@ -2608,8 +3143,20 @@ onBeforeUnmount(() => {
               <div
                 v-else-if="continuationNotice"
                 class="run-chat-actions run-chat-actions--notice"
+                :class="{ 'run-chat-actions--history': historyOnly }"
               >
                 <span role="status">{{ $t(continuationNotice.message) }}</span>
+                <RouterLink
+                  v-if="
+                    fullChat &&
+                    retryAlternative &&
+                    continuationNotice.message === 'runs.chatStorageNotReady'
+                  "
+                  class="button button--ghost"
+                  :to="retryAlternative.path"
+                >
+                  {{ $t("runs.openSeparateChat") }}
+                </RouterLink>
                 <RouterLink
                   v-if="
                     continuationNotice.action === 'ENVIRONMENT' &&
@@ -2624,7 +3171,7 @@ onBeforeUnmount(() => {
                   v-else-if="
                     continuationNotice.action === 'START_NEW' &&
                     startAgain &&
-                    !fullChat
+                    (!fullChat || runRetryStorageUnavailable(activityTarget))
                   "
                   class="button button--ghost"
                   :to="startAgain.path"
@@ -2649,8 +3196,16 @@ onBeforeUnmount(() => {
                 >
                   {{ $t("common.refresh") }}
                 </button>
+                <ChatDebugButton
+                  v-if="historyOnly && canDebug"
+                  v-model="debugMode"
+                />
               </div>
-              <form class="run-continuation" @submit.prevent="submitChat()">
+              <form
+                v-if="!historyOnly"
+                class="run-continuation"
+                @submit.prevent="submitChat()"
+              >
                 <ChatComposer
                   ref="chatComposer"
                   v-model="turn"
@@ -2661,6 +3216,11 @@ onBeforeUnmount(() => {
                   @caret="mentionCaret = $event"
                   @keydown="mentionKey"
                   :label="$t('runs.continueTask')"
+                  :placeholder="
+                    canChooseRecipients
+                      ? $t('runs.chatPrompt', { mention: '@' })
+                      : $t('runs.chatDirectPrompt')
+                  "
                   :maxlength="8000"
                   send-type="submit"
                   :send-label="
@@ -2691,89 +3251,71 @@ onBeforeUnmount(() => {
                     unresolvedSession
                   "
                 >
-                  <template
-                    v-if="
-                      participants.length &&
-                      !unresolvedGraphTarget &&
-                      !unresolvedSession
-                    "
-                    #context
-                  >
-                    <details
-                      v-if="
-                        !broadcastSessionLimitExceeded &&
-                        !resolvingDefaultRecipients
+                  <template v-if="canChooseRecipients" #context>
+                    <ChatChoiceDropdown
+                      :key="logicalChatKey"
+                      :label="$t('runs.delivery.chooseRecipient')"
+                      :summary="recipientSummary"
+                      :options="recipientOptions"
+                      :model-value="
+                        addressedRecipients.map((session) => session.sessionRef)
                       "
-                      class="run-chat-recipients"
-                      :open="
-                        Boolean(selectedChatSessionRef || chatRecipients.length)
+                      :disabled="
+                        busy ||
+                        workMessages.busy.value ||
+                        checkingAttachments ||
+                        logicalChatLoading
                       "
+                      required
+                      @open="mentionDismissed = true"
+                      @update:model-value="setRecipients"
                     >
-                      <summary>
-                        {{
-                          selectedChatSessionRef || chatRecipients.length
-                            ? $t("runs.delivery.recipients", {
-                                count: addressedRecipients.length,
-                              })
-                            : $t("runs.delivery.everyone", {
-                                count: addressedRecipients.length,
-                              })
-                        }}
-                      </summary>
-                      <p
-                        v-if="defaultRecipientScope"
-                        class="run-chat-delivery-notice"
-                      >
-                        {{ $t("runs.delivery.perEmployeeSession") }}
-                      </p>
-                      <ul>
-                        <li
-                          v-for="session in addressedRecipients"
-                          :key="session.sessionRef"
-                          class="run-chat-recipient"
-                        >
-                          <ChatAvatar
-                            :name="session.title"
-                            :image-url="recipientAvatar(session.agentRef)"
-                          />
-                          {{ recipientLabel(session) }}
-                          <span v-if="session.paused">
-                            · {{ $t("runs.delivery.paused") }}</span
+                      <template #icon
+                        ><UsersRound :size="16" aria-hidden="true"
+                      /></template>
+                      <template #hint>
+                        <small v-if="hasRepeatedChatRecipients(participants)">{{
+                          $t("runs.delivery.perEmployeeSession")
+                        }}</small>
+                      </template>
+                      <template #option="{ option }">
+                        <ChatAvatar
+                          kind="agent"
+                          :entity-ref="option.session.agentRef"
+                          :name="option.session.title"
+                          :image-url="recipientAvatar(option.session.agentRef)"
+                        />
+                        <span>
+                          {{ option.label }}
+                          <small v-if="option.session.paused">
+                            · {{ $t("runs.delivery.paused") }}</small
                           >
-                          <span
+                          <small
                             v-if="
                               !workspaceSendBlocked &&
-                              workspaceFailures.has(session.sessionRef)
+                              workspaceFailures.has(option.ref)
                             "
                           >
-                            · {{ $t(workspaceSnapshotMessage) }}
-                          </span>
-                          <button
-                            v-if="
-                              !selectedChatSessionRef &&
-                              chatRecipients.length > 1
-                            "
-                            class="button button--ghost"
-                            type="button"
-                            @click="
-                              chatRecipients = chatRecipients.filter(
-                                (ref) => ref !== session.sessionRef,
-                              )
-                            "
+                            · {{ $t(workspaceSnapshotMessage) }}</small
                           >
-                            {{ $t("runs.delivery.removeRecipient") }}
-                          </button>
-                        </li>
-                      </ul>
-                      <button
-                        v-if="!selectedChatSessionRef && chatRecipients.length"
-                        class="button button--ghost"
-                        type="button"
-                        @click="chatRecipients = []"
-                      >
-                        {{ $t("runs.allSessions") }}
-                      </button>
-                    </details>
+                        </span>
+                      </template>
+                      <template #footer>
+                        <button
+                          v-if="
+                            chatRecipients.length &&
+                            participants.length <= broadcastSessionLimit
+                          "
+                          class="button button--ghost"
+                          type="button"
+                          @click="chatRecipients = []"
+                        >
+                          {{ $t("runs.allSessions") }}
+                        </button>
+                      </template>
+                    </ChatChoiceDropdown>
+                  </template>
+                  <template #suggestions>
                     <ul
                       v-if="mentionCandidates.length"
                       :id="mentionMenuId"
@@ -2787,15 +3329,19 @@ onBeforeUnmount(() => {
                         :key="candidate.sessionRef"
                       >
                         <button
-                          class="button button--ghost run-chat-recipient"
+                          class="run-chat-recipient"
+                          @mousedown.prevent
                           type="button"
                           @click="addRecipient(candidate.sessionRef)"
                         >
                           <ChatAvatar
+                            kind="agent"
+                            :entity-ref="candidate.agentRef"
                             :name="candidate.title"
                             :image-url="recipientAvatar(candidate.agentRef)"
                           />
-                          {{ recipientLabel(candidate) }}
+                          <span>{{ recipientLabel(candidate) }}</span>
+                          <small>{{ $t(`states.${candidate.state}`) }}</small>
                         </button>
                       </li>
                     </ul>
@@ -2886,42 +3432,55 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.resume") }}
                     </button>
                   </template>
-                  <template v-if="canDebug || !fullChat" #meta>
+                  <template
+                    v-if="attachmentStatusKey || canDebug || !fullChat"
+                    #meta
+                  >
+                    <p
+                      v-if="attachmentStatusKey"
+                      class="chat-composer__attachment-status"
+                      role="status"
+                    >
+                      {{ $t(attachmentStatusKey) }}
+                      <button
+                        v-if="
+                          attachmentStatusKey ===
+                            'runs.delivery.attachmentSessionPreparing' ||
+                          (!canDeliverWorkMessage && canRetryTurnAttachments)
+                        "
+                        type="button"
+                        class="button button--ghost"
+                        @click="retryAttachmentAccess++"
+                      >
+                        {{ $t("common.retry") }}
+                      </button>
+                    </p>
                     <button
                       v-if="!fullChat"
-                      class="button button--ghost"
+                      class="icon-button"
+                      :title="$t('runs.openFullChat')"
+                      :aria-label="$t('runs.openFullChat')"
                       type="button"
                       @click="openFullChat"
                     >
-                      {{ $t("runs.openFullChat") }}
+                      <Maximize2 :size="16" aria-hidden="true" />
                     </button>
-                    <label v-if="canDebug" class="run-chat-debug">
-                      <input v-model="debugMode" type="checkbox" />
-                      {{ $t("runs.debugMode") }}
-                    </label>
+                    <ChatDebugButton v-if="canDebug" v-model="debugMode" />
                   </template>
                   <template #attachments>
-                    <details
+                    <NewRunNotificationChannels
                       v-if="continuationNotificationChannels?.length"
                       :key="activityDraftContext()"
-                      class="run-chat-notifications"
-                    >
-                      <summary>
-                        <Bell :size="15" aria-hidden="true" />
-                        {{ $t("runs.notifications") }}
-                      </summary>
-                      <NewRunNotificationChannels
-                        :channels="continuationNotificationChannels"
-                        :model-value="selectedContinuationNotificationRefs"
-                        :base="notificationBase"
-                        :base-only="notificationBaseOnly"
-                        :disabled="busy"
-                        expanded
-                        @update:model-value="
-                          continuationNotificationRefs = $event
-                        "
-                      />
-                    </details>
+                      :channels="continuationNotificationChannels"
+                      :model-value="selectedContinuationNotificationRefs"
+                      :base="notificationBase"
+                      :base-only="notificationBaseOnly"
+                      :disabled="busy"
+                      chat
+                      @update:model-value="
+                        continuationNotificationRefs = $event
+                      "
+                    />
                     <AttachmentComposer
                       v-if="canAttachToTurn || activeAttachmentProject"
                       ref="turnAttachmentComposer"
@@ -2930,6 +3489,7 @@ onBeforeUnmount(() => {
                       :draft-context="activityDraftContext()"
                       compact
                       purpose="SESSION_TURN"
+                      :work-message="canDeliverWorkMessage"
                       :project-ref="
                         activeAttachmentProject ?? activityTarget?.projectRef
                       "
@@ -2942,43 +3502,6 @@ onBeforeUnmount(() => {
                       "
                       @change="turnAttachmentState = $event"
                     />
-                    <p
-                      v-if="
-                        !canDeliverWorkMessage &&
-                        !canAttachToTurn &&
-                        activityTarget?.projectRef &&
-                        canContinueDirectly
-                      "
-                      class="chat-composer__attachment-status"
-                      role="status"
-                    >
-                      {{ $t("runs.chatFilesUnavailable") }}
-                    </p>
-                    <p
-                      v-if="
-                        canDeliverWorkMessage &&
-                        attachmentAccess &&
-                        !canAttachDuringWork
-                      "
-                      class="chat-composer__attachment-status"
-                      role="status"
-                    >
-                      {{
-                        $t(
-                          waitingForAttachmentSession(attachmentAccess)
-                            ? "runs.delivery.attachmentSessionPreparing"
-                            : "runs.delivery.activeFilesUnavailable",
-                        )
-                      }}
-                      <button
-                        v-if="waitingForAttachmentSession(attachmentAccess)"
-                        type="button"
-                        class="button button--ghost"
-                        @click="retryAttachmentAccess++"
-                      >
-                        {{ $t("common.retry") }}
-                      </button>
-                    </p>
                     <ProblemNotice
                       v-if="attachmentPreflightProblem"
                       :problem="attachmentPreflightProblem"
@@ -3043,30 +3566,74 @@ onBeforeUnmount(() => {
 .run-page-chat :deep(.run-activity-drawer) {
   height: 100%;
 }
-.run-chat-recipients ul,
+
 .run-chat-mentions {
   display: grid;
   gap: 4px;
   margin: 4px 0;
   padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
-.run-chat-mentions {
-  max-height: 12rem;
-  overflow: auto;
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
 .run-chat-recipient {
-  --chat-avatar-size: 24px;
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--accent-soft);
+  color: var(--text);
   text-align: start;
+  overflow-wrap: anywhere;
+}
+.run-chat-mentions {
+  --chat-avatar-size: 32px;
+  max-height: clamp(5rem, 19dvh, 15rem);
+  margin: 0 0 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 -4px 14px rgb(0 0 0 / 6%);
+}
+.run-chat-mentions li {
+  min-width: 0;
 }
 .run-chat-mentions .run-chat-recipient {
   width: 100%;
+  min-height: 44px;
+  padding: 5px 8px;
+  gap: 10px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.run-chat-mentions .run-chat-recipient small {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.run-chat-mentions .run-chat-recipient:hover,
+.run-chat-mentions .run-chat-recipient:focus-visible {
+  background: var(--accent-soft);
+}
+.run-continuation :deep(.chat-composer__footer .button) {
+  padding: 4px 8px;
+  font-size: 0.81rem;
+}
+.run-continuation
+  :deep(.chat-composer__meta:has(.chat-composer__attachment-status)) {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.run-continuation :deep(.chat-composer__attachment-status) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 .run-chat-delivery-notice {
   margin: 0;
@@ -3083,11 +3650,13 @@ onBeforeUnmount(() => {
   gap: 8px;
   justify-content: space-between;
 }
-.run-chat-debug {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.8rem;
+.run-chat-actions--history {
+  flex-wrap: nowrap;
+}
+.run-chat-actions--history [role="status"] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .run-statuses,
 .run-statuses > span {
@@ -3124,6 +3693,169 @@ onBeforeUnmount(() => {
   flex: 1 0 480px;
   margin: 0 calc(var(--page-frame-gutter) * -1);
   overflow: hidden;
+}
+.run-page--chat {
+  container: run-chat-page / inline-size;
+}
+.run-page--chat :deep(.page-header),
+.run-chat-modal :deep(.modal__header) {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--border);
+}
+.run-chat-modal :deep(.modal__header) {
+  padding-bottom: 10px;
+}
+.run-page--chat :deep(.page-header h1),
+.run-chat-modal :deep(.modal__header h2) {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  font-size: 1.14rem;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.run-page--chat :deep(.page-header) {
+  flex-direction: row;
+  padding-block: 10px;
+}
+.run-page--chat :deep(.page-header__copy) {
+  flex: 1 1 0;
+}
+.run-page--chat :deep(.page-header__actions) {
+  display: flex;
+  width: auto;
+  max-width: calc(100% - 17rem);
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+.run-page--chat .run-chat-cancel {
+  color: var(--danger);
+}
+.run-page--chat .run-page-body {
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.run-page--chat .run-notices {
+  position: static;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  max-height: 22%;
+  padding-inline: var(--page-frame-gutter);
+  overflow-wrap: anywhere;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  transform: none;
+}
+.run-page--chat .run-notices > * {
+  margin: 0;
+}
+.run-page--chat .run-notices > .offline-banner {
+  padding-block: 8px;
+}
+.run-chat-modal :deep(.modal__body) {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.run-chat-modal :deep(.run-activity-drawer) {
+  height: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.run-chat-modal :deep(.modal) {
+  height: min(86dvh, 820px);
+}
+@container run-chat-page (max-width: 680px) {
+  /* В личном чате заголовок и состояние делят высоту иконок.
+     Для нескольких участников сохраняем отдельное место под выбор сессии. */
+  .run-page--chat.run-page--single :deep(.page-header) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    gap: 0 6px;
+  }
+  .run-page--chat.run-page--single :deep(.page-header > .chat-avatar) {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  .run-page--chat.run-page--single :deep(.page-header .page-header__copy) {
+    grid-area: 1 / 2 / 2 / 3;
+    align-self: end;
+  }
+  .run-page--chat.run-page--single :deep(.page-header h1) {
+    -webkit-line-clamp: 1;
+  }
+  .run-page--chat.run-page--single :deep(.page-header__actions) {
+    display: contents;
+  }
+  .run-page--chat.run-page--single
+    :deep(.page-header__actions > .status-badge) {
+    grid-area: 2 / 2 / 3 / 3;
+    place-self: start;
+    max-width: 100%;
+    background: transparent;
+    padding: 0;
+  }
+  .run-page--chat.run-page--single :deep(.page-header__actions > .icon-button) {
+    grid-row: 1 / 3;
+  }
+  .run-page--chat :deep(.page-header) {
+    flex-wrap: wrap;
+    gap: 5px 8px;
+    padding-block: 6px;
+  }
+  .run-page--chat :deep(.page-header__copy) {
+    flex-basis: 9rem;
+  }
+  .run-page--chat :deep(.page-header__actions) {
+    max-width: 100%;
+    justify-content: flex-start;
+    gap: 4px;
+  }
+  .run-page--chat :deep(.page-header__actions:has(.run-chat-sessions)) {
+    flex: 1 1 21rem;
+  }
+  .run-page--chat :deep(.run-chat-sessions) {
+    flex: 1 1 8rem;
+  }
+  .run-page--chat :deep(.run-chat-sessions select) {
+    flex: 1;
+    max-width: none;
+  }
+}
+@container run-chat-page (max-width: 450px) {
+  .run-page--chat :deep(.page-header__actions .status-badge) {
+    max-width: 32cqi;
+  }
+  .run-page--chat :deep(.page-header__actions .status-badge__label) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 520px) {
+  .run-chat-modal {
+    padding: 0;
+  }
+  .run-chat-modal :deep(.modal) {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .run-chat-modal :deep(.modal__header) {
+    padding: 8px 10px;
+  }
+  .run-page--chat :deep(.page-header h1) {
+    font-size: 1rem;
+  }
 }
 .run-notices {
   position: absolute;
@@ -3324,26 +4056,6 @@ onBeforeUnmount(() => {
 }
 .run-continuation > .button {
   justify-self: end;
-}
-.run-continuation .run-chat-notifications > summary:focus-visible {
-  outline-offset: 2px;
-}
-.run-chat-notifications {
-  inline-size: min(100%, 28rem);
-}
-.run-chat-notifications > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.run-chat-notifications > summary:hover {
-  background: var(--accent-soft);
-}
-.run-chat-notifications[open] > summary {
-  margin-bottom: 6px;
 }
 .run-page-body :deep(.modal--full .modal__body) {
   display: flex;

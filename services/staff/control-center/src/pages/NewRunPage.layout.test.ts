@@ -60,6 +60,22 @@ describe("NewRunPage layout", () => {
     expect(template).toContain('target="_blank"');
   });
 
+  it("убирает вложения только после подтверждения запуска в том же контексте", () => {
+    const submit = source.slice(
+      source.indexOf("async function submit()"),
+      source.indexOf("let loadGeneration"),
+    );
+    expect(submit.match(/clearInputFiles\(\)/g)).toHaveLength(1);
+    expect(submit).toMatch(
+      /await platform\.launch\(submission, key\);\s+if \(!current\(\)\) return;\s+clearInputFiles\(\);/,
+    );
+    const chat = template.slice(
+      template.indexOf('class="new-run-chat__attachments"'),
+    );
+    expect(chat).toContain("<AttachmentComposer");
+    expect(chat).not.toContain("filePickerOpen = true");
+  });
+
   it("держит черновик вложений при скрытом добавлении файлов", () => {
     expect(source).toContain('t("runs.chooseTargetBeforeFiles")');
     expect(template).toContain("attachmentEligibilityMessage");

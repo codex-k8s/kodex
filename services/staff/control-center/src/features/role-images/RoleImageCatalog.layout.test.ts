@@ -1,6 +1,24 @@
 import { readFileSync } from "node:fs";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { reactive, type Ref } from "vue";
+import { createI18n } from "vue-i18n";
+import { captureSetupState } from "@/test-utils/setup-harness";
+
+const mocks = vi.hoisted(() => ({
+  platform: {
+    agents: {},
+    roleEnvironments: {},
+    roleImageRecipes: {},
+    realtimeSnapshot: () => ({}),
+  },
+  store: {} as Record<string, unknown>,
+}));
+vi.mock("@/features/platform/store", () => ({
+  usePlatformStore: () => mocks.platform,
+}));
+vi.mock("./store", () => ({ useRoleImagesStore: () => mocks.store }));
+import RoleImageCatalog from "./RoleImageCatalog.vue";
 
 const catalog = readFileSync(
   new URL("./RoleImageCatalog.vue", import.meta.url),
@@ -16,6 +34,39 @@ const editor = readFileSync(
 );
 
 describe("каталог образов ИИ-сотрудников", () => {
+  it("после ошибки не показывает пустой каталог и блокирует повторную автоподгрузку", async () => {
+    const store = reactive({
+      catalog: () => [],
+      applySupportingCatalogSnapshot: vi.fn(),
+      projectNextPageToken: { project_1: "" },
+      problem: undefined as Error | undefined,
+      loadingCatalog: true,
+      loadingMore: false,
+    });
+    mocks.store = store;
+    const state = (await captureSetupState(
+      RoleImageCatalog,
+      (app) => app.use(createI18n({ legacy: false, locale: "ru" })),
+      { projectRef: "project_1" },
+    )) as { canLoadMore: Ref<boolean>; showEmpty: Ref<boolean> };
+    expect(state.showEmpty.value).toBe(false);
+    store.loadingCatalog = false;
+    store.problem = new Error("Unavailable");
+    expect(state.showEmpty.value).toBe(false);
+    store.problem = undefined;
+    expect(state.showEmpty.value).toBe(true);
+    store.projectNextPageToken.project_1 = "page_2";
+    expect(state.canLoadMore.value).toBe(true);
+    expect(state.showEmpty.value).toBe(false);
+    store.loadingMore = true;
+    expect(state.canLoadMore.value).toBe(false);
+    store.problem = new Error("Unavailable");
+    store.loadingMore = false;
+    expect(state.canLoadMore.value).toBe(false);
+    store.problem = undefined;
+    expect(state.canLoadMore.value).toBe(true);
+  });
+
   it("в минимальной таблице вмещает touch-действие44px с отступами и сохраняет прокрутку", () => {
     expect(catalog).toMatch(
       /\.role-image-catalog__table\s*\{[^}]*min-width: 980px;[^}]*table-layout: fixed;/s,
@@ -159,12 +210,6 @@ describe("каталог образов ИИ-сотрудников", () => {
     expect(editor).toContain('v-if="!buildsExpanded && builds.length > 5"');
     expect(editor).toContain("revisions.length > 5 ||");
     expect(editor).toContain("store.revisionNextPageToken[recipe.ref]");
-  });
-
-  it("после reload показывает persisted promotion, а не отсутствие artifact", () => {
-    expect(editor).toContain("const promotionEvidenceState = computed");
-    expect(editor).toContain("recipe.value?.promotedImageReady");
-    expect(editor).toContain(':state="promotionEvidenceState"');
   });
 
   it("предлагает диагностику последней неуспешной сборки рядом со статусом образа", () => {

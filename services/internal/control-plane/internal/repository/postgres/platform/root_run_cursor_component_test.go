@@ -427,7 +427,7 @@ func TestRootRunCursorComponent(t *testing.T) {
 	})
 	t.Run("work-message-file-preflight-and-delivery", func(t *testing.T) {
 		childLease := claimComponentExecution(t, ctx, service, worker, children[0].Ref, "root-cursor-file-recipient")
-		testWorkMessageAttachments(t, ctx, service, owner, worker, *root, children[0], lease, childLease, func() {
+		testWorkMessageAttachments(t, ctx, r, service, owner, worker, *root, children[0], lease, childLease, func() {
 			manager = *execute(command.ChangeAgentCapability, owner, "disable-file-capability",
 				command.AgentBindingInput{AgentRef: manager.Ref, BindingRef: "platform.artifact.manage", Enabled: false}, &manager.Version).Agent
 		})
@@ -480,6 +480,14 @@ func TestRootRunCursorComponent(t *testing.T) {
 				work[0].LatestRunRef != technicalRef || len(work[0].ExecutionRootRefs) != count ||
 				len(work[0].Sessions) != 1 || work[0].Sessions[0].SessionRef != independent.SessionRef {
 				t.Fatalf("logical work lost continuity across physical roots: count=%d err=%v", count, err)
+			}
+			active := ""
+			switch work[0].State {
+			case "RUNNING", "QUEUED", "CANCELLING", "WAITING_HUMAN":
+				active = technicalRef
+			}
+			if work[0].EarliestActiveRootRef != active {
+				t.Fatal("logical work did not distinguish its active execution from earlier history")
 			}
 		}
 		var reused *entity.Run

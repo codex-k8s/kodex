@@ -25,6 +25,15 @@ import (
 // TestRuntimeWebReadAuthorityComponent проверяет допуск через фактическую аренду, отзыв прав
 // инициатора, смену точной привязки окружения и журнал инструмента без содержимого.
 func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
+	for _, mode := range []string{runtimecontract.RuntimeWebAccessAllowlistReadOnly, runtimecontract.RuntimeWebAccessAllowlistFull, runtimecontract.RuntimeWebAccessFullPublic, runtimecontract.RuntimeWebAccessPublicReadOnly} {
+		t.Run(mode, func(t *testing.T) { checkWebReadMode(t, mode) })
+	}
+}
+
+// checkWebReadMode verifies current authorization, activity admission and revocation per mode.
+// checkWebReadMode проверяет права, запись действия и отзыв отдельно для каждого режима.
+func checkWebReadMode(t *testing.T, mode string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -49,17 +58,31 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	}
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Web read authority", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "web-read-agent", "Web read test")
+	managed := mode == runtimecontract.RuntimeWebAccessFullPublic
+	if managed {
+		agent = *execute(command.ChangeAgentCapability, owner, "workspace-files", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true}).Agent
+	}
 	base, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
 	if err != nil {
 		t.Fatal(err)
 	}
 	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
+	if managed {
+		policy.ManagedWorkspace = true
+		policy.Resources.WorkspacePermissions = &runtimecontract.RuntimeWorkspacePermissions{Read: true, Create: true}
+	}
 	policy.Network.WebAccess = runtimecontract.RuntimeWebAccess{
-		Mode: runtimecontract.RuntimeWebAccessAllowlistReadOnly,
+		Mode: mode,
 		Rules: []runtimecontract.RuntimeWebAccessRule{
 			{DomainPattern: "docs.example.com", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"GET"}},
 			{DomainPattern: "status.example.com", Protocol: runtimecontract.RuntimeWebProtocolHTTPS, Port: 443, HTTPMethods: []string{"HEAD"}},
 		},
+	}
+	var excluded error = errs.ErrForbidden
+	if mode == runtimecontract.RuntimeWebAccessFullPublic || mode == runtimecontract.RuntimeWebAccessPublicReadOnly {
+		policy.Network.WebAccess.ExcludedDomains = []string{"**.private.example.com"}
+		policy.Network.WebAccess.Rules = []runtimecontract.RuntimeWebAccessRule{}
+		excluded = nil
 	}
 	environment := execute(command.CreateRuntimeEnvironment, owner, "environment", nil, command.RuntimeEnvironmentInput{
 		ProjectRef: project.Ref, Name: "Bound web", ImageArtifactRef: base.Environment.CurrentVersion.Image.ArtifactRef, Policy: policy,
@@ -72,8 +95,12 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	permissions := []string{"agent.launch", "run.view"}
+	if managed {
+		permissions = append(permissions, "artifact.view", "artifact.download", "artifact.upload", "artifact.bind", "artifact.delete")
+	}
 	role := execute(command.CreateAccessRole, owner, "role", nil, command.AccessRoleInput{
-		Name: "Web read run author", PermissionKeys: []string{"agent.launch", "run.view"},
+		Name: "Web read run author", PermissionKeys: permissions,
 		AllowedScopes: []string{"PROJECT"}, ChangeComment: "Synthetic web owner proof",
 	}).AccessRole
 	readerGrant := execute(command.CreateAccessBinding, owner, "grant", nil, command.AccessBindingInput{
@@ -100,8 +127,10 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	}{
 		{"allowed", digest, allowedURL, authorizer, lease, nil},
 		{"response recheck", digest, allowedURL, authorizer, lease, nil},
-		{"wrong host", digest, "https://other.example.com/", authorizer, lease, errs.ErrForbidden},
-		{"GET excluded", digest, "https://status.example.com/", authorizer, lease, errs.ErrForbidden},
+		{"HTTP outside HTTPS rule", digest, "http://docs.example.com/", authorizer, lease, excluded},
+		{"excluded private subtree", digest, "https://a.private.example.com/", authorizer, lease, errs.ErrForbidden},
+		{"wrong host", digest, "https://other.example.com/", authorizer, lease, excluded},
+		{"GET excluded", digest, "https://status.example.com/", authorizer, lease, excluded},
 		{"ip literal", digest, "https://127.0.0.1/", authorizer, lease, errs.ErrInvalid},
 		{"wrong method authority", digest, allowedURL, worker, lease, errs.ErrForbidden},
 		{"browser actor", digest, allowedURL, owner, lease, errs.ErrForbidden},
@@ -124,12 +153,32 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	auditor := resolvedTestPrincipal(t, ctx, repository, port.ProofPrincipalInput{
 		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.tool-call.record",
 	}, "runtime-controller")
+	workspacePolicy := func(key string, want error) {
+		t.Helper()
+		if !managed {
+			return
+		}
+		_, err := service.Execute(ctx, command.Command{Kind: command.RecordRunToolCall, Principal: auditor, Mutation: value.Mutation{IdempotencyKey: "workspace-policy-" + key}, Payload: command.RunToolCallInput{LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_workspace_policy_" + key, Tool: runtimecontract.WorkspacePolicyTool, State: "RUNNING", Revision: 1, SafeParameters: map[string]any{}, CapabilityRef: runtimecontract.ArtifactCapability}})
+		if !errors.Is(err, want) {
+			t.Fatalf("workspace policy %s: want %v, got %v", key, want, err)
+		}
+	}
+	workspacePolicy("allowed", nil)
+	if managed {
+		policy := command.RunToolCallInput{
+			LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_workspace_policy_allowed",
+			Tool: runtimecontract.WorkspacePolicyTool, State: "SUCCEEDED", Revision: 2, SafeParameters: map[string]any{},
+			SafeResult: runtimecontract.WorkspacePolicyTool + ":completed", CapabilityRef: runtimecontract.ArtifactCapability,
+		}
+		runtimecontract.AddUserActivity(policy.SafeParameters, map[string]any{"request": "{}", "response": `{"maximum_files":100}`}, 4096)
+		execute(command.RecordRunToolCall, auditor, "workspace-policy-complete", nil, policy)
+	}
 	call := command.RunToolCallInput{
 		LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_public_web_component",
-		Tool: runtimecontract.PublicWebReadTool, State: "RUNNING", Revision: 1, SafeParameters: map[string]any{"method": "GET"},
+		Tool: runtimecontract.PublicWebReadTool, State: "RUNNING", Revision: 1, SafeParameters: runtimecontract.PublicWebParameters("https://search.example.org/search?q=example&token=private"),
 	}
 	started := execute(command.RecordRunToolCall, auditor, "tool-start", nil, call).Event
-	if started == nil || started.ToolCall == nil || len(started.ToolCall.SafeParameters) != 1 {
+	if started == nil || started.ToolCall == nil || len(started.ToolCall.SafeParameters) != 3 || started.ToolCall.SafeParameters["search"] != "example" {
 		t.Fatal("safe tool activity was not recorded")
 	}
 	call.Revision, call.State, call.SafeResult = 2, "SUCCEEDED", "private response"
@@ -137,12 +186,23 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 		Mutation: value.Mutation{IdempotencyKey: "web-read-unsafe-tool"}, Payload: call}); !errors.Is(err, errs.ErrInvalid) {
 		t.Fatalf("web response entered activity: %v", err)
 	}
-	call.SafeResult = ""
+	call.SafeResult = "text/html · 128 B"
 	execute(command.RecordRunToolCall, auditor, "tool-finish", nil, call)
 
 	execute(command.RevokeAccessBinding, owner, "revoke", &readerGrant.Version, command.AccessBindingInput{BindingRef: readerGrant.Ref})
+	workspacePolicy("revoked", errs.ErrForbidden)
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("response after permission revoke: %v", err)
+	}
+	if managed {
+		partial := execute(command.CreateAccessRole, owner, "partial-role", nil, command.AccessRoleInput{
+			Name: "Workspace uploader only", PermissionKeys: []string{"agent.launch", "run.view", "artifact.upload"}, AllowedScopes: []string{"PROJECT"}, ChangeComment: "Synthetic partial revoke",
+		}).AccessRole
+		limited := execute(command.CreateAccessBinding, owner, "partial-grant", nil, command.AccessBindingInput{
+			SubjectKind: "USER", SubjectRef: resolvedReader.ActorID, RoleVersionRef: partial.CurrentVersion.Ref, Scope: entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref},
+		}).AccessBinding
+		workspacePolicy("partial", errs.ErrForbidden)
+		execute(command.RevokeAccessBinding, owner, "partial-revoke", &limited.Version, command.AccessBindingInput{BindingRef: limited.Ref})
 	}
 	execute(command.CreateAccessBinding, owner, "regrant", nil, command.AccessBindingInput{
 		SubjectKind: "USER", SubjectRef: resolvedReader.ActorID, RoleVersionRef: role.CurrentVersion.Ref,
@@ -151,34 +211,37 @@ func TestRuntimeWebReadAuthorityComponent(t *testing.T) {
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); err != nil {
 		t.Fatalf("live execution after fresh grant: %v", err)
 	}
+	workspacePolicy("restored", nil)
 	execute(command.BindAgentRuntimeEnvironment, owner, "rebind", &bound.AgentVersion, command.RuntimeEnvironmentBindingInput{
 		AgentRef: agent.Ref, EnvironmentRef: base.Environment.Ref, VersionRef: base.Environment.CurrentVersion.Ref,
 	})
+	workspacePolicy("rebound", errs.ErrForbidden)
 	if err := service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, allowedURL); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("response after environment rebind: %v", err)
 	}
 }
 
-// webReadLeaseTrace observes the exact owner query and signals its first PostgreSQL backend
+// leaseReadTrace observes the exact owner query and signals its first PostgreSQL backend
 // so the test can prove a real waiter before committing the conflicting lease update.
-// webReadLeaseTrace наблюдает точный запрос владельца и передаёт идентификатор первого соединения
+// leaseReadTrace наблюдает точный запрос владельца и передаёт идентификатор первого соединения
 // PostgreSQL. Тест подтверждает ожидание блокировки до фиксации конкурирующего обновления аренды.
-type webReadLeaseTrace struct {
+type leaseReadTrace struct {
+	prefix              string
 	mu                  sync.Mutex
 	started             chan uint32
 	attempts, conflicts int
 }
 
-// webReadLeaseTraceKey tags the owner query context for exact serialization conflict accounting.
-// webReadLeaseTraceKey помечает контекст запроса владельца для точного подсчёта конфликтов сериализации.
-type webReadLeaseTraceKey struct{}
+// leaseReadTraceKey tags the owner query context for exact serialization conflict accounting.
+// leaseReadTraceKey помечает контекст запроса владельца для точного подсчёта конфликтов сериализации.
+type leaseReadTraceKey struct{}
 
-// TraceQueryStart tags the named web authority SQL and reports the first backend without
+// TraceQueryStart tags the selected authorization SQL and reports the first backend without
 // blocking the query; later authorization attempts are counted under the same mutex.
-// TraceQueryStart помечает именованный SQL веб-допуска и сообщает первое соединение без блокировки
+// TraceQueryStart помечает выбранный запрос проверки доступа и сообщает первое соединение без блокировки
 // запроса. Следующие попытки допуска учитываются под тем же мьютексом.
-func (trace *webReadLeaseTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if !strings.HasPrefix(data.SQL, "-- name: runtime_web_read__authority :one") {
+func (trace *leaseReadTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.HasPrefix(data.SQL, trace.prefix) {
 		return ctx
 	}
 	trace.mu.Lock()
@@ -187,13 +250,13 @@ func (trace *webReadLeaseTrace) TraceQueryStart(ctx context.Context, conn *pgx.C
 		trace.started <- conn.PgConn().PID()
 	}
 	trace.mu.Unlock()
-	return context.WithValue(ctx, webReadLeaseTraceKey{}, true)
+	return context.WithValue(ctx, leaseReadTraceKey{}, true)
 }
 
-// TraceQueryEnd counts only a serialization conflict from the named web authority SQL.
-// TraceQueryEnd учитывает только конфликт сериализации именованного SQL веб-допуска.
-func (trace *webReadLeaseTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if matched, _ := ctx.Value(webReadLeaseTraceKey{}).(bool); matched {
+// TraceQueryEnd counts only a serialization conflict from the selected authorization SQL.
+// TraceQueryEnd учитывает только конфликт сериализации выбранного запроса проверки доступа.
+func (trace *leaseReadTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if matched, _ := ctx.Value(leaseReadTraceKey{}).(bool); matched {
 		recordReadSerializationConflict(&trace.mu, &trace.conflicts, data.Err)
 	}
 }
@@ -208,22 +271,44 @@ func checkRuntimeWebReadLeaseUpdate(t *testing.T, parent context.Context, reposi
 	authorizer value.Principal, lease command.LeaseInput, digest, rawURL string, expiresIn time.Duration, want error,
 ) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-	defer cancel()
-	trace := &webReadLeaseTrace{started: make(chan uint32, 1)}
+	service, trace := tracedLeaseReader(t, parent, repository, "-- name: runtime_web_read__authority :one")
+	checkRuntimeLeaseUpdate(t, parent, repository, trace, lease, expiresIn, want, func(ctx context.Context) error {
+		return service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, rawURL)
+	})
+}
+
+// tracedLeaseReader isolates the PostgreSQL query observer from the lease writer and other tests.
+// tracedLeaseReader изолирует наблюдение за запросом PostgreSQL от продления аренды и других тестов.
+func tracedLeaseReader(t *testing.T, ctx context.Context, repository *Repository, prefix string) (*serviceplatform.Service, *leaseReadTrace) {
+	t.Helper()
+	trace := &leaseReadTrace{prefix: prefix}
 	config := repository.pool.Config()
 	config.ConnConfig.Tracer = trace
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
-		t.Fatal("create disposable web authorization connection pool")
+		t.Fatal("create disposable runtime authorization connection pool")
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	readRepository := *repository
 	readRepository.pool = pool
 	service, err := serviceplatform.New(&readRepository)
 	if err != nil {
-		t.Fatal("create disposable web authorization service")
+		t.Fatal("create disposable runtime authorization service")
 	}
+	return service, trace
+}
+
+// checkRuntimeLeaseUpdate forces one actual serialization failure and requires exactly one new
+// snapshot for the operation under test. The next check starts only after the previous one finishes.
+// checkRuntimeLeaseUpdate вызывает один реальный конфликт сериализации и требует ровно один новый
+// снимок для операции. Следующая проверка начинается после завершения предыдущей.
+func checkRuntimeLeaseUpdate(t *testing.T, parent context.Context, repository *Repository, trace *leaseReadTrace, lease command.LeaseInput, expiresIn time.Duration, want error, read func(context.Context) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	trace.mu.Lock()
+	trace.attempts, trace.conflicts, trace.started = 0, 0, make(chan uint32, 1)
+	trace.mu.Unlock()
 	update, err := repository.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal("begin disposable lease update")
@@ -240,7 +325,7 @@ func checkRuntimeWebReadLeaseUpdate(t *testing.T, parent context.Context, reposi
 	}()
 	var leaseID string
 	if err := update.QueryRow(ctx, queryAssistantLockedReadLeaseID, lease.LeaseRef).Scan(&leaseID); err != nil {
-		t.Fatal("resolve disposable web authorization lease")
+		t.Fatal("resolve disposable runtime authorization lease")
 	}
 	if _, err := update.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID, time.Now().UTC().Add(expiresIn)); err != nil {
 		t.Fatal("hold exact disposable lease update")
@@ -248,29 +333,29 @@ func checkRuntimeWebReadLeaseUpdate(t *testing.T, parent context.Context, reposi
 
 	completed := make(chan error, 1)
 	go func() {
-		completed <- service.AuthorizeRuntimeWebRead(ctx, authorizer, lease, digest, rawURL)
+		completed <- read(ctx)
 	}()
 	var pid uint32
 	select {
 	case pid = <-trace.started:
 	case <-ctx.Done():
-		t.Fatal("web authorization did not reach the lease check")
+		t.Fatal("runtime authorization did not reach the lease check")
 	}
 	wait := time.NewTicker(5 * time.Millisecond)
 	defer wait.Stop()
 	for {
 		var blocked bool
 		if err := repository.pool.QueryRow(ctx, queryWorkerGrantWaiting, pid).Scan(&blocked); err != nil {
-			t.Fatal("observe the blocked web authorization backend")
+			t.Fatal("observe the blocked runtime authorization backend")
 		}
 		if blocked {
 			break
 		}
 		select {
 		case result := <-completed:
-			t.Fatalf("web authorization did not wait for the lease update: %v", result)
+			t.Fatalf("runtime authorization did not wait for the lease update: %v", result)
 		case <-ctx.Done():
-			t.Fatal("web authorization did not wait for the lease update")
+			t.Fatal("runtime authorization did not wait for the lease update")
 		case <-wait.C:
 		}
 	}
@@ -280,14 +365,14 @@ func checkRuntimeWebReadLeaseUpdate(t *testing.T, parent context.Context, reposi
 	select {
 	case result := <-completed:
 		if !errors.Is(result, want) {
-			t.Fatalf("web authorization after committed lease update: want %v, got %v", want, result)
+			t.Fatalf("runtime authorization after committed lease update: want %v, got %v", want, result)
 		}
 	case <-ctx.Done():
-		t.Fatal("web authorization retry exceeded the request budget")
+		t.Fatal("runtime authorization retry exceeded the request budget")
 	}
 	trace.mu.Lock()
 	defer trace.mu.Unlock()
 	if trace.attempts != 2 || trace.conflicts != 1 {
-		t.Fatalf("web authorization snapshot retry: attempts=%d conflicts=%d", trace.attempts, trace.conflicts)
+		t.Fatalf("runtime authorization snapshot retry: attempts=%d conflicts=%d", trace.attempts, trace.conflicts)
 	}
 }

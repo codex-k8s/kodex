@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -101,5 +102,23 @@ func TestVFSNotScannedFilesRemainVisible(t *testing.T) {
 		if json.Unmarshal(recorder.Body.Bytes(), &page) != nil || len(page.Items) != 1 || page.Items[0].ScanState != "NOT_SCANNED" || !page.Items[0].Selectable || len(page.Items[0].NextActions) != 2 {
 			t.Fatal("scan truth or owner actions changed")
 		}
+	}
+}
+
+// TestResultFolderLiteralPath checks the gateway preserves URL characters and enum-like names.
+// TestResultFolderLiteralPath проверяет сохранение символов URL и имён, похожих на значения перечисления.
+func TestResultFolderLiteralPath(t *testing.T) {
+	client := &catalogRPCRecorder{response: &cp.ListVFSNodesResponse{}}
+	w := httptest.NewRecorder()
+	path := "/projects/prj_12345678/runs/run_12345678/workspace/results/dir:RUN_STATE_Сборка..2 +#%&"
+	catalogTestHandler(client).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/vfs/nodes?path="+url.QueryEscape(path), nil))
+	q, ok := client.request.(*cp.ListVFSNodesRequest)
+	if w.Code != http.StatusOK || !ok || q.Path != path {
+		t.Fatalf("literal path lost: %d %+v", w.Code, q)
+	}
+	value := map[string]any{"folderPath": "RUN_STATE_Сборка..2 +#%&", "fileName": "ARTIFACT_SOURCE_Отчёт.pdf"}
+	normalize(value)
+	if value["folderPath"] != "RUN_STATE_Сборка..2 +#%&" || value["fileName"] != "ARTIFACT_SOURCE_Отчёт.pdf" {
+		t.Fatal("literal name was normalized as an enum")
 	}
 }

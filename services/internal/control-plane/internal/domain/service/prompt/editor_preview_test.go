@@ -35,6 +35,26 @@ func TestEditorPreviewUsesPublicValuesAndTypedExamples(t *testing.T) {
 	}
 }
 
+// TestEditorPreviewLanguage keeps generated examples in the language selected by the editor.
+// TestEditorPreviewLanguage сверяет язык примеров с языком, выбранным в редакторе.
+func TestEditorPreviewLanguage(t *testing.T) {
+	const source = "{{ .task }} · {{ .automation.name }}"
+	for _, item := range []struct{ actor, project, want string }{
+		{"en", "ru", "Example task · Example automation"},
+		{"ru", "en", "Пример задачи · Пример автоматизации"},
+		{"", "ru", "Пример задачи · Пример автоматизации"},
+	} {
+		result, err := MaterializeEditorPreview(source, Snapshot{
+			TargetKind: TargetAgent, TargetRef: "agt_example", ProjectRef: "prj_example",
+			TemplateRef: "preview_example", TemplateDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(source))),
+			Locale: item.project, Variables: map[string]string{"user.locale": item.actor},
+		})
+		if err != nil || !result.Complete || result.EditorPreview != item.want {
+			t.Errorf("actor %q, project %q: preview %q, diagnostics %v, error %v", item.actor, item.project, result.EditorPreview, result.Diagnostics, err)
+		}
+	}
+}
+
 func TestEditorPreviewPreservesPermissionDenial(t *testing.T) {
 	text := "{{ .task }}"
 	owner := Snapshot{

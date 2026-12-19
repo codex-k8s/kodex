@@ -79,12 +79,41 @@ test("Avatar отклоняет тип, загружается, заменяет
   ).toBeVisible();
   expect(avatarMutations).toBe(beforeInvalid);
 
+  await page
+    .getByRole("button", { name: "Из библиотеки", exact: true })
+    .click();
+  const library = page.getByRole("dialog", { name: "Аватары сотрудников" });
+  await expect(library.getByRole("button", { name: /^Портрет / })).toHaveCount(
+    24,
+  );
+  const apply = library.getByRole("button", { name: "Применить", exact: true });
+  await expect(apply).toBeDisabled();
+  await library.getByRole("button", { name: "Случайный" }).click();
+  await expect(library.locator('[aria-pressed="true"]')).toHaveCount(1);
+  expect(avatarMutations).toBe(beforeInvalid);
+  const presetUpload = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      new URL(response.url()).pathname ===
+        `/api/v1/projects/${project.ref}/agents/${agent.ref}/avatar`,
+  );
+  await apply.click();
+  const presetResponse = await presetUpload;
+  expect(presetResponse.status()).toBe(200);
+  const preset = (await presetResponse.json()) as Agent;
+  const presetRef = exactAvatarArtifactRef(preset);
+  await expect(page.locator(".profile-panel__identity img")).toHaveAttribute(
+    "src",
+    preset.avatar?.contentPath ?? "",
+  );
+
   agent = await uploadAvatar(page, project.ref, agent.ref, {
     name: "avatar-tiny.png",
     mimeType: "image/png",
     buffer: tinyPNG,
   });
   const firstArtifactRef = exactAvatarArtifactRef(agent);
+  expect(firstArtifactRef).not.toBe(presetRef);
 
   agent = await uploadAvatar(page, project.ref, agent.ref, logoPath);
   const secondArtifactRef = exactAvatarArtifactRef(agent);
@@ -121,7 +150,10 @@ test("Avatar отклоняет тип, загружается, заменяет
   expect(agent.avatar).toMatchObject({ source: "FALLBACK" });
   expect(agent.avatar?.artifactRef).toBeUndefined();
   await expect(
-    page.getByText("Используются инициалы", { exact: true }),
+    page.locator(".profile-panel__identity .chat-avatar__default"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Аватар по умолчанию", { exact: true }),
   ).toBeVisible();
 });
 

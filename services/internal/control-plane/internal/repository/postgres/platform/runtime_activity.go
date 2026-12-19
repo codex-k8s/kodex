@@ -191,7 +191,7 @@ func attachToolCallActivity(ctx context.Context, tx pgx.Tx, current scope, event
 		actor.Name, asJSON(call), event.Ref); err != nil {
 		return errs.ErrUnavailable
 	}
-	if _, err := tx.Exec(ctx, queryRuntimeRecordtoolcallUpdateOutbox, current.organizationID, asJSON(call), event.Ref); err != nil {
+	if _, err := tx.Exec(ctx, queryRuntimeRecordtoolcallUpdateOutbox, current.organizationID, asJSON(toolNotification(call)), event.Ref); err != nil {
 		return errs.ErrUnavailable
 	}
 	event.Actor, event.MessageKind, event.ToolCall = actor, "TOOL_CALL", call

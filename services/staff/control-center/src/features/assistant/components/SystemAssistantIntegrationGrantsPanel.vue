@@ -304,6 +304,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="system-integration-grants">
     <p>{{ t("assistant.settings.integrationsHelp") }}</p>
+    <p>{{ t("runtime.integrationNetworkHelp") }}</p>
     <label
       ><span>{{ t("integrations.connections") }}</span>
       <AsyncEntityPicker

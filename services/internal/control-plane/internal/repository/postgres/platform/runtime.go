@@ -240,7 +240,7 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 	filePurpose := ""
 	if runtimecontract.IsRuntimeFileTool(payload.Tool) {
 		filePurpose, _ = payload.SafeParameters["purpose"].(string)
-		if len(payload.SafeParameters) != 1 || !contains([]string{runtimecontract.FilePurposeProject, runtimecontract.FilePurposeRunResult, runtimecontract.FilePurposeSkill, runtimecontract.FilePurposeWorkspaceInput}, filePurpose) ||
+		if len(commonToolParameters(payload.SafeParameters)) != 1 || !contains([]string{runtimecontract.FilePurposeProject, runtimecontract.FilePurposeRunResult, runtimecontract.FilePurposeSkill, runtimecontract.FilePurposeWorkspaceInput}, filePurpose) ||
 			!strings.HasPrefix(payload.GrantRef, "vfc_") || payload.CapabilityRef != "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
@@ -251,10 +251,15 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 	}
 	var actorRef, actorName string
 	var systemAssistant, eligibleConfigurationAssistant, grantAllowed bool
+	detail, _ := payload.SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	grantVersion, _ := detail["grantVersion"].(string)
+	connectionVersion, _ := detail["connectionVersion"].(string)
+	connectionRef, _ := payload.SafeParameters["connection_ref"].(string)
 	if err := tx.QueryRow(ctx, queryRuntimeRecordtoolcallSelectActorAndGrant, pgx.StrictNamedArgs{
 		"organization_id": scope.organizationID, "node_id": lease["nodeID"], "generation": payload.Generation,
 		"grant_ref": payload.GrantRef, "capability_ref": payload.CapabilityRef,
 		"tool": payload.Tool, "purpose": filePurpose,
+		"activity_grant_version": grantVersion, "activity_connection_version": connectionVersion, "activity_connection_ref": connectionRef,
 	}).Scan(&actorRef, &actorName, &systemAssistant, &eligibleConfigurationAssistant, &grantAllowed); errors.Is(err, pgx.ErrNoRows) {
 		return commandOutcome{}, errs.ErrNotFound
 	} else if err != nil {
@@ -266,7 +271,7 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	if payload.Tool == runtimecontract.WorkspacePolicyTool {
-		if len(payload.SafeParameters) != 0 || payload.GrantRef != "" {
+		if len(commonToolParameters(payload.SafeParameters)) != 0 || payload.GrantRef != "" {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if err := repository.requireRuntimeArtifactWrite(ctx, tx, scope, lease); err != nil {
@@ -325,13 +330,18 @@ func (repository *Repository) recordRunToolCall(ctx context.Context, tx pgx.Tx, 
 // serialization сохраняет прежнее asJSON поведение.
 func validToolCallProjection(input command.RunToolCallInput) bool {
 	if input.Tool == runtimecontract.PublicWebReadTool &&
-		(len(input.SafeParameters) != 1 || input.SafeParameters["method"] != runtimecontract.RuntimeHTTPMethodGet ||
-			input.CapabilityRef != "" || input.GrantRef != "" || input.SafeResult != "") {
+		(!runtimecontract.ValidPublicWebActivity(commonToolParameters(input.SafeParameters), input.SafeResult) ||
+			input.CapabilityRef != "" || input.GrantRef != "") {
 		return false
 	}
 	if input.Tool == runtimecontract.ExecutionSnapshotTool &&
-		(len(input.SafeParameters) != 0 || input.CapabilityRef != "" || input.GrantRef != "") {
+		(len(commonToolParameters(input.SafeParameters)) != 0 || input.CapabilityRef != "" || input.GrantRef != "") {
 		return false
+	}
+	if input.Tool == runtimecontract.ExecutionSnapshotTool || input.Tool == runtimecontract.WorkspacePolicyTool {
+		if detail, ok := input.SafeParameters[runtimecontract.UserActivityKey].(map[string]any); ok && (input.Revision != 2 || detail["request"] != "{}") {
+			return false
+		}
 	}
 	if len(input.CallRef) < 8 || len(input.CallRef) > 96 || len(input.Tool) < 1 || len(input.Tool) > 120 ||
 		!validToolActivityLifecycle(input.State, input.Revision, input.SafeResult, input.DurationMS) || input.DurationMS < 0 || input.DurationMS > 86_400_000 ||
@@ -339,7 +349,7 @@ func validToolCallProjection(input command.RunToolCallInput) bool {
 		len(asJSON(input.SafeParameters)) > 4096 {
 		return false
 	}
-	return !containsSensitiveToolKey(input.SafeParameters)
+	return !containsSensitiveToolKey(input.SafeParameters) && validActivityDetails(input)
 }
 
 // containsSensitiveToolKey recurses only through map[string]any and []any, lowercases keys after
@@ -433,7 +443,9 @@ func toolCapabilityMatches(tool, capability string, integration, configurationAs
 // values; до claim output выполняются свежие eligibility и materialization.
 type claimableExecution struct {
 	schedulingFits, schedulingPossible bool
-	workMessagePump                    bool
+	preparationFits, schedulingBlocked bool
+	schedulingSummary                  string
+	workMessagePump, staleDefaultImage bool
 
 	nodeID, nodeRef, runID, runRef, rootRunID, rootRunRef, projectID, projectRef                 string
 	initiatorRef, initiatorName, organizationRef, organizationName, projectName                  string
@@ -553,7 +565,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 	}
 	rows, err := tx.Query(ctx, queryRuntimeClaimExecutionSelectClaimableAgentExecutions,
 		scope.organizationID, queryLimit, repository.roleImages.RoleRuntimeContractRevision,
-		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON)
+		repository.roleImages.RoleRuntimeContractSHA256, repository.roleImages.WorkspaceStorageProfile, capacityJSON, repository.roleImages.DefaultImageDigest)
 	if err != nil {
 		return commandOutcome{}, fmt.Errorf("select claimable executions: %v: %w", err, errs.ErrUnavailable)
 	}
@@ -583,7 +595,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.roleDefinitionID, &candidate.roleDefinitionRef, &candidate.roleImageRecipeID,
 			&candidate.roleImageRecipeRef, &candidate.roleImageArtifactID, &candidate.roleImageArtifactRef,
 			&candidate.roleImageRecipeGeneration,
-			&candidate.imageReference, &candidate.imageManifestDigest,
+			&candidate.imageReference, &candidate.imageManifestDigest, &candidate.staleDefaultImage,
 			&candidate.roleRuntimeContractRevision, &candidate.roleRuntimeContractSHA256,
 			&candidate.runtimeConfigID, &candidate.runtimeConfigRef, &candidate.runtimeConfigVersion, &candidate.runtimeConfigDigest,
 			&candidate.providerPolicyID, &candidate.providerPolicyRef, &candidate.providerPolicyVersion, &candidate.providerPolicyDigest, &candidate.providerPolicyMode,
@@ -593,7 +605,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			&candidate.rawEnvironmentValues, &candidate.rawSecretProjections, &candidate.rawEnvironmentTools,
 			&candidate.managedWorkspace, &candidate.rawResourcePolicy, &candidate.rawVolumePolicy, &candidate.rawNetworkPolicy, &candidate.rawKubernetesAccessProfile,
 			&candidate.resourcesDigest, &candidate.volumesDigest, &candidate.networkDigest, &candidate.rbacDigest,
-			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.workMessagePump); err != nil {
+			&candidate.schedulingFits, &candidate.schedulingPossible, &candidate.schedulingSummary, &candidate.preparationFits, &candidate.schedulingBlocked, &candidate.workMessagePump); err != nil {
 			return commandOutcome{}, fmt.Errorf("scan claimable execution: %v: %w", err, errs.ErrUnavailable)
 		}
 		claimable = append(claimable, candidate)
@@ -642,11 +654,17 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		if failedRoots[candidate.rootRunID] {
 			continue
 		}
-		if !candidate.schedulingFits {
-			reason := "i18n:RUNTIME_WAITING_CAPACITY"
+		// Временный Pod может занять последнее место, пока загружается образ.
+		// Продлеваем только подготовку. Для аренды всегда нужна полная ёмкость.
+		probeOnly := payload.ImagePreparationSupported && payload.ImagePreparationScheduling && candidate.preparationFits &&
+			(payload.ImagePreparation == nil || payload.ImagePreparation.Failure != "")
+		if !candidate.schedulingFits && !probeOnly {
+			reason, err := repository.capacityWaitSummary(ctx, tx, scope, candidate, payload)
+			if err != nil {
+				return commandOutcome{}, err
+			}
 			queueReason := "WAITING_RESOURCES"
 			if !candidate.schedulingPossible {
-				reason = "i18n:RUNTIME_REQUEST_EXCEEDS_CAPACITY"
 				queueReason = "REQUEST_EXCEEDS_CAPACITY"
 			}
 			var changed bool
@@ -655,7 +673,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, errs.ErrUnavailable
 			}
 			if changed {
-				if _, err := repository.emitRunEvent(ctx, tx, scope, candidate.projectID, candidate.rootRunID, candidate.nodeRef, "NODE_STATE_CHANGED", candidate.nodeRef, "", "", "", reason, queueRunState, "QUEUED"); err != nil {
+				if err := repository.emitPreparationProgress(ctx, tx, scope, candidate, reason, queueRunState); err != nil {
 					return commandOutcome{}, err
 				}
 				capacityWaitingChanged = true
@@ -711,6 +729,10 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		eligibilityStage := "provider_profile"
 		candidateClaimed := false
 		_, candidateErr := func(tx pgx.Tx) (commandOutcome, error) {
+			if candidate.staleDefaultImage {
+				eligibilityStage = "default_role_image"
+				return commandOutcome{}, errs.ErrConflict
+			}
 			var originAllowed bool
 			if err := tx.QueryRow(ctx, queryWorkflowLaunchClaimOrigin, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "root_run_id": candidate.rootRunID}).Scan(&originAllowed); err != nil {
 				return commandOutcome{}, errs.ErrUnavailable
@@ -719,6 +741,17 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				return commandOutcome{}, errs.ErrForbidden
 			}
 			if err := repository.validateRequiredWorkflowAuthorities(ctx, tx, scope, candidate.rootRunID); err != nil {
+				return commandOutcome{}, err
+			}
+			if uint64(candidate.roleRuntimeContractRevision) != repository.roleImages.RoleRuntimeContractRevision || candidate.roleRuntimeContractSHA256 != repository.roleImages.RoleRuntimeContractSHA256 {
+				eligibilityStage = "recipe_refresh"
+				changed, err := repository.refreshQueuedImage(ctx, tx, scope, candidate)
+				if changed && err == nil {
+					capacityWaitingChanged = true
+					if firstRunRef == "" {
+						firstProjectID, firstProjectRef, firstRunRef = candidate.projectID, candidate.projectRef, candidate.runRef
+					}
+				}
 				return commandOutcome{}, err
 			}
 			runtimeProvider, modelProvider, err := repository.runtimeProviderSelection(candidate.provider, candidate.model)
@@ -993,7 +1026,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				SessionContinuation: continuation,
 			}
 			eligibilityStage = "prompt_context"
-			if err := repository.hydrateRuntimePromptContext(ctx, tx, scope, nodeRef, &promptSnapshot); err != nil {
+			if err := repository.hydrateRuntimePromptContext(ctx, tx, scope, nodeRef, &promptSnapshot, environmentPolicy, len(delegationTargets)); err != nil {
 				return commandOutcome{}, err
 			}
 			targetKind = promptSnapshot.TargetKind
@@ -1018,7 +1051,11 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				}
 			}
 			eligibilityStage = "prompt_materialization"
-			materializedPrompt, err := promptservice.Materialize(instructions, promptservice.FromSnapshot(promptSnapshot))
+			promptSnapshot.TemplateContent, err = promptservice.FirstMessageTemplate(promptSnapshot.TemplateContent)
+			if err != nil {
+				return commandOutcome{}, errs.ErrConflict
+			}
+			materializedPrompt, err := promptservice.Materialize(promptSnapshot.TemplateContent, promptservice.FromSnapshot(promptSnapshot))
 			if err != nil || !materializedPrompt.Complete {
 				return commandOutcome{}, errs.ErrConflict
 			}
@@ -1086,7 +1123,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			var preparedImages *runtimecontract.RuntimeImagePreparationObservation
 			if projectRef != "" && runtimeAssistantScope(stableKey) == runtimecontract.AssistantScopeNone {
 				eligibilityStage = "image_preparation"
-				decision, err := repository.decideRuntimeImagePreparation(ctx, tx, scope, candidate, workspaceBinding, payload)
+				decision, err := repository.decideRuntimeImagePreparation(ctx, tx, scope, candidate, workspaceBinding, payload, environmentPolicy.Resources.ImagePreparationSeconds)
 				if err != nil {
 					return commandOutcome{}, err
 				}
@@ -1101,7 +1138,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 					return commandOutcome{}, nil
 				}
 				if decision.waiting {
-					changed, err := repository.recordRuntimeImagePreparationWaiting(ctx, tx, scope, candidate)
+					changed, err := repository.recordRuntimeImagePreparationWaiting(ctx, tx, scope, candidate, decision.schedulingBlocked)
 					if err != nil {
 						return commandOutcome{}, err
 					}
@@ -1113,6 +1150,9 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 					return commandOutcome{}, nil
 				}
 				preparedImages = decision.observed
+			}
+			if !candidate.schedulingFits {
+				return commandOutcome{}, errs.ErrUnavailable
 			}
 			// Pending workspace preparation commits without a lease. Arm clocks only
 			// on the path that commits the revision and lease together.
@@ -1357,7 +1397,12 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		}
 		slog.WarnContext(ctx, runtimeCandidateEligibilityDiagnosticMessage, "safe_stage", eligibilityStage,
 			"error_class", runtimeEligibilityErrorClass(candidateErr), runtimeEligibilityReasonAttribute, runtimeEligibilityReason(candidateErr), "run_ref", candidate.runRef, "node_ref", candidate.nodeRef)
-		if err := repository.failRuntimeCandidateGraph(ctx, tx, scope, input, candidate); err != nil {
+		if eligibilityStage == "recipe_refresh" {
+			err = repository.failRuntimeGraph(ctx, tx, scope, input, candidate, runtimeRecipeRefreshFailed, "i18n:"+runtimeRecipeRefreshFailed)
+		} else {
+			err = repository.failRuntimeCandidateGraph(ctx, tx, scope, input, candidate)
+		}
+		if err != nil {
 			return commandOutcome{}, err
 		}
 		if firstRunRef == "" {
@@ -2002,14 +2047,12 @@ func decodeStoredRuntimeEnvironment(rawValues, rawSecrets []byte, values *[]runt
 	return nil
 }
 
-// lease reads the exact tenant/lease projection with optional row locking and checks fence hash,
-// generation, CLAIMED state and application-clock expiry. Any read error maps to NotFound; only
-// now strictly after expiry is rejected. It returns internal locators without checking fresh root
-// authority, deadline or workload ownership here.
-// lease читает точную tenant/lease projection с необязательной блокировкой строки и сверяет fence
-// hash, generation, CLAIMED state и expiry по часам приложения. Любая read error даёт NotFound;
-// отклоняется лишь now строго после expiry. Возвращает внутренние locators без проверки свежих
-// root authority, deadline либо workload ownership здесь.
+// lease checks the exact tenant, fence, generation, CLAIMED state and expiry. Only a missing row
+// maps to NotFound. A serialization conflict on renewal is unavailable, with a safe marker for
+// callers that can retry the whole read after a proven rollback.
+// lease проверяет организацию, ограждение, поколение, состояние CLAIMED и срок. Только отсутствие
+// строки даёт NotFound. Конфликт с продлением означает недоступность и помечается для тех путей,
+// где можно повторить всё чтение после подтверждённого отката.
 func (repository *Repository) lease(ctx context.Context, tx pgx.Tx, scope scope, payload command.LeaseInput, lock bool) (map[string]any, error) {
 	leaseQuery := queryRuntimeLeaseSelectRuntimeLeasesOrganizationIdRef
 	if lock {
@@ -2019,8 +2062,11 @@ func (repository *Repository) lease(ctx context.Context, tx pgx.Tx, scope scope,
 	var generation int64
 	var expiresAt time.Time
 	err := tx.QueryRow(ctx, leaseQuery, scope.organizationID, payload.LeaseRef).Scan(&leaseID, &runID, &nodeID, &rootRunID, &projectID, &projectRef, &runRef, &nodeRef, &storedDigest, &generation, &state, &expiresAt, &turnRef, &runtimeRevisionID)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) && !accessInfrastructureFailure(err) {
 		return nil, errs.ErrNotFound
+	}
+	if err != nil {
+		return nil, assistantLockedReadError(err, errs.ErrUnavailable)
 	}
 	digest := sha256.Sum256([]byte(payload.Fence))
 	if storedDigest != hex.EncodeToString(digest[:]) || generation != payload.Generation || state != "CLAIMED" || time.Now().After(expiresAt) {
@@ -2068,6 +2114,10 @@ func (repository *Repository) reportProgress(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
+	evidence, err := controllerTiming(payload)
+	if err != nil {
+		return commandOutcome{}, err
+	}
 	if payload.ModelMeasurement != nil {
 		return repository.reportModelMeasurement(ctx, tx, scope, payload, lease)
 	}
@@ -2105,7 +2155,7 @@ func (repository *Repository) reportProgress(ctx context.Context, tx pgx.Tx, sco
 	if _, err := tx.Exec(ctx, queryRuntimeReportprogressUpdateRunNodesProgressSummaryVersion, lease["nodeID"], progress); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
-	event, err := repository.emitRunEventWithActivity(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_PROGRESS", stringMap(lease, "nodeRef"), "", "", "", nil, payload.Message, progress, "RUNNING", "RUNNING")
+	event, err := repository.emitRunEventWithBinding(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), stringMap(lease, "nodeRef"), "TURN_PROGRESS", stringMap(lease, "nodeRef"), "", "", "", nil, payload.Message, progress, "RUNNING", "RUNNING", "", evidence...)
 	if err != nil {
 		return commandOutcome{}, err
 	}
@@ -2180,6 +2230,14 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			payload.Artifacts = nil
 		}
 	}
+	if len(payload.Artifacts) > 0 && payload.PublicationRefusal != "" {
+		payload.Artifacts = nil
+		if payload.Success {
+			payload.Success = false
+			payload.SafeErrorCode = payload.PublicationRefusal
+			payload.ResultSummary = "i18n:" + payload.PublicationRefusal
+		}
+	}
 	nodeState, runState := "SUCCEEDED", "RUNNING"
 	if !payload.Success {
 		nodeState, runState = "FAILED", "FAILED"
@@ -2217,13 +2275,13 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	for _, artifact := range payload.Artifacts {
 		projectID := stringMap(lease, "projectID")
 		prepared, preparedErr := preparedArtifact(artifact)
-		if preparedErr != nil || len(payload.Artifacts) > 16 ||
+		if preparedErr != nil || len(payload.Artifacts) > runtimecontract.MaximumCompletionFiles ||
 			artifact.FileName == "" || safeFileName(artifact.FileName) != artifact.FileName ||
-			artifact.SizeBytes < 0 || artifact.SizeBytes > 1<<20 {
+			artifact.SizeBytes <= 0 || artifact.SizeBytes > runtimecontract.MaximumCompletionFileBytes {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		artifactBytes += artifact.SizeBytes
-		if artifactBytes > maximumArtifactBytes {
+		if artifactBytes > runtimecontract.MaximumCompletionTotalBytes {
 			return commandOutcome{}, errs.ErrInvalid
 		}
 		if prepared.ObjectKey != artifactObjectKey(scope.organizationRef, scope.actorRef, stringMap(lease, "projectRef"), prepared.Ref, prepared.Digest) {
@@ -2240,6 +2298,11 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			artifact.FileName, prepared.MediaType, artifact.SizeBytes, prepared.Digest,
 			prepared.ScanState, receiptRef, prepared.PreviewState).Scan(&artifactID); err != nil {
 			return commandOutcome{}, mapWriteError(err)
+		}
+		if artifact.FolderPath != "" {
+			if _, err := tx.Exec(ctx, queryVFSResultFileCreate, artifactID, artifact.FolderPath); err != nil {
+				return commandOutcome{}, mapWriteError(err)
+			}
 		}
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionInsertArtifactContentArtifactId,
 			artifactID, prepared.ObjectKey, prepared.ObjectVersion, prepared.ObjectETag,

@@ -371,6 +371,39 @@ describe("очередь в списке запусков", () => {
     expect(html).toContain("Запуск начнётся автоматически");
     expect(html).not.toContain("WAITING_RESOURCES");
   });
+  it.each([
+    [
+      "ru",
+      "Исполнение начнётся автоматически",
+      "Не удалось обновить образ окружения",
+    ],
+    [
+      "en",
+      "Execution will start automatically",
+      "Could not update the environment image",
+    ],
+  ])(
+    "при ошибке обновления заменяет ожидание причиной отказа (%s)",
+    async (locale, waiting, error) => {
+      const queued = fixture({
+        state: "QUEUED",
+        queueReason: "PREPARING_IMAGES",
+      });
+      expect(await render(queued, locale)).toContain(waiting);
+      const failed = await render(
+        {
+          ...queued,
+          state: "FAILED",
+          currentActivity: "i18n:RUNTIME_PREPARING_IMAGES",
+          safeErrorCode: "RUNTIME_RECIPE_REFRESH_FAILED",
+        },
+        locale,
+      );
+      expect(failed).toContain(error);
+      expect(failed).not.toContain(waiting);
+      expect(failed).not.toContain("RUNTIME_RECIPE_REFRESH_FAILED");
+    },
+  );
   it("не сохраняет ожидание после отмены", async () => {
     const html = await render(
       fixture({ state: "CANCELLED", queueReason: "WAITING_RESOURCES" }),

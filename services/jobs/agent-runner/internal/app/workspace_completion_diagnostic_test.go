@@ -137,7 +137,7 @@ func TestWorkspaceArtifactCollectionReportsActualFileGuards(t *testing.T) {
 			if err != nil {
 				t.Fatal("prepare rejected artifact inode")
 			}
-			artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "synthetic result")
+			artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "synthetic result")
 			var guard *completionArtifactDenial
 			if len(artifacts) != 0 || !errors.As(err, &guard) || guard.reason != want || strings.Contains(err.Error(), "PRIVATE_") {
 				t.Fatal("actual artifact guard lost its closed reason or disclosed private content")
@@ -162,7 +162,7 @@ func TestWorkspaceCompletionArtifactCollectionDenialIsObserved(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		calls++
 		var payload runtimecontract.RunnerCompletionRequest
-		if json.NewDecoder(request.Body).Decode(&payload) != nil || payload.Validate() != nil || payload.Success ||
+		if readTestCompletion(request.Body, &payload) != nil || payload.Validate() != nil || payload.Success ||
 			payload.SafeErrorCode != "RUNTIME_ARTIFACT_INVALID" || payload.Usage != result.Usage || len(payload.Artifacts) != 0 {
 			t.Error("artifact collection changed the failed completion or usage")
 		}

@@ -1,5 +1,6 @@
 """Герметичные профили runner: OCI fixtures без Docker, downloads и кластера."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -125,10 +126,39 @@ class BuildLocalRunnerProfile(unittest.TestCase):
                              for c in self.calls()))
         return result
 
+    def test_catalog_uses_verified_runner_pin_and_original_git_blob(self):
+        result = self.run_builder()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pin = self.state / "agent-runner-source.json"
+        metadata = json.loads(pin.read_text())
+        self.assertEqual(metadata["imageDigest"], (self.state / "agent-runner-image").read_text().strip().split("@")[1])
+        self.assertEqual(metadata["target"], "local-runtime")
+        dockerfile = self.source / "services/jobs/agent-runner/Dockerfile"
+        original = dockerfile.read_bytes()
+        dockerfile.write_bytes(b"FROM unexpected AS local-runtime\\n")
+
+        def projection(*options, digest=metadata["imageDigest"]):
+            return json.loads(subprocess.check_output(
+                ["python3", "-B", str(ROOT / "tools/release/role-base-source.py"), "--source-root", str(self.source),
+                 "--image-digest", digest, *options], env=self.env, timeout=15))
+
+        local = ["--local-pin", str(pin)]
+        snapshot = projection(*local)["baseDockerfile"]
+        self.assertEqual(snapshot["dockerfile"].encode(), original)
+        self.assertEqual(snapshot["dockerfileSha256"], hashlib.sha256(original).hexdigest())
+        self.assertEqual(projection(*local, digest="sha256:" + "1" * 64), {})
+        pin.chmod(0o644)
+        self.assertEqual(projection(*local), {})
+        release = ["--revision", metadata["sourceRevision"]]
+        self.assertEqual(projection(*release)["baseDockerfile"]["target"], "default-runtime")
+        self.assertEqual(projection(*release, "--dockerfile-sha256", "0" * 64), {})
+        self.assertEqual(projection("--revision", "0" * 40), {})
+
     def test_build_only_qualifies_full_oci_without_import_or_installed_pin(self):
         result = self.run_builder('--build-only', '--image-profile', 'full')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((self.state / 'agent-runner-image').exists())
+        self.assertFalse((self.state / 'agent-runner-source.json').exists())
         self.assertFalse(any(call['name'] == 'import-local-image.sh' for call in self.calls()))
         self.assertEqual(len(list((self.state / 'cache').glob('*.provenance.json'))), 1)
         self.assertIn('LOCAL_OCI_BUILD_ONLY', result.stdout)

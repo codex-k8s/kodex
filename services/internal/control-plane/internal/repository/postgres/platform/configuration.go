@@ -1471,12 +1471,17 @@ func (repository *Repository) addAssistantTurnWithAttachmentPolicy(ctx context.C
 	if err := tx.QueryRow(ctx, queryConfigurationAddassistantturncommandSelectSessionsId, sessionID).Scan(&turnNumber); err != nil {
 		return commandOutcome{}, fmt.Errorf("lock system assistant session: %w", errs.ErrUnavailable)
 	}
+	if reuseAttachmentSnapshot {
+		if err := checkLockedContinuationSession(ctx, tx, scope.organizationID, sessionID); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	runRef, _ := newRef("run")
 	var runID string
 	if err := tx.QueryRow(ctx, queryConfigurationAddassistantturncommandInsertRunsRefProjectIdTargetType,
 		runRef, scope.organizationID, projectID, sessionID, payload.Content, scope.actorID,
 		resolvedContext.Route, resolvedContext.EntityKind, resolvedContext.EntityRef,
-		dispatchPriority, identity.Ref,
+		dispatchPriority, identity.Ref, scope.presentationLocale,
 	).Scan(&runID); err != nil {
 		return commandOutcome{}, fmt.Errorf("insert system assistant run: %w", errs.ErrUnavailable)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,7 +54,7 @@ func TestWorkspaceCanaryPublicationAndResetCoordinate(t *testing.T) {
 	if err := workspace.PublishResult(t.Context(), root, policy, provenance); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "synthetic result")
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "synthetic result")
 	if err != nil || len(artifacts) != 2 {
 		t.Fatal("coordinated workspace publication is incomplete")
 	}
@@ -147,7 +148,7 @@ func TestWorkspaceSubprocessWriteAndCompletionProvenance(t *testing.T) {
 	if err := workspace.PublishResult(t.Context(), root, runtimecontract.RuntimeWorkspacePolicyV1(), provenance); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := completionArtifacts(input, "Completed.")
+	artifacts, err := completionArtifacts(t.Context(), input, "Completed.")
 	if err != nil || len(artifacts) != 3 {
 		t.Fatalf("completion artifacts: count=%d error=%v", len(artifacts), err)
 	}
@@ -155,7 +156,7 @@ func TestWorkspaceSubprocessWriteAndCompletionProvenance(t *testing.T) {
 	for _, artifact := range artifacts {
 		if artifact.FileName == "workspace-write-result.json" {
 			var actual workspace.ResultProvenance
-			if json.Unmarshal(artifact.Content, &actual) != nil || actual != provenance {
+			if json.Unmarshal(testArtifactBytes(t, artifact), &actual) != nil || actual != provenance {
 				t.Fatal("completion lost exact revision/attempt provenance")
 			}
 			found = true
@@ -202,8 +203,8 @@ func TestNextAttemptClearsOutboxWithoutFollowingForeignSymlink(t *testing.T) {
 	}
 }
 
-// TestCompletionKeepsProvenanceAtArtifactLimit exceeds the synthetic outbox file count and requires a sixteen-artifact result with workspace provenance prioritized immediately after result.md.
-// TestCompletionKeepsProvenanceAtArtifactLimit превышает число synthetic outbox files и требует sixteen-artifact result с workspace provenance сразу после result.md.
+// TestCompletionKeepsProvenanceAtArtifactLimit exceeds the synthetic outbox file count and requires a complete result with workspace provenance prioritized immediately after result.md.
+// TestCompletionKeepsProvenanceAtArtifactLimit превышает число synthetic outbox files и требует полный результат с workspace provenance сразу после result.md.
 func TestCompletionKeepsProvenanceAtArtifactLimit(t *testing.T) {
 	root := workspaceProcessFixture(t)
 	for i := 0; i < 20; i++ {
@@ -214,9 +215,47 @@ func TestCompletionKeepsProvenanceAtArtifactLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".kodex/outbox/workspace-write-result.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done")
-	if err != nil || len(artifacts) != 16 || artifacts[1].FileName != "workspace-write-result.json" {
+	if err := os.WriteFile(filepath.Join(root, ".kodex/outbox", "wide.txt"), make([]byte, 2<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done")
+	if err != nil || len(artifacts) != 23 || artifacts[1].FileName != "workspace-write-result.json" {
 		t.Fatalf("bounded completion lost provenance: count=%d error=%v", len(artifacts), err)
+	}
+}
+
+// TestCompletionStreamByteBoundary sends a large original twice and rejects a replaced source or a file exceeding scanner limits.
+// TestCompletionStreamByteBoundary дважды отправляет крупный оригинал и отклоняет замену и превышение лимита сканера.
+func TestCompletionStreamByteBoundary(t *testing.T) {
+	input := model.Input{WorkspaceRoot: workspaceProcessFixture(t)}
+	outbox := filepath.Join(input.WorkspaceRoot, ".kodex", "outbox")
+	file := filepath.Join(outbox, "wide.bin")
+	const size = 17<<20 + 7
+	if os.WriteFile(filepath.Join(outbox, "workspace-write-result.json"), []byte("{}"), 0o600) != nil ||
+		os.WriteFile(file, []byte("original"), 0o600) != nil || os.Truncate(file, size) != nil {
+		t.Fatal("setup failed")
+	}
+	files, err := collectArtifacts(t.Context(), input, "Готово")
+	if err != nil || len(files) != 3 || files[0].FileName != "result.md" || files[1].FileName != "workspace-write-result.json" || files[2].FileName != "wide.bin" || files[2].SizeBytes != size {
+		t.Fatal("incomplete collection", err)
+	}
+	request := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, Success: true, ResultSummary: "Готово", Artifacts: files}
+	for range 2 {
+		if err := runtimecontract.WriteCompletionStream(io.Discard, request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Remove(file) != nil || os.WriteFile(file, []byte("original"), 0o600) != nil || os.Truncate(file, size) != nil {
+		t.Fatal("replacement failed")
+	}
+	if runtimecontract.WriteCompletionStream(io.Discard, request) == nil {
+		t.Fatal("replaced inode accepted")
+	}
+	if err := os.Truncate(file, runtimecontract.MaximumCompletionFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if partial, err := collectArtifacts(t.Context(), input, "Готово"); err == nil || len(partial) != 0 {
+		t.Fatal("oversized file accepted")
 	}
 }
 
@@ -280,15 +319,15 @@ func runWorkspaceProcess(t *testing.T, root, mode string) {
 	}
 }
 
-// TestCollectArtifactsDoesNotBlockOnFIFO places a synthetic FIFO in a temporary outbox and requires immediate collection of only result.md rather than blocking for a pipe writer.
-// TestCollectArtifactsDoesNotBlockOnFIFO помещает synthetic FIFO во временный outbox и требует сбор лишь result.md без ожидания pipe writer.
+// TestCollectArtifactsDoesNotBlockOnFIFO places a synthetic FIFO in a temporary outbox and requires immediate rejection rather than blocking for a pipe writer.
+// TestCollectArtifactsDoesNotBlockOnFIFO помещает synthetic FIFO во временный outbox и требует отказ без ожидания pipe writer.
 func TestCollectArtifactsDoesNotBlockOnFIFO(t *testing.T) {
 	root := workspaceProcessFixture(t)
 	if err := unix.Mkfifo(filepath.Join(root, ".kodex/outbox/pipe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done")
-	if err != nil || len(artifacts) != 1 {
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done")
+	if err == nil || len(artifacts) != 0 {
 		t.Fatalf("FIFO collection: count=%d error=%v", len(artifacts), err)
 	}
 }

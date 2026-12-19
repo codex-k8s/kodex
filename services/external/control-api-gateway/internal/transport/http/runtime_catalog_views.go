@@ -187,6 +187,9 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 			return invalidRuntimeCatalogView("model_measurement")
 		}
 	case *cp.RunEvent:
+		if item.StageTiming != nil && !validRunStageTiming(item) {
+			return invalidRuntimeCatalogView("run_stage_timing")
+		}
 		if item.ModelMeasurement != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS || item.Message != nil || item.ToolCall != nil) {
 			return invalidRuntimeCatalogView("model_measurement_execution")
 		}
@@ -305,6 +308,33 @@ func validModelCostEstimate(estimate *cp.ModelCostEstimate) bool {
 		return estimate.Amount == "" && estimate.Currency == ""
 	case "ESTIMATED":
 		return modelCostAmount.MatchString(estimate.Amount) && modelCostCurrency.MatchString(estimate.Currency)
+	default:
+		return false
+	}
+}
+
+// validRunStageTiming restricts both history and realtime to one clock on its exact execution delta.
+// A frozen duration is only meaningful on a queued preparation, never on a running or completed turn.
+// validRunStageTiming допускает для истории и потока только один срок точной дельты выполнения.
+// Замороженный остаток возможен лишь у подготовки в очереди, исключая активный или завершённый ход.
+func validRunStageTiming(event *cp.RunEvent) bool {
+	timing, execution, node := event.StageTiming, event.Execution, event.Node
+	if execution == nil || node == nil || execution.NodeRef == "" || execution.NodeRef != event.NodeRef || node.Ref != event.NodeRef ||
+		node.Type != cp.RunNodeType_RUN_NODE_TYPE_AGENT_EXECUTION || node.State != event.NodeState ||
+		execution.RunRef != node.RunRef || execution.TurnRef != node.TurnRef || execution.Attempt != node.Attempt ||
+		event.Message != nil || event.ToolCall != nil || event.ModelMeasurement != nil || event.ModelCostEstimate != nil ||
+		event.IntegrationInvocationRef != nil || (timing.DeadlineAt == nil) == (timing.PausedSeconds == nil) {
+		return false
+	}
+	if timing.DeadlineAt != nil && (timing.DeadlineAt.CheckValid() != nil || timing.DeadlineAt.AsTime().IsZero()) {
+		return false
+	}
+	switch timing.Stage {
+	case "IMAGE_PREPARATION":
+		return event.Type == cp.RunEventType_RUN_EVENT_TYPE_NODE_STATE_CHANGED && node.State == cp.RunNodeState_RUN_NODE_STATE_QUEUED &&
+			(timing.PausedSeconds == nil || *timing.PausedSeconds > 0 && *timing.PausedSeconds <= runtimecontract.MaximumRuntimeStageSeconds)
+	case "POD_STARTUP", "TURN":
+		return event.Type == cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS && node.State == cp.RunNodeState_RUN_NODE_STATE_RUNNING && timing.DeadlineAt != nil
 	default:
 		return false
 	}

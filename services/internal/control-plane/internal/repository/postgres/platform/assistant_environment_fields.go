@@ -105,18 +105,112 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	resources, ok := item["resources"].(map[string]any)
 	fields := []string{"cpuRequestMilli", "cpuLimitMilli", "memoryRequestMib", "memoryLimitMib", "ephemeralStorageRequestMib", "ephemeralStorageLimitMib"}
-	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspaceLimits")...) || !hasAssistantFields(resources, fields...) {
+	if !ok || !onlyAssistantFields(resources, append(append([]string{}, fields...), "workspacePackages", "workspacePermissions", "workspaceLimits", "workspaceCommands", "imagePreparationSeconds", "podStartupSeconds", "turnSeconds", "imagePullSeconds", "workspaceInitSeconds", "modelRequestSeconds", "toolSeconds", "commandSeconds", "stopSeconds", "checkpointSeconds", "resultTransferSeconds", "terminalReportSeconds")...) || !hasAssistantFields(resources, fields...) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, false
+	}
+	var preparation, startup, turn *int64
+	var extra runtimecontract.RuntimeResourcePolicy
+	for key, dst := range map[string]**int64{"imagePreparationSeconds": &preparation, "podStartupSeconds": &startup, "turnSeconds": &turn,
+		"imagePullSeconds":      &extra.ImagePullSeconds,
+		"workspaceInitSeconds":  &extra.WorkspaceInitSeconds,
+		"modelRequestSeconds":   &extra.ModelRequestSeconds,
+		"toolSeconds":           &extra.ToolSeconds,
+		"commandSeconds":        &extra.CommandSeconds,
+		"stopSeconds":           &extra.StopSeconds,
+		"checkpointSeconds":     &extra.CheckpointSeconds,
+		"resultTransferSeconds": &extra.ResultTransferSeconds,
+		"terminalReportSeconds": &extra.TerminalReportSeconds} {
+		if _, supplied := resources[key]; supplied {
+			seconds, valid := assistantInt64(resources, key)
+			if !valid {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			*dst = &seconds
+		}
+	}
+	var workspacePackages *runtimecontract.RuntimeWorkspacePackages
+	if raw, supplied := resources["workspacePackages"]; supplied {
+		fields, valid := raw.(map[string]any)
+		if !valid || !onlyAssistantFields(fields, "mode", "pythonIndexUrl", "nodeRegistryUrl", "artifactDomains") {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		p := &runtimecontract.RuntimeWorkspacePackages{}
+		for key, dst := range map[string]*string{"mode": &p.Mode, "pythonIndexUrl": &p.PythonIndexURL, "nodeRegistryUrl": &p.NodeRegistryURL} {
+			if item, supplied := fields[key]; supplied {
+				value, ok := item.(string)
+				if !ok || value == "" {
+					return runtimecontract.RuntimeEnvironmentPolicy{}, false
+				}
+				*dst = value
+			}
+		}
+		if domains, ok := fields["artifactDomains"]; ok {
+			encoded, err := json.Marshal(domains)
+			if err != nil || domains == nil || json.Unmarshal(encoded, &p.ArtifactDomains) != nil {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+		}
+		workspacePackages = p
+	}
+	var workspacePermissions *runtimecontract.RuntimeWorkspacePermissions
+	if raw, supplied := resources["workspacePermissions"]; supplied {
+		fields, valid := raw.(map[string]any)
+		if !valid || len(fields) != 6 {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		p := &runtimecontract.RuntimeWorkspacePermissions{}
+		for key, dst := range map[string]*bool{"read": &p.Read, "create": &p.Create, "update": &p.Update, "remove": &p.Remove, "publishFiles": &p.PublishFiles, "publishFolders": &p.PublishFolders} {
+			value, ok := fields[key].(bool)
+			if !ok {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			*dst = value
+		}
+		workspacePermissions = p
+	}
+	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
+	if rawCommands, supplied := resources["workspaceCommands"]; supplied {
+		commands, valid := rawCommands.(map[string]any)
+		if !valid || !onlyAssistantFields(commands, "mode", "deniedCommands") {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		mode, valid := commands["mode"].(string)
+		if !valid {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		workspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: mode}
+		if names, ok := commands["deniedCommands"]; ok {
+			raw, err := json.Marshal(names)
+			if err != nil || names == nil || json.Unmarshal(raw, &workspaceCommands.DeniedCommands) != nil {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+		}
 	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if rawLimits, supplied := resources["workspaceLimits"]; supplied {
 		limits, valid := rawLimits.(map[string]any)
-		if !valid || !onlyAssistantFields(limits, "maxBytes", "maxFiles") || !hasAssistantFields(limits, "maxBytes", "maxFiles") {
+		if !valid || !onlyAssistantFields(limits, "maxBytes", "maxFiles", "resultCount", "resultTotalBytes", "resultFileBytes", "resultExtensions") || !hasAssistantFields(limits, "maxBytes", "maxFiles") {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, false
 		}
 		maxBytes, bytesOK := assistantInt64(limits, "maxBytes")
 		maxFiles, filesOK := assistantInt64(limits, "maxFiles")
 		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: maxBytes, MaxFiles: maxFiles}
+		for key, dst := range map[string]*int64{"resultCount": &workspaceLimits.ResultCount, "resultTotalBytes": &workspaceLimits.ResultTotalBytes, "resultFileBytes": &workspaceLimits.ResultFileBytes} {
+			if _, present := limits[key]; present {
+				number, ok := assistantInt64(limits, key)
+				if !ok || number < 1 {
+					return runtimecontract.RuntimeEnvironmentPolicy{}, false
+				}
+				*dst = number
+			}
+		}
+		if raw, ok := limits["resultExtensions"]; ok {
+			ext, valid := raw.(string)
+			if !valid || ext == "" {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			workspaceLimits.ResultExtensions = ext
+		}
 		if !bytesOK || !filesOK || workspaceLimits.Validate() != nil {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, false
 		}
@@ -166,10 +260,24 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	}
 	webMode := runtimecontract.RuntimeWebAccessNone
 	webRulesRaw := []any{}
+	var excludedDomains []string
 	if rawWebAccess, supplied := item["webAccess"]; supplied {
 		webAccess, valid := rawWebAccess.(map[string]any)
-		if !valid || !onlyAssistantFields(webAccess, "mode", "rules") || !hasAssistantFields(webAccess, "mode", "rules") {
+		if !valid || !onlyAssistantFields(webAccess, "mode", "rules", "excludedDomains") || !hasAssistantFields(webAccess, "mode", "rules") {
 			return runtimecontract.RuntimeEnvironmentPolicy{}, false
+		}
+		if raw, ok := webAccess["excludedDomains"]; ok {
+			entries, valid := raw.([]any)
+			if !valid || len(entries) > 64 {
+				return runtimecontract.RuntimeEnvironmentPolicy{}, false
+			}
+			for _, entry := range entries {
+				domain, ok := entry.(string)
+				if !ok {
+					return runtimecontract.RuntimeEnvironmentPolicy{}, false
+				}
+				excludedDomains = append(excludedDomains, domain)
+			}
 		}
 		var modeOK, rulesOK bool
 		webMode, modeOK = webAccess["mode"].(string)
@@ -210,12 +318,24 @@ func assistantEnvironmentPolicy(input map[string]any) (runtimecontract.RuntimeEn
 	policy, err := runtimecontract.RuntimeEnvironmentPolicyFromInput(runtimecontract.RuntimeEnvironmentPolicyInput{
 		ManagedWorkspace: managedWorkspace,
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits,
-			CPURequestMilli: numbers[0], CPULimitMilli: numbers[1], MemoryRequestMiB: numbers[2], MemoryLimitMiB: numbers[3],
+			WorkspacePackages:    workspacePackages,
+			WorkspacePermissions: workspacePermissions,
+			WorkspaceLimits:      workspaceLimits, WorkspaceCommands: workspaceCommands,
+			ImagePreparationSeconds: preparation, PodStartupSeconds: startup, TurnSeconds: turn,
+			ImagePullSeconds:      extra.ImagePullSeconds,
+			WorkspaceInitSeconds:  extra.WorkspaceInitSeconds,
+			ModelRequestSeconds:   extra.ModelRequestSeconds,
+			ToolSeconds:           extra.ToolSeconds,
+			CommandSeconds:        extra.CommandSeconds,
+			StopSeconds:           extra.StopSeconds,
+			CheckpointSeconds:     extra.CheckpointSeconds,
+			ResultTransferSeconds: extra.ResultTransferSeconds,
+			TerminalReportSeconds: extra.TerminalReportSeconds,
+			CPURequestMilli:       numbers[0], CPULimitMilli: numbers[1], MemoryRequestMiB: numbers[2], MemoryLimitMiB: numbers[3],
 			EphemeralStorageRequestMiB: numbers[4], EphemeralStorageLimitMiB: numbers[5],
 		},
 		Volumes: volumes, NetworkDestinations: destinations,
-		WebAccess: runtimecontract.RuntimeWebAccess{Mode: webMode, Rules: webRules}, KubernetesAccess: access,
+		WebAccess: runtimecontract.RuntimeWebAccess{Mode: webMode, Rules: webRules, ExcludedDomains: excludedDomains}, KubernetesAccess: access,
 	})
 	return policy, err == nil
 }

@@ -2,6 +2,8 @@ package workload
 
 import (
 	"context"
+	k8stesting "k8s.io/client-go/testing"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,18 +281,8 @@ func TestWorkspaceQuiescenceRequiresClosedRoleAndSidecars(t *testing.T) {
 	manager, client, input, pod := workspaceStoragePodFixture(t)
 	ctx := t.Context()
 	storage := input.WorkspaceStorage
-	writer := runtimecontract.WorkspaceWriterCommitment{
-		RunRef: input.RunRef, NodeRef: input.NodeRef, TurnRef: input.TurnRef, RuntimeRevisionRef: input.RuntimeRevisionRef,
-		RuntimeRevisionVersion: input.RuntimeRevisionVersion, RuntimeRevisionDigest: input.RuntimeRevisionDigest,
-		ExecutionBindingDigest: input.ExecutionBindingDigest, InputDigest: input.InputDigest, LeaseRef: input.LeaseRef,
-		LeaseGeneration: input.LeaseGeneration, Attempt: input.Attempt, PodUID: string(pod.UID), PVCUID: storage.VolumeReady.Preparation.PVCUID,
-	}
-	record := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: storage.Scope,
-		WorkspaceRef: storage.WorkspaceRef, Generation: storage.Generation, Joined: true, Writer: writer}
-	raw, err := runtimecontract.EncodeWorkspaceQuiescence(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	record, raw := workspaceExitFixture(t, input, pod)
+	writer := record.Writer
 	pod.Status.Phase = corev1.PodFailed
 	for _, container := range pod.Spec.InitContainers {
 		pod.Status.InitContainerStatuses = append(pod.Status.InitContainerStatuses, stoppedWorkspaceContainerFixture(container.Name))
@@ -423,5 +415,113 @@ func TestWorkspaceStoppedBeforeMainProvenance(t *testing.T) {
 				t.Fatal("exact stopped-before-main proof did not permit writer release")
 			}
 		})
+	}
+}
+
+// workspaceExitFixture binds a canonical stop record to the test Pod and its prepared volume.
+// workspaceExitFixture связывает каноническую запись об остановке с тестовым Pod и подготовленным томом.
+func workspaceExitFixture(t *testing.T, input runtimecontract.RunnerInput, pod *corev1.Pod) (runtimecontract.WorkspaceQuiescence, []byte) {
+	t.Helper()
+	storage := input.WorkspaceStorage
+	writer := runtimecontract.WorkspaceWriterCommitment{
+		RunRef: input.RunRef, NodeRef: input.NodeRef, TurnRef: input.TurnRef, RuntimeRevisionRef: input.RuntimeRevisionRef,
+		RuntimeRevisionVersion: input.RuntimeRevisionVersion, RuntimeRevisionDigest: input.RuntimeRevisionDigest,
+		ExecutionBindingDigest: input.ExecutionBindingDigest, InputDigest: input.InputDigest, LeaseRef: input.LeaseRef,
+		LeaseGeneration: input.LeaseGeneration, Attempt: input.Attempt, PodUID: string(pod.UID), PVCUID: storage.VolumeReady.Preparation.PVCUID,
+	}
+	record := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: storage.Scope,
+		WorkspaceRef: storage.WorkspaceRef, Generation: storage.Generation, Joined: true, Writer: writer}
+	raw, err := runtimecontract.EncodeWorkspaceQuiescence(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record, raw
+}
+
+// TestWorkspaceJoinedRoleStop retains the writer fence when leadership changes after the role exits.
+// A replacement controller may request termination of the exact Pod, never infer a complete release.
+// TestWorkspaceJoinedRoleStop проверяет защиту писателя при смене лидера после выхода роли.
+// Новый контроллер запрашивает остановку точного Pod и не считает это освобождением.
+func TestWorkspaceJoinedRoleStop(t *testing.T) {
+	manager, client, input, pod := workspaceStoragePodFixture(t)
+	ctx := t.Context()
+	pod.ResourceVersion = "19"
+	pod.Status.Phase = corev1.PodRunning
+	record, raw := workspaceExitFixture(t, input, pod)
+	role := stoppedWorkspaceContainerFixture("role-runtime")
+	role.State.Terminated.Message = string(raw)
+	role.State.Terminated.Reason = "Error"
+	role.State.Terminated.ExitCode = 1
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{role, {Name: "provider-runtime", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+	for name, mutate := range map[string]func(*corev1.Pod){
+		"unknown": func(p *corev1.Pod) { p.Status.ContainerStatuses[0].State.Terminated.Reason = "ContainerStatusUnknown" },
+		"running": func(p *corev1.Pod) {
+			p.Status.ContainerStatuses[0].State = corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+		},
+		"restarted":   func(p *corev1.Pod) { p.Status.ContainerStatuses[0].RestartCount++ },
+		"replacement": func(p *corev1.Pod) { p.UID = "20000000-0000-4000-8000-000000000002" },
+		"truncated":   func(p *corev1.Pod) { p.Status.ContainerStatuses[0].State.Terminated.Message = "{" },
+		"restartable": func(p *corev1.Pod) { p.Spec.RestartPolicy = corev1.RestartPolicyAlways },
+		"duplicate":   func(p *corev1.Pod) { p.Status.ContainerStatuses = append(p.Status.ContainerStatuses, role) },
+		"node lost":   func(p *corev1.Pod) { p.Status.Reason = "NodeLost" },
+		"terminating": func(p *corev1.Pod) { now := metav1.Now(); p.DeletionTimestamp = &now },
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := pod.DeepCopy()
+			mutate(candidate)
+			if _, ok := remainingWorkspaceContainers(input, candidate); ok {
+				t.Fatal("ambiguous role exit accepted")
+			}
+		})
+	}
+	if err := manager.ensureTicket(ctx, ticketName(input.LeaseRef), pod.Name, "turn", input, strings.Repeat("a", 64), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	values, err := manager.PendingWorkspaceQuiescence(ctx)
+	if err != nil || len(values) != 1 || !values[0].StopRemaining || values[0].Record != record {
+		t.Fatalf("missing sidecar stop after role exit: %v", err)
+	}
+	if manager.ObserveWorkspaceQuiescence(ctx, input, record) == nil {
+		t.Fatal("running provider counted as stopped")
+	}
+	stale := values[0]
+	stale.Record.Generation++
+	if manager.StopRemainingWorkspaceContainers(ctx, stale) == nil {
+		t.Fatal("stale observation permitted stop")
+	}
+	claims := client.CoreV1().PersistentVolumeClaims(manager.config.RuntimeNamespace)
+	pvcName, err := runtimecontract.SessionPVCName(input.SessionRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pvc, err := claims.Get(ctx, pvcName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := pvc.DeepCopy()
+	replacement.UID = "30000000-0000-4000-8000-000000000002"
+	if _, err := claims.Update(ctx, replacement, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if manager.StopRemainingWorkspaceContainers(ctx, values[0]) == nil {
+		t.Fatal("replaced volume permitted stop")
+	}
+	if _, err := claims.Update(ctx, pvc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.StopRemainingWorkspaceContainers(ctx, values[0]); err != nil {
+		t.Fatal(err)
+	}
+	actions := client.Actions()
+	deleted, ok := actions[len(actions)-1].(k8stesting.DeleteAction)
+	if !ok || deleted.GetResource().Resource != "pods" || deleted.GetName() != pod.Name {
+		t.Fatal("expected a Pod stop only")
+	}
+	opts := deleted.GetDeleteOptions()
+	if opts.GracePeriodSeconds != nil || opts.Preconditions == nil || opts.Preconditions.UID == nil || *opts.Preconditions.UID != pod.UID || opts.Preconditions.ResourceVersion == nil || *opts.Preconditions.ResourceVersion != pod.ResourceVersion {
+		t.Fatal("missing graceful stop preconditions")
 	}
 }

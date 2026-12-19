@@ -81,7 +81,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 			t.Fatal("context fixture did not claim exact published producer")
 		}
 		workflowExceptionArtifactWriteAuthority(t, f, producer, claims[0])
-		payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(claims[0]), LeaseRef: stringMap(claims[0], "leaseRef"), Fence: stringMap(claims[0], "fence"), Generation: runtimeRevisionMapInt64(claims[0], "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`, Artifacts: []command.CompletedArtifact{workflowCaptureProgressArtifact(name, []byte("Точные данные "+name+"\n"))}}
+		payload := withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(claims[0]), LeaseRef: stringMap(claims[0], "leaseRef"), Fence: stringMap(claims[0], "fence"), Generation: runtimeRevisionMapInt64(claims[0], "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: `{"schema":"kodex.workflow-result.v1","results":[{"key":"report","source":{"kind":"CURRENT_COMPLETION"}}]}`}, []completionFileFixture{workflowCaptureProgressArtifact(name, []byte("Точные данные "+name+"\n"))})
 		if mode == "invalid-manager-complete" && index == 1 {
 			payload.ResultSummary = "Not a closed result declaration; the captured file remains data."
 		}
@@ -97,6 +97,7 @@ func testWorkflowExceptionContext(t *testing.T, mode string) {
 			if json.Unmarshal(wire, &fresh) != nil {
 				t.Fatal("decode immutable context completion intent")
 			}
+			fresh.Stream = payload.Stream
 			f.execute(command.CompleteExecution, "context-complete-"+name, nil, fresh)
 		}
 		complete()
@@ -322,7 +323,7 @@ func workflowExceptionArtifactWriteAuthority(t *testing.T, f *workflowRecoveryRe
 	var allowed bool
 	var actorRef string
 	if err := tx.QueryRow(f.ctx, queryRuntimeCompleteexecutionSelectAgentCapability, current.organizationID,
-		runtimecontract.ArtifactCapability, lease["nodeID"], lease["leaseID"]).Scan(&allowed, &actorRef); err != nil || !allowed {
+		runtimecontract.ArtifactCapability, lease["nodeID"], lease["leaseID"]).Scan(&allowed, &actorRef, nil); err != nil || !allowed {
 		t.Fatal("configured agent and stored RR deny artifact capability", completionOutcomeClass(err))
 	}
 	current.actorRef = actorRef

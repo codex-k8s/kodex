@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import {
   ChevronRight,
   List,
@@ -14,7 +15,12 @@ import type { PlatformResourceKind } from "@/shared/api/generated/asyncapi/Platf
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AgentAvatar from "@/features/agents/catalog/AgentAvatar.vue";
 import { toAgentCatalogItem } from "@/features/agents/catalog/model";
 import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
@@ -50,11 +56,21 @@ const entityIconKind = computed(
       }) as const
     )[props.kind],
 );
+const columnTitle = computed(() =>
+  props.kind === "members"
+    ? "catalog.table.role"
+    : props.kind === "agents"
+      ? "agents.runtime"
+      : props.kind === "workflows"
+        ? "catalog.table.activity"
+        : "catalog.table.version",
+);
 const platform = usePlatformStore();
 const runtime = useRuntimeStore();
 const searchId = useId();
 const query = ref("");
 const items = ref<CatalogEntry[]>([]);
+const rowGroups = computed(() => measuredListPages(items.value));
 const projects = computed(() => platform.projects);
 const pageToken = ref<string>();
 const loading = ref(false);
@@ -69,6 +85,7 @@ const pageSize = useAdaptiveCursorPageSize({
   estimatedColumns: 1,
 });
 useCursorInfiniteScroll({
+  cursor: pageToken,
   sentinel,
   enabled: () => Boolean(pageToken.value) && !loading.value && !problem.value,
   loadMore: () => load(true),
@@ -306,7 +323,11 @@ onBeforeUnmount(() => {
         >{{ $t("catalog.chooseProject") }}</RouterLink
       >
     </div>
-    <div v-if="items.length" class="organization-catalog__table-wrap">
+    <div
+      v-if="items.length"
+      class="organization-catalog__table-wrap"
+      data-settings-list="actions"
+    >
       <table
         class="organization-catalog__table"
         :class="{
@@ -324,17 +345,7 @@ onBeforeUnmount(() => {
             <th scope="col">{{ $t("catalog.table.details") }}</th>
             <th scope="col">{{ $t("catalog.table.state") }}</th>
             <th scope="col">
-              {{
-                $t(
-                  kind === "members"
-                    ? "catalog.table.role"
-                    : kind === "agents"
-                      ? "agents.runtime"
-                      : kind === "workflows"
-                        ? "catalog.table.activity"
-                        : "catalog.table.version",
-                )
-              }}
+              {{ $t(columnTitle) }}
             </th>
             <th scope="col" class="organization-catalog__open-heading">
               {{
@@ -347,9 +358,15 @@ onBeforeUnmount(() => {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <MeasuredListPage
+          v-for="group in rowGroups"
+          :key="group.offset"
+          :enabled="group.enabled"
+          :columns="projectRef ? 5 : 6"
+        >
           <tr
-            v-for="entry in items"
+            v-for="(entry, rowIndex) in group.items"
+            :aria-rowindex="group.offset + rowIndex + 2"
             :key="entry.ref"
             class="organization-catalog__row"
           >
@@ -357,10 +374,17 @@ onBeforeUnmount(() => {
               <div class="organization-catalog__identity">
                 <AgentAvatar
                   v-if="entry.agent"
-                  :initials="toAgentCatalogItem(entry.agent).initials"
+                  :entity-ref="entry.agent.ref"
                   :source="toAgentCatalogItem(entry.agent).avatarUrl"
-                  :tone="toAgentCatalogItem(entry.agent).avatarTone"
+                  :name="entry.agent.name"
                   size="compact"
+                />
+                <ChatAvatar
+                  v-else-if="entry.workflow"
+                  kind="workflow"
+                  :name="entry.workflow.name"
+                  :entity-ref="entry.workflow.ref"
+                  :image-url="entry.workflow.iconContentPath"
                 />
                 <EntityIcon v-else :kind="entityIconKind" />
                 <RouterLink :to="entryRoute(entry)" :title="entry.title">{{
@@ -368,7 +392,7 @@ onBeforeUnmount(() => {
                 }}</RouterLink>
               </div>
             </td>
-            <td v-if="!projectRef">
+            <td v-if="!projectRef" :data-label="$t('catalog.table.project')">
               <RouterLink
                 class="organization-catalog__project-link"
                 :to="`/projects/${encodeURIComponent(entry.projectRef)}/${kind}`"
@@ -377,7 +401,7 @@ onBeforeUnmount(() => {
                 {{ projects[entry.projectRef]?.name ?? $t("app.project") }}
               </RouterLink>
             </td>
-            <td>
+            <td :data-label="$t('catalog.table.details')">
               <span
                 class="organization-catalog__description"
                 :title="entry.description"
@@ -418,8 +442,10 @@ onBeforeUnmount(() => {
                 >{{ entry.meta.filter(Boolean).join(" · ") }}</small
               >
             </td>
-            <td><StatusBadge :state="entry.state" /></td>
-            <td>
+            <td :data-label="$t('catalog.table.state')">
+              <StatusBadge :state="entry.state" />
+            </td>
+            <td :data-label="$t(columnTitle)">
               <span v-if="kind === 'members' && entry.role">{{
                 $t(`access.platformRoles.${entry.role}`)
               }}</span>
@@ -454,6 +480,7 @@ onBeforeUnmount(() => {
             <td class="organization-catalog__open-cell">
               <nav
                 class="organization-catalog__actions"
+                data-row-actions
                 :aria-label="entry.title"
               >
                 <RouterLink
@@ -523,7 +550,7 @@ onBeforeUnmount(() => {
               </nav>
             </td>
           </tr>
-        </tbody>
+        </MeasuredListPage>
       </table>
     </div>
     <div
@@ -588,7 +615,6 @@ onBeforeUnmount(() => {
 }
 .organization-catalog__table {
   width: 100%;
-  min-width: 760px;
   table-layout: fixed;
   border-collapse: collapse;
 }
@@ -610,7 +636,7 @@ onBeforeUnmount(() => {
   width: 21%;
 }
 .organization-catalog__table th:nth-child(3) {
-  width: 32%;
+  width: 28%;
 }
 .organization-catalog__table th:nth-child(4) {
   width: 11%;
@@ -619,13 +645,13 @@ onBeforeUnmount(() => {
   width: 7%;
 }
 .organization-catalog__table th:last-child {
-  width: 4%;
+  width: 8%;
 }
 .organization-catalog__table--project th:first-child {
   width: 30%;
 }
 .organization-catalog__table--project th:nth-child(2) {
-  width: 42%;
+  width: 38%;
 }
 .organization-catalog__table--project th:nth-child(3) {
   width: 14%;
@@ -729,11 +755,25 @@ onBeforeUnmount(() => {
 }
 .organization-catalog__actions {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
   gap: 2px;
 }
 .organization-catalog__open-heading,
 .organization-catalog__open-cell {
-  text-align: center !important;
+  text-align: end !important;
+}
+@container settings-list (width < 1120px) {
+  /* Одиночная стрелка занимает конец строки названия, группа действий — отдельный ряд. */
+  .organization-catalog__row:has(.organization-catalog__actions > :only-child) {
+    > td:first-child {
+      grid-row: 1;
+      align-self: center;
+      padding-inline-end: 48px;
+    }
+    > .organization-catalog__open-cell {
+      grid-row: 1;
+      justify-self: end;
+    }
+  }
 }
 </style>

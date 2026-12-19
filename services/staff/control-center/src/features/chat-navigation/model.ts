@@ -1,7 +1,7 @@
 import { projectPath } from "@/shared/routes";
 
 export const systemChatPath = "/chats/kodex";
-export const chatSections = ["agents", "workflows", "runs"] as const;
+export const chatSections = ["agents", "workflows"] as const;
 export type ChatSection = (typeof chatSections)[number];
 
 export function projectAssistantChatPath(projectRef: string): string {
@@ -39,4 +39,21 @@ export function compareLastUse(
   return (
     activity(right) - activity(left) || left.title.localeCompare(right.title)
   );
+}
+
+// Место работы определяет цель запуска. Координатор и исполнители остаются
+// сессиями этой работы, даже если у них есть отдельные личные чаты.
+export function groupTargetWorks<
+  T extends { target: { type: string; ref: string } },
+>(works: readonly T[]) {
+  const groups = new Map<string, T[]>();
+  for (const work of works) {
+    const { type, ref } = work.target;
+    if (type !== "AGENT" && type !== "WORKFLOW") continue;
+    const key = chatNodeKey(type, ref);
+    const list = groups.get(key) ?? [];
+    list.push(work);
+    groups.set(key, list);
+  }
+  return groups;
 }

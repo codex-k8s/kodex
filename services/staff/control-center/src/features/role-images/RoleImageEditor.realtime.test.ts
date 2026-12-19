@@ -121,6 +121,9 @@ async function mount(
     name: Ref<string>;
     hasLocalChanges: Ref<boolean>;
     canSave: Ref<boolean>;
+    openedBuildSources: Ref<Set<string>>;
+    buildsExpanded: Ref<boolean>;
+    revisionsExpanded: Ref<boolean>;
     loadingForm: Ref<boolean>;
     load: () => Promise<void>;
     save: () => Promise<void>;
@@ -156,6 +159,35 @@ async function mount(
 describe.each(["ORGANIZATION", "PROJECT"] as const)(
   "черновик при realtime (%s)",
   (scopeKind) => {
+    it("читатель сохраняет раскрытую историю при обновлении, смена образа сбрасывает её", async () => {
+      const { platform, store, setup, props, recipe } = await mount(scopeKind);
+      store.recipes[recipe.ref] = { ...recipe, nextActions: ["OPEN"] };
+      setup.openedBuildSources.value.add("build");
+      setup.buildsExpanded.value = true;
+      setup.revisionsExpanded.value = true;
+      store.loadDetail.mockImplementationOnce(() => {
+        store.recipes[recipe.ref] = {
+          ...recipe,
+          nextActions: ["OPEN"],
+          version: 2,
+        };
+        return Promise.resolve();
+      });
+      platform.roleImageRealtimeRevision++;
+      await flush();
+      expect(setup.openedBuildSources.value.has("build")).toBe(true);
+      expect(setup.buildsExpanded.value).toBe(true);
+      expect(setup.revisionsExpanded.value).toBe(true);
+      store.recipes[recipe.ref] = {
+        ...recipe,
+        sourceAvailable: false,
+        nextActions: ["OPEN"],
+      };
+      expect(setup.openedBuildSources.value.size).toBe(0);
+      props.recipeRef = "another";
+      expect(setup.buildsExpanded.value).toBe(false);
+      expect(setup.revisionsExpanded.value).toBe(false);
+    });
     it("смена базы сохраняет стадии, шаблон применяется только по явной команде", async () => {
       const { setup, source } = await mount(scopeKind);
       const draft =
@@ -399,7 +431,7 @@ describe.each(["ORGANIZATION", "PROJECT"] as const)(
           "CANCEL_BUILD",
           "PROMOTE",
         ];
-        if (action === "cancel") {
+        if (action === "cancel" || action === "promote") {
           store.builds[recipe.ref] = [
             {
               ref: "build_synthetic",
@@ -411,8 +443,8 @@ describe.each(["ORGANIZATION", "PROJECT"] as const)(
               recipeGeneration: 1,
               sourceAvailable: true,
               attempt: 1,
-              stage: "SOLVING",
-              progressPercent: 50,
+              stage: action === "promote" ? "COMPLETED" : "SOLVING",
+              progressPercent: action === "promote" ? 100 : 50,
               createdAt: recipe.createdAt,
               updatedAt: recipe.updatedAt,
             },

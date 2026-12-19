@@ -226,6 +226,11 @@ const providerPageSize = useAdaptiveCursorPageSize({
   maximum: 50,
 });
 useCursorInfiniteScroll({
+  cursor: () =>
+    visibleLimit.value < tabTotal.value
+      ? "limit-" + String(visibleLimit.value)
+      : props.providerNextPageToken,
+  contextKey: selectedTab,
   root: providerRoot,
   sentinel: providerSentinel,
   enabled: () =>

@@ -20,6 +20,7 @@ func TestLoadBaseAllowlistAcceptsOnlyExactCatalogDigests(t *testing.T) {
 		`"descriptionMessageKey":"role-environments.standard.description","unavailableMessageKey":"",` +
 		`"softwareMessageKeys":[],"recommended":true,"available":true,` +
 		`"customInstallationAllowed":false,"baseImageReference":"registry.example/kodex/agent-runner",` +
+		`"baseDockerfile":{"imageDigest":"` + digestB + `","dockerfile":"FROM registry.example/other"},` +
 		`"baseImageDigest":"` + digestA + `","platforms":[],"packages":[],"tools":[]},` +
 		`{"key":"documents","nameMessageKey":"role-environments.documents.name",` +
 		`"descriptionMessageKey":"role-environments.documents.description","unavailableMessageKey":"",` +
@@ -36,6 +37,7 @@ func TestLoadBaseAllowlistAcceptsOnlyExactCatalogDigests(t *testing.T) {
 	}
 	if !allowlist.Allows("registry.example/kodex/agent-runner", digestA) ||
 		!allowlist.Allows("registry.example/kodex/role-base-documents", digestB) ||
+		allowlist.Allows("registry.example/kodex/agent-runner", digestB) ||
 		allowlist.Allows("registry.example/kodex/role-base-documents", digestA) {
 		t.Fatal("base allowlist did not preserve the exact repository and digest tuple")
 	}

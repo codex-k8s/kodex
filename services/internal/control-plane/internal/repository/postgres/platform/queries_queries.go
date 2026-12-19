@@ -11,8 +11,8 @@ var (
 	// queryQueriesGetplatformeventcursorSelectInstallationPlatformSequence читает singleton high-watermark платформенных событий без изменения; сам курсор не предоставляет подписку арендатора и доступ к ресурсу.
 	//go:embed sql/queries_getplatformeventcursor_select_installation_platform_sequence.sql
 	queryQueriesGetplatformeventcursorSelectInstallationPlatformSequence string
-	// queryQueriesGetoverviewSelectProjectsOrganizationIdLifecycleState counts organization ACTIVE projects, nonarchived ordinary agents, live runs and open owner gates; this aggregate query does not perform per-resource actor eligibility checks.
-	// queryQueriesGetoverviewSelectProjectsOrganizationIdLifecycleState считает ACTIVE-проекты организации, неархивных обычных агентов, живые запуски и открытые owner gates; этот агрегирующий запрос не проверяет доступ actor к каждому ресурсу.
+	// queryQueriesGetoverviewSelectProjectsOrganizationIdLifecycleState counts active projects and ordinary nonarchived agents visible to the actor inside the signed scope. The project predicate matches the read eligibility of the assistant context without computing its operations.
+	// queryQueriesGetoverviewSelectProjectsOrganizationIdLifecycleState считает доступные субъекту активные проекты и обычных неархивных сотрудников в подписанной области. Проверка видимости проекта совпадает с проверкой контекста помощника без вычисления доступных операций.
 	//go:embed sql/queries_getoverview_select_projects_organization_id_lifecycle_state.sql
 	queryQueriesGetoverviewSelectProjectsOrganizationIdLifecycleState string
 	// queryQueriesListcapabilitiesSelectPlatformCapabilitiesEnabled lists enabled platform capability definitions with their declared risk in name order; these definitions describe available operations rather than granting them to the reader.
@@ -27,12 +27,12 @@ var (
 	// queryQueriesSearchSelectEligibleResources собирает текстовых кандидатов организации/проекта среди проектов, агентов, процессов, запусков и активных артефактов с приоритетом точного имени, префикса и подстроки. Search применяет actor resourceVisible eligibility к кандидатам до курсора и лимита страницы.
 	//go:embed sql/queries_search_select_eligible_resources.sql
 	queryQueriesSearchSelectEligibleResources string
-	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId lists ACTIVE organization projects after exact authority-project and assistant-context eligibility checks, with text filtering and descending updated-at/ref keyset pagination. Membership permissions and resource counts are presentation fields, not substitutes for the eligibility predicate.
-	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId перечисляет ACTIVE-проекты организации после точных authority-project и assistant-context проверок, с текстовым фильтром и убывающей updated-at/ref keyset-пагинацией. Membership permissions и счётчики ресурсов служат представлению и не заменяют eligibility predicate.
+	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId lists active projects in the signed scope after project.view checks. Membership data and counters describe only projects already visible to the actor.
+	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId выбирает активные проекты в подписанной области после проверки project.view. Сведения об участии и счётчики описывают только доступные субъекту проекты.
 	//go:embed sql/queries_listprojects_select_projects_organization_id_project_id_subject_id.sql
 	queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId string
-	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId reads one organization project and resource counts only when the actor/authority-project context projection exists; absent projection hides the row rather than fabricating membership-based authority.
-	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId читает проект организации и счётчики ресурсов лишь при наличии actor/authority-project context projection; отсутствие проекции скрывает строку вместо назначения прав по membership.
+	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId returns a single active project and its counters after the same scope and project.view checks as the project catalog.
+	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId возвращает активный проект и его счётчики с теми же проверками области и project.view, что и каталог проектов.
 	//go:embed sql/queries_getproject_select_projects_organization_id_ref_project_id.sql
 	queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId string
 	// queryPlatformMembershipList lists platform-scoped memberships and verified-OIDC subject metadata, including active flags, ordered by display name/ref with a page limit. Management authorization belongs to its owner query path, not this row projection.

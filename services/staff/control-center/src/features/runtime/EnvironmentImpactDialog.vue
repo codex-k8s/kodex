@@ -161,10 +161,14 @@ onBeforeUnmount(() => {
   controller?.abort();
 });
 useCursorInfiniteScroll({
+  cursor: () => impact.value?.nextPageToken,
   root: impactList,
   sentinel,
   enabled: () =>
-    Boolean(impact.value?.nextPageToken) && !loading.value && !busy.value,
+    !problem.value &&
+    Boolean(impact.value?.nextPageToken) &&
+    !loading.value &&
+    !busy.value,
   loadMore: () => load(true),
 });
 </script>

@@ -11,12 +11,22 @@ describe("agent form", () => {
     name: "Аналитик продаж",
     purpose: "Квалифицировать входящие обращения",
     roleDescription: "Проверяет факты и отмечает допущения",
-    initialInstructions: "Отвечай по-русски и не выдумывай данные",
+    initialInstructions:
+      "Отвечай по-русски и не выдумывай данные\n{{task_message}}",
     runtimeRef: "runtime_standard",
   };
 
   it("разрешает отправку полностью заполненной формы", () => {
     expect(isAgentDraftComplete(complete)).toBe(true);
+  });
+
+  it("предупреждает о превышении объёма команды до сохранения плана", () => {
+    const draft = {
+      ...complete,
+      initialInstructions: "Я".repeat(32768) + "{{task_message}}",
+    };
+    expect(isAgentDraftComplete(draft)).toBe(true);
+    expect(isAgentDraftComplete(draft, true)).toBe(false);
   });
 
   it.each(Object.keys(complete) as Array<keyof typeof complete>)(
@@ -40,6 +50,20 @@ describe("agent form", () => {
       isAgentDraftComplete({ ...complete, initialInstructions: "short" }),
     ).toBe(false);
   });
+
+  it.each([
+    "Текст без явного места для задания",
+    "{{task_message}}{{task_message}}",
+    "{{if .agent.name}}{{task_message}}{{end}}",
+    "я".repeat(50000) + "{{task_message}}",
+  ])(
+    "отклоняет некорректный шаблон или превышение лимита UTF-8",
+    (initialInstructions) => {
+      expect(isAgentDraftComplete({ ...complete, initialInstructions })).toBe(
+        false,
+      );
+    },
+  );
 
   it("выбирает первый runtime после поздней загрузки каталога", () => {
     expect(resolveAgentRuntimeRef("", [])).toBe("");

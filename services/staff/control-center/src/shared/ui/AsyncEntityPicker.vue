@@ -83,6 +83,9 @@ const emit = defineEmits<{
 defineSlots<{ option?(props: { item: T; selected: boolean }): unknown }>();
 
 const inline = props.loadItems !== undefined;
+// Одинаковая высота до и после включения окна исключает скачок уже
+// видимых вариантов, когда приходит очередная страница.
+const rowHeight = computed(() => props.virtualItemHeight ?? (inline ? 64 : 60));
 const pickerId = `async-picker-${useId()}`;
 const list = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
@@ -98,7 +101,7 @@ const pageSize = useAdaptiveCursorPageSize({
   itemSelector: ".async-picker__option",
   itemCount: loadedItemCount,
   estimatedViewportHeight: 360,
-  estimatedItemHeight: props.virtualItemHeight ?? 64,
+  estimatedItemHeight: rowHeight.value,
   estimatedColumns: props.virtualColumns ?? 1,
   minimum: 6,
   maximum: 100,
@@ -146,6 +149,7 @@ const loader: AsyncEntityLoader<PickerEntry> = async (request) => {
 
 const {
   hasMore,
+  nextCursor,
   initialLoading,
   items,
   total,
@@ -247,12 +251,14 @@ const infiniteScrollEnabled = computed(
     !loadMoreError.value &&
     hasMore.value,
 );
-const virtualized = computed(() => inline && props.virtualize);
+const virtualized = computed(() =>
+  inline ? props.virtualize : items.value.length > 50,
+);
 const virtualRange = computed(() =>
   virtualWindow({
     itemCount: items.value.length,
     columns: props.virtualColumns ?? 1,
-    itemHeight: props.virtualItemHeight ?? 64,
+    itemHeight: rowHeight.value,
     scrollTop: scrollTop.value,
     viewportHeight: viewportHeight.value,
     overscan: props.virtualOverscan ?? 3,
@@ -303,6 +309,7 @@ watch(
 );
 onScopeDispose(() => resizeObserver?.disconnect());
 useCursorInfiniteScroll({
+  cursor: nextCursor,
   root: list,
   sentinel,
   enabled: infiniteScrollEnabled,
@@ -342,6 +349,7 @@ function chooseDropdown(item: PickerEntry): void {
   emit("update:modelValue", item.id);
   emit("select", item.source as S);
   close();
+  void nextTick(() => trigger.value?.focus({ preventScroll: true }));
 }
 function moveActive(direction: 1 | -1): void {
   if (!items.value.length) return;
@@ -371,7 +379,7 @@ function ensureIndexVisible(index: number): void {
     return;
   }
   const columns = Math.max(1, props.virtualColumns ?? 1);
-  const itemHeight = Math.max(1, props.virtualItemHeight ?? 64);
+  const itemHeight = Math.max(1, rowHeight.value);
   const row = Math.floor(index / columns);
   const itemTop = row * itemHeight;
   const itemBottom = itemTop + itemHeight;
@@ -387,7 +395,7 @@ function ensureIndexVisible(index: number): void {
   );
 }
 function handleListKeydown(event: KeyboardEvent, dropdown: boolean): void {
-  if (props.disabled) return;
+  if (props.disabled || event.isComposing) return;
   if (
     !(event.target instanceof HTMLInputElement) &&
     !(
@@ -408,7 +416,7 @@ function handleListKeydown(event: KeyboardEvent, dropdown: boolean): void {
     }
     return;
   }
-  if (event.key !== "Enter" || activeIndex.value < 0) return;
+  if (event.key !== "Enter" || !activeDescendant.value) return;
   const item = items.value[activeIndex.value];
   if (!item) return;
   event.preventDefault();
@@ -425,6 +433,7 @@ function close(): void {
   popoverReady = false;
   keyboardFocusRequested = false;
   open.value = false;
+  scrollTop.value = 0;
   activeIndex.value = -1;
   cancel();
 }
@@ -583,7 +592,7 @@ watch(
             role="option"
             tabindex="-1"
             :aria-posinset="entry.index + 1"
-            :aria-setsize="items.length"
+            :aria-setsize="total ?? (hasMore ? -1 : items.length)"
             :aria-selected="isSelected(entry.item)"
             :disabled="disabled || entry.item.disabled"
             @mouseenter="activeIndex = entry.index"
@@ -769,8 +778,17 @@ watch(
             {{ copy.empty || $t("common.empty") }}
           </div>
           <template v-else>
+            <div
+              v-if="virtualized && virtualRange.paddingBefore"
+              class="async-picker__virtual-spacer"
+              aria-hidden="true"
+              :style="{ height: `${virtualRange.paddingBefore}px` }"
+            />
             <button
-              v-for="(item, index) in items"
+              v-for="{ item, index } in renderedItems"
+              :style="{ height: `${rowHeight}px` }"
+              :aria-posinset="index + 1"
+              :aria-setsize="total ?? (hasMore ? -1 : items.length)"
               :id="`${pickerId}-option-${item.id}`"
               :key="item.id"
               class="async-picker__option"
@@ -800,6 +818,12 @@ watch(
               >
               <Check v-if="isSelected(item)" :size="17" aria-hidden="true" />
             </button>
+            <div
+              v-if="virtualized && virtualRange.paddingAfter"
+              class="async-picker__virtual-spacer"
+              aria-hidden="true"
+              :style="{ height: `${virtualRange.paddingAfter}px` }"
+            />
             <div
               ref="sentinel"
               class="async-picker__sentinel"

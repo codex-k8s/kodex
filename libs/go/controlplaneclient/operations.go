@@ -128,6 +128,14 @@ const SetWorkflowIconOperation = "platform.command.workflows.icon.set"
 // SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
 const SetMaintenanceModeOperation = "platform.command.maintenance.set"
 
+// ListSearchServicesOperation limits discovery to the two installation-managed services.
+// ListSearchServicesOperation ограничивает просмотр двумя службами установки.
+const ListSearchServicesOperation = "platform.query.search-services.list"
+
+// SetSearchServiceOperation binds the versioned scale command to the installation administrator.
+// SetSearchServiceOperation закрепляет версионную команду управления репликами за администратором установки.
+const SetSearchServiceOperation = "platform.command.search-services.set"
+
 // SetArtifactScanningOperation binds the installation administrator's versioned scanner settings.
 // SetArtifactScanningOperation закрепляет версионные настройки сканера установки.
 const SetArtifactScanningOperation = "platform.command.artifact-scanning.set"
@@ -176,6 +184,8 @@ func ControlAPIGatewayOperations() map[string]string {
 		SetProjectIconOperation:                                   controlplanev1.PlatformCommandService_SetProjectIcon_FullMethodName,
 		SetWorkflowIconOperation:                                  controlplanev1.PlatformCommandService_SetWorkflowIcon_FullMethodName,
 		SetMaintenanceModeOperation:                               controlplanev1.PlatformCommandService_SetMaintenanceMode_FullMethodName,
+		ListSearchServicesOperation:                               controlplanev1.PlatformQueryService_ListSearchServices_FullMethodName,
+		SetSearchServiceOperation:                                 controlplanev1.PlatformCommandService_SetSearchService_FullMethodName,
 		SetArtifactScanningOperation:                              controlplanev1.PlatformCommandService_SetArtifactScanning_FullMethodName,
 		ReadPersonalTelegramDestinationOperation:                  controlplanev1.PlatformQueryService_GetPersonalTelegramDestination_FullMethodName,
 		ConfigurePersonalTelegramDestinationOperation:             controlplanev1.PlatformCommandService_ConfigurePersonalTelegramDestination_FullMethodName,

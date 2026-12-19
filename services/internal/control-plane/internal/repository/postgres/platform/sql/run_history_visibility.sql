@@ -1,6 +1,6 @@
 -- name: run_history_visibility :many
 WITH selected_root AS MATERIALIZED (
-    SELECT id, organization_id
+    SELECT id, organization_id, initiated_by
     FROM control_plane.runs
     WHERE organization_id = @organization_id::uuid AND ref = @root_run_ref AND id = root_run_id
 ), family AS MATERIALIZED (
@@ -39,6 +39,7 @@ SELECT related.ref, related.in_family,
           SELECT node.ref FROM control_plane.run_nodes node
           WHERE node.organization_id = related.organization_id
             AND node.root_run_id = related.root_run_id AND node.run_id = related.id
-       ) AS node_refs
+       ) AS node_refs,
+       (SELECT initiated_by = @actor_id::uuid FROM selected_root) AS initiator
 FROM related
 LEFT JOIN control_plane.projects project ON project.id = related.project_id

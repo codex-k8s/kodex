@@ -1,4 +1,7 @@
-import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import {
+  artifactContentAdmitted,
+  isRunnerServiceArtifact,
+} from "@/shared/api/artifact-admission";
 import { requestSignal } from "@/shared/api/client";
 import {
   getArtifact,
@@ -61,8 +64,10 @@ export async function restoreAttachmentArtifact(
 
 export function createAttachmentArtifactLoader(
   projectRef?: string,
+  options: { showUnavailable?: boolean } = {},
 ): AsyncEntityLoader<AttachmentArtifactPickerItem> {
-  return async ({ cursor, query, signal, pageSize = 40 }) => {
+  const minimumPageSize = 40;
+  return async ({ cursor, query, signal, pageSize = minimumPageSize }) => {
     const visitedPageTokens = new Set(cursor ? [cursor] : []);
     const searchQuery = optionalQuery(query);
 
@@ -71,7 +76,9 @@ export function createAttachmentArtifactLoader(
     ): Promise<AsyncEntityPage<AttachmentArtifactPickerItem>> {
       const query = {
         lifecycleState: "ACTIVE" as const,
-        pageSize,
+        // В маленькой панели видны 2–3 строки. Сервер также возвращает
+        // служебные файлы, поэтому берём запас метаданных до фильтрации.
+        pageSize: Math.max(minimumPageSize, pageSize),
         ...(pageToken ? { pageToken } : {}),
         ...(searchQuery ? { query: searchQuery } : {}),
       };
@@ -87,7 +94,14 @@ export function createAttachmentArtifactLoader(
               signal: combinedSignal(signal),
             }),
       );
-      const items = response.data.items.filter(isAttachable).map(toPickerItem);
+      signal.throwIfAborted();
+      const items = response.data.items
+        .filter(
+          (artifact) =>
+            !isRunnerServiceArtifact(artifact) &&
+            (options.showUnavailable || isAttachable(artifact)),
+        )
+        .map(toPickerItem);
       const candidateCursor = response.data.nextPageToken || null;
       const nextCursor =
         candidateCursor && !visitedPageTokens.has(candidateCursor)

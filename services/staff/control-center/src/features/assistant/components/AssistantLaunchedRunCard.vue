@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 
 import { assistantLaunchedRunTarget } from "@/features/assistant/model";
 import { watchAssistantReadback } from "@/features/assistant/readback-lifecycle";
@@ -12,6 +13,8 @@ import type {
   Run,
 } from "@/shared/api/generated/openapi/types.gen";
 import { unwrap } from "@/shared/api/problem";
+import { runListSummary } from "@/shared/ui/run-summary";
+import { useServerMessage } from "@/shared/ui/server-message";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { requestConfirmation } from "@/shared/ui/confirmation";
@@ -19,7 +22,9 @@ import { requestConfirmation } from "@/shared/ui/confirmation";
 const props = defineProps<{ plan: AssistantPlan; operationRef: string }>();
 const emit = defineEmits<{ navigate: [] }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const platform = usePlatformStore();
+const serverMessage = useServerMessage();
 const target = computed(() =>
   assistantLaunchedRunTarget(props.plan, props.operationRef),
 );
@@ -125,15 +130,29 @@ async function stopRun(): Promise<void> {
     </p>
     <template v-if="run">
       <p>{{ run.title }}</p>
-      <p v-if="run.currentActivity || run.activitySummary">
-        {{ run.currentActivity || run.activitySummary }}
+      <p
+        v-if="
+          run.state !== 'FAILED' && (run.currentActivity || run.activitySummary)
+        "
+      >
+        {{ serverMessage(run.currentActivity || run.activitySummary || "") }}
       </p>
-      <section v-if="run.resultSummary" class="assistant-run-card__result">
+      <section
+        v-if="run.resultSummary && run.state !== 'FAILED'"
+        class="assistant-run-card__result"
+      >
         <strong>{{ $t("assistant.launchedRun.result") }}</strong>
         <SafeMarkdown :content="run.resultSummary" />
       </section>
-      <p v-if="run.safeErrorCode" class="assistant-run-card__problem">
-        {{ run.safeErrorCode }}
+      <p
+        v-if="run.state === 'FAILED' || run.safeErrorCode"
+        class="assistant-run-card__problem"
+      >
+        {{
+          run.state === "FAILED"
+            ? serverMessage(runListSummary(run) ?? "") || $t("errors.runFailed")
+            : problemMessage(run.safeErrorCode ?? "", "errors.runFailed")
+        }}
       </p>
       <p v-if="run.state === 'WAITING_HUMAN'">
         {{ $t("assistant.launchedRun.awaitingDecision") }}

@@ -1,7 +1,15 @@
 <script setup lang="ts">
+import { useVariableDescription } from "./variable-labels";
+import {
+  taskPosition,
+  instructionSize,
+  taskMarker,
+} from "@/features/managed-configurations/task-message";
+import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import { LoaderCircle, Save, ShieldCheck } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 
 import { createTemplateVariableLoader } from "@/features/agents/detail/api";
 import {
@@ -9,6 +17,7 @@ import {
   previewContextPrompt,
   type PromptTarget,
 } from "./prompt-context";
+import EmployeeTemplateButton from "./EmployeeTemplateButton.vue";
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
 import { agentDetailCopy } from "@/features/agents/detail/copy";
 import type {
@@ -30,6 +39,7 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
+const variableDescription = useVariableDescription();
 const props = defineProps<{
   modelValue: string;
   state: "DRAFT" | "VALID" | "INVALID" | "PUBLISHED";
@@ -51,6 +61,7 @@ const emit = defineEmits<{
   publish: [];
 }>();
 const { locale, t } = useI18n();
+const problemMessage = useProblemMessage();
 const copy = computed(() => agentDetailCopy(locale.value));
 const editor = shallowRef<{
   insertAtCursor(value: string): void;
@@ -64,13 +75,38 @@ const target = computed<PromptTarget | undefined>(() =>
         projectRef: props.projectRef,
         targetKind: "AGENT",
         targetRef: props.agentRef,
-        context: { expectedAgentVersion: props.agentVersion },
+        context: {
+          expectedAgentVersion: props.agentVersion,
+          task: locale.value.startsWith("ru")
+            ? "Пример задачи"
+            : "Example task",
+        },
       }
     : undefined,
 );
 const contextKey = computed(() => JSON.stringify(target.value ?? {}));
 let materializedController: AbortController | undefined;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
+const taskValid = computed(() => taskPosition(props.modelValue).valid);
+const withinLimit = computed(
+  () => instructionSize(props.modelValue, "agent").valid,
+);
+const previewPlaceholder = computed(() => {
+  if (withinLimit.value) return t("agents.liveInstructionEmpty");
+  return locale.value.startsWith("ru")
+    ? "Когда вы сократите текст, предпросмотр обновится автоматически."
+    : "The preview will refresh automatically when you shorten the text.";
+});
+const taskError = computed(() => t("errors.PROMPT_TASK_MESSAGE_REQUIRED"));
+const validationLabels = computed(() =>
+  props.validationMessages.map((message) =>
+    problemMessage(
+      message,
+      "errors.PROMPT_TEMPLATE_INVALID",
+      "templateAvailability",
+    ),
+  ),
+);
 const usedVariables = computed(() =>
   extractTemplateVariables(props.modelValue),
 );
@@ -97,19 +133,35 @@ const diagnosticLabels: Partial<Record<string, string>> = {
 };
 
 function diagnosticLabel(diagnostic: PromptTemplateDiagnostic): string {
+  if (diagnostic.code === "PROMPT_MATERIALIZATION_TOO_LARGE")
+    return locale.value.startsWith("ru")
+      ? "Собранный запрос превышает 256 КиБ. Уменьшите шаблон, объём данных или число вложений. Текст не был обрезан."
+      : "The assembled request exceeds 256 KiB. Reduce the template, data or attachment count. No text was truncated.";
+  if (diagnostic.code === "PROMPT_TASK_MESSAGE_REQUIRED")
+    return taskError.value;
   const key = diagnosticLabels[diagnostic.code];
-  return key ? t(key) : diagnostic.message;
+  return key
+    ? t(key)
+    : problemMessage(
+        diagnostic.code,
+        "errors.PROMPT_TEMPLATE_INVALID",
+        "templateAvailability",
+      );
 }
 
 function insertVariable(item: TemplateVariablePickerItem): void {
   if (!props.canEdit || props.busy || item.disabled) return;
-  editor.value?.insertAtCursor(templateVariableInsertion(item.variable));
+  editor.value?.insertAtCursor(
+    item.variable.name === "task"
+      ? taskMarker
+      : templateVariableInsertion(item.variable),
+  );
 }
 
 async function refreshMaterializedPreview(): Promise<void> {
   const selection = target.value;
   const text = props.modelValue;
-  if (!selection || !text.trim()) return;
+  if (!selection || !text.trim() || !withinLimit.value) return;
   materializedController?.abort();
   const controller = new AbortController();
   materializedController = controller;
@@ -149,11 +201,14 @@ const completeVariables: CodeEditorCompletionProvider = async (
     .filter((item) => !item.disabled)
     .map((item) => ({
       label: item.variable.name,
-      apply: templateVariableInsertion(item.variable),
+      apply:
+        item.variable.name === "task"
+          ? taskMarker
+          : templateVariableInsertion(item.variable),
       detail: [
         item.scope,
         item.variable.valueType,
-        item.variable.description,
+        variableDescription(item.variable),
         item.variable.example,
       ]
         .filter(Boolean)
@@ -171,12 +226,11 @@ function stopPreview(): void {
 }
 watch(
   [() => props.modelValue, contextKey],
-  ([text, context], [, previousContext]) => {
+  ([text]) => {
     stopPreview();
     materializedProblem.value = undefined;
-    if (context !== previousContext || !text.trim())
-      materializedPreview.value = undefined;
-    if (!target.value || !text.trim()) return;
+    materializedPreview.value = undefined;
+    if (!target.value || !text.trim() || !withinLimit.value) return;
     materializedBusy.value = true;
     previewTimer = setTimeout(() => {
       previewTimer = undefined;
@@ -210,6 +264,22 @@ onBeforeUnmount(stopPreview);
         <StatusBadge :state="dirty ? 'DRAFT' : state" />
       </div>
     </div>
+    <EmployeeTemplateButton
+      v-if="canEdit"
+      :key="contextKey"
+      :current="modelValue"
+      :disabled="busy"
+      @apply="emit('update:modelValue', $event)"
+    />
+    <TaskMessageHelp
+      :source="modelValue"
+      :preview="materializedPreview"
+      :target="target"
+      agent-draft
+      :published-source="state === 'PUBLISHED' && !dirty"
+      :disabled="!canEdit || busy"
+      @insert="emit('update:modelValue', $event)"
+    />
     <div class="instructions-panel__workspace">
       <div class="instructions-panel__editor">
         <CodeEditorSurface
@@ -219,7 +289,7 @@ onBeforeUnmount(stopPreview);
           :label="$t('agents.instructions')"
           :description="copy.instructions.markdown"
           :readonly="!canEdit || busy"
-          :validation-messages="validationMessages"
+          :validation-messages="validationLabels"
           :min-lines="18"
           :completion-provider="completeVariables"
           @update:model-value="emit('update:modelValue', $event)"
@@ -241,26 +311,48 @@ onBeforeUnmount(stopPreview);
             {{ $t("agents.liveInstructionUpdating") }}
           </span>
         </div>
-        <p
+        <details
           v-if="materializedPreview?.exampleVariables?.length"
           class="instructions-panel__examples"
         >
-          {{ $t("agents.liveInstructionExamples") }}
-          <code
-            v-for="name in materializedPreview.exampleVariables"
-            :key="name"
-            >{{ name }}</code
-          >
-        </p>
+          <summary>
+            {{ $t("agents.liveInstructionExamples") }} ({{
+              materializedPreview.exampleVariables.length
+            }})
+          </summary>
+          <ul>
+            <li
+              v-for="name in materializedPreview.exampleVariables"
+              :key="name"
+            >
+              <code>{{ name }}</code>
+            </li>
+          </ul>
+        </details>
+        <details
+          v-if="materializedPreview?.editorPreview"
+          class="instructions-panel__examples"
+        >
+          <summary>
+            {{
+              locale.startsWith("ru")
+                ? "Точный текст примера без форматирования"
+                : "Exact example text without formatting"
+            }}
+          </summary>
+          <pre>{{ materializedPreview.editorPreview }}</pre>
+        </details>
         <SafeMarkdown
           v-if="materializedPreview?.editorPreview"
+          literal
+          preview
           :content="materializedPreview.editorPreview"
         />
         <p
           v-else-if="!materializedBusy && !materializedProblem"
           class="instructions-panel__empty"
         >
-          {{ $t("agents.liveInstructionEmpty") }}
+          {{ previewPlaceholder }}
         </p>
         <ProblemNotice
           v-if="materializedProblem && !diagnostics.length"
@@ -292,7 +384,7 @@ onBeforeUnmount(stopPreview);
         <button
           class="button"
           type="button"
-          :disabled="busy || !dirty || !modelValue.trim()"
+          :disabled="busy || !dirty || !modelValue.trim() || !withinLimit"
           @click="emit('save')"
         >
           <Save :size="16" aria-hidden="true" />{{
@@ -314,7 +406,7 @@ onBeforeUnmount(stopPreview);
           v-if="canPublish"
           class="button button--primary"
           type="button"
-          :disabled="busy || dirty || state !== 'VALID'"
+          :disabled="busy || dirty || state !== 'VALID' || !taskValid"
           @click="emit('publish')"
         >
           {{ $t("agents.publish") }}
@@ -354,7 +446,7 @@ onBeforeUnmount(stopPreview);
     >
       <h3>{{ copy.instructions.validation }}</h3>
       <ul>
-        <li v-for="message in validationMessages" :key="message">
+        <li v-for="(message, index) in validationLabels" :key="index">
           {{ message }}
         </li>
       </ul>
@@ -458,8 +550,18 @@ onBeforeUnmount(stopPreview);
   color: var(--muted);
   font-size: 0.82rem;
 }
+.instructions-panel__examples pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.instructions-panel__examples summary {
+  cursor: pointer;
+}
+.instructions-panel__examples ul {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.25rem;
+}
 .instructions-panel__examples code {
-  margin-inline-start: 0.55em;
   overflow-wrap: anywhere;
 }
 .instructions-panel__footer {

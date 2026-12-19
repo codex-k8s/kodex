@@ -319,7 +319,16 @@ func runtimeEnvironmentTools(input []generated.RuntimeEnvironmentTool) []*contro
 // количества передаётся отдельно, а прежнее сообщение содержит defaults для поэтапного обновления.
 // Владелец проверяет действующую политику перед сохранением или публикацией.
 func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput) (*controlplanev1.RuntimeEnvironmentPolicyInput, bool) {
-	if !input.KubernetesAccess.Valid() {
+	if !input.KubernetesAccess.Valid() || !(runtimecontract.RuntimeResourcePolicy{ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
+		ImagePullSeconds:      input.Resources.ImagePullSeconds,
+		WorkspaceInitSeconds:  input.Resources.WorkspaceInitSeconds,
+		ModelRequestSeconds:   input.Resources.ModelRequestSeconds,
+		ToolSeconds:           input.Resources.ToolSeconds,
+		CommandSeconds:        input.Resources.CommandSeconds,
+		StopSeconds:           input.Resources.StopSeconds,
+		CheckpointSeconds:     input.Resources.CheckpointSeconds,
+		ResultTransferSeconds: input.Resources.ResultTransferSeconds,
+		TerminalReportSeconds: input.Resources.TerminalReportSeconds}).ValidTimeouts() {
 		return nil, false
 	}
 	defaults := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests().Resources
@@ -332,25 +341,111 @@ func runtimeEnvironmentPolicyInput(input generated.RuntimeEnvironmentPolicyInput
 		return fallback
 	}
 	result := &controlplanev1.RuntimeEnvironmentPolicyInput{ManagedWorkspace: input.ManagedWorkspace != nil && *input.ManagedWorkspace, Resources: &controlplanev1.RuntimeResourcePolicy{
-		CpuRequestMilli: value(input.Resources.CpuRequestMilli, defaults.CPURequestMilli), CpuLimitMilli: value(input.Resources.CpuLimitMilli, defaults.CPULimitMilli),
+		ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
+		ImagePullSeconds:      input.Resources.ImagePullSeconds,
+		WorkspaceInitSeconds:  input.Resources.WorkspaceInitSeconds,
+		ModelRequestSeconds:   input.Resources.ModelRequestSeconds,
+		ToolSeconds:           input.Resources.ToolSeconds,
+		CommandSeconds:        input.Resources.CommandSeconds,
+		StopSeconds:           input.Resources.StopSeconds,
+		CheckpointSeconds:     input.Resources.CheckpointSeconds,
+		ResultTransferSeconds: input.Resources.ResultTransferSeconds,
+		TerminalReportSeconds: input.Resources.TerminalReportSeconds,
+		CpuRequestMilli:       value(input.Resources.CpuRequestMilli, defaults.CPURequestMilli), CpuLimitMilli: value(input.Resources.CpuLimitMilli, defaults.CPULimitMilli),
 		MemoryRequestMib: value(input.Resources.MemoryRequestMib, defaults.MemoryRequestMiB), MemoryLimitMib: value(input.Resources.MemoryLimitMib, defaults.MemoryLimitMiB),
 		EphemeralStorageRequestMib: value(input.Resources.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
 		EphemeralStorageLimitMib:   value(input.Resources.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
 	}, KubernetesAccess: runtimeKubernetesAccessKind(string(input.KubernetesAccess)),
 		WebAccess: &controlplanev1.RuntimeWebAccess{Mode: runtimeWebAccessMode(string(input.WebAccess.Mode))}}
+	if p := input.Resources.WorkspacePackages; p != nil {
+		policy := runtimecontract.RuntimeWorkspacePackages{Mode: string(p.Mode)}
+		if p.PythonIndexUrl != nil {
+			policy.PythonIndexURL = *p.PythonIndexUrl
+		}
+		if p.NodeRegistryUrl != nil {
+			policy.NodeRegistryURL = *p.NodeRegistryUrl
+		}
+		if p.ArtifactDomains != nil {
+			policy.ArtifactDomains = append([]string(nil), (*p.ArtifactDomains)...)
+		}
+		if !result.ManagedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspacePackages = &controlplanev1.RuntimeWorkspacePackages{Mode: policy.Mode, PythonIndexUrl: policy.PythonIndexURL, NodeRegistryUrl: policy.NodeRegistryURL, ArtifactDomains: policy.ArtifactDomains}
+	}
+	if input.Resources.WorkspacePermissions != nil {
+		if !result.ManagedWorkspace {
+			return nil, false
+		}
+		p := *input.Resources.WorkspacePermissions
+		result.Resources.WorkspacePermissions = &controlplanev1.RuntimeWorkspacePermissions{Read: &p.Read, Create: &p.Create, Update: &p.Update, Remove: &p.Remove, PublishFiles: &p.PublishFiles, PublishFolders: &p.PublishFolders}
+	}
+	if commands := input.Resources.WorkspaceCommands; commands != nil {
+		policy := runtimecontract.RuntimeWorkspaceCommands{Mode: string(commands.Mode)}
+		if commands.DeniedCommands != nil {
+			policy.DeniedCommands = append([]string(nil), (*commands.DeniedCommands)...)
+		}
+		if !result.ManagedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspaceCommands = &controlplanev1.RuntimeWorkspaceCommands{Mode: policy.Mode, DeniedCommands: policy.DeniedCommands}
+	}
 	if limits := input.Resources.WorkspaceLimits; limits != nil {
 		if limits.MaxBytes < 1 || limits.MaxBytes > runtimecontract.RuntimeWorkspaceWritableBytes || limits.MaxFiles < 1 || limits.MaxFiles > runtimecontract.RuntimeWorkspaceMaximumFiles {
 			return nil, false
 		}
-		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		quota := runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		if limits.ResultCount != nil {
+			if *limits.ResultCount < 1 {
+				return nil, false
+			}
+			quota.ResultCount = *limits.ResultCount
+		}
+		if limits.ResultFileBytes != nil {
+			if *limits.ResultFileBytes < 1 {
+				return nil, false
+			}
+			quota.ResultFileBytes = *limits.ResultFileBytes
+		}
+		if limits.ResultTotalBytes != nil {
+			if *limits.ResultTotalBytes < 1 {
+				return nil, false
+			}
+			quota.ResultTotalBytes = *limits.ResultTotalBytes
+		}
+		if limits.ResultExtensions != nil {
+			if *limits.ResultExtensions == "" {
+				return nil, false
+			}
+			quota.ResultExtensions = *limits.ResultExtensions
+		}
+		if quota.Validate() != nil {
+			return nil, false
+		}
+		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles, ResultCount: quota.ResultCount, ResultFileBytes: quota.ResultFileBytes, ResultTotalBytes: quota.ResultTotalBytes, ResultExtensions: quota.ResultExtensions}
 	}
 	if usingDefaults {
 		result.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
-			CpuRequestMilli: input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
+			ImagePreparationSeconds: input.Resources.ImagePreparationSeconds, PodStartupSeconds: input.Resources.PodStartupSeconds, TurnSeconds: input.Resources.TurnSeconds,
+			ImagePullSeconds:      input.Resources.ImagePullSeconds,
+			WorkspaceInitSeconds:  input.Resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:   input.Resources.ModelRequestSeconds,
+			ToolSeconds:           input.Resources.ToolSeconds,
+			CommandSeconds:        input.Resources.CommandSeconds,
+			StopSeconds:           input.Resources.StopSeconds,
+			CheckpointSeconds:     input.Resources.CheckpointSeconds,
+			ResultTransferSeconds: input.Resources.ResultTransferSeconds,
+			TerminalReportSeconds: input.Resources.TerminalReportSeconds,
+			CpuRequestMilli:       input.Resources.CpuRequestMilli, CpuLimitMilli: input.Resources.CpuLimitMilli,
 			MemoryRequestMib: input.Resources.MemoryRequestMib, MemoryLimitMib: input.Resources.MemoryLimitMib,
 			EphemeralStorageRequestMib: input.Resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: input.Resources.EphemeralStorageLimitMib,
-			WorkspaceLimits: result.Resources.WorkspaceLimits,
+			WorkspacePackages:    result.Resources.WorkspacePackages,
+			WorkspacePermissions: result.Resources.WorkspacePermissions,
+			WorkspaceLimits:      result.Resources.WorkspaceLimits, WorkspaceCommands: result.Resources.WorkspaceCommands,
 		}
+	}
+	if input.WebAccess.ExcludedDomains != nil {
+		result.WebAccess.ExcludedDomains = append([]string(nil), (*input.WebAccess.ExcludedDomains)...)
 	}
 	for _, rule := range input.WebAccess.Rules {
 		methods := make([]string, 0, len(rule.HttpMethods))
@@ -390,6 +485,8 @@ func runtimeWebAccessMode(value string) controlplanev1.RuntimeWebAccessMode {
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL
 	case "FULL_PUBLIC":
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC
+	case "PUBLIC_READ_ONLY":
+		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY
 	default:
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_UNSPECIFIED
 	}

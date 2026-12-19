@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import "@/shared/ui/settings-table.css";
 import {
   Bot,
   Info,
@@ -43,7 +45,6 @@ import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { requestSignal } from "@/shared/api/client";
 import {
-  useCursorInfiniteScroll,
   type AsyncEntityOption,
   type AsyncEntityOptionPage,
 } from "@/shared/ui/async-entity-picker";
@@ -67,7 +68,8 @@ const props = defineProps<{
   busy: boolean;
   search?: string;
   loading?: boolean;
-  hasMore?: boolean;
+  cursor?: string;
+  pageFailed?: boolean;
   filterConnection?: IntegrationConnection;
   filterConnectionRef: string;
   loadFilterConnections: (
@@ -129,13 +131,6 @@ const availableApprovalPolicies = computed(() =>
   allowedIntegrationApprovalPolicies(capabilityCandidate.value?.capability),
 );
 const scrollRoot = ref<HTMLElement>();
-const sentinel = ref<HTMLElement>();
-useCursorInfiniteScroll({
-  root: scrollRoot,
-  sentinel,
-  enabled: () => props.hasMore && !props.loading,
-  loadMore: () => emit("more"),
-});
 const availableApprovalScopePaths = computed(() =>
   approvalScopeOptions(capabilityCandidate.value?.capability.inputSchema),
 );
@@ -1098,9 +1093,15 @@ function goBack(): void {
         <p>{{ t("integrationsRedesign.grantsDescription") }}</p>
       </div>
       <div class="grant-heading-actions">
-        <span class="result-count">{{
-          t("integrationsRedesign.grantCount", { count: grants.length })
-        }}</span>
+        <span
+          v-if="grants.length || (!loading && !pageFailed && !cursor)"
+          class="result-count"
+          >{{
+            t("integrationsRedesign.grantCount", {
+              count: cursor ? grants.length.toString() + "+" : grants.length,
+            })
+          }}</span
+        >
         <button
           class="button button--primary"
           type="button"
@@ -1146,7 +1147,11 @@ function goBack(): void {
           </label>
         </div>
 
-        <div v-if="grants.length" class="grant-table-scroll">
+        <div
+          v-if="grants.length"
+          class="grant-table-scroll"
+          data-settings-list="actions"
+        >
           <table class="grant-table">
             <thead>
               <tr>
@@ -1192,7 +1197,7 @@ function goBack(): void {
                     </div>
                   </div>
                 </td>
-                <td>
+                <td :data-label="t('integrations.operation')">
                   <div class="grant-capability">
                     <strong
                       :title="
@@ -1208,7 +1213,9 @@ function goBack(): void {
                     >
                   </div>
                 </td>
-                <td>
+                <td
+                  :data-label="t('integrationsRedesign.grantColumns.resource')"
+                >
                   <div class="grant-resource">
                     <span>{{ resourceKindLabel(item.resourceKind) }}</span>
                     <span
@@ -1219,11 +1226,11 @@ function goBack(): void {
                     </span>
                   </div>
                 </td>
-                <td>
+                <td :data-label="t('integrationsRedesign.grantColumns.state')">
                   <StatusBadge :state="item.enabled ? 'ENABLED' : 'REVOKED'" />
                 </td>
                 <td class="grant-actions">
-                  <div class="grant-action-buttons">
+                  <div class="grant-action-buttons" data-row-actions>
                     <button
                       class="icon-button grant-details-button"
                       type="button"
@@ -1253,15 +1260,19 @@ function goBack(): void {
             </tbody>
           </table>
         </div>
-        <div v-else class="grant-empty">
+        <div v-else-if="!loading && !pageFailed && !cursor" class="grant-empty">
           <ShieldCheck :size="26" aria-hidden="true" />
           <h3>{{ t("integrations.noGrants") }}</h3>
           <p>{{ t("integrationsRedesign.noGrantsHint") }}</p>
         </div>
-        <p v-if="loading && grants.length" class="grant-loading" role="status">
-          {{ t("common.loading") }}
-        </p>
-        <span ref="sentinel" class="grant-sentinel" aria-hidden="true" />
+        <ScrollLoader
+          :root="scrollRoot"
+          :cursor="cursor"
+          :context-key="search"
+          :busy="loading"
+          :failed="pageFailed"
+          @load="emit('more')"
+        />
       </div>
     </div>
 
@@ -2090,21 +2101,10 @@ function goBack(): void {
   padding: 42px 18px;
   text-align: center;
 }
-.grant-loading {
-  margin: 0;
-  padding: 10px 13px;
-  color: var(--muted);
-  text-align: center;
-}
 .grant-existing-note {
   margin: 0;
   color: var(--muted);
   font-size: 0.78rem;
-}
-.grant-sentinel {
-  display: block;
-  width: 1px;
-  height: 1px;
 }
 @media (max-width: 1060px) {
   .grant-list-column {
@@ -2123,6 +2123,13 @@ function goBack(): void {
   .connection-picker,
   .grant-list-toolbar {
     grid-template-columns: 1fr;
+  }
+}
+@container settings-list (width < 1120px) {
+  .grant-target-text > *,
+  .grant-capability > * {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

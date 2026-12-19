@@ -147,6 +147,9 @@ func (repository *Repository) validatePromptScopeTx(ctx context.Context, tx pgx.
 	if err != nil {
 		return nil, err
 	}
+	if scope.TemplateKind == "INSTRUCTIONS" && !promptservice.HasTaskMessage(revision.Content) {
+		return []revisionservice.Diagnostic{{Code: "PROMPT_TASK_MESSAGE_REQUIRED", Message: "Insert {{task_message}} exactly once at the top level"}}, errs.ErrInvalid
+	}
 	materialized, err := promptservice.Materialize(revision.Content, promptservice.FromSnapshot(snapshot))
 	diagnostics := make([]revisionservice.Diagnostic, 0, len(materialized.Diagnostics))
 	for _, item := range materialized.Diagnostics {
@@ -181,6 +184,11 @@ func (repository *Repository) validateAgentPromptContextTx(ctx context.Context, 
 	}
 	materialized, err := promptservice.Materialize(content, promptservice.FromSnapshot(snapshot))
 	if err != nil {
+		for _, diagnostic := range materialized.Diagnostics {
+			if diagnostic.Severity == "ERROR" {
+				return &promptservice.InstructionError{Diagnostic: diagnostic}
+			}
+		}
 		return errs.ErrInvalid
 	}
 	return validatePromptAvailability(materialized, true)

@@ -55,7 +55,7 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 				case "/v1/executions/lease_fixture/complete":
 					raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 					var payload runtimecontract.RunnerCompletionRequest
-					if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Validate() != nil || payload.Success != wantSuccess || payload.Attempt != input.Attempt || payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest {
+					if err != nil || readTestCompletion(bytes.NewReader(raw), &payload) != nil || payload.Validate() != nil || payload.Success != wantSuccess || payload.Attempt != input.Attempt || payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest {
 						t.Error("runtime completion lost exact result binding")
 					}
 					if !wantSuccess {
@@ -77,11 +77,11 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 							foundResult, foundProvenance := false, false
 							for _, artifact := range payload.Artifacts {
 								if artifact.FileName == "agent-result.txt" {
-									foundResult = string(artifact.Content) == "create/read/atomic-replace/read/delete completed"
+									foundResult = string(testArtifactBytes(t, artifact)) == "create/read/atomic-replace/read/delete completed"
 								}
 								if artifact.FileName == "workspace-write-result.json" {
 									var provenance workspace.ResultProvenance
-									foundProvenance = json.Unmarshal(artifact.Content, &provenance) == nil && provenance.RuntimeRevisionRef == input.RuntimeRevisionRef && provenance.RuntimeRevisionVersion == input.RuntimeRevisionVersion && provenance.RuntimeRevisionDigest == input.RuntimeRevisionDigest && provenance.Attempt == input.Attempt && provenance.ExecutionBindingDigest == input.ExecutionBindingDigest
+									foundProvenance = json.Unmarshal(testArtifactBytes(t, artifact), &provenance) == nil && provenance.RuntimeRevisionRef == input.RuntimeRevisionRef && provenance.RuntimeRevisionVersion == input.RuntimeRevisionVersion && provenance.RuntimeRevisionDigest == input.RuntimeRevisionDigest && provenance.Attempt == input.Attempt && provenance.ExecutionBindingDigest == input.ExecutionBindingDigest
 								}
 							}
 							if !foundResult || !foundProvenance {
@@ -114,9 +114,9 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 				prepare: func(ctx context.Context, _ model.Input, _ *callback.Client) (preparedTurn, string, error) {
 					return preparedTurn{ctx: ctx, proxy: proxy, cancel: func() { cleaned = true }}, "", nil
 				},
-				execute: func(ctx context.Context, actual model.Input, prompt []byte, socket, token string, _ func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
+				execute: func(ctx context.Context, actual model.Input, prompt []byte, prepared turnMCPProxy, _ func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 					executions++
-					if !ready || actual.RuntimeRevisionDigest != input.RuntimeRevisionDigest || socket != proxy.SocketPath() || token != proxy.LocalBearerToken() {
+					if !ready || actual.RuntimeRevisionDigest != input.RuntimeRevisionDigest || prepared != proxy {
 						t.Fatal("provider started outside its prepared execution")
 					}
 					if continuation {

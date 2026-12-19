@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import RuntimePolicyNavigation from "@/features/runtime/RuntimePolicyNavigation.vue";
+import {
+  policySections,
+  policySectionFor,
+  type PolicySection,
+} from "@/features/runtime/environment-sections";
+import { commandsBlockedByFiles } from "@/features/runtime/workspace-permissions";
+import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import EnvironmentImpactDialog from "@/features/runtime/EnvironmentImpactDialog.vue";
 import RuntimeEnvironmentFieldListsEditor from "@/features/runtime/RuntimeEnvironmentFieldListsEditor.vue";
@@ -34,6 +42,7 @@ import {
 } from "@/features/runtime/publication-impact";
 import {
   Boxes,
+  History,
   CheckCircle2,
   CircleAlert,
   Cpu,
@@ -127,7 +136,8 @@ type EditorSection =
   | "VALUES"
   | "SECRETS"
   | "POLICY"
-  | "READINESS";
+  | "READINESS"
+  | "HISTORY";
 
 const route = useRoute();
 const router = useRouter();
@@ -190,29 +200,19 @@ const leaveOpen = ref(false);
 let leaveTarget: string | undefined;
 let approvedLeaveTarget: string | undefined;
 let initializationGeneration = 0;
-const policySelected = ref(false);
 const draftController = new AbortController();
 let disposed = false;
 const draftReference = computed(() =>
   typeof route.query.draftRef === "string" ? route.query.draftRef : undefined,
 );
-const specification = computed<RuntimeEnvironmentDraftSpecification>(() => {
-  const normalized = normalizeRuntimeEnvironmentInput(input);
-  return {
-    name: normalized.name,
-    description: normalized.description,
-    imageArtifactRef: normalized.imageArtifactRef,
-    tools: normalized.tools,
-    values: normalized.values,
-    secretBindings: normalized.secretBindings,
-    ...(policySelected.value ? { policy: normalized.policy } : {}),
-  };
-});
+const specification = computed<RuntimeEnvironmentDraftSpecification>(() =>
+  normalizeRuntimeEnvironmentInput(input),
+);
 const draftDirty = computed(
   () =>
     !serverDraft.value ||
     environmentDraftFingerprint(specification.value) !==
-      environmentDraftFingerprint(serverDraft.value.specification),
+      environmentDraftFingerprint(draftInput(serverDraft.value)),
 );
 const draftEditable = computed(
   () =>
@@ -223,13 +223,22 @@ const localChanges = computed(
   () =>
     !loadingDraft.value &&
     !!initialFingerprint.value &&
-    environmentDraftFingerprint(specification.value) !==
-      (serverDraft.value
-        ? environmentDraftFingerprint(serverDraft.value.specification)
-        : initialFingerprint.value),
+    (serverDraft.value
+      ? draftDirty.value
+      : environmentDraftFingerprint(specification.value) !==
+        initialFingerprint.value),
 );
 const reauthRestored = ref(false);
 const activeSection = ref<EditorSection>("GENERAL");
+const policySection = ref<PolicySection>("workspace");
+const policyErrors = computed(
+  () =>
+    new Set(
+      validationErrors.value
+        .filter(({ field }) => field.startsWith("policy."))
+        .map(({ field }) => policySectionFor(field)),
+    ),
+);
 const defaultPolicyDraft = () => ({
   ...defaultRuntimeEnvironmentPolicy(),
   resources: {},
@@ -242,6 +251,18 @@ const input = reactive<RuntimeEnvironmentInput>({
   values: [],
   secretBindings: [],
   policy: defaultPolicyDraft(),
+});
+const commandsBlocked = computed(
+  () =>
+    input.policy.managedWorkspace &&
+    commandsBlockedByFiles(input.policy.resources.workspacePermissions),
+);
+const expandedCommandMode = computed(() => {
+  const mode = input.policy.resources.workspaceCommands?.mode;
+  return input.policy.managedWorkspace &&
+    (mode === "YOLO" || mode === "DENYLIST")
+    ? mode
+    : undefined;
 });
 const effectiveResources = computed(() =>
   effectiveRuntimeResources(input.policy.resources),
@@ -338,6 +359,7 @@ watch(
   { flush: "sync" },
 );
 const validation = computed(() => validateEnvironmentInput(input));
+const validationList = ref<HTMLElement>();
 const preparationProblems = computed(() =>
   environmentRef.value || serverDraft.value
     ? []
@@ -375,12 +397,17 @@ const boundAgentPageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 useCursorInfiniteScroll({
+  cursor: () =>
+    current.value && runtime.environmentAgentCursors[current.value.ref],
+  contextKey: () => current.value?.ref ?? "",
   root: boundAgentList,
   sentinel: boundAgentSentinel,
   enabled: () =>
+    !runtime.problems[`environment-agents:${current.value?.ref ?? ""}`] &&
     Boolean(
       current.value && runtime.environmentAgentCursors[current.value.ref],
-    ) && !runtime.loading[`environment-agents:${current.value?.ref ?? ""}`],
+    ) &&
+    !runtime.loading[`environment-agents:${current.value?.ref ?? ""}`],
   loadMore: () =>
     current.value &&
     runtime.loadEnvironmentAgents(
@@ -407,14 +434,37 @@ const versionDigest = computed(() =>
     : undefined,
 );
 const publishedPolicy = computed(() => current.value?.currentVersion.policy);
-const sections: readonly { id: EditorSection; icon: typeof Boxes }[] = [
+const allSections: readonly { id: EditorSection; icon: typeof Boxes }[] = [
   { id: "GENERAL", icon: ServerCog },
   { id: "IMAGE_TOOLS", icon: Boxes },
   { id: "VALUES", icon: Cpu },
   { id: "SECRETS", icon: KeyRound },
   { id: "POLICY", icon: ShieldCheck },
   { id: "READINESS", icon: CheckCircle2 },
+  { id: "HISTORY", icon: History },
 ];
+const sections = computed(() =>
+  environmentRef.value
+    ? allSections
+    : allSections.filter(({ id }) => id !== "HISTORY"),
+);
+
+const compactSection = computed<EditorSection | PolicySection>({
+  get: () =>
+    activeSection.value === "POLICY"
+      ? policySection.value
+      : activeSection.value,
+  set(value) {
+    const group = policySections.find((key) => key === value);
+    if (group) {
+      policySection.value = group;
+      openSection("POLICY");
+      return;
+    }
+    const target = sections.value.find((section) => section.id === value);
+    if (target) openSection(target.id);
+  },
+});
 
 function sectionTabId(section: EditorSection): string {
   return `environment-tab-${section.toLocaleLowerCase()}`;
@@ -428,8 +478,23 @@ function openSection(section: EditorSection): void {
   activeSection.value = section;
 }
 
+async function showCommandMode() {
+  policySection.value = "workspace";
+  openSection("POLICY");
+  await nextTick();
+
+  const selector =
+    document.querySelector<HTMLElement>(
+      '#environment-panel-policy [name="workspace-command-mode"]',
+    ) ??
+    document.querySelector<HTMLElement>(
+      "#environment-panel-policy .managed-workspace-option input",
+    );
+  selector?.scrollIntoView({ block: "center" });
+  selector?.focus({ preventScroll: true });
+}
 async function moveSection(event: KeyboardEvent, index: number): Promise<void> {
-  const last = sections.length - 1;
+  const last = sections.value.length - 1;
   let next = index;
   if (event.key === "ArrowRight") next = index === last ? 0 : index + 1;
   else if (event.key === "ArrowLeft") next = index === 0 ? last : index - 1;
@@ -437,7 +502,7 @@ async function moveSection(event: KeyboardEvent, index: number): Promise<void> {
   else if (event.key === "End") next = last;
   else return;
   event.preventDefault();
-  const section = sections[next]?.id;
+  const section = sections.value[next]?.id;
   if (!section) return;
   activeSection.value = section;
   await nextTick();
@@ -461,8 +526,15 @@ function sync(value = current.value): void {
     value.currentVersion.secretDescriptors,
   );
   input.policy = editableRuntimeEnvironmentPolicy(value.currentVersion.policy);
-  policySelected.value = true;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
+}
+
+// Отсутствие правил в старом черновике не должно считаться правкой при открытии.
+function draftInput(draft: RuntimeEnvironmentDraft): RuntimeEnvironmentInput {
+  return {
+    ...draft.specification,
+    policy: draft.specification.policy ?? defaultPolicyDraft(),
+  };
 }
 
 function applyServerDraft(draft: RuntimeEnvironmentDraft): void {
@@ -470,11 +542,7 @@ function applyServerDraft(draft: RuntimeEnvironmentDraft): void {
   if ((draft.environmentRef || undefined) !== environmentRef.value)
     throw new Error("Runtime environment draft target mismatch");
   serverDraft.value = draft;
-  applyRestoredInput({
-    ...draft.specification,
-    policy: draft.specification.policy ?? defaultPolicyDraft(),
-  });
-  policySelected.value = !!draft.specification.policy;
+  applyRestoredInput(draftInput(draft));
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
 }
 
@@ -486,9 +554,12 @@ function resetInput(): void {
     tools: [],
     values: [],
     secretBindings: [],
-    policy: defaultPolicyDraft(),
+    policy: {
+      ...defaultPolicyDraft(),
+      managedWorkspace: true,
+      resources: { workspaceCommands: { mode: "YOLO" } },
+    },
   });
-  policySelected.value = false;
   initialFingerprint.value = environmentDraftFingerprint(specification.value);
 }
 
@@ -511,6 +582,9 @@ function applyRestoredInput(value: RuntimeEnvironmentInput): void {
     networkDestinations: [...value.policy.networkDestinations],
     webAccess: {
       mode: value.policy.webAccess.mode,
+      ...(value.policy.webAccess.excludedDomains?.length
+        ? { excludedDomains: [...value.policy.webAccess.excludedDomains] }
+        : {}),
       rules: value.policy.webAccess.rules.map((item) => ({
         ...item,
         httpMethods: [...item.httpMethods],
@@ -799,9 +873,44 @@ async function initialize(): Promise<void> {
     if (!disposed && generation === initializationGeneration)
       problem.value = asProblem(error);
   } finally {
-    if (!disposed && generation === initializationGeneration)
+    if (!disposed && generation === initializationGeneration) {
       loadingDraft.value = false;
+      revealTimeouts();
+    }
   }
+}
+
+function revealTimeouts() {
+  if (
+    route.hash === "#timeouts" &&
+    current.value &&
+    !problem.value &&
+    !loadingDraft.value
+  ) {
+    const generation = initializationGeneration;
+    policySection.value = "timeouts";
+    openSection("POLICY");
+    void nextTick(() => focusTimeouts(generation));
+  }
+}
+
+function focusTimeouts(generation: number) {
+  if (
+    disposed ||
+    generation !== initializationGeneration ||
+    route.hash !== "#timeouts" ||
+    activeSection.value !== "POLICY"
+  )
+    return;
+  document.getElementById(sectionTabId("POLICY"))?.scrollIntoView({
+    block: "nearest",
+    inline: "nearest",
+  });
+  const heading = document
+    .getElementById(sectionPanelId("POLICY"))
+    ?.querySelector<HTMLElement>("[data-timeouts-heading]");
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: "start" });
 }
 
 async function save(): Promise<void> {
@@ -816,6 +925,35 @@ async function persistDraft(attachReference: boolean): Promise<boolean> {
     !draftDirty.value
   )
     return false;
+  const invalidPolicy = validationErrors.value.find(({ field }) =>
+    field.startsWith("policy."),
+  );
+  if (invalidPolicy) {
+    if (leaveOpen.value) finishLeave(false);
+    problem.value = undefined;
+    policySection.value = policySectionFor(invalidPolicy.field);
+    openSection("POLICY");
+    await nextTick();
+    if (disposed || activeSection.value !== "POLICY") return false;
+    const panel = document.getElementById("environment-policy-panel");
+    const group = panel?.querySelector<HTMLElement>(
+      `[data-group="${policySection.value}"]`,
+    );
+    const field =
+      group?.querySelector<HTMLElement>(
+        '[aria-invalid="true"]:not(:disabled)',
+      ) ??
+      group?.querySelector<HTMLElement>(
+        "input:not(:disabled), textarea:not(:disabled), select:not(:disabled)",
+      ) ??
+      group ??
+      validationList.value;
+    const disclosure = field?.closest("details");
+    if (disclosure) disclosure.open = true;
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+    return false;
+  }
   busy.value = true;
   problem.value = undefined;
   try {
@@ -863,6 +1001,7 @@ async function validateDraft(): Promise<void> {
         draftController.signal,
       ),
     );
+    reauthRestored.value = false;
   } catch (error) {
     await handleDraftPolicyProblem(asProblem(error), draft);
   } finally {
@@ -1230,12 +1369,17 @@ async function remove(): Promise<void> {
 }
 
 useCursorInfiniteScroll({
+  cursor: () =>
+    environmentRef.value &&
+    runtime.environmentVersionCursors[environmentRef.value],
+  contextKey: () => environmentRef.value ?? "",
   root: versionList,
   sentinel: versionSentinel,
   enabled: () => {
     const ref = environmentRef.value;
     return Boolean(
       ref &&
+      !runtime.problems[`environment-versions:${ref}`] &&
       runtime.environmentVersionCursors[ref] &&
       !runtime.loading[`environment-versions:${ref}`],
     );
@@ -1291,18 +1435,17 @@ onBeforeRouteUpdate((to, from) => {
 
 watch(
   () => [projectRef.value, environmentRef.value],
-  () => void initialize(),
+  () => {
+    activeSection.value = "GENERAL";
+    policySection.value = "workspace";
+    void initialize();
+  },
 );
+// Переход по якорю внутри того же редактора не должен перезагружать черновик.
+watch(() => route.hash, revealTimeouts);
 watch(draftReference, (value) => {
   if (value !== serverDraft.value?.ref) void initialize();
 });
-watch(
-  () => input.policy,
-  () => {
-    policySelected.value = true;
-  },
-  { deep: true, flush: "sync" },
-);
 onMounted(() => {
   window.addEventListener("beforeunload", beforeUnload);
   void initialize();
@@ -1318,7 +1461,10 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="#assistant-form-slot" :disabled="!assistantForm" defer>
-    <PageFrame :title="current?.name ?? $t('runtime.newEnvironment')">
+    <PageFrame
+      class="environment-editor-page"
+      :title="current?.name ?? $t('runtime.newEnvironment')"
+    >
       <template #actions>
         <div class="environment-editor-actions">
           <button
@@ -1569,6 +1715,28 @@ onBeforeUnmount(() => {
         "
         @retry="load"
       >
+        <select
+          class="environment-section-select"
+          :aria-label="$t('runtime.editorSections')"
+          v-model="compactSection"
+        >
+          <template v-for="section in sections" :key="section.id">
+            <optgroup
+              v-if="section.id === 'POLICY'"
+              :label="$t('runtime.section.POLICY')"
+            >
+              <option v-for="key in policySections" :key="key" :value="key">
+                {{ $t("runtime.jump." + key)
+                }}{{
+                  policyErrors.has(key) ? " · " + $t("runtime.jump.error") : ""
+                }}
+              </option>
+            </optgroup>
+            <option v-else :value="section.id">
+              {{ $t("runtime.section." + section.id) }}
+            </option>
+          </template>
+        </select>
         <nav
           class="environment-tabs"
           role="tablist"
@@ -1595,10 +1763,19 @@ onBeforeUnmount(() => {
 
         <div class="environment-editor-layout">
           <form
+            v-if="activeSection !== 'HISTORY'"
             class="panel environment-editor"
+            :class="{
+              'environment-editor--policy': activeSection === 'POLICY',
+            }"
             novalidate
             @submit.prevent="save"
           >
+            <RuntimePolicyNavigation
+              v-if="activeSection === 'POLICY'"
+              v-model="policySection"
+              :errors="policyErrors"
+            />
             <fieldset
               class="environment-form-fields"
               :disabled="busy || !draftEditable || !canPublish"
@@ -1672,7 +1849,17 @@ onBeforeUnmount(() => {
                 <div class="section-header">
                   <div>
                     <h2>{{ $t("runtime.imageAndTools") }}</h2>
-                    <p>{{ $t("runtime.imageAndToolsHelp") }}</p>
+                    <p>
+                      {{
+                        $t(
+                          commandsBlocked
+                            ? "runtime.filePermissions.limited"
+                            : expandedCommandMode
+                              ? "runtime.expandedCommands"
+                              : "runtime.imageAndToolsHelp",
+                        )
+                      }}
+                    </p>
                   </div>
                 </div>
                 <label class="field">
@@ -1729,8 +1916,17 @@ onBeforeUnmount(() => {
                   </div>
                 </article>
 
+                <button
+                  type="button"
+                  class="button button--secondary command-settings"
+                  @click="showCommandMode"
+                >
+                  {{ $t("runtime.configureCommands") }}
+                </button>
                 <RuntimeEnvironmentToolsEditor
                   v-if="!imageProblem"
+                  :expanded-mode="expandedCommandMode"
+                  :commands-blocked="commandsBlocked"
                   :tools="input.tools"
                   :catalog="verifiedImageTools(imageArtifact)"
                   :inventory-available="imageInventoryReady"
@@ -1784,83 +1980,18 @@ onBeforeUnmount(() => {
                 role="tabpanel"
                 :aria-labelledby="sectionTabId('POLICY')"
               >
-                <label class="policy-selection"
-                  ><input
-                    v-model="policySelected"
-                    id="runtime-environment-policy-selected"
-                    name="runtime-environment-policy-selected"
-                    type="checkbox"
-                  />{{ $t("runtime.includePolicy") }}</label
+                <div
+                  id="environment-policy-panel"
+                  role="tabpanel"
+                  :aria-label="$t('runtime.jump.' + policySection)"
                 >
-                <div class="section-header">
-                  <div>
-                    <h2>{{ $t("runtime.resourcesAndAccess") }}</h2>
-                    <p>{{ $t("runtime.resourcesAndAccessHelp") }}</p>
-                  </div>
-                  <StatusBadge
-                    state="AVAILABLE"
-                    :label="$t('common.available')"
+                  <RuntimeEnvironmentPolicyFields
+                    :policy="input.policy"
+                    :section="policySection"
+                    @show-commands="showCommandMode"
+                    :disabled="busy || !draftEditable || !canPublish"
+                    @update:policy="input.policy = $event"
                   />
-                </div>
-
-                <RuntimeEnvironmentPolicyFields
-                  :policy="input.policy"
-                  :disabled="busy || !draftEditable || !canPublish"
-                  @update:policy="input.policy = $event"
-                />
-
-                <div class="effective-preview">
-                  <div class="section-header">
-                    <div>
-                      <h3>{{ $t("runtime.effectivePolicyPreview") }}</h3>
-                      <p>{{ $t("runtime.effectivePolicyPreviewHelp") }}</p>
-                    </div>
-                    <StatusBadge
-                      :state="publishedPolicy ? 'PUBLISHED' : 'DRAFT'"
-                      :label="
-                        publishedPolicy
-                          ? $t('runtime.serverCalculated')
-                          : $t('runtime.afterPublish')
-                      "
-                    />
-                  </div>
-                  <template v-if="publishedPolicy">
-                    <dl class="policy-summary">
-                      <div>
-                        <dt>{{ $t("runtime.denyByDefault") }}</dt>
-                        <dd>{{ $t("common.yes") }}</dd>
-                      </div>
-                      <div>
-                        <dt>{{ $t("runtime.kubernetesNamespace") }}</dt>
-                        <dd><code>kodex-runtime</code></dd>
-                      </div>
-                      <div>
-                        <dt>{{ $t("runtime.effectiveEgressRules") }}</dt>
-                        <dd>{{ publishedPolicy.network.egress.length }}</dd>
-                      </div>
-                      <div>
-                        <dt>{{ $t("runtime.effectiveVolumes") }}</dt>
-                        <dd>{{ publishedPolicy.volumes.length }}</dd>
-                      </div>
-                    </dl>
-                    <div class="digest-grid">
-                      <div
-                        v-for="(digest, key) in {
-                          resources: publishedPolicy.resourcesDigest,
-                          volumes: publishedPolicy.volumesDigest,
-                          network: publishedPolicy.networkDigest,
-                          rbac: publishedPolicy.rbacDigest,
-                        }"
-                        :key="key"
-                      >
-                        <span>{{ $t(`runtime.policyDigest.${key}`) }}</span>
-                        <code>{{ compactIdentifier(digest) }}</code>
-                      </div>
-                    </div>
-                  </template>
-                  <p v-else class="secondary-text">
-                    {{ $t("runtime.effectivePolicyAfterPublish") }}
-                  </p>
                 </div>
               </section>
 
@@ -1899,7 +2030,6 @@ onBeforeUnmount(() => {
                       <strong>{{
                         $t(`runtime.readinessCheck.${check.key}`)
                       }}</strong>
-                      <p>{{ $t(`runtime.readinessState.${check.state}`) }}</p>
                     </div>
                     <StatusBadge
                       :state="
@@ -1932,76 +2062,184 @@ onBeforeUnmount(() => {
                   </div>
                   <p v-else class="secondary-text">{{ $t("common.empty") }}</p>
                 </section>
-                <section class="effective-preview">
-                  <h3>{{ $t("runtime.safeEffectivePreview") }}</h3>
-                  <p>{{ $t("runtime.safeEffectivePreviewHelp") }}</p>
-                  <dl>
-                    <div>
-                      <dt>{{ $t("runtime.revision") }}</dt>
-                      <dd>
-                        {{
-                          current
-                            ? `rev ${String(current.currentVersion.revision)}`
-                            : $t("runtime.notPublished")
-                        }}
-                      </dd>
+                <details class="environment-summary">
+                  <summary>{{ $t("runtime.effectivePolicyPreview") }}</summary>
+                  <div class="effective-preview">
+                    <div class="section-header">
+                      <div>
+                        <p>
+                          {{
+                            $t(
+                              publishedPolicy
+                                ? "runtime.publishedPolicyHelp"
+                                : "runtime.effectivePolicyPreviewHelp",
+                            )
+                          }}
+                        </p>
+                      </div>
+                      <StatusBadge
+                        :state="publishedPolicy ? 'PUBLISHED' : 'DRAFT'"
+                        :label="
+                          publishedPolicy
+                            ? $t('runtime.serverCalculated')
+                            : $t('runtime.afterPublish')
+                        "
+                      />
                     </div>
-                    <div>
-                      <dt>{{ $t("runtime.versionDigest") }}</dt>
-                      <dd>
-                        <code>{{ versionDigest ?? "—" }}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.variables") }}</dt>
-                      <dd>{{ input.values.length }}</dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.secretReferences") }}</dt>
-                      <dd>{{ input.secretBindings.length }}</dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.exactImage") }}</dt>
-                      <dd>
-                        <code>{{ input.imageArtifactRef || "—" }}</code>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.verifiedTools") }}</dt>
-                      <dd>{{ input.tools.length }}</dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.resources") }}</dt>
-                      <dd>
-                        {{ effectiveResources.cpuRequestMilli }}/{{
-                          effectiveResources.cpuLimitMilli
-                        }}m CPU · {{ effectiveResources.memoryRequestMib }}/{{
-                          effectiveResources.memoryLimitMib
-                        }}
-                        MiB ·
-                        {{ $t("runtime.ephemeralStorageRequest") }}
-                        {{ effectiveResources.ephemeralStorageRequestMib }} ·
-                        {{ $t("runtime.ephemeralStorageLimit") }}
-                        {{ effectiveResources.ephemeralStorageLimitMib }}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.ephemeralVolumes") }}</dt>
-                      <dd>{{ input.policy.volumes.length }}</dd>
-                    </div>
-                    <div>
-                      <dt>{{ $t("runtime.networkPolicy") }}</dt>
-                      <dd>
-                        {{ $t("runtime.denyByDefault") }} ·
-                        {{ input.policy.networkDestinations.length }}
-                      </dd>
-                    </div>
-                  </dl>
-                  <p v-if="!publishedPolicy" class="boundary-note" role="note">
-                    <CircleAlert :size="17" aria-hidden="true" />
-                    {{ $t("runtime.effectivePolicyAfterPublish") }}
-                  </p>
-                </section>
+                    <template v-if="current && publishedPolicy">
+                      <dl class="policy-summary">
+                        <WorkspaceCommandSummary
+                          :version="current.currentVersion"
+                        />
+                        <div>
+                          <dt>{{ $t("runtime.denyByDefault") }}</dt>
+                          <dd>{{ $t("common.yes") }}</dd>
+                        </div>
+                        <div>
+                          <dt>{{ $t("runtime.webAccessMode") }}</dt>
+                          <dd>
+                            {{
+                              $t(
+                                `runtime.webAccessModeLabel.${publishedPolicy.network.webAccess.mode}`,
+                              )
+                            }}
+                          </dd>
+                        </div>
+                        <div
+                          v-if="
+                            publishedPolicy.network.webAccess.excludedDomains
+                              ?.length
+                          "
+                        >
+                          <dt>{{ $t("runtime.exclusions") }}</dt>
+                          <dd>
+                            {{
+                              publishedPolicy.network.webAccess.excludedDomains.join(
+                                ", ",
+                              )
+                            }}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>{{ $t("runtime.effectiveEgressRules") }}</dt>
+                          <dd>{{ publishedPolicy.network.egress.length }}</dd>
+                        </div>
+                        <div>
+                          <dt>{{ $t("runtime.effectiveVolumes") }}</dt>
+                          <dd>{{ publishedPolicy.volumes.length }}</dd>
+                        </div>
+                      </dl>
+                      <div class="digest-grid">
+                        <div
+                          v-for="(digest, key) in {
+                            resources: publishedPolicy.resourcesDigest,
+                            volumes: publishedPolicy.volumesDigest,
+                            network: publishedPolicy.networkDigest,
+                          }"
+                          :key="key"
+                        >
+                          <span>{{ $t(`runtime.policyDigest.${key}`) }}</span>
+                          <code>{{ compactIdentifier(digest) }}</code>
+                        </div>
+                      </div>
+                    </template>
+                    <p v-else class="secondary-text">
+                      {{ $t("runtime.effectivePolicyAfterPublish") }}
+                    </p>
+                  </div>
+                </details>
+                <details class="environment-summary">
+                  <summary>{{ $t("runtime.safeEffectivePreview") }}</summary>
+                  <section class="effective-preview">
+                    <p>{{ $t("runtime.safeEffectivePreviewHelp") }}</p>
+                    <dl>
+                      <div>
+                        <dt>{{ $t("runtime.revision") }}</dt>
+                        <dd>
+                          {{
+                            current
+                              ? `rev ${String(current.currentVersion.revision)}`
+                              : $t("runtime.notPublished")
+                          }}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.versionDigest") }}</dt>
+                        <dd>
+                          <code>{{ versionDigest ?? "—" }}</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.variables") }}</dt>
+                        <dd>{{ input.values.length }}</dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.secretReferences") }}</dt>
+                        <dd>{{ input.secretBindings.length }}</dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.exactImage") }}</dt>
+                        <dd>
+                          <code>{{ input.imageArtifactRef || "—" }}</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>
+                          {{
+                            $t(
+                              expandedCommandMode
+                                ? "runtime.commandMode"
+                                : "runtime.verifiedTools",
+                            )
+                          }}
+                        </dt>
+                        <dd>
+                          {{
+                            expandedCommandMode
+                              ? $t(
+                                  `runtime.commandModes.${expandedCommandMode}`,
+                                )
+                              : input.tools.length
+                          }}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.resources") }}</dt>
+                        <dd>
+                          {{ effectiveResources.cpuRequestMilli }}/{{
+                            effectiveResources.cpuLimitMilli
+                          }}m CPU · {{ effectiveResources.memoryRequestMib }}/{{
+                            effectiveResources.memoryLimitMib
+                          }}
+                          MiB ·
+                          {{ $t("runtime.ephemeralStorageRequest") }}
+                          {{ effectiveResources.ephemeralStorageRequestMib }} ·
+                          {{ $t("runtime.ephemeralStorageLimit") }}
+                          {{ effectiveResources.ephemeralStorageLimitMib }}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.ephemeralVolumes") }}</dt>
+                        <dd>{{ input.policy.volumes.length }}</dd>
+                      </div>
+                      <div>
+                        <dt>{{ $t("runtime.networkPolicy") }}</dt>
+                        <dd>
+                          {{ $t("runtime.denyByDefault") }} ·
+                          {{ input.policy.networkDestinations.length }}
+                        </dd>
+                      </div>
+                    </dl>
+                    <p
+                      v-if="!publishedPolicy"
+                      class="boundary-note"
+                      role="note"
+                    >
+                      <CircleAlert :size="17" aria-hidden="true" />
+                      {{ $t("runtime.effectivePolicyAfterPublish") }}
+                    </p>
+                  </section>
+                </details>
               </section>
 
               <ul
@@ -2020,6 +2258,8 @@ onBeforeUnmount(() => {
               </ul>
               <ul
                 v-if="validationErrors.length"
+                ref="validationList"
+                tabindex="-1"
                 class="validation-list"
                 role="alert"
               >
@@ -2027,7 +2267,11 @@ onBeforeUnmount(() => {
                   v-for="item in validationErrors"
                   :key="`${item.field}:${item.message}`"
                 >
-                  {{ $t(item.message) }}
+                  <template v-if="item.message === 'runtime.timeoutRangeError'">
+                    {{ $t("runtime." + item.field.split(".").at(-1)) }} ·
+                    {{ $t("runtime.durationRangeError") }}
+                  </template>
+                  <template v-else>{{ $t(item.message) }}</template>
                 </li>
               </ul>
               <ProblemNotice v-if="problem" :problem="problem" />
@@ -2043,91 +2287,98 @@ onBeforeUnmount(() => {
             </fieldset>
           </form>
 
-          <aside class="panel revision-panel">
-            <div class="section-header">
-              <div>
-                <h2>{{ $t("runtime.revisionHistory") }}</h2>
-                <p>{{ $t("runtime.revisionHistoryHelp") }}</p>
+          <section
+            v-else
+            :id="sectionPanelId('HISTORY')"
+            role="tabpanel"
+            :aria-labelledby="sectionTabId('HISTORY')"
+          >
+            <aside class="panel revision-panel">
+              <div class="section-header">
+                <div>
+                  <h2>{{ $t("runtime.revisionHistory") }}</h2>
+                  <p>{{ $t("runtime.revisionHistoryHelp") }}</p>
+                </div>
               </div>
-            </div>
-            <div
-              v-if="versions.length"
-              ref="versionList"
-              class="revision-scroll"
-              :aria-busy="
-                environmentRef
-                  ? runtime.loading[`environment-versions:${environmentRef}`]
-                  : false
-              "
-            >
-              <article v-for="version in versions" :key="version.ref">
-                <div class="revision-meta">
-                  <div class="revision-summary">
-                    <strong>rev {{ version.revision }}</strong>
-                    <small>{{
-                      new Date(version.createdAt).toLocaleString()
-                    }}</small>
-                  </div>
-                  <code :title="version.digest">{{
-                    compactIdentifier(version.digest)
-                  }}</code>
-                </div>
-                <div class="revision-actions">
-                  <button
-                    v-if="
-                      version.ref !== current?.currentVersion.ref &&
-                      current &&
-                      hasEnvironmentAction(current, 'ROLLBACK')
-                    "
-                    class="icon-button"
-                    type="button"
-                    :disabled="busy || localChanges"
-                    :title="$t('runtime.rollback')"
-                    :aria-label="$t('runtime.rollback')"
-                    @click="rollback(version.ref)"
-                  >
-                    <RotateCcw :size="18" aria-hidden="true" />
-                  </button>
-                  <StatusBadge
-                    v-else-if="version.ref === current?.currentVersion.ref"
-                    state="ACTIVE"
-                  />
-                  <button
-                    class="icon-button"
-                    type="button"
-                    :disabled="busy"
-                    :title="$t('impact.inspect')"
-                    :aria-label="$t('impact.inspect')"
-                    @click="impactVersionRef = version.ref"
-                  >
-                    <Link2 :size="18" aria-hidden="true" />
-                  </button>
-                </div>
-              </article>
               <div
-                v-if="
-                  environmentRef &&
-                  runtime.environmentVersionCursors[environmentRef]
+                v-if="versions.length"
+                ref="versionList"
+                class="revision-scroll"
+                :aria-busy="
+                  environmentRef
+                    ? runtime.loading[`environment-versions:${environmentRef}`]
+                    : false
                 "
-                ref="versionSentinel"
-                class="revision-sentinel"
-                aria-hidden="true"
-              />
-              <p
-                v-if="
-                  environmentRef &&
-                  runtime.loading[`environment-versions:${environmentRef}`]
-                "
-                class="secondary-text revision-loading"
-                role="status"
               >
-                {{ $t("common.loading") }}
+                <article v-for="version in versions" :key="version.ref">
+                  <div class="revision-meta">
+                    <div class="revision-summary">
+                      <strong>rev {{ version.revision }}</strong>
+                      <small>{{
+                        new Date(version.createdAt).toLocaleString()
+                      }}</small>
+                    </div>
+                    <code :title="version.digest">{{
+                      compactIdentifier(version.digest)
+                    }}</code>
+                  </div>
+                  <div class="revision-actions">
+                    <button
+                      v-if="
+                        version.ref !== current?.currentVersion.ref &&
+                        current &&
+                        hasEnvironmentAction(current, 'ROLLBACK')
+                      "
+                      class="icon-button"
+                      type="button"
+                      :disabled="busy || localChanges"
+                      :title="$t('runtime.rollback')"
+                      :aria-label="$t('runtime.rollback')"
+                      @click="rollback(version.ref)"
+                    >
+                      <RotateCcw :size="18" aria-hidden="true" />
+                    </button>
+                    <StatusBadge
+                      v-else-if="version.ref === current?.currentVersion.ref"
+                      state="ACTIVE"
+                    />
+                    <button
+                      class="icon-button"
+                      type="button"
+                      :disabled="busy"
+                      :title="$t('impact.inspect')"
+                      :aria-label="$t('impact.inspect')"
+                      @click="impactVersionRef = version.ref"
+                    >
+                      <Link2 :size="18" aria-hidden="true" />
+                    </button>
+                  </div>
+                </article>
+                <div
+                  v-if="
+                    environmentRef &&
+                    runtime.environmentVersionCursors[environmentRef]
+                  "
+                  ref="versionSentinel"
+                  class="revision-sentinel"
+                  aria-hidden="true"
+                />
+                <p
+                  v-if="
+                    environmentRef &&
+                    runtime.loading[`environment-versions:${environmentRef}`]
+                  "
+                  class="secondary-text revision-loading"
+                  role="status"
+                >
+                  {{ $t("common.loading") }}
+                </p>
+              </div>
+              <p v-else class="secondary-text">
+                {{ $t("runtime.revisionHistoryEmpty") }}
               </p>
-            </div>
-            <p v-else class="secondary-text">
-              {{ $t("runtime.revisionHistoryEmpty") }}
-            </p>
-          </aside>
+            </aside>
+          </section>
         </div>
       </AsyncState>
     </PageFrame>
@@ -2308,11 +2559,6 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.policy-selection {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .reauth-restored {
   display: flex;
   align-items: flex-start;
@@ -2326,6 +2572,25 @@ onBeforeUnmount(() => {
 .reauth-restored p {
   margin: 3px 0 0;
   color: var(--text-secondary);
+}
+.environment-section-select {
+  display: none;
+}
+.environment-summary {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  min-width: 0;
+}
+.environment-summary summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--accent-strong);
+}
+.environment-summary[open] summary {
+  margin-bottom: 12px;
+}
+#environment-policy-panel {
+  min-width: 0;
 }
 .environment-tabs {
   display: flex;
@@ -2350,9 +2615,17 @@ onBeforeUnmount(() => {
   color: var(--accent);
   font-weight: 600;
 }
+.environment-editor-page :deep(.section-header) {
+  margin: 0;
+}
+.environment-editor-page {
+  container: environment-editor-page / inline-size;
+}
 .environment-editor-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(290px, 0.27fr);
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1140px;
+  margin-top: 16px;
   gap: 16px;
   align-items: start;
 }
@@ -2369,12 +2642,25 @@ onBeforeUnmount(() => {
   margin: 5px 0 10px;
   color: var(--text-secondary);
 }
+.command-settings {
+  justify-self: start;
+}
 .environment-editor {
   display: grid;
-  min-height: 520px;
+  min-width: 0;
+  align-content: start;
   gap: 20px;
 }
+.environment-editor--policy {
+  grid-template-columns: 196px minmax(0, 1fr);
+  align-items: start;
+}
+.environment-editor--policy > .environment-form-fields > :not(.editor-section) {
+  grid-column: 2;
+}
 .editor-section {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   align-content: start;
   gap: 16px;
@@ -2646,10 +2932,10 @@ code {
 }
 .revision-panel {
   display: grid;
-  gap: 0;
+  gap: 14px;
 }
 .revision-scroll {
-  max-height: min(560px, calc(100vh - 270px));
+  max-height: max(220px, calc(100dvh - 350px));
   overflow-y: auto;
 }
 .revision-sentinel {
@@ -2701,10 +2987,44 @@ code {
 .icon-button--danger {
   color: var(--danger);
 }
-@media (max-width: 1040px) {
-  .environment-editor-layout {
-    grid-template-columns: 1fr;
+@container environment-editor-page (width >= 590px) {
+  .revision-scroll > article {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 12px;
   }
+}
+@container environment-editor-page (790px <= width < 960px) {
+  .environment-tab {
+    padding: 0 7px;
+    gap: 4px;
+  }
+}
+@container environment-editor-page (width < 790px) {
+  .environment-editor--policy {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .environment-editor--policy
+    > .environment-form-fields
+    > :not(.editor-section) {
+    grid-column: 1;
+  }
+  .environment-tabs {
+    display: none;
+  }
+  .environment-section-select {
+    display: block;
+    width: 100%;
+    margin-top: 8px;
+    font-weight: 600;
+    min-height: 42px;
+  }
+  .environment-editor-layout {
+    margin-top: 10px;
+  }
+}
+@container environment-editor-page (width < 966px) {
   .volume-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2740,12 +3060,19 @@ code {
   .digest-grid {
     grid-template-columns: 1fr;
   }
-  .capability-row,
-  .readiness-check {
+  .capability-row {
     grid-template-columns: 24px minmax(0, 1fr);
   }
-  .capability-row .status-badge,
-  .readiness-check .status-badge {
+  .readiness-check {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    padding: 9px 0;
+  }
+  .readiness-check .readiness-icon {
+    display: none;
+  }
+  .capability-row .status-badge {
     grid-column: 2;
     justify-self: start;
   }

@@ -214,9 +214,9 @@ func TestRunSessionReadinessComponent(t *testing.T) {
 }
 
 // TestRunSessionReadinessStaleDefaultBoundVersionComponent verifies trusted release publication,
-// the preserved old binding and its readiness conflict, and owner continuation of the same session.
+// closed admission on a trust mismatch, automatic rebinding and continuation of the same session.
 // TestRunSessionReadinessStaleDefaultBoundVersionComponent проверяет допущенную публикацию образа,
-// сохранение прежней привязки и её причины отказа, явное обновление и продолжение той же сессии.
+// отказ при несовпадении доверенной базы, автоматическую привязку и продолжение той же сессии.
 func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -256,6 +256,27 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 		WHERE environment.id = binding.environment_set_id AND agent.ref = $1`, customAgent.Ref); err != nil {
 		t.Fatal(err)
 	}
+	historical := createLifecycleAgent(t, ctx, service, owner, project.Ref, "historical-role-agent", "Historical role")
+	base, err := service.GetAgentRuntimeConfiguration(ctx, owner, historical.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := command.RuntimeEnvironmentInput{ProjectRef: project.Ref, Name: "Custom settings", ImageArtifactRef: base.Environment.CurrentVersion.Image.ArtifactRef,
+		Policy: runtimecontract.DefaultRuntimeEnvironmentPolicy(), Values: []entity.RuntimeEnvironmentValue{{Name: "MODE", Value: "previous"}}}
+	custom := execute(command.CreateRuntimeEnvironment, owner, "custom", settings).RuntimeEnvironment
+	if _, err := service.Execute(ctx, command.Command{Kind: command.BindAgentRuntimeEnvironment, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "stale-role-pin-historical", ExpectedVersion: &base.AgentVersion},
+		Payload:  command.RuntimeEnvironmentBindingInput{AgentRef: historical.Ref, EnvironmentRef: custom.Ref, VersionRef: custom.CurrentVersion.Ref},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settings.Ref = custom.Ref
+	settings.Values[0].Value = "current"
+	if _, err := service.Execute(ctx, command.Command{Kind: command.PublishRuntimeEnvironment, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "stale-role-publish-later", ExpectedVersion: &custom.Version}, Payload: settings}); err != nil {
+		t.Fatal(err)
+	}
+	queued := execute(command.LaunchRun, owner, "waiting-before-upgrade", command.LaunchRunInput{ProjectRef: customProject.Ref, Task: "Queued before update", Target: entity.RunTarget{Type: "AGENT", Ref: customAgent.Ref}}).Run
 	previous := repository.roleImages
 	next := previous
 	next.DefaultImageReference = "registry.invalid/kodex/agent-runner@sha256:" + strings.Repeat("f", 64)
@@ -267,10 +288,19 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 		t.Helper()
 		var environmentRef, headRef, boundDigest, headDigest string
 		var auditCount, eventCount int64
-		var hasExpectedParent bool
+		var boundToHead bool
+		var bindingAudits, bindingEvents int64
 		err := pool.QueryRow(ctx, `
 			SELECT environment.ref, head.ref, bound_image.manifest_digest, head_image.manifest_digest,
-			       coalesce(head.parent_version_id = bound_version.id, false),
+			       head.id = bound_version.id,
+			       (SELECT count(*) FROM control_plane.audit_events audit
+			        WHERE audit.resource_ref = agent.ref AND audit.project_id = agent.project_id
+			          AND audit.action = 'runtime_environment.project_default_image_bound'),
+			       (SELECT count(*) FROM control_plane.outbox_events event
+			        WHERE convert_from(event.payload, 'UTF8')::jsonb ->> 'eventName' = 'AGENT_RUNTIME_CHANGED'
+			          AND convert_from(event.payload, 'UTF8')::jsonb ->> 'aggregateRef' = agent.ref
+			          AND convert_from(event.payload, 'UTF8')::jsonb #>> '{data,safeSummary}' = 'i18n:AGENT_RUNTIME_ENVIRONMENT_BOUND'
+			          AND (convert_from(event.payload, 'UTF8')::jsonb ->> 'aggregateVersion')::bigint = agent.version),
 			       (SELECT count(*) FROM control_plane.audit_events audit
 			        WHERE audit.resource_ref = environment.ref AND audit.project_id = agent.project_id
 			          AND audit.action = 'runtime_environment.project_default_image_reconciled'),
@@ -286,11 +316,11 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 			JOIN control_plane.runtime_environment_sets environment ON environment.id = binding.environment_set_id
 			JOIN control_plane.runtime_environment_versions head ON head.id = environment.current_version_id
 			JOIN control_plane.image_artifacts head_image ON head_image.id = head.role_image_artifact_id
-			WHERE agent.ref = $1`, agentRef).Scan(&environmentRef, &headRef, &boundDigest, &headDigest, &hasExpectedParent, &auditCount, &eventCount)
+			WHERE agent.ref = $1`, agentRef).Scan(&environmentRef, &headRef, &boundDigest, &headDigest, &boundToHead, &bindingAudits, &bindingEvents, &auditCount, &eventCount)
 		if err != nil || boundDigest != wantBound || headDigest != wantHead ||
-			hasExpectedParent != (wantBound != wantHead) || auditCount != wantPublications || eventCount != wantPublications {
-			t.Fatalf("release readback: bound=%q head=%q parent=%v audits=%d events=%d err=%v",
-				boundDigest, headDigest, hasExpectedParent, auditCount, eventCount, err)
+			!boundToHead || bindingAudits != wantPublications || bindingEvents != wantPublications || auditCount != wantPublications || eventCount != wantPublications {
+			t.Fatalf("release readback: bound=%q head=%q boundToHead=%v binding audits=%d binding events=%d audits=%d events=%d err=%v",
+				boundDigest, headDigest, boundToHead, bindingAudits, bindingEvents, auditCount, eventCount, err)
 		}
 		return environmentRef, headRef
 	}
@@ -298,18 +328,13 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	readback(agent.Ref, previous.DefaultImageDigest, previous.DefaultImageDigest, 0)
-	next = repository.roleImages
-	next.TrustedRoleBaseDigest = next.DefaultImageDigest
-	if err := repository.ConfigureRoleImages(next); err != nil {
-		t.Fatal(err)
+	if got := execute(command.ClaimExecution, worker, "refuse-old", command.LeaseInput{WorkloadInstance: "stale-role-readiness-runtime", Limit: 1}).RuntimeItems; len(got) != 0 {
+		t.Fatal("untrusted image received a lease")
 	}
-	for i := 0; i < 2; i++ {
-		if err := repository.Bootstrap(ctx); err != nil {
-			t.Fatal(err)
-		}
+	failed, err := service.GetRun(ctx, owner, queued.Ref)
+	if err != nil || failed.State != "FAILED" || failed.SafeErrorCode != runtimeDefaultImageStale || containsString(failed.NextActions, "RETRY") {
+		t.Fatalf("queued run did not close on a trust mismatch: state=%s code=%s actions=%v error=%v", failed.State, failed.SafeErrorCode, failed.NextActions, err)
 	}
-	environmentRef, headRef := readback(agent.Ref, previous.DefaultImageDigest, next.DefaultImageDigest, 1)
-	readback(customAgent.Ref, previous.DefaultImageDigest, previous.DefaultImageDigest, 0)
 	stale, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil || stale.SessionReadiness == nil || stale.SessionReadiness.SessionRef != run.SessionRef ||
 		stale.SessionReadiness.StorageState != "LIVE" || stale.SessionReadiness.Reason != "DEFAULT_ROLE_IMAGE_STALE" ||
@@ -335,20 +360,35 @@ func TestRunSessionReadinessStaleDefaultBoundVersionComponent(t *testing.T) {
 	if _, err := pool.Exec(ctx, "UPDATE control_plane.session_storage SET state = 'LIVE', version = version + 1 WHERE session_id = (SELECT id FROM control_plane.sessions WHERE ref = $1)", run.SessionRef); err != nil {
 		t.Fatal(err)
 	}
-	currentAgent, err := service.GetAgent(ctx, owner, agent.Ref)
-	if err != nil {
+	next = repository.roleImages
+	next.TrustedRoleBaseDigest = next.DefaultImageDigest
+	if err := repository.ConfigureRoleImages(next); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Execute(ctx, command.Command{
-		Kind: command.BindAgentRuntimeEnvironment, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "stale-role-readiness-bind", ExpectedVersion: &currentAgent.Version},
-		Payload:  command.RuntimeEnvironmentBindingInput{AgentRef: agent.Ref, EnvironmentRef: environmentRef, VersionRef: headRef},
-	}); err != nil {
-		t.Fatal(err)
+	for i := 0; i < 2; i++ {
+		if err := repository.Bootstrap(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readback(agent.Ref, next.DefaultImageDigest, next.DefaultImageDigest, 1)
+	readback(customAgent.Ref, next.DefaultImageDigest, next.DefaultImageDigest, 1)
+	preserved, err := service.GetAgentRuntimeConfiguration(ctx, owner, historical.Ref)
+	if err != nil || len(preserved.Environment.CurrentVersion.Values) != 1 || preserved.Environment.CurrentVersion.Values[0].Value != "previous" ||
+		preserved.Environment.CurrentVersion.Image.Digest != next.DefaultImageDigest || preserved.Environment.CurrentVersion.Policy.ResourcesDigest != custom.CurrentVersion.Policy.ResourcesDigest {
+		t.Fatalf("historical settings changed after trusted refresh: %v", err)
+	}
+	head, err := service.GetRuntimeEnvironment(ctx, owner, custom.Ref)
+	if err != nil || len(head.CurrentVersion.Values) != 1 || head.CurrentVersion.Values[0].Value != "current" ||
+		head.CurrentVersion.Image.Digest != next.DefaultImageDigest || head.CurrentVersion.Ref == preserved.EnvironmentBinding.VersionRef {
+		t.Fatalf("historical binding overwrote the current settings: %v", err)
+	}
+	recovered, err := service.GetRun(ctx, owner, queued.Ref)
+	if err != nil || recovered.State != "FAILED" || !containsString(recovered.NextActions, "RETRY") {
+		t.Fatalf("failed run retry did not recover after the image update: %v", err)
 	}
 	ready, err := service.GetRun(ctx, owner, run.Ref)
 	if err != nil || ready.SessionReadiness == nil || ready.SessionReadiness.Reason != "NO_SESSION_BLOCKER" || !containsString(ready.NextActions, "ADD_TURN") {
-		t.Fatalf("owner update did not enable the original session: %v, %#v", err, ready.SessionReadiness)
+		t.Fatalf("automatic update did not enable the original session: %v, %#v", err, ready.SessionReadiness)
 	}
 	continued := execute(command.AddSessionTurn, owner, "continue", command.SessionTurnInput{SessionRef: run.SessionRef, RunRef: run.Ref, Task: "Continue the same work"}).Run
 	if continued == nil || continued.SessionRef != run.SessionRef || continued.Ref == run.Ref {

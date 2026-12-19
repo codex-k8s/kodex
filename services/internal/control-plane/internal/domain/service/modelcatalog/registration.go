@@ -47,6 +47,7 @@ type registrationModel struct {
 	ID                  string                                      `json:"id"`
 	ContextWindowTokens int                                         `json:"context_window_tokens"`
 	MaximumOutputTokens int                                         `json:"maximum_output_tokens"`
+	ImageInput          bool                                        `json:"image_input,omitempty"`
 	ReasoningEffort     *runtimecontract.ModelReasoningEffortPolicy `json:"reasoning_effort,omitempty"`
 	ThinkingBudget      *int32                                      `json:"thinking_budget_tokens,omitempty"`
 }
@@ -106,7 +107,7 @@ func (registration Registration) validate() error {
 	for _, model := range registration.Models {
 		config.Models = append(config.Models, runtimecontract.ModelProviderModel{
 			ID: model.ID, ContextWindowTokens: model.ContextWindowTokens, MaximumOutputTokens: model.MaximumOutputTokens,
-			ReasoningEffort: model.ReasoningEffort, ThinkingBudgetTokens: model.ThinkingBudget,
+			ReasoningEffort: model.ReasoningEffort, ThinkingBudgetTokens: model.ThinkingBudget, ImageInput: model.ImageInput,
 		})
 	}
 	if config.ValidateRegistrationFields() != nil {
@@ -150,7 +151,7 @@ func RegistrationSHA256(profile runtimecontract.ModelProviderConfiguration) stri
 		}
 		registration.Models = append(registration.Models, registrationModel{
 			ID: model.ID, ContextWindowTokens: model.ContextWindowTokens, MaximumOutputTokens: model.MaximumOutputTokens,
-			ReasoningEffort: model.ReasoningEffort, ThinkingBudget: model.ThinkingBudgetTokens,
+			ReasoningEffort: model.ReasoningEffort, ThinkingBudget: model.ThinkingBudgetTokens, ImageInput: model.ImageInput,
 		})
 	}
 	_, digest, err := registration.Canonical()

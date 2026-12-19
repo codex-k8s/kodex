@@ -25,6 +25,7 @@ func (runtime *runtime) attachImagePreparation(ctx context.Context, request *cp.
 		return nil
 	}
 	request.ImagePreparationSupported = true
+	request.ImagePreparationScheduling = true
 	now := time.Now()
 	if previous == nil {
 		return nil

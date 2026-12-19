@@ -172,7 +172,7 @@ func TestRequestBoundClientStreamIssuesProofBeforeOpeningAndSending(t *testing.T
 	proof, issuer := &boundStreamProof{}, &boundStreamIssuer{}
 	opened := 0
 	var underlying *boundStreamFixture
-	interceptor := IssuerStreamClientInterceptor(issuer, proof, proof, boundStreamFixtureMethod)
+	interceptor := IssuerStreamClientInterceptor(issuer, proof, proof, RequestBoundStream{Method: boundStreamFixtureMethod})
 	stream, err := interceptor(t.Context(), &grpc.StreamDesc{ServerStreams: true}, nil, boundStreamFixtureMethod,
 		func(ctx context.Context, _ *grpc.StreamDesc, _ *grpc.ClientConn, _ string, _ ...grpc.CallOption) (grpc.ClientStream, error) {
 			opened++
@@ -217,7 +217,7 @@ func TestRequestBoundClientStreamDoesNotOpenAfterProofDenial(t *testing.T) {
 	proof := &boundStreamProof{failure: status.Error(codes.PermissionDenied, "denied")}
 	issuer := &boundStreamIssuer{}
 	opened := false
-	stream, err := IssuerStreamClientInterceptor(issuer, proof, proof, boundStreamFixtureMethod)(t.Context(), &grpc.StreamDesc{ServerStreams: true}, nil, boundStreamFixtureMethod,
+	stream, err := IssuerStreamClientInterceptor(issuer, proof, proof, RequestBoundStream{Method: boundStreamFixtureMethod})(t.Context(), &grpc.StreamDesc{ServerStreams: true}, nil, boundStreamFixtureMethod,
 		func(context.Context, *grpc.StreamDesc, *grpc.ClientConn, string, ...grpc.CallOption) (grpc.ClientStream, error) {
 			opened = true
 			return nil, nil
@@ -262,7 +262,7 @@ func TestRequestBoundServerStreamVerifiesActualInitialMessageBeforeOwner(t *test
 			ownerCalls := 0
 			invoke := func() error {
 				underlying := &boundStreamFixture{ctx: ctx, initial: message}
-				return VerifierStreamServerInterceptor(verifier, boundStreamFixtureMethod)(nil, underlying,
+				return VerifierStreamServerInterceptor(verifier, RequestBoundStream{Method: boundStreamFixtureMethod})(nil, underlying,
 					&grpc.StreamServerInfo{FullMethod: boundStreamFixtureMethod, IsServerStream: true}, func(_ any, stream grpc.ServerStream) error {
 						if _, ok := VerifiedAuthorizationContext(stream.Context()); ok {
 							t.Error("initial bytes were not verified before context publication")
@@ -293,5 +293,42 @@ func TestRequestBoundServerStreamVerifiesActualInitialMessageBeforeOwner(t *test
 				t.Fatal("unverified stream reached owner")
 			}
 		})
+	}
+}
+
+// TestBoundUpload pins direction and the initial manifest while allowing a body and half-close.
+// TestBoundUpload закрепляет направление и первый манифест и допускает тело и закрытие потока клиента.
+func TestBoundUpload(t *testing.T) {
+	initial := wrapperspb.String("manifest with sha256")
+	profile := RequestBoundStream{Method: boundStreamFixtureMethod, Upload: true}
+	proof, issuer := &boundStreamProof{}, &boundStreamIssuer{}
+	interceptor := IssuerStreamClientInterceptor(issuer, proof, proof, profile)
+	underlying := &boundStreamFixture{ctx: t.Context()}
+	open := func(context.Context, *grpc.StreamDesc, *grpc.ClientConn, string, ...grpc.CallOption) (grpc.ClientStream, error) {
+		return underlying, nil
+	}
+	for _, wrong := range []*grpc.StreamDesc{{}, {ServerStreams: true}, {ServerStreams: true, ClientStreams: true}} {
+		if _, err := interceptor(t.Context(), wrong, nil, boundStreamFixtureMethod, open); err == nil {
+			t.Fatal("wrong direction accepted")
+		}
+	}
+	stream, err := interceptor(t.Context(), &grpc.StreamDesc{ClientStreams: true}, nil, boundStreamFixtureMethod, open)
+	if err != nil || stream.SendMsg(initial) != nil || stream.SendMsg(wrapperspb.String("body")) != nil || stream.CloseSend() != nil || proof.calls != 1 || proof.digest != streamFixtureDigest(t, initial) || underlying.sent != 2 {
+		t.Fatal("invalid upload binding", err)
+	}
+	certificate := testCertificate(t)
+	ctx := peer.NewContext(t.Context(), &peer.Peer{AuthInfo: credentials.TLSInfo{State: tls.ConnectionState{PeerCertificates: []*x509.Certificate{certificate}, VerifiedChains: [][]*x509.Certificate{{certificate}}}}})
+	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(AuthorizationMetadata, "authorization"))
+	verifier := &boundStreamVerifier{digest: proof.digest}
+	input := &boundStreamFixture{ctx: ctx, initial: initial}
+	verify := VerifierStreamServerInterceptor(verifier, profile)
+	err = verify(nil, input, &grpc.StreamServerInfo{FullMethod: profile.Method, IsClientStream: true}, func(_ any, server grpc.ServerStream) error {
+		if err := server.RecvMsg(&wrapperspb.StringValue{}); err != nil {
+			return err
+		}
+		return server.RecvMsg(&wrapperspb.StringValue{})
+	})
+	if err != io.EOF || verifier.calls != 1 {
+		t.Fatal("verified stream was not half-closed", err)
 	}
 }

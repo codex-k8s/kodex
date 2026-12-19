@@ -1,39 +1,74 @@
 <script setup lang="ts">
-import { CircleAlert, Copy, Download } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import {
+  readPreviewText,
+  type PreviewText,
+} from "@/shared/lib/preview-encoding";
+import { Check, CircleAlert, Copy, Download, FolderOpen, X } from "@lucide/vue";
+import {
+  computed,
+  defineAsyncComponent,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
 
-import { requestSignal } from "@/shared/api/client";
-import { downloadArtifactRevision } from "@/shared/api/generated/openapi/sdk.gen";
+import type { ResultFolder } from "./result-folder";
+import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
+import { asProblem, type AppProblem } from "@/shared/api/problem";
 import { formatFileSize } from "@/shared/lib/file-size";
 import { downloadBlob } from "@/shared/ui/download-blob";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { readArtifactPreview } from "./api";
-import { documentPreviewKind } from "./document-preview";
+import { documentPreviewKind } from "@/shared/lib/document-preview";
 import FilePreviewDialog from "./FilePreviewDialog.vue";
 import FileTypeIcon from "./FileTypeIcon.vue";
-import { supportsInlinePreview, type FilePreviewLabels } from "./model";
+import {
+  artifactContentKey,
+  canDownloadArtifact,
+  supportsInlinePreview,
+  type FilePreviewLabels,
+} from "./model";
 
-const props = defineProps<{ artifact: Artifact }>();
+const ChatFileManager = defineAsyncComponent(
+  () => import("./ChatFileManager.vue"),
+);
+const props = defineProps<{
+  artifact: Artifact;
+  chat?: boolean;
+  attachmentPosition?: number;
+  folder?: ResultFolder;
+}>();
+const displayName = computed(
+  () =>
+    props.folder?.name ??
+    (props.attachmentPosition
+      ? `${String(props.attachmentPosition)}. ${props.artifact.fileName}`
+      : props.artifact.fileName),
+);
+const manager = ref<"file" | "folder">();
 const { locale, t } = useI18n();
+const emit = defineEmits<{ previewChange: [open: boolean] }>();
 const open = ref(false);
+watch(open, (value) => emit("previewChange", value), { flush: "sync" });
 const loading = ref(false);
 const downloading = ref(false);
 const copied = ref(false);
 const unavailable = ref(false);
-const previewText = ref<string>();
+const previewText = ref<PreviewText>();
 const previewImage = ref<string>();
 const previewDocument = ref<Blob>();
 const problem = ref<AppProblem>();
 const scanHintId = `artifact-scan-${useId()}`;
 let pending: AbortController | undefined;
 let downloadRequest: AbortController | undefined;
-const downloadAllowed = computed(() =>
-  props.artifact.nextActions.includes("DOWNLOAD"),
-);
+const downloadAllowed = computed(() => canDownloadArtifact(props.artifact));
 const location = computed(() =>
   props.artifact.projectRef
     ? `/projects/${encodeURIComponent(props.artifact.projectRef)}/files?artifactRef=${encodeURIComponent(props.artifact.ref)}`
@@ -65,13 +100,56 @@ function size(value: number): string {
 function date(value: string): string {
   return new Date(value).toLocaleString(locale.value);
 }
+// После долгой сборки ZIP браузер может отклонить автоматическое скачивание.
+// Сохраняем только в памяти карточки до явного клика, отмены или смены прав.
+const prepared = shallowRef<{
+  body: Blob;
+  name: string;
+  signal: AbortSignal;
+}>();
+function clearPrepared(): void {
+  prepared.value?.signal.removeEventListener("abort", clearPrepared);
+  prepared.value = undefined;
+}
+function offerDownload(body: Blob, name: string, signal: AbortSignal): void {
+  signal.throwIfAborted();
+  // Архив собираем асинхронно после обхода вложенных каталогов. Даже
+  // при isActive браузер может не принять отложенное скачивание ZIP.
+  if (
+    !props.folder &&
+    (typeof navigator === "undefined" ||
+      !("userActivation" in navigator) ||
+      navigator.userActivation.isActive)
+  ) {
+    downloadBlob(body, name);
+    return;
+  }
+  prepared.value = { body, name, signal };
+  signal.addEventListener("abort", clearPrepared, { once: true });
+}
+function savePrepared(): void {
+  const file = prepared.value;
+  clearPrepared();
+  if (file && !file.signal.aborted && downloadAllowed.value)
+    downloadBlob(file.body, file.name);
+}
+function cancelDownload(): void {
+  clearPrepared();
+  downloadRequest?.abort();
+  downloadRequest = undefined;
+  downloading.value = false;
+}
+function resetCard(): void {
+  cancelDownload();
+  close();
+}
 function close(): void {
   pending?.abort();
-  downloadRequest?.abort();
+  pending = undefined;
   if (previewImage.value) URL.revokeObjectURL(previewImage.value);
+  manager.value = undefined;
   open.value = false;
   loading.value = false;
-  downloading.value = false;
   copied.value = false;
   unavailable.value = false;
   previewText.value = undefined;
@@ -81,6 +159,10 @@ function close(): void {
 }
 async function preview(): Promise<void> {
   close();
+  if (props.folder) {
+    manager.value = "folder";
+    return;
+  }
   const artifact = props.artifact;
   const request = new AbortController();
   pending = request;
@@ -92,13 +174,14 @@ async function preview(): Promise<void> {
   loading.value = true;
   try {
     const body = await readArtifactPreview(artifact, request.signal);
+    request.signal.throwIfAborted();
     if (
       artifact.mediaType.startsWith("text/") ||
       artifact.mediaType === "application/json"
     ) {
       if (body.size > 256 << 10) unavailable.value = true;
       else {
-        const content = await body.text();
+        const content = await readPreviewText(body);
         request.signal.throwIfAborted();
         previewText.value = content;
       }
@@ -119,80 +202,123 @@ async function preview(): Promise<void> {
   }
 }
 async function download(): Promise<void> {
-  if (!downloadAllowed.value || downloading.value) return;
+  if (!downloadAllowed.value || downloading.value || prepared.value) return;
   const artifact = props.artifact;
   const request = new AbortController();
+  // Область пользователя фиксируется до импорта ZIP и действует до сохранения файла.
+  const signal = AbortSignal.any([request.signal, ownerRequestSignal()]);
   downloadRequest = request;
   downloading.value = true;
   problem.value = undefined;
   try {
-    const { data } = await unwrap(
-      downloadArtifactRevision({
-        path: {
-          artifactRef: artifact.ref,
-          revisionRef: artifact.currentRevisionRef,
-        },
-        query: { purpose: "DOWNLOAD" },
-        parseAs: "blob",
-        signal: requestSignal(request.signal),
-      }),
+    if (props.folder) {
+      const folder = props.folder;
+      const { resultArchive } = await import("./result-archive");
+      signal.throwIfAborted();
+      const archive = await resultArchive(folder, signal);
+      offerDownload(archive, folder.name + ".zip", signal);
+      return;
+    }
+    const data = await downloadRevisionContent(
+      {
+        ...artifact,
+        artifactRef: artifact.ref,
+        ref: artifact.currentRevisionRef,
+      },
+      "DOWNLOAD",
+      signal,
     );
-    request.signal.throwIfAborted();
-    if (!(data instanceof Blob))
-      throw new Error("Missing file version content");
-    downloadBlob(data, artifact.fileName);
+    offerDownload(data, artifact.fileName, signal);
   } catch (error) {
-    if (!request.signal.aborted) problem.value = asProblem(error);
+    if (signal.aborted) return;
+    const failure = asProblem(error);
+    if ([401, 403, 404].includes(failure.status)) resetCard();
+    problem.value = failure;
   } finally {
-    if (downloadRequest === request) downloading.value = false;
+    if (downloadRequest === request) {
+      downloadRequest = undefined;
+      downloading.value = false;
+    }
   }
 }
 async function copyLocation(): Promise<void> {
+  const current = pending;
+  const path = location.value;
+  copied.value = false;
+  problem.value = undefined;
   try {
-    await navigator.clipboard.writeText(location.value);
-    if (open.value) copied.value = true;
+    await navigator.clipboard.writeText(path);
+    if (open.value && current === pending) copied.value = true;
   } catch (error) {
-    if (open.value) problem.value = asProblem(error);
+    if (open.value && current === pending) problem.value = asProblem(error);
   }
 }
 watch(
-  () => [
-    props.artifact.ref,
-    props.artifact.currentRevisionRef,
-    props.artifact.scanState,
+  [
+    () => artifactContentKey(props.artifact),
+    () => props.folder?.projectRef,
+    () => props.folder?.runRef,
+    () => props.folder?.path,
   ],
-  close,
+  resetCard,
+  { flush: "sync" },
 );
-onBeforeUnmount(close);
+onBeforeUnmount(resetCard);
 </script>
 
 <template>
-  <div class="result-file">
+  <div class="result-file" :class="{ 'result-file--chat': chat }">
     <button
       class="result-file__open button button--ghost"
       type="button"
       @click="preview"
     >
-      <FileTypeIcon :artifact="artifact" />
+      <FolderOpen
+        v-if="folder"
+        class="result-file__folder"
+        :size="28"
+        aria-hidden="true"
+      />
+      <FileTypeIcon v-else :artifact="artifact" />
       <span class="result-file__text">
-        <strong class="result-file__name" :title="artifact.fileName">{{
-          artifact.fileName
+        <strong class="result-file__name" :title="displayName">{{
+          displayName
         }}</strong>
-        <small>{{ size(artifact.sizeBytes) }} · {{ locationLabel }}</small>
+        <small v-if="folder"
+          >{{ $t("files.resultCard.folder") }} · {{ locationLabel }}</small
+        >
+        <small v-else
+          >{{ size(artifact.sizeBytes) }} · {{ locationLabel }}</small
+        >
       </span>
     </button>
     <button
       v-if="downloadAllowed"
       type="button"
       class="icon-button result-file__download"
-      :disabled="downloading"
-      :aria-label="`${labels.download}: ${artifact.fileName}`"
-      :title="labels.download"
-      @click="download"
+      :aria-label="
+        downloading
+          ? $t('files.resultCard.cancelDownload', { name: displayName })
+          : folder
+            ? $t('files.resultCard.archive', { name: folder.name })
+            : `${labels.download}: ${displayName}`
+      "
+      :title="
+        downloading
+          ? $t('files.resultCard.cancelDownload', { name: displayName })
+          : folder
+            ? $t('files.resultCard.archive', { name: folder.name })
+            : labels.download
+      "
+      @click="downloading ? cancelDownload() : download()"
     >
-      <Download :size="17" aria-hidden="true" />
+      <X v-if="downloading" :size="17" aria-hidden="true" />
+      <Download v-else :size="17" aria-hidden="true" />
     </button>
-    <span v-if="artifact.scanState === 'NOT_SCANNED'" class="result-file__scan">
+    <span
+      v-if="!folder && artifact.scanState === 'NOT_SCANNED'"
+      class="result-file__scan"
+    >
       <span tabindex="0" :aria-describedby="scanHintId">
         <CircleAlert :size="16" aria-hidden="true" />
       </span>
@@ -200,7 +326,7 @@ onBeforeUnmount(close);
         $t("states.NOT_SCANNED")
       }}</span>
     </span>
-    <StatusBadge v-else :state="artifact.scanState" />
+    <StatusBadge v-else-if="!folder" :state="artifact.scanState" />
     <ProblemNotice v-if="problem && !open" :problem="problem" compact />
   </div>
   <FilePreviewDialog
@@ -224,30 +350,77 @@ onBeforeUnmount(close);
   >
     <template #location>
       <dt>{{ $t("files.resultCard.location") }}</dt>
-      <dd>
-        <RouterLink v-if="artifact.projectRef" :to="location">{{
+      <dd class="result-file__location">
+        <template v-if="artifact.projectRef && chat">
+          <button
+            type="button"
+            class="result-file__link"
+            @click="manager = 'file'"
+          >
+            {{ locationLabel }}
+          </button>
+          <button
+            class="icon-button"
+            type="button"
+            :aria-label="$t('vfs.structure')"
+            :title="$t('vfs.structure')"
+            @click="manager = 'folder'"
+          >
+            <FolderOpen :size="17" aria-hidden="true" />
+          </button>
+        </template>
+        <RouterLink v-else-if="artifact.projectRef" :to="location">{{
           locationLabel
         }}</RouterLink>
         <span v-else>{{ locationLabel }}</span>
-        <code>{{ location }}</code>
         <button
-          class="button button--ghost"
+          class="icon-button"
           type="button"
+          :aria-label="$t('files.resultCard.copyLocation')"
+          :title="$t('files.resultCard.copyLocation')"
           @click="copyLocation"
         >
-          <Copy :size="16" aria-hidden="true" />
-          {{
-            $t(
-              copied
-                ? "files.resultCard.copied"
-                : "files.resultCard.copyLocation",
-            )
-          }}
+          <Check v-if="copied" :size="16" aria-hidden="true" />
+          <Copy v-else :size="16" aria-hidden="true" />
         </button>
+        <span class="sr-only" aria-live="polite">{{
+          copied ? $t("files.resultCard.copied") : ""
+        }}</span>
       </dd>
       <ProblemNotice v-if="problem" :problem="problem" compact />
     </template>
   </FilePreviewDialog>
+  <ChatFileManager
+    v-if="manager && artifact.projectRef"
+    :project-ref="artifact.projectRef"
+    :artifact="folder ? { ...artifact, folderPath: folder.name } : artifact"
+    :initial-view="manager"
+    @close="manager = undefined"
+  />
+  <ModalDialog
+    v-if="prepared"
+    size="sm"
+    :title="$t('files.resultCard.readyDownload')"
+    @close="clearPrepared"
+  >
+    <p class="result-file__prepared">
+      {{ prepared.name }} · {{ size(prepared.body.size) }}
+    </p>
+    <template #actions>
+      <button type="button" class="button" @click="clearPrepared">
+        {{ $t("common.cancel") }}
+      </button>
+      <button
+        type="button"
+        class="button button--primary"
+        data-dialog-initial-focus
+        @click="savePrepared"
+      >
+        <Download :size="17" aria-hidden="true" />
+        {{ labels.download }}
+      </button>
+    </template>
+  </ModalDialog>
 </template>
 
 <style scoped>
@@ -269,6 +442,28 @@ onBeforeUnmount(close);
   min-width: 0;
   flex: 1 1 140px;
   text-align: left;
+}
+.result-file--chat .result-file__open {
+  flex-basis: min(216px, calc(100% - 48px));
+  padding-inline: 4px;
+  gap: 6px;
+}
+.result-file--chat .result-file__name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.result-file--chat > .status-badge {
+  margin-inline-start: auto;
+}
+.result-file__prepared {
+  overflow-wrap: anywhere;
+}
+.result-file__folder {
+  flex-shrink: 0;
+  color: var(--accent);
 }
 .result-file__text {
   display: grid;
@@ -305,7 +500,21 @@ onBeforeUnmount(close);
 .result-file__scan:focus-within [role="tooltip"] {
   display: block;
 }
-.result-file code {
-  overflow-wrap: anywhere;
+.result-file__location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.result-file__link {
+  padding: 0;
+  color: var(--accent);
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-align: start;
 }
 </style>

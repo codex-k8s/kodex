@@ -1023,6 +1023,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.search-services.set",
+      "source_binding_sha256": "eed0f025d3e8f7f952332e0aedee9b8ef3ca91b546ded0ff20558c93f846ea48",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.sessions.add-turn",
       "source_binding_sha256": "4f36072fb42c18f72d8059d849af1025843f46f53c1923969a4b54171e6f4cbb",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -2090,6 +2095,11 @@
     {
       "operation_id": "platform.query.search",
       "source_binding_sha256": "b1e7738498023c0e386f9bdf7e0d65c3a93a785fe5132b350bda79c4899dc9a2",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.search-services.list",
+      "source_binding_sha256": "4c000fcc992c1cccf8fe9e2e67f94794ae219b7c1f6760c9c7076720a9c1fd7b",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

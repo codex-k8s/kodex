@@ -36,12 +36,18 @@ const (
 	// MaximumInputArtifactTotal bounds the combined declared size of the input artifact catalog.
 	// MaximumInputArtifactTotal ограничивает общий объявленный размер каталога входных артефактов.
 	MaximumInputArtifactTotal = 512 << 20
-	// MaximumCompletionBytes caps all inline completion artifacts together.
-	// MaximumCompletionBytes ограничивает суммарный объём встроенных артефактов завершения.
-	MaximumCompletionBytes = 16 << 20
+	// MaximumCompletionFileBytes matches the scanner's maximum file length.
+	// MaximumCompletionFileBytes соответствует предельной длине файла сканера.
+	MaximumCompletionFileBytes = 512 << 20
+	// MaximumCompletionTotalBytes bounds one transfer by the workspace capacity.
+	// MaximumCompletionTotalBytes ограничивает передачу вместимостью рабочей области.
+	MaximumCompletionTotalBytes = 1 << 30
 	// MaximumCompletionFiles caps the number of artifacts returned by one completion.
 	// MaximumCompletionFiles ограничивает количество артефактов одного завершения.
-	MaximumCompletionFiles = 32
+	MaximumCompletionFiles = int(RuntimeWorkspaceDefaultFiles)
+	// MaximumCompletionWireBytes bounds the manifest without any file bytes.
+	// MaximumCompletionWireBytes ограничивает манифест без содержимого файлов.
+	MaximumCompletionWireBytes = 32 << 20
 	// MaximumSessionSourceBytes bounds the declared source session archive size.
 	// MaximumSessionSourceBytes ограничивает объявленный размер исходного архива сессии.
 	MaximumSessionSourceBytes = 64 << 20
@@ -795,13 +801,15 @@ type RunnerProgressRequest struct {
 	Financial             *ProviderFinancialObservation `json:"financial,omitempty"`
 }
 
-// RunnerArtifact carries one inline completion artifact with a basename, media type, and exact content digest.
-// RunnerArtifact содержит встроенный артефакт завершения с базовым именем, типом и точным дайджестом содержимого.
+// RunnerArtifact carries an immutable result descriptor. Only the producer can reopen its source.
+// RunnerArtifact содержит неизменяемое описание результата. Открыть источник повторно может лишь отправитель.
 type RunnerArtifact struct {
-	FileName  string `json:"file_name"`
-	MediaType string `json:"media_type"`
-	SHA256    string `json:"sha256"`
-	Content   []byte `json:"content"`
+	FolderPath string                        `json:"folder_path,omitempty"`
+	FileName   string                        `json:"file_name"`
+	MediaType  string                        `json:"media_type"`
+	SHA256     string                        `json:"sha256"`
+	SizeBytes  int64                         `json:"size_bytes"`
+	Open       func() (io.ReadCloser, error) `json:"-"`
 }
 
 // TokenUsage records measured per-turn provider usage; cached/cache-write input and reasoning output
@@ -832,9 +840,9 @@ func (usage TokenUsage) Validate() error {
 	return nil
 }
 
-// RunnerCompletionRequest binds outcome, usage, inline artifacts, optional archive, and failure diagnostic
+// RunnerCompletionRequest binds outcome, usage, artifact metadata, optional archive, and failure diagnostic
 // to one exact runtime revision and attempt.
-// RunnerCompletionRequest связывает исход, расход, встроенные артефакты, необязательный архив и диагностику
+// RunnerCompletionRequest связывает исход, расход, описания артефактов, необязательный архив и диагностику
 // ошибки с точной версией runtime и попыткой.
 type RunnerCompletionRequest struct {
 	RuntimeRevisionDigest string                     `json:"runtime_revision_digest"`
@@ -849,9 +857,9 @@ type RunnerCompletionRequest struct {
 }
 
 // Validate checks outcome/diagnostic consistency, token accounting, complete optional archive identity,
-// artifact digests and names, and the aggregate completion byte budget.
+// manifest fields and declared budgets. The stream checks actual bytes.
 // Validate проверяет согласованность исхода и диагностики, расход токенов, полную необязательную привязку архива,
-// дайджесты и имена артефактов и общий байтовый бюджет завершения.
+// поля манифеста и заявленные объёмы. Сами байты сверяются в потоке.
 func (request RunnerCompletionRequest) Validate() error {
 	if request.SafeErrorCode == ProviderOverloadedFailureCode &&
 		(request.Success || request.ProviderDiagnostic == nil || !request.ProviderDiagnostic.IsOverload()) {
@@ -871,18 +879,27 @@ func (request RunnerCompletionRequest) Validate() error {
 	if request.NativeSession != nil && request.NativeSession.Validate() != nil {
 		return ErrNativeSession
 	}
-	total := 0
-	for _, artifact := range request.Artifacts {
-		digest := sha256Sum(artifact.Content)
-		if artifact.FileName == "" || len(artifact.FileName) > 255 || strings.ContainsAny(artifact.FileName, "/\\\x00\r\n") ||
-			artifact.MediaType == "" || len(artifact.MediaType) > 255 || !sha256Pattern.MatchString(artifact.SHA256) ||
-			artifact.SHA256 != digest || len(artifact.Content) == 0 {
-			return errors.New("runner artifact is invalid")
-		}
-		total += len(artifact.Content)
+	if err := ValidateResultTree(request.Artifacts, request.Success, request.ResultSummary); err != nil {
+		return err
 	}
-	if total > MaximumCompletionBytes {
-		return errors.New("runner completion budget exceeded")
+	return ValidateCompletionFiles(request.Artifacts)
+}
+
+// ValidateCompletionFiles rejects malformed metadata before reading any file or accumulating lengths.
+// ValidateCompletionFiles отклоняет неверные метаданные до чтения файлов и суммирования размеров.
+func ValidateCompletionFiles(files []RunnerArtifact) error {
+	var total int64
+	if len(files) > MaximumCompletionFiles {
+		return errCompletionStream
+	}
+	for _, artifact := range files {
+		if !validResultName(artifact.FileName) || artifact.MediaType == "" || len(artifact.MediaType) > 255 ||
+			strings.ContainsAny(artifact.MediaType, "\x00\r\n") || !utf8.ValidString(artifact.MediaType) ||
+			!sha256Pattern.MatchString(artifact.SHA256) || artifact.SizeBytes <= 0 ||
+			artifact.SizeBytes > MaximumCompletionFileBytes || artifact.SizeBytes > MaximumCompletionTotalBytes-total {
+			return errCompletionStream
+		}
+		total += artifact.SizeBytes
 	}
 	return nil
 }

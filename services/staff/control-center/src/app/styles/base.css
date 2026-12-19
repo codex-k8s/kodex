@@ -358,6 +358,15 @@ p {
   min-height: 32px;
   padding: 6px 9px;
 }
+@media (max-width: 360px) {
+  .topbar-project-picker .async-picker__trigger {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .topbar .brand {
+    display: none;
+  }
+}
 @media (max-width: 900px) {
   .topbar-project-picker {
     flex: 1 1 160px;
@@ -566,6 +575,9 @@ p {
   padding-bottom: 0;
   overflow: hidden;
 }
+.app-shell--chat .app-content--run-workspace {
+  padding-top: var(--topbar-height);
+}
 .app-content--run-workspace > .breadcrumbs {
   flex: 0 0 auto;
 }
@@ -626,6 +638,34 @@ p {
   max-width: none;
   margin: 0;
   padding-inline: var(--page-frame-gutter);
+}
+.chat-message-heading {
+  margin-inline-end: calc(12px - var(--reply-copy-space, 12px));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: 4px 8px;
+}
+.chat-message-heading__identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+.chat-message-heading > time {
+  grid-area: 1 / 2;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chat-message-heading > :is(button, a, details) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.chat-message-heading > details[open] {
+  justify-self: stretch;
 }
 .page-header {
   display: flex;
@@ -1565,6 +1605,19 @@ time,
   }
   .preload-failure {
     inset-inline-start: 0;
+  }
+}
+
+/* В низком окне оставляем переходы в верхнем меню и место для истории. */
+@media (max-height: 540px) {
+  .app-shell--chat {
+    --mobile-tabs-height: 0px;
+  }
+  .app-shell--chat .app-content--run-workspace {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .app-shell--chat > .mobile-tabs {
+    display: none;
   }
 }
 

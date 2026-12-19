@@ -75,6 +75,39 @@ export function runWorkspaceSnapshotFailed(
   }
 }
 
+// Повтор или новый ход не должны опираться на устаревшие подсказки действий.
+export function runSessionRecoveryBlocked(run: Run | undefined): boolean {
+  const readiness = run?.sessionReadiness;
+  return Boolean(
+    readiness &&
+    readiness.sessionRef === run.sessionRef &&
+    (readiness.reason === "SESSION_EFFECT_PENDING" ||
+      readiness.reason === "WORKSPACE_WRITER_UNCONFIRMED" ||
+      readiness.reason === "DEFAULT_ROLE_IMAGE_STALE" ||
+      readiness.reason === "ROLE_RUNTIME_CONTRACT_STALE" ||
+      readiness.reason === workspaceSnapshotFailedReason),
+  );
+}
+
+// Для уже закрытого запуска возможность открыть отдельный чат сохраняется,
+// даже если сервер снял RETRY. Обычная инициализация нового хода сюда не попадает.
+export function runRetryStorageUnavailable(run: Run | undefined): boolean {
+  if (
+    !run ||
+    (run.state !== "FAILED" && run.state !== "CANCELLED") ||
+    (run.target.type !== "AGENT" && run.target.type !== "WORKFLOW") ||
+    !validRef(run.sessionRef) ||
+    run.sessionReadiness?.sessionRef !== run.sessionRef
+  )
+    return false;
+  return (
+    run.sessionReadiness.reason === "WORKSPACE_WRITER_UNCONFIRMED" ||
+    (run.sessionReadiness.reason === "STORAGE_NOT_LIVE" &&
+      (run.sessionReadiness.storageState === "INITIALIZING" ||
+        run.nextActions.includes("RETRY")))
+  );
+}
+
 export function runSessionStorageBlocker(
   run: Run | undefined,
   organizationRef: string | undefined,

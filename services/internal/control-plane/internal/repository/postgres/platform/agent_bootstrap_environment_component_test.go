@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/codex-k8s/kodex/libs/go/objectstorage/objectstoragetest"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
@@ -37,19 +36,9 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
-	var err error
 	defer pool.Close()
-	r, err := New(pool, "openai-codex", "gpt-5", objectstoragetest.New())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := r.ConfigureProviderCredential(ProviderCredentialConfig{SecretName: "runtime-provider-openai-default-r1", SecretUID: "10000000-0000-4000-8000-000000000001", SecretResourceVersion: "1", ContentSHA256: strings.Repeat("e", 64)}); err != nil {
-		t.Fatal(err)
-	}
-	images := RoleImageConfig{PolicyRevision: 1, RoleRuntimeContractRevision: 1, PolicySHA256: strings.Repeat("a", 64), RoleRuntimeContractSHA256: strings.Repeat("b", 64), BuildLeaseDuration: time.Minute, AdmissionClaimTTL: time.Minute, PromotionClaimTTL: time.Minute, MaximumAttempts: 3, StagingRepository: "registry.invalid/staging", PromotedRepository: "registry.invalid/roles", DefaultImageReference: "registry.invalid/roles/system@sha256:" + strings.Repeat("c", 64), LeaseSigningKey: []byte(strings.Repeat("d", 32))}
-	if err := r.ConfigureRoleImages(images); err != nil {
-		t.Fatal(err)
-	}
+	r := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	images := namespacedRoleImageComponentConfig()
 	if err := r.Bootstrap(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +88,39 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	before := snapshot()
 	// Даже совпадающий default image не разрешает служебный UPDATE updated_at.
-	execute(command.CreateAgent, "same-image-role", nil, command.AgentInput{ProjectRef: project.Ref, Name: "Same image", Purpose: "Current preservation", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources."})
+	file := int32(27)
+	created := execute(command.CreateAgent, "same-image-role", nil, command.AgentInput{ProjectRef: project.Ref, FileSizeLimitMib: &file, Name: "Same image", Purpose: "Current preservation", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"})
+	saved, err := s.GetAgent(ctx, owner, created.Agent.Ref)
+	if err != nil || saved.FileSizeLimitMib != file {
+		t.Fatal("agent file limits missing after creation")
+	}
+	checkCatalog := func(detail entity.Agent) {
+		t.Helper()
+		for _, filter := range []string{project.Ref, ""} {
+			items, _, err := s.ListAgents(ctx, owner, query.Filter{ProjectRef: filter, Query: detail.Name, Page: query.Page{Size: 100}})
+			if err != nil || len(items) != 1 || items[0].Ref != detail.Ref || items[0].Version != detail.Version ||
+				items[0].FileSizeLimitMib != detail.FileSizeLimitMib {
+				t.Fatalf("realtime catalog limits differ from agent detail: %v", err)
+			}
+		}
+	}
+	checkCatalog(saved)
+	reset := int32(0)
+	update := command.AgentInput{Ref: saved.Ref, Name: saved.Name, Purpose: saved.Purpose, RoleDescription: saved.RoleDescription}
+	unchanged := execute(command.UpdateAgent, "keep-file-limit", &saved.Version, update)
+	if unchanged.Agent == nil || unchanged.Agent.FileSizeLimitMib != file {
+		t.Fatal("omitted file limit was lost")
+	}
+	update.FileSizeLimitMib = &reset
+	updated := execute(command.UpdateAgent, "reset-limit", &unchanged.Agent.Version, update)
+	if updated.Agent == nil || updated.Agent.FileSizeLimitMib != 0 {
+		t.Fatal("profile update receipt has stale file limits")
+	}
+	saved, err = s.GetAgent(ctx, owner, created.Agent.Ref)
+	if err != nil || saved.FileSizeLimitMib != 0 {
+		t.Fatal("file limit not reset")
+	}
+	checkCatalog(saved)
 	if snapshot() != before {
 		t.Fatal("same-image CREATE_AGENT rewrote the published environment")
 	}
@@ -110,13 +131,13 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	// Новый default image у producer отличается от уже опубликованного owner image.
 	// Это не разрешает CREATE_AGENT менять существующий environment current.
-	images.DefaultImageReference = "registry.invalid/roles/system@sha256:" + strings.Repeat("f", 64)
+	images.DefaultImageReference = "registry.invalid/kodex/roles/system@sha256:" + strings.Repeat("f", 64)
 	if err := r.ConfigureRoleImages(images); err != nil {
 		t.Fatal(err)
 	}
 	for i, name := range []string{"Manager", "Architect", "Developer", "Documentation", "Security", "Lexical"} {
 		key := fmt.Sprintf("role-%d", i)
-		input := command.AgentInput{ProjectRef: project.Ref, Name: name, Purpose: "Isolated role", RoleDescription: "Synthetic role", RuntimeRef: "builtin-safe-runtime", Instructions: "Use only explicitly configured project resources."}
+		input := command.AgentInput{ProjectRef: project.Ref, Name: name, Purpose: "Isolated role", RoleDescription: "Synthetic role", RuntimeRef: "builtin-safe-runtime", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"}
 		agent := execute(command.CreateAgent, key, nil, input).Agent
 		if snapshot() != before {
 			t.Fatal("CREATE_AGENT rewrote helper published environment, current, binding or version history")
@@ -133,7 +154,7 @@ func TestAgentBootstrapPreservesPublishedProjectEnvironmentComponent(t *testing.
 	}
 	// Пустой новый project по-прежнему получает новую initial revision и exact pin.
 	second := execute(command.CreateProject, "empty-project", nil, command.ProjectInput{Name: "Fresh bootstrap environment", Language: "en"}).Project
-	agent := execute(command.CreateAgent, "fresh-role", nil, command.AgentInput{ProjectRef: second.Ref, Name: "Fresh", Purpose: "Initial environment", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources."}).Agent
+	agent := execute(command.CreateAgent, "fresh-role", nil, command.AgentInput{ProjectRef: second.Ref, Name: "Fresh", Purpose: "Initial environment", RoleDescription: "Synthetic role", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"}).Agent
 	fresh, err := s.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
 	if err != nil || fresh.Environment.Ref == published.Ref || fresh.Environment.CurrentVersion.Ref == "" || fresh.EnvironmentBinding.VersionRef != fresh.Environment.CurrentVersion.Ref || fresh.Environment.CurrentVersion.Image.Digest != "sha256:"+strings.Repeat("f", 64) {
 		t.Fatal("new project lost bootstrap initialization or exact pin")

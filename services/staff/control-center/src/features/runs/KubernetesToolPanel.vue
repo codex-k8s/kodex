@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed } from "vue";
 import KubernetesFileInputPanel from "./KubernetesFileInputPanel.vue";
 import KubernetesCapturePanel from "./KubernetesCapturePanel.vue";
@@ -35,15 +36,7 @@ const { items, problem, nextPageToken, busy, writing, uncertain } = model;
     >
       {{ t("kubernetesTool.refresh") }}
     </button>
-    <button
-      v-if="nextPageToken"
-      type="button"
-      class="button button--ghost"
-      :disabled="busy || writing"
-      @click="model.refresh(nextPageToken)"
-    >
-      {{ t("kubernetesTool.next") }}
-    </button>
+
     <p v-if="!items.length && !busy && !problem">
       {{ t("kubernetesTool.empty") }}
     </p>
@@ -102,6 +95,14 @@ const { items, problem, nextPageToken, busy, writing, uncertain } = model;
         </button>
       </li>
     </ul>
+    <ScrollLoader
+      v-if="!problem && nextPageToken"
+      :cursor="nextPageToken"
+      :busy="busy || writing"
+      :context-key="JSON.stringify([runRef, nodeRef])"
+      @load="model.refresh(nextPageToken)"
+    />
+
     <p v-if="items.length">{{ t("kubernetesTool.closure") }}</p>
   </section>
 </template>

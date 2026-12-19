@@ -397,6 +397,25 @@ func environmentPolicySchema() map[string]any {
 		"memoryLimitMib":             map[string]any{"type": "integer", "minimum": 128, "maximum": 65536},
 		"ephemeralStorageRequestMib": map[string]any{"type": "integer", "minimum": 256, "maximum": 20480},
 		"ephemeralStorageLimitMib":   map[string]any{"type": "integer", "minimum": 256, "maximum": 102400},
+		"imagePreparationSeconds":    map[string]any{"type": "integer", "minimum": 30, "maximum": runtimecontract.MaximumRuntimeStageSeconds},
+		"podStartupSeconds":          map[string]any{"type": "integer", "minimum": 10, "maximum": 300},
+		"turnSeconds":                map[string]any{"type": "integer", "minimum": 60, "maximum": runtimecontract.MaximumRuntimeStageSeconds},
+		"imagePullSeconds":           map[string]any{"type": "integer", "minimum": 5, "maximum": 300},
+		"workspaceInitSeconds":       map[string]any{"type": "integer", "minimum": 5, "maximum": 300},
+		"modelRequestSeconds":        map[string]any{"type": "integer", "minimum": 5, "maximum": runtimecontract.MaximumRuntimeStageSeconds},
+		"toolSeconds":                map[string]any{"type": "integer", "minimum": 2, "maximum": 60},
+		"commandSeconds":             map[string]any{"type": "integer", "minimum": 1, "maximum": 45},
+		"stopSeconds":                map[string]any{"type": "integer", "minimum": 1, "maximum": 10},
+		"checkpointSeconds":          map[string]any{"type": "integer", "minimum": 3, "maximum": 20},
+		"resultTransferSeconds":      map[string]any{"type": "integer", "minimum": 5, "maximum": 120},
+		"terminalReportSeconds":      map[string]any{"type": "integer", "minimum": 10, "maximum": 120},
+		"workspacePackages": objectSchema([]string{"mode"}, map[string]any{
+			"mode":           enumSchema(runtimecontract.WorkspacePackagesNone, runtimecontract.WorkspacePackagesMirrors, runtimecontract.WorkspacePackagesPublic),
+			"pythonIndexUrl": stringSchema(10, 512), "nodeRegistryUrl": stringSchema(10, 512), "artifactDomains": map[string]any{"type": "array", "maxItems": 32, "items": stringSchema(3, 253)},
+		}),
+		"workspacePermissions": objectSchema([]string{"read", "create", "update", "remove", "publishFiles", "publishFolders"}, map[string]any{
+			"read": map[string]any{"type": "boolean"}, "create": map[string]any{"type": "boolean"}, "update": map[string]any{"type": "boolean"}, "remove": map[string]any{"type": "boolean"}, "publishFiles": map[string]any{"type": "boolean"}, "publishFolders": map[string]any{"type": "boolean"},
+		}),
 		"workspaceLimits": objectSchema([]string{"maxBytes", "maxFiles"}, map[string]any{
 			"maxBytes": map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.RuntimeWorkspaceWritableBytes},
 			"maxFiles": map[string]any{"type": "integer", "minimum": 1, "maximum": runtimecontract.RuntimeWorkspaceMaximumFiles},
@@ -413,8 +432,9 @@ func environmentPolicySchema() map[string]any {
 			"items": enumSchema("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")},
 	})
 	webAccess := objectSchema([]string{"mode", "rules"}, map[string]any{
-		"mode":  enumSchema("NONE", "ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL", "FULL_PUBLIC"),
-		"rules": map[string]any{"type": "array", "maxItems": 64, "items": webAccessRule},
+		"mode":            enumSchema("NONE", "ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL", "FULL_PUBLIC", "PUBLIC_READ_ONLY"),
+		"excludedDomains": map[string]any{"type": "array", "maxItems": 64, "uniqueItems": true, "items": map[string]any{"type": "string", "maxLength": 253}},
+		"rules":           map[string]any{"type": "array", "maxItems": 64, "items": webAccessRule},
 	})
 	return objectSchema([]string{"resources", "volumes", "networkDestinations", "webAccess", "kubernetesAccess"}, map[string]any{
 		"managedWorkspace": map[string]any{"type": "boolean"},

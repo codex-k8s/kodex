@@ -1,6 +1,8 @@
 -- name: attachmentsets_resolve_finalized :one
 SELECT attachment_set.id::text, attachment_set.ref, attachment_set.manifest_digest,
-       attachment_set.purpose, attachment_set.item_count, attachment_set.total_size_bytes
+       attachment_set.purpose, attachment_set.item_count, attachment_set.total_size_bytes,
+       (SELECT COALESCE(MAX(i.size_bytes), 0) FROM control_plane.attachment_set_items i
+        WHERE i.attachment_set_id = attachment_set.id)
 FROM control_plane.attachment_sets attachment_set
 WHERE attachment_set.organization_id = @organization_id::uuid
   AND attachment_set.project_id IS NOT DISTINCT FROM NULLIF(@project_id, '')::uuid

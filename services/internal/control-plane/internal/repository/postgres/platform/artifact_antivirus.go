@@ -143,6 +143,9 @@ func artifactAdmissionState(format string, report value.ArtifactScan) string {
 // со ScannedAt либо явный format-only с CheckedAt без аттестации AV. Будущее сверх допуска часов
 // отклоняется в обоих режимах. Хеш/размер отдельно связываются точным ledger.
 func validArtifactAntivirus(report value.ArtifactScan) bool {
+	if report.ArchiveFileLimit && !report.Infected {
+		return false
+	}
 	if report.NotScanned {
 		return report.Policy == value.ArtifactFormatOnlyPolicy && report.Engine == "format-policy-v1" &&
 			!report.Infected && report.ScannedAt.IsZero() && !report.CheckedAt.IsZero() && time.Since(report.CheckedAt) >= -time.Minute

@@ -111,7 +111,7 @@ func TestRuntimeWebReaderCatalog(t *testing.T) {
 		{name: "unpinned", method: "GET", edit: func(input *runtimecontract.RunnerInput) {
 			input.EnvironmentPolicy.NetworkDigest = strings.Repeat("0", 64)
 		}},
-		{name: "broader_scope", method: "GET", edit: func(input *runtimecontract.RunnerInput) {
+		{name: "full_public", want: true, method: "GET", edit: func(input *runtimecontract.RunnerInput) {
 			input.EnvironmentPolicy.Network.WebAccess = runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessFullPublic}
 			input.EnvironmentPolicy, _ = runtimecontract.NormalizeRuntimeEnvironmentPolicy(input.EnvironmentPolicy)
 		}},
@@ -144,8 +144,8 @@ func TestRuntimeWebReaderCatalog(t *testing.T) {
 	}
 }
 
-// TestRuntimeWebAccessAllowsGET preserves the existing bounded domain matching and denies malformed or broader policy.
-// TestRuntimeWebAccessAllowsGET сохраняет действующую проверку доменов и отклоняет некорректную или более широкую политику.
+// TestRuntimeWebAccessAllowsGET preserves the existing bounded domain matching across all allowlist modes.
+// TestRuntimeWebAccessAllowsGET сохраняет действующую проверку доменов в обоих режимах разрешённых списков.
 func TestRuntimeWebAccessAllowsGET(t *testing.T) {
 	for _, fixture := range []struct {
 		pattern, method, mode, host string
@@ -159,7 +159,7 @@ func TestRuntimeWebAccessAllowsGET(t *testing.T) {
 		{pattern: "docs.example.com", method: "HEAD", host: "docs.example.com", port: 443},
 		{pattern: "docs.example.com", method: "GET", host: "other.example.com", port: 443},
 		{pattern: "docs.example.com", method: "GET", host: "docs.example.com", port: 8443},
-		{pattern: "docs.example.com", method: "GET", mode: runtimecontract.RuntimeWebAccessAllowlistFull, host: "docs.example.com", port: 443},
+		{pattern: "docs.example.com", method: "GET", mode: runtimecontract.RuntimeWebAccessAllowlistFull, want: true, host: "docs.example.com", port: 443},
 	} {
 		mode := fixture.mode
 		if mode == "" {
@@ -174,6 +174,24 @@ func TestRuntimeWebAccessAllowsGET(t *testing.T) {
 		}
 		if runtimecontract.RuntimeWebAccessAllowsGET(access, endpoint) != fixture.want {
 			t.Fatalf("unexpected GET eligibility for %s in %s", fixture.host, mode)
+		}
+	}
+}
+
+// TestPublicWebGETPolicy keeps explicit HTTP separate from HTTPS-only destinations and grants.
+// TestPublicWebGETPolicy отделяет явное обращение по HTTP от назначений и прав только для HTTPS.
+func TestPublicWebGETPolicy(t *testing.T) {
+	public := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessFullPublic}
+	allow := runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessAllowlistFull, Rules: []runtimecontract.RuntimeWebAccessRule{
+		{DomainPattern: "example.com", Protocol: "HTTPS", Port: 443, HTTPMethods: []string{"GET"}},
+	}}
+	target, err := runtimecontract.ParsePublicWebURL("http://Example.com:80/file")
+	if err != nil || target.String() != "http://example.com/file" || runtimecontract.RuntimeWebAccessAllowsGET(allow, target) || !runtimecontract.RuntimeWebAccessAllowsGET(public, target) {
+		t.Fatal("HTTP escaped full public mode or failed normalization")
+	}
+	for _, raw := range []string{"http://127.0.0.1/", "http://host.local/", "http://example.com:443/", "http://example.com:8080/", "http://user@example.com/", "ftp://example.com/"} {
+		if _, err := runtimecontract.ParsePublicWebURL(raw); err == nil {
+			t.Fatal("invalid HTTP target accepted")
 		}
 	}
 }

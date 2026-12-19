@@ -2,9 +2,8 @@
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
 
-import SafeMarkdownInline, {
-  type InlineToken,
-} from "@/shared/ui/SafeMarkdownInline.vue";
+import type { InlineToken } from "@/shared/ui/safe-markdown";
+import SafeMarkdownInline from "@/shared/ui/SafeMarkdownInline.vue";
 import SafeStructuredData from "@/shared/ui/SafeStructuredData.vue";
 
 type MarkdownBlock =
@@ -70,6 +69,11 @@ function safeHref(raw: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+// Короткие значения занимают ширину текста, а длинные сохраняют место для переноса.
+function compactCell(tokens: InlineToken[]): boolean {
+  return tokens.reduce((length, token) => length + token.text.length, 0) <= 14;
 }
 
 function parseInline(source: string): InlineToken[] {
@@ -314,14 +318,22 @@ const serverMessage = useServerMessage();
           <table>
             <thead>
               <tr>
-                <th v-for="(cell, cellIndex) in block.header" :key="cellIndex">
+                <th
+                  v-for="(cell, cellIndex) in block.header"
+                  :key="cellIndex"
+                  :class="{ 'markdown-table-compact': compactCell(cell) }"
+                >
                   <SafeMarkdownInline :tokens="cell" />
                 </th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(row, rowIndex) in block.rows" :key="rowIndex">
-                <td v-for="(cell, cellIndex) in row" :key="cellIndex">
+                <td
+                  v-for="(cell, cellIndex) in row"
+                  :key="cellIndex"
+                  :class="{ 'markdown-table-compact': compactCell(cell) }"
+                >
                   <SafeMarkdownInline :tokens="cell" />
                 </td>
               </tr>
@@ -391,5 +403,14 @@ const serverMessage = useServerMessage();
   border: 1px solid var(--border);
   text-align: left;
   vertical-align: top;
+}
+/* Длинный заголовок может переноситься над короткими значениями. */
+.safe-markdown :where(th) {
+  min-width: 6rem;
+  text-wrap: balance;
+}
+.safe-markdown .markdown-table-compact {
+  min-width: 0;
+  white-space: nowrap;
 }
 </style>

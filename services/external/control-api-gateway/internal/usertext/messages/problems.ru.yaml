@@ -1,3 +1,23 @@
+RUNTIME_WAITING_SCHEDULER:
+  other: "В очереди. Планировщик пока не смог разместить задачу. Следующая проверка пройдёт автоматически."
+WORKLOAD_WAITING_SCHEDULER:
+  other: "Исполнитель ожидает места на подходящем узле."
+WORKLOAD_SCHEDULED:
+  other: "Задание передано исполнителю"
+WORKLOAD_WAITING_REGISTRY:
+  other: "Исполнитель ожидает загрузки образа из реестра."
+WORKLOAD_PREPARING_WORKSPACE:
+  other: "Исполнитель готовит рабочую область."
+RUNTIME_WAITING_NODES:
+  other: "В очереди пока нет доступных вычислительных узлов. Запуск начнётся автоматически."
+RUNTIME_WAITING_CPU:
+  other: "В очереди. Не хватает свободных процессорных ресурсов. Запуск начнётся автоматически."
+RUNTIME_WAITING_MEMORY:
+  other: "В очереди. Не хватает свободной оперативной памяти. Запуск начнётся автоматически."
+RUNTIME_WAITING_DISK:
+  other: "В очереди. Не хватает места для временных файлов. Запуск начнётся автоматически."
+RUNTIME_WAITING_SLOTS:
+  other: "В очереди. Все места для запуска на подходящих узлах заняты. Запуск начнётся автоматически."
 RUNTIME_WAITING_CAPACITY:
   other: "В очереди: ожидает свободных ресурсов. Запуск начнётся автоматически."
 RUNTIME_REQUEST_EXCEEDS_CAPACITY:
@@ -6,8 +26,14 @@ WORKLOAD_STARTING:
   other: "Подготовка исполнителя"
 RUNTIME_STARTUP_TIMEOUT:
   other: "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора."
+RUNTIME_SAVING_WORKSPACE:
+  other: "Сохраняем файлы после предыдущего задания. Работа продолжится автоматически."
+RUNTIME_RESTORING_WORKSPACE:
+  other: "Восстанавливаем рабочую папку. Работа продолжится автоматически."
 RUNTIME_PREPARING_IMAGES:
   other: "Подготовка образов. Исполнение начнётся автоматически."
+RUNTIME_RECIPE_REFRESH_FAILED:
+  other: "Не удалось обновить образ окружения. Запуск остановлен. Попросите администратора проверить сборку и допуск образа."
 RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
   other: "Не удалось загрузить образ из реестра. Повторите запуск после восстановления доступа."
 RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
@@ -140,6 +166,8 @@ STOPPING:
   other: Сервис перезапускается; подключитесь снова через несколько секунд
 PAYLOAD_TOO_LARGE:
   other: Загружаемые данные слишком велики
+FILE_SIZE_LIMIT_EXCEEDED:
+  other: Размер файла превышает установленное ограничение
 CONTENT_LENGTH_REQUIRED:
   other: Не удалось определить размер загружаемых данных
 CONTENT_LENGTH_MISMATCH:
@@ -870,6 +898,8 @@ SYSTEM_ROLE_RUNTIME_POLICY:
   other: Системная политика среды выполнения
 SYSTEM_ROLE_RUNTIME_SECRETS:
   other: Системные секреты среды выполнения
+SET_FILE_LIMITS:
+  other: Изменены лимиты файлов
 ATTACHMENT_SET_DRAFT_CREATED:
   other: Черновик набора вложений создан
 ATTACHMENT_SET_DRAFT_REVISED:
@@ -1087,7 +1117,7 @@ RUNTIME_INIT_WORKSPACE_LAYOUT_UNKNOWN:
 RUNTIME_INIT_WORKSPACE_LAYOUT_CONTEXT_CANCELLED:
   other: Не удалось подготовить рабочие каталоги. Подготовка отменена.
 RUNTIME_INIT_WORKSPACE_LAYOUT_DEADLINE_EXCEEDED:
-  other: Не удалось подготовить рабочие каталоги. Истёк срок подготовки.
+  other: Истекло время подготовки рабочей области. Попросите администратора проверить хранилище и службу управления.
 RUNTIME_INIT_WORKSPACE_LAYOUT_READ_ONLY:
   other: Не удалось подготовить рабочие каталоги. Рабочая область доступна только для чтения.
 RUNTIME_INIT_WORKSPACE_LAYOUT_QUOTA_EXCEEDED:

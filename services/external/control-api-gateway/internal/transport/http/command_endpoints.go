@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/security/boundary"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -28,7 +29,7 @@ const (
 	scheduleActionArchive = "ARCHIVE"
 	// maximumArtifactBytes caps declared and forwarded artifact data at512MiB; this transport bound neither scans content nor grants download eligibility.
 	// maximumArtifactBytes ограничивает объявленные и переданные данные файла512МиБ; транспортный предел не проверяет содержимое и не выдаёт допуск скачивания.
-	maximumArtifactBytes = 512 << 20
+	maximumArtifactBytes = boundary.MaximumArtifactBytes
 )
 
 var (
@@ -210,7 +211,11 @@ func (server *Server) CreateAgent(w http.ResponseWriter, r *http.Request, projec
 		return
 	}
 	m, _ := requireMutation(w, p.IdempotencyKey, "")
-	response, err := server.control.Command.CreateAgent(r.Context(), &controlplanev1.CreateAgentRequest{Mutation: m, ProjectRef: projectRef, Name: body.Name, Purpose: body.Purpose, RoleDescription: body.RoleDescription, RoleDefinitionRef: stringValue(body.RoleDefinitionRef), RuntimeRef: stringValue(body.RuntimeRef), InitialInstructions: stringValue(body.InitialInstructions)})
+	response, err := server.control.Command.CreateAgent(r.Context(), &controlplanev1.CreateAgentRequest{Mutation: m, ProjectRef: projectRef, Name: body.Name, Purpose: body.Purpose, RoleDescription: body.RoleDescription, FileSizeLimitMib: body.FileSizeLimitMib, RoleDefinitionRef: stringValue(body.RoleDefinitionRef), RuntimeRef: stringValue(body.RuntimeRef), InitialInstructions: stringValue(body.InitialInstructions)})
+	if err != nil {
+		writePromptProblem(w, err)
+		return
+	}
 	writeRPCResult(w, http.StatusCreated, response, err, "agent", "")
 }
 
@@ -221,7 +226,7 @@ func (server *Server) UpdateAgent(w http.ResponseWriter, r *http.Request, ref ge
 	if !ok {
 		return
 	}
-	response, err := server.control.Command.UpdateAgent(r.Context(), &controlplanev1.UpdateAgentRequest{Mutation: m, AgentRef: ref, Name: body.Name, Purpose: body.Purpose, RoleDescription: body.RoleDescription, RoleDefinitionRef: stringValue(body.RoleDefinitionRef), RuntimeRef: stringValue(body.RuntimeRef)})
+	response, err := server.control.Command.UpdateAgent(r.Context(), &controlplanev1.UpdateAgentRequest{Mutation: m, AgentRef: ref, Name: body.Name, Purpose: body.Purpose, RoleDescription: body.RoleDescription, FileSizeLimitMib: body.FileSizeLimitMib, RoleDefinitionRef: stringValue(body.RoleDefinitionRef), RuntimeRef: stringValue(body.RuntimeRef)})
 	writeRPCResult(w, http.StatusOK, response, err, "agent", "")
 }
 

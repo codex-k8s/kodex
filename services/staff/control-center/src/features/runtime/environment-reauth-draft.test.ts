@@ -135,7 +135,22 @@ describe("runtime environment re-auth draft", () => {
   it("сохраняет пустые ресурсы, явный request и лимиты рабочей области", () => {
     const stateStorage = storage();
     const form = environmentInput();
+    form.policy.managedWorkspace = true;
     form.policy.resources = {
+      workspacePermissions: {
+        read: false,
+        create: true,
+        update: false,
+        remove: false,
+        publishFiles: true,
+        publishFolders: false,
+      },
+      workspacePackages: {
+        mode: "MIRRORS",
+        pythonIndexUrl: "https://packages.example.org/simple/",
+        artifactDomains: ["cdn.example.org"],
+      },
+      workspaceCommands: { mode: "DENYLIST", deniedCommands: ["git"] },
       cpuRequestMilli: 750,
       workspaceLimits: { maxBytes: 1024, maxFiles: 500 },
     };

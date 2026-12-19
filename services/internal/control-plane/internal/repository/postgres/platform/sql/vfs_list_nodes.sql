@@ -10,6 +10,17 @@ WITH projects AS (
           OR @path = '/projects'
           OR project.ref = split_part(@path, '/', 3)
       )
+), selected_runs AS MATERIALIZED (
+    -- У папки запуска единственный владелец. Ограничиваем выборку до
+    -- соединения с вложениями всех ходов. Права на запуск и каждый файл
+    -- по-прежнему проверяют authorized_targets и authorized_runs.
+    SELECT run.id, run.organization_id, run.project_id, run.ref, run.title, run.updated_at
+    FROM control_plane.runs run
+    JOIN projects project ON project.id=run.project_id
+    WHERE @mode <> 'TREE' OR (
+        split_part(@path,'/',4) IN ('','runs')
+        AND (split_part(@path,'/',5)='' OR run.ref=split_part(@path,'/',5))
+    )
 ), context_bindings AS (
     SELECT binding.ref,agent.ref AS agent_ref,project.ref AS project_ref,bundle.ref AS entity_ref,
            revision.name,'SKILL'::text AS kind,'skills'::text AS folder,revision.digest,0::bigint AS size_bytes,binding.updated_at
@@ -19,7 +30,8 @@ WITH projects AS (
     JOIN control_plane.skill_bundles bundle ON bundle.id=binding.skill_bundle_id AND bundle.project_id=binding.project_id
     JOIN control_plane.skill_bundle_revisions revision ON revision.id=binding.skill_revision_id AND revision.bundle_id=bundle.id
     JOIN control_plane.catalog_access_targets target ON target.organization_id=binding.organization_id AND target.kind='PROJECT' AND target.id=binding.project_id
-    WHERE binding.organization_id=@organization_id::uuid AND binding.enabled
+    WHERE (@mode <> 'TREE' OR split_part(@path,'/',4) IN ('','agents'))
+      AND binding.organization_id=@organization_id::uuid AND binding.enabled
       AND agent.system_key IS NULL AND agent.state<>'ARCHIVED' AND bundle.state='ACTIVE'
       AND revision.state='PUBLISHED' AND revision.scan_state='CLEAN'
       AND control_plane.catalog_resource_visible(@organization_id::uuid,@actor_id::uuid,'project.view','PROJECT',
@@ -34,7 +46,8 @@ WITH projects AS (
     JOIN control_plane.memory_records memory ON memory.id=binding.memory_record_id AND memory.project_id=binding.project_id
     JOIN control_plane.memory_record_revisions revision ON revision.id=binding.memory_revision_id AND revision.record_id=memory.id
     JOIN control_plane.memory_record_revisions current ON current.id=memory.current_revision_id
-    WHERE binding.organization_id=@organization_id::uuid AND binding.enabled
+    WHERE (@mode <> 'TREE' OR split_part(@path,'/',4) IN ('','agents'))
+      AND binding.organization_id=@organization_id::uuid AND binding.enabled
       AND agent.system_key IS NULL AND agent.state<>'ARCHIVED' AND memory.state='ACTIVE'
       AND revision.retention_until>@evaluated_at AND current.retention_until>@evaluated_at
       AND control_plane.memory_record_visible(@organization_id::uuid,@actor_id::uuid,memory.id,@evaluated_at)
@@ -133,7 +146,8 @@ WITH projects AS (
     JOIN projects project ON project.id=bundle.project_id
     JOIN control_plane.skill_bundle_revisions revision ON revision.id=COALESCE(bundle.draft_revision_id,bundle.current_revision_id)
       AND revision.bundle_id=bundle.id AND revision.organization_id=bundle.organization_id
-    WHERE bundle.state=CASE WHEN @lifecycle_state='DELETED' THEN 'ARCHIVED' ELSE 'ACTIVE' END
+    WHERE (@mode <> 'TREE' OR split_part(@path,'/',4) IN ('','skills'))
+      AND bundle.state=CASE WHEN @lifecycle_state='DELETED' THEN 'ARCHIVED' ELSE 'ACTIVE' END
       AND EXISTS (
           SELECT 1 FROM control_plane.catalog_access_targets target
           WHERE target.organization_id=bundle.organization_id AND target.kind='PROJECT' AND target.id=bundle.project_id
@@ -178,7 +192,7 @@ WITH projects AS (
     SELECT 'run:' || run.ref, '/projects/' || project.ref || '/runs/' || run.ref,
            '/projects/' || project.ref || '/runs', run.title, 'RUN', true,
            project.ref, run.ref, run.ref, 0, '', run.updated_at, 'RUN', run.ref,0::bigint
-    FROM control_plane.runs AS run JOIN projects AS project ON project.id = run.project_id
+    FROM selected_runs AS run JOIN projects AS project ON project.id = run.project_id
     UNION ALL
     SELECT 'dir:' || run.ref || ':' || directory.name,
            CASE WHEN directory.name = 'workspace'
@@ -188,7 +202,7 @@ WITH projects AS (
                 ELSE '/projects/' || project.ref || '/runs/' || run.ref || '/workspace' END,
            directory.name, 'DIRECTORY', true, project.ref, run.ref, run.ref, 0, '', run.updated_at,
            'RUN', run.ref,0::bigint
-    FROM control_plane.runs AS run JOIN projects AS project ON project.id = run.project_id
+    FROM selected_runs AS run JOIN projects AS project ON project.id = run.project_id
     CROSS JOIN (VALUES ('workspace'),('inputs'),('results')) directory(name)
     UNION ALL
     SELECT DISTINCT 'artifact-input:' || run.ref || ':' || item.artifact_ref,
@@ -196,7 +210,7 @@ WITH projects AS (
            '/projects/' || project.ref || '/runs/' || run.ref || '/workspace/inputs',
            item.file_name, 'INPUT', false, project.ref, item.artifact_ref, run.ref,
            item.size_bytes, item.digest, artifact.created_at, 'ARTIFACT', item.artifact_ref,item.artifact_revision
-    FROM control_plane.runs AS run
+    FROM selected_runs AS run
     JOIN projects AS project ON project.id = run.project_id
     JOIN control_plane.attachment_bindings AS binding
       ON binding.organization_id = run.organization_id
@@ -217,16 +231,22 @@ WITH projects AS (
      AND artifact.size_bytes = item.size_bytes
      AND artifact.digest = item.digest
      AND artifact.source = item.source
-    WHERE artifact.lifecycle_state = @lifecycle_state AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
+    WHERE (@mode <> 'TREE' OR split_part(@path,'/',7) IN ('','inputs'))
+      AND artifact.lifecycle_state = @lifecycle_state AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
     UNION ALL
     SELECT 'artifact-result:' || run.ref || ':' || artifact.ref,
-           '/projects/' || project.ref || '/runs/' || run.ref || '/workspace/results/' || artifact.ref,
-           '/projects/' || project.ref || '/runs/' || run.ref || '/workspace/results',
+           location.parent_path || '/' || artifact.ref,
+           location.parent_path,
            artifact.file_name, 'RESULT', false, project.ref, artifact.ref, run.ref,
            artifact.size_bytes, artifact.digest, artifact.created_at, 'ARTIFACT', artifact.ref,artifact.revision
     FROM control_plane.artifacts AS artifact
-    JOIN control_plane.runs AS run ON run.id = artifact.run_id
+    JOIN selected_runs AS run ON run.id = artifact.run_id
     JOIN projects AS project ON project.id = artifact.project_id
+    LEFT JOIN control_plane.vfs_result_files folder ON folder.artifact_id=artifact.id
+    CROSS JOIN LATERAL (
+        SELECT '/projects/'||project.ref||'/runs/'||run.ref||'/workspace/results'
+            ||COALESCE('/dir:'||replace(folder.folder_path,'/','/dir:'),'') AS parent_path
+    ) location
     WHERE artifact.lifecycle_state = @lifecycle_state
       AND artifact.source IN ('AGENT_RESULT', 'INTEGRATION_RESULT')
     UNION ALL
@@ -280,6 +300,10 @@ WITH projects AS (
     -- который безопасно раскрывается только на следующем шаге.
     SELECT * FROM nodes
     WHERE (@mode <> 'TREE' OR @path <> '/projects' OR kind = 'PROJECT')
+      -- Учитываем потомков для видимости каталогов и родителей для
+      -- файлов навыков, которые раскрываются после проверки полномочий.
+      AND (@mode <> 'TREE' OR parent_path=@path OR starts_with(path,@path||'/')
+           OR (kind='SKILL' AND (path=@path OR starts_with(@path,path||'/'))))
       AND (@mode <> 'SEARCH' OR kind = 'SKILL' OR (
           (@path = '' OR starts_with(path, @path || '/') OR path = @path)
           AND (@query = '' OR strpos(lower(name), lower(@query)) > 0 OR strpos(lower(path), lower(@query)) > 0)
@@ -331,8 +355,24 @@ WITH projects AS (
     WHERE parent.kind='SKILL' AND artifact.lifecycle_state='ACTIVE' AND artifact.scan_state IN ('CLEAN','NOT_SCANNED')
       AND control_plane.catalog_resource_visible(@organization_id::uuid,@actor_id::uuid,'artifact.view','ARTIFACT',
           target.id,target.project_id,target.owner_id,target.related_ids,@evaluated_at)
+), result_directories AS (
+    -- Сначала проверены права на файл и запуск. Имя каталога не переживает отзыв последнего доступа.
+    SELECT file.project_ref,file.run_ref,file.modified_at,
+           array_to_string(parts.items[1:depth.level],'/') AS path,
+           array_to_string(parts.items[1:depth.level-1],'/') AS parent_path,
+           substr(parts.items[depth.level],5) AS name
+    FROM visible file
+    CROSS JOIN LATERAL (SELECT string_to_array(file.parent_path,'/') AS items) parts
+    CROSS JOIN LATERAL generate_series(8,cardinality(parts.items)) depth(level)
+    WHERE file.kind='RESULT'
 ), expanded AS MATERIALIZED (
     SELECT * FROM visible
+    UNION ALL
+    SELECT 'result-dir:'||encode(sha256(convert_to(folder.path,'UTF8')),'hex'),
+           folder.path,folder.parent_path,folder.name,'DIRECTORY',true,folder.project_ref,'',
+           folder.run_ref,0,'',max(folder.modified_at),'RUN',folder.run_ref,0::bigint
+    FROM result_directories folder
+    GROUP BY folder.path,folder.parent_path,folder.name,folder.project_ref,folder.run_ref
     UNION ALL
     SELECT 'skill-file:'||file.parent_ref||':'||file.file_path,
            file.source_path||'/'||file.file_path,

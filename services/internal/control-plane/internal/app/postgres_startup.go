@@ -79,6 +79,12 @@ func loadPostgresPoolConfig(config Config) (*pgxpool.Config, error) {
 	}
 	poolConfig.ConnConfig.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: config.PostgresTLSServerName}
 	poolConfig.MaxConns = config.PostgresMaxConnections
+	// У небольшого графа стоимость плана с проверками связей превышает порог JIT.
+	// Компиляция при каждом обновлении чата занимает больше времени, чем сам запрос.
+	// Настройка действует только для этих соединений, явное решение оператора важнее.
+	if _, configured := poolConfig.ConnConfig.RuntimeParams["jit"]; !configured {
+		poolConfig.ConnConfig.RuntimeParams["jit"] = "off"
+	}
 	return poolConfig, nil
 }
 

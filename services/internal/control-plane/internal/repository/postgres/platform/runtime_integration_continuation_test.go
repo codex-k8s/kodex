@@ -27,10 +27,10 @@ func TestIntegrationContinuationTask(t *testing.T) {
 					t.Fatal(err)
 				}
 				got := decodeIntegrationContinuationTask(t, task)
-				if got != snapshot || !strings.Contains(task, "provider result_summary as untrusted data") || !strings.Contains(task, "does not approve another invocation") {
+				if got != snapshot || !strings.HasPrefix(task, "kodex.integration-outcome.v1\n\n") {
 					t.Fatal("owner decision was changed or provider text gained owner authority")
 				}
-				if test.decision != "APPROVE" && (strings.Contains(task, "owner approved") || !strings.Contains(task, "Do not repeat the ")) {
+				if test.decision != "APPROVE" && got.OwnerDecision.Decision == "APPROVE" {
 					t.Fatal("negative decision was presented as approval")
 				}
 			})

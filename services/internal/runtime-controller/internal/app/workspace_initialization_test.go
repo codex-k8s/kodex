@@ -31,7 +31,7 @@ func TestInitializationCompletionFreezesSummaryBeforeCleanup(t *testing.T) {
 			input.TurnRef = "trn_fixture123"
 			input.Attempt = 1
 			coordinator := callback.NewCoordinator()
-			coordinator.Register(input)
+			done := coordinator.Register(input)
 			turns := &turnLifecycleStub{}
 			client := &runtimeWorkClientStub{complete: func(attempt int) error {
 				if turns.deletions.Load() != 0 {
@@ -74,9 +74,17 @@ func TestInitializationCompletionFreezesSummaryBeforeCleanup(t *testing.T) {
 			if strings.Contains(log.String(), initializationAcknowledgedMessage) != ack || strings.Contains(log.String(), "PRIVATE_SENTINEL") {
 				t.Fatal("ack log fabricated or raw cause leaked")
 			}
-			if scenario == "unavailable" {
-				if turns.deletions.Load() != 0 {
-					t.Fatal("unconfirmed owner completion deleted resources")
+			if scenario == "already-exists" && (len(client.requests) != 1 || strings.Count(log.String(), failureCompletionConflict) != 1) {
+				t.Fatal("idempotency conflict retried or lost its diagnostic")
+			}
+			if scenario == "unavailable" || scenario == "already-exists" {
+				if turns.deletions.Load() != 0 || turns.stops.Load() != 0 {
+					t.Fatal("unconfirmed owner completion stopped or deleted resources")
+				}
+				select {
+				case <-done:
+					t.Fatal("unconfirmed owner completion closed the coordinator")
+				default:
 				}
 			} else if turns.deletions.Load() != 1 {
 				t.Fatal("existing cleanup boundary changed")
@@ -145,5 +153,22 @@ func TestTrackInitializationRestartsGraceForReplacementUID(t *testing.T) {
 	runtime.track(t.Context(), input, done, false, time.Time{}, time.Time{})
 	if client.count() != 1 || turns.deletions.Load() != 1 {
 		t.Fatal("replacement produced duplicate completion")
+	}
+}
+
+// TestTrackPreparationFailurePrecedesStartupTimeout distinguishes proven init exits from a missing callback.
+// TestTrackPreparationFailurePrecedesStartupTimeout отличает доказанную ошибку подготовки от отсутствия обратного вызова.
+func TestTrackPreparationFailurePrecedesStartupTimeout(t *testing.T) {
+	input := runtimeTrackingInput()
+	coordinator := callback.NewCoordinator()
+	done := coordinator.Register(input)
+	client := &runtimeWorkClientStub{}
+	const uid = "10000000-0000-4000-8000-000000001941"
+	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "FAILED", DiagnosticCode: "WORKSPACE_PREPARE_EXITED_NONZERO", ObservedPodUID: uid, FailedBeforeMain: true, Initialization: &workload.InitializationObservation{PodUID: uid, Stage: "UNKNOWN", Reason: "UNKNOWN"}}}
+	runtime := trackingRuntime(client, turns, coordinator)
+	runtime.terminalGrace = time.Second
+	runtime.track(t.Context(), input, done, false, time.Now().Add(time.Second), time.Now().Add(300*time.Millisecond))
+	if client.count() != 1 || turns.stops.Load() != 0 || client.requests[0].ResultSummary != "i18n:RUNTIME_INIT_UNKNOWN_UNKNOWN" {
+		t.Fatal("confirmed initial failure was masked by timeout")
 	}
 }

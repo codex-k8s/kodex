@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useI18n } from "vue-i18n";
+import { employeeTemplate } from "@/features/agents/detail/employee-template";
 import { Plus, Sparkles } from "@lucide/vue";
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import AgentCatalog from "@/features/agents/catalog/AgentCatalog.vue";
@@ -19,6 +21,8 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
+const { locale } = useI18n();
+const formError = ref<HTMLElement>();
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const catalog = useAgentCatalogStore();
@@ -42,7 +46,7 @@ const form = reactive({
   name: "",
   purpose: "",
   roleDescription: "",
-  initialInstructions: "",
+  initialInstructions: employeeTemplate(locale.value),
   runtimeRef: "",
 });
 const formReady = computed(
@@ -52,14 +56,26 @@ const formReady = computed(
 );
 let searchTimer: number | undefined;
 
+function canOpenDialog(): boolean {
+  return canCreate.value === true && !dialog.value;
+}
 async function openDialog(): Promise<void> {
-  if (!canCreate.value) return;
+  if (!canOpenDialog()) return;
+  const selectedProject = projectRef.value;
   if (
     runtimes.value.length === 0 &&
     !platform.realtimeSnapshot("RUNTIME_SELECTION", projectRef.value)
   )
     await platform.loadRuntimes();
-  form.runtimeRef ||= runtimes.value[0]?.ref ?? "";
+  if (!canOpenDialog() || selectedProject !== projectRef.value) return;
+  Object.assign(form, {
+    name: "",
+    purpose: "",
+    roleDescription: "",
+    initialInstructions: employeeTemplate(locale.value),
+    runtimeRef: runtimes.value[0]?.ref ?? "",
+  });
+  problem.value = undefined;
   dialog.value = true;
 }
 
@@ -75,7 +91,15 @@ async function submit(): Promise<void> {
     problem.value = asProblem(error);
   } finally {
     busy.value = false;
+    if (problem.value) {
+      await nextTick();
+      formError.value?.focus();
+    }
   }
+}
+function clearInstructionError() {
+  if (problem.value?.code === "PROMPT_TEMPLATE_INVALID")
+    problem.value = undefined;
 }
 function applyRealtimeCatalog(): void {
   if (catalogQuery.value.trim()) return;
@@ -106,6 +130,10 @@ watch(
   { immediate: true },
 );
 
+watch(projectRef, () => {
+  dialog.value = false;
+  catalogQuery.value = "";
+});
 watch(catalogQuery, (value) => {
   if (searchTimer !== undefined) window.clearTimeout(searchTimer);
   if (!value.trim()) {
@@ -193,7 +221,12 @@ onBeforeUnmount(() => {
         v-model:page-size="pageSize"
         :agents="list"
         :project-ref="projectRef"
-        :has-more="catalog.hasMore"
+        :next-page-token="
+          catalog.projectRef === projectRef &&
+          catalog.query === catalogQuery.trim()
+            ? catalog.nextPageToken
+            : undefined
+        "
         :loading-more="catalog.loadingMore"
         @load-more="catalog.loadMore(pageSize)"
       />
@@ -219,13 +252,11 @@ onBeforeUnmount(() => {
           :runtime-problem="platform.problems.runtimes"
           :disabled="busy"
           focus-name
+          @update:initial-instructions="clearInstructionError"
         />
-        <ProblemNotice
-          v-if="problem"
-          class="field--wide"
-          :problem="problem"
-          compact
-        />
+        <div v-if="problem" ref="formError" class="field--wide" tabindex="-1">
+          <ProblemNotice :problem="problem" compact />
+        </div>
       </form>
       <template #actions
         ><button

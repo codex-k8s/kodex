@@ -49,6 +49,13 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
        AND session.target_type = member.target_type AND session.target_ref = member.target_ref
     JOIN control_plane.session_turns turn ON turn.run_id = member.id AND turn.session_id = session.id
        AND turn.organization_id = member.organization_id
+), implicit_predecessors AS MATERIALIZED (
+    -- Сначала отбираем пары ходов. Иначе при общем плане PostgreSQL может
+    -- проверять отсутствие явной связи для каждой пары физических корней.
+    SELECT turn.run_id, turn.previous_root_id
+    FROM ordered_session_turns turn
+    WHERE turn.previous_root_id <> turn.run_id
+      AND NOT EXISTS (SELECT 1 FROM declared_predecessors link WHERE link.id = turn.run_id)
 ), predecessors AS (
     SELECT id, previous_id FROM declared_predecessors
 
@@ -56,12 +63,11 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
 
     SELECT next.id, previous.id
     FROM physical_roots next
-    JOIN ordered_session_turns turn ON turn.run_id = next.id AND turn.previous_root_id <> next.id
+    JOIN implicit_predecessors turn ON turn.run_id = next.id
     JOIN physical_roots previous ON previous.id = turn.previous_root_id
        AND previous.project_id IS NOT DISTINCT FROM next.project_id
        AND (previous.created_at, previous.id) < (next.created_at, next.id)
     WHERE next.retry_of_run_id IS NULL
-      AND NOT EXISTS (SELECT 1 FROM declared_predecessors link WHERE link.id = next.id)
 ), lineage AS (
     SELECT root.id, root.id AS work_id
     FROM physical_roots root
@@ -75,17 +81,29 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
     WHERE NOT EXISTS (
         SELECT 1 FROM predecessors other WHERE other.id = link.id AND other.previous_id <> link.previous_id
     )
-), visible_runs AS MATERIALIZED (
+), candidate_runs AS MATERIALIZED (
+    -- При открытии чата ограничиваем набор его цепочкой до проверки каждого
+    -- участника. Право видеть выбранный запуск и начало работы проверяем ниже.
     SELECT r.* FROM scoped_runs r
+    WHERE @work_ref::text = '' OR r.root_run_id IN (
+        SELECT member.id FROM lineage member
+        JOIN lineage selected ON selected.work_id = member.work_id
+        JOIN scoped_runs requested ON requested.root_run_id = selected.id
+        WHERE requested.ref = @work_ref
+    )
+), visible_runs AS MATERIALIZED (
+    SELECT r.* FROM candidate_runs r
     WHERE EXISTS (
         SELECT 1 FROM control_plane.catalog_access_targets target
         WHERE target.organization_id = r.organization_id AND target.kind = 'RUN' AND target.id = r.id
           AND control_plane.catalog_resource_visible(r.organization_id, @actor_id::uuid, 'run.view',
               target.kind, target.id, target.project_id, target.owner_id, target.related_ids, transaction_timestamp())
     )
-), work_usage AS (
+), work_usage AS MATERIALIZED (
     SELECT link.work_id, max(execution.created_at) AS last_used_at,
            array_agg(execution.ref ORDER BY execution.created_at, execution.ref) AS execution_root_refs,
+           (array_agg(execution.ref ORDER BY execution.created_at, execution.ref)
+               FILTER (WHERE execution.state IN ('WAITING_HUMAN','RUNNING','CANCELLING','QUEUED')))[1] AS earliest_active_root_ref,
            (array_agg(execution.ref ORDER BY execution.created_at DESC, execution.ref DESC))[1] AS latest_run_ref,
            CASE
                WHEN bool_or(execution.state = 'WAITING_HUMAN') THEN 'WAITING_HUMAN'
@@ -102,7 +120,7 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
            origin.target_ref, origin.source, initiator.display_name AS initiator_name,
            COALESCE(agent.name, workflow.name, origin.target_ref) AS target_name,
            COALESCE(workflow_version.version_number::bigint, agent.version, workflow.version, 1) AS target_version,
-           usage.last_used_at, usage.latest_run_ref, usage.execution_root_refs, usage.state
+           usage.last_used_at, usage.latest_run_ref, usage.execution_root_refs, usage.earliest_active_root_ref, usage.state
     FROM work_usage usage
     JOIN visible_runs origin ON origin.id = usage.work_id
     JOIN control_plane.subjects initiator ON initiator.id = origin.initiated_by
@@ -167,7 +185,7 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
        OR (last_used_at, ref) < (@cursor_at::timestamptz, @cursor_ref::text)
     ORDER BY last_used_at DESC, ref DESC
     LIMIT @limit
-), latest_messages AS (
+), latest_messages AS MATERIALIZED (
     SELECT page.id AS work_id, session.ref AS session_ref, max(event.occurred_at) AS message_at
     FROM page
     JOIN lineage link ON link.work_id = page.id
@@ -187,6 +205,7 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
 SELECT (SELECT count(*) FROM matching), COALESCE(
     jsonb_agg(jsonb_build_object(
         'rootRunRef', page.ref, 'latestRunRef', page.latest_run_ref, 'executionRootRefs', page.execution_root_refs,
+        'earliestActiveRootRef', COALESCE(page.earliest_active_root_ref, ''),
         'projectRef', page.project_ref, 'title', page.title, 'state', page.state, 'source', page.source,
         'initiatorName', page.initiator_name, 'lastUsedAt', page.last_used_at,
         'target', jsonb_build_object('type', page.target_type, 'ref', page.target_ref,

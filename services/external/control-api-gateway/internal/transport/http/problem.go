@@ -21,12 +21,18 @@ const (
 	// freshAuthenticationRequiredReason preserves the trusted fresh-login requirement only for PermissionDenied responses with the exact control-plane domain.
 	// freshAuthenticationRequiredReason сохраняет требование свежего входа только для PermissionDenied с точным доменом control-plane.
 	freshAuthenticationRequiredReason = "FRESH_AUTHENTICATION_REQUIRED"
+	// fileSizeLimitReason marks an explicit per-file policy refusal, independent of the transport byte ceiling.
+	// fileSizeLimitReason обозначает отказ по настроенному пределу одного файла независимо от транспортного ограничения.
+	fileSizeLimitReason = "FILE_SIZE_LIMIT_EXCEEDED"
 	// resourceInUseReason preserves the trusted resource-in-use reason only for FailedPrecondition from the exact control-plane domain.
 	// resourceInUseReason сохраняет доверенную причину занятости ресурса только для FailedPrecondition с точным доменом control-plane.
 	resourceInUseReason = "RESOURCE_IN_USE"
 	// workspaceSnapshotFailedReason identifies a final snapshot blocker for the current workspace.
 	// workspaceSnapshotFailedReason обозначает окончательный отказ снимка текущей рабочей области.
 	workspaceSnapshotFailedReason = "WORKSPACE_SNAPSHOT_FAILED"
+	// launchImageReviewReason denotes image work that needs explicit intervention.
+	// launchImageReviewReason обозначает необходимость явного действия с образом.
+	launchImageReviewReason = "ROLE_IMAGE_REVIEW_REQUIRED"
 )
 
 // writeRPCProblem maps gRPC status into closed HTTP status/code/retryability values without exposing upstream text. Typed local-authority cancellation becomes retryable unavailable; bare cancellation remains a request timeout.
@@ -76,7 +82,7 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		if rpcErrorHasClosedReason(err, managedkubernetes.ConfigurationPlanUnsupportedReason) {
 			name = managedkubernetes.ConfigurationPlanUnsupportedReason
 		}
-		for _, reason := range []string{"LEGACY_REWORK_SCOPE_UNSUPPORTED", "LEGACY_REWORK_WRITE_REQUIRES_RECONCILIATION", "LEGACY_REWORK_PARENT_BUSY", "LEGACY_REWORK_DELIVERY_BLOCKED", "LEGACY_REWORK_READ_LIMIT"} {
+		for _, reason := range []string{launchImageReviewReason, "LEGACY_REWORK_SCOPE_UNSUPPORTED", "LEGACY_REWORK_WRITE_REQUIRES_RECONCILIATION", "LEGACY_REWORK_PARENT_BUSY", "LEGACY_REWORK_DELIVERY_BLOCKED", "LEGACY_REWORK_READ_LIMIT"} {
 			if rpcErrorHasClosedReason(err, reason) {
 				name = reason
 				break
@@ -84,6 +90,9 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		}
 	case codes.ResourceExhausted:
 		statusCode, name, retryable = http.StatusTooManyRequests, "RATE_LIMITED", true
+		if rpcErrorHasClosedReason(err, fileSizeLimitReason) {
+			statusCode, name, retryable = http.StatusRequestEntityTooLarge, fileSizeLimitReason, false
+		}
 		if rpcErrorHasClosedReason(err, managedkubernetes.ReasonStagingQuotaExceeded) {
 			statusCode, name, retryable = http.StatusInsufficientStorage, managedkubernetes.ReasonStagingQuotaExceeded, false
 		}

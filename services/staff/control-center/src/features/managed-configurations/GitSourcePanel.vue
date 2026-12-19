@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import type {
   IntegrationConnection,
   ManagedConfiguration,
@@ -10,6 +11,8 @@ import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import GitSourcePreview from "./GitSourcePreview.vue";
+import { gitSourceRestriction, gitSourceScope } from "./git-source-scope";
+import { previewPackagePin } from "./git-package";
 import type { AsyncEntityOption } from "@/shared/ui/async-entity-picker";
 import {
   executeGitSource,
@@ -30,17 +33,47 @@ const props = defineProps<{
 const fieldPrefix = `git-source-${useId()}`;
 const emit = defineEmits<{ changed: []; busy: [value: boolean] }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const open = ref(false);
 const working = ref(false);
 const awaitingRead = ref(false);
 const problem = ref<AppProblem>();
 const pending = ref<GitSourceAttempt>();
-const selected = ref<AsyncEntityOption>();
+type GitOption = AsyncEntityOption & {
+  repositories?: string[];
+  unavailable?: string;
+};
+const selected = ref<GitOption>();
 const repository = ref("");
 const refName = ref("");
 const path = ref("");
 const format = ref<"JSON" | "YAML">("YAML");
 const source = computed(() => props.configuration.gitSource);
+const packageRepository = "codex-k8s/kodex-integrations";
+const packagePaths = [
+  { title: "SearXNG", path: "searxng/package.json" },
+  { title: "Crawl4AI", path: "crawl4ai/package.json" },
+] as const;
+const presetPath = ref<string>();
+const selectedGitHubPackage = computed(
+  () =>
+    usesPreview.value &&
+    repository.value === packageRepository &&
+    path.value === presetPath.value,
+);
+const selectionIssue = computed(
+  () =>
+    selected.value?.unavailable ??
+    gitSourceRestriction(selected.value?.repositories, repository.value),
+);
+function selectPackage(packagePath: string): void {
+  if (!usesPreview.value || locked.value || props.disabled) return;
+  repository.value = packageRepository;
+  presetPath.value = packagePath;
+  path.value = packagePath;
+  format.value = "JSON";
+  refName.value = "";
+}
 const connection = ref<IntegrationConnection>();
 const readingConnection = ref(false);
 const providerLabel = computed(() => {
@@ -84,6 +117,12 @@ const previewCommitValid = computed(
 const configureLabel = computed(() =>
   t(usesPreview.value ? "gitSource.preparePreview" : "gitSource.configure"),
 );
+function closeDialog(): void {
+  if (working.value) return;
+  open.value = false;
+  // Не скрываем ошибку с неподтверждённым исходом или ожидаемым перечитыванием.
+  if (!pending.value && !awaitingRead.value) problem.value = undefined;
+}
 function acceptCurrent(): void {
   const attempt = pending.value;
   if (
@@ -128,6 +167,42 @@ onBeforeUnmount(() => {
   controller.abort();
   emit("busy", false);
 });
+function connectionOption(item: IntegrationConnection): GitOption {
+  const provider = item.definitionKey;
+  const repositories = usesPreview.value ? gitSourceScope(item) : undefined;
+  let unavailable: string | undefined;
+  if (selectedGitHubPackage.value && provider !== "github") {
+    unavailable = "gitSource.requiresGitHub";
+  } else if (provider !== "github" && provider !== "gitlab") {
+    unavailable = "gitSource.providerOnly";
+  } else if (
+    usesPreview.value &&
+    item.credentialPolicy === "INITIATOR_REQUIRED"
+  ) {
+    unavailable = "gitSource.sharedConnectionRequired";
+  } else if (
+    usesPreview.value &&
+    (item.state !== "CONNECTED" || !item.credentialsConfigured)
+  ) {
+    unavailable = "gitSource.connectionUnavailable";
+  }
+  const issue =
+    unavailable ?? gitSourceRestriction(repositories, repository.value);
+  return {
+    ref: item.ref,
+    title: item.name,
+    description:
+      provider === "github"
+        ? "GitHub"
+        : provider === "gitlab"
+          ? "GitLab"
+          : provider,
+    repositories,
+    unavailable,
+    disabled: !!issue,
+    disabledReason: issue && t(issue),
+  };
+}
 async function connections(
   query: string,
   cursor: string | undefined,
@@ -136,36 +211,7 @@ async function connections(
 ) {
   const result = await gitSourceConnections(query, cursor, signal, pageSize);
   return {
-    items: result.items.map((item) => {
-      const provider = item.definitionKey;
-      const supported = provider === "github" || provider === "gitlab";
-      let disabledReason: string | undefined;
-      if (!supported) {
-        disabledReason = t("gitSource.providerOnly");
-      } else if (
-        usesPreview.value &&
-        item.credentialPolicy === "INITIATOR_REQUIRED"
-      ) {
-        disabledReason = t("gitSource.sharedConnectionRequired");
-      } else if (
-        usesPreview.value &&
-        (item.state !== "CONNECTED" || !item.credentialsConfigured)
-      ) {
-        disabledReason = t("gitSource.connectionUnavailable");
-      }
-      return {
-        ref: item.ref,
-        title: item.name,
-        description:
-          provider === "github"
-            ? "GitHub"
-            : provider === "gitlab"
-              ? "GitLab"
-              : provider,
-        disabled: !!disabledReason,
-        disabledReason,
-      };
-    }),
+    items: result.items.map(connectionOption),
     nextPageToken: result.nextPageToken,
   };
 }
@@ -181,13 +227,14 @@ async function run(
       if (action === "apply") {
         attempt = prepareGitSourceApply(props.configuration);
       } else if (action === "configure") {
-        if (!selected.value)
-          throw new Error("Git source connection is required");
+        if (!selected.value || selectionIssue.value) return;
         const connection = await gitSourceConnection(
           selected.value.ref,
           controller.signal,
         );
         if (controller.signal.aborted) return;
+        selected.value = connectionOption(connection);
+        if (selectionIssue.value) return;
         attempt = prepareGitSource(props.configuration, {
           connectionRef: connection.ref,
           expectedConnectionVersion: connection.version,
@@ -205,7 +252,7 @@ async function run(
       rememberGitSource(attempt, sessionStorage);
       pending.value = attempt;
     }
-    await executeGitSource(attempt, controller.signal);
+    await executeGitSource(attempt, controller.signal, props.configuration);
     if (controller.signal.aborted) return;
     forgetGitSource(attempt, sessionStorage);
     pending.value = undefined;
@@ -289,18 +336,20 @@ async function run(
         ><dt>{{ t("gitSource.failure") }}</dt>
         <dd>
           {{
-            source.previewConfigurationVersion ||
-            source.failureCode === "CREDENTIAL_REJECTED"
-              ? t(`gitSource.previewFailure.${source.failureCode}`)
-              : source.failureCode
+            problemMessage(
+              source.failureCode,
+              "errors.syncFailed",
+              "gitSource.previewFailure",
+            )
           }}
         </dd></template
       >
     </dl>
     <GitSourcePreview
       v-if="source?.preview"
+      :key="source.preview.ref"
       :preview="source.preview"
-      :stale="source.previewConfigurationVersion !== configuration.version"
+      :stale="!previewPackagePin(configuration)"
       :disabled="locked || !!disabled"
       @apply="run('apply')"
     />
@@ -353,7 +402,7 @@ async function run(
       v-if="open"
       :title="configureLabel"
       :busy="working"
-      @close="open = false"
+      @close="closeDialog"
     >
       <form class="git-source-panel__form" @submit.prevent="run('configure')">
         <p>
@@ -362,15 +411,48 @@ async function run(
           }}
         </p>
         <ProblemNotice v-if="problem" :problem="problem" />
+        <fieldset v-if="usesPreview" :disabled="locked || disabled">
+          <legend>{{ t("gitSource.externalPackages") }}</legend>
+          <div class="git-source-panel__actions">
+            <button
+              type="button"
+              class="button"
+              v-for="item in packagePaths"
+              :key="item.path"
+              @click="selectPackage(item.path)"
+            >
+              {{ item.title }}
+            </button>
+          </div>
+          <small>{{ t("gitSource.packageHelp") }}</small>
+        </fieldset>
+        <small v-if="usesPreview && !disabled && !locked">
+          {{ t("packageFile.restricted") }}
+          <RouterLink
+            :to="{
+              name: 'configuration',
+              params: {
+                kind: 'INTEGRATION_DEFINITION',
+                configurationRef: 'new',
+              },
+            }"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ t("packageFile.openArchive") }}
+          </RouterLink>
+        </small>
         <AsyncEntityPicker
           :model-value="selected?.ref"
           :selected="selected"
           :load-page="connections"
+          :context-key="selectedGitHubPackage ? packageRepository : 'git'"
           :trigger-label="t('gitSource.connection')"
           :disabled="locked"
           @select="selected = $event"
           @update:model-value="!$event && (selected = undefined)"
         />
+        <p v-if="selectionIssue" role="status">{{ t(selectionIssue) }}</p>
         <label
           >{{ t("gitSource.repository")
           }}<input
@@ -423,7 +505,13 @@ async function run(
         <button
           type="submit"
           class="button button--primary"
-          :disabled="locked || disabled || !selected || !previewCommitValid"
+          :disabled="
+            locked ||
+            disabled ||
+            !selected ||
+            !previewCommitValid ||
+            !!selectionIssue
+          "
         >
           {{ configureLabel }}
         </button>
@@ -469,6 +557,15 @@ async function run(
   display: grid;
   gap: 0.75rem;
   min-width: 0;
+}
+.git-source-panel__form fieldset {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 0.5rem;
+}
+.git-source-panel__form fieldset .git-source-panel__actions {
+  justify-self: start;
 }
 .git-source-panel__form input,
 .git-source-panel__form select {

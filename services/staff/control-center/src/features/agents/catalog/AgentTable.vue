@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import { ArrowRight } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
 import AgentAvatar from "@/features/agents/catalog/AgentAvatar.vue";
 import type { AgentCatalogItem } from "@/features/agents/catalog/model";
+import "@/shared/ui/settings-table.css";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
-defineProps<{ items: AgentCatalogItem[]; projectRef: string }>();
+const props = defineProps<{ items: AgentCatalogItem[]; projectRef: string }>();
 const { locale, t } = useI18n();
 const formatter = computed(
   () =>
@@ -24,10 +27,11 @@ function formattedDate(value: string): string {
     ? t("common.noData")
     : formatter.value.format(date);
 }
+const rowGroups = computed(() => measuredListPages(props.items));
 </script>
 
 <template>
-  <div class="agent-table-wrap">
+  <div class="agent-table-wrap" data-settings-list="actions">
     <table class="agent-table">
       <thead>
         <tr>
@@ -42,31 +46,45 @@ function formattedDate(value: string): string {
           </th>
         </tr>
       </thead>
-      <tbody>
-        <tr v-for="item in items" :key="item.ref">
+      <MeasuredListPage
+        v-for="group in rowGroups"
+        :key="group.offset"
+        :enabled="group.enabled"
+        :columns="7"
+      >
+        <tr
+          v-for="(item, rowIndex) in group.items"
+          :aria-rowindex="group.offset + rowIndex + 2"
+          :key="item.ref"
+        >
           <td>
             <div class="agent-table__identity">
               <AgentAvatar
-                :initials="item.initials"
+                :entity-ref="item.ref"
                 :source="item.avatarUrl"
-                :tone="item.avatarTone"
+                :name="item.name"
                 size="compact"
               />
               <div>
-                <RouterLink :to="`/projects/${projectRef}/agents/${item.ref}`">
+                <RouterLink
+                  :title="item.name"
+                  :to="`/projects/${projectRef}/agents/${item.ref}`"
+                >
                   {{ item.name }}
                 </RouterLink>
-                <span>{{ item.purpose }}</span>
+                <span :title="item.purpose">{{ item.purpose }}</span>
               </div>
             </div>
           </td>
-          <td>{{ item.role || t("common.noData") }}</td>
-          <td>
+          <td :data-label="t('agents.role')">
+            {{ item.role || t("common.noData") }}
+          </td>
+          <td :data-label="t('common.status')">
             <StatusBadge :state="item.state" :tone="item.statusTone" />
           </td>
-          <td>
+          <td :data-label="t('agents.runtime')">
             <div class="agent-table__runtime">
-              <strong>{{ item.runtimeName }}</strong>
+              <strong :title="item.runtimeName">{{ item.runtimeName }}</strong>
               <span>
                 {{
                   item.runtimeModel ||
@@ -79,13 +97,13 @@ function formattedDate(value: string): string {
               </span>
             </div>
           </td>
-          <td>
+          <td :data-label="t('agents.currentActivity')">
             <SafeSummary
               :content="item.currentActivity"
               :fallback="t(`states.${item.state}`)"
             />
           </td>
-          <td>
+          <td :data-label="t('agents.updatedAt')">
             <time :datetime="item.updatedAt">{{
               formattedDate(item.updatedAt)
             }}</time>
@@ -97,11 +115,12 @@ function formattedDate(value: string): string {
               :aria-label="`${t('common.open')}: ${item.name}`"
               :title="t('common.open')"
             >
+              <span>{{ t("common.open") }}</span>
               <ArrowRight :size="17" aria-hidden="true" />
             </RouterLink>
           </td>
         </tr>
-      </tbody>
+      </MeasuredListPage>
     </table>
   </div>
 </template>
@@ -116,7 +135,6 @@ function formattedDate(value: string): string {
 }
 .agent-table {
   width: 100%;
-  min-width: 930px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -137,7 +155,7 @@ function formattedDate(value: string): string {
   font-weight: 600;
 }
 .agent-table th:nth-child(1) {
-  width: 29%;
+  width: 27%;
 }
 .agent-table th:nth-child(2) {
   width: 18%;
@@ -155,9 +173,9 @@ function formattedDate(value: string): string {
   width: 10%;
 }
 .agent-table th:last-child {
-  width: 4%;
+  width: 6%;
 }
-.agent-table tbody tr:last-child td {
+.agent-table tbody:last-child tr:last-child td {
   border-bottom: 0;
 }
 .agent-table tbody tr:hover {
@@ -205,11 +223,26 @@ function formattedDate(value: string): string {
 .agent-table time {
   color: var(--subtle);
   font-size: 0.72rem;
-  white-space: nowrap;
 }
 .agent-table__action {
   width: 32px;
   height: 32px;
   padding: 0;
+}
+.agent-table__action span {
+  display: none;
+}
+@container settings-list (width < 1120px) {
+  .agent-table-wrap .agent-table > tbody > tr {
+    grid-template-columns: repeat(auto-fit, minmax(min(152px, 100%), 1fr));
+  }
+  .agent-table__action {
+    width: auto;
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+  .agent-table__action span {
+    display: inline;
+  }
 }
 </style>

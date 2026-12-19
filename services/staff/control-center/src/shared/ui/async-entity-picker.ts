@@ -395,8 +395,37 @@ export interface CursorInfiniteScrollOptions {
   sentinel: Ref<Element | null | undefined>;
   enabled: MaybeRefOrGetter<boolean>;
   contextKey?: MaybeRefOrGetter<string>;
+  cursor?: MaybeRefOrGetter<string | null | undefined>;
   loadMore: () => void | Promise<void>;
   rootMargin?: string;
+}
+
+// На узком экране таблица может растянуться на всю высоту, а прокрутка
+// переходит к диалогу. Корень с overflow:visible видит сразу все страницы.
+function cursorScrollRoot(
+  sentinel: Element,
+  root?: Element | null,
+): Element | null {
+  // Без явной привязки начинаем от маркера. У корня viewport отступ
+  // подгрузки не охватывает область, обрезанную вложенной прокруткой.
+  if (root && !root.contains(sentinel)) return null;
+  const start = root ?? sentinel.parentElement;
+  if (!start) return null;
+  const view = sentinel.ownerDocument.defaultView;
+  if (!view) return root ?? null;
+  for (
+    let node: Element | null = start;
+    node && node !== sentinel.ownerDocument.body;
+    node = node.parentElement
+  ) {
+    if (
+      ["auto", "scroll", "overlay"].includes(
+        view.getComputedStyle(node).overflowY,
+      )
+    )
+      return node;
+  }
+  return null;
 }
 
 export function useCursorInfiniteScroll(
@@ -404,9 +433,32 @@ export function useCursorInfiniteScroll(
 ): void {
   let observer: IntersectionObserver | undefined;
   let observerEpoch = 0;
+  let observedView: Window | null = null;
+  function onResize(): void {
+    const target = options.sentinel.value;
+    if (
+      target &&
+      observer &&
+      cursorScrollRoot(target, options.root?.value) !== observer.root
+    )
+      reconnect();
+  }
+  // После отказа повторяет запрос только явное действие пользователя.
+  // Смена busy/enabled не должна заново открывать использованную страницу.
+  const requested = new Set<string>();
+  const stopReset = watch(
+    [() => toValue(options.contextKey), () => !!toValue(options.cursor)],
+    () => {
+      requested.clear();
+      disconnect();
+    },
+    { flush: "sync" },
+  );
 
   function disconnect(): void {
     observerEpoch += 1;
+    observedView?.removeEventListener("resize", onResize);
+    observedView = null;
     observer?.disconnect();
     observer = undefined;
   }
@@ -414,22 +466,30 @@ export function useCursorInfiniteScroll(
   function reconnect(): void {
     disconnect();
     const sentinel = options.sentinel.value;
+    const cursor = toValue(options.cursor);
+    if (options.cursor !== undefined && (!cursor || requested.has(cursor)))
+      return;
     if (
       typeof IntersectionObserver === "undefined" ||
       !sentinel ||
       !toValue(options.enabled)
     )
       return;
-    const requestedRoot = options.root?.value;
-    const observerRoot =
-      typeof requestedRoot?.contains === "function" &&
-      requestedRoot.contains(sentinel)
-        ? requestedRoot
-        : null;
+    const observerRoot = cursorScrollRoot(sentinel, options.root?.value);
+    if (options.root?.value || sentinel.parentElement) {
+      observedView = sentinel.ownerDocument.defaultView;
+      observedView?.addEventListener("resize", onResize);
+    }
     const epoch = observerEpoch;
     const onIntersection = createCursorIntersectionHandler(
-      () => toValue(options.enabled),
-      options.loadMore,
+      () =>
+        toValue(options.enabled) &&
+        cursor === toValue(options.cursor) &&
+        (!cursor || !requested.has(cursor)),
+      () => {
+        if (cursor) requested.add(cursor);
+        return options.loadMore();
+      },
     );
     observer = new IntersectionObserver(
       (entries, currentObserver) => {
@@ -449,6 +509,7 @@ export function useCursorInfiniteScroll(
       options.sentinel.value,
       toValue(options.enabled),
       toValue(options.contextKey),
+      toValue(options.cursor),
     ],
     reconnect,
     { flush: "post", immediate: true },
@@ -456,6 +517,7 @@ export function useCursorInfiniteScroll(
 
   onScopeDispose(() => {
     stopWatch();
+    stopReset();
     disconnect();
   });
 }

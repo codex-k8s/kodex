@@ -51,7 +51,7 @@ func TestAssistantWarmRuntimeWireComponent(t *testing.T) {
 	if !promptOK {
 		t.Fatal("owner warm snapshot lost immutable instruction input")
 	}
-	assertPlatformInstructions(t, promptSnapshot)
+	assertEditablePrompt(t, promptSnapshot)
 	generation, validGeneration := snapshot["roleImageRecipeGeneration"].(int64)
 	if !ok || image.ArtifactRef == "" || image.RecipeRef == "" || image.RecipeGeneration < 1 ||
 		stringMap(snapshot, "roleImageArtifactRef") != image.ArtifactRef || stringMap(snapshot, "roleImageRecipeRef") != image.RecipeRef ||

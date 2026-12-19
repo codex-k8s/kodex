@@ -42,7 +42,7 @@ func repositoryBundleChildState(t *testing.T, f *repositoryBundleFixture, callba
 // testRepositoryBundleNestedOrder соединяет native nested-child delivery и publication settlement в обоих порядках до единственного immutable child continuation; исходный parent получает лишь final pinned callback.
 func testRepositoryBundleNestedOrder(t *testing.T, order string) {
 	f := newRepositoryBundleFixtureMode(t, true)
-	nestedAgent := f.execute(command.CreateAgent, "nested-reader", nil, command.AgentInput{ProjectRef: f.project, Name: "Nested reader", Purpose: "Return independent child evidence", RoleDescription: "Read-only helper", Instructions: "Return one receipt", InitialCapabilities: []string{runtimecontract.ArtifactCapability}}).Agent
+	nestedAgent := f.execute(command.CreateAgent, "nested-reader", nil, command.AgentInput{ProjectRef: f.project, Name: "Nested reader", Purpose: "Return independent child evidence", RoleDescription: "Read-only helper", Instructions: "Return one receipt\n\n{{task_message}}", InitialCapabilities: []string{runtimecontract.ArtifactCapability}}).Agent
 	f.prepare()
 	f.decide("APPROVE")
 	nested, err := f.service.Execute(f.ctx, command.Command{Kind: command.DelegateExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: "bundle-nested-delegate"}, Payload: command.DelegateInput{LeaseRef: f.input.LeaseRef, Fence: f.input.Fence, Generation: f.input.Generation, TargetAgentRef: nestedAgent.Ref, Task: "Return a nested receipt without Git effects"}})
@@ -133,13 +133,13 @@ func testRepositoryBundleNestedOrder(t *testing.T, order string) {
 // completeBundleChildContinuation сообщает один actual final artifact с exact native execution lease и поддерживает command receipt replay; source publication сама Put не выполняет.
 func completeBundleChildContinuation(t *testing.T, f *repositoryBundleFixture, lease map[string]any, key string, artifact bool) {
 	t.Helper()
-	artifacts := []command.CompletedArtifact{}
+	artifacts := []completionFileFixture{}
 	if artifact {
 		raw := []byte("Exact final child receipt.\n")
 		digest := sha256.Sum256(raw)
-		artifacts = append(artifacts, command.CompletedArtifact{FileName: "publication-receipt.txt", MediaType: "text/plain", SizeBytes: int64(len(raw)), SHA256: hex.EncodeToString(digest[:]), Content: raw})
+		artifacts = append(artifacts, completionFileFixture{FileName: "publication-receipt.txt", MediaType: "text/plain", SizeBytes: int64(len(raw)), SHA256: hex.EncodeToString(digest[:]), Content: raw})
 	}
-	_, err := f.service.Execute(f.ctx, command.Command{Kind: command.CompleteExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: key}, Payload: command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "published successfully", Artifacts: artifacts, Usage: turnUsageFixture()}})
+	_, err := f.service.Execute(f.ctx, command.Command{Kind: command.CompleteExecution, Principal: f.worker, Mutation: value.Mutation{IdempotencyKey: key}, Payload: withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "published successfully", Usage: turnUsageFixture()}, artifacts)})
 	if err != nil {
 		t.Fatal("final child completion", err)
 	}

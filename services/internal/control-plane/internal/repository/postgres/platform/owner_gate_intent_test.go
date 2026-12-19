@@ -248,3 +248,40 @@ func TestGateConsequencesDistinguishExecutionAndDelivery(t *testing.T) {
 		})
 	}
 }
+
+// TestManagedPatchGatePreview checks both patch shapes and prevents approval when important content is hidden.
+// TestManagedPatchGatePreview проверяет обе формы изменения и запрещает согласовать скрытое содержимое.
+func TestManagedPatchGatePreview(t *testing.T) {
+	definitions, err := integrationpackage.LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		mode    string
+		body    any
+		visible bool
+	}{
+		{"MERGE", map[string]any{"metadata": map[string]any{"labels": map[string]any{"review": "ok"}}}, true},
+		{"JSON", []any{map[string]any{"op": "add", "path": "/metadata/labels/review", "value": "ok"}}, true},
+		{"MERGE", map[string]any{"nested": map[string]any{"password": "never-visible"}}, false},
+		{"MERGE", map[string]any{"nested": strings.Repeat("x", gatePreviewImportantFieldBytes+1)}, false},
+	} {
+		raw, err := json.Marshal(map[string]any{
+			"group": "", "version": "v1", "resource": "pods", "namespace": "review", "name": "web",
+			"uid": "dc7b5a7f-2421-41bf-bf3b-71f7b362fda8", "resourceVersion": "17",
+			"body": tc.body, "options": map[string]any{"patchType": tc.mode},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		preview, err := integrationGatePreview(definitions["kubernetes-managed"], "kubernetes.patch", "kubernetes.patch", raw, hex.EncodeToString(sum[:]))
+		if err != nil || preview["approvalAvailable"] != tc.visible {
+			t.Fatalf("unexpected patch approval for %s: %v", tc.mode, err)
+		}
+		fields, err := json.Marshal(preview["fields"])
+		if err != nil || strings.Contains(string(fields), "never-visible") || !strings.Contains(string(fields), tc.mode) || strings.Contains(string(fields), "/metadata/labels/review") != (tc.mode == "JSON") {
+			t.Fatal("patch preview exposed protected data or omitted declared parameters")
+		}
+	}
+}

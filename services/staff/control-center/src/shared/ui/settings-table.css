@@ -1,0 +1,76 @@
+/* Обёртка сохраняет собственную прокрутку и наблюдение за концом списка. */
+[data-settings-list] {
+  container: settings-list / inline-size;
+  min-width: 0;
+}
+[data-settings-list] > table[class] :is(th, td) {
+  overflow-wrap: anywhere;
+}
+[data-settings-list] > table[class] .status-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-settings-list] > table[class] .status-badge__label {
+  min-width: 0;
+}
+[data-settings-list] > table[class] [data-row-actions] {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+
+/* Структура таблицы и порядок элементов при навигации с клавиатуры не меняются. */
+@container settings-list (width < 1120px) {
+  [data-settings-list] > table[class],
+  [data-settings-list] > table[class] > tbody {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  [data-settings-list] > table[class] > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  [data-settings-list] > table[class] > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(208px, 100%), 1fr));
+    align-items: start;
+    height: auto;
+    gap: 12px 16px;
+    padding: 14px;
+  }
+  [data-settings-list] > table[class] > tbody > tr + tr {
+    border-top: 1px solid var(--border);
+  }
+  [data-settings-list] > table[class] > tbody > tr > td {
+    min-width: 0;
+    border: 0;
+    padding: 0;
+  }
+  [data-settings-list] > table[class] > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+  [data-settings-list="actions"]
+    > table[class]
+    > tbody
+    > tr
+    > td:is(:first-child, :last-child) {
+    grid-column: 1 / -1;
+  }
+  [data-settings-list] > table[class] [data-row-actions] {
+    gap: 4px;
+  }
+  [data-settings-list] > table[class] [data-row-actions] .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}

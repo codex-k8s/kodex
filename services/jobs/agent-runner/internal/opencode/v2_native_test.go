@@ -670,18 +670,31 @@ func TestNativeV2HardKillPreservesPendingSQLite(t *testing.T) {
 }
 
 // TestNativeV2CompactionKeepsHistory verifies that the native transfer preserves full
-// history and that a replacement process uses the imported summary for its next model call.
+// history while the next model call uses only the imported summary and current permissions.
 // TestNativeV2CompactionKeepsHistory проверяет сохранность полной истории при переносе
-// и фактическую передачу импортированного резюме модели после замены процесса.
+// и передачу модели резюме с действующими полномочиями после замены процесса.
 func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	binary := qualifiedV2Binary(t)
 	const originalText = "original retained fixture"
 	const summaryText = "fixture persisted compaction summary"
 	const continuationText = "continue after compaction and import"
-	var summaryCalls, continuationCalls atomic.Int32
+	const oldPolicy = "SYNTHETIC_OLD_POLICY_ALLOW_FILES"
+	const newPolicy = "SYNTHETIC_CURRENT_POLICY_DENY_FILES"
+	revokedID := "msg_" + strings.Repeat("c", 64)
+	var summaryCalls, continuationCalls, originalCalls, deniedChecks, providerCalls atomic.Int32
 	snapshots := make(chan runtimecontract.ModelInputChunk, 6)
 	model := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/v1/executions/lease_fixture/delivery-access":
+			var check struct {
+				Purpose   string   `json:"purpose"`
+				NativeIDs []string `json:"native_ids"`
+			}
+			if json.NewDecoder(request.Body).Decode(&check) == nil && check.Purpose == "MODEL" && slices.Equal(check.NativeIDs, []string{revokedID}) {
+				deniedChecks.Add(1)
+			}
+			response.WriteHeader(http.StatusForbidden)
+			return
 		case "/model-inputs":
 			var snapshot runtimecontract.ModelInputChunk
 			if json.NewDecoder(io.LimitReader(request.Body, 64<<10)).Decode(&snapshot) != nil || snapshot.Validate() != nil {
@@ -708,10 +721,12 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 			response.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		providerCalls.Add(1)
 		wire := string(body)
 		if strings.Contains(wire, continuationText) {
 			continuationCalls.Add(1)
-			if !strings.Contains(wire, summaryText) || strings.Contains(wire, originalText) {
+			if !strings.Contains(wire, summaryText) || strings.Contains(wire, originalText) ||
+				strings.Contains(wire, oldPolicy) || strings.Count(wire, newPolicy) != 1 || strings.Count(wire, continuationText) != 1 {
 				t.Error("continuation did not use only the imported compacted context")
 				response.WriteHeader(http.StatusBadRequest)
 				return
@@ -720,13 +735,29 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 			summaryCalls.Add(1)
 			writeV2FixtureText(response, "## Objective\n"+summaryText)
 			return
+		} else {
+			originalCalls.Add(1)
+			if strings.Count(wire, oldPolicy) != 1 || strings.Count(wire, originalText) != 1 || strings.Contains(wire, newPolicy) {
+				t.Error("initial model request did not use only the original instructions and task")
+			}
 		}
 		writeV2FixtureReply(response)
 	}))
 	defer model.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	home := t.TempDir()
+	prepareHome := func(policy string) string {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.Chmod(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := InstallCurrentInstructions(root, policy); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+	home := prepareHome(oldPolicy)
 	configure := func(config map[string]any) {
 		config["compaction"] = map[string]any{"auto": false, "background": false, "keep": map[string]int{"tokens": 0}}
 	}
@@ -775,7 +806,7 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	if err := os.Chmod(location, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	replacementHome := t.TempDir()
+	replacementHome := prepareHome(newPolicy)
 	replacement := startV2FixtureWithEnvironment(t, binary, replacementHome, location, filepath.Join(replacementHome, "data"), model.URL+"/v1", measurementEnv, configure)
 	if err := importFixtureTranscript(ctx, replacement.Client, transcript, sessionID, location); err != nil {
 		t.Fatal("native compaction history could not be imported", err)
@@ -785,8 +816,21 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	if result, err := replacement.Client.ExecuteV2Turn(ctx, sessionID, location, next, nil); err != nil || result.FinalText != "fixture response" {
 		t.Fatal("native continuation after importing compacted context failed", err)
 	}
-	if summaryCalls.Load() != 1 || continuationCalls.Load() != 1 {
+	if originalCalls.Load() != 1 || summaryCalls.Load() != 1 || continuationCalls.Load() != 1 {
 		t.Fatalf("unexpected model calls after transfer: summary=%d continuation=%d", summaryCalls.Load(), continuationCalls.Load())
+	}
+	revoked := Input{ID: revokedID, Text: "revoked after import", Delivery: DeliveryQueue, WorkDelivery: true}
+	if err := replacement.Client.Admit(ctx, sessionID, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := replacement.Client.ResumePending(ctx, sessionID, revoked); err != nil {
+		t.Fatal(err)
+	}
+	if err := replacement.Client.WaitIdle(ctx, sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if deniedChecks.Load() == 0 || providerCalls.Load() != 3 {
+		t.Fatalf("revoked task after compaction: checks=%d provider calls=%d", deniedChecks.Load(), providerCalls.Load())
 	}
 	for _, step := range []struct{ phase, marker string }{
 		{phase: "NORMAL", marker: originalText},

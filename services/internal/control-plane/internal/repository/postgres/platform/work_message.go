@@ -303,8 +303,6 @@ func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pg
 		candidates = latestWorkMessageCandidates(candidates)
 	}
 	recipients := make([]workMessageAdmission, 0, len(candidates))
-	var verifiedContent bool
-	var contentReason string
 	for _, candidate := range candidates {
 		recipient := candidate.admission
 		if attachments != nil && recipient.state == "ACCEPTED" {
@@ -313,20 +311,9 @@ func (repository *Repository) admitWorkMessageTargets(ctx context.Context, tx pg
 				return nil, err
 			}
 			if reason == "" && attachments.id != "" {
-				files, pinReason, err := loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, *attachments)
+				_, reason, err = repository.loadWorkMessageAttachmentPins(ctx, tx, current.organizationID, agentID, *attachments)
 				if err != nil {
 					return nil, err
-				}
-				reason = pinReason
-				if reason == "" && !verifiedContent {
-					_, contentReason, err = repository.materializeWorkMessageAttachments(ctx, files)
-					if err != nil {
-						return nil, err
-					}
-					verifiedContent = true
-				}
-				if reason == "" {
-					reason = contentReason
 				}
 			}
 			if reason != "" {

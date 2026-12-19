@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fingerprint } from "./scoped-release.mjs";
 import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
-import { planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from "node:fs";
+import { bootstrapDigests } from "./runner-policy-model.mjs";
+import { rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +58,7 @@ function fixtures() {
   const parameters = { apiVersion: "supplychain.kodex.dev/v1alpha1", kind: "ImageAdmissionPolicyParameters", metadata: metadata(policyBase), spec: structuredClone(data) };
   const catalog = { apiVersion: "v1", kind: "ConfigMap", metadata: metadata("kodex-role-environments"), immutable:true, data: { "catalog.json": JSON.stringify({ schemaVersion: 1,
     context: { contextRef: "unchanged-exact-context" }, environments: [
-      { key: "standard", available: true, baseImageReference: data.trustedRoleBaseRepository, baseImageDigest: oldDigest },
+      { key: "standard", available: true, baseImageReference: data.trustedRoleBaseRepository, baseImageDigest: oldDigest, baseDockerfile: { imageDigest: oldDigest } },
       { key: "documents", available: false, baseImageDigest: `sha256:${"0".repeat(64)}` },
     ] }) } };
   return { policy, parameters, catalog };
@@ -106,6 +108,7 @@ test("new immutable policy preserves helper, contract, other catalog entries and
   for (const key of ["roleRuntimeContractRevision", "roleRuntimeContractSHA256", "orchestrationRevision"]) assert.equal(bundle.resources[0].data[key], f.policy.data[key]);
   const catalog = JSON.parse(bundle.resources[2].data["catalog.json"]), old = JSON.parse(f.catalog.data["catalog.json"]);
   assert.deepEqual(catalog.context, old.context); assert.deepEqual(catalog.environments[1], old.environments[1]);
+  assert.equal(catalog.environments[0].baseDockerfile, undefined);
   assert.equal(catalog.environments[0].baseImageDigest, newDigest); assert.equal(bundle.resources[2].immutable, true);
 });
 
@@ -412,7 +415,66 @@ test("maintenance принимает только уже Ready reader, а UNKNOW
     "https://github.com/codex-k8s/kodex/issues/1648"), /READER_RECOVERY_UNKNOWN_REQUIRED/);
 });
 
-for (const [issuerOnly, portable, builderAndAdmission] of [[false,false,false],[true,false,false],[false,true,false],[false,true,true]]) test("публичный CLI: упорядоченный переход, predecessor и UNKNOWN: "+(builderAndAdmission?"BuildKit и образы допуска":portable?"portable":issuerOnly?"issuer":"runner"), () => {
+// Изолированный Git без рабочего дерева и ссылок. Схема берётся только из
+// зафиксированного объекта, а не из файлов проекта или произвольного пути.
+function contractFixture(directory, objects, f) {
+  const release = join(directory, "tools/release");
+  mkdirSync(release, { recursive: true });
+  const cli = join(release, "runner-policy-transition.mjs");
+  copyFileSync(new URL("./runner-policy-transition.mjs", import.meta.url), cli);
+  for (const name of ["migration-owner-database.mjs", "portable-runner-target.mjs", "scoped-release.mjs",
+    "runner-policy-model.mjs", "role-base-source.py", "runner-policy-readback.sql"]) {
+    symlinkSync(new URL("./" + name, import.meta.url), join(release, name));
+  }
+  const git = (args, input) => execFileSync("git", args, { cwd: directory, input, encoding: "utf8",
+    env: { PATH: process.env.PATH, HOME: directory, GIT_CONFIG_NOSYSTEM: "1" } }).trim();
+  git(["init", "--bare", "--quiet", "."]);
+  const dockerfile = "FROM scratch AS full-runtime\n";
+  const schema = { properties: { schema: { const: "kodex.agent-runner-input.v10" } },
+    $id: "urn:kodex:contract:runtime:agent-runner-input:v10" };
+  for (const [path, content] of [["services/jobs/agent-runner/Dockerfile", dockerfile],
+    ["contracts/runtime-controller/v10/agent-runner-input.schema.json", JSON.stringify(schema, null, 2)]]) {
+    const blob = git(["hash-object", "-w", "--stdin"], content);
+    git(["update-index", "--add", "--cacheinfo", "100644", blob, path]);
+  }
+  const tree = git(["write-tree"]);
+  const person = "Fixture <fixture@example.invalid> 1700000000 +0000";
+  const sourceRevision = git(["hash-object", "-t", "commit", "-w", "--stdin"],
+    "tree " + tree + "\nauthor " + person + "\ncommitter " + person + "\n\nfixture\n");
+  const pin = join(directory, "source.json");
+  writeFileSync(pin, JSON.stringify({ imageDigest: newDigest, sourceRevision, target: "full-runtime",
+    dockerfileSha256: createHash("sha256").update(dockerfile).digest("hex") }), {mode:0o600});
+  const digest = createHash("sha256").update(JSON.stringify({ $id: schema.$id, properties: schema.properties })+"\n").digest("hex");
+  const data = f.policy.data;
+  data.policyRevision = "25";
+  data.roleRuntimeContractRevision = "5";
+  data.policySHA256 = policyDigest(data);
+  f.parameters.spec = structuredClone(data);
+  const historical = structuredClone(f.policy);
+  historical.data.policyRevision = "1";
+  historical.data.policySHA256 = policyDigest(historical.data);
+  const installed = policyBase + "-" + data.policySHA256.slice(0,32);
+  f.policy.metadata.name = f.parameters.metadata.name = installed;
+  objects.find(o => o.kind === "ValidatingAdmissionPolicyBinding").spec.paramRef.name = installed;
+  objects.find(o => o.kind === "Deployment" && o.metadata.name === "image-admission-controller")
+    .spec.template.spec.containers[0].env[0].value = installed;
+  objects.find(o => o.kind === "Role").rules.forEach(rule => {rule.resourceNames = [installed];});
+  objects.push(historical, deployment("runtime-controller"));
+  for (const name of ["control-plane", "role-image-builder", "runtime-controller"]) {
+    const app = objects.find(o => o.metadata.name === name).spec.template.spec.containers[0];
+    if (name === "control-plane") app.env = app.env.filter(entry => entry.name !== "CONTROL_PLANE_DEFAULT_ROLE_IMAGE_REFERENCE");
+    if (name !== "role-image-builder") app.env.push({
+      name:name.toUpperCase().replaceAll("-", "_") + "_DEFAULT_ROLE_IMAGE_REFERENCE",
+      valueFrom:{configMapKeyRef:{key:"nodeReadbackImage",name:installed}}});
+    for (const [suffix, key] of [["REVISION", "roleRuntimeContractRevision"], ["SHA256", "roleRuntimeContractSHA256"]]) {
+      const env = name.toUpperCase().replaceAll("-", "_") + "_ROLE_RUNTIME_CONTRACT_" + suffix;
+      app.env.push({name:env, valueFrom:{configMapKeyRef:{key,name:historical.metadata.name}}});
+    }
+  }
+  return {cli, pin, digest};
+}
+
+for (const [issuerOnly, portable, builderAndAdmission, contract] of [[false,false,false],[true,false,false],[false,true,false],[false,true,true],[false,true,false,true]]) test("публичный CLI: упорядоченный переход, predecessor и UNKNOWN: "+(contract?"контракт runner":builderAndAdmission?"BuildKit и образы допуска":portable?"portable":issuerOnly?"issuer":"runner"), () => {
   const directory = mkdtempSync(join(tmpdir(), "kodex-policy-cli-"));
   try {
     const bin = join(directory, "bin"); mkdirSync(bin);
@@ -439,10 +501,12 @@ for (const [issuerOnly, portable, builderAndAdmission] of [[false,false,false],[
         data:{[builderKey]:f.policy.data.builderSHA256} });
     }
     const portableArgs = [], confirmation = portable ? "APPLY-PORTABLE-RUNNER-POLICY" : "APPLY-STAGING-RUNNER-POLICY";
+    const fixture = contract ? contractFixture(directory, objects, f) : undefined;
+    if (contract) portableArgs.push("--runner-source-pin", fixture.pin, "--runner-contract-from-source");
     if (portable) {
       const app = objects.find(value=>value.kind==="Deployment"&&value.metadata.name==="control-plane").spec.template.spec.containers[0];
       for(const [name,key] of [["CONTROL_PLANE_IMAGE_POLICY_REVISION","policyRevision"],["CONTROL_PLANE_IMAGE_POLICY_SHA256","policySHA256"],["CONTROL_PLANE_TRUSTED_ROLE_BASE_DIGEST","trustedRoleBaseDigest"]]) {
-        const entry=app.env.find(item=>item.name===name);delete entry.value;entry.valueFrom={configMapKeyRef:{name:policyBase,key}};
+        const entry=app.env.find(item=>item.name===name);delete entry.value;entry.valueFrom={configMapKeyRef:{name:f.policy.metadata.name,key}};
       }
       for (const value of objects) {
         delete value.metadata.labels["kodex.dev/local-profile"];
@@ -480,7 +544,21 @@ if(args[0]==='get') {
   const expected=['exec','-i','kodex-postgresql-0','-c','postgresql','--','env','-i','PATH=/usr/local/bin:/usr/bin:/bin','psql','-XqAt','--host=/var/run/postgresql','--port=5432','--username=postgres','--dbname=control_plane','--no-password','-v','ON_ERROR_STOP=1'];
   if(JSON.stringify(args)!==JSON.stringify(expected))process.exit(92);
   if(sql.includes('pg_catalog.pg_control_system()'))output({systemIdentifier:'18446744073709551615',databaseOID:process.env.FIXTURE_DATABASE_MISMATCH==='true'?'999':'16384',database:'control_plane',port:'5432',serverAddress:null,serverPort:null});
-  else output({at:new Date().toISOString(),openBuilds:0,pendingAdmissions:0,pendingPromotions:0,activeRuntimeRuns:0,claimedRuntimeLeases:0,promotedArtifactCount:4,promotedPinsSHA256:'a'.repeat(64)});
+  else {
+    const observed={at:new Date().toISOString(),openBuilds:0,pendingAdmissions:0,pendingPromotions:0,activeRuntimeRuns:0,claimedRuntimeLeases:0,promotedArtifactCount:4,promotedPinsSHA256:'a'.repeat(64),promotedRecordsSHA256:'b'.repeat(64),assistantBootstrap:null,projectBootstrap:[]};
+    if(process.env.FIXTURE_BOOTSTRAP) {
+      const {before,after,successor,priorProjects,projects}=JSON.parse(fs.readFileSync(process.env.FIXTURE_BOOTSTRAP));
+      const env=find('deployment','control-plane').spec.template.spec.containers[0].env;
+      const current=key=>env.find(item=>item.name==='CONTROL_PLANE_'+key).valueFrom.configMapKeyRef.name;
+      if(successor && current('ROLE_RUNTIME_CONTRACT_SHA256')===successor) {
+        if(current('DEFAULT_ROLE_IMAGE_REFERENCE')!==successor)process.exit(93);
+        Object.assign(observed,{promotedArtifactCount:5+projects.length,projectBootstrap:projects,priorPinsSHA256:observed.promotedPinsSHA256,
+          priorRecordsSHA256:observed.promotedRecordsSHA256,promotedPinsSHA256:'c'.repeat(64),
+          promotedRecordsSHA256:'d'.repeat(64),assistantBootstrap:after});
+      } else Object.assign(observed,{assistantBootstrap:before,projectBootstrap:priorProjects});
+    }
+    output(observed);
+  }
 } else if(args[0]==='create') {
   const value=JSON.parse(fs.readFileSync(0)); if(find(value.kind,value.metadata.name))process.exit(4);
   value.metadata.uid='22222222-2222-4222-8222-222222222222';value.metadata.resourceVersion='1';state.push(value);
@@ -504,9 +582,18 @@ const cp=require('node:child_process'),path=require('node:path'),a=process.argv.
 if(JSON.stringify(a.slice(0,3))!==JSON.stringify(['-n','k3s','kubectl']))process.exit(98);
 const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(3),{stdio:'inherit'});process.exit(r.status??99);
 `,{mode:0o755});
-    const cli = fileURLToPath(new URL("./runner-policy-transition.mjs", import.meta.url));
+    const cli = fixture?.cli ?? fileURLToPath(new URL("./runner-policy-transition.mjs", import.meta.url));
     const kubeconfig=join(directory,"kubeconfig");writeFileSync(kubeconfig,"synthetic config",{mode:0o600});
     const environment = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_STATE: statePath, FIXTURE_CALLS: callsPath, FIXTURE_KUBECONFIG:kubeconfig };
+    const bootstrapBefore = { ...bootstrapDigests(f.policy.data), owner:"9".repeat(64), generation:4, recipeVersion:8,
+      version:12, created:true,transaction:"5".repeat(64) };
+    const priorProjects = [{...bootstrapDigests(f.policy.data),owner:"1".repeat(64),project:"2".repeat(64),generation:2,
+      recipeVersion:4,created:true,transaction:bootstrapBefore.transaction,targets:"a".repeat(64),parents:"b".repeat(64),
+      versions:3,environments:2}];
+    if (contract) {
+      environment.FIXTURE_BOOTSTRAP = join(directory,"bootstrap.json");
+      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore,priorProjects}));
+    }
     const run = (args) => execFileSync(process.execPath, [cli, ...args, "--kubeconfig",kubeconfig, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: environment, stdio: "pipe" });
     const bundle = join(directory, "bundle.json");
     const change = builderAndAdmission
@@ -518,9 +605,55 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     run(["prepare", "--context", "default", "--runner-digest", issuerOnly || builderAndAdmission ? oldDigest : newDigest,
       ...change, "--output", bundle]);
     const common = ["--context", "default", "--bundle", bundle, "--reader-image", readerImage];
+    if (contract) {
+      const prepared = JSON.parse(readFileSync(bundle));
+      const successor = prepared.resources[0].metadata.name;
+      const digests = bootstrapDigests(prepared.resources[0].data);
+      const after = {...bootstrapBefore,...digests,generation:5,recipeVersion:10,version:13,transaction:"6".repeat(64)};
+      const projects = priorProjects.map(old => ({...old,...digests,generation:3,recipeVersion:6,parents:old.targets,
+        targets:"f".repeat(64),transaction:after.transaction}));
+      writeFileSync(environment.FIXTURE_BOOTSTRAP, JSON.stringify({before:bootstrapBefore,after,successor,priorProjects,projects}));
+      assert.equal(prepared.previous.roleRuntimeContractSHA256, f.policy.data.roleRuntimeContractSHA256);
+      assert.deepEqual(prepared.previous.roleRuntimeContractSources.map(pin => pin.name),
+        ["control-plane", "role-image-builder", "runtime-controller"]);
+      assert.deepEqual(prepared.previous.roleRuntimeContractSources.map(pin => pin.policyName),
+        [policyBase, policyBase, policyBase]);
+      assert.equal(prepared.resources[0].data.policyRevision, "26");
+      assert.equal(prepared.resources[0].data.roleRuntimeContractSHA256, fixture.digest);
+      assert.deepEqual(prepared.resources[0].data, prepared.resources[1].spec);
+      const pin = readFileSync(fixture.pin);
+      writeFileSync(fixture.pin, JSON.stringify({...JSON.parse(pin), sourceRevision:"0".repeat(40)}));
+      assert.throws(() => run(["inspect", ...common, "--output", join(directory, "bad-source")]), /INVALID_RUNNER_SOURCE_PIN/);
+      writeFileSync(fixture.pin, pin);
+      const snapshot = readFileSync(statePath), altered = JSON.parse(snapshot);
+      const entry = altered.find(item => item.metadata.name === "runtime-controller").spec.template.spec.containers[0].env.at(-1);
+      entry.valueFrom.configMapKeyRef.optional = true;
+      writeFileSync(statePath, JSON.stringify(altered));
+      assert.throws(() => run(["inspect", ...common, "--output", join(directory, "drift")]), /RUNNER_CONTRACT_ENV_DRIFT/);
+      writeFileSync(statePath, snapshot);
+    }
     const phases = ["maintenance", "reader", ...(issuerOnly?["schema","admission"]:[]), "resources", "binding", "control-plane", "role-image-builder", "controller", "resume", "open"];
     for (const phase of phases) {
       const plan = join(directory, `${phase}.json`), evidence = join(directory, `${phase}.jsonl`);
+      if (contract && phase === "open") {
+        assert.throws(() => run(["plan", ...common, "--phase", phase, "--output", plan]), /RUNNER_CONTRACT_ENV_DRIFT/);
+        const after = JSON.parse(readFileSync(statePath));
+        const policy = JSON.parse(readFileSync(bundle)).resources[0];
+        const env = name => after.find(d => d.metadata.name === name).spec.template.spec.containers[0].env.slice(-2);
+        assert.deepEqual(env("control-plane").map(e => e.valueFrom.configMapKeyRef.name),
+          [policy.metadata.name, policy.metadata.name]);
+        assert.deepEqual(env("role-image-builder").map(e => e.valueFrom.configMapKeyRef.name),
+          [policy.metadata.name, policy.metadata.name]);
+        const defaults = name => after.find(d => d.metadata.name === name).spec.template.spec.containers[0].env
+          .find(item => item.name.endsWith("_DEFAULT_ROLE_IMAGE_REFERENCE")).valueFrom.configMapKeyRef;
+        assert.equal(defaults("control-plane").name, policy.metadata.name);
+        // Отдельная штатная фаза sandbox уже проверена в тестах Python.
+        for (const entry of env("runtime-controller")) entry.valueFrom.configMapKeyRef.name = policy.metadata.name;
+        writeFileSync(statePath, JSON.stringify(after));
+        assert.throws(() => run(["plan", ...common, "--phase", phase, "--output", plan]), /RUNNER_DEFAULT_CONTRACT_MISMATCH/);
+        defaults("runtime-controller").name = policy.metadata.name;
+        writeFileSync(statePath, JSON.stringify(after));
+      }
       if (!issuerOnly && !builderAndAdmission && !portable && phase === "controller") {
         const snapshot = readFileSync(statePath, "utf8"), changed = JSON.parse(snapshot);
         const buildkit = changed.find(item => item.kind === "Deployment" && item.metadata.name === "kodex-buildkit");
@@ -591,7 +724,7 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const bundlePolicy = JSON.parse(readFileSync(bundle)).resources[0];
     const buildkit = final.find(item => item.kind === "Deployment" && item.metadata.name === "kodex-buildkit");
     assert.equal(buildkit.spec.template.metadata.annotations["kodex.dev/trusted-role-base-digest"], bundlePolicy.data.trustedRoleBaseDigest);
-    assert.deepEqual(final.find((item) => item.kind === "ConfigMap" && item.metadata.name === policyBase), f.policy);
+    assert.deepEqual(final.find((item) => item.kind === "ConfigMap" && item.metadata.name === f.policy.metadata.name), f.policy);
     assert.equal(final.find((item) => item.kind === "Deployment" && item.metadata.name === "control-api-gateway").spec.replicas, 1);
     assert.deepEqual(final.find((item) => item.kind === "Role").rules[0].resourceNames, [bundlePolicy.metadata.name]);
     if (builderAndAdmission) {
@@ -688,4 +821,32 @@ test("authority issuer update preserves runner, worker image, catalog and old re
  }
  const controller=deployment("image-admission-controller");controller.spec.template.spec.containers[0].env.push({name:"IMAGE_ADMISSION_CONTROLLER_PAUSE_NEW_RUNS",value:"false"});
  assert.equal(planDeployment(controller,bundle,"reader",readerImage).next.template.spec.containers[0].env.find(e=>e.name==="IMAGE_ADMISSION_CONTROLLER_PAUSE_NEW_RUNS").value,"true");
+});
+
+test("При смене базы сохраняется только исходник новой подтверждённой сборки", () => {
+  const f = fixtures(), before = structuredClone(f);
+  const dockerfile = "FROM scratch AS full-runtime\n";
+  const recipe = { imageDigest: newDigest, sourceRevision: "1".repeat(40), target: "full-runtime",
+    dockerfile, dockerfileSha256: createHash("sha256").update(dockerfile).digest("hex") };
+  const build = value => preparePolicy(f.policy, f.parameters, f.catalog, newDigest, undefined,
+    `pull.kodex.works/kodex/agent-runner@${newDigest}`, undefined, {}, undefined, value);
+  const next = build(recipe).resources[2];
+  assert.deepEqual(JSON.parse(next.data["catalog.json"]).environments[0].baseDockerfile, recipe);
+  assert.notEqual(next.metadata.name, prepared().resources[2].metadata.name);
+  for (const change of [{imageDigest: oldDigest}, {dockerfile: "FROM other"}, {sourceRevision: "main"}, {target: "foreign"}]) {
+    assert.throws(() => build({...recipe, ...change}), /RUNNER_BASE_SOURCE_MISMATCH/);
+  }
+  assert.deepEqual(f, before);
+});
+
+test("Ожидание последовательного прогрева BuildKit учитывает внешний таймаут процесса", () => {
+  assert.deepEqual(rolloutBudget("kodex-buildkit"), {flag: "--timeout=900s", processMs: 910000});
+  assert.deepEqual(rolloutBudget("role-image-builder"), {flag: "--timeout=300s", processMs: 310000});
+  for (const seconds of [30, 1200, 3600]) {
+    assert.deepEqual(rolloutBudget("kodex-buildkit", String(seconds)),
+      {flag: `--timeout=${seconds}s`, processMs: (seconds + 10) * 1000});
+  }
+  for (const value of ["", "29", "3601", "60s", "030", "1e2", "+30", "60 ", "60.0"]) {
+    assert.throws(() => rolloutBudget("kodex-buildkit", value), /INVALID_ROLLOUT_TIMEOUT/);
+  }
 });

@@ -77,9 +77,9 @@ func TestLocalMCPUsesFreshOwnerBeforeEffectAndBeforeReturningBytes(t *testing.T)
 	if err == nil || value != nil {
 		t.Fatal("revoked owner released bytes", value, err)
 	}
-	raw, _ := json.Marshal(calls)
+	raw, _ := json.Marshal((*calls)[2:])
 	if strings.Contains(string(raw), "synthetic source") {
-		t.Fatal("native audit contains file bytes")
+		t.Fatal("revoked read exposed file bytes")
 	}
 }
 
@@ -277,5 +277,113 @@ func TestWorkspaceMCPNegotiatesItsImplementedProtocol(t *testing.T) {
 	handler.ServeHTTP(writer, httptest.NewRequest("POST", "http://workspace/workspace/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"synthetic","version":"1"}}}`)))
 	if writer.Code != 200 || !strings.Contains(writer.Body.String(), `"protocolVersion":"2025-06-18"`) {
 		t.Fatal("protocol negotiation failed", writer.Code, writer.Body.String())
+	}
+}
+
+// TestWorkspaceActivitySnapshots verifies immutable phase-specific command results and public
+// file coordinates with the initiator's command streams but without credentials in either callback.
+// TestWorkspaceActivitySnapshots проверяет неизменяемые снимки команды и координаты файлов
+// с потоками команды инициатора и без реквизитов в обеих версиях события.
+func TestWorkspaceActivitySnapshots(t *testing.T) {
+	handler, calls := handlerFixture(t)
+	handler.store.input.EnvironmentTools = []runtimecontract.RuntimeEnvironmentTool{{Name: "Bash", Command: "bash"}}
+	handler.execute = func(context.Context, ExecutorRequest) (CommandResult, error) {
+		return CommandResult{Status: "FAILED", ExitCode: 7, Output: "42bad", streams: &commandStreams{Stdout: "42", Stderr: "bad"}, Truncated: true}, nil
+	}
+	if _, err := handler.call(t.Context(), "workspace-commands", runtimecontract.WorkspaceToolExecute, json.RawMessage(`{"command":"bash","arguments":["convert.sh","file.pdf"],"directory":"work","timeout_seconds":20}`)); err != nil {
+		t.Fatal(err)
+	}
+	start := (*calls)[0].SafeParameters["workspaceActivity"].(map[string]any)
+	end := (*calls)[1].SafeParameters["workspaceActivity"].(map[string]any)
+	if start["exitCode"] != nil || start["command"] != "bash" || end["exitCode"] != 7 || end["outputBytes"] != 5 || end["truncated"] != true || end["status"] != "FAILED" || (*calls)[1].State != "FAILED" {
+		t.Fatal("phase or command result lost")
+	}
+	if _, err := handler.call(t.Context(), "workspace-write", runtimecontract.WorkspaceToolWrite, json.RawMessage(`{"path":"work/test.txt","text":"safe token=NEVER","expected_sha256":"ABSENT"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler.call(t.Context(), "workspace-read", runtimecontract.WorkspaceToolRead, json.RawMessage(`{"path":"work/test.txt","maximum_bytes":4}`)); err != nil {
+		t.Fatal(err)
+	}
+	first := (*calls)[0].SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	last := (*calls)[1].SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	page := (*calls)[5].SafeParameters[runtimecontract.UserActivityKey].(map[string]any)
+	if first["stdout"] != nil || last["stdout"] != "42" || last["stderr"] != "bad" || page["response"] != "safe" {
+		t.Fatal("incorrect command or page details")
+	}
+	read := (*calls)[5].SafeParameters["workspaceActivity"].(map[string]any)
+	raw, _ := json.Marshal(*calls)
+	if read["path"] != "work/test.txt" || read["bytes"] != 4 || read["more"] != true || strings.Contains(string(raw), "NEVER") || !strings.Contains(string(raw), "convert.sh") {
+		t.Fatal("file coordinates or command masking invalid")
+	}
+}
+
+// TestCommandDeadlineMatchesCatalog pins the smaller of the command limit and the remaining tool
+// budget to the local executor. A model cannot request an extra second beyond that advertised limit.
+// TestCommandDeadlineMatchesCatalog закрепляет меньший из предела команды и остатка срока инструмента
+// в исполнителе. Модель не может добавить секунду сверх указанного в каталоге срока.
+func TestCommandDeadlineMatchesCatalog(t *testing.T) {
+	for _, test := range []struct {
+		name                   string
+		tool, command, maximum int64
+	}{{"tool", 4, 15, 3}, {"command", 20, 3, 3}} {
+		t.Run(test.name, func(t *testing.T) {
+			handler, _ := handlerFixture(t)
+			input := &handler.store.input
+			input.EnvironmentTools = []runtimecontract.RuntimeEnvironmentTool{{Name: "Bash", Command: "bash"}}
+			input.EnvironmentPolicy.Resources.ToolSeconds = &test.tool
+			input.EnvironmentPolicy.Resources.CommandSeconds = &test.command
+			found := false
+			for _, tool := range Tools(*input) {
+				if tool["name"] != runtimecontract.WorkspaceToolExecute {
+					continue
+				}
+				schema := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)["timeout_seconds"].(map[string]any)
+				found = schema["maximum"] == test.maximum
+			}
+			if !found {
+				t.Fatal("wrong timeout schema")
+			}
+			initialized, executions := false, 0
+			handler.execute = func(ctx context.Context, request ExecutorRequest) (CommandResult, error) {
+				if request.Action == "INITIALIZE" {
+					initialized = request.CommandLimitSeconds == int(test.maximum)
+					return CommandResult{Status: "READY"}, nil
+				}
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) > time.Duration(test.tool)*time.Second || time.Until(deadline) <= 0 || request.TimeoutSeconds != 3 {
+					t.Fatal("wrong execution deadline")
+				}
+				executions++
+				return CommandResult{Status: "SUCCEEDED"}, nil
+			}
+			if err := handler.Ready(t.Context()); err != nil || !initialized {
+				t.Fatal("initial deadline not pinned", err)
+			}
+			rejected := json.RawMessage(`{"command":"bash","arguments":[],"directory":"work","timeout_seconds":4}`)
+			if _, err := handler.call(t.Context(), "request-too-long", runtimecontract.WorkspaceToolExecute, rejected); !errors.Is(err, errExecutor) {
+				t.Fatal("long command accepted", err)
+			}
+			writer := httptest.NewRecorder()
+			handler.ServeHTTP(writer, httptest.NewRequest("POST", "http://workspace/workspace/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"run_workspace_tool","arguments":{"command":"bash","arguments":[],"directory":"work","timeout_seconds":3}}}`)))
+			if executions != 1 || writer.Code != 200 || !strings.Contains(writer.Body.String(), `"isError":false`) {
+				t.Fatal("authorized command failed")
+			}
+		})
+	}
+}
+
+// TestActivityCommandWithAttachment retains the script and diagnostics of a failed file read.
+// TestActivityCommandWithAttachment сохраняет сценарий и диагностику неуспешного чтения файла.
+func TestActivityCommandWithAttachment(t *testing.T) {
+	const file = "input/aset_abcdefghijklmnopqrstuvwx/files/0001-_______________________________.XLS"
+	body, err := json.Marshal(map[string]any{"command": "python3", "arguments": []string{"-c", "import xlrd\nbook = xlrd.open_workbook('" + file + "')"}, "directory": "work", "timeout_seconds": 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := CommandResult{Status: "FAILED", ExitCode: 1, Output: "UnicodeDecodeError", streams: &commandStreams{Stderr: "UnicodeDecodeError"}}
+	receipt := workspaceActivity(runtimecontract.WorkspaceToolExecute, 4, body, command, nil)
+	detail := receipt[runtimecontract.UserActivityKey].(map[string]any)
+	if !strings.Contains(detail["request"].(string), file) || detail["stderr"] != "UnicodeDecodeError" || !runtimecontract.ValidUserActivity(detail, false, true, false) {
+		t.Fatal("attachment command details lost")
 	}
 }

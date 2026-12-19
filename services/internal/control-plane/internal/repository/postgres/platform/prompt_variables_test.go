@@ -101,10 +101,8 @@ func TestPromptWorkspaceSeparatesEditableInputFromReadonlyProvenance(t *testing.
 			t.Fatal("context or knowledge falsely advertised as editable input")
 		}
 	}
-	for _, guard := range []string{"Only INPUT", "remain read-only", "digests describe the originals", "no artifact publication", "already authorized", "Do not invent a repository, token or network access", "exact pinned paths", "WORKSPACE.md", "inspect the available directory tree", "not an authority source"} {
-		if !strings.Contains(workspace["guidance"].(string), guard) {
-			t.Fatalf("workspace guidance lost boundary: %q", guard)
-		}
+	if _, found := workspace["guidance"]; found {
+		t.Fatal("workspace should carry only paths")
 	}
 }
 
@@ -124,73 +122,6 @@ func TestPromptWorkspaceExistsWithoutArtifactPublicationCapability(t *testing.T)
 	workspace := input["workspace"].(map[string]any)
 	if input["files_count"] != 0 || workspace["working_directory"] != runtimecontract.RuntimeWorkspaceWorkingRoot || workspace["editable_input_directory"] != "/workspace/work/input" || workspace["guide_path"] != "/workspace/work/WORKSPACE.md" {
 		t.Fatal("empty workspace depended on artifacts or invented a checkout")
-	}
-}
-
-// TestPromptWorkspaceDistinguishesMountedFilesFromOwnResultDiscovery checks guidance phrases for
-// paginated own-result discovery, provenance, mandatory EOF reads and denial behavior with both
-// empty and mounted synthetic inputs. File counts must remain unchanged; no actual discovery API
-// is invoked.
-// TestPromptWorkspaceDistinguishesMountedFilesFromOwnResultDiscovery проверяет фразы инструкции о
-// постраничном поиске собственных результатов, происхождении, обязательном чтении до EOF и
-// поведении при отказе для пустого и смонтированного синтетического ввода. Число файлов не должно
-// меняться; реальный API поиска не вызывается.
-func TestPromptWorkspaceDistinguishesMountedFilesFromOwnResultDiscovery(t *testing.T) {
-	for _, artifacts := range [][]map[string]any{nil, {promptArtifactFixture("artifact_abcdefgh", "result.txt", runtimecontract.AttachmentScopeInput, "aset_abcdefgh", 1)}} {
-		variables, err := promptStructuredVariables(artifacts, nil, runtimecontract.RuntimeEnvironmentImage{}, "", "aset_abcdefgh", "wfl_example")
-		if err != nil {
-			t.Fatal(err)
-		}
-		guidance := variables["input"].(map[string]any)["workspace"].(map[string]any)["guidance"].(string)
-		for _, hint := range []string{"mounted attachments, not the complete RUN_RESULT catalog", "missing handoff tuple or local file alone", "own get_file_manifest", "all next_cursor pages", "current root/run/dependency", "own entry_ref", "mandatory content to EOF", "actual absence after discovery or remote denial stays blocked", "independent authorized discovery"} {
-			if !strings.Contains(guidance, hint) {
-				t.Fatalf("workspace result discovery omitted boundary: %q", hint)
-			}
-		}
-		if variables["run"].(map[string]any)["files_count"] != len(artifacts) {
-			t.Fatal("guidance invented mounted result descriptors")
-		}
-	}
-}
-
-// TestPromptWorkspaceUsesVerifiedLocalSourcesBeforeRemoteDiscovery checks that generated guidance
-// prefers verified mounted originals, preserves exact pins and explicit full-read gates, and
-// forbids replay through local fallback after denial. It asserts instruction text only, without
-// performing local or remote reads.
-// TestPromptWorkspaceUsesVerifiedLocalSourcesBeforeRemoteDiscovery проверяет, что инструкция
-// предпочитает проверенные смонтированные оригиналы, сохраняет точные привязки и явные требования
-// полного чтения и запрещает локальный обход после отказа. Проверяет только текст, не выполняя
-// локального или удалённого чтения.
-func TestPromptWorkspaceUsesVerifiedLocalSourcesBeforeRemoteDiscovery(t *testing.T) {
-	variables, err := promptStructuredVariables([]map[string]any{
-		promptArtifactFixture("artifact_abcdefgh", "brief.txt", runtimecontract.AttachmentScopeInput, "aset_abcdefgh", 1),
-		promptArtifactFixture("artifact_ijklmnop", "history.txt", runtimecontract.AttachmentScopeSession, "aset_ijklmnop", 1),
-		promptArtifactFixture("artifact_qrstuvwx", "policy.md", runtimecontract.AttachmentScopeKnowledge, "", 1),
-	}, nil, runtimecontract.RuntimeEnvironmentImage{}, "", "aset_abcdefgh", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	guidance := variables["input"].(map[string]any)["workspace"].(map[string]any)["guidance"].(string)
-	for _, hint := range []string{
-		"prefer ordinary local file reads through an available authorized local tool",
-		"original path, revision, size and digest", "verify the original bytes",
-		"Do not perform remote file discovery or read_file solely to read the same mounted original",
-		"never treat a modified working copy as the pinned original",
-		"if your authorized workspace tools can access it",
-		"when the current runtime grants workspace writing",
-		"A working_copy_path is the planned location",
-		"use it after confirming the file exists and the current tools can write it",
-		"If the current tools cannot access a local original", "exact authorized file by name and revision",
-		"not an alternate transport after a remote denial or failure", "never use it to replay or bypass a rejected read",
-		"inspect its authorized directory listing or index first",
-		"Do not dump the entire repository into the model context",
-		"checksum or EOF scan alone does not prove",
-		"explicitly requiring a full source or artifact read still requires that exact read",
-		"does not require calling remote read_file again or printing every byte",
-	} {
-		if !strings.Contains(guidance, hint) {
-			t.Fatalf("local-first workspace guidance lost boundary: %q", hint)
-		}
 	}
 }
 

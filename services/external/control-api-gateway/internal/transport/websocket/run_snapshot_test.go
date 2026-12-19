@@ -36,6 +36,7 @@ func TestCompleteRunSnapshotBindingAndClosedFailures(t *testing.T) {
 		public   string
 	}{
 		{cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE, "DEFAULT_ROLE_IMAGE_STALE"},
+		{cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_ROLE_RUNTIME_CONTRACT_STALE, "ROLE_RUNTIME_CONTRACT_STALE"},
 		{cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED, "WORKSPACE_SNAPSHOT_FAILED"},
 	} {
 		fixture := completeRunSnapshotFixture()

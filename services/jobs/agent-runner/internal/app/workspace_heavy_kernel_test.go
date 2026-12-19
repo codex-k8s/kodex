@@ -37,7 +37,7 @@ func TestHeavyWorkspacePublicationKernel(t *testing.T) {
 	if !filepath.IsAbs(providerBinary) {
 		t.Fatal("compiled provider fixture ELF required")
 	}
-	for _, kind := range []string{"clean", "count", "bytes", "symlink"} {
+	for _, kind := range []string{"clean", "dependency-link", "count", "bytes", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			parent := t.TempDir()
 			// testing создаёт дополнительный собственный ancestor с mode0700.
@@ -85,7 +85,7 @@ func TestHeavyWorkspacePublicationKernel(t *testing.T) {
 			run(provider, "TestProviderHeavyWorkspaceKernel", "BUILD", 10002)
 			run(runner, "TestHeavyWorkspacePublicationKernel", "BEFORE", 10001)
 			run(provider, "TestProviderHeavyWorkspaceKernel", "FINISH", 10002)
-			if kind == "clean" {
+			if kind == "clean" || kind == "dependency-link" {
 				run(runner, "TestHeavyWorkspacePublicationKernel", "COLLECT", 10001)
 			}
 		})
@@ -120,17 +120,18 @@ func heavyWorkspaceRunnerChild(t *testing.T, stage string) {
 	if workspacepolicy.PublishResult(ctx, root, runtimecontract.RuntimeWorkspacePolicyV1(), provenance) != nil {
 		t.Fatal("heavy fixture provenance publication failed")
 	}
-	artifacts, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "synthetic heavy result")
+	artifacts, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "synthetic heavy result")
 	if err != nil || len(artifacts) != 9 {
 		t.Fatal("heavy fixture seven files or service artifacts were not collected")
 	}
 	total := 0
 	for _, artifact := range artifacts {
-		sum := sha256.Sum256(artifact.Content)
+		raw := testArtifactBytes(t, artifact)
+		sum := sha256.Sum256(raw)
 		if artifact.SHA256 != hex.EncodeToString(sum[:]) {
 			t.Fatal("heavy fixture artifact digest mismatch")
 		}
-		total += len(artifact.Content)
+		total += len(raw)
 	}
 	completion := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: strings.Repeat("a", 64), Attempt: 1, Success: true, ResultSummary: "synthetic heavy result", Artifacts: artifacts}
 	if completion.Validate() != nil {
@@ -138,6 +139,15 @@ func heavyWorkspaceRunnerChild(t *testing.T, stage string) {
 	}
 	if _, err := os.ReadFile(filepath.Join(root, "work/dependency-cache/object-00000.cache")); !errors.Is(err, syscall.EACCES) {
 		t.Fatal("normalization opened a private dependency cache body")
+	}
+	if os.Getenv("KODEX_HEAVY_FIXTURE_KIND") == "dependency-link" {
+		link := filepath.Join(root, "work/dependency-cache/dependency-link")
+		if target, err := os.Readlink(link); err != nil || target != "object-00000.cache" {
+			t.Fatal("normalization replaced a confined dependency link")
+		}
+		if _, err := os.ReadFile(link); !errors.Is(err, syscall.EACCES) {
+			t.Fatal("dependency link bypassed private cache permissions")
+		}
 	}
 	t.Logf("synthetic published_files=%d collected_files=%d collected_bytes=%d", 7, len(artifacts), total)
 }

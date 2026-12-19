@@ -5,6 +5,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import {
   focusableElements,
   initialDialogFocusTarget,
+  ownsUnfocusedKey,
   trappedFocusTarget,
 } from "@/shared/ui/dialog-focus";
 
@@ -27,7 +28,30 @@ const titleId = `modal-title-${useId()}`;
 let returnFocusTo: HTMLElement | null = null;
 
 function handleKeydown(event: KeyboardEvent): void {
+  // Вложенный просмотр документа обрабатывает выход и фокус самостоятельно.
+  if (
+    event.defaultPrevented ||
+    (event.target instanceof Element &&
+      event.target.closest('[role="dialog"]') !== panel.value)
+  )
+    return;
+  handleDialogKey(event);
+}
+
+function handleUnfocusedKey(event: KeyboardEvent): void {
+  if (
+    !event.defaultPrevented &&
+    panel.value &&
+    (event.key === "Tab" || event.key === "Escape") &&
+    ownsUnfocusedKey(panel.value, event)
+  )
+    handleDialogKey(event);
+}
+
+function handleDialogKey(event: KeyboardEvent): void {
   if (event.key === "Escape") {
+    event.stopPropagation();
+    event.preventDefault();
     if (!props.busy) emit("close");
     return;
   }
@@ -43,6 +67,7 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  document.addEventListener("keydown", handleUnfocusedKey);
   returnFocusTo =
     document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -53,6 +78,7 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  document.removeEventListener("keydown", handleUnfocusedKey);
   if (returnFocusTo?.isConnected) returnFocusTo.focus();
 });
 </script>
@@ -75,7 +101,7 @@ onBeforeUnmount(() => {
       @keydown="handleKeydown"
     >
       <header class="modal__header">
-        <h2 :id="titleId">{{ title }}</h2>
+        <h2 :id="titleId" :title="title">{{ title }}</h2>
         <button
           class="icon-button"
           type="button"
@@ -124,6 +150,12 @@ onBeforeUnmount(() => {
 .modal__footer {
   flex: 0 0 auto;
 }
+.modal__footer {
+  overflow-wrap: anywhere;
+}
+.modal__footer > :slotted(*) {
+  max-width: 100%;
+}
 .modal__header h2 {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -154,6 +186,25 @@ onBeforeUnmount(() => {
     height: 100dvh;
     max-height: 100dvh;
     border-radius: 0;
+  }
+}
+@media (max-height: 480px) {
+  .modal-backdrop {
+    padding-block: 4px;
+  }
+  .modal {
+    max-height: calc(100dvh - 8px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .modal__header,
+  .modal__footer {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+  .modal__body {
+    padding: 12px;
+    min-height: min(120px, 44dvh);
   }
 }
 </style>

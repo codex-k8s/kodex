@@ -12,6 +12,12 @@ for profile in web-only web-with-mattermost; do
       .spec.template.spec.automountServiceAccountToken == false and
       .spec.template.spec.serviceAccountName == "integration-gateway" and
       .spec.template.spec.securityContext.fsGroup == 29000 and
+      [.spec.template.spec.volumes[] | select(.name == "search-ca" or .configMap.name == "search-integrations-ca")] ==
+        [{"name":"search-ca","configMap":{"name":"search-integrations-ca","optional":true,
+          "defaultMode":288,"items":[{"key":"ca.crt","path":"ca.crt"}]}}] and
+      [(.spec.template.spec.containers[], .spec.template.spec.initContainers[]?) as $container |
+        $container.volumeMounts[]? | select(.name == "search-ca") | [$container.name,.]] ==
+        [["integration-gateway",{"name":"search-ca","mountPath":"/var/run/config/kodex/integration-gateway/search","readOnly":true}]] and
       any(.spec.template.spec.volumes[]; .name == "configuration-writeback-scratch" and
         .emptyDir == {"medium":"Memory","sizeLimit":"64Mi"}) and
       any(.spec.template.spec.containers[]; .name == "integration-gateway" and
@@ -21,6 +27,13 @@ for profile in web-only web-with-mattermost; do
     any(.[]; .kind == "ConfigMap" and (.metadata.name | startswith("egress-gateway-policy-")) and
       any((.data["policy.json"] | fromjson).spec.destinations[]; .hostname == "github.com" and .port == 443)) and
     any(.[]; .kind == "NetworkPolicy" and .metadata.name == "integration-gateway-exact-runtime-paths" and
+      .metadata.namespace == "kodex-system" and
+      .spec.podSelector == {"matchLabels":{"app.kubernetes.io/name":"integration-gateway","app.kubernetes.io/component":"integration-worker"}} and
+      [.spec.egress[] | select(any(.to[]?; .namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "kodex-integrations"))] ==
+        [{"ports":[{"protocol":"TCP","port":8443}],
+          "to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kodex-integrations","integrations.kodex.io/managed":"search"}},
+            "podSelector":{"matchLabels":{"integrations.kodex.io/managed":"search"},
+              "matchExpressions":[{"key":"app.kubernetes.io/name","operator":"In","values":["searxng","crawl4ai"]}]}}]}] and
       all(.spec.egress[]; (.to | length) > 0) and
       any(.spec.egress[];
         .ports == [{"protocol":"TCP","port":8443}] and

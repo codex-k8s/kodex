@@ -19,6 +19,13 @@ const shared = readFileSync(
 );
 
 describe("публичные поля подключения", () => {
+  it("показывает условия доступа и отдельную проверку кластера до настройки", () => {
+    expect(manual).toContain("$t(connectionIdentityHintKey)");
+    expect(manual).toContain("editingConnection.value?.credentialDelivery");
+    expect(manual).toContain("selectedDefinition.value?.credentialDelivery");
+    expect(manual).toContain("kubernetesIdentitySetup.identityRequirement");
+  });
+
   it("использует одну форму в обычном редакторе и плане помощника", () => {
     expect(manual).toContain("<IntegrationPublicConfigurationFields");
     expect(assistant).toContain("<IntegrationPublicConfigurationFields");

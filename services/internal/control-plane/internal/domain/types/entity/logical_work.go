@@ -10,6 +10,7 @@ type LogicalWork struct {
 	RootRunRef, LatestRunRef, ProjectRef string
 	Title, State, InitiatorName, Source  string
 	ExecutionRootRefs                    []string
+	EarliestActiveRootRef                string
 	Target                               RunTarget
 	LastUsedAt                           time.Time
 	Sessions                             []LogicalWorkSession

@@ -404,10 +404,12 @@ describe("AssistantWorkspace layout", () => {
       'class="assistant-composer__send assistant-composer__send--stop"',
     );
   });
-  it("объединяет owner-checked историю run в чат без отдельного cache и отпускает scoped subscriptions", () => {
+  it("объединяет проверенную историю с новыми событиями чата и отпускает подписки", () => {
     expect(source).toContain("Object.values(platform.events[runRef] ?? {})");
     expect(source).toContain("platform.loadRun(runRef, signal)");
-    expect(source).toContain("platform.loadRunTranscript(runRef, signal)");
+    expect(source).toContain("await readChatExecutionHistory(");
+    expect(source).toContain("verifiedHistory.get(runRef)");
+    expect(source).not.toContain("platform.runTranscriptSequence(runRef)");
     expect(source).toContain("realtime.acquireRun(runRef)");
     expect(source).toContain("transcriptSubscriptions.close()");
     expect(source).toContain("platform.graphs[runRef]?.sequence");
@@ -415,7 +417,9 @@ describe("AssistantWorkspace layout", () => {
     expect(template).toContain(
       "transcriptSubscriptions.retry(transcriptProblem.runRef)",
     );
-    expect(template).toContain('v-for="(entry, entryIndex) in chatTimeline"');
+    expect(template).toContain('v-for="(entry, entryIndex) in timelineWindow"');
+    expect(template).toContain('@load="showEarlierTurns"');
+    expect(template).toContain(':root="chatLog"');
     expect(template).toContain(':events="entry.events"');
     expect(template).toContain(
       ':active-item-id="entry.isolated ? null : chatActiveItemId"',
@@ -605,6 +609,11 @@ describe("AssistantWorkspace layout", () => {
     );
     expect(composer).toContain('v-if="projectRef"');
     expect(composer).toContain('@click="openPlainSecretForm"');
+    expect(composer).toContain(`:aria-label="$t('assistant.openSecretForm')"`);
+    expect(composer).toContain(`:title="$t('assistant.openSecretForm')"`);
+    expect(styles).toMatch(
+      /@container \(max-width: 560px\)[\s\S]*?\.assistant-composer__protected-link span\s*\{\s*display: none/,
+    );
     expect(source).toMatch(
       /function openPlainSecretForm\(\): void \{[\s\S]*?secretDialogOpen\.value = true/,
     );
@@ -791,6 +800,13 @@ describe("AssistantWorkspace layout", () => {
     );
     expect(source).toContain('["project"]');
     expect(source).toContain('class="assistant-setup-guide"');
+    expect(source).toMatch(/kind === "RUN"\s*\? \["reviewRun"\]/);
+    expect(template).toContain('class="assistant-context-route"');
+    expect(template).toContain('@click="openSetupProject"');
+    expect(template).toContain("assistant.contextRun");
+    expect(source).toMatch(
+      /turns.length\s*\? chatLog.value.scrollHeight\s*: 0/,
+    );
     expect(source).toContain("message.value = prompt");
     expect(source).not.toContain("store.send(prompt");
   });

@@ -1,7 +1,8 @@
 export interface AgentDetailCopy {
   apply: {
-    title: string;
-    apiReadback: string;
+    version: string;
+    draft: string;
+    published: string;
     localDraft: string;
     saving: string;
     failed: string;
@@ -77,6 +78,10 @@ export interface AgentDetailCopy {
     refreshPreview: string;
   };
   environment: {
+    scope: string;
+    project: string;
+    organization: string;
+    versionChanged: string;
     current: string;
     catalog: string;
     localSearch: string;
@@ -109,15 +114,16 @@ export interface AgentDetailCopy {
 
 const ru: AgentDetailCopy = {
   apply: {
-    title: "Применение изменений",
-    apiReadback: "Подтверждено ответом API",
-    localDraft: "Локальные изменения ещё не отправлены",
-    saving: "Ожидается авторитетный ответ API",
+    version: "Версия",
+    draft: "Черновик",
+    published: "Опубликованная версия",
+    localDraft: "Есть несохранённые изменения",
+    saving: "Сохраняем изменения…",
     failed: "Изменения не применены",
     boundaries: {
-      "next-run": "Будет использовано в следующем запуске",
-      "next-turn": "Будет использовано в следующем ходе через RuntimeRevision",
-      published: "Runtime получает только опубликованную версию",
+      "next-run": "Действует со следующего запуска",
+      "next-turn": "Действует со следующего сообщения",
+      published: "Сотрудник использует опубликованную версию",
     },
   },
   avatar: {
@@ -125,7 +131,7 @@ const ru: AgentDetailCopy = {
     help: "Изображение обрезается до квадрата и сохраняется как новая неизменяемая ревизия файла Проекта.",
     upload: "Загрузить изображение",
     remove: "Удалить аватар",
-    fallback: "Используются инициалы",
+    fallback: "Аватар по умолчанию",
     cropTitle: "Настроить аватар",
     cropCanvas: "Квадратная область обрезки аватара",
     cropHelp:
@@ -193,15 +199,19 @@ const ru: AgentDetailCopy = {
       "API подставляет безопасный тестовый контекст. Это проверка шаблона, а предварительный просмотр будущего запуска ещё недоступен. Секреты и недоступные поля не раскрываются.",
     materializedUnavailable:
       "Результат проверки подстановки пока не получен или устарел.",
-    refreshPreview: "Обновить preview",
+    refreshPreview: "Обновить просмотр",
   },
   environment: {
+    scope: "Область окружения",
+    project: "Проект",
+    organization: "Организация",
+    versionChanged:
+      "За время выбора окружение обновилось. Проверьте фактически закреплённую ревизию и режим команд.",
     current: "Текущее окружение",
     catalog: "Каталог окружений",
-    localSearch:
-      "Поиск и cursor-разбиение выполняются по уже загруженному каталогу.",
+    localSearch: "Поиск по загруженным окружениям.",
     serverSearch:
-      "Поиск и cursor pagination выполняются авторитетным API окружений.",
+      "Поиск по всем доступным окружениям. Список загружается по частям.",
     choose: "Найти окружение по названию, назначению или ПО",
     loadingMore: "Загружаем следующую страницу",
     imageReady: "Образ подготовлен",
@@ -210,21 +220,21 @@ const ru: AgentDetailCopy = {
     values: "Переменные окружения",
     secrets: "Ссылки на секреты",
     image: "Образ",
-    tools: "Разрешённые инструменты",
-    noTools: "Инструменты не разрешены",
+    tools: "Программы для прямого запуска",
+    noTools: "Программы не выбраны",
     command: "Команда",
     usageHint: "Когда использовать",
     selectedPreview: "Предпросмотр выбранного окружения",
     readinessBlockers: "Причины неготовности",
   },
   access: {
-    integrationsEmpty: "Интеграционные grants не выданы",
+    integrationsEmpty: "Сотруднику не предоставлен доступ к интеграциям",
     knowledgeBindings: "Привязанные источники знаний",
   },
   gaps: {
     title: "Ограничения API",
     description:
-      "Эти зоны показаны fail-closed и не имитируют применение изменений.",
+      "Эти настройки сейчас недоступны. Изменения в них не сохраняются.",
     avatar:
       "Для изменения аватара нужны права на профиль сотрудника и файлы Проекта.",
   },
@@ -232,15 +242,16 @@ const ru: AgentDetailCopy = {
 
 const en: AgentDetailCopy = {
   apply: {
-    title: "Applying changes",
-    apiReadback: "Confirmed by the API response",
-    localDraft: "Local changes have not been submitted",
-    saving: "Waiting for the authoritative API response",
+    version: "Version",
+    draft: "Draft",
+    published: "Published version",
+    localDraft: "Unsaved changes",
+    saving: "Saving changes…",
     failed: "Changes were not applied",
     boundaries: {
-      "next-run": "Will be used by the next run",
-      "next-turn": "Will be used by the next turn via RuntimeRevision",
-      published: "Runtime only receives a published version",
+      "next-run": "Takes effect on the next run",
+      "next-turn": "Takes effect on the next message",
+      published: "The employee uses the published version",
     },
   },
   avatar: {
@@ -248,7 +259,7 @@ const en: AgentDetailCopy = {
     help: "The image is cropped to a square and stored as a new immutable Project file revision.",
     upload: "Upload image",
     remove: "Remove avatar",
-    fallback: "Initials are used",
+    fallback: "Default avatar",
     cropTitle: "Adjust avatar",
     cropCanvas: "Square avatar crop area",
     cropHelp:
@@ -318,12 +329,15 @@ const en: AgentDetailCopy = {
     refreshPreview: "Refresh preview",
   },
   environment: {
+    scope: "Environment scope",
+    project: "Project",
+    organization: "Organization",
+    versionChanged:
+      "The environment changed while you were selecting it. Check the bound revision and command mode.",
     current: "Current environment",
     catalog: "Environment catalog",
-    localSearch:
-      "Search and cursor paging run over the catalog already loaded by the client.",
-    serverSearch:
-      "Search and cursor pagination are provided by the authoritative environment API.",
+    localSearch: "Search loaded environments.",
+    serverSearch: "Search all available environments. Results load in batches.",
     choose: "Find by name, purpose, or software",
     loadingMore: "Loading the next page",
     imageReady: "Image prepared",
@@ -332,15 +346,15 @@ const en: AgentDetailCopy = {
     values: "Environment values",
     secrets: "Secret descriptors",
     image: "Image",
-    tools: "Allowed tools",
-    noTools: "No tools are allowed",
+    tools: "Direct command programs",
+    noTools: "No programs selected",
     command: "Command",
     usageHint: "Usage hint",
     selectedPreview: "Selected environment preview",
     readinessBlockers: "Readiness blockers",
   },
   access: {
-    integrationsEmpty: "No integration grants",
+    integrationsEmpty: "This employee has no access to integrations",
     knowledgeBindings: "Bound knowledge sources",
   },
   gaps: {

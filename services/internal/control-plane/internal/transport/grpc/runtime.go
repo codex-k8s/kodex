@@ -395,7 +395,7 @@ func assistantRuntimeState(input controlplanev1.AssistantRuntimeState) string {
 // возвращённый claim исполнения.
 func (server *Server) ClaimExecution(ctx context.Context, request *controlplanev1.ClaimExecutionRequest) (*controlplanev1.ClaimExecutionResponse, error) {
 	payload := command.LeaseInput{WorkloadInstance: request.GetWorkloadInstance(), Limit: request.GetLimit(),
-		ImagePreparationSupported: request.GetImagePreparationSupported(), ImagePreparationFence: request.GetImagePreparationFence(),
+		ImagePreparationScheduling: request.GetImagePreparationScheduling(), ImagePreparationSupported: request.GetImagePreparationSupported(), ImagePreparationFence: request.GetImagePreparationFence(),
 		PreviousImagePreparationRef: request.GetPreviousImagePreparationRef()}
 	if observed := request.GetImagePreparationObservation(); observed != nil {
 		value, valid := runtimepolicywire.ImagePreparationObservationFromProto(observed)
@@ -608,6 +608,13 @@ func (server *Server) RenewExecution(ctx context.Context, request *controlplanev
 // затем возвращает запуск, событие и соответствующий узел команды.
 func (server *Server) ReportExecutionProgress(ctx context.Context, request *controlplanev1.ReportExecutionProgressRequest) (*controlplanev1.ReportExecutionProgressResponse, error) {
 	payload := command.LeaseInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Progress: request.GetProgress(), ModelMeasurement: modelmeasurementwire.FromProto(request.GetModelMeasurement()), ModelInput: modelmeasurementwire.InputFromProto(request.GetModelInput())}
+	if deadline := request.GetStageDeadlineAt(); deadline != nil {
+		if deadline.CheckValid() != nil || request.GetModelInput() != nil || request.GetModelMeasurement() != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid stage deadline")
+		}
+		value := deadline.AsTime()
+		payload.StageDeadlineAt = &value
+	}
 	if financial := request.GetFinancial(); financial != nil {
 		payload.Financial = &entity.ProviderFinancialSummary{Observation: financialObservation(financial)}
 	}
@@ -669,25 +676,6 @@ func castProviderCredential(values map[string]any) *controlplanev1.ProviderCrede
 		SecretResourceVersion: mapString(values, "providerSecretResourceVersion"),
 		ContentSha256:         mapString(values, "providerCredentialSHA256"),
 	}
-}
-
-// CompleteExecution converts outcome, usage, archive metadata and artifact content before
-// executing the dedicated completion command.
-// CompleteExecution преобразует исход, использование, метаданные архива и содержимое артефактов до
-// отдельной команды завершения.
-func (server *Server) CompleteExecution(ctx context.Context, request *controlplanev1.CompleteExecutionRequest) (*controlplanev1.CompleteExecutionResponse, error) {
-	payload := command.CompleteExecutionInput{LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(), Success: request.GetSuccess(), ResultSummary: request.GetResultSummary(), SafeErrorCode: request.GetSafeErrorCode(), Usage: usageFromProto(request.GetUsage())}
-	native, err := nativeCompletionFromProto(request.GetNativeSession())
-	if err != nil {
-		return nil, transportError(errs.ErrInvalid)
-	}
-	payload.NativeSession = native
-	for _, item := range request.GetArtifacts() {
-		payload.Artifacts = append(payload.Artifacts, command.CompletedArtifact{FileName: item.GetFileName(), MediaType: item.GetMediaType(), SizeBytes: item.GetSizeBytes(), Content: item.GetContent(), SHA256: item.GetSha256()})
-	}
-	return executeResponse(ctx, server.service, controlplanev1.RuntimeWorkService_CompleteExecution_FullMethodName, command.CompleteExecution, request.GetMutation(), payload, func(result command.Result) *controlplanev1.CompleteExecutionResponse {
-		return &controlplanev1.CompleteExecutionResponse{Run: castRun(*result.Run), Graph: castGraph(*result.Graph)}
-	})
 }
 
 // DelegateExecution passes the parent lease and requested target to the dedicated delegation

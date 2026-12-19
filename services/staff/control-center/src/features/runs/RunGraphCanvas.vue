@@ -386,7 +386,9 @@ function nodeAccessibleLabel(node: RunNode, retryAttempt?: number): string {
       : "",
     nodeRoleLabel(node),
     t(`states.${node.state}`),
-  ].join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 function nodeKindLabel(node: RunNode): string {
   return t(runNodePresentationKey(props.executionLabels[node.ref], node.type));

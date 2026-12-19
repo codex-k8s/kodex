@@ -11,6 +11,7 @@ import (
 	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -50,6 +51,7 @@ func (server *Server) PreviewPromptTemplate(ctx context.Context, request *contro
 	if err != nil {
 		return nil, err
 	}
+	ctx = value.WithPresentationLocale(ctx, requestLocale(ctx, p.CallerWorkload))
 	previewContext := castPromptPreviewContext(request.GetContext())
 	var result promptservice.Materialization
 	if request.GetEditorMode() {
@@ -74,6 +76,20 @@ func (server *Server) PreviewPromptTemplate(ctx context.Context, request *contro
 		return nil, transportError(errs.ErrUnavailable)
 	}
 	return castPromptMaterialization(result, request.GetIncludeFullMaterialization())
+}
+
+// initialInstructionError returns positions only to the author of the submitted first revision.
+// initialInstructionError возвращает позиции только автору переданной первой редакции.
+func initialInstructionError(err error) error {
+	var invalid *promptservice.InstructionError
+	if !errors.As(err, &invalid) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return transportError(err)
+	}
+	d := invalid.Diagnostic
+	if len(d.VariableName) > 160 || strings.ContainsAny(d.VariableName, "\r\n\x00") {
+		d.VariableName = ""
+	}
+	return promptTemplateError([]promptservice.Diagnostic{d})
 }
 
 // promptDiagnosticsHaveError reports whether any materialization diagnostic has exact ERROR

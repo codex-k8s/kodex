@@ -821,7 +821,7 @@ func (repository *Repository) ListAgents(ctx context.Context, principal value.Pr
 			for rows.Next() {
 				var item entity.Agent
 				var canManage, canLaunch bool
-				if err := rows.Scan(&item.Ref, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.SystemKey, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision, &item.State, &item.Enabled, &item.Version, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model, &item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs, &item.CreatedAt, &item.UpdatedAt, &canManage, &canLaunch); err != nil {
+				if err := rows.Scan(&item.FileSizeLimitMib, &item.Ref, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.SystemKey, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision, &item.State, &item.Enabled, &item.Version, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model, &item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs, &item.CreatedAt, &item.UpdatedAt, &canManage, &canLaunch); err != nil {
 					return nil, errs.ErrUnavailable
 				}
 				setAgentAvatarReadback(&item)
@@ -891,7 +891,7 @@ func (repository *Repository) getAgentFromTx(ctx context.Context, tx pgx.Tx, sco
 	var item entity.Agent
 	var canManage, canLaunch bool
 	err := tx.QueryRow(ctx, queryQueriesGetagentSelectAgentsOrganizationIdRefSystemKey, scope.organizationID, ref, scope.role, scope.actorID).Scan(
-		&item.Ref, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.SystemKey, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision, &item.State, &item.Enabled, &item.Version, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model, &item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs, &item.CreatedAt, &item.UpdatedAt, &canManage, &canLaunch)
+		&item.FileSizeLimitMib, &item.Ref, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.SystemKey, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision, &item.State, &item.Enabled, &item.Version, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model, &item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs, &item.CreatedAt, &item.UpdatedAt, &canManage, &canLaunch)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.Agent{}, errs.ErrNotFound
 	}
@@ -1270,6 +1270,8 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 	if filter.TargetType != "" || filter.TargetRef != "" {
 		return nil, 0, "", errs.ErrInvalid
 	}
+	// Все строки одной страницы читаются в одной транзакции с неизменными полномочиями.
+	var page continuationPage
 	return authorizedCatalogWithTotal(ctx, repository, scope, "RUN", filter,
 		func(ctx context.Context, tx pgx.Tx, cursor string, limit int32) ([]entity.Run, error) {
 			cursorAt, cursorRef, err := parseRunCatalogPosition(cursor)
@@ -1293,14 +1295,38 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 			}
 			defer rows.Close()
 			var items []entity.Run
+			page = continuationPage{pumps: make(map[string]bool)}
+			sessions := make(map[string]string)
+			var refs []string
 			for rows.Next() {
-				item, err := scanRun(rows, true)
+				var id string
+				var pump bool
+				item, err := scanRunWithPrefix(rows, true, &id, &pump)
 				if err != nil {
 					return nil, err
 				}
 				items = append(items, item)
+				if continuationTerminal(item.State) {
+					sessions[item.SessionRef] = id
+					page.pumps[item.Ref] = pump
+					refs = append(refs, item.Ref)
+				}
 			}
-			return items, rows.Err()
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+			if err := page.read(ctx, tx, scope, sessions, refs); err != nil {
+				return nil, err
+			}
+			// Check artifact visibility once per page in the same snapshot, including repeated root runs.
+			// Проверяем видимость файлов всей страницы в одном снимке, включая общие корни запусков.
+			results := make([]*command.Result, 0, len(items))
+			for i := range items {
+				if len(items[i].ArtifactRefs) != 0 {
+					results = append(results, &command.Result{Run: &items[i]})
+				}
+			}
+			return items, projectArtifactResults(ctx, tx, scope, results...)
 		}, func(item entity.Run) entity.AccessScope {
 			return entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "RUN", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
 		}, func(tx pgx.Tx, item *entity.Run, allowed func(string) bool) error {
@@ -1308,10 +1334,7 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 				return err
 			}
 			item.NextActions = runActions(item.State, allowed("run.cancel") || allowed("run.cancel.own"), false)
-			if err := repository.applyContinuationAction(ctx, tx, scope, item); err != nil {
-				return err
-			}
-			return projectArtifactResults(ctx, tx, scope, &command.Result{Run: item})
+			return repository.projectContinuationAction(ctx, tx, scope, item, &page)
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 			var total int64
 			err := tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID, filter.Query, filter.States, scope.authorityProjectID).Scan(&total)
@@ -1356,6 +1379,24 @@ func scanRun(row rowScanner, actorScoped bool) (entity.Run, error) {
 	return scanRunWithPrefix(row, actorScoped)
 }
 
+// currentQueueReason fills a missing scheduler hint from the same session's workspace snapshot.
+// Storage progress changes independently of the run version and must never be persisted as a hint.
+// currentQueueReason дополняет пустую причину планировщика по состоянию каталога той же сессии.
+// Состояние меняется независимо от версии запуска, поэтому подсказку вычисляем только при чтении.
+func currentQueueReason(state, reason string, workspace *string) string {
+	if (state != "QUEUED" && state != "RUNNING") || reason != "" || workspace == nil {
+		return reason
+	}
+	switch *workspace {
+	case "QUIESCING", "CHECKPOINT_PENDING":
+		return "SAVING_WORKSPACE"
+	case "RESTORE_READY", "RESTORING":
+		return "RESTORING_WORKSPACE"
+	default:
+		return ""
+	}
+}
+
 // scanRunWithPrefix prepends caller destinations to the complete run projection, optionally reads
 // actor cancel/launch flags, decodes input/usage and derives initial actions. Internal mode
 // defaults flags true without authorizing a command; scan/JSON failures discard the run, though
@@ -1366,9 +1407,10 @@ func scanRun(row rowScanner, actorScoped bool) (entity.Run, error) {
 // но начальные destinations уже могут быть заполнены.
 func scanRunWithPrefix(row rowScanner, actorScoped bool, prefix ...any) (entity.Run, error) {
 	var item entity.Run
+	var workspaceState *string
 	var input, usage []byte
 	var canCancel, canLaunch bool
-	destinations := append(prefix, &item.Ref, &item.ProjectRef, &item.SessionRef, &item.RootRunRef, &item.ParentRunRef, &item.RetryOfRunRef, &item.Title, &item.TitleSource, &item.ActivitySummary, &item.QueueReason, &item.Task, &item.State, &item.Source, &item.ResultSummary, &item.SafeErrorCode, &item.SafeErrorMessage, &item.InitiatorName, &item.Target.Type, &item.Target.Ref, &item.Target.Name, &item.Target.Version, &item.Attempt, &item.GraphRevision, &item.EventSequence, &item.Version, &input, &item.InputAttachmentSetRef, &item.ArtifactRefs, &item.GateRefs, &usage, &item.CreatedAt, &item.StartedAt, &item.FinishedAt)
+	destinations := append(prefix, &item.Ref, &item.ProjectRef, &item.SessionRef, &item.RootRunRef, &item.ParentRunRef, &item.RetryOfRunRef, &item.Title, &item.TitleSource, &item.ActivitySummary, &item.QueueReason, &workspaceState, &item.Task, &item.State, &item.Source, &item.ResultSummary, &item.SafeErrorCode, &item.SafeErrorMessage, &item.InitiatorName, &item.Target.Type, &item.Target.Ref, &item.Target.Name, &item.Target.Version, &item.Attempt, &item.GraphRevision, &item.EventSequence, &item.Version, &input, &item.InputAttachmentSetRef, &item.ArtifactRefs, &item.GateRefs, &usage, &item.CreatedAt, &item.StartedAt, &item.FinishedAt)
 	if actorScoped {
 		destinations = append(destinations, &canCancel, &canLaunch)
 	} else {
@@ -1380,6 +1422,7 @@ func scanRunWithPrefix(row rowScanner, actorScoped bool, prefix ...any) (entity.
 		}
 		return entity.Run{}, errs.ErrUnavailable
 	}
+	item.QueueReason = currentQueueReason(item.State, item.QueueReason, workspaceState)
 	if json.Unmarshal(input, &item.Input) != nil {
 		return entity.Run{}, errs.ErrUnavailable
 	}
@@ -1392,21 +1435,13 @@ func scanRunWithPrefix(row rowScanner, actorScoped bool, prefix ...any) (entity.
 	return item, nil
 }
 
-// runActions returns OPEN with CANCEL for cancellable live states, RETRY for failed/cancelled
-// states using the same supplied cancel flag, or ADD_TURN for successful launchable runs. All
-// other cases retain OPEN; this is an action hint, not continuation eligibility.
-// runActions возвращает OPEN с CANCEL для отменяемых живых состояний, RETRY для failed/cancelled
-// по тому же cancel flag либо ADD_TURN для successful при launch flag. Остальные случаи сохраняют
-// OPEN; это подсказка, не проверка допустимости продолжения.
+// runActions supplies basic hints. Only projectSessionAdmission can grant a retry hint.
+// runActions возвращает базовые действия. Повтор добавляет только projectSessionAdmission.
 func runActions(state string, canCancel, canLaunch bool) []string {
 	switch state {
 	case "QUEUED", "RUNNING", "WAITING_HUMAN":
 		if canCancel {
 			return []string{"OPEN", "CANCEL"}
-		}
-	case "FAILED", "CANCELLED":
-		if canCancel {
-			return []string{"OPEN", "RETRY"}
 		}
 	case "SUCCEEDED":
 		if canLaunch {
@@ -1683,9 +1718,9 @@ func (repository *Repository) applyResultActionPermissions(
 	return nil
 }
 
-// filterNodeActions copies only OPEN and permission-allowed CANCEL/RETRY/RESOLVE_GATE hints in
+// filterNodeActions copies only OPEN and permission-allowed CANCEL/RESOLVE_GATE hints in
 // original order, dropping all unrecognized actions without mutating the source slice.
-// filterNodeActions копирует только OPEN и разрешённые CANCEL/RETRY/RESOLVE_GATE в исходном
+// filterNodeActions копирует только OPEN и разрешённые CANCEL/RESOLVE_GATE в исходном
 // порядке, отбрасывая неизвестные действия без изменения исходного среза.
 func filterNodeActions(actions []string, permissions actorActionPermissions) []string {
 	result := make([]string, 0, len(actions))
@@ -1693,7 +1728,7 @@ func filterNodeActions(actions []string, permissions actorActionPermissions) []s
 		switch action {
 		case "OPEN":
 			result = append(result, action)
-		case "CANCEL", "RETRY":
+		case "CANCEL":
 			if permissions.canCancelRuns {
 				result = append(result, action)
 			}
@@ -2045,6 +2080,9 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 		return nil, 0, false, errs.ErrUnavailable
 	}
 	rows.Close()
+	if err := repository.restrictActivityDetails(ctx, tx, scope, run.ProjectRef, visibility.initiator, result); err != nil {
+		return nil, 0, false, err
+	}
 	complete := len(result) < int(limit) || len(result) > 0 && result[len(result)-1].Sequence == graph.Sequence
 	projections := make([]*command.Result, len(result))
 	for index := range result {
@@ -2089,6 +2127,9 @@ func (repository *Repository) ListRunEvents(ctx context.Context, principal value
 			delta := result[index].Delta.Run
 			canContinue := slices.Contains(run.NextActions, "ADD_TURN")
 			delta.NextActions = runActions(delta.State, permissions.canCancelRuns, canContinue)
+			if delta.Ref == run.Ref && delta.State == run.State && slices.Contains(run.NextActions, "RETRY") {
+				delta.NextActions = append(delta.NextActions, "RETRY")
+			}
 			if delta.State == "FAILED" && run.State == "FAILED" && canContinue {
 				delta.NextActions = append(delta.NextActions, "ADD_TURN")
 			}
@@ -2382,7 +2423,7 @@ func decodeArtifactCursor(token string) (*time.Time, string, error) {
 func scanArtifact(row rowScanner) (entity.Artifact, error) {
 	var item entity.Artifact
 	var canManage bool
-	if err := row.Scan(&item.Ref, &item.ProjectRef, &item.RunRef, &item.SessionRef, &item.NodeRef, &item.FileName, &item.MediaType, &item.Digest, &item.ScanState, &item.PreviewState, &item.Source, &item.CurrentRevisionRef, &item.SizeBytes, &item.Revision, &item.Version, &item.LifecycleState, &item.CreatedAt, &item.DeletedAt, &item.PurgeAfter, &item.Bindings, &canManage); err != nil {
+	if err := row.Scan(&item.Ref, &item.ProjectRef, &item.RunRef, &item.SessionRef, &item.NodeRef, &item.FileName, &item.FolderPath, &item.MediaType, &item.Digest, &item.ScanState, &item.PreviewState, &item.Source, &item.CurrentRevisionRef, &item.SizeBytes, &item.Revision, &item.Version, &item.LifecycleState, &item.CreatedAt, &item.DeletedAt, &item.PurgeAfter, &item.Bindings, &canManage); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entity.Artifact{}, errs.ErrNotFound
 		}
@@ -3274,9 +3315,16 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 	if err != nil {
 		return platformrepo.Administration{}, err
 	}
-	if result.Maintenance != nil && repository.clamavSettings != nil && principal.CallerWorkload == "control-api-gateway" && principal.Permission == "platform.query.administration.get" {
-		settings, _ := repository.clamavSettings.Get(ctx)
-		result.ArtifactScanning = &settings
+	if result.Maintenance != nil && principal.CallerWorkload == "control-api-gateway" && principal.Permission == "platform.query.administration.get" {
+		limits, err := readFileLimits(ctx, repository.pool)
+		if err != nil {
+			return platformrepo.Administration{}, err
+		}
+		result.FileLimits = &limits
+		if repository.clamavSettings != nil {
+			settings, _ := repository.clamavSettings.Get(ctx)
+			result.ArtifactScanning = &settings
+		}
 	}
 	return result, nil
 }

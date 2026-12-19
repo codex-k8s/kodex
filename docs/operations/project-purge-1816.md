@@ -4,8 +4,8 @@ title: Завершение безвозвратного удаления про
 type: operation-plan
 status: approved
 owner: manager
-version: 1.1.0
-updated: 2026-10-19
+version: 1.2.0
+updated: 2026-12-17
 ---
 
 # Issue #1816
@@ -38,7 +38,7 @@ Worker требует исключительно текущий project prefix �
 | Archive cleanup | Отдельный archive store; exact persisted archive/task + session lineage и version. `_system` допустим только для подтверждённой перенесённой сессии, не по caller prefix |
 | PVC cleanup | До effects paginated проверка всех точных inventory PVC consumers; current identity/hash и UID precondition. Прежний global hash допустим только для точной SYSTEM-session/conversation frozen проекта по тому же правилу promotion runtime-controller; чужие и активные ресурсы закрыты |
 | Partial failure/retry | Никакого DONE; те же receipts/версии и идемпотентное отсутствие собственных ресурсов, без расширения scope |
-| Finalize | Повтор inventory/receipt/project/active tasks/digest в owner transaction; защищённое удаление БД и существующее PROJECT_PURGED event |
+| Finalize | Повтор inventory/receipt/project/active tasks/digest в owner transaction; защищённое удаление БД и единственное событие PROJECT_CHANGED со статусом PURGED |
 | Two replicas | Exact-version object deletion и UID PVC precondition; единый owner receipt/transaction определяет terminal. Replacement прекращает текущую попытку; следующая заново проверяет принадлежность и consumers, а не повторяет DELETE прежнего UID |
 
 Новые endpoint/grants/worker и ручной SQL UPDATE не вводятся. Используется
@@ -382,3 +382,26 @@ canResolve=false. Это честный технический контроль 
 
 Предыдущие FAIL/NOT RUN в журнале сохранены как история; они не переименованы
 задним числом. Последующие финальные journal-коммиты не меняют исполняемый код.
+
+## Папки результатов #2519
+
+Владелец или администратор организации отправляет `POST /api/v1/projects/{projectRef}/purge` из корзины.
+Control API Gateway проверяет сессию и CSRF, передаёт в `PurgeProject` проверенный
+контекст, `If-Match` и ключ идемпотентности. Control Plane разрешает проект
+в пределах организации, проверяет роль участника и версию проекта.
+Ответ 202 подтверждает переход к `PURGE_PENDING`. Штатная фоновая обработка
+и автоматическая очистка по сроку используют одну процедуру завершения.
+
+| Шаг | Условие, результат и повтор |
+| --- | --- |
+| Миграция 20261217000300 → 20261217000400 | В режиме обслуживания мигратор проверяет владельца, исходный текст, права, родительский ключ и оба графа. В одной транзакции меняются только контрольные суммы и размеры графа. Без бизнес-события. Повтор проверяют по журналу Goose и каталогу. |
+| Частичная очистка | До подтверждения внешних операций папка остаётся привязана к документу. Конфликт или несовпадение графа отменяет транзакцию завершения без события. Повтор проверяет исходную опись, версию и квитанцию. |
+| Завершение | `FinalizeProjectPurge` передаёт идентификаторы организации и проекта вместе с дайджестом описи в `purge_project_database`. Связь `vfs_result_files.artifact_id → artifact_heads.id` удаляет папку каскадно. Путь не определяет права. Та же транзакция отмечает квитанцию DONE и публикует через outbox одно `PROJECT_CHANGED` со статусом `PURGED` для обновления списка проектов. Отдельного события папки нет. |
+
+При неизвестном исходе проверить версию, историю и каталог текущего задания.
+Повторно запускать удаление вручную не требуется. Возврат схемы возможен
+только компенсирующей миграцией с проверкой полного графа.
+
+Локальные проверки в отдельной PostgreSQL выполняются командами
+`bash scripts/tests/control-plane-postgres-test.sh --vfs-result-folder-upgrade`
+и `bash scripts/tests/control-plane-postgres-test.sh '^Test(ProjectPurgeRecoveryAdopted|RuntimeImagePreparation)Component$'`.

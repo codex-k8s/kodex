@@ -192,7 +192,24 @@ describe("reduceRunEvent", () => {
     expect(state.graphs[rootRunRef]?.edges).toHaveLength(1);
   });
 
-  it.each(["FUTURE_CANCEL", "", null, "i18n:RUN_CANCELLED"])(
+  it("принимает завершение корневого процесса после восстановления соединения", () => {
+    const state = projection();
+    const event: RunEvent = {
+      ...delegationEvent(),
+      type: "NODE_STATE_CHANGED",
+      serviceCode: "ROOT_PROCESS_COMPLETED",
+      summary: "Корневой процесс завершён",
+      runState: "SUCCEEDED",
+      nodeState: "SUCCEEDED",
+    };
+    event.run.state = "SUCCEEDED";
+    if (event.node) event.node.state = "SUCCEEDED";
+    expect(reduceRunEvent(state, event)).toBe("applied");
+    expect(state.graphs[rootRunRef]?.sequence).toBe(2);
+    expect(reduceRunEvent(state, event)).toBe("duplicate");
+  });
+
+  it.each(["FUTURE_CANCEL", "", null, "i18n:RUN_CANCELLED", "toString"])(
     "закрыто отклоняет неизвестный serviceCode %s без изменения snapshot",
     (serviceCode) => {
       const state = projection();

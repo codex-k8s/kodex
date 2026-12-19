@@ -318,7 +318,7 @@ watch(
 </script>
 
 <template>
-  <section>
+  <section class="effective-workspace">
     <header class="effective-header">
       <div>
         <h2>{{ $t("access.effective.title") }}</h2>
@@ -630,6 +630,12 @@ watch(
 </template>
 
 <style scoped>
+.effective-workspace {
+  container: access-panel / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .effective-layout.effective-layout--query {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -681,7 +687,7 @@ watch(
   color: var(--muted);
 }
 .effective-matrix__table {
-  max-height: min(560px, calc(100vh - 300px));
+  max-height: clamp(240px, calc(100dvh - 300px), 560px);
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -720,7 +726,7 @@ watch(
 }
 .effective-matrix__detail {
   min-width: 0;
-  max-height: min(560px, calc(100vh - 300px));
+  max-height: clamp(240px, calc(100dvh - 300px), 560px);
   overflow-y: auto;
   padding: 14px 16px;
   border: 1px solid var(--border);
@@ -738,9 +744,9 @@ watch(
 .muted {
   color: var(--muted);
 }
-@media (max-width: 1200px) {
+@container access-panel (width < 1290px) {
   .effective-matrix {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .effective-header,
@@ -821,7 +827,9 @@ watch(
 }
 .effective-form,
 .result-panel {
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 .result-panel {
@@ -854,7 +862,7 @@ watch(
   min-height: 250px;
   text-align: center;
 }
-@media (max-width: 900px) {
+@container access-panel (width < 930px) {
   .effective-header {
     align-items: stretch;
     flex-direction: column;
@@ -863,7 +871,31 @@ watch(
     overflow-x: auto;
   }
   .effective-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .effective-layout--query .effective-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .effective-layout--query .effective-form > .scope-editor,
+  .effective-layout--query .effective-form > button {
+    grid-column: auto;
+    grid-row: auto;
+    min-width: 0;
+  }
+  .decision-header,
+  .effective-matrix__summary,
+  .mode-switch {
+    flex-wrap: wrap;
+  }
+  .decision-comparison {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .effective-matrix__row--head {
+    display: none;
+  }
+  .effective-matrix__option {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

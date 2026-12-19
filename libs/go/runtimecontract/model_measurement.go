@@ -50,7 +50,7 @@ func (measurement ModelMeasurement) Validate() error {
 		return ErrModelMeasurement
 	}
 	for _, duration := range []*int64{measurement.DurationMS, measurement.TTFTMS} {
-		if duration != nil && (*duration < 0 || *duration > 86_400_000) {
+		if duration != nil && (*duration < 0 || *duration > MaximumRuntimeStageSeconds*1000) {
 			return ErrModelMeasurement
 		}
 	}

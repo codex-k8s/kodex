@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/searchservices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,6 +66,7 @@ type Repository struct {
 	objects                         objectstorage.Store
 	projectPurgeStorageIdentity     string
 	clamavSettings                  *clamavsettings.Store
+	searchServices                  *searchservices.Store
 	skillScanner                    skillpolicy.Scanner
 	artifactScanner                 artifactpolicy.Scanner
 	artifactAntivirusDisabled       bool
@@ -821,6 +823,7 @@ func systemAssistantCoreRevisionNumber(revision string) (uint64, bool) {
 // scope хранит разрешённые владельцем внутренние identity и authority references, correlation и
 // время аутентификации credential для операции repository.
 type scope struct {
+	presentationLocale                                                                  string
 	interactionIdentityID                                                               string
 	authorityProjectID                                                                  string
 	organizationID, organizationRef, actorID, actorRef, actorName, role, correlationRef string
@@ -1062,6 +1065,9 @@ func (repository *Repository) resolveScopeObserved(ctx context.Context, principa
 	}
 	if err != nil {
 		return scope{}, errs.ErrUnavailable
+	}
+	if principal.CallerWorkload == "control-api-gateway" {
+		result.presentationLocale = value.PresentationLocale(ctx)
 	}
 	result.correlationRef = principal.CorrelationRef
 	result.authorityProjectID = principal.ProjectRef

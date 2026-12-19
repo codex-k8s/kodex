@@ -18,17 +18,24 @@ import (
 // первого запроса и создания нижележащего stream.
 const requestBoundStreamNotStarted = "request-bound stream has no authorized initial request"
 
+// RequestBoundStream pins both method and direction when the first frame commits the whole request.
+// RequestBoundStream закрепляет метод и направление для запросов с обязательствами в первом кадре.
+type RequestBoundStream struct {
+	Method string
+	Upload bool
+}
+
 // requestBoundStreamMethod selects only an exact, nonempty full method from
 // the caller's explicitly request-bound stream profile.
 // RU: requestBoundStreamMethod выбирает только точный непустой полный метод
 // из явно заданного caller профиля stream с привязкой к запросу.
-func requestBoundStreamMethod(method string, methods []string) bool {
+func requestBoundStreamMethod(method string, methods []RequestBoundStream) (RequestBoundStream, bool) {
 	for _, candidate := range methods {
-		if candidate != "" && candidate == method {
-			return true
+		if candidate.Method != "" && candidate.Method == method {
+			return candidate, true
 		}
 	}
-	return false
+	return RequestBoundStream{}, false
 }
 
 // requestBoundClientStream delays opening the RPC until its one initial
@@ -52,15 +59,15 @@ type requestBoundClientStream struct {
 	sent        bool
 }
 
-// newRequestBoundClientStream accepts only a server-stream descriptor and
+// newRequestBoundClientStream accepts only a unidirectional descriptor and
 // holds the exact operation dependencies until SendMsg authorizes the request.
-// RU: newRequestBoundClientStream принимает только дескриптор server-stream
+// RU: newRequestBoundClientStream принимает только дескриптор однонаправленного потока
 // и сохраняет точные зависимости операции до допуска запроса в SendMsg.
 func newRequestBoundClientStream(ctx context.Context, description *grpc.StreamDesc, connection *grpc.ClientConn, method string,
 	streamer grpc.Streamer, options []grpc.CallOption, issuer api.AuthorizationIssuerServiceClient, operations OperationResolver, proofs ProofProvider,
 ) (grpc.ClientStream, error) {
-	if description == nil || description.ClientStreams || !description.ServerStreams {
-		return nil, status.Error(codes.Internal, "request-bound server stream descriptor is invalid")
+	if description == nil || description.ClientStreams == description.ServerStreams {
+		return nil, status.Error(codes.Internal, "request-bound stream descriptor is invalid")
 	}
 	return &requestBoundClientStream{ctx: ctx, description: description, connection: connection, method: method,
 		streamer: streamer, options: options, issuer: issuer, operations: operations, proofs: proofs}, nil
@@ -74,6 +81,9 @@ func newRequestBoundClientStream(ctx context.Context, description *grpc.StreamDe
 // запрос. При ошибке отправки уже открытый stream отменяется до возврата.
 func (stream *requestBoundClientStream) SendMsg(request any) error {
 	if stream.sent {
+		if stream.description.ClientStreams && stream.stream != nil && stream.ctx.Err() == nil {
+			return stream.stream.SendMsg(request)
+		}
 		return status.Error(codes.FailedPrecondition, "initial stream request already sent")
 	}
 	stream.sent = true
@@ -104,7 +114,7 @@ func (stream *requestBoundClientStream) SendMsg(request any) error {
 	if err == nil {
 		err = stream.stream.SendMsg(request)
 	}
-	if err != nil {
+	if err != nil && !(stream.description.ClientStreams && errors.Is(err, io.EOF)) {
 		stream.cancel()
 	}
 	return err
@@ -157,7 +167,7 @@ func (stream *requestBoundClientStream) RecvMsg(message any) error {
 		return status.Error(codes.FailedPrecondition, requestBoundStreamNotStarted)
 	}
 	err := stream.stream.RecvMsg(message)
-	if err != nil {
+	if err != nil || stream.description.ClientStreams {
 		stream.cancel()
 	}
 	return err
@@ -169,11 +179,11 @@ func (stream *requestBoundClientStream) RecvMsg(message any) error {
 // выдачи проверенного контекста и разрешения любого ответа сервера.
 type requestBoundServerStream struct {
 	grpc.ServerStream
-	ctx                context.Context
-	verifier           api.AuthorizationVerifierServiceClient
-	transport          *api.DownstreamTransportPeer
-	compact, method    string
-	received, verified bool
+	ctx                        context.Context
+	verifier                   api.AuthorizationVerifierServiceClient
+	transport                  *api.DownstreamTransportPeer
+	compact, method            string
+	received, verified, upload bool
 }
 
 // Context returns the verified context after the first request succeeds;
@@ -189,6 +199,9 @@ func (stream *requestBoundServerStream) Context() context.Context { return strea
 // происхождение продолжения.
 func (stream *requestBoundServerStream) RecvMsg(request any) error {
 	if stream.received {
+		if stream.upload && stream.verified {
+			return stream.ServerStream.RecvMsg(request)
+		}
 		return status.Error(codes.FailedPrecondition, "initial stream request already received")
 	}
 	stream.received = true

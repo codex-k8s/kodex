@@ -65,6 +65,10 @@ const copy = computed(() => agentDetailCopy(locale.value));
           </li>
         </ul>
         <p v-else>{{ copy.access.integrationsEmpty }}</p>
+        <p>{{ $t("runtime.integrationNetworkHelp") }}</p>
+        <RouterLink to="/integrations?section=grants">
+          {{ $t("runtime.integrationGrantsLink") }}
+        </RouterLink>
       </section>
       <section class="panel">
         <div class="access-summary__title">

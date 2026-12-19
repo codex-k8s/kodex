@@ -134,6 +134,20 @@ describe("чтения transcript открытого чата", () => {
     value.subscriptions.close();
   });
 
+  it("перепроверяет тот же курсор после отзыва, сохраняя подписку", async () => {
+    const value = fixture();
+    value.graph.set("run", 9);
+    value.subscriptions.sync("conversation", ["run"]);
+    await Promise.resolve();
+    value.history.clear();
+    value.subscriptions.revalidate();
+    await Promise.resolve();
+    expect(value.reads.loadHistory).toHaveBeenCalledTimes(2);
+    expect(value.reads.acquire).toHaveBeenCalledTimes(1);
+    expect(value.reads.loadHistory.mock.calls[0]?.[1].aborted).toBe(true);
+    value.subscriptions.close();
+  });
+
   it("смена conversation/закрытие отменяет только собственные чтения и leases", async () => {
     const value = fixture(),
       pending = deferred();

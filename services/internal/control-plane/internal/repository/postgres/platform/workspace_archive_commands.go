@@ -15,12 +15,12 @@ import (
 )
 
 var (
-	// queryWorkspaceArchiveTaskSession resolves the persisted discriminator within the trusted organization.
-	// queryWorkspaceArchiveTaskSession разрешает stored discriminator внутри trusted organization.
+	// queryWorkspaceArchiveTaskSession locks the session of a stored V2 task before reading its current lease.
+	// queryWorkspaceArchiveTaskSession блокирует сессию сохранённого задания V2 до чтения текущей аренды.
 	//go:embed sql/workspace_archive__task_session.sql
 	queryWorkspaceArchiveTaskSession string
-	// queryWorkspaceArchiveLockSession serializes V2 commands with execution and both archive profiles.
-	// queryWorkspaceArchiveLockSession сериализует V2 commands с execution и обоими archive profiles.
+	// queryWorkspaceArchiveLockSession rejects conflicting recipient admission without waiting on other sessions.
+	// queryWorkspaceArchiveLockSession отклоняет конфликтующий допуск адресата без ожидания других сессий.
 	//go:embed sql/workspace_archive__lock_session.sql
 	queryWorkspaceArchiveLockSession string
 	// queryWorkspaceArchiveRenew extends only the exact current granted V2 snapshot attempt.
@@ -53,9 +53,6 @@ func lockClaimedWorkspaceArchive(ctx context.Context, tx pgx.Tx, current scope, 
 	if err != nil {
 		return state, task, work, true, errs.ErrUnavailable
 	}
-	if err := lockSessionContentGeneration(ctx, tx, current.organizationID, sessionID); err != nil {
-		return state, task, work, true, err
-	}
 	state, err = readWorkspaceArchiveState(ctx, tx, current.organizationID, sessionID)
 	if err != nil {
 		return state, task, work, true, err
@@ -79,16 +76,6 @@ func lockClaimedWorkspaceArchive(ctx context.Context, tx pgx.Tx, current scope, 
 		return state, task, work, true, errs.ErrConflict
 	}
 	return state, task, work, true, nil
-}
-
-// lockSessionContentGeneration gives all history/checkpoint writers the same lock before a fresh SQL snapshot.
-// lockSessionContentGeneration даёт history/checkpoint writers один lock до fresh SQL snapshot.
-func lockSessionContentGeneration(ctx context.Context, tx pgx.Tx, organizationID, sessionID string) error {
-	var locked string
-	if err := tx.QueryRow(ctx, queryWorkspaceArchiveLockSession, pgx.StrictNamedArgs{"organization_id": organizationID, "session_id": sessionID}).Scan(&locked); err != nil || locked != sessionID {
-		return errs.ErrConflict
-	}
-	return nil
 }
 
 // changeWorkspaceArchive accepts only a stored V2 task; a request discriminator cannot select its owner.

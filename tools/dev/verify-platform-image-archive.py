@@ -34,7 +34,7 @@ try:
         require(component in ('control-plane', 'internal-rpc-authority', 'secret-broker', 'email-bridge', 'runtime-controller',
                 'integration-gateway', 'interaction-gateway', 'integration-synthetic', 'control-api-gateway', 'staff-control-center',
                 'egress-gateway', 'automation-scheduler', 'artifact-retention', 'session-archive', 'backup-controller', 'registry-pull-authorizer',
-                'image-admission-controller'))
+                'role-image-builder', 'image-admission-controller'))
         require(receipt['schema'] == 'kodex.stable-local-build/v1'
                 and re.fullmatch(r'[a-f0-9]{40}', receipt['sourceSHA']) and receipt['sourceSHA'] != '0' * 40
                 and all(re.fullmatch(r'[a-f0-9]{64}', receipt[key]) and receipt[key] != '0' * 64
@@ -173,7 +173,8 @@ try:
         else:
             require(config.get('config', {}).get('Entrypoint') == ['/usr/local/bin/' + entrypoint])
         if stable:
-            expected_user = {'staff-control-center': '101:101', 'internal-rpc-authority': '65532:65532'}.get(component, '10001:10001')
+            expected_user = {'staff-control-center': '101:101', 'internal-rpc-authority': '65532:65532',
+                             'role-image-builder': '1000:1000'}.get(component, '10001:10001')
             require(config.get('config', {}).get('User') == expected_user)
             if component in ('staff-control-center', 'image-admission-controller'):
                 require(config['config'].get('Labels', {}).get('org.opencontainers.image.revision') == receipt['sourceSHA'])

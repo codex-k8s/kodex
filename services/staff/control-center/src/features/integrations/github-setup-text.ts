@@ -2,6 +2,9 @@ export function githubSetupText(locale: string) {
   return locale.startsWith("ru")
     ? {
         mode: "Режим подключения GitHub",
+        discoverPages:
+          "Во время выбора репозиториев прокрутка продолжит поиск. Каждая новая страница запускает проверку подключения GitHub.",
+
         personal: "Личный ключ инициатора",
         personalHelp: "Каждый инициатор использует собственный токен GitHub.",
         shared: "Общая сервисная учётная запись",
@@ -28,6 +31,9 @@ export function githubSetupText(locale: string) {
       }
     : {
         mode: "GitHub authentication mode",
+        discoverPages:
+          "Scrolling continues the repository search while you choose repositories. Each new page runs a GitHub connection test.",
+
         personal: "Initiator’s personal token",
         personalHelp: "Each initiator uses their own GitHub token.",
         shared: "Shared service account",

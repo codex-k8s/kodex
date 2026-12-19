@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  contextEstimate,
+  taskMarker,
+} from "@/features/managed-configurations/task-message";
 import { Check, Copy } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -22,10 +26,11 @@ const props = defineProps<{
   target?: PromptTarget;
   disabled?: boolean;
   template?: string;
+  instructionTemplate?: boolean;
   disabledReason?: string;
 }>();
 const fieldName = `${useId()}-full-prompt`;
-const { t } = useI18n();
+const { t, locale, n } = useI18n();
 const emit = defineEmits<{ checked: [value: boolean] }>();
 const full = ref(false);
 const busy = ref(false);
@@ -59,6 +64,13 @@ watch(
   invalidate,
   { flush: "sync" },
 );
+function closePreview(): void {
+  // Удаляем содержимое, сохраняя исход проверки для запуска продолжения.
+  previewOpen.value = false;
+  preview.value = undefined;
+  sectionCopyProblem.value = undefined;
+  copiedSectionIndex.value = null;
+}
 onBeforeUnmount(invalidate);
 async function refresh(): Promise<void> {
   if (!props.target || props.disabled || busy.value) return;
@@ -93,7 +105,9 @@ async function copyVariable(item: TemplateVariablePickerItem): Promise<void> {
   copyProblem.value = undefined;
   try {
     await navigator.clipboard.writeText(
-      templateVariableInsertion(item.variable),
+      props.instructionTemplate && item.variable.name === "task"
+        ? taskMarker
+        : templateVariableInsertion(item.variable),
     );
     copiedVariable.value = item.variable.name;
   } catch (error) {
@@ -166,7 +180,7 @@ defineExpose({ refresh });
       v-if="previewOpen && preview"
       :title="t('promptContext.preview')"
       size="xl"
-      @close="previewOpen = false"
+      @close="closePreview"
     >
       <div class="prompt-target-preview__result">
         <div class="prompt-target-preview__meta">
@@ -205,6 +219,15 @@ defineExpose({ refresh });
           :problem="sectionCopyProblem"
           compact
         />
+        <p v-if="preview.fullMaterializedPrompt">
+          {{
+            locale.startsWith("ru")
+              ? "Собранный текст при трёх байтах на токен"
+              : "Rendered text at three bytes per token"
+          }}
+          · ≈ {{ n(contextEstimate(preview.fullMaterializedPrompt).tokens) }}
+          {{ locale.startsWith("ru") ? "токенов" : "tokens" }}
+        </p>
         <section class="prompt-target-preview__sections">
           <h3>{{ t("promptContext.previewSections") }}</h3>
           <ol>

@@ -11,7 +11,8 @@ import (
 func castLogicalWork(item entity.LogicalWork) *controlplanev1.LogicalWork {
 	return &controlplanev1.LogicalWork{
 		RootRunRef: item.RootRunRef, LatestRunRef: item.LatestRunRef, ExecutionRootRefs: item.ExecutionRootRefs,
-		ProjectRef: item.ProjectRef, Title: item.Title, State: runState(item.State), Target: castRunTarget(item.Target),
+		EarliestActiveRootRef: item.EarliestActiveRootRef,
+		ProjectRef:            item.ProjectRef, Title: item.Title, State: runState(item.State), Target: castRunTarget(item.Target),
 		InitiatorName: item.InitiatorName, Source: runSource(item.Source), LastUsedAt: timestamp(item.LastUsedAt),
 		Sessions: castResponseItems(item.Sessions, castLogicalWorkSession),
 	}

@@ -82,7 +82,83 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+function deliveryPage(first: number, nextPageToken?: string) {
+  return {
+    items: Array.from({ length: 20 }, (_, i) => ({
+      ref: "delivery_" + String(first + i),
+      version: 1,
+      connectionRef: current.connectionRef,
+      runRef: "run_fixture",
+      gateRef: "",
+      eventType: "FINISHED" as const,
+      state: "SUCCEEDED" as const,
+      attempt: 1,
+      retryable: false,
+      safeErrorCode: "",
+      createdAt: current.updatedAt,
+      availableAt: current.updatedAt,
+      receiptRef: "",
+    })),
+    nextPageToken,
+  };
+}
+
 describe("Подписка Telegram: owner lifecycle UI", () => {
+  it("дочитывает историю свыше ста доставок, останавливает цикл и сохраняет строки при сверке", async () => {
+    const { state, port } = fixture();
+    await settle();
+    port.readDeliveries.mockResolvedValueOnce(deliveryPage(0, "1"));
+    await state.refresh();
+    for (let i = 1; i <= 5; i++) {
+      port.readDeliveries.mockResolvedValueOnce(
+        deliveryPage(i * 20, String(i + 1)),
+      );
+      await state.more("deliveries");
+    }
+    port.readDeliveries.mockResolvedValueOnce(deliveryPage(0, "1"));
+    state.reconcile();
+    await settle();
+    expect(state.deliveries.value).toHaveLength(120);
+    expect(state.deliveryPage.value).toBe("6");
+    port.readDeliveries.mockResolvedValueOnce(deliveryPage(120, "1"));
+    await state.more("deliveries");
+    expect(state.deliveryFailure.value).toBe(true);
+    expect(state.deliveryPage.value).toBe("6");
+    expect(state.deliveries.value).toHaveLength(120);
+    port.readDeliveries.mockResolvedValueOnce(deliveryPage(120));
+    await state.more("deliveries");
+    expect(state.deliveryFailure.value).toBe(false);
+    expect(state.deliveryPage.value).toBeUndefined();
+    expect(new Set(state.deliveries.value.map((row) => row.ref)).size).toBe(
+      140,
+    );
+  });
+  it("закрытие истории и смена проекта отбрасывают запоздалые страницы", async () => {
+    const { state, port, project } = fixture();
+    await settle();
+    port.readDeliveries.mockResolvedValueOnce(deliveryPage(0, "1"));
+    await state.refresh();
+    for (const close of [
+      () => state.closeHistory(),
+      () => {
+        project.value = "prj_new";
+      },
+    ]) {
+      const old = deferred<ReturnType<typeof deliveryPage>>();
+      port.readDeliveries.mockReturnValueOnce(old.promise);
+      const pending = state.more("deliveries");
+      const signal = port.readDeliveries.mock.calls.at(-1)?.[2];
+      close();
+      expect(signal?.aborted).toBe(true);
+      old.resolve(deliveryPage(20));
+      await pending;
+      await settle();
+      expect(state.busy.value).toBe(false);
+      expect(state.deliveries.value).toHaveLength(
+        project.value === current.projectRef ? 20 : 0,
+      );
+    }
+  });
   it("оставляет новый срок пустым и отправляет явно указанные границы только после сохранения", async () => {
     const { state, port } = fixture();
     await settle();

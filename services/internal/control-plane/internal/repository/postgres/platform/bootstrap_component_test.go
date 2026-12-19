@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -3579,10 +3580,13 @@ func testInstructionDraftSave(t *testing.T, ctx context.Context, repository *Rep
 		t.Fatalf("create instruction draft: result=%#v err=%v", first.Agent, err)
 	}
 	assertInstructionCommandProjection(t, ctx, service, owner, first.Agent)
+	if first.Agent.DraftInstructions == nil || first.Agent.DraftInstructions.Content != firstInput.Payload.(command.AgentInput).Instructions {
+		t.Fatal("saving an incomplete draft changed the supplied Markdown")
+	}
 	secondVersion := first.Agent.Version
 	second, err := service.Execute(ctx, command.Command{Kind: command.CreateInstructions, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "instruction-save-second", ExpectedVersion: &secondVersion},
-		Payload:  command.AgentInput{Ref: agent.Ref, Instructions: "Second mutable instruction draft replaces the first content."},
+		Payload:  command.AgentInput{Ref: agent.Ref, Instructions: "Second mutable instruction draft replaces the first content.\n\n{{task_message}}"},
 	})
 	if err != nil || second.Agent == nil || second.Agent.Version != secondVersion+1 {
 		t.Fatalf("replace instruction draft: result=%#v err=%v", second.Agent, err)
@@ -3597,7 +3601,7 @@ func testInstructionDraftSave(t *testing.T, ctx context.Context, repository *Rep
 	if err := repository.pool.QueryRow(ctx, bootstrapComponentInstructionDraftReadbackQuery, agent.Ref).Scan(&count, &state, &content); err != nil {
 		t.Fatalf("read instruction draft: %v", err)
 	}
-	if count != 1 || state != "DRAFT" || content != "Second mutable instruction draft replaces the first content." {
+	if count != 1 || state != "DRAFT" || content != "Second mutable instruction draft replaces the first content.\n\n{{task_message}}" {
 		t.Fatalf("unexpected instruction draft readback: count=%d state=%s content=%q", count, state, content)
 	}
 	testInstructionBindingLifecycle(t, ctx, repository, service, owner, agent.Ref)
@@ -6163,6 +6167,34 @@ func testNestedDelegation(t *testing.T, ctx context.Context, repository *Reposit
 		gatedPrompt.HumanGateCapabilities == nil || len(gatedPrompt.HumanGateCapabilities) != 0 {
 		t.Fatalf("claim did not preserve exact Human Gate authority layers: regular=%#v gated=%#v", regularPrompt, gatedPrompt)
 	}
+	parentPrompt, ok := coordinatorLease["promptSnapshot"].(entity.PromptMaterializationSnapshot)
+	if !ok || parentPrompt.Variables["runtime.delegator"] != "" || parentPrompt.Variables["user.ref"] == "" {
+		t.Fatal("coordinator prompt lost the initiator or invented a delegator")
+	}
+	for _, child := range []struct {
+		agent  entity.Agent
+		prompt entity.PromptMaterializationSnapshot
+	}{{firstChild, regularPrompt}, {secondChild, gatedPrompt}} {
+		vars := child.prompt.Variables
+		if child.prompt.ProjectRef != project.Project.Ref {
+			t.Fatal("delegated prompt did not preserve the authoritative project reference")
+		}
+		var delegator map[string]string
+		if err := json.Unmarshal([]byte(vars["runtime.delegator"]), &delegator); err != nil ||
+			delegator["ref"] != coordinator.Ref || delegator["name"] != coordinator.Name {
+			t.Fatal("delegated prompt did not identify its direct coordinator")
+		}
+		for key, expected := range map[string]string{
+			"workflow.ref": publishedWorkflow.Workflow.Ref,
+			"agent.ref":    child.agent.Ref, "agent.name": child.agent.Name, "agent.purpose": child.agent.Purpose,
+			"agent.description": child.agent.RoleDescription, "step.key": stepByAgent[child.agent.Ref],
+			"user.ref": parentPrompt.Variables["user.ref"], "user.name": parentPrompt.Variables["user.name"],
+		} {
+			if expected == "" || vars[key] != expected {
+				t.Errorf("delegated prompt did not preserve %s", key)
+			}
+		}
+	}
 	coordinatorCompleted := completeClaimedExecution(t, ctx, service, worker, coordinatorLease, "delegation-coordinator", false)
 	if coordinatorCompleted.Run == nil || coordinatorCompleted.Run.State != "RUNNING" || coordinatorCompleted.Graph == nil {
 		t.Fatalf("coordinator completion before callbacks changed the run incorrectly: run=%#v graph=%#v", coordinatorCompleted.Run, coordinatorCompleted.Graph)
@@ -6235,6 +6267,16 @@ func testNestedDelegation(t *testing.T, ctx context.Context, repository *Reposit
 		t.Fatalf("claim coordinator continuation: claims=%#v err=%v", continuationClaim.RuntimeItems, err)
 	}
 	continuationLease := continuationClaim.RuntimeItems[0]
+	// Все четыре назначения независимы, включая повторный вход координатора
+	// в исходную сессию после завершения двух дочерних шагов.
+	revisions := make(map[string]bool)
+	for _, execution := range []map[string]any{coordinatorLease, regularChildLease, gatedChildLease, continuationLease} {
+		revision := stringMap(execution, "runtimeRevisionRef")
+		if revision == "" || revisions[revision] {
+			t.Fatal("delegation reused a runtime revision or omitted its reference")
+		}
+		revisions[revision] = true
+	}
 	if stringMap(continuationLease, "sessionRef") != stringMap(coordinatorLease, "sessionRef") {
 		t.Fatalf("callback continuation left the parent session: continuation=%q parent=%q", stringMap(continuationLease, "sessionRef"), stringMap(coordinatorLease, "sessionRef"))
 	}
@@ -7169,7 +7211,7 @@ func createLifecycleAgent(t *testing.T, ctx context.Context, service *platformse
 	result, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: key}, Payload: command.AgentInput{
 			ProjectRef: projectRef, Name: name, Purpose: "Complete a bounded business task", RoleDescription: name,
-			Instructions: "Complete only the assigned task and return a concise, verifiable result.",
+			Instructions: "Complete only the assigned task and return a concise, verifiable result.\n\n{{task_message}}",
 		}})
 	if err != nil || result.Agent == nil {
 		t.Fatalf("create %s: result=%#v err=%v", key, result.Agent, err)
@@ -7219,7 +7261,7 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	agent, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "lifecycle-agent-1"}, Payload: command.AgentInput{
 			ProjectRef: project.Project.Ref, Name: "Support specialist", Purpose: "Prepare customer responses",
-			RoleDescription: "Customer support specialist", Instructions: "Analyze the request and prepare a clear, safe customer response.",
+			RoleDescription: "Customer support specialist", Instructions: "Analyze the request and prepare a clear, safe customer response.\n\n{{task_message}}",
 		}})
 	if err != nil || agent.Agent == nil {
 		t.Fatalf("create lifecycle agent: result=%#v err=%v", agent.Agent, err)
@@ -7366,10 +7408,11 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	runAttachmentSetRef := finalizedAttachmentSetRef(t, ctx, service, owner, project.Project.Ref,
 		"RUN_INPUT", "lifecycle-run-attachment-set", secondRevision.Ref)
 	testReadonlyArtifactClaim(t, ctx, repository, service, owner, worker, runtimeReader, project.Project.Ref, agent.Agent.Ref, runAttachmentSetRef, secondRevision.Ref)
+	ctx = value.WithPresentationLocale(ctx, "ru")
 	launch, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "lifecycle-launch-1"}, Payload: command.LaunchRunInput{
 			ProjectRef: project.Project.Ref, Title: "Answer customer", TitleSource: "USER_EDITED", Task: "Prepare an answer about delivery status.",
-			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Agent.Ref}, Input: map[string]any{"ticket": "SUP-42"},
+			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Agent.Ref}, Input: map[string]any{"ticket": "SUP-42", "userLocale": "en"},
 			AttachmentSetRef: runAttachmentSetRef,
 		}})
 	if err != nil || launch.Run == nil || launch.Graph == nil || launch.Run.State != "RUNNING" || launch.Run.TitleSource != "USER_EDITED" || len(launch.Graph.Nodes) != 2 {
@@ -7405,6 +7448,31 @@ func testDirectRunLifecycle(t *testing.T, ctx context.Context, repository *Repos
 	if err != nil || metadata.Run == nil || metadata.Run.Title != launch.Run.Title ||
 		metadata.Run.TitleSource != "USER_EDITED" || metadata.Run.ActivitySummary != "Preparing the support response" {
 		t.Fatalf("propose run metadata without overriding user title: run=%#v err=%v", metadata.Run, err)
+	}
+	viewer, err := repository.ResolvePrincipal(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readbackCtx := value.WithPresentationLocale(ctx, "en")
+	initial, err := repository.GetPromptMaterializationSnapshot(readbackCtx, viewer, "RUN", launch.Run.Ref)
+	if err != nil || initial.Variables["user.locale"] != "ru" || initial.Variables["project.locale"] != "en" {
+		t.Fatalf("request language did not survive claim and readback: %v", err)
+	}
+	current, err := repository.resolveScope(readbackCtx, viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := repository.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	err = repository.hydrateRuntimePromptContext(readbackCtx, tx, current, initial.Variables["node.ref"], &initial, runtimecontract.RuntimeEnvironmentPolicy{}, 0)
+	if err != nil || initial.Variables["user.locale"] != "ru" {
+		t.Fatalf("activity summary overwrote the root language: %v", err)
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
 	}
 	catalog, ok := lease["artifacts"].([]map[string]any)
 	if !ok || len(catalog) != 2 {
@@ -7591,19 +7659,19 @@ func completeClaimedExecutionWithSummary(t *testing.T, ctx context.Context, serv
 		}}); err != nil {
 		t.Fatalf("report %s progress: %v", key, err)
 	}
-	artifacts := []command.CompletedArtifact{}
+	artifacts := []completionFileFixture{}
 	if artifact {
 		content := []byte("Customer response is ready.\n")
 		digest := sha256.Sum256(content)
-		artifacts = append(artifacts, command.CompletedArtifact{FileName: "customer-response.txt", MediaType: "text/plain",
+		artifacts = append(artifacts, completionFileFixture{FileName: "customer-response.txt", MediaType: "text/plain",
 			SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content)), Content: content})
 	}
 	completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: key + "-complete"}, Payload: command.CompleteExecutionInput{
+		Mutation: value.Mutation{IdempotencyKey: key + "-complete"}, Payload: withCompletionFiles(command.CompleteExecutionInput{
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
-			Success: true, ResultSummary: resultSummary, Artifacts: artifacts, NativeSession: nativeCheckpointForClaimFixture(lease),
+			Success: true, ResultSummary: resultSummary, NativeSession: nativeCheckpointForClaimFixture(lease),
 			Usage: turnUsageFixture(),
-		}})
+		}, artifacts)})
 	if err != nil {
 		t.Fatalf("complete %s execution: %v", key, err)
 	}
@@ -7937,13 +8005,12 @@ func testSystemAssistantTypedPlan(t *testing.T, ctx context.Context, repository 
 	assistantOutputBody := []byte("Assistant result\n")
 	assistantOutputDigest := sha256.Sum256(assistantOutputBody)
 	completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: "assistant-complete-1"}, Payload: command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
+		Mutation: value.Mutation{IdempotencyKey: "assistant-complete-1"}, Payload: withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
-			Success: true, ResultSummary: "The configuration plan is ready for review.", Artifacts: []command.CompletedArtifact{{
-				FileName: "assistant-result.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(assistantOutputDigest[:]),
-				SizeBytes: int64(len(assistantOutputBody)), Content: assistantOutputBody,
-			}},
-		}})
+			Success: true, ResultSummary: "The configuration plan is ready for review."}, []completionFileFixture{{
+			FileName: "assistant-result.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(assistantOutputDigest[:]),
+			SizeBytes: int64(len(assistantOutputBody)), Content: assistantOutputBody,
+		}})})
 	if err != nil || completed.Run == nil || completed.Run.State != "SUCCEEDED" || len(completed.CreatedRefs) != 1 {
 		t.Fatalf("complete direct assistant execution: run=%#v err=%v", completed.Run, err)
 	}

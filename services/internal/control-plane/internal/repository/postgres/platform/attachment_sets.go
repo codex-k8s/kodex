@@ -47,8 +47,8 @@ var attachmentSetPurposes = []string{
 // sealedAttachmentSet переносит identity разрешённого finalized set, manifest digest и size/count
 // pins после точных tenant/project/purpose и materializability checks.
 type sealedAttachmentSet struct {
-	ID, Ref, ManifestDigest, Purpose string
-	ItemCount, TotalSizeBytes        int64
+	ID, Ref, ManifestDigest, Purpose        string
+	ItemCount, TotalSizeBytes, MaxSizeBytes int64
 }
 
 // attachmentSetRevision holds the latest requested family revision with internal project identity,
@@ -356,11 +356,18 @@ func (repository *Repository) resolveFinalizedAttachmentSet(ctx context.Context,
 	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "project_id": projectID,
 		"attachment_set_ref": ref, "purpose": purpose,
-	}).Scan(&item.ID, &item.Ref, &item.ManifestDigest, &item.Purpose, &item.ItemCount, &item.TotalSizeBytes); err != nil {
+	}).Scan(&item.ID, &item.Ref, &item.ManifestDigest, &item.Purpose, &item.ItemCount, &item.TotalSizeBytes, &item.MaxSizeBytes); err != nil {
 		return sealedAttachmentSet{}, errs.ErrConflict
 	}
 	if err := repository.lockMaterializableAttachmentSetItems(ctx, tx, current, projectID, item.ID, item.ItemCount, allowSoftDeleted); err != nil {
 		return sealedAttachmentSet{}, err
+	}
+	limits, err := lockFileLimits(ctx, tx)
+	if err != nil {
+		return sealedAttachmentSet{}, err
+	}
+	if exceedsFileLimit(item.MaxSizeBytes, limits.FileSizeLimitMib, 0) {
+		return sealedAttachmentSet{}, errs.ErrFileSizeLimitExceeded
 	}
 	return item, nil
 }

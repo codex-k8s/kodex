@@ -19,7 +19,9 @@ import (
 )
 
 // TestVFSFolderKnowledgeComponent reads new file bindings through the normal
-// environment resolution and execution claim paths on disposable PostgreSQL.
+// environment resolution and execution claim paths before and after a trusted image update.
+// TestVFSFolderKnowledgeComponent проверяет точные назначения файлов в окружении
+// через реальные захваты очереди до и после обновления доверенного образа.
 func TestVFSFolderKnowledgeComponent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -174,6 +176,27 @@ func TestVFSFolderKnowledgeComponent(t *testing.T) {
 	assertClaim(second, project, "second", environmentFile.Ref)
 	assertClaim(outside, project, "outside")
 	assertClaim(foreign, foreignProject, "foreign")
+	next := repository.roleImages
+	next.TrustedRoleBaseDigest = "sha256:" + strings.Repeat("f", 64)
+	next.DefaultImageReference = "registry.invalid/kodex/agent-runner@" + next.TrustedRoleBaseDigest
+	if err := repository.ConfigureRoleImages(next); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	environment = readTarget(path)
+	updated, err := service.GetRuntimeEnvironment(ctx, owner, alternate.Ref)
+	if err != nil || updated.CurrentVersion.Image.Digest != next.TrustedRoleBaseDigest ||
+		updated.CurrentVersion.Policy.ResourcesDigest != alternate.CurrentVersion.Policy.ResourcesDigest ||
+		updated.CurrentVersion.Policy.ManagedWorkspace != alternate.CurrentVersion.Policy.ManagedWorkspace {
+		t.Fatalf("changed custom environment settings after image refresh: %v", err)
+	}
+	alternate = &updated
+	assertClaim(first, project, "after-image-first", direct.Ref, environmentFile.Ref)
+	assertClaim(second, project, "after-image-second", environmentFile.Ref)
+	assertClaim(outside, project, "after-image-outside")
+	assertClaim(foreign, foreignProject, "after-image-foreign")
 	firstView, err := service.GetAgentRuntimeConfiguration(ctx, owner, first.Ref)
 	if err != nil {
 		t.Fatal(err)

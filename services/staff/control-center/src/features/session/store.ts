@@ -88,8 +88,16 @@ export type SessionPhase =
 const sessionRevisionKey = "kodex.session.revision";
 const authorizationStateKey = "kodex.session.authorization-state";
 const sessionRenewalRetryDelaysMs = [1_000, 5_000, 15_000, 60_000] as const;
-const sessionProbeRetryDelaysMs = [250, 500, 1_000] as const;
 const ownerSessionRetryDelaysMs = [250, 500, 1_000] as const;
+
+function sessionRetryDelay(problem: AppProblem, attempt: number) {
+  const delay = ownerSessionRetryDelaysMs[attempt];
+  if (!problem.retryable || delay === undefined) return;
+  if (problem.status !== 429) return delay;
+  // Не держим форму входа заблокированной при длинном окне ограничения.
+  const minimum = (problem.retryAfterSeconds ?? 1) * 1000;
+  if (minimum <= 5_000) return Math.max(minimum, delay);
+}
 const runtimeSecretRevealPendingLifetimeMs = 5 * 60 * 1000;
 const renewalChannelName = "kodex.session";
 
@@ -117,8 +125,8 @@ async function withOwnerSessionRetry<T>(request: () => Promise<T>): Promise<T> {
       return await request();
     } catch (error) {
       const normalized = asProblem(error);
-      const retryDelay = ownerSessionRetryDelaysMs[attempt];
-      if (!normalized.retryable || retryDelay === undefined) throw normalized;
+      const retryDelay = sessionRetryDelay(normalized, attempt);
+      if (retryDelay === undefined) throw normalized;
       await new Promise<void>((resolve) =>
         globalThis.setTimeout(resolve, retryDelay),
       );
@@ -409,8 +417,8 @@ export const useSessionStore = defineStore("session", () => {
       } catch (error) {
         if (current !== generation) return;
         const normalized = asProblem(error);
-        const retryDelay = sessionProbeRetryDelaysMs[attempt];
-        if (normalized.retryable && retryDelay !== undefined) {
+        const retryDelay = sessionRetryDelay(normalized, attempt);
+        if (retryDelay !== undefined) {
           await new Promise<void>((resolve) =>
             globalThis.setTimeout(resolve, retryDelay),
           );
@@ -429,7 +437,10 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
-  async function beginLogin(returnPath?: string, freshAuthentication = false): Promise<void> {
+  async function beginLogin(
+    returnPath?: string,
+    freshAuthentication = false,
+  ): Promise<void> {
     if (loginRedirectRequest) return await loginRedirectRequest;
     const current = ++generation;
     loginFailed.value = false;
@@ -444,7 +455,10 @@ export const useSessionStore = defineStore("session", () => {
     pendingEmailConfirmation.value = undefined;
     const pending = (async () => {
       try {
-        await redirectAuthorization(freshAuthentication ? { freshAuthentication } : {}, returnPath);
+        await redirectAuthorization(
+          freshAuthentication ? { freshAuthentication } : {},
+          returnPath,
+        );
       } catch (error) {
         const normalized = asProblem(error);
         if (current === generation) {

@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import { computed, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { ListFilter } from "@lucide/vue";
 import { useRoute } from "vue-router";
 import {
   assistantChatPath,
@@ -14,6 +18,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem } from "@/shared/api/problem";
 import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import ChatNavRow from "./ChatNavRow.vue";
 import { useChatTreePage } from "./catalog";
@@ -27,6 +32,32 @@ const props = defineProps<{
   imageUrl?: string | null;
 }>();
 const route = useRoute();
+const { locale } = useI18n();
+const timeFormat = computed(
+  () =>
+    new Intl.DateTimeFormat(locale.value, {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+);
+const dateFormat = computed(
+  () =>
+    new Intl.DateTimeFormat(locale.value, { month: "short", day: "numeric" }),
+);
+function dialogTime(iso: string) {
+  const when = new Date(iso);
+  if (!Number.isFinite(when.getTime())) return;
+  return [dateFormat.value.format(when), timeFormat.value.format(when)].join(
+    " · ",
+  );
+}
+function dialogDetails(item: Dialogue) {
+  const project =
+    !props.projectRef && item.projectRef
+      ? platform.projects[item.projectRef]?.name
+      : undefined;
+  return [project, dialogTime(item.updatedAt)].filter(Boolean).join(" · ");
+}
 const assistant = useAssistantStore();
 const platform = usePlatformStore();
 const owner = () =>
@@ -66,7 +97,10 @@ watch(
   { immediate: true },
 );
 
-type Dialogue = Pick<AssistantConversation, "ref" | "title" | "projectRef">;
+type Dialogue = Pick<
+  AssistantConversation,
+  "ref" | "title" | "projectRef" | "updatedAt"
+>;
 const { items, loading, cursor, problem, load } = useChatTreePage<Dialogue>(
   () =>
     owner() &&
@@ -104,10 +138,11 @@ const { items, loading, cursor, problem, load } = useChatTreePage<Dialogue>(
         kind: "unavailable",
       });
     return {
-      items: page.items.map(({ ref, title, projectRef }) => ({
+      items: page.items.map(({ ref, title, projectRef, updatedAt }) => ({
         ref,
         title,
         projectRef,
+        updatedAt,
       })),
       nextPageToken: page.nextPageToken,
     };
@@ -128,8 +163,30 @@ const visibleConversation = computed(() => {
   return JSON.stringify([item.ref, item.title, item.state]);
 });
 watch(visibleConversation, () => {
-  if (expanded.value) void load();
+  const item = assistant.selectedConversation;
+  if (
+    item &&
+    visibleConversation.value &&
+    item.ref === selectedRef.value &&
+    item.state !== state.value
+  )
+    state.value = item.state;
+  else if (expanded.value && !loading.value) void load();
 });
+watch(
+  [selectedRef, items, loading, cursor, problem],
+  ([ref, dialogs, busy, cursor, error]) => {
+    if (
+      ref &&
+      cursor &&
+      !busy &&
+      !error &&
+      !dialogs.some((item) => item.ref === ref) &&
+      assistant.selectedConversation?.state === state.value
+    )
+      void load(true);
+  },
+);
 </script>
 
 <template>
@@ -137,37 +194,63 @@ watch(visibleConversation, () => {
     :title="entryTitle"
     :path="entryPath"
     :image="imageUrl"
-    :expanded="expanded"
+    :entity-ref="assistantRef"
+    :kind="scope === 'SYSTEM' ? 'kodex' : 'agent'"
+    :expanded="assistantRef ? expanded : undefined"
+    @open="expanded = true"
     @expand="expanded = !expanded"
   >
     <slot name="actions" />
   </ChatNavRow>
-  <div v-if="expanded" class="assistant-chat-branch">
-    <select
-      v-model="state"
-      class="assistant-chat-branch__filter"
-      :aria-label="$t('assistant.historyState')"
+  <div
+    v-if="expanded && assistantRef"
+    class="assistant-chat-branch chat-navigation__group"
+  >
+    <label class="assistant-chat-branch__tools">
+      <ListFilter :size="14" aria-hidden="true" />
+      <span>{{ $t("chatNavigation.dialogues") }}</span>
+      <select
+        v-model="state"
+        class="assistant-chat-branch__filter"
+        :aria-label="$t('assistant.historyState')"
+      >
+        <option value="ACTIVE">{{ $t("chatNavigation.activeDialogs") }}</option>
+        <option value="CLOSED">{{ $t("chatNavigation.closedDialogs") }}</option>
+        <option value="ARCHIVED">{{ $t("assistant.trashState") }}</option>
+      </select></label
     >
-      <option value="ACTIVE">{{ $t("states.ACTIVE") }}</option>
-      <option value="CLOSED">{{ $t("states.CLOSED") }}</option>
-      <option value="ARCHIVED">{{ $t("assistant.trashState") }}</option>
-    </select>
-    <ChatNavRow
-      v-for="item in items"
-      :key="item.ref"
-      :title="item.title || $t('assistant.newConversation')"
-      :path="assistantChatPath(scope, projectRef, item.ref)"
-      :extra="
-        !projectRef && item.projectRef
-          ? platform.projects[item.projectRef]?.name
-          : undefined
+    <MeasuredListPage
+      v-for="page in measuredListPages(items)"
+      :key="page.offset"
+      plain
+      :enabled="
+        page.enabled && !page.items.some((item) => item.ref === selectedRef)
       "
+    >
+      <ChatNavRow
+        v-for="item in page.items"
+        :key="item.ref"
+        :image="imageUrl"
+        :entity-ref="assistantRef"
+        :kind="scope === 'SYSTEM' ? 'kodex' : 'agent'"
+        :title="item.title || $t('assistant.newConversation')"
+        :path="assistantChatPath(scope, projectRef, item.ref)"
+        :extra="dialogDetails(item)"
+        :aria-name="item.title || $t('assistant.newConversation')"
+      />
+    </MeasuredListPage>
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      @retry="load(Boolean(cursor))"
     />
-    <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
-    <p v-else-if="loading" role="status">{{ $t("common.loading") }}</p>
-    <button v-else-if="cursor" class="button" type="button" @click="load(true)">
-      {{ $t("common.loadMore") }}
-    </button>
+    <ScrollLoader
+      v-else-if="loading || cursor"
+      :cursor="cursor"
+      :busy="loading"
+      :context-key="JSON.stringify([owner(), context(), assistantRef, state])"
+      @load="load(true)"
+    />
     <p v-else-if="!items.length">{{ $t("common.empty") }}</p>
   </div>
 </template>
@@ -175,15 +258,33 @@ watch(visibleConversation, () => {
 <style scoped>
 .assistant-chat-branch {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  margin-inline-start: 23px;
-  padding-inline-start: 4px;
-  border-inline-start: 1px solid var(--border);
+}
+.assistant-chat-branch__tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline-start: 12px;
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 .assistant-chat-branch__filter {
-  margin: 4px;
-  min-width: 0;
+  margin-inline-start: auto;
   width: auto;
+  min-width: 0;
+  max-width: 60%;
+  padding: 3px;
+  font: inherit;
+  background: transparent;
+  color: var(--accent-strong);
+  border-color: transparent;
+  cursor: pointer;
+}
+.assistant-chat-branch__filter:hover,
+.assistant-chat-branch__filter:focus-visible {
+  border-color: var(--border);
 }
 .assistant-chat-branch p {
   margin: 5px 8px;

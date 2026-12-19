@@ -236,6 +236,9 @@ function chooseActionProject(value: unknown): void {
 </template>
 
 <style scoped>
+.home-page {
+  container: home-dashboard / inline-size;
+}
 .home-page :deep(.page-header__actions .button--primary) {
   min-height: var(--control-height);
   padding-inline: 16px;
@@ -264,9 +267,9 @@ function chooseActionProject(value: unknown): void {
   gap: 8px;
   flex-wrap: wrap;
 }
-@media (max-width: 1100px) {
+@container home-dashboard (width < 960px) {
   .home-dashboard {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

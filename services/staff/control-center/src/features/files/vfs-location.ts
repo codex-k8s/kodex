@@ -3,6 +3,15 @@ export interface VfsFolderLocation {
   name: string;
 }
 
+// Для возврата в модальном окне сохраняем только область поиска и фильтры.
+// При повторном открытии узлы, состояние доступа и действия читает сервер.
+export interface EmbeddedVfsLocation {
+  trail: VfsFolderLocation[];
+  vfsQuery?: string;
+  vfsState?: (typeof vfsLifecycleStates)[number];
+  vfsKinds?: string;
+}
+
 export function parseVfsTrail(value: unknown): VfsFolderLocation[] {
   if (typeof value !== "string" || value.length > 8192) return [];
   try {
@@ -99,3 +108,14 @@ export const vfsKinds: VfsKind[] = [
   "AVATAR",
 ];
 export const vfsLifecycleStates = ["ACTIVE", "DELETED"] as const;
+
+// Показываем только имена подкаталогов. Для переходов и действий остаётся исходный путь VFS.
+export function resultFolderLabel(parent: string): string {
+  const match =
+    /^\/projects\/[^/]+\/runs\/[^/]+\/workspace\/results\/(.+)$/u.exec(parent);
+  if (!match?.[1]) return "";
+  const parts = match[1].split("/");
+  if (!parts.every((part) => part.startsWith("dir:") && part.length > 4))
+    return "";
+  return parts.map((part) => part.slice(4)).join(" / ");
+}

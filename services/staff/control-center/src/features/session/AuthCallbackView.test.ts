@@ -1,3 +1,8 @@
+import { router as applicationRouter } from "@/app/router";
+import {
+  assistantChatPath,
+  assistantChatSelection,
+} from "@/features/assistant/chat-route";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { readFileSync } from "node:fs";
 import {
@@ -22,12 +27,19 @@ const platform = vi.hoisted(() => ({
   loadBootstrap: vi.fn(),
   bootstrap: { onboardingComplete: true },
 }));
-const router = vi.hoisted(() => ({ replace: vi.fn() }));
+const router = vi.hoisted(() => ({ replace: vi.fn(), resolve: vi.fn() }));
 vi.mock("@/features/session/store", () => ({ useSessionStore: () => session }));
 vi.mock("@/features/platform/store", () => ({
   usePlatformStore: () => platform,
 }));
-vi.mock("vue-router", () => ({ useRouter: () => router }));
+vi.mock("vue-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("vue-router")>();
+  return {
+    ...actual,
+    createWebHistory: actual.createMemoryHistory,
+    useRouter: () => router,
+  };
+});
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 interface State {
   problem: Ref<AppProblem | undefined>;
@@ -72,6 +84,9 @@ beforeEach(() => {
   session.phase = "checking";
   session.beginLogin.mockResolvedValue(undefined);
   platform.loadBootstrap.mockResolvedValue(undefined);
+  router.resolve.mockImplementation((path: string) =>
+    applicationRouter.resolve(path),
+  );
 });
 describe("AuthCallbackView: новый вход после закрытого отказа", () => {
   it("подтверждённая учётная запись без назначения открывает только приветствие", async () => {
@@ -182,6 +197,48 @@ describe("AuthCallbackView: новый вход после закрытого о
       fixture.unmount();
     }
   });
+  it.each([
+    [assistantChatPath("SYSTEM", undefined, "cnv_fixture"), "chat-kodex"],
+    [
+      assistantChatPath("PROJECT", "prj_fixture", "cnv_fixture"),
+      "chat-project-assistant",
+    ],
+    [
+      "/projects/prj_fixture/runs/run_fixture?chat=1&sessionRef=ses_fixture",
+      "project-run",
+    ],
+    ["/runs/run_fixture?chat=1&nodeRef=nod_fixture", "run"],
+    [
+      "/projects/prj_fixture/runs/new?chat=1&targetType=WORKFLOW&targetRef=wfl_fixture",
+      "new-run",
+    ],
+  ])(
+    "возвращает в чат %s по реальному маршруту после загрузки прав",
+    async (path, name) => {
+      session.completeLogin.mockResolvedValue({
+        kind: "login",
+        returnPath: path + "&state=ignored&code=ignored",
+      });
+      const fixture = mount();
+      try {
+        await vi.waitFor(() =>
+          expect(router.replace).toHaveBeenCalledExactlyOnceWith(path),
+        );
+        expect(platform.loadBootstrap).toHaveBeenCalledBefore(router.replace);
+        const route = applicationRouter.resolve(path);
+        expect(route.name).toBe(name);
+        if (name.startsWith("chat-"))
+          expect(assistantChatSelection(route.query.conversationRef)).toBe(
+            "cnv_fixture",
+          );
+        expect(session.completeLogin).toHaveBeenCalledOnce();
+        expect(session.beginLogin).not.toHaveBeenCalled();
+      } finally {
+        fixture.unmount();
+      }
+    },
+  );
+
   it("успешный callback сохраняет bootstrap и canonical return path", async () => {
     session.completeLogin.mockResolvedValue({ kind: "login" });
     const fixture = mount();

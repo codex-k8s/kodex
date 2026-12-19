@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { Play, Power, PowerOff } from "@lucide/vue";
 import {
@@ -181,6 +183,7 @@ const avatarAsset = computed<AgentBackendFeatureAvailability>(() =>
 const currentProfile = computed<AgentProfileDraft>(() => ({
   name: agent.value?.name ?? "",
   purpose: agent.value?.purpose ?? "",
+  fileSizeLimitMib: agent.value?.fileSizeLimitMib || "",
   roleDescription: agent.value?.roleDescription ?? "",
 }));
 const profileDirty = computed(
@@ -211,12 +214,15 @@ onBeforeRouteUpdate(
 const applyReadback = computed(() => {
   const value = agent.value;
   if (!value) return undefined;
+  const labels = agentDetailCopy(locale.value).apply;
   if (activeTab.value === "instructions") {
     const draft = value.draftInstructions?.revision;
     const published = value.publishedInstructions?.revision;
     return [
-      draft !== undefined ? `draft r${String(draft)}` : undefined,
-      published !== undefined ? `published r${String(published)}` : undefined,
+      draft !== undefined ? `${labels.draft} ${String(draft)}` : undefined,
+      published !== undefined
+        ? `${labels.published} ${String(published)}`
+        : undefined,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -225,7 +231,7 @@ const applyReadback = computed(() => {
     return [value.runtimeName, value.runtimeRevision]
       .filter(Boolean)
       .join(" · ");
-  return `Agent v${String(value.version)}`;
+  return `${labels.version} ${String(value.version)}`;
 });
 
 const tabs = computed<Array<{ id: AgentDetailTab; label: string }>>(() => [
@@ -311,6 +317,7 @@ function syncProfile(value = agent.value): void {
   profileDraft.value = {
     name: value.name,
     purpose: value.purpose,
+    fileSizeLimitMib: value.fileSizeLimitMib || "",
     roleDescription: value.roleDescription,
   };
 }
@@ -380,7 +387,7 @@ async function uploadAvatar(file: File): Promise<void> {
         body: file,
         headers: {
           ...avatarMutationHeaders(headers),
-          "X-File-Name": file.name,
+          "X-File-Name": utf8HeaderValue(file.name),
         },
         signal: requestSignal(),
       }),
@@ -479,6 +486,7 @@ async function saveProfile(): Promise<void> {
       {
         name: profileDraft.value.name.trim(),
         purpose: profileDraft.value.purpose.trim(),
+        fileSizeLimitMib: profileDraft.value.fileSizeLimitMib || 0,
         roleDescription: profileDraft.value.roleDescription.trim(),
         roleDefinitionRef: agent.value.roleDefinitionRef,
         runtimeRef: agent.value.runtimeRef,
@@ -955,7 +963,12 @@ onBeforeUnmount(() => {
             :readback="applyReadback"
           />
 
-          <div class="agent-tabs" role="tablist" :aria-label="$t('nav.agent')">
+          <div
+            v-section-tabs="activeTab"
+            class="agent-tabs"
+            role="tablist"
+            :aria-label="$t('nav.agent')"
+          >
             <button
               v-for="tab in tabs"
               :id="`agent-tab-${tab.id}`"
@@ -985,6 +998,7 @@ onBeforeUnmount(() => {
             <AgentProfilePanel
               :model-value="profileDraft"
               :role-name="agent.roleDefinitionName ?? agent.name"
+              :agent-ref="agent.ref"
               :avatar-url="
                 agent.avatar?.source === 'ARTIFACT'
                   ? agent.avatar.contentPath
@@ -995,6 +1009,7 @@ onBeforeUnmount(() => {
               :busy="busy"
               :dirty="profileDirty"
               @update:model-value="updateProfile"
+              @apply-avatar="applyAvatar"
               @upload-avatar="avatarFile = $event"
               @remove-avatar="removeAvatar"
               @save="saveProfile"
@@ -1245,6 +1260,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .agent-detail-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container: employee / inline-size;
   gap: 16px;
 }
 .agent-tabs {
@@ -1344,9 +1361,9 @@ onBeforeUnmount(() => {
   color: var(--warning);
   background: var(--warning-soft);
 }
-@media (max-width: 940px) {
+@container employee (width < 900px) {
   .agent-profile-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 640px) {

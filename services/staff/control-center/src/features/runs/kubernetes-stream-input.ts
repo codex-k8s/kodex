@@ -1,3 +1,4 @@
+import { readKubernetesList } from "./kubernetes-list";
 import {
   computed,
   onScopeDispose,
@@ -120,13 +121,18 @@ export function useKubernetesStreamInput(
       !api.kubernetesInputContextValid(context.value)
     )
       return;
+    if (pageToken && pageToken !== nextPageToken.value) return;
     const scope = start();
     problem.value = undefined;
     try {
-      const page = await port.listKubernetesStreamInputs(
-        { ...context.value },
-        scope.signal,
+      const target = { ...context.value };
+      const page = await readKubernetesList(
+        items.value,
         pageToken,
+        scope.signal,
+        (item) => item.streamRef,
+        (cursor) =>
+          port.listKubernetesStreamInputs(target, scope.signal, cursor),
       );
       if (!current(scope.token, scope.signal)) return;
       items.value = page.items;
@@ -140,7 +146,7 @@ export function useKubernetesStreamInput(
       if (current(scope.token, scope.signal)) {
         busy.value = false;
         if (!selected.value && !problem.value)
-          timer = setTimeout(() => void discover(pageToken), 2000);
+          timer = setTimeout(() => void discover(), 2000);
       }
     }
   }

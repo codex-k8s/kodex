@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RuntimeTimeoutOverview from "@/features/runtime/RuntimeTimeoutOverview.vue";
+import WorkspaceCommandSummary from "@/features/runtime/WorkspaceCommandSummary.vue";
 import {
   Layers3,
   Plus,
@@ -12,6 +14,8 @@ import {
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { matchesTimeoutSnapshot } from "@/features/runtime/timeout-overview";
+import { runtimeTimeoutFields } from "@/features/runtime/environment-form";
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import { useRoute, useRouter } from "vue-router";
 
@@ -27,9 +31,14 @@ import { invalidSearchResult } from "@/shared/api/search-result";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import "@/shared/ui/settings-table.css";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
 const route = useRoute();
@@ -44,8 +53,9 @@ const searchId = useId();
 const projectRef = computed(() => String(route.params.projectRef));
 const query = ref("");
 const items = ref<RuntimeEnvironmentSet[]>([]);
+const rowGroups = computed(() => measuredListPages(items.value));
 const cursor = ref<string>();
-const loading = ref(false);
+const loading = ref(true);
 const loadingMore = ref(false);
 const expanded = ref(false);
 const problem = ref<AppProblem>();
@@ -56,6 +66,18 @@ const selected = computed(() =>
 const selectedReadiness = computed(() =>
   selected.value ? runtime.environmentReadiness[selected.value.ref] : undefined,
 );
+const platformLeases = [
+  "imageBuildLeaseSeconds",
+  "imageAdmissionLeaseSeconds",
+  "imagePromotionLeaseSeconds",
+  "imageReportLeaseSeconds",
+] as const;
+const currentReadiness = computed(() => {
+  const snapshot = selectedReadiness.value;
+  return selected.value && matchesTimeoutSnapshot(selected.value, snapshot)
+    ? snapshot
+    : undefined;
+});
 const selectedAgents = computed(() =>
   selected.value ? (runtime.environmentAgents[selected.value.ref] ?? []) : [],
 );
@@ -84,19 +106,32 @@ const pageSize = useAdaptiveCursorPageSize({
   estimatedItemHeight: 64,
 });
 
+const settled = computed(
+  () => !loading.value && !loadingMore.value && !problem.value,
+);
+const showEmpty = computed(
+  () => settled.value && !items.value.length && !cursor.value,
+);
+const canLoadMore = computed(() => settled.value && Boolean(cursor.value));
 useCursorInfiniteScroll({
+  cursor: cursor,
   root: scrollRoot,
   sentinel,
-  enabled: () => Boolean(cursor.value) && !loading.value && !loadingMore.value,
+  enabled: canLoadMore,
   loadMore: () => load(false),
 });
 useCursorInfiniteScroll({
+  cursor: () =>
+    selected.value && runtime.environmentAgentCursors[selected.value.ref],
+  contextKey: () => selected.value?.ref ?? "",
   root: agentList,
   sentinel: agentSentinel,
   enabled: () =>
+    !runtime.problems[`environment-agents:${selected.value?.ref ?? ""}`] &&
     Boolean(
       selected.value && runtime.environmentAgentCursors[selected.value.ref],
-    ) && !runtime.loading[`environment-agents:${selected.value?.ref ?? ""}`],
+    ) &&
+    !runtime.loading[`environment-agents:${selected.value?.ref ?? ""}`],
   loadMore: () =>
     selected.value &&
     runtime.loadEnvironmentAgents(
@@ -412,17 +447,18 @@ onBeforeUnmount(() => {
         <div
           ref="scrollRoot"
           class="environment-table-wrap"
+          data-settings-list="actions"
           :class="{ 'environment-table-wrap--expanded': expanded }"
           :aria-busy="loading || loadingMore"
         >
           <div v-if="loading" class="environment-state" role="status">
             {{ $t("common.loading") }}
           </div>
-          <div v-else-if="!items.length" class="environment-state">
+          <div v-else-if="showEmpty" class="environment-state">
             <Layers3 :size="28" aria-hidden="true" />
             <strong>{{ $t("runtime.environmentsEmpty") }}</strong>
           </div>
-          <table v-else class="environment-table">
+          <table v-else-if="items.length" class="environment-table">
             <thead>
               <tr>
                 <th>{{ $t("common.name") }}</th>
@@ -438,9 +474,15 @@ onBeforeUnmount(() => {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <MeasuredListPage
+              v-for="group in rowGroups"
+              :key="group.offset"
+              :enabled="group.enabled"
+              :columns="9"
+            >
               <tr
-                v-for="environment in items"
+                v-for="(environment, rowIndex) in group.items"
+                :aria-rowindex="group.offset + rowIndex + 2"
                 :key="environment.ref"
                 @click="clickRow($event, environment.ref)"
                 @dblclick="clickRow($event, environment.ref, true)"
@@ -454,34 +496,45 @@ onBeforeUnmount(() => {
                     <EntityIcon kind="ENVIRONMENT" />
                     <button
                       class="environment-name"
+                      :title="environment.name"
                       type="button"
                       @click="toggleInspector(environment.ref)"
                       @dblclick="openEditor(environment.ref)"
                     >
                       <strong>{{ environment.name }}</strong>
-                      <small>{{ environment.description }}</small>
+                      <small :title="environment.description">{{
+                        environment.description
+                      }}</small>
                     </button>
                   </div>
                 </td>
-                <td>rev {{ environment.currentVersion.revision }}</td>
-                <td>
+                <td :data-label="$t('runtime.revision')">
+                  rev {{ environment.currentVersion.revision }}
+                </td>
+                <td :data-label="$t('runtime.versionDigest')">
                   <code>{{
                     compactIdentifier(environment.currentVersion.digest)
                   }}</code>
                 </td>
-                <td>
+                <td :data-label="$t('runtime.exactImage')">
                   <code>{{
                     compactIdentifier(environment.currentVersion.image.digest)
                   }}</code>
                 </td>
-                <td>{{ environment.currentVersion.tools.length }}</td>
-                <td>{{ environment.currentVersion.values.length }}</td>
-                <td>
+                <td :data-label="$t('runtime.verifiedTools')">
+                  {{ environment.currentVersion.tools.length }}
+                </td>
+                <td :data-label="$t('runtime.variables')">
+                  {{ environment.currentVersion.values.length }}
+                </td>
+                <td :data-label="$t('runtime.secretDescriptors')">
                   {{ environment.currentVersion.secretDescriptors.length }}
                 </td>
-                <td><StatusBadge :state="environment.state" /></td>
+                <td :data-label="$t('common.status')">
+                  <StatusBadge :state="environment.state" />
+                </td>
                 <td>
-                  <div class="environment-row-actions">
+                  <div class="environment-row-actions" data-row-actions>
                     <RouterLink
                       class="icon-button"
                       :title="$t('runtime.openEditor')"
@@ -526,7 +579,7 @@ onBeforeUnmount(() => {
                   </div>
                 </td>
               </tr>
-            </tbody>
+            </MeasuredListPage>
           </table>
           <p v-if="loadingMore" class="environment-loading" role="status">
             {{ $t("common.loading") }}
@@ -606,6 +659,7 @@ onBeforeUnmount(() => {
               {{ $t("runtime.effectivePolicyPreview") }}
             </h3>
             <dl>
+              <WorkspaceCommandSummary :version="selected.currentVersion" />
               <div>
                 <dt>{{ $t("runtime.resources") }}</dt>
                 <dd>
@@ -633,6 +687,51 @@ onBeforeUnmount(() => {
                   {{ $t("runtime.denyByDefault") }}
                 </dd>
               </div>
+            </dl>
+          </section>
+          <section class="environment-policy-readback">
+            <h3>{{ $t("runtime.timeouts") }}</h3>
+            <RuntimeTimeoutOverview
+              :key="selected.ref"
+              :environment="selected"
+            />
+            <p>{{ $t("runtime.timeoutsHelp") }}</p>
+            <dl>
+              <div v-for="key in runtimeTimeoutFields" :key="key">
+                <dt>{{ $t("runtime." + key) }}</dt>
+                <dd
+                  v-if="
+                    selected.currentVersion.policy.resources[key] !== undefined
+                  "
+                >
+                  {{ selected.currentVersion.policy.resources[key] }}
+                  {{ $t("runtime.secondUnit") }} ·
+                  {{ $t("runtime.environmentSource") }}
+                </dd>
+                <dd
+                  v-else-if="
+                    key === 'imagePreparationSeconds' &&
+                    currentReadiness?.defaultImagePreparationSeconds
+                  "
+                >
+                  {{ currentReadiness.defaultImagePreparationSeconds }}
+                  {{ $t("runtime.secondUnit") }} ·
+                  {{ $t("runtime.platformSource") }}
+                </dd>
+                <dd v-else>{{ $t("runtime.defaultDuration") }}</dd>
+              </div>
+              <template v-if="currentReadiness">
+                <template v-for="key in platformLeases" :key="key">
+                  <div v-if="currentReadiness[key]">
+                    <dt>{{ $t("runtime." + key) }}</dt>
+                    <dd>
+                      {{ currentReadiness[key] }}
+                      {{ $t("runtime.secondUnit") }} ·
+                      {{ $t("runtime.platformSource") }}
+                    </dd>
+                  </div>
+                </template>
+              </template>
             </dl>
           </section>
           <section class="environment-lifecycle">
@@ -831,12 +930,12 @@ onBeforeUnmount(() => {
 }
 .environment-table {
   width: 100%;
-  min-width: 1120px;
+  table-layout: fixed;
   border-collapse: collapse;
 }
 .environment-table th,
 .environment-table td {
-  padding: 12px 14px;
+  padding: 12px 8px;
   border-bottom: 1px solid var(--hairline);
   text-align: left;
   vertical-align: middle;
@@ -850,8 +949,11 @@ onBeforeUnmount(() => {
   font-size: 0.78rem;
   font-weight: 500;
 }
-.environment-table td:first-child {
-  min-width: 280px;
+.environment-table th:first-child {
+  width: 23%;
+}
+.environment-table th:last-child {
+  width: 13%;
 }
 .environment-table small {
   max-width: 520px;
@@ -868,6 +970,8 @@ onBeforeUnmount(() => {
 }
 .environment-name {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   width: 100%;
   gap: 3px;
   padding: 0;
@@ -888,6 +992,7 @@ onBeforeUnmount(() => {
 }
 .environment-row-actions {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
 }
@@ -998,18 +1103,17 @@ onBeforeUnmount(() => {
     align-items: stretch;
     flex-direction: column;
   }
-  .environment-table-wrap {
-    overflow-x: auto;
-  }
   .environment-registry__content {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .environment-inspector {
     border-top: 1px solid var(--border);
     border-left: 0;
   }
-  .environment-table {
-    min-width: 760px;
+}
+@container settings-list (width < 1120px) {
+  .environment-table-wrap .environment-table > tbody > tr {
+    grid-template-columns: repeat(auto-fit, minmax(min(152px, 100%), 1fr));
   }
 }
 </style>

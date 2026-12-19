@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { WorkflowAttemptResult } from "@/shared/api/generated/openapi/types.gen";
+import { useProblemMessage } from "@/shared/ui/problem-message";
+const problemMessage = useProblemMessage();
 defineProps<{ attempts: WorkflowAttemptResult[] }>();
 </script>
 
@@ -95,7 +97,13 @@ defineProps<{ attempts: WorkflowAttemptResult[] }>();
       </ul>
       <details v-if="attempt.reason">
         <summary>{{ $t("workflowResults.reason") }}</summary>
-        <code>{{ attempt.reason }}</code>
+        {{
+          problemMessage(
+            attempt.reason,
+            "decisions.workflowRecovery.unknownReason",
+            "decisions.workflowRecovery.reasons",
+          )
+        }}
       </details>
     </article>
   </section>

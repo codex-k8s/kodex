@@ -69,11 +69,54 @@ async function render(
 
 function title(html: string): string {
   return (
-    /class="run-activity-item__content"[^]*?<header[^>]*>\s*<strong[^>]*>([^]*?)<\/strong>/.exec(
+    /class="run-activity-item__content"[^]*?<header[^>]*>\s*<div class="chat-message-heading__identity"[^>]*>\s*<strong[^>]*>([^]*?)<\/strong>/.exec(
       html,
     )?.[1] ?? ""
   );
 }
+
+it("считает все вызовы и ошибки группы при подгрузке её внутренней истории", async () => {
+  const items = Array.from(
+    { length: 80 },
+    (_, index): RunActivityItem => ({
+      id: "tool_" + String(index),
+      kind: "tool",
+      historical: false,
+      actor: "Помощник",
+      sequence: index + 1,
+      occurredAt: "2026-10-04T10:00:00Z",
+      execution: {
+        runRef: "run_group",
+        nodeRef: "nod_group",
+        sessionRef: "ses_group",
+        turnRef: "trn_group",
+        turnNumber: 1,
+        attempt: 1,
+      },
+      toolCall: {
+        ref: "tcl_group_" + String(index),
+        tool: "catalog.lookup",
+        safeParameters: {},
+        state: index === 0 ? "FAILED" : "SUCCEEDED",
+        revision: 1,
+        durationMs: 10,
+        safeResult: "Ответ " + String(index),
+        auditRef: "audit_group",
+      },
+    }),
+  );
+  const html = await renderToString(
+    createSSRApp({
+      render: () => h(RunTranscript, { items, chronological: true }),
+    }).use(i18n),
+  );
+  expect(html).toContain("Вызовы инструментов: 80");
+  expect(html).toContain("Ошибок: 1");
+  expect(html).toContain('class="scroll-loader"');
+  expect(html.match(/class="run-activity-item /g)).toHaveLength(50);
+  expect(html).toContain("Ответ 79");
+  expect(html).not.toContain("Ответ 12");
+});
 
 it("показывает в ленте точный аватар сотрудника и инициалы пользователя", async () => {
   const items: RunActivityItem[] = [
@@ -108,7 +151,14 @@ it("показывает в ленте точный аватар сотрудн�
   const html = await renderToString(app);
   expect(html.match(/class="chat-avatar"/g)).toHaveLength(2);
   expect(html).toContain(">АП</span>");
+  expect(html.match(/aria-label="Скопировать ответ в Markdown"/g)).toHaveLength(
+    1,
+  );
+  expect(html.lastIndexOf('class="chat-reply-copy"')).toBeGreaterThan(
+    html.lastIndexOf("</header>"),
+  );
   expect(html).toContain(`src="${image}"`);
+  expect(html).not.toContain("run-transcript__phase");
 });
 
 it("показывает вход модели в отладке только у ответа с измерением точной попытки", async () => {
@@ -423,8 +473,12 @@ describe("RunTranscript: результат интеграции, а не усп
           expect(header).toContain("status-badge--danger");
           expect(header).not.toContain('data-state="SUCCEEDED"');
           expect(html).not.toContain("run-transcript__preview");
-          expect(html).toContain("Invocation Ref");
-          expect(html).toContain("Input SHA256");
+          expect(html).toContain(
+            locale === "ru" ? "Идентификатор вызова" : "Invocation ID",
+          );
+          expect(html).toContain(
+            locale === "ru" ? "SHA-256 входных данных" : "Input SHA-256",
+          );
           expect(html).not.toMatch(/<details[^>]*\bopen\b/);
           expect(html).not.toMatch(
             /RAW_COMMAND_SENTINEL|RAW_OUTPUT_SENTINEL|HIDDEN_REASONING_SENTINEL/,
@@ -470,6 +524,8 @@ describe("RunTranscript: компактные файлы результата", 
     embedded = true,
     historical = false,
     overrides: Partial<RunActivityItem> = {},
+    conversation = false,
+    debug = false,
   ): Promise<string> {
     const item: RunActivityItem = {
       id: "artifact-fixture",
@@ -481,6 +537,8 @@ describe("RunTranscript: компактные файлы результата", 
       progress: "DUPLICATE_ARTIFACT_PROGRESS",
       messageKind: "ARTIFACT",
       occurredAt: artifact.createdAt,
+      eventType: "ARTIFACT_AVAILABLE",
+      artifactRef: nextArtifact?.ref,
       artifact: nextArtifact,
       execution,
       ...overrides,
@@ -489,7 +547,8 @@ describe("RunTranscript: компактные файлы результата", 
     i18n.global.locale.value = locale;
     try {
       const app = createSSRApp({
-        render: () => h(RunTranscript, { items: [item], embedded }),
+        render: () =>
+          h(RunTranscript, { items: [item], embedded, conversation, debug }),
       });
       app.use(i18n);
       return await renderToString(app);
@@ -560,6 +619,75 @@ describe("RunTranscript: компактные файлы результата", 
       const visible = html.replace(/<details[^>]*>[^]*?<\/details>/g, "");
       expect(visible).not.toContain("workspace-write-result.json");
       expect(receipt).toEqual(before);
+    },
+  );
+
+  it.each([
+    { scanState: "QUARANTINED" },
+    { scanState: "FAILED" },
+    { scanState: "PENDING" },
+    { lifecycleState: "DELETED" },
+    { nextActions: [] },
+  ] satisfies Partial<Artifact>[])(
+    "показывает имя недоступной версии без действия скачивания %o",
+    async (patch) => {
+      const file = { ...artifact, fileName: "result.md", ...patch };
+      // В сообщении может быть старая версия со статусом проверки, отличным от текущего.
+      const html = await fileHtml(file, "ru", true, false, {}, true, true);
+      expect(html).toContain(file.fileName);
+      expect(html).not.toContain('aria-label="Скачать: result.md"');
+    },
+  );
+
+  it("открывает каталог вместо служебной сводки и сохраняет файл в отладке", async () => {
+    const member = {
+      ...artifact,
+      folderPath: "Папка 1/Материалы",
+      fileName: "result.md",
+    };
+    const html = await fileHtml(member, "ru", true, false, {}, true);
+    expect(html).toContain("Скачать папку «Папка 1» в ZIP");
+    expect(html).not.toContain("result.md");
+    expect(await fileHtml(member, "ru", true, false, {}, true, true)).toContain(
+      "result.md",
+    );
+    const denied = await fileHtml(
+      { ...member, scanState: "QUARANTINED" },
+      "ru",
+      true,
+      false,
+      {},
+      true,
+    );
+    expect(denied).toContain("result.md");
+    expect(denied).not.toContain("Скачать папку");
+  });
+
+  it.each([
+    ["workspace-write-result.json", "application/json"],
+    ["result.md", "text/markdown"],
+  ])(
+    "в чате показывает служебный файл %s только в отладке",
+    async (fileName, mediaType) => {
+      const result = { ...artifact, fileName, mediaType };
+      const chat = (overrides: Partial<RunActivityItem> = {}, debug = false) =>
+        fileHtml(result, "ru", true, false, overrides, true, debug);
+      expect(await chat()).not.toContain(fileName);
+      expect(await chat({}, true)).toContain(fileName);
+      for (const overrides of [
+        { artifactRef: "art_other" },
+        { artifactRef: undefined },
+        { execution: undefined },
+        { eventType: "TURN_COMPLETED" as const },
+        { state: "FAILED" as const },
+        { artifact: { ...result, source: "CONTROL_CENTER" as const } },
+        { artifact: { ...result, scanState: "QUARANTINED" as const } },
+        { artifact: { ...result, scanState: "FAILED" as const } },
+        { artifact: { ...result, mediaType: "text/plain" } },
+        { artifact: { ...result, sessionRef: "ses_other" } },
+        { artifact: { ...result, runRef: "run_other" } },
+      ])
+        expect(await chat(overrides)).toContain(fileName);
     },
   );
 
@@ -971,6 +1099,125 @@ describe("RunTranscript: названия native инструментов", () =
 });
 
 describe("RunTranscript: managed инструменты", () => {
+  it.each([
+    ["op.4561657f86a58366", "Поиск в интернете", "Web search"],
+    ["op.52f7ff1b17fb2b34", "Чтение веб-страницы", "Read web page"],
+  ] as const)(
+    "называет действие старой квитанции %s без догадок о поставщике",
+    async (capability, ru, en) => {
+      const receipt = JSON.stringify({
+        version: 1,
+        invocationRef: "inv_fixture123",
+        state: "SUCCEEDED",
+        inputSHA256: "a".repeat(64),
+      });
+      for (const locale of ["ru", "en"] as const) {
+        for (const params of [{ capability_key: capability }, {}]) {
+          const html = await render(
+            "invoke_integration",
+            params,
+            locale,
+            receipt,
+            "SUCCEEDED",
+            false,
+            capability,
+          );
+          const label = locale === "ru" ? ru : en;
+          expect(title(html)).toBe(label);
+          expect(html).toContain(
+            `aria-label="${locale === "ru" ? "Подробности" : "Details"}: ${label}"`,
+          );
+          expect(html).toContain(capability);
+          expect(html).toContain("inv_fixture123");
+          expect(html).toContain("a".repeat(64));
+          expect(html).toContain(locale === "ru" ? "Версия" : "Version");
+          expect(html).not.toMatch(
+            /SearXNG|Crawl4AI|Bing|GET https|Результаты ·|Markdown ·/,
+          );
+          if (locale === "ru")
+            expect(html).not.toMatch(/Version|Invocation Ref|Input SHA256/);
+        }
+      }
+    },
+  );
+
+  it.each([
+    ["op.4561657f86a58366", { capability_key: "op.52f7ff1b17fb2b34" }],
+    ["op.4561657f86a58366", { operation: "openapi.op.52f7ff1b17fb2b34" }],
+    ["op.4561657f86a58366.post", {}],
+    [undefined, { capability_key: "op.4561657f86a58366" }],
+  ] as const)(
+    "не определяет операцию по частичному или противоречивому ключу %s",
+    async (capability, params) => {
+      const html = await render(
+        "invoke_integration",
+        params,
+        "ru",
+        "",
+        "RUNNING",
+        true,
+        capability,
+      );
+      expect(title(html)).toMatch(/^Вызов интеграции/);
+    },
+  );
+
+  it.each([
+    ["run_workspace_tool", "Работа в терминале", "Terminal action"],
+    ["read_workspace_file", "Чтение файла", "Read file"],
+    ["write_workspace_file", "Запись файла", "Write file"],
+    ["list_workspace_files", "Список файлов", "File list"],
+    ["checkout_repository", "Получение репозитория", "Repository checkout"],
+  ])(
+    "подписывает прежнее действие рабочей области %s и сохраняет технические поля",
+    async (tool, ru, en) => {
+      for (const locale of ["ru", "en"] as const) {
+        const params = {
+          namespace: "workspace",
+          tool,
+          argument_count: 3,
+          argument_shape: "OBJECT",
+        };
+        const html = await render(
+          "CODEX_DYNAMIC_TOOL",
+          params,
+          locale,
+          "COMPLETED",
+        );
+        expect(title(html)).toBe(locale === "ru" ? ru : en);
+        expect(html).toContain(tool);
+        expect(html).toContain("argument_count");
+        expect(html).toContain("OBJECT");
+        expect(html).not.toMatch(
+          /Код завершения|Подготовлено к публикации|Exit code|Staged for publication/,
+        );
+        const other = await render(
+          "CODEX_DYNAMIC_TOOL",
+          { ...params, namespace: "other" },
+          locale,
+          "COMPLETED",
+        );
+        expect(title(other)).toContain("other." + tool);
+      }
+    },
+  );
+
+  it("оставляет исключение из маски run_* только имени инструмента рабочей области", async () => {
+    const html = await render(
+      "CODEX_DYNAMIC_TOOL",
+      {
+        namespace: "workspace",
+        tool: "run_workspace_tool",
+        reference: "run_workspace_tool",
+        another: "run_workspace_tool_other",
+      },
+      "ru",
+      "COMPLETED",
+    );
+    expect(html.match(/run_workspace_tool/g)).toHaveLength(1);
+    expect(html).not.toContain("run_workspace_tool_other");
+  });
+
   it.each(["ru", "en"] as const)(
     "называет действие интеграции по опубликованной capability, без input (%s)",
     async (locale) => {
@@ -1051,10 +1298,10 @@ describe("RunTranscript: managed инструменты", () => {
           : 'aria-label="Details: Environment catalog"',
       );
       expect(details).toContain(
-        locale === "ru" ? "Безопасные параметры" : "Safe parameters",
+        locale === "ru" ? "Параметры вызова" : "Call parameters",
       );
       expect(details).toContain(
-        locale === "ru" ? "Безопасный результат" : "Safe result",
+        locale === "ru" ? "Результат вызова" : "Call result",
       );
       const duration =
         locale === "ru" ? "Длительность: 10 мс" : "Duration: 10 ms";
@@ -1180,11 +1427,11 @@ describe("RunTranscript: managed инструменты", () => {
       });
       const html = await render(tool, {}, "ru", receipt);
       expect(html).not.toContain("run-transcript__preview");
-      expect(html).toContain("Invocation Ref");
-      expect(html).toContain("Input SHA256");
+      expect(html).toContain("Идентификатор вызова");
+      expect(html).toContain("SHA-256 входных данных");
       expect(html).not.toMatch(/<details[^>]*\bopen\b/);
       expect(html).toMatch(
-        /<details[^>]*><summary[^>]*>Подробности[^]*?Безопасный результат[^]*?Invocation Ref/,
+        /<details[^>]*><summary[^>]*>Подробности[^]*?Результат вызова[^]*?Идентификатор вызова/,
       );
     },
   );
@@ -1224,6 +1471,11 @@ describe("RunTranscript: managed инструменты", () => {
     ["propose_run_metadata", "Описание запуска", "Run description"],
     ["delegate_agent", "Передача задания", "Task delegation"],
     ["invoke_integration", "Вызов интеграции", "Integration call"],
+    [
+      "get_workspace_policy",
+      "Проверка правил рабочей области",
+      "Workspace policy check",
+    ],
     ["search_files", "Поиск файлов", "File search"],
     ["read_file", "Чтение файла", "File reading"],
     ["get_file_metadata", "Сведения о файле", "File information"],
@@ -1724,6 +1976,116 @@ describe("RunTranscript: компактная работа", () => {
     return renderToString(app);
   }
 
+  it("один отказ допуска для сотрудника, корня и запуска виден один раз в чате и целиком в отладке", async () => {
+    const summary = "Изменились необходимые разрешения";
+    const failure: Partial<RunActivityItem> = {
+      summary,
+      state: "FAILED",
+      messageKind: "STATE",
+      eventType: "NODE_STATE_CHANGED",
+      graphFailure: { runRef: execution.runRef, version: 4 },
+      executionSafeErrorCode: "RUNTIME_INPUT_INVALID",
+    };
+    const root = progress("root", {
+      ...failure,
+      execution: { ...execution, nodeRef: "nod_root" },
+      executionNodeType: "ROOT_PROCESS",
+    });
+    const agent = progress("agent", {
+      ...failure,
+      executionNodeType: "AGENT_EXECUTION",
+      actor: "Сотрудник",
+    });
+    const run = progress("run", {
+      ...failure,
+      eventType: "RUN_STATE_CHANGED",
+      historical: true,
+      execution: undefined,
+      executionSafeErrorCode: undefined,
+    });
+    const render = async (items: RunActivityItem[], debug = false) =>
+      renderToString(
+        createSSRApp({
+          render: () =>
+            h(RunTranscript, {
+              items,
+              conversation: true,
+              debug,
+              chronological: true,
+            }),
+        }).use(i18n),
+      );
+    const items = [root, agent, run];
+    const html = await render(items);
+    expect(html.split(summary)).toHaveLength(2);
+    expect(html).toContain("Сотрудник");
+    expect(
+      (await render(items, true)).match(/class="run-activity-item__content"/g),
+    ).toHaveLength(3);
+    expect((await render([agent, root])).split(summary)).toHaveLength(2);
+    expect((await render([run])).split(summary)).toHaveLength(2);
+    for (const other of [
+      { ...run, graphFailure: { runRef: "run_other", version: 4 } },
+      { ...run, graphFailure: { runRef: execution.runRef, version: 5 } },
+      { ...root, execution: { ...execution, attempt: 2 } },
+      { ...root, executionSafeErrorCode: undefined },
+      {
+        ...agent,
+        id: "another",
+        execution: { ...execution, nodeRef: "nod_another" },
+      },
+    ])
+      expect((await render([agent, other])).split(summary)).toHaveLength(3);
+    expect(
+      await render([agent, { ...run, summary: "Сбой соединения" }]),
+    ).toContain("Сбой соединения");
+  });
+
+  it("убирает верхнюю подсказку только при видимом индикаторе того же запуска", async () => {
+    const text = "Исполнитель готовит рабочую область.";
+    const item = progress("workspace", {
+      messageKind: "INTERMEDIATE_MESSAGE",
+      summary: text,
+      preparationKey: "serverMessages.WORKLOAD_PREPARING_WORKSPACE",
+    });
+    async function renderNotice(runRef: string, following = true) {
+      const app = createSSRApp({
+        render: () =>
+          h(RunTranscript, {
+            items: [item],
+            conversation: true,
+            chronological: true,
+            launchNotice: { runRef, text },
+            readingPosition: { following, limit: 50, offset: 0 },
+          }),
+      }).use(i18n);
+      return renderToString(app);
+    }
+    const current = await renderNotice(execution.runRef);
+    expect(current.split(text)).toHaveLength(2);
+    expect(current).not.toContain("run-transcript__launch-notice");
+    expect(await renderNotice("run_other")).toContain(
+      "run-transcript__launch-notice",
+    );
+    expect(await renderNotice(execution.runRef, false)).toContain(
+      "run-transcript__launch-notice",
+    );
+  });
+
+  it("показывает локализованную подготовку один раз, сохраняя дополнительные сведения", async () => {
+    const label = "Исполнитель готовит рабочую область.";
+    const html = await transcript([
+      progress("workspace", {
+        messageKind: "INTERMEDIATE_MESSAGE",
+        summary: label,
+        progress: "Проверка доступности диска",
+        preparationKey: "serverMessages.WORKLOAD_PREPARING_WORKSPACE",
+      }),
+    ]);
+    expect(html.split(label)).toHaveLength(2);
+    expect(html).toContain("Проверка доступности диска");
+  });
+
   it("показывает один доступный индикатор с тремя точками, этапы закрыты по умолчанию", async () => {
     const html = await transcript([
       progress("start", { eventType: "TURN_STARTED" }),
@@ -2134,19 +2496,17 @@ describe("RunTranscript: компактная работа", () => {
       "utf8",
     );
     const button = source.match(
-      /<button\s+v-if="unread && !embedded"[^]*?<\/button>/,
+      /<button\s+v-if="!following && !embedded"[^]*?<\/button>/,
     )?.[0];
-    expect(button).toContain('$t("runs.jumpToLatestMessage")');
+    expect(button).toContain(`:aria-label="$t('runs.jumpToLatestMessage')"`);
+    expect(button).toContain(`:title="$t('runs.jumpToLatestMessage')"`);
+    expect(button).toContain("<ArrowDown");
     expect(button).not.toContain("runs.newMessages");
     expect(button).toContain('@click="latest"');
-    expect(button).toContain('v-if="unread && !embedded"');
+    expect(button).toContain('v-if="!following && !embedded"');
     const messages = i18n.global.messages.value;
-    expect(messages.ru.runs.jumpToLatestMessage).toBe(
-      "К последнему сообщению ↓",
-    );
-    expect(messages.en.runs.jumpToLatestMessage).toBe(
-      "Jump to latest message ↓",
-    );
+    expect(messages.ru.runs.jumpToLatestMessage).toBe("К последнему сообщению");
+    expect(messages.en.runs.jumpToLatestMessage).toBe("Jump to latest message");
   });
 
   it("сохраняет анимацию и отключает её при reduced motion, tool preview ограничен", () => {
@@ -2195,3 +2555,464 @@ it.each(["READY", "UNKNOWN_OUTCOME"])(
     }
   },
 );
+
+it.each(["read_public_web", "list_files", "get_integration_catalog"])(
+  "%s отличает ожидание результата от отсутствия записи в истории",
+  async (tool) => {
+    for (const [locale, pending, missing] of [
+      ["ru", "Ожидаем ответ инструмента.", "Ответ инструмента не сохранён."],
+      ["en", "Waiting for the tool response.", "No tool response was saved."],
+    ] as const) {
+      const active = await render(tool, {}, locale, "", "RUNNING", true);
+      expect(active).not.toContain(missing);
+      expect(active).toContain(pending);
+      const completed = await render(tool, {}, locale);
+      expect(completed).not.toContain(pending);
+      expect(completed).toContain(missing);
+    }
+  },
+);
+
+it("показывает веб-адрес, отдельный поиск, формат и размер без раскрытия технических полей", async () => {
+  const html = await render(
+    "read_public_web",
+    {
+      method: "GET",
+      url: "https://example.org/find",
+      search: "сводка расходов",
+      extra: "HIDDEN_DETAILS",
+    },
+    "ru",
+    "text/html · 125 B",
+  );
+  const visible = html.replace(/<details[^>]*>[^]*?<\/details>/g, "");
+  expect(title(html)).toContain("Чтение веб-страницы");
+  expect(visible).toContain("GET https://example.org/find");
+  expect(visible).toContain("Поиск · сводка расходов");
+  expect(visible).toContain("text/html · 125 байт");
+  expect(html).toContain("В истории доступна только сводка");
+  expect(html).not.toContain("HIDDEN_DETAILS");
+  expect(html).not.toContain('href="https://example.org');
+});
+it("показывает фактическую схему HTTP и текст страницы без активной разметки", async () => {
+  const html = await render(
+    "read_public_web",
+    {
+      method: "GET",
+      url: "http://example.org/doc",
+      userActivity: {
+        response: "Данные <i>только текст</i>",
+        originalBytes: 39,
+      },
+    },
+    "ru",
+    "text/html · 88 B",
+  );
+  expect(html).toContain("GET http://example.org/doc");
+  expect(html).not.toContain("В истории доступна только сводка");
+  expect(html).toContain("Данные &lt;i&gt;только текст&lt;/i&gt;");
+  expect(html).not.toContain('href="http://example.org');
+});
+
+it("скрывает недопустимые параметры и произвольный ответ для веб-чтения", async () => {
+  const html = await render(
+    "read_public_web",
+    {
+      method: "GET",
+      url: "https://example.org/find?token=NOT_FOR_OUTPUT",
+      search: "NOT_FOR_OUTPUT",
+    },
+    "en",
+    "PUBLIC_WEB_DENIED",
+    "FAILED",
+  );
+  expect(html).toContain("Access policy denied this request.");
+  for (const locale of ["ru", "en"] as const) {
+    const code = "PUBLIC_WEB_TEXT_TOO_LARGE";
+    const oversized = await render(
+      "read_public_web",
+      { method: "GET", userActivity: { error: code } },
+      locale,
+      code,
+      "FAILED",
+    );
+    expect(oversized).toContain(locale === "ru" ? "32 КиБ" : "32 KiB");
+    expect(oversized).not.toContain(code);
+  }
+  expect(html).not.toContain("NOT_FOR_OUTPUT");
+  const malformed = await render(
+    "read_public_web",
+    { method: "GET", url: "https://example.org/" },
+    "ru",
+    "NOT_FOR_OUTPUT",
+  );
+  expect(malformed).not.toContain("NOT_FOR_OUTPUT");
+});
+
+describe("Проверенные действия сотрудника в обычной переписке", () => {
+  const execution = {
+    runRef: "run_activity",
+    nodeRef: "nod_activity",
+    turnRef: "trn_activity",
+    sessionRef: "ses_activity",
+    turnNumber: 1,
+    attempt: 1,
+  };
+  function activity(
+    id: string,
+    tool: string,
+    safeParameters: Record<string, unknown>,
+    capabilityRef?: string,
+  ): RunActivityItem {
+    return {
+      id,
+      kind: "tool",
+      actor: "Сотрудник",
+      historical: false,
+      eventType: "TOOL_CALL_RECORDED",
+      messageKind: "TOOL_CALL",
+      occurredAt: "2026-12-17T12:05:00Z",
+      execution,
+      toolCall: {
+        ref: id,
+        tool,
+        revision: 2,
+        state: "SUCCEEDED",
+        durationMs: 345,
+        safeParameters,
+        capabilityRef,
+        safeResult: capabilityRef
+          ? JSON.stringify({
+              version: 1,
+              invocationRef: "inv_fixture123",
+              state: "SUCCEEDED",
+              inputSHA256: "b".repeat(64),
+            })
+          : "COMPLETED",
+      },
+    };
+  }
+  function search(key: string, fields: Record<string, unknown>) {
+    return activity(
+      "tcl_" + key,
+      "invoke_integration",
+      {
+        capability_key: key,
+        connection_ref: "icn_fixture123",
+        searchActivity: {
+          grantVersion: "1",
+          connectionVersion: "2",
+          ...fields,
+        },
+      },
+      key,
+    );
+  }
+  function workspace(tool: string, fields: Record<string, unknown>) {
+    return activity("tcl_" + tool, "CODEX_DYNAMIC_TOOL", {
+      namespace: "workspace",
+      tool,
+      argument_count: 4,
+      argument_shape: "OBJECT",
+      workspaceActivity: fields,
+    });
+  }
+  async function chat(items: RunActivityItem[]) {
+    return renderToString(
+      createSSRApp({
+        render: () =>
+          h(RunTranscript, {
+            items,
+            conversation: true,
+            debug: false,
+            activeItemId: null,
+          }),
+      }).use(i18n),
+    );
+  }
+  it("не меняет размер группы и не показывает технические поля до подтверждения доступа", async () => {
+    const calls = [
+      "delegate_agent",
+      "get_workspace_policy",
+      "get_execution_snapshot",
+      "propose_run_metadata",
+    ].map((tool) =>
+      activity("tcl_" + tool, tool, {
+        activityRefreshing: true,
+        previous: "NEVER",
+      }),
+    );
+    const html = await chat(calls);
+    expect(html).toContain("Вызовы инструментов: 4");
+    expect(html).toContain("Подробности скрыты до подтверждения доступа");
+    expect(html).not.toMatch(/NEVER|activityRefreshing/);
+  });
+  it("объясняет ошибки интеграции и терминала без кодов производителя", async () => {
+    const html = await chat([
+      activity("tcl_search", "invoke_integration", {
+        userActivity: { error: "INTEGRATION_RESPONSE_INVALID" },
+      }),
+      activity("tcl_shell", "CODEX_DYNAMIC_TOOL", {
+        userActivity: { error: "managed workspace command is unavailable" },
+      }),
+      activity("tcl_archive", "CODEX_DYNAMIC_TOOL", {
+        userActivity: {
+          error:
+            "Installation failed. Some archive URLs were blocked. Check the additional archive domains and web permissions.",
+        },
+      }),
+      activity("tcl_package", "CODEX_DYNAMIC_TOOL", {
+        userActivity: {
+          error:
+            "Installation failed. Check the package version, registry access and dependencies.",
+        },
+      }),
+    ]);
+    expect(html).toContain("Интеграция вернула некорректный ответ");
+    expect(html).toContain("Команда недоступна");
+    expect(html).toContain("дополнительные домены архивов");
+    expect(html).toContain("версию пакета, доступ к реестру");
+    expect(html).not.toMatch(
+      /INTEGRATION_RESPONSE_INVALID|managed workspace command|Installation failed/,
+    );
+  });
+  it("показывает вывод, ошибки и полученный текст как текст без отладки", async () => {
+    const command = workspace("run_workspace_tool", { exitCode: 7 });
+    if (!command.toolCall) throw new Error("Missing synthetic call");
+    command.toolCall.safeParameters.userActivity = {
+      request: "python3 -c print(42) · work/docs",
+      stdout: "42",
+      stderr: "warning on line 3",
+      truncated: true,
+    };
+    const html = await chat([
+      command,
+      activity("tcl_read", "read_public_web", {
+        method: "GET",
+        url: "https://example.org/news",
+        userActivity: { response: "<script>blocked()</script>" },
+      }),
+      activity("tcl_delegate", "delegate_agent", {
+        userActivity: {
+          request: "Подготовить отчёт",
+          response: "Передано",
+          error: "Bearer NEVER",
+        },
+      }),
+    ]);
+    for (const text of [
+      "python3 -c print(42)",
+      "stdout",
+      "stderr",
+      "warning on line 3",
+      "Показана только часть ответа",
+      "&lt;script&gt;blocked()",
+      "Подготовить отчёт",
+      "Передано",
+    ])
+      expect(html).toContain(text);
+    expect(html).toContain("Часть данных скрыта");
+    expect(html).not.toMatch(/<script>|NEVER|userActivity/);
+  });
+  it("отличает скрытое при сохранении значение от пустого и не предлагает копировать одну маску", async () => {
+    const masked = await chat([
+      activity("tcl_read", "read_public_web", {
+        method: "GET",
+        url: "https://example.org/news",
+        userActivity: { response: "•••", originalBytes: 3500 },
+      }),
+    ]);
+    expect(masked).toContain("Содержимое скрыто при сохранении истории");
+    expect(masked).not.toContain("Копировать");
+    expect(masked).not.toContain("Ответ инструмента не сохранён");
+    const mixed = await chat([
+      activity("tcl_cmd", "CODEX_DYNAMIC_TOOL", {
+        userActivity: { stdout: "start\n•••\nend", stderr: "" },
+      }),
+    ]);
+    expect(mixed).toContain("Часть данных скрыта");
+    expect(mixed).toContain("start\n•••\nend");
+    expect(mixed).toContain("Копировать");
+    expect(mixed).toContain("stderr\nПусто");
+  });
+  it("показывает доступные источники до обрезанного JSON и позволяет скопировать их отдельно", async () => {
+    const item = search("op.4561657f86a58366", {
+      search: "Протокол HTTP",
+      resultCount: 2,
+      sources: [{ url: "https://example.org/article", engine: "yandex" }],
+    });
+    if (!item.toolCall) throw new Error("Missing synthetic call");
+    item.toolCall.safeParameters.userActivity = {
+      request: '{"q":"HTTP"}',
+      response: '[{"title":"fragment',
+      truncated: true,
+      originalBytes: 5080,
+    };
+    const html = await chat([item]);
+    expect(html).toContain("Доступно ссылок: 1 из 2");
+    expect(html).toContain("Скопировать сводку поиска");
+    expect(html).toContain("Сохранённый фрагмент ответа");
+    expect(html).toContain("fragment");
+    expect(html.indexOf("https://example.org/article")).toBeLessThan(
+      html.indexOf("fragment"),
+    );
+    expect(html).not.toContain('href="https://example.org');
+    item.toolCall.safeParameters.activityRestricted = true;
+    const restricted = await chat([item]);
+    expect(restricted).not.toMatch(
+      /fragment|example\.org|Протокол HTTP|Скопировать сводку поиска/,
+    );
+  });
+  it("оставляет действия и параметры внутри раскрытия даже при группировке", async () => {
+    const html = await chat([
+      search("op.4561657f86a58366", {
+        search: "Что такое орбита",
+        engines: "bing",
+        language: "ru-RU",
+        page: 1,
+        format: "json",
+        resultCount: 12,
+        unresponsiveCount: 1,
+        sources: [
+          {
+            url: "https://example.org/article",
+            engine: "bing",
+            snippet: "NEVER",
+          },
+          { url: "https://example.org/?token=NEVER" },
+          ...Array.from({ length: 6 }, (_, index) => ({
+            url: `https://example.org/item-${String(index)}`,
+          })),
+        ],
+      }),
+      search("op.52f7ff1b17fb2b34", {
+        url: "https://example.org/article",
+        format: "raw",
+        bytes: 711,
+        markdown: "NEVER",
+      }),
+      workspace("run_workspace_tool", {
+        command: "python3",
+        argv: ["convert.py", "image.png", "…"],
+        directory: "work/docs",
+        timeoutSeconds: 40,
+        exitCode: 0,
+        outputBytes: 516,
+        truncated: true,
+        output: "NEVER",
+      }),
+      workspace("write_workspace_file", {
+        sourcePath: "work/table.csv",
+        path: "outbox/table.csv",
+        status: "STAGED",
+        text: "NEVER",
+      }),
+      workspace("read_workspace_file", {
+        path: "work/test.txt",
+        offsetBytes: 5,
+        bytes: 46,
+        more: true,
+      }),
+      workspace("list_workspace_files", {
+        path: "work/test",
+        files: 2,
+        more: false,
+      }),
+    ]);
+    expect(html).toContain("run-transcript__tool-group");
+    for (const expected of [
+      "Что такое орбита",
+      "Bing · ru-RU · Страница 1 · JSON",
+      "Результаты · 12",
+      "Не ответили поисковые системы · 1",
+      "Bing · https://example.org/article",
+      "https://example.org/item-5",
+      "Доступно ссылок: 7 из 12",
+      "Чтение страницы через Crawl4AI",
+      "GET https://example.org/article",
+      "Markdown · 711 байт",
+      "python3 convert.py image.png …",
+      "Рабочая папка · work/docs",
+      "Лимит времени · 40 с",
+      "Код завершения · 0",
+      "Вывод · 516 байт · сокращён",
+      "work/table.csv → outbox/table.csv",
+      "Подготовлено к публикации",
+      "Смещение · 5 байт",
+      "46 байт",
+      "Есть продолжение",
+      "Записи · 2",
+      "345",
+    ])
+      expect(html).toContain(expected);
+    expect(html).not.toMatch(
+      /NEVER|href="https:\/\/example.org|inputSHA256|searchActivity|workspaceActivity|<details\b[^>]*\bopen\b/,
+    );
+  });
+  it("не выводит контекст другого инструмента, старые параметры, секреты и ложное завершение", async () => {
+    const current = workspace("run_workspace_tool", {
+      command: "bash",
+      argv: ["-lc", "--token=NEVER"],
+      directory: "work/.env",
+      exitCode: 0,
+      outputBytes: 50,
+    });
+    if (!current.toolCall) throw new Error("Missing synthetic tool");
+    Object.assign(current.toolCall, {
+      revision: 1,
+      state: "RUNNING",
+      safeResult: "",
+    });
+    const html = await chat([
+      current,
+      search("op.52f7ff1b17fb2b34", {
+        url: "https://example.org/?token=NEVER",
+        secret: "NEVER",
+      }),
+      search("unknown", { search: "NEVER" }),
+      activity("old", "CODEX_DYNAMIC_TOOL", {
+        namespace: "workspace",
+        tool: "write_workspace_file",
+        argument_count: 3,
+        argument_shape: "OBJECT",
+      }),
+    ]);
+    expect(html).toContain("bash -lc …");
+    expect(html).not.toMatch(
+      /NEVER|Код завершения|Вывод ·|\.env|Подготовлено к публикации/,
+    );
+  });
+  it("различает ошибку интеграции, таймаут команды и локальную запись", async () => {
+    const call = search("op.4561657f86a58366", {
+      search: "Погода",
+      error: "INTEGRATION_RATE_LIMITED",
+      resultCount: 13,
+    });
+    const timedOut = workspace("run_workspace_tool", {
+      command: "bash",
+      argv: [],
+      status: "TIMED_OUT",
+      exitCode: -1,
+    });
+    if (!call.toolCall || !timedOut.toolCall)
+      throw new Error("Missing synthetic call");
+    call.toolCall.safeResult = call.toolCall.safeResult.replace(
+      "SUCCEEDED",
+      "FAILED",
+    );
+    Object.assign(timedOut.toolCall, { state: "FAILED", safeResult: "FAILED" });
+    const html = await chat([
+      call,
+      timedOut,
+      workspace("write_workspace_file", { path: "work/notes.txt" }),
+    ]);
+    expect(html).toContain(
+      i18n.global.t("serverMessages.INTEGRATION_RATE_LIMITED"),
+    );
+    expect(html).toContain("Истёк лимит времени");
+    expect(html).toContain("work/notes.txt");
+    expect(html).not.toMatch(
+      /Результаты · 13|Код завершения · -1|Подготовлено к публикации/,
+    );
+  });
+});

@@ -49,13 +49,20 @@ var errExecutor = errors.New("managed workspace command is unavailable")
 // ExecutorRequest — закрытый role-to-executor protocol. Initialization и quiescence принадлежат
 // доверенному lifecycle; model data ограничены аргументами RUN.
 type ExecutorRequest struct {
-	Action         string   `json:"action"`
-	Binding        string   `json:"binding"`
-	Commands       []string `json:"commands,omitempty"`
-	Command        string   `json:"command,omitempty"`
-	Arguments      []string `json:"arguments,omitempty"`
-	Directory      string   `json:"directory,omitempty"`
-	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
+	// PackagePort enables tighter confinement exclusively for a controller-mediated install.
+	// PackagePort включает усиленную изоляцию только для установки через контроллер.
+	PackagePort int `json:"package_port,omitempty"`
+	// CommandLimitSeconds pins a narrower ceiling only on trusted initialization. Zero preserves the existing cap.
+	// CommandLimitSeconds закрепляет сниженный предел только при доверенной инициализации. Ноль сохраняет исходный предел.
+	CommandLimitSeconds int                                       `json:"command_limit_seconds,omitempty"`
+	Policy              *runtimecontract.RuntimeWorkspaceCommands `json:"policy,omitempty"`
+	Action              string                                    `json:"action"`
+	Binding             string                                    `json:"binding"`
+	Commands            []string                                  `json:"commands,omitempty"`
+	Command             string                                    `json:"command,omitempty"`
+	Arguments           []string                                  `json:"arguments,omitempty"`
+	Directory           string                                    `json:"directory,omitempty"`
+	TimeoutSeconds      int                                       `json:"timeout_seconds,omitempty"`
 }
 
 // CommandResult distinguishes observed exit, timeout and unknown outcomes. It never implies
@@ -63,29 +70,64 @@ type ExecutorRequest struct {
 // CommandResult различает observed exit, timeout и unknown outcome. Успех внешнего CI не
 // подразумевается; transport/process uncertainty никогда не вызывает автоматический повтор.
 type CommandResult struct {
+	streams   *commandStreams
 	Status    string `json:"status"`
 	ExitCode  int    `json:"exit_code"`
 	Output    string `json:"output"`
 	Truncated bool   `json:"truncated"`
 }
 
+// commandStreams separates actual file descriptors while sharing the combined output limit.
+// commandStreams разделяет фактические потоки с общим ограничением размера вывода.
+type commandStreams struct {
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
+}
+
+// executorResponse carries stream boundaries only over the local socket, preserving the MCP result.
+// executorResponse передаёт границы потоков только по локальному сокету, сохраняя прежний ответ MCP.
+type executorResponse struct {
+	CommandResult
+	Streams *commandStreams `json:"streams,omitempty"`
+}
+
+// stderrWriter labels child diagnostics before the shared capture lock is taken.
+// stderrWriter помечает диагностику процесса до захвата общей блокировки.
+type stderrWriter struct{ capture *cappedOutput }
+
+// Write retains stderr in the same order as the combined capture.
+// Write сохраняет stderr в том же порядке, что и объединённую запись.
+func (w stderrWriter) Write(value []byte) (int, error) { return w.capture.writeStream(value, true) }
+
 // cappedOutput serializes concurrent stdout/stderr writes and discards overflow without blocking
 // a child on logging. It retains no environment, authentication data or separate durable log.
 // cappedOutput сериализует stdout/stderr и отбрасывает overflow без блокировки child на логах.
 // Environment, auth data и отдельного durable log не хранит.
 type cappedOutput struct {
-	mu        sync.Mutex
-	data      []byte
-	truncated bool
+	stdout, stderr []byte
+	mu             sync.Mutex
+	data           []byte
+	truncated      bool
 }
 
 // Write retains only the bounded prefix and acknowledges all input to avoid pipe-induced retries.
 // Write сохраняет лишь ограниченный префикс и подтверждает весь input без pipe-induced retry.
 func (output *cappedOutput) Write(value []byte) (int, error) {
+	return output.writeStream(value, false)
+}
+
+// writeStream preserves the admitted bytes once per descriptor and once in arrival order.
+// writeStream сохраняет принятые байты по дескриптору и в порядке поступления.
+func (output *cappedOutput) writeStream(value []byte, diagnostic bool) (int, error) {
 	output.mu.Lock()
 	defer output.mu.Unlock()
 	n := min(len(value), maximumCommandOutput-len(output.data))
 	output.data = append(output.data, value[:n]...)
+	if diagnostic {
+		output.stderr = append(output.stderr, value[:n]...)
+	} else {
+		output.stdout = append(output.stdout, value[:n]...)
+	}
 	output.truncated = output.truncated || n < len(value)
 	return len(value), nil
 }
@@ -95,13 +137,15 @@ func (output *cappedOutput) Write(value []byte) (int, error) {
 // commandExecutor сериализует команды и владеет одной immutable initialization. Production
 // instance — PID 1 собственного container PID namespace без credential mounts.
 type commandExecutor struct {
-	mu        sync.Mutex
-	lifecycle context.Context
-	binding   string
-	commands  []string
-	closed    bool
-	cleanup   func() error
-	probe     func(context.Context) error
+	commandLimitSeconds int
+	mu                  sync.Mutex
+	lifecycle           context.Context
+	binding             string
+	commands            []string
+	policy              *runtimecontract.RuntimeWorkspaceCommands
+	closed              bool
+	cleanup             func() error
+	probe               func(context.Context) error
 }
 
 // executorIdentity verifies the private PID-1/UID/GID boundary before any namespace-wide kill.
@@ -228,13 +272,19 @@ func executorHTTPHandler(lifecycle context.Context, executor *commandExecutor, a
 		if r.Context().Err() != nil {
 			return
 		}
-		body, err := json.Marshal(result)
+		body, err := json.Marshal(executorResponse{CommandResult: result, Streams: result.streams})
 		if err != nil {
 			return
 		}
 		body = append(body, '\n')
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		// Defer the final HTTP/1.1 chunk until the handler returns. A fixed length lets
+		// a fast reader close the socket between a successful flush and acknowledgement.
+		// Для QUIESCE последний блок HTTP/1.1 отправляется при выходе из обработчика.
+		// При фиксированной длине клиент может закрыть сокет между Flush и подтверждением.
+		if request.Action != "QUIESCE" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		}
 		if count, err := w.Write(body); err != nil || count != len(body) {
 			return
 		}
@@ -363,7 +413,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "INITIALIZE" {
-		if request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 {
+		if request.PackagePort != 0 || request.CommandLimitSeconds < 0 || request.CommandLimitSeconds > maximumCommandSeconds || !request.Policy.Valid() || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 || len(request.Commands) > 128 || (request.Policy.Expanded() && len(request.Commands) != 0) {
 			return CommandResult{}, errExecutor
 		}
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -374,7 +424,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 				return CommandResult{}, errExecutor
 			}
 		}
-		if executor.binding != "" && (executor.binding != request.Binding || !slices.Equal(executor.commands, request.Commands)) {
+		if executor.binding != "" && (executor.binding != request.Binding || executor.commandLimitSeconds != request.CommandLimitSeconds || !slices.Equal(executor.commands, request.Commands) || !sameCommandPolicy(executor.policy, request.Policy)) {
 			return CommandResult{}, errExecutor
 		}
 		if executor.binding == "" && (executor.probe == nil || executor.probe(ctx) != nil) {
@@ -382,8 +432,15 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 			return CommandResult{}, errExecutor
 		}
 		executor.binding = request.Binding
-		executor.commands = append([]string(nil), request.Commands...)
+		executor.commandLimitSeconds = request.CommandLimitSeconds
+		executor.commands = slices.Clone(request.Commands)
+		if request.Policy != nil {
+			executor.policy = &runtimecontract.RuntimeWorkspaceCommands{Mode: request.Policy.Mode, DeniedCommands: slices.Clone(request.Policy.DeniedCommands)}
+		}
 		return CommandResult{Status: "READY", ExitCode: 0}, nil
+	}
+	if request.CommandLimitSeconds != 0 || request.Policy != nil || len(request.Commands) != 0 {
+		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" && executor.binding == "" {
 		if _, err := hexDigest(request.Binding); err != nil {
@@ -391,11 +448,11 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		}
 		executor.binding = request.Binding
 	}
-	if request.Binding != executor.binding || len(request.Commands) != 0 {
+	if request.Binding != executor.binding {
 		return CommandResult{}, errExecutor
 	}
 	if request.Action == "QUIESCE" {
-		if request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 {
+		if request.PackagePort != 0 || request.Command != "" || len(request.Arguments) != 0 || request.Directory != "" || request.TimeoutSeconds != 0 {
 			return CommandResult{}, errExecutor
 		}
 		executor.closed = true
@@ -404,14 +461,41 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 		}
 		return CommandResult{}, errExecutor
 	}
-	if request.Action != "RUN" || !slices.Contains(executor.commands, request.Command) || !validCommandArguments(request) {
+	if request.Action != "RUN" || executor.commandLimitSeconds > 0 && request.TimeoutSeconds > executor.commandLimitSeconds || !executor.policy.Allows(request.Command, executor.commands) || !validCommandArguments(request) {
 		return CommandResult{}, errExecutor
 	}
+	request.Policy = executor.policy
 	result, err := runCommand(ctx, request, executor.cleanup)
 	if err != nil {
 		executor.closed = true
 	}
 	return result, err
+}
+
+// sameCommandPolicy permits only exact repetition of a trusted initialization.
+// sameCommandPolicy допускает только точный повтор доверенной инициализации.
+func sameCommandPolicy(a, b *runtimecontract.RuntimeWorkspaceCommands) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Mode == b.Mode && slices.Equal(a.DeniedCommands, b.DeniedCommands)
+}
+
+// installedCommand resolves only exact basenames in the immutable image directories.
+// A working-tree script can be invoked as an argument to an admitted interpreter.
+// installedCommand ищет только точное имя в неизменяемых каталогах образа.
+// Скрипт из рабочей области запускается аргументом допустимого интерпретатора.
+func installedCommand(name string) (string, error) {
+	if !runtimecontract.ValidWorkspaceCommandName(name) {
+		return "", errExecutor
+	}
+	for _, dir := range strings.Split(commandSearchPath, ":") {
+		candidate := filepath.Join(dir, name)
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
+	}
+	return "", errExecutor
 }
 
 // commandPath resolves only a registered immutable image tool from its fixed absolute candidates.
@@ -467,10 +551,26 @@ func runCommand(parent context.Context, request ExecutorRequest, cleanup func() 
 // runCommandInWork получает доверенный test/production root, не model-selected absolute path.
 // Изоляции не добавляет; production caller обязан подготовить контейнер без секретов.
 func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot string, cleanup func() error) (CommandResult, error) {
-	executable, err := commandPath(request.Command)
+	lookup := commandPath
+	childArguments := []string{CommandChildMode}
+	if request.Policy.Expanded() {
+		lookup = installedCommand
+		childArguments = append(childArguments, installedCommandFlag)
+	}
+	executable, err := lookup(request.Command)
 	if err != nil {
+		if request.Policy.Expanded() {
+			return CommandResult{Status: "FAILED", ExitCode: 127, Output: "command is not installed"}, nil
+		}
 		return CommandResult{}, err
 	}
+	if request.PackagePort != 0 {
+		if request.PackagePort < 1024 || request.PackagePort > 65535 || request.Command != "python3" && request.Command != "npm" || !strings.HasPrefix(request.Directory, "work/.install-") {
+			return CommandResult{}, errExecutor
+		}
+		childArguments = append(childArguments, packageCommandFlag, strconv.Itoa(request.PackagePort))
+	}
+	childArguments = append(childArguments, request.Command)
 	root, err := unix.Open(workRoot, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return CommandResult{}, errExecutor
@@ -490,14 +590,17 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, request.Arguments...)
 	if workRoot == runtimecontract.RuntimeWorkspaceWorkingRoot {
-		command = exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", append([]string{CommandChildMode, request.Command}, request.Arguments...)...)
+		command = exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", append(childArguments, request.Arguments...)...)
 	}
-	command.Env = commandEnvironment()
+	command.Env = commandEnvironment(request.Policy.Expanded())
+	if request.PackagePort != 0 {
+		command.Env = packageEnvironment()
+	}
 	command.Dir = "/proc/self/fd/" + strconv.Itoa(int(cwd.Fd()))
 	command.Stdin = bytes.NewReader(nil)
 	output := &cappedOutput{}
 	command.Stdout = output
-	command.Stderr = output
+	command.Stderr = stderrWriter{capture: output}
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	command.WaitDelay = 2 * time.Second
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
@@ -508,7 +611,28 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	if cleanup() != nil {
 		return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
 	}
-	result := CommandResult{Status: "SUCCEEDED", ExitCode: 0, Output: strings.ToValidUTF8(string(output.data), "�"), Truncated: output.truncated}
+	if request.PackagePort != 0 {
+		// Remove scratch files as their creator before returning the writer fence.
+		// Удаляем временные файлы от имени их создателя до возвращения блокировки записи.
+		staging, openErr := os.OpenRoot(command.Dir)
+		if openErr != nil {
+			return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+		}
+		defer staging.Close()
+		if staging.RemoveAll("temp") != nil {
+			return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+		}
+		if err != nil || ctx.Err() != nil {
+			if staging.RemoveAll("modules") != nil {
+				return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+			}
+		} else if request.Command == "npm" {
+			if removeErr := staging.Remove("modules/node_modules/.package-lock.json"); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return CommandResult{Status: "UNKNOWN", ExitCode: -1}, errExecutor
+			}
+		}
+	}
+	result := CommandResult{streams: &commandStreams{Stdout: strings.ToValidUTF8(string(output.stdout), "�"), Stderr: strings.ToValidUTF8(string(output.stderr), "�")}, Status: "SUCCEEDED", ExitCode: 0, Output: strings.ToValidUTF8(string(output.data), "�"), Truncated: output.truncated}
 	if ctx.Err() != nil {
 		result.Status = "TIMED_OUT"
 		if errors.Is(parent.Err(), context.Canceled) {
@@ -548,7 +672,7 @@ func probeExecutorSandbox(parent context.Context) error {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "/usr/local/bin/kodex-agent-runner", CommandChildMode, "--sandbox-probe")
-	command.Env = commandEnvironment()
+	command.Env = commandEnvironment(false)
 	command.Dir = runtimecontract.RuntimeWorkspaceWorkingRoot
 	command.Stdin = bytes.NewReader(nil)
 	command.Stdout = io.Discard

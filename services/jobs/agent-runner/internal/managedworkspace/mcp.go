@@ -19,6 +19,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 )
 
 // Closed checkout log fields expose no request, filesystem or provider bytes.
@@ -54,27 +55,35 @@ type RecordCall func(context.Context, runtimecontract.NativeToolCall) error
 // Handler обслуживает отдельный явный local MCP catalog и сериализует допущенные filesystem
 // и command operations. Свежая owner policy проверяется до и после каждой операции.
 type Handler struct {
-	logger    *slog.Logger
-	store     *fileStore
-	owner     OwnerCall
-	execute   ExecutorCall
-	record    RecordCall
-	gate      chan struct{}
-	closed    atomic.Bool
-	quiescent atomic.Bool
-	calls     sync.Mutex
-	pending   map[string]context.CancelFunc
+	logger      *slog.Logger
+	store       *fileStore
+	owner       OwnerCall
+	execute     ExecutorCall
+	openWebFile WebFileCall
+	record      RecordCall
+	gate        chan struct{}
+	closed      atomic.Bool
+	quiescent   atomic.Bool
+	calls       sync.Mutex
+	pending     map[string]context.CancelFunc
 }
 
 // NewHandler requires the trusted role UID, complete opted-in immutable turn and explicit runtime
 // logger. It creates no directory, reads no credential and executes no command.
 // NewHandler требует trusted role UID, полный opted-in immutable turn и явный runtime logger.
 // Каталогов не создаёт, credentials не читает и команд не запускает.
-func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger) (*Handler, error) {
-	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) || input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil || (len(input.EnvironmentTools) > 0 && execute == nil) {
+func NewHandler(input runtimecontract.RunnerInput, owner OwnerCall, execute ExecutorCall, record RecordCall, logger *slog.Logger, openWebFile WebFileCall) (*Handler, error) {
+	if os.Geteuid() != 10001 || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) ||
+		input.WorkspaceRoot != runtimecontract.RuntimeWorkspaceRoot || owner == nil || record == nil || logger == nil ||
+		(runtimecontract.RuntimeWorkspaceExecutorAvailable(input) && execute == nil) ||
+		(runtimecontract.RuntimeWebDownloadAvailable(input) && openWebFile == nil) {
 		return nil, errFiles
 	}
-	return &Handler{logger: logger, store: &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000}, owner: owner, execute: execute, record: record, gate: make(chan struct{}, 1)}, nil
+	return &Handler{
+		logger: logger,
+		store:  &fileStore{input: input, root: input.WorkspaceRoot, runnerUID: 10001, writerUID: 10002, group: 29000},
+		owner:  owner, execute: execute, openWebFile: openWebFile, record: record, gate: make(chan struct{}, 1),
+	}, nil
 }
 
 // authorize verifies the current own policy through the owner, including exact input binding
@@ -85,6 +94,23 @@ func (handler *Handler) authorize(ctx context.Context, id string) error {
 	result, err := handler.owner(ctx, id, runtimecontract.WorkspacePolicyTool, map[string]any{})
 	if err != nil || result["profile"] != "managed-workspace-v1" || result["input_digest"] != handler.store.input.InputDigest {
 		return errFiles
+	}
+	if p := handler.store.input.EnvironmentPolicy.Resources.WorkspacePermissions; p != nil || result["permissions"] != nil {
+		if p == nil {
+			return errFiles
+		}
+		raw, err := json.Marshal(result["permissions"])
+		var observed map[string]any
+		if err != nil || internalrpcauth.DecodeStrictJSON(raw, &observed) != nil || len(observed) != 6 || observed["read"] != p.Read || observed["create"] != p.Create || observed["update"] != p.Update || observed["remove"] != p.Remove || observed["publish_files"] != p.PublishFiles || observed["publish_folders"] != p.PublishFolders {
+			return errFiles
+		}
+	}
+	if policy := handler.store.input.EnvironmentPolicy.Resources.WorkspaceCommands; policy != nil || result["command_policy"] != nil {
+		raw, err := json.Marshal(result["command_policy"])
+		var observed runtimecontract.RuntimeWorkspaceCommands
+		if err != nil || internalrpcauth.DecodeStrictJSON(raw, &observed) != nil || !sameCommandPolicy(policy, &observed) {
+			return errFiles
+		}
 	}
 	raw, err := json.Marshal(result["tools"])
 	var tools []string
@@ -114,7 +140,7 @@ func (handler *Handler) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return errExecutor
 	}
-	if len(handler.store.input.EnvironmentTools) == 0 {
+	if !runtimecontract.RuntimeWorkspaceExecutorAvailable(handler.store.input) {
 		handler.quiescent.Store(true)
 		return nil
 	}
@@ -223,7 +249,7 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid workspace MCP id", http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds)*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, handler.store.input.EnvironmentPolicy.Resources.ToolSeconds))
 		handler.calls.Lock()
 		if handler.pending == nil {
 			handler.pending = map[string]context.CancelFunc{}
@@ -245,8 +271,16 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				failure := checkoutDiagnostic(callErr)
 				message = failure.Error()
 				handler.logger.WarnContext(ctx, checkoutFailureMessage, checkoutStageKey, failure.stage(), checkoutCodeKey, failure.label())
+			} else if errors.Is(callErr, filetransfer.ErrDownloadDenied) {
+				message = filetransfer.ErrDownloadDenied.Error()
+			} else if errors.Is(callErr, filetransfer.ErrDownloadContent) {
+				message = filetransfer.ErrDownloadContent.Error()
 			} else if errors.Is(callErr, errReadRange) {
 				message = errReadRange.Error()
+			} else if errors.Is(callErr, errPackageArchiveDenied) {
+				message = errPackageArchiveDenied.Error()
+			} else if errors.Is(callErr, errPackageInstall) {
+				message = errPackageInstall.Error()
 			}
 			result = map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": message}}}
 		} else {
@@ -283,11 +317,23 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	if handler.closed.Load() || handler.authorize(ctx, id+"-before") != nil {
 		return nil, errFiles
 	}
-	call := runtimecontract.NativeToolCall{CallID: id, Revision: 1, Kind: runtimecontract.NativeToolKindDynamicTool, State: runtimecontract.NativeToolStateRunning,
-		SafeParameters: map[string]any{"namespace": "workspace", "tool": name, "argument_count": argumentCount, "argument_shape": "OBJECT"}}
+	call := runtimecontract.NativeToolCall{CallID: id, Revision: 1, Kind: runtimecontract.NativeToolKindDynamicTool, State: runtimecontract.NativeToolStateRunning}
+	call.SafeParameters = workspaceActivity(name, argumentCount, arguments, nil, nil)
 	if handler.record(ctx, call) != nil {
 		return nil, errFiles
 	}
+	var pendingFile pendingDownload
+	defer func() {
+		if pendingFile.lock != nil {
+			if ctx.Err() != nil || handler.closed.Load() {
+				value, resultErr = nil, errFiles
+			}
+			if !pendingFile.finish(resultErr == nil) {
+				handler.closed.Store(true)
+				value, resultErr = nil, errFiles
+			}
+		}
+	}()
 	started := time.Now()
 	defer func() {
 		call.Revision = 2
@@ -302,6 +348,7 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			call.SafeResult = runtimecontract.NativeToolResultCompleted
 		}
 		call.DurationMS = time.Since(started).Milliseconds()
+		call.SafeParameters = workspaceActivity(name, argumentCount, arguments, value, resultErr)
 		terminal, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		if err := handler.record(terminal, call); err != nil {
@@ -345,18 +392,55 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errReadRange
 		}
 		result, err = handler.store.read(ctx, params.Path, params.Offset, maximum)
-	case runtimecontract.WorkspaceToolWrite:
+	case runtimecontract.WorkspaceToolMkdir, runtimecontract.WorkspaceToolRemove:
 		var params struct {
 			Path     string `json:"path"`
-			Text     string `json:"text"`
 			Expected string `json:"expected_sha256"`
 		}
 		if internalrpcauth.DecodeStrictJSON(arguments, &params) != nil {
 			return nil, errFiles
 		}
+		err = handler.changeEntry(ctx, id, name, params.Path, params.Expected)
+		result = map[string]any{"path": params.Path}
+	case runtimecontract.WorkspaceToolDownload:
+		var params struct {
+			Path string `json:"path"`
+			URL  string `json:"url"`
+		}
+		if argumentCount != 2 || internalrpcauth.DecodeStrictJSON(arguments, &params) != nil {
+			return nil, errFiles
+		}
 		var digest string
-		digest, err = handler.store.write(ctx, params.Path, params.Text, params.Expected)
-		result = map[string]any{"sha256": digest}
+		digest, err = handler.download(ctx, id, params.Path, params.URL, &pendingFile)
+		result = map[string]any{"sha256": digest, "size_bytes": pendingFile.identity.Size}
+	case runtimecontract.WorkspaceToolWrite:
+		var params struct {
+			Path        string  `json:"path"`
+			Text        *string `json:"text"`
+			Source      *string `json:"source_path"`
+			Explanation string  `json:"explanation"`
+			Expected    string  `json:"expected_sha256"`
+		}
+		if internalrpcauth.DecodeStrictJSON(arguments, &params) != nil {
+			return nil, errFiles
+		}
+		var digest string
+		if (params.Text == nil) == (params.Source == nil) {
+			return nil, errFiles
+		}
+		if params.Source != nil {
+			digest, err = handler.store.stageResult(ctx, *params.Source, params.Path, params.Expected, params.Explanation)
+		} else {
+			digest, err = handler.store.write(ctx, params.Path, *params.Text, params.Expected)
+		}
+		receipt := map[string]any{"sha256": digest}
+		if params.Source != nil {
+			receipt["staged_path"] = params.Path
+			receipt["status"] = "STAGED"
+		}
+		result = receipt
+	case runtimecontract.WorkspaceToolInstall:
+		result, err = handler.install(ctx, id, arguments)
 	case runtimecontract.WorkspaceToolExecute:
 		var params struct {
 			Command   string   `json:"command"`
@@ -368,7 +452,7 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 			return nil, errExecutor
 		}
 		request := ExecutorRequest{Action: "RUN", Binding: handler.store.input.InputDigest, Command: params.Command, Arguments: params.Arguments, Directory: params.Directory, TimeoutSeconds: params.Timeout}
-		if !validCommandArguments(request) {
+		if !validCommandArguments(request) || request.TimeoutSeconds > handler.store.input.EnvironmentPolicy.Resources.CommandTimeoutSeconds() {
 			return nil, errExecutor
 		}
 		commandResult, commandErr := handler.execute(ctx, request)
@@ -416,14 +500,22 @@ func (handler *Handler) Ready(ctx context.Context) error {
 	}
 	work.Close()
 	lock.Close()
-	if len(handler.store.input.EnvironmentTools) == 0 {
+	if !runtimecontract.RuntimeWorkspaceExecutorAvailable(handler.store.input) {
 		return nil
 	}
-	commands := make([]string, 0, len(handler.store.input.EnvironmentTools))
-	for _, tool := range handler.store.input.EnvironmentTools {
-		commands = append(commands, tool.Command)
+	policy := handler.store.input.EnvironmentPolicy.Resources.WorkspaceCommands
+	var commands []string
+	if !policy.Expanded() {
+		commands = runtimecontract.RuntimeWorkspaceSelectedCommands(handler.store.input)
 	}
-	result, err := handler.execute(ctx, ExecutorRequest{Action: "INITIALIZE", Binding: handler.store.input.InputDigest, Commands: commands})
+	init := ExecutorRequest{Action: "INITIALIZE", Binding: handler.store.input.InputDigest, Commands: commands, Policy: policy}
+	if limit := handler.store.input.EnvironmentPolicy.Resources.CommandTimeoutSeconds(); limit < maximumCommandSeconds {
+		if limit < 1 {
+			return errExecutor
+		}
+		init.CommandLimitSeconds = limit
+	}
+	result, err := handler.execute(ctx, init)
 	if err != nil || result.Status != "READY" {
 		return errExecutor
 	}

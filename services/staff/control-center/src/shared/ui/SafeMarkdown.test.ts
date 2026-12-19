@@ -79,6 +79,16 @@ describe("SafeMarkdown", () => {
     },
   );
 
+  it("сужает номер, артикул и сумму, сохраняя перенос длинного описания", async () => {
+    const html = await render(
+      "| № | Артикул | Цена | Описание |\n| --- | --- | --- | --- |\n| 1 | **ТЕСТ** 25 | 1 200,50 | Длинное название позиции в первом столбце отчёта |",
+    );
+    expect(html.match(/<th [^>]*markdown-table-compact/g)).toHaveLength(4);
+    expect(html.match(/<td [^>]*markdown-table-compact/g)).toHaveLength(3);
+    expect(html).toContain("Длинное название позиции");
+    expect(html).toContain("1 200,50");
+  });
+
   it("сохраняет читаемые колонки и полный текст в локально прокручиваемой таблице", async () => {
     const longText =
       "Подробное описание результата проверки без усечения ".repeat(12);

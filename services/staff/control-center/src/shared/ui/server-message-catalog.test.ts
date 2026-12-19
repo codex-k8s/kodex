@@ -34,6 +34,28 @@ function closedCases(path: string, functionName: string): string[] {
 
 describe("полнота закрытого реестра server tokens", () => {
   it.each([
+    ["ru", "Изменены лимиты файлов", "отсутствует обязательный результат"],
+    ["en", "File limits updated", "a required result is missing"],
+  ] as const)(
+    "переводит действие аудита, сводку и отказ обязательного результата в %s",
+    (locale, expected, missingResult) => {
+      const key = serverMessageKey("i18n:SET_FILE_LIMITS");
+      expect(key).toBe("serverMessages.SET_FILE_LIMITS");
+      expect(i18n.global.t(key ?? "", {}, { locale })).toBe(expected);
+      expect(
+        i18n.global.t("audit.actionValue.SET_FILE_LIMITS", {}, { locale }),
+      ).toBe(expected);
+      expect(
+        i18n.global.t(
+          "decisions.workflowRecovery.reasons.MISSING_RESULT",
+          {},
+          { locale },
+        ),
+      ).toBe(missingResult);
+    },
+  );
+
+  it.each([
     [
       "ru",
       "KUBERNETES_TOOL_STOPPED",

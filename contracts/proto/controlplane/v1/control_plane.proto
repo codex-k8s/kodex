@@ -98,6 +98,7 @@ service PlatformQueryService {
   rpc GetMattermostSubscription(GetMattermostSubscriptionRequest) returns (GetMattermostSubscriptionResponse);
   rpc GetPersonalTelegramDestination(GetPersonalTelegramDestinationRequest) returns (GetPersonalTelegramDestinationResponse);
   rpc ListInteractionDeliveries(ListInteractionDeliveriesRequest) returns (ListInteractionDeliveriesResponse);
+  rpc ListSearchServices(ListSearchServicesRequest) returns (ListSearchServicesResponse);
   rpc GetAdministration(GetAdministrationRequest) returns (GetAdministrationResponse);
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
   rpc GetAgentRuntimeConfiguration(GetAgentRuntimeConfigurationRequest) returns (GetAgentRuntimeConfigurationResponse);
@@ -341,6 +342,7 @@ service PlatformCommandService {
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
   rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
+  rpc SetSearchService(SetSearchServiceRequest) returns (SetSearchServiceResponse);
   rpc SetArtifactScanning(SetArtifactScanningRequest) returns (SetArtifactScanningResponse);
 }
 
@@ -444,7 +446,7 @@ service RuntimeWorkService {
   rpc RecordSessionDelivery(RecordSessionDeliveryRequest) returns (RecordSessionDeliveryResponse);
   rpc ReportExecutionProgress(ReportExecutionProgressRequest) returns (ReportExecutionProgressResponse);
   rpc CommitProviderCredentialRefresh(CommitProviderCredentialRefreshRequest) returns (CommitProviderCredentialRefreshResponse);
-  rpc CompleteExecution(CompleteExecutionRequest) returns (CompleteExecutionResponse);
+  rpc CompleteExecution(stream CompleteExecutionRequest) returns (CompleteExecutionResponse);
   // Сохраняет только exact writer BIND либо past quiescence fact. Terminal ACK
   // не создаёт grant, RuntimeRevision, run transition или новую generation.
   rpc ObserveWorkspace(ObserveWorkspaceRequest) returns (ObserveWorkspaceResponse);
@@ -991,6 +993,9 @@ message Agent {
   AgentAvatar avatar = 22;
   AgentInstructionsBinding instruction_binding = 23;
   string current_run_ref = 24;
+  int32 file_size_limit_mib = 25;
+  reserved 26;
+  reserved "delivery_size_limit_mib";
 }
 
 message AgentInstructionsBinding {
@@ -1401,6 +1406,8 @@ message RunEvent {
   optional string integration_invocation_ref = 26;
   ModelMeasurement model_measurement = 27;
   ModelCostEstimate model_cost_estimate = 28;
+  // Необязательный срок текущей стадии для отображения в истории.
+  RunStageTiming stage_timing = 29;
 }
 
 // Оценка учтённых токенов вычисляется владельцем по закреплённому тарифу, отдельно от списаний.
@@ -1640,6 +1647,8 @@ message Artifact {
   google.protobuf.Timestamp purge_after = 19;
   string current_revision_ref = 20;
   KubernetesArtifactCaptureOrigin capture_origin = 21;
+  // Имена папок результата относительно workspace/results.
+  string folder_path = 22;
 }
 
 // Неизменяемая версия тела стабильного логического Artifact.
@@ -2273,6 +2282,7 @@ message AdministrationState {
   ReleaseUpdateStatus release_update = 9;
   MaintenanceState maintenance = 10;
   ArtifactScanningSettings artifact_scanning = 11;
+  FileLimits file_limits = 12;
 }
 
 message GetBootstrapStateRequest {}
@@ -2914,6 +2924,9 @@ message CreateAgentRequest {
   string runtime_ref = 7;
   string initial_instructions = 8;
   string role_definition_ref = 9;
+  optional int32 file_size_limit_mib = 10;
+  reserved 11;
+  reserved "delivery_size_limit_mib";
 }
 message CreateAgentResponse {
   Agent agent = 1;
@@ -2927,6 +2940,9 @@ message UpdateAgentRequest {
   string avatar_url = 6;
   string runtime_ref = 7;
   string role_definition_ref = 8;
+  optional int32 file_size_limit_mib = 9;
+  reserved 10;
+  reserved "delivery_size_limit_mib";
 }
 message UpdateAgentResponse {
   Agent agent = 1;
@@ -3085,6 +3101,8 @@ message LogicalWork {
   RunSource source = 9;
   google.protobuf.Timestamp last_used_at = 10;
   repeated LogicalWorkSession sessions = 11;
+  // Самый ранний доступный незавершённый корень в порядке execution_root_refs.
+  string earliest_active_root_ref = 12;
 }
 message LogicalWorkSession {
   string session_ref = 1;
@@ -4610,6 +4628,8 @@ message ClaimExecutionRequest {
   string image_preparation_fence = 6;
   // Контроллер передаёт ссылку прежней подготовки для подтверждения её отмены или замены.
   string previous_image_preparation_ref = 7;
+  // Контроллер различает отсутствие размещения и отказ при загрузке.
+  bool image_preparation_scheduling = 8;
 }
 message ClaimedExecution {
   Run run = 1;
@@ -4656,6 +4676,9 @@ message RuntimeImagePreparation {
   string role_runtime_contract_sha256 = 18;
   string input_digest = 19;
   string profile = 20;
+  int64 image_preparation_seconds = 21;
+  // Остаток при выдаче проверки до назначения Pod. Ноль означает старый профиль.
+  int64 active_budget_seconds = 22;
 }
 
 enum RuntimeImagePreparationFailure {
@@ -4665,6 +4688,8 @@ enum RuntimeImagePreparationFailure {
   RUNTIME_IMAGE_PREPARATION_FAILURE_NODE_CHANGED = 3;
   RUNTIME_IMAGE_PREPARATION_FAILURE_DEADLINE_EXCEEDED = 4;
   RUNTIME_IMAGE_PREPARATION_FAILURE_WORKSPACE_UNAVAILABLE = 5;
+  // Временная нехватка ресурсов до назначения Pod. Выполнение не начато.
+  RUNTIME_IMAGE_PREPARATION_FAILURE_SCHEDULING_BLOCKED = 6;
 }
 
 message RuntimeImagePreparationObservation {
@@ -4690,11 +4715,18 @@ message ReadExecutionArtifactResponse {
   Artifact artifact = 1;
   bytes content = 2;
 }
+message SessionDeliveryArtifactBinding {
+  string delivery_ref = 1;
+  string claim_token = 2;
+  string native_id = 3;
+  SessionDeliveryAttachment attachment = 4;
+}
 message StreamExecutionArtifactRequest {
   string lease_ref = 1;
   string fence = 2;
   int64 generation = 3;
   string artifact_ref = 4;
+  SessionDeliveryArtifactBinding delivery = 5;
 }
 message StreamExecutionArtifactResponse {
   oneof part {
@@ -4725,6 +4757,8 @@ message ReportExecutionProgressRequest {
   ProviderFinancialObservation financial = 6;
   ModelMeasurement model_measurement = 7;
   ModelInputChunk model_input = 8;
+  // Срок действующего таймера контроллера только для служебных кодов запуска и выполнения.
+  google.protobuf.Timestamp stage_deadline_at = 9;
 }
 // Одна часть санитаризованного входа. Привязка lease разрешается владельцем.
 message ModelInputChunk {
@@ -4748,10 +4782,12 @@ message CompletedArtifactInput {
   string file_name = 1;
   string media_type = 2;
   int64 size_bytes = 3;
-  bytes content = 4;
+  reserved 4;
+  reserved "content";
   string sha256 = 5;
+  string folder_path = 6;
 }
-message CompleteExecutionRequest {
+message CompleteExecutionManifest {
   MutationContext mutation = 1;
   string lease_ref = 2;
   string fence = 3;
@@ -6777,6 +6813,7 @@ enum RuntimeWebAccessMode {
   RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_READ_ONLY = 2;
   RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL = 3;
   RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC = 4;
+  RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY = 5;
 }
 
 enum RuntimeKubernetesAccessKind {
@@ -6786,6 +6823,21 @@ enum RuntimeKubernetesAccessKind {
 
 message RuntimeResourcePolicy {
   RuntimeWorkspaceLimits workspace_limits = 7;
+  RuntimeWorkspaceCommands workspace_commands = 8;
+  RuntimeWorkspacePermissions workspace_permissions = 21;
+  RuntimeWorkspacePackages workspace_packages = 22;
+  optional int64 image_preparation_seconds = 9;
+  optional int64 pod_startup_seconds = 10;
+  optional int64 turn_seconds = 11;
+  optional int64 image_pull_seconds = 12;
+  optional int64 workspace_init_seconds = 13;
+  optional int64 model_request_seconds = 14;
+  optional int64 tool_seconds = 15;
+  optional int64 command_seconds = 16;
+  optional int64 stop_seconds = 17;
+  optional int64 checkpoint_seconds = 18;
+  optional int64 result_transfer_seconds = 19;
+  optional int64 terminal_report_seconds = 20;
   int64 cpu_request_milli = 1;
   int64 cpu_limit_milli = 2;
   int64 memory_request_mib = 3;
@@ -6803,11 +6855,36 @@ message RuntimeResourcePolicyInput {
   optional int64 ephemeral_storage_request_mib = 5;
   optional int64 ephemeral_storage_limit_mib = 6;
   RuntimeWorkspaceLimits workspace_limits = 7;
+  RuntimeWorkspaceCommands workspace_commands = 8;
+  RuntimeWorkspacePermissions workspace_permissions = 21;
+  RuntimeWorkspacePackages workspace_packages = 22;
+  optional int64 image_preparation_seconds = 9;
+  optional int64 pod_startup_seconds = 10;
+  optional int64 turn_seconds = 11;
+  optional int64 image_pull_seconds = 12;
+  optional int64 workspace_init_seconds = 13;
+  optional int64 model_request_seconds = 14;
+  optional int64 tool_seconds = 15;
+  optional int64 command_seconds = 16;
+  optional int64 stop_seconds = 17;
+  optional int64 checkpoint_seconds = 18;
+  optional int64 result_transfer_seconds = 19;
+  optional int64 terminal_report_seconds = 20;
+}
+
+// Режим запуска в контейнере команд. При отсутствии поля действует прежний список.
+message RuntimeWorkspaceCommands {
+  string mode = 1;
+  repeated string denied_commands = 2;
 }
 
 message RuntimeWorkspaceLimits {
   int64 max_bytes = 1;
   int64 max_files = 2;
+  int64 result_count = 3;
+  int64 result_file_bytes = 4;
+  int64 result_total_bytes = 5;
+  string result_extensions = 6;
 }
 
 message RuntimeVolumeInput {
@@ -6855,6 +6932,7 @@ message RuntimeWebAccessRule {
 message RuntimeWebAccess {
   RuntimeWebAccessMode mode = 1;
   repeated RuntimeWebAccessRule rules = 2;
+  repeated string excluded_domains = 3;
 }
 
 message RuntimeKubernetesAccessProfile {
@@ -6927,6 +7005,11 @@ message RuntimeEnvironmentReadiness {
   bool ready = 5;
   repeated string blockers = 6;
   google.protobuf.Timestamp observed_at = 7;
+  int64 image_build_lease_seconds = 8;
+  int64 image_admission_lease_seconds = 9;
+  int64 image_promotion_lease_seconds = 10;
+  int64 default_image_preparation_seconds = 11;
+  int64 image_report_lease_seconds = 12;
 }
 
 message GetRuntimeEnvironmentReadinessRequest {
@@ -9911,6 +9994,9 @@ enum RunSessionReadinessReason {
   RUN_SESSION_READINESS_REASON_UNSUPPORTED_NATIVE_VERSION = 5;
   RUN_SESSION_READINESS_REASON_DEFAULT_ROLE_IMAGE_STALE = 6;
   RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED = 7;
+  RUN_SESSION_READINESS_REASON_WORKSPACE_WRITER_UNCONFIRMED = 8;
+  RUN_SESSION_READINESS_REASON_SESSION_EFFECT_PENDING = 9;
+  RUN_SESSION_READINESS_REASON_ROLE_RUNTIME_CONTRACT_STALE = 10;
 }
 
 enum RunSessionArchiveTaskState {
@@ -10085,6 +10171,7 @@ message RuntimeModelProviderModel {
   RuntimeModelContextPolicy context_policy = 5;
   RuntimeModelReasoningEffortPolicy reasoning_effort = 6;
   optional int32 thinking_budget_tokens = 7;
+  bool image_input = 8;
 }
 
 message RuntimeModelCachePolicy {
@@ -11006,7 +11093,9 @@ message SessionDeliveryAttachment {
   string media_type = 3;
   string sha256 = 4;
   int64 size_bytes = 5;
-  bytes content = 6;
+  reserved 6;
+  reserved "content";
+  int64 revision = 7;
 }
 message RecordSessionDeliveryRequest {
   string lease_ref = 1;
@@ -11031,15 +11120,31 @@ message ArtifactScanningSettings {
   bool unavailable = 7;
 }
 
+message FileLimits {
+  int32 file_size_limit_mib = 1;
+  reserved 2;
+  reserved "delivery_size_limit_mib";
+  int64 version = 3;
+}
+
 message SetArtifactScanningRequest {
   MutationContext mutation = 1;
   string mirror_url = 2;
   string artifact_mode = 3;
   int32 scan_timeout_seconds = 4;
+  // При установке лимитов поля сканирования должны быть пустыми.
+  SetFileLimitsRequest file_limits = 5;
+}
+
+message SetFileLimitsRequest {
+  int32 file_size_limit_mib = 1;
+  reserved 2;
+  reserved "delivery_size_limit_mib";
 }
 
 message SetArtifactScanningResponse {
   ArtifactScanningSettings settings = 1;
+  FileLimits file_limits = 2;
 }
 
 // RuntimeModelReasoningEffortPolicy передаёт профиль модели из конфигурации установки.
@@ -11086,4 +11191,68 @@ message CancelProviderRouteRegistrationRequest {
 
 message CancelProviderRouteRegistrationResponse {
   ProviderRouteRegistration registration = 1;
+}
+
+// Состояние двух служб установки без объектов Kubernetes и реквизитов.
+message SearchServiceStatus {
+  string service = 1;
+  string state = 2;
+  int64 version = 3;
+  string revision = 4;
+}
+
+message ListSearchServicesRequest {}
+message ListSearchServicesResponse {
+  repeated SearchServiceStatus items = 1;
+}
+
+message SetSearchServiceRequest {
+  MutationContext mutation = 1;
+  string service = 2;
+  optional bool enabled = 3;
+  string revision = 4;
+}
+
+message SetSearchServiceResponse {
+  SearchServiceStatus status = 1;
+}
+
+// Для активной стадии указан deadline_at, для приостановленной подготовки только paused_seconds.
+message RunStageTiming {
+  string stage = 1;
+  google.protobuf.Timestamp deadline_at = 2;
+  optional int32 paused_seconds = 3;
+}
+
+// Первый кадр закрепляет порядок файлов и хеши. После последней части
+// требуется единственный commit=true и закрытие потока со стороны клиента.
+message CompleteExecutionRequest {
+  oneof part {
+    CompleteExecutionManifest manifest = 1;
+    CompletionChunk chunk = 2;
+    bool commit = 3;
+  }
+}
+message CompletionChunk {
+  uint32 index = 1;
+  int64 offset = 2;
+  bytes data = 3;
+}
+
+// Без объекта сохраняется прежняя политика. Явное назначение требует всех шести полей.
+message RuntimeWorkspacePermissions {
+  optional bool read = 1;
+  optional bool create = 2;
+  optional bool update = 3;
+  optional bool remove = 4;
+  optional bool publish_files = 5;
+  optional bool publish_folders = 6;
+}
+
+// Индексы и дополнительные домены для установки зависимостей без секретов.
+message RuntimeWorkspacePackages {
+  string mode = 1;
+  string python_index_url = 2;
+  string node_registry_url = 3;
+  repeated string artifact_domains = 4;
 }

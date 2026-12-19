@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import {
   Bot,
   KeyRound,
@@ -37,6 +38,7 @@ const tabs: Array<{
 <template>
   <nav
     class="access-tabs"
+    v-section-tabs="active"
     role="tablist"
     :aria-label="t('accessRedesign.tabsLabel')"
   >

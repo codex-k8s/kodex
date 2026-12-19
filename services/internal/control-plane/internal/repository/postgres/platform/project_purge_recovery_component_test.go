@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -319,6 +320,12 @@ func TestProjectPurgeRecoveryComponent(t *testing.T) {
 	}
 }
 
+// queryProjectPurgeResultFolder reads one exact result binding before and after the purge commit.
+// queryProjectPurgeResultFolder проверяет привязку документа к папке до и после фиксации удаления.
+//
+//go:embed testdata/sql/project_purge_result_folder.sql
+var queryProjectPurgeResultFolder string
+
 // TestProjectPurgeRecoveryAdoptedComponent checks that adopted content follows ordinary project
 // finalization and is not treated as an outstanding uncertain-upload obligation.
 // TestProjectPurgeRecoveryAdoptedComponent проверяет обычное завершение удаления проекта с
@@ -380,6 +387,10 @@ func TestProjectPurgeRecoveryAdoptedComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	insertPreparedContentComponentReceipt(t, ctx, tx, artifactID, content.Prepared)
+	const resultFolder = "reports/final"
+	if _, err := tx.Exec(ctx, queryVFSResultFileCreate, artifactID, resultFolder); err != nil {
+		t.Fatal("attach adopted artifact to its result folder", err)
+	}
 	if err := r.adoptPreparedContentTx(ctx, tx, current, content.LedgerID, revisionID); err != nil {
 		t.Fatal("adopt exact artifact revision", err)
 	}
@@ -424,8 +435,15 @@ func TestProjectPurgeRecoveryAdoptedComponent(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT content.state='ADOPTED' AND content.deletion_receipt_digest IS NULL AND content.object_key IS NOT NULL AND head.lifecycle_state<>'PURGED' FROM control_plane.prepared_content content JOIN control_plane.artifact_heads head ON head.id=$2 WHERE content.id=$1`, content.LedgerID, artifactID).Scan(&pending); err != nil || !pending {
 		t.Fatal("fixture forged early head purge or ledger scrub", err)
 	}
+	var resultVisible bool
+	if err := pool.QueryRow(ctx, queryProjectPurgeResultFolder, artifactID, resultFolder).Scan(&resultVisible); err != nil || !resultVisible {
+		t.Fatal("result folder missing before project finalization", err)
+	}
 	if err := r.FinalizeProjectPurge(ctx, candidate, inventory); err != nil {
 		t.Fatal("ordinary finalization failed on ADOPTED ledger", err)
+	}
+	if err := pool.QueryRow(ctx, queryProjectPurgeResultFolder, artifactID, resultFolder).Scan(&resultVisible); err != nil || resultVisible {
+		t.Fatal("result folder survived project finalization", err)
 	}
 	var scrubbed bool
 	if err := pool.QueryRow(ctx, `SELECT state='ADOPTED' AND project_id IS NULL AND target_artifact_id IS NULL AND plan_id IS NULL AND plan_revision_id IS NULL AND adopted_revision_id IS NULL AND adopted_revision_ref IS NOT NULL AND deletion_receipt_digest ~ '^[a-f0-9]{64}$' AND ref IS NULL AND file_name IS NULL AND media_type IS NULL AND digest IS NULL AND size_bytes IS NULL AND object_key IS NULL AND object_version IS NULL AND object_etag IS NULL AND origin_project_ref=$2 AND origin_plan_ref='plan_adopted_recovery' FROM control_plane.prepared_content WHERE id=$1`, content.LedgerID, ref).Scan(&scrubbed); err != nil || !scrubbed {

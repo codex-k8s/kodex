@@ -1,10 +1,31 @@
-import { CFB, read, utils, type CellObject, type WorkBook } from "xlsx";
-import { paginateWordText, readBinaryWordText } from "./document-preview";
+import { legacyExcelPage } from "./legacy-excel";
+import * as codepages from "xlsx/dist/cpexcel.full.mjs";
+import {
+  CFB,
+  read,
+  set_cptable,
+  utils,
+  type CellObject,
+  type WorkBook,
+} from "xlsx";
+import {
+  paginateWordText,
+  readBinaryWordText,
+} from "@/shared/lib/document-preview";
+
+set_cptable(codepages);
 
 export type OfficePreviewRequest =
-  | { kind: "doc"; bytes: ArrayBuffer }
-  | { kind: "spreadsheet"; bytes: ArrayBuffer }
-  | { kind: "sheet"; name: string; part: number };
+  | { kind: "doc"; bytes: ArrayBuffer; encoding?: string }
+  | { kind: "spreadsheet"; bytes: ArrayBuffer; encoding?: string }
+  | {
+      kind: "sheet";
+      name: string;
+      part: number;
+      print: boolean;
+      rowOffset?: number;
+      columnOffset?: number;
+    };
 export type OfficePreviewResult =
   | { kind: "doc"; pages: string[] }
   | { kind: "spreadsheet"; names: string[] }
@@ -12,17 +33,21 @@ export type OfficePreviewResult =
       kind: "sheet";
       name: string;
       part: number;
+      print: boolean;
       columns: string[];
       rows: string[][];
       firstRow: number;
+      rowCount: number;
+      rowOffset: number;
+      columnOffset: number;
+      offsets?: number[];
       totalParts: number;
     }
   | { kind: "error" };
 
 let workbook: WorkBook | undefined;
 let visibleSheets: string[] = [];
-const rowsPerPart = 80;
-const columnsPerPart = 40;
+
 const compoundFile = CFB as {
   read(
     bytes: Uint8Array,
@@ -37,11 +62,31 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     });
     return {
       kind: "doc",
-      pages: paginateWordText(readBinaryWordText(container)),
+      pages: paginateWordText(readBinaryWordText(container, request.encoding)),
     };
   }
   if (request.kind === "spreadsheet") {
-    workbook = read(new Uint8Array(request.bytes), {
+    let bytes = new Uint8Array(request.bytes);
+    let codepage: number | undefined;
+    if (bytes[0] === 0xd0 && bytes[1] === 0xcf) {
+      const archive = compoundFile.read(bytes, { type: "array" });
+      const root = archive.FullPaths[0];
+      if (!root) return { kind: "error" };
+      const stream =
+        archive.FileIndex[
+          archive.FullPaths.findIndex(
+            (path) => path === root + "Book" || path === root + "Workbook",
+          )
+        ]?.content;
+      if (stream) {
+        const copy = new Uint8Array(stream);
+        codepage = legacyExcelPage(copy, request.encoding);
+        if (codepage) bytes = copy;
+      }
+    } else if (bytes[0] === 9)
+      codepage = legacyExcelPage(bytes, request.encoding);
+    workbook = read(bytes, {
+      codepage,
       type: "array",
       cellFormula: false,
       cellHTML: false,
@@ -57,6 +102,8 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     return { kind: "spreadsheet", names: visibleSheets };
   }
   if (!visibleSheets.includes(request.name)) return { kind: "error" };
+  const rowsPerPart = request.print ? 36 : 80;
+  const columnsPerPart = request.print ? 6 : 40;
   const sheet = workbook?.Sheets[request.name];
   const rows: string[][] = [];
   const columns: string[] = [];
@@ -65,31 +112,72 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
       kind: "sheet",
       name: request.name,
       part: 0,
+      print: request.print,
       columns,
       rows,
       firstRow: 1,
+      rowCount: 0,
+      rowOffset: 0,
+      columnOffset: 0,
       totalParts: 1,
     };
   const range = utils.decode_range(sheet["!ref"]);
   const rowParts = Math.ceil((range.e.r - range.s.r + 1) / rowsPerPart);
   const columnParts = Math.ceil((range.e.c - range.s.c + 1) / columnsPerPart);
-  const totalParts = rowParts * columnParts;
+  const totalParts = request.print ? rowParts * columnParts : 1;
+  const rowCount = range.e.r - range.s.r + 1;
+  const columnCount = range.e.c - range.s.c + 1;
+  const rowOffset = request.print
+    ? Math.floor(request.part / columnParts) * rowsPerPart
+    : (request.rowOffset ?? 0);
+  const columnOffset = request.print
+    ? (request.part % columnParts) * columnsPerPart
+    : (request.columnOffset ?? 0);
+  if (
+    rowCount > 1048576 ||
+    columnCount > 16384 ||
+    !Number.isSafeInteger(rowOffset) ||
+    !Number.isSafeInteger(columnOffset) ||
+    rowOffset < 0 ||
+    columnOffset < 0 ||
+    rowOffset >= rowCount ||
+    columnOffset >= columnCount
+  )
+    return { kind: "error" };
   if (
     !Number.isSafeInteger(request.part) ||
     request.part < 0 ||
     request.part >= totalParts
   )
     return { kind: "error" };
-  const firstRow =
-    range.s.r + Math.floor(request.part / columnParts) * rowsPerPart;
-  const firstColumn = range.s.c + (request.part % columnParts) * columnsPerPart;
+  const firstRow = range.s.r + rowOffset;
+  const firstColumn = range.s.c + columnOffset;
+  const dense = sheet["!data"];
+  // Ширины фиксируются по первой выборке и не меняются во время прокрутки.
+  let offsets: number[] | undefined;
+  if (!request.print && !rowOffset && !columnOffset) {
+    offsets = [0];
+    let x = 0;
+    for (let i = range.s.c; i <= range.e.c; i++) {
+      let width = 96;
+      for (let r = range.s.r; r <= Math.min(range.e.r, range.s.r + 39); r++) {
+        const cell = dense?.[r]?.[i];
+        if (cell)
+          width = Math.min(
+            560,
+            Math.max(width, 24 + 8 * String(cell.w ?? cell.v ?? "").length),
+          );
+      }
+      x += width;
+      offsets.push(x);
+    }
+  }
   for (
     let column = firstColumn;
     column <= Math.min(range.e.c, firstColumn + columnsPerPart - 1);
     column++
   )
     columns.push(utils.encode_col(column));
-  const dense = sheet["!data"];
   for (
     let row = firstRow;
     row <= Math.min(range.e.r, firstRow + rowsPerPart - 1);
@@ -109,9 +197,14 @@ function preview(request: OfficePreviewRequest): OfficePreviewResult {
     kind: "sheet",
     name: request.name,
     part: request.part,
+    print: request.print,
     columns,
     rows,
     firstRow: firstRow + 1,
+    rowOffset,
+    columnOffset,
+    rowCount,
+    offsets,
     totalParts,
   };
 }

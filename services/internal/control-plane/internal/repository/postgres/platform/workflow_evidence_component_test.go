@@ -73,10 +73,10 @@ func (fixture *workflowEvidenceNativeFixture) claim(agent string) map[string]any
 // mutation of prepared artifact buffers cannot silently change the replay's intent.
 // complete повторяет независимо decoded original bytes и сравнивает authoritative owner graph;
 // mutation prepared artifact buffers не меняет replay intent молча.
-func (fixture *workflowEvidenceNativeFixture) complete(lease map[string]any, summary string, artifacts ...command.CompletedArtifact) command.Result {
+func (fixture *workflowEvidenceNativeFixture) complete(lease map[string]any, summary string, artifacts ...completionFileFixture) command.Result {
 	f := fixture.f
 	f.t.Helper()
-	payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: summary, Artifacts: artifacts}
+	payload := withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: summary}, artifacts)
 	intent, err := json.Marshal(payload)
 	if err != nil {
 		f.t.Fatal("encode immutable evidence completion")
@@ -86,6 +86,7 @@ func (fixture *workflowEvidenceNativeFixture) complete(lease map[string]any, sum
 		if json.Unmarshal(intent, &value) != nil {
 			f.t.Fatal("decode immutable evidence completion")
 		}
+		value.Stream = payload.Stream
 		return value
 	}
 	key := fixture.key("complete")
@@ -199,6 +200,32 @@ func (fixture *workflowEvidenceNativeFixture) stopPendingReview(mode string, lea
 		f.t.Fatal("read pending evidence root")
 	}
 	f.execute(command.CancelRun, fixture.key("cancel-pending"), &current.Version, command.RunCommandInput{RunRef: current.Ref, Reason: "Close unresolved native fixture without replaying external WRITE"})
+	if mode == "review-unknown" {
+		interrupted, err := f.service.GetRun(f.ctx, f.owner, stringMap(lease, "runRef"))
+		if err != nil || interrupted.SessionReadiness == nil || interrupted.SessionReadiness.Reason != "SESSION_EFFECT_PENDING" ||
+			contains(interrupted.NextActions, "RETRY") || contains(interrupted.NextActions, "ADD_TURN") {
+			f.t.Fatal("unknown write did not block the original session", err)
+		}
+		before, history := f.read(), fixture.history(lease)
+		for _, request := range []command.Command{
+			{Kind: command.RetryRun, Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-retry"), ExpectedVersion: &interrupted.Version},
+				Payload: command.RunCommandInput{RunRef: interrupted.Ref}},
+			{Kind: command.AddSessionTurn, Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-turn"), ExpectedVersion: &interrupted.Version},
+				Payload: command.SessionTurnInput{RunRef: interrupted.Ref, SessionRef: interrupted.SessionRef, Task: "Continue the interrupted session."}},
+			{Kind: command.LaunchRun, Mutation: value.Mutation{IdempotencyKey: fixture.key("rejected-launch")},
+				Payload: command.LaunchRunInput{ProjectRef: interrupted.ProjectRef, Target: interrupted.Target, SessionRef: interrupted.SessionRef, Task: "Reuse the interrupted session."}},
+		} {
+			request.Principal = f.owner
+			for range 2 {
+				if result, err := f.service.Execute(f.ctx, request); !errors.Is(err, errs.ErrConflict) || result.Run != nil {
+					f.t.Fatalf("unknown WRITE did not block %s: %v", request.Kind, err)
+				}
+			}
+		}
+		if len(f.claims(fixture.key("no-model-after-retry"))) != 0 || !reflect.DeepEqual(before, f.read()) || !reflect.DeepEqual(history, fixture.history(lease)) {
+			f.t.Fatal("unknown WRITE replay changed the cancelled graph, history or leases")
+		}
+	}
 	state, err := f.service.GetIntegrationInvocation(f.ctx, f.worker, stringMap(invocation, "invocationRef"))
 	want := "UNKNOWN_OUTCOME"
 	if mode == "review-revoked" {

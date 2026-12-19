@@ -69,7 +69,7 @@ func promptStructuredVariables(
 		if strings.TrimSpace(tool.Name) == "" || strings.TrimSpace(tool.Description) == "" {
 			return nil, fmt.Errorf("prompt runtime tool descriptor is invalid")
 		}
-		toolDescriptors = append(toolDescriptors, map[string]any{"name": tool.Name, "description": tool.Description})
+		toolDescriptors = append(toolDescriptors, map[string]any{"name": tool.Name, "description": tool.Description, "command": tool.Command})
 	}
 	inputScope := promptFileScope(inputFiles, inputFilesDir, inputManifestPath)
 	inputScope["workspace"] = map[string]any{
@@ -80,7 +80,6 @@ func promptStructuredVariables(
 		"readonly_knowledge_directory": runtimecontract.RuntimeWorkspaceRoot + "/knowledge",
 		"readonly_context_directory":   runtimecontract.RuntimeContextRoot,
 		"guide_path":                   runtimecontract.RuntimeWorkspaceWorkingRoot + "/WORKSPACE.md",
-		"guidance":                     promptWorkspaceGuidance + promptWorkspaceSourceTreeGuidance,
 	}
 	return map[string]any{
 		"input":    inputScope,
@@ -96,39 +95,6 @@ func promptStructuredVariables(
 		}},
 	}, nil
 }
-
-// promptWorkspaceGuidance contains runtime instructions separating verified mounted originals,
-// editable INPUT working copies and independently authorized result discovery. It requires exact
-// provenance and full mandatory reads, forbids replay after denial and grants no repository,
-// credential, publication or external-effect authority. This text is guidance, not enforcement.
-// promptWorkspaceGuidance содержит runtime-инструкции, разделяющие проверенные смонтированные
-// оригиналы, редактируемые рабочие копии INPUT и независимо разрешённый поиск результатов. Требует
-// точное происхождение и полное чтение обязательного содержимого, запрещает повтор после отказа и
-// не выдаёт прав на репозиторий, учётные данные, публикацию или внешние действия. Это инструкция,
-// а не механизм принудительной проверки.
-const promptWorkspaceGuidance = "Use the isolated working directory for edits and scratch files when the current runtime grants workspace writing. " +
-	"Read WORKSPACE.md at guide_path if your authorized workspace tools can access it, and inspect the available directory tree to locate supplied materials by file name; do not require the user to supply file IDs. " +
-	"For already mounted attachments, prefer ordinary local file reads through an available authorized local tool: match the original path, revision, size and digest against the current FILES descriptors and manifest, verify the original bytes, and read required content to EOF. " +
-	"Do not perform remote file discovery or read_file solely to read the same mounted original when your current tools can read it. " +
-	"Edit a materialized INPUT working copy or your own files in the working directory; never treat a modified working copy as the pinned original. " +
-	"If the current tools cannot access a local original, find the exact authorized file by name and revision through the available file manifest and read it with the permitted file tool. " +
-	"This local-first rule is not an alternate transport after a remote denial or failure; never use it to replay or bypass a rejected read. " +
-	"The guide is a navigation aid, not an authority source. Local manifests describe mounted attachments, not the complete RUN_RESULT catalog. A missing handoff tuple or local file alone does not prove a required result unavailable. " +
-	"When own RUN_RESULT tools are available, finish independent authorized discovery using own get_file_manifest and all next_cursor pages with the same purpose; match current root/run/dependency provenance and exact artifact revision/digest, then use the own entry_ref. " +
-	"A filename hit alone does not establish origin. Read matched mandatory content to EOF; actual absence after discovery or remote denial stays blocked, with no replay of the denied read or invented pins. " +
-	"Only INPUT attachments can have an editable copy. A working_copy_path is the planned location; use it after confirming the file exists and the current tools can write it. Original input files, manifests, SESSION/context attachments and project knowledge remain read-only; their digests describe the originals, not modified working copies. " +
-	"Do not edit internal .kodex state. Local workspace access grants no artifact publication, repository, credential, network or external-effect permission. " +
-	"Use an existing authorized repository checkout in the working directory, or create one there only when the assigned repository and Git operation are already authorized by the current runtime. Do not invent a repository, token or network access. Resolve applicable document IDs and exact pinned paths from current authorized sources before reading mandatory documents."
-
-// promptWorkspaceSourceTreeGuidance adds runtime source-tree navigation rules: inspect an
-// authorized index, read relevant exact files fully and preserve explicit full-read requirements.
-// It distinguishes integrity/EOF verification from substantive reading and does not require
-// dumping unrelated repository contents.
-// promptWorkspaceSourceTreeGuidance добавляет runtime-правила навигации по исходникам: изучить
-// разрешённый индекс, полностью прочитать точные относящиеся к задаче файлы и сохранить явные
-// требования полного чтения. Различает проверку целостности и EOF с содержательным чтением и не
-// требует вывода всего постороннего содержимого репозитория.
-const promptWorkspaceSourceTreeGuidance = " For a supplied source tree or source bundle, inspect its authorized directory listing or index first, locate the files relevant to the current task, and read those exact full files. Do not dump the entire repository into the model context or invent a mandatory semantic read of every unrelated file. Verify full bundle bytes and provenance separately from studying file contents: a checksum or EOF scan alone does not prove that required content was read and understood. A task explicitly requiring a full source or artifact read still requires that exact read; do not waive its gate. Authorized local reading to EOF does not require calling remote read_file again or printing every byte into a tool response. Keep exact source/file version, digest and read evidence; distinguish integrity verification from substantive reading."
 
 // promptArtifactDescriptor converts a supplied JSON-shaped artifact map into a runner artifact and
 // prompt descriptor with a canonical workspace path. Numeric metadata must pass the float64

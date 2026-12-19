@@ -35,26 +35,25 @@ export function useRunNotificationChannels(
     if (!owner() || !ref) return;
     const controller = new AbortController();
     notificationRequest = controller;
-    void Promise.allSettled([
-      readMattermostSubscription(ref, controller.signal, "PROJECT"),
-      readMattermostSubscription(ref, controller.signal, "PERSONAL"),
-    ]).then(([shared, personal]) => {
-      if (controller.signal.aborted) return;
-      mattermostChannels.value = {
-        PROJECT:
-          shared.status === "fulfilled" ? shared.value.channel : undefined,
-        PERSONAL:
-          personal.status === "fulfilled" ? personal.value.channel : undefined,
-      };
-    });
+    // Отказ по одному каналу снимает его сразу, даже когда второй ещё загружается.
+    for (const audience of ["PROJECT", "PERSONAL"] as const) {
+      void readMattermostSubscription(ref, controller.signal, audience)
+        .then(({ channel }) => {
+          if (!controller.signal.aborted)
+            mattermostChannels.value[audience] = channel;
+        })
+        .catch(() => {
+          if (!controller.signal.aborted)
+            mattermostChannels.value[audience] = undefined;
+        });
+    }
     try {
       const result = await readSubscription(ref, controller.signal);
       if (controller.signal.aborted) return;
       notificationSubscription.value = result;
       notificationStatus.value = "READY";
-      if (result.personalLaunchSelectionSupported) {
-        personalNotifications.value = false;
-      } else {
+      personalNotifications.value = false;
+      if (!result.personalLaunchSelectionSupported) {
         void readSubscription(ref, controller.signal, "PERSONAL")
           .then(({ subscription }) => {
             if (!controller.signal.aborted)
@@ -66,6 +65,8 @@ export function useRunNotificationChannels(
       }
     } catch {
       if (controller.signal.aborted) return;
+      notificationSubscription.value = undefined;
+      personalNotifications.value = false;
       notificationStatus.value = "UNAVAILABLE";
     }
   }

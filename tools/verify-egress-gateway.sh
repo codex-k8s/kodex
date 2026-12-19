@@ -61,14 +61,13 @@ for gateway_render in "$base_render" "$staging_render" "$production_render"; do
     .spec.template.spec.containers[0].livenessProbe.httpGet.path == "/healthz" and
     .spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation == false and
     .spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem == true and
-    .spec.template.spec.containers[0].securityContext.privileged != true and
-    ([.spec.template.spec.volumes[] | select(.secret != null)] | length == 0)' "$gateway_render" >/dev/null
+    .spec.template.spec.containers[0].securityContext.privileged != true' "$gateway_render" >/dev/null
 
   yq -e 'select(.kind == "ServiceAccount" and .metadata.name == "egress-gateway") |
     .automountServiceAccountToken == false and
     ((.imagePullSecrets // []) | length) == 0' "$gateway_render" >/dev/null
 
-  policy_name="$(yq -r 'select(.kind == "ConfigMap" and .immutable == true and .data."policy.json" != null and .data."policy.json" != "") | .metadata.name' "$gateway_render")"
+  policy_name="$(yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-")) and .immutable == true and .data."policy.json" != null and .data."policy.json" != "") | .metadata.name' "$gateway_render")"
   if [[ ! "$policy_name" =~ ^egress-gateway-policy-[a-z0-9]+$ ]]; then
     echo "rendered immutable policy is not content-addressed" >&2
     exit 1
@@ -80,63 +79,13 @@ for gateway_render in "$base_render" "$staging_render" "$production_render"; do
     exit 1
   fi
 
-  yq -e 'select(.kind == "Service" and .metadata.name == "egress-gateway") |
-    .spec.selector."app.kubernetes.io/name" == "egress-gateway" and
-    .spec.selector."app.kubernetes.io/component" == "platform-egress" and
-    ([.spec.ports[] | select(.name == "connect" and .port == 8080)] | length == 1) and
-    ([.spec.ports[] | select(.name == "stt-connect" and .port == 8081 and .targetPort == "stt-connect")] | length == 1) and
-    ([.spec.ports[] | select(.name == "mail-connect" and .port == 8082 and .targetPort == "mail-connect")] | length == 1) and
-    (.spec.ports | length == 3)' "$gateway_render" >/dev/null
+  # Профиль проверяет точный набор портов, клиентов и два read-only тома runtime.
+  yq -o=json -I=0 '.' "$gateway_render" |
+    jq -s -e -f "$repository_root/scripts/tests/egress-gateway-render.jq" >/dev/null
 
   yq -e 'select(.kind == "Deployment" and .metadata.name == "egress-gateway") |
     ([.spec.template.spec.containers[0].env[] | select(.name == "EGRESS_GATEWAY_STT_CONNECT_LISTEN" and .value == ":8081")] | length == 1) and
     ([.spec.template.spec.containers[0].ports[] | select(.name == "stt-connect" and .containerPort == 8081)] | length == 1)' "$gateway_render" >/dev/null
-
-  yq -e 'select(.kind == "Service" and .metadata.name == "egress-gateway-technical") |
-    .spec.publishNotReadyAddresses == true and
-    ([.spec.ports[] | select(.name == "metrics" and .port == 9090)] | length == 1)' "$gateway_render" >/dev/null
-
-  yq -e 'select(.kind == "NetworkPolicy" and .metadata.name == "egress-gateway-exact-runtime-paths") |
-    (.spec.ingress | length == 4) and (.spec.egress | length == 3) and
-    ([.spec.ingress[] | select(.ports[].port == 8082) | .from[]] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8082) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kodex-system" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "email-bridge")] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8081) | .from[]] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8081) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kodex-system" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "stt-tts-service" and
-        .podSelector.matchLabels."app.kubernetes.io/component" == "internal-service")] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8080) | .from[] |
-      select(.podSelector.matchLabels."app.kubernetes.io/name" == "stt-tts-service")] | length == 0) and
-    ([.spec.ingress[] | select(.ports[].port == 8080) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kodex-system" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "integration-gateway" and
-        .podSelector.matchLabels."app.kubernetes.io/component" == "integration-worker")] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8080) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kodex-system" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "interaction-gateway" and
-        .podSelector.matchLabels."app.kubernetes.io/component" == "interaction-adapter")] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8080) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kodex-runtime" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "agent-runner" and
-        .podSelector.matchLabels."app.kubernetes.io/component" == "role-runtime" and
-        .podSelector.matchLabels."runtime.kodex.dev/managed" == "true")] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 8080) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kodex-system" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "release-artifact-materializer" and
-        .podSelector.matchLabels."app.kubernetes.io/component" == "release-bootstrap")] | length == 1) and
-    ([.spec.ingress[] | select(.ports[].port == 9090) | .from[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "observability" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "prometheus")] | length == 1) and
-    ([.spec.egress[] | select(.ports[].port == 53) | .to[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kube-system" and
-        .podSelector.matchLabels."k8s-app" == "kube-dns")] | length == 1) and
-    ([.spec.egress[] | select(.ports[].protocol == "TCP" and .ports[].port == 8443) | .to[] |
-      select(.namespaceSelector.matchLabels."kubernetes.io/metadata.name" == "kube-system" and
-        .podSelector.matchLabels."app.kubernetes.io/name" == "traefik")] | length == 1) and
-    ([.spec.egress[] | select(.to == null and .ports[].protocol == "TCP" and .ports[].port == 443)] | length == 1)' \
-    "$gateway_render" >/dev/null
 
   if rg -n '0\.0\.0\.0/0|::/0|privileged:[[:space:]]*true|hostNetwork:[[:space:]]*true' "$gateway_render" >/dev/null; then
     echo "rendered egress gateway contains a prohibited broad or privileged setting" >&2
@@ -145,6 +94,22 @@ for gateway_render in "$base_render" "$staging_render" "$production_render"; do
   if yq -e 'select(.kind == "Role" or .kind == "RoleBinding" or .kind == "ClusterRole" or .kind == "ClusterRoleBinding")' \
     "$gateway_render" >/dev/null 2>&1; then
     echo "rendered egress gateway unexpectedly contains RBAC" >&2
+    exit 1
+  fi
+done
+
+# Каждый отрицательный пример меняет только одну границу в исходном render.
+# Отрицательным результатом считается только false, ошибка jq завершает тест.
+for mutation in \
+  '(.[] | select(.kind=="Deployment").spec.template.spec.volumes[] | select(.name=="runtime-signing").secret.secretName)="foreign"' \
+  '(.[] | select(.kind=="Deployment").spec.template.spec.containers[0].volumeMounts[] | select(.name=="runtime-proxy-ca").readOnly)=false' \
+  '(.[] | select(.kind=="Service" and .metadata.name=="egress-gateway").spec.ports)+=[{"name":"other","port":9999}]' \
+  '(.[] | select(.kind=="NetworkPolicy" and .metadata.name=="egress-gateway-exact-runtime-paths").spec.ingress[] | select(.ports[0].port==8084).from)+=[{}]'
+do
+  yq -o=json -I=0 '.' "$base_render" | jq -s "$mutation" >"$temporary_directory/mutated.json"
+  verdict=$(jq -f "$repository_root/scripts/tests/egress-gateway-render.jq" "$temporary_directory/mutated.json")
+  if [[ "$verdict" != false ]]; then
+    echo "egress boundary mutation was not rejected" >&2
     exit 1
   fi
 done
@@ -245,8 +210,8 @@ sed -i \
   "$rollout_base/deployment.yaml"
 next_render="$temporary_directory/next-policy.yaml"
 kubectl kustomize "$rollout_base" >"$next_render"
-current_policy_name="$(yq -r 'select(.kind == "ConfigMap" and .immutable == true and .data."policy.json" != null and .data."policy.json" != "") | .metadata.name' "$base_render")"
-next_policy_name="$(yq -r 'select(.kind == "ConfigMap" and .immutable == true and .data."policy.json" != null and .data."policy.json" != "") | .metadata.name' "$next_render")"
+current_policy_name="$(yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-")) and .immutable == true and .data."policy.json" != null and .data."policy.json" != "") | .metadata.name' "$base_render")"
+next_policy_name="$(yq -r 'select(.kind == "ConfigMap" and (.metadata.name | test("^egress-gateway-policy-")) and .immutable == true and .data."policy.json" != null and .data."policy.json" != "") | .metadata.name' "$next_render")"
 next_reference="$(yq -r 'select(.kind == "Deployment" and .metadata.name == "egress-gateway") |
   .spec.template.spec.volumes[] | select(.name == "policy") | .configMap.name' "$next_render")"
 if [[ "$current_policy_name" == "$next_policy_name" || "$next_policy_name" != "$next_reference" ]]; then

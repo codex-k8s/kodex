@@ -17,6 +17,7 @@ import (
 // TestInstructionCommandProjectionComponent проверяет штатные сохранение, валидацию,
 // публикацию и откат инструкций в изолированной БД, включая устойчивый replay.
 func TestInstructionCommandProjectionComponent(t *testing.T) {
+	t.Run("bootstrap_task_message", testBootstrapTaskMessage)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool, err := pgxpool.New(ctx, isolatedAssistantComponentDSN(t))

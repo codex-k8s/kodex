@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseVfsTrail, safeVfsReturn } from "./vfs-location";
+import {
+  parseVfsTrail,
+  resultFolderLabel,
+  safeVfsReturn,
+} from "./vfs-location";
 
 describe("VFS navigation location", () => {
   it("восстанавливает только ограниченный projection trail без authority", () => {
@@ -43,4 +47,15 @@ describe("VFS navigation location", () => {
     ])
       expect(safeVfsReturn(value, "one")).toBeUndefined();
   });
+});
+
+it("отличает одноимённые документы в выдаче и не раскрывает служебные сегменты", () => {
+  const parent = "/projects/prj_a/runs/run_b/workspace/results";
+  for (const name of ["Поиск", "Сайт"])
+    expect(resultFolderLabel(parent + "/dir:Сводка №1/dir:" + name)).toBe(
+      "Сводка №1 / " + name,
+    );
+  for (const suffix of ["", "/dir:", "/art_a", "/dir:Обзор/art_b"])
+    expect(resultFolderLabel(parent + suffix)).toBe("");
+  expect(resultFolderLabel("/projects/prj_a/files/dir:Сайт")).toBe("");
 });

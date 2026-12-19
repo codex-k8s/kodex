@@ -2,7 +2,24 @@
 SELECT schedule.ref, revision.ref, revision.revision,
        run.ref, COALESCE(project.ref, ''), session.ref, root.ref, COALESCE(parent.ref, ''),
        COALESCE(retry.ref, ''), run.title, run.title_source,
-       COALESCE(run.presentation_metadata->>'activitySummary', ''), CASE WHEN run.state IN ('QUEUED','RUNNING') THEN COALESCE(run.presentation_metadata->>'runtimeQueueReason','') ELSE '' END, run.task, run.state, run.source,
+       COALESCE(run.presentation_metadata->>'activitySummary', ''), CASE WHEN run.state IN ('QUEUED','RUNNING') THEN COALESCE(run.presentation_metadata->>'runtimeQueueReason','') ELSE '' END,
+       CASE WHEN run.state IN ('QUEUED','RUNNING') THEN (
+           SELECT CASE WHEN workspace.state='WRITING' THEN 'QUIESCING' ELSE workspace.state END
+           FROM control_plane.session_workspace_storage workspace
+           WHERE workspace.organization_id=run.organization_id AND workspace.session_id=run.session_id
+             AND workspace.project_id=run.project_id
+             AND (workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+                  OR (workspace.state='WRITING' AND NOT workspace.writer_released AND EXISTS (
+                      SELECT 1 FROM control_plane.runtime_leases writer
+                      WHERE writer.organization_id=workspace.organization_id AND writer.id=workspace.writer_lease_id
+                        AND writer.state IN ('COMPLETED','CANCELLED','EXPIRED'))))
+             AND (workspace.state <> 'CHECKPOINT_PENDING' OR NOT control_plane.session_workspace_snapshot_failed(
+                      workspace.organization_id, workspace.project_id, workspace.session_id))
+             AND EXISTS (SELECT 1 FROM control_plane.run_nodes pending
+                         WHERE pending.organization_id=run.organization_id AND pending.run_id=run.id
+                           AND pending.agent_id=workspace.agent_id AND pending.type='AGENT_EXECUTION'
+                           AND pending.state='QUEUED')
+       ) END, run.task, run.state, run.source,
        run.result_summary, run.safe_error_code, run.safe_error_message, subject.display_name,
        run.target_type, run.target_ref, COALESCE(agent.name, workflow.name, assistant.name, run.target_ref),
        COALESCE(agent.version, workflow.version, assistant.version, 0),

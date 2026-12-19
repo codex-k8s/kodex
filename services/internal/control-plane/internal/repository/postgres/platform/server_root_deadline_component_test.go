@@ -180,7 +180,7 @@ func testServerWorkflowRootDeadline(t *testing.T, scenario string) {
 		if artifact {
 			body := []byte("Проверенный материал до deadline.\n")
 			digest := sha256.Sum256(body)
-			payload.Artifacts = []command.CompletedArtifact{{FileName: "report.md", MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(digest[:])}}
+			payload = withCompletionFiles(payload, []completionFileFixture{{FileName: "report.md", MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: hex.EncodeToString(digest[:])}})
 		}
 		execute(command.CompleteExecution, key, nil, payload)
 	}

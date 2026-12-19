@@ -4,8 +4,8 @@ title: Диагностика runtime-controller
 type: runbook
 status: approved
 owner: sre
-version: 3.2.0
-updated: 2026-10-04
+version: 3.2.1
+updated: 2026-12-18
 ---
 
 # Диагностика runtime-controller
@@ -67,7 +67,12 @@ fence/generation, image `repository@sha256`, runtime ABI, ServiceAccount,
 resources, PVC и callback ticket. Display role name, prompt или caller-supplied
 Kubernetes locator не являются authority.
 
-`kodex.agent-runner-input.v9` должен пройти schema validation. Область
+Для `kodex.agent-runner-input.v10` проверить совпадение ревизии 5 и SHA-256
+контракта образа у Control Plane, role-image-builder и runtime-controller.
+При расхождении сверить выбранный коммит, образ и результат
+[перехода политики](../operations/runner-policy-release.md#изменение-схемы-входа-runner).
+Контроллер проверяет `RunnerInput.Validate` и `Manager.validateImage` перед
+стартом Pod, runner проверяет вход через `DecodeRunnerInput`. Область
 `NONE|SYSTEM|PROJECT` обязательна; PROJECT закрепляет exact profile ref,
 SYSTEM использует организационные credentials независимо от проекта контекста.
 Старый bool и декодер предыдущей версии не обслуживаются. Mutable

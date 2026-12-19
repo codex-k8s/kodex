@@ -9,6 +9,10 @@ import "errors"
 const ArtifactPurgeReconciliationReason = "ARTIFACT_PURGE_RECONCILIATION_REQUIRED"
 
 var (
+	// ErrFileSizeLimitExceeded rejects a file above the effective upload or agent limit without disclosing configuration details.
+	// ErrFileSizeLimitExceeded отклоняет файл сверх действующего лимита загрузки или сотрудника без раскрытия настроек.
+	ErrFileSizeLimitExceeded = errors.New("file size exceeds the configured limit")
+
 	// ErrArtifactPurgeReconciliationRequired prevents project purge from replaying an admitted Delete.
 	// ErrArtifactPurgeReconciliationRequired запрещает project purge повторять admitted Delete.
 	ErrArtifactPurgeReconciliationRequired = errors.New("artifact purge reconciliation is required")

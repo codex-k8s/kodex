@@ -62,6 +62,44 @@ function connection(
 }
 
 describe("двухфазная настройка подключения", () => {
+  it("принимает TOKEN опубликованной привязки OpenAPI после проверки версии и действия", () => {
+    const template = { ...definition(), key: "openapi-mcp" };
+    const bound: IntegrationConnection = {
+      ...connection(3),
+      definitionKey: template.key,
+      definitionDigest: "sha256:published",
+      capabilities: [
+        {
+          key: "op.read",
+          name: "Страница",
+          description: "Чтение",
+          risk: "READ",
+          approvalRequired: false,
+          operation: "openapi.op.read",
+          approvalPolicy: "NONE",
+          allowedApprovalPolicies: ["NONE"],
+          resourceKind: "HTTPS_RESOURCE",
+          inputFields: [],
+        },
+      ],
+    };
+    expect(canConfigureCredential(template, bound)).toBe(true);
+    expect(
+      canConfigureCredential(template, {
+        ...bound,
+        definitionDigest: template.digest,
+      }),
+    ).toBe(false);
+    expect(
+      canConfigureCredential(template, {
+        ...bound,
+        credentialDelivery: { kind: "NONE" },
+      }),
+    ).toBe(false);
+    expect(
+      canConfigureCredential(template, { ...bound, nextActions: [] }),
+    ).toBe(false);
+  });
   it("не выбирает TOKEN endpoint при missing либо broker metadata", () => {
     const missing = connection(3);
     delete missing.credentialDelivery;

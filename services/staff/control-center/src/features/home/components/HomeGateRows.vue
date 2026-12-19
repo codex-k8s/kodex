@@ -23,6 +23,7 @@ const pageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 useCursorInfiniteScroll({
+  cursor: () => props.more,
   root,
   sentinel,
   enabled: () => Boolean(props.more) && !props.loading,

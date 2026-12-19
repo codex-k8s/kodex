@@ -628,7 +628,7 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		}
 		lease := claim("required-cont-next", continued.Ref)
 		values, ok := lease["input"].(map[string]any)
-		if !ok || values["facts"] != "Exact original facts" || !strings.HasPrefix(stringMap(lease, "task"), "Continue original facts\n\n# Workflow coordination contract\n") {
+		if !ok || values["facts"] != "Exact original facts" || stringMap(lease, "task") != "Continue original facts" {
 			t.Fatal("continuation did not preserve server-owned exact workflow input and current task")
 		}
 		child := execute(command.DelegateExecution, worker, "required-cont-next-delegate", command.DelegateInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), TargetAgentRef: specialist.Ref, WorkflowStepKey: "step", Task: "Use inherited facts"}, nil).Run
@@ -1262,7 +1262,7 @@ func TestWorkflowLaunchComponent(t *testing.T) {
 		firstLease := claim("two-first-claim", first.Ref)
 		body := []byte("Verified architecture result")
 		digest := sha256.Sum256(body)
-		firstInput := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(firstLease), LeaseRef: stringMap(firstLease, "leaseRef"), Fence: stringMap(firstLease, "fence"), Generation: runtimeRevisionMapInt64(firstLease, "generation"), Success: true, ResultSummary: "Authoritative architecture completed", Usage: turnUsageFixture(), Artifacts: []command.CompletedArtifact{{FileName: "architecture.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(body)), Content: body}}}
+		firstInput := withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(firstLease), LeaseRef: stringMap(firstLease, "leaseRef"), Fence: stringMap(firstLease, "fence"), Generation: runtimeRevisionMapInt64(firstLease, "generation"), Success: true, ResultSummary: "Authoritative architecture completed", Usage: turnUsageFixture()}, []completionFileFixture{{FileName: "architecture.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(body)), Content: body}})
 		firstResult := execute(command.CompleteExecution, worker, "two-first-complete", firstInput, nil)
 		callback := claim("two-first-callback", child.Run.Ref)
 		task := stringMap(callback, "task")

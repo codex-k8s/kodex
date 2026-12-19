@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import {
@@ -60,10 +61,19 @@ const loadingAny = computed(() => loading.value || mailboxLoading.value);
 const canLoadMore = computed(() =>
   Boolean(nextPageToken.value || mailbox?.nextPageToken.value),
 );
+const pageFailed = computed(() =>
+  Boolean(
+    (problem.value && nextPageToken.value) ||
+    (mailboxProblem.value && mailbox?.nextPageToken.value),
+  ),
+);
+const appliedQuery = ref("");
 function loadAll(more = false): void {
+  if (!more) appliedQuery.value = query.value.trim();
   if (mailbox && !more) mailbox.query.value = query.value;
-  void model.load(more);
-  void mailbox?.load(more);
+  const retry = more && pageFailed.value;
+  if (!retry || problem.value) void model.load(more);
+  if (!retry || mailboxProblem.value) void mailbox?.load(more);
 }
 function suspend(): void {
   model.suspend();
@@ -577,17 +587,20 @@ onBeforeUnmount(() => window.removeEventListener("pagehide", suspend));
         </div>
       </form>
     </article>
-    <button
-      v-if="canLoadMore && !embeddedModel"
-      class="button"
-      type="button"
-      :disabled="
-        loadingAny || !!busyRef || mailboxBusy || requiresRefresh || unavailable
+    <ScrollLoader
+      v-if="canLoadMore && !embeddedModel && !requiresRefresh && !unavailable"
+      :context-key="query"
+      :cursor="JSON.stringify([nextPageToken, mailbox?.nextPageToken.value])"
+      :busy="
+        loadingAny ||
+        !!busyRef ||
+        mailboxBusy ||
+        !!editingRef ||
+        query.trim() !== appliedQuery
       "
-      @click="loadAll(true)"
-    >
-      {{ t("personalConnections.more") }}
-    </button>
+      :failed="pageFailed"
+      @load="loadAll(true)"
+    />
     <ModalDialog
       v-if="addView && mailbox"
       :title="

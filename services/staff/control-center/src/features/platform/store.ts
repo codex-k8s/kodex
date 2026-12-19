@@ -1,3 +1,4 @@
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
 import {
@@ -335,6 +336,9 @@ export const usePlatformStore = defineStore("platform", () => {
   const realtimeCatalogSnapshots = reactive<
     Record<string, RealtimeCatalogSnapshot>
   >({});
+  // Уведомляем маршрут до очистки каталога, не выдавая отсутствие раздела
+  // за результат проверки права на отдельный открытый запуск.
+  const runCatalogInvalidation = ref<{ projectRef?: string }>();
   const realtimeAvailableKinds = ref<PlatformResourceKind[]>([]);
   const assistant = ref<SystemAssistant>();
   const auditEvents = ref<AuditEvent[]>([]);
@@ -1200,7 +1204,7 @@ export const usePlatformStore = defineStore("platform", () => {
         body: file,
         headers: {
           ...mutationHeaders(headers),
-          "X-File-Name": file.name,
+          "X-File-Name": utf8HeaderValue(file.name),
         },
         signal: requestSignal(signal),
       }),
@@ -1218,7 +1222,7 @@ export const usePlatformStore = defineStore("platform", () => {
         body: file,
         headers: {
           ...mutationHeaders(headers),
-          "X-File-Name": file.name,
+          "X-File-Name": utf8HeaderValue(file.name),
         },
         signal: requestSignal(signal),
       }),
@@ -2382,8 +2386,16 @@ export const usePlatformStore = defineStore("platform", () => {
 
   async function updateAssistantInstructions(
     value: string,
+    draft: Pick<SystemAssistant, "ref" | "version">,
   ): Promise<SystemAssistant> {
-    if (!assistant.value) throw new Error("System assistant is unavailable");
+    const opened = assistant.value;
+    if (!opened || draft.ref !== opened.ref)
+      throw new AppProblem({
+        status: 409,
+        code: "VERSION_CONFLICT",
+        retryable: false,
+        kind: "conflict",
+      });
     const result = await mutate(
       (headers) =>
         updateSystemAssistantOwnerInstructions({
@@ -2391,9 +2403,13 @@ export const usePlatformStore = defineStore("platform", () => {
           headers: versionedHeaders(headers),
           signal: requestSignal(),
         }),
-      assistant.value.version,
+      draft.version,
     );
-    assistant.value = result.data;
+    if (
+      assistant.value?.ref === result.data.ref &&
+      assistant.value.version <= result.data.version
+    )
+      assistant.value = result.data;
     return result.data;
   }
 
@@ -3118,7 +3134,10 @@ export const usePlatformStore = defineStore("platform", () => {
     if (!available.has("WORKFLOW")) clearScoped(workflows);
     if (!available.has("ARTIFACT")) clearScoped(artifacts);
     if (!available.has("SCHEDULE")) clearScoped(schedules);
-    if (!available.has("RUN")) clearScoped(runs);
+    if (!available.has("RUN")) {
+      runCatalogInvalidation.value = { projectRef: scopeProjectRef };
+      clearScoped(runs);
+    }
     if (!available.has("ROLE_IMAGE_RECIPE")) {
       clearScoped(roleImageRecipes);
       replace(organizationRoleImageRecipes, []);
@@ -3581,6 +3600,7 @@ export const usePlatformStore = defineStore("platform", () => {
     realtimeSnapshot,
     realtimeRuns,
     realtimeAvailableKinds,
+    runCatalogInvalidation,
     applyRealtimeAvailability,
     applySpeechAvailability,
     reloadPlatformKind,

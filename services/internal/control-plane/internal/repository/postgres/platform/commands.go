@@ -14,6 +14,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	workflowservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/workflow"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -427,7 +428,7 @@ func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope
 	case command.AddMembership, command.ChangeMembership, command.RemoveMembership:
 		return repository.changeMembership(ctx, tx, scope, input)
 	case command.CreateAgent:
-		return repository.createAgent(ctx, tx, scope, input.Payload)
+		return repository.createAgent(ctx, tx, scope, command.CreateAgent, input.Payload)
 	case command.CreateProjectAssistant:
 		return repository.createProjectAssistant(ctx, tx, scope, input)
 	case command.CreateAssistantRoleImageRecipe:
@@ -929,17 +930,18 @@ func validProjectPermissions(permissions []string) bool {
 	return canView
 }
 
-// createAgent checks project, initial capability authority, avatar and enabled runtime, resolves
-// or creates a role and inserts the agent with canonical runtime bootstrap. It creates published
-// instructions and binding, validates prompt context and returns initial metadata/actions in the
-// same transaction; no provider execution or runtime Pod is launched.
-// createAgent сверяет project, initial capability authority, avatar и enabled runtime, разрешает
-// либо создаёт role и вставляет agent с каноническим runtime bootstrap. Создаёт published
-// instructions и binding, проверяет prompt context и возвращает initial metadata/actions в той же
-// транзакции; provider execution или runtime Pod не запускаются.
-func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope scope, payload any) (commandOutcome, error) {
+// createAgent checks project access, grants and runtime, then creates the role, instructions
+// and binding in one transaction. Only the server's project assistant command supplies an
+// overlay instead of a complete employee template. Neither path rewrites the supplied text.
+// createAgent проверяет доступ к проекту, полномочия и среду, затем создаёт роль, инструкции
+// и привязку в одной транзакции. Только серверная команда создания помощника проекта передаёт
+// дополнение к ядру вместо полного шаблона сотрудника. Оба пути сохраняют переданный текст.
+func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope scope, kind command.Kind, payload any) (commandOutcome, error) {
+	if kind != command.CreateAgent && kind != command.CreateProjectAssistant {
+		return commandOutcome{}, errs.ErrInvalid
+	}
 	input, ok := payload.(command.AgentInput)
-	if !ok || strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Instructions) == "" {
+	if !ok || !validAgentFileLimits(input) || strings.TrimSpace(input.Name) == "" || input.Instructions != "" && strings.TrimSpace(input.Instructions) == "" {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	projectID := mustProjectID(ctx, tx, scope.organizationID, input.ProjectRef)
@@ -984,7 +986,7 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 	ref, _ := newRef("agt")
 	var agentID string
 	var item entity.Agent
-	err = tx.QueryRow(ctx, queryCommandsCreateagentInsertAgentsRefProjectIdPurpose, ref, scope.organizationID, projectID, roleID, strings.TrimSpace(input.Name), strings.TrimSpace(input.Purpose), strings.TrimSpace(input.RoleDescription), strings.TrimSpace(input.AvatarURL), runtimeKey, scope.actorID, input.InitialCapabilities).Scan(&agentID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+	err = tx.QueryRow(ctx, queryCommandsCreateagentInsertAgentsRefProjectIdPurpose, ref, scope.organizationID, projectID, roleID, strings.TrimSpace(input.Name), strings.TrimSpace(input.Purpose), strings.TrimSpace(input.RoleDescription), strings.TrimSpace(input.AvatarURL), runtimeKey, scope.actorID, input.InitialCapabilities, input.FileSizeLimitMib).Scan(&agentID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.FileSizeLimitMib)
 	if err != nil {
 		return commandOutcome{}, mapWriteError(err)
 	}
@@ -997,6 +999,28 @@ func (repository *Repository) createAgent(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, fmt.Errorf("bootstrap agent runtime configuration: %v: %w", err, errs.ErrUnavailable)
 	}
 	instructionRef, _ := newRef("ins")
+	if kind == command.CreateAgent && input.Instructions == "" {
+		var project entity.Project
+		err := tx.QueryRow(ctx, queryConfigurationHydrateassistantoperationSelectProject, scope.organizationID, input.ProjectRef).
+			Scan(&project.Name, &project.Purpose, &project.Language, &project.Version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return commandOutcome{}, errs.ErrNotFound
+		}
+		if err != nil {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+		input.Instructions = promptservice.EmployeeTemplateForActor(scope.presentationLocale, project.Language)
+	}
+	if kind == command.CreateAgent && !promptservice.HasTaskMessage(input.Instructions) {
+		for _, diagnostic := range promptservice.Validate(input.Instructions, promptservice.Catalog()) {
+			if diagnostic.Severity == "ERROR" {
+				return commandOutcome{}, &promptservice.InstructionError{Diagnostic: diagnostic}
+			}
+		}
+		return commandOutcome{}, &promptservice.InstructionError{Diagnostic: promptservice.Diagnostic{
+			Severity: "ERROR", Code: "PROMPT_TASK_MESSAGE_REQUIRED", Message: "Insert the first message exactly once", Line: 1, Column: 1,
+		}}
+	}
 	digest := sha256.Sum256([]byte(input.Instructions))
 	publishedAt := time.Now().UTC()
 	if _, err = tx.Exec(ctx, queryCommandsCreateagentInsertInstructionVersionsRefAgentIdState, instructionRef, scope.organizationID, agentID, input.Instructions, hex.EncodeToString(digest[:]), scope.actorID, publishedAt); err != nil {
@@ -1098,7 +1122,7 @@ func mustProjectID(ctx context.Context, tx pgx.Tx, organizationID, ref string) s
 // Conflict/VersionMismatch mappings и caller transaction ownership.
 func (repository *Repository) changeAgent(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.AgentInput)
-	if !ok || payload.Ref == "" || input.Mutation.ExpectedVersion == nil {
+	if !ok || !validAgentFileLimits(payload) || payload.Ref == "" || input.Mutation.ExpectedVersion == nil {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	var item entity.Agent
@@ -1126,7 +1150,7 @@ func (repository *Repository) changeAgent(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, avatarErr
 		}
 		payload.AvatarURL = avatarURL
-		err := tx.QueryRow(ctx, queryCommandsChangeagentUpdateAgentsNamePurposeRoleDescription, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion, payload.Name, payload.Purpose, payload.RoleDescription, payload.AvatarURL, payload.RuntimeRef, payload.RoleDefinitionRef).Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
+		err := tx.QueryRow(ctx, queryCommandsChangeagentUpdateAgentsNamePurposeRoleDescription, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion, payload.Name, payload.Purpose, payload.RoleDescription, payload.AvatarURL, payload.RuntimeRef, payload.RoleDefinitionRef, payload.FileSizeLimitMib).Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.RoleDescription, &item.AvatarURL, &item.State, &item.Enabled, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return commandOutcome{}, errs.ErrVersionMismatch
 		}
@@ -1162,7 +1186,7 @@ func (repository *Repository) changeAgent(ctx context.Context, tx pgx.Tx, scope 
 			return commandOutcome{}, mapWriteError(err)
 		}
 	}
-	if err := tx.QueryRow(ctx, queryCommandsChangeagentSelectAgentsRef, item.Ref).Scan(&item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model, &item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs, &item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision); err != nil {
+	if err := tx.QueryRow(ctx, queryCommandsChangeagentSelectAgentsRef, item.Ref).Scan(&item.FileSizeLimitMib, &item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName, &item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model, &item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs, &item.Avatar.ArtifactRef, &item.Avatar.ArtifactRevision); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	setAgentAvatarReadback(&item)
@@ -1250,7 +1274,11 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		}
 		state := "VALID"
 		problems := []string{}
-		if len(strings.TrimSpace(content)) < 20 {
+		if !promptservice.HasTaskMessage(content) {
+			state = "INVALID"
+			problems = append(problems, "PROMPT_TASK_MESSAGE_REQUIRED")
+		}
+		if len(strings.TrimSpace(strings.ReplaceAll(content, "{{task_message}}", ""))) < 20 {
 			state = "INVALID"
 			problems = append(problems, "i18n:INSTRUCTIONS_TOO_SHORT")
 		}
@@ -1272,6 +1300,9 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		var draftRef, draftContent string
 		if err := tx.QueryRow(ctx, queryCommandsChangeinstructionsSelectCurrentDraft, agentID).Scan(&draftRef, &draftContent); err != nil {
 			return commandOutcome{}, errs.ErrNotFound
+		}
+		if !promptservice.HasTaskMessage(draftContent) {
+			return commandOutcome{}, errs.ErrInvalid
 		}
 		if err := repository.validateAgentPromptContextTx(ctx, tx, scope, payload.Ref, draftContent, false); err != nil {
 			return commandOutcome{}, err
@@ -1304,7 +1335,11 @@ func (repository *Repository) changeInstructions(ctx context.Context, tx pgx.Tx,
 		if err := tx.QueryRow(ctx, queryCommandsChangeinstructionsSelectInstructionVersionsAgentIdRefState, agentID, payload.Instructions).Scan(&content); errors.Is(err, pgx.ErrNoRows) {
 			return commandOutcome{}, errs.ErrNotFound
 		}
-		if err := repository.validateAgentPromptContextTx(ctx, tx, scope, payload.Ref, content, false); err != nil {
+		projected, err := promptservice.FirstMessageTemplate(content)
+		if err != nil {
+			return commandOutcome{}, errs.ErrInvalid
+		}
+		if err := repository.validateAgentPromptContextTx(ctx, tx, scope, payload.Ref, projected, false); err != nil {
 			return commandOutcome{}, err
 		}
 		var number int32
@@ -2040,19 +2075,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		personalLaunchTargets(targetAgentRefs, personalWorkflow), personalLaunchContext{source: source, sessionRef: payload.SessionRef, targetType: payload.Target.Type, targetRef: payload.Target.Ref}); err != nil {
 		return commandOutcome{}, err
 	}
-	var runtimeContractReady bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
-		"organization_id":                scope.organizationID,
-		"project_id":                     projectID,
-		"agent_refs":                     targetAgentRefs,
-		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
-		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
-		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}).Scan(&runtimeContractReady); err != nil {
-		return commandOutcome{}, fmt.Errorf("validate run runtime contract: %w", errs.ErrUnavailable)
-	}
-	if !runtimeContractReady {
-		return commandOutcome{}, errs.ErrConflict
+	runtimeContractReady, err := repository.installedContractReady(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+	if err != nil {
+		return commandOutcome{}, fmt.Errorf("validate run runtime contract: %w", err)
 	}
 	attachmentKind := "RUN_INPUT"
 	if payload.Target.Type == "WORKFLOW" {
@@ -2076,6 +2101,9 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		}
 		if !allowed {
 			return commandOutcome{}, errs.ErrCapabilityRequired
+		}
+		if err := enforceAgentFileLimit(ctx, tx, scope.organizationID, projectID, targetAgentRefs, attachmentSet.MaxSizeBytes); err != nil {
+			return commandOutcome{}, err
 		}
 	}
 	personalSubjectID := interactiveModelAccountSubject(source, scope.actorID)
@@ -2120,6 +2148,20 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	if err := validateSessionRuntimeCatalog(ctx, tx, scope.organizationID, sessionID, targetAgentRefs[0]); err != nil {
 		return commandOutcome{}, err
 	}
+	if !runtimeContractReady {
+		targets, err := repository.refreshableLaunchTargets(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if len(targets) == 0 {
+			return commandOutcome{}, repository.blockedImageReason(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+		}
+		for _, target := range targets {
+			if err := repository.prepareLaunchImage(ctx, tx, scope, projectID, payload.ProjectRef, target, nil); err != nil {
+				return commandOutcome{}, err
+			}
+		}
+	}
 	runRef, _ := newRef("run")
 	title := strings.TrimSpace(payload.Title)
 	titleSource := strings.TrimSpace(payload.TitleSource)
@@ -2135,6 +2177,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 	rawInput := asJSON(payload.Input)
 	var runID string
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertRunsRefProjectIdTargetType, pgx.StrictNamedArgs{
+		"ui_locale":                      scope.presentationLocale,
 		"run_ref":                        runRef,
 		"organization_id":                scope.organizationID,
 		"project_id":                     projectID,
@@ -2161,9 +2204,6 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 		return commandOutcome{}, fmt.Errorf("bind root run lineage: %w", errs.ErrUnavailable)
 	}
 	executionTask := payload.Task
-	if payload.Target.Type == "WORKFLOW" && !coordinatorConversation && workflowVersion.ExecutionMode != workflowservice.ServerDAGV1 {
-		executionTask = workflowCoordinatorTask(payload.Task, workflowVersionRef, workflowVersionDigest, workflowVersion)
-	}
 	turnRef, _ := newRef("trn")
 	var turnID string
 	if err := tx.QueryRow(ctx, queryCommandsLaunchrunInsertSessionTurnsRefSessionIdTurnNumber, turnRef, scope.organizationID, sessionID, runID, scope.actorRef, executionTask).Scan(&turnID); err != nil {
@@ -2280,51 +2320,6 @@ func (repository *Repository) insertPlannedWorkflowNodes(ctx context.Context, tx
 		}
 	}
 	return nil
-}
-
-// workflowCoordinatorTask builds bounded coordinator guidance from the exact workflow version
-// ref/digest, instructions, every step assignment/result and completion criteria. It requires
-// separate keyed delegation/callback handling in text, but the prose itself grants no authority
-// and is rune-truncated at the existing bound.
-// workflowCoordinatorTask строит ограниченное coordinator guidance из точных workflow version
-// ref/digest, instructions, каждого step assignment/result и completion criteria. Текст требует
-// отдельное keyed delegation/callback handling, но сама проза не выдаёт authority и обрезается по
-// прежней rune-границе.
-func workflowCoordinatorTask(task, versionRef, versionDigest string, version entity.WorkflowVersion) string {
-	var builder strings.Builder
-	builder.WriteString(strings.TrimSpace(task))
-	builder.WriteString("\n\n# Workflow coordination contract\n")
-	builder.WriteString("Execute the immutable workflow version ")
-	builder.WriteString(versionRef)
-	builder.WriteString(" (sha256:")
-	builder.WriteString(versionDigest)
-	builder.WriteString("). Use delegate_agent exactly once for every step, including steps assigned to the coordinator itself, with its exact workflow_step_key. Do not claim a step is complete until its delegated execution returns a successful callback. End this turn after all eligible delegations are accepted; child results arrive in a later callback turn.\n")
-	builder.WriteString("\n")
-	builder.WriteString(workflowExecutionGuidance)
-	builder.WriteString("\n")
-	if instructions := strings.TrimSpace(version.Instructions); instructions != "" {
-		builder.WriteString("\nWorkflow instructions: ")
-		builder.WriteString(instructions)
-		builder.WriteString("\n")
-	}
-	for _, step := range version.Steps {
-		builder.WriteString("\n- step ")
-		builder.WriteString(step.Key)
-		builder.WriteString("; agent ")
-		builder.WriteString(step.AgentRef)
-		builder.WriteString(" (delegate as a separate execution)")
-		builder.WriteString("; task: ")
-		builder.WriteString(step.Instructions)
-		if expected := strings.TrimSpace(step.ExpectedResult); expected != "" {
-			builder.WriteString("; expected result: ")
-			builder.WriteString(expected)
-		}
-	}
-	if criteria := strings.TrimSpace(version.CompletionCriteria); criteria != "" {
-		builder.WriteString("\n\nCompletion criteria: ")
-		builder.WriteString(criteria)
-	}
-	return truncate(builder.String(), 96<<10)
 }
 
 // insertAgentNode resolves an eligible tenant agent, creates its execution node and parent edge,
@@ -2606,6 +2601,7 @@ func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pg
 		if delta.Execution == nil {
 			return entity.RunEvent{}, errs.ErrInvalid
 		}
+		delta.StageTiming = evidence[0].stageTiming
 		delta.ModelMeasurement = evidence[0].modelMeasurement
 		delta.ModelCostEstimate = evidence[0].modelCost
 	}
@@ -2722,13 +2718,15 @@ func runEventPresentation(scope scope, eventType string, delta entity.RunEventDe
 func (repository *Repository) readRunEventDelta(ctx context.Context, tx pgx.Tx, organizationID, rootRunID, nodeRef, edgeRef, gateRef, artifactRef string) (entity.RunEventDelta, error) {
 	var run entity.RunDelta
 	var usage []byte
+	var workspaceState *string
 	if err := tx.QueryRow(ctx, queryCommandsEmitruneventSelectRunDelta, organizationID, rootRunID).Scan(
 		&run.Ref, &run.State, &run.ResultSummary, &run.SafeErrorCode, &run.SafeErrorMessage,
 		&run.GraphRevision, &run.EventSequence, &run.Version, &usage, &run.ArtifactRefs, &run.GateRefs,
-		&run.StartedAt, &run.FinishedAt, &run.QueueReason,
+		&run.StartedAt, &run.FinishedAt, &run.QueueReason, &workspaceState,
 	); err != nil {
 		return entity.RunEventDelta{}, fmt.Errorf("read run event delta: %w", errs.ErrUnavailable)
 	}
+	run.QueueReason = currentQueueReason(run.State, run.QueueReason, workspaceState)
 	var usageErr error
 	run.Usage, usageErr = decodeRunUsage(usage)
 	if usageErr != nil {

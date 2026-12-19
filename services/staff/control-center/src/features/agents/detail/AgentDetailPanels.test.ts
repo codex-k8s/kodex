@@ -31,6 +31,7 @@ const messages = {
       unavailable: "Недоступно",
       unknownStatus: "Неизвестно",
     },
+    avatarLibrary: { open: "Из библиотеки" },
     agents: {
       avatar: "Аватар",
       instructions: "Инструкции",
@@ -75,17 +76,30 @@ async function render(component: Parameters<typeof h>[0], props: object) {
 }
 
 describe("agent detail panels", () => {
-  it("явно показывает API readback и границу применения", async () => {
+  it("показывает подтверждённую версию и границу применения на языке пользователя", async () => {
     const html = await render(AgentApplyState, {
       state: "APPLIED",
       scope: "Runtime",
       boundary: "next-turn",
+      readback: "Версия 4",
     });
 
     expect(html).toContain('aria-live="polite"');
-    expect(html).toContain("Подтверждено ответом API");
-    expect(html).toContain("следующем ходе через RuntimeRevision");
+    expect(html).toContain("Версия 4");
+    expect(html).toContain("со следующего сообщения");
+    expect(html).not.toContain("RuntimeRevision");
+    expect(html).not.toContain("API");
     expect(html).toContain("Применён");
+  });
+
+  it("не обещает применение несохранённых настроек", async () => {
+    const html = await render(AgentApplyState, {
+      state: "FAILED",
+      scope: "Окружение",
+      boundary: "next-turn",
+    });
+    expect(html).toContain("Изменения не применены");
+    expect(html).not.toContain("со следующего сообщения");
   });
 
   it("рендерит CodeMirror boundary без textarea-overlay", async () => {
@@ -111,6 +125,7 @@ describe("agent detail panels", () => {
         roleDescription: "Работает с фактами",
       },
       roleName: "Аналитик",
+      agentRef: "agent_sales",
       avatarUrl: "/api/v1/artifacts/avatar/content",
       avatarAsset: {
         state: "UNAVAILABLE",
@@ -125,8 +140,12 @@ describe("agent detail panels", () => {
     expect(html).not.toContain('type="url"');
     expect(html).toContain('type="file"');
     expect(html).toContain('aria-label="Загрузить изображение"');
-    expect(html).toContain("avatar_asset");
+    expect(html).not.toContain("avatar_asset");
     expect(html).toContain("Операция не представлена API");
+    expect(html).toMatch(
+      /<button[^>]*disabled[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*Из библиотеки/,
+    );
+    expect(html).toContain("data:image/svg+xml,");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Загрузить/);
   });
 
@@ -138,6 +157,7 @@ describe("agent detail panels", () => {
         roleDescription: "Работает с фактами",
       },
       roleName: "Аналитик",
+      agentRef: "agent_sales",
       avatarUrl: "/api/v1/artifacts/art_avatar01/content?purpose=PREVIEW",
       avatarAsset: { state: "AVAILABLE", code: "avatar_asset" },
       canEdit: true,
@@ -149,6 +169,10 @@ describe("agent detail panels", () => {
     const uploadButton = html.slice(
       html.lastIndexOf("<button", uploadLabelPosition),
       html.indexOf(">", html.lastIndexOf("<button", uploadLabelPosition)) + 1,
+    );
+    expect(html).toContain("Из библиотеки");
+    expect(html).toContain(
+      'src="/api/v1/artifacts/art_avatar01/content?purpose=PREVIEW"',
     );
     expect(uploadLabelPosition).toBeGreaterThan(0);
     expect(uploadButton).not.toContain("disabled");
@@ -189,6 +213,9 @@ describe("agent detail panels", () => {
       busy: false,
       dirty: false,
     });
+    expect(instructions).toContain(
+      "Сгенерировать шаблон промпта со всем контекстом",
+    );
     expect(instructions).toContain("Сохранить черновик");
     expect(instructions).toContain("Проверить инструкции");
     expect(instructions).toContain("Опубликовать инструкции");

@@ -21,6 +21,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -76,8 +77,9 @@ type Server struct {
 	controlplanev1.UnimplementedManagedKubernetesPortForwardConnectionServiceServer
 	controlplanev1.UnimplementedInteractionWorkServiceServer
 	controlplanev1.UnimplementedAccessServiceServer
-	service    *platformservice.Service
-	roleImages *roleimageservice.Service
+	service         *platformservice.Service
+	roleImages      *roleimageservice.Service
+	completionSlots chan struct{}
 }
 
 // NewServer requires both domain services before constructing the transport without opening
@@ -88,7 +90,7 @@ func NewServer(service *platformservice.Service, roleImages *roleimageservice.Se
 	if service == nil || roleImages == nil {
 		return nil, errors.New("platform and role image services are required")
 	}
-	return &Server{service: service, roleImages: roleImages}, nil
+	return &Server{service: service, roleImages: roleImages, completionSlots: make(chan struct{}, 2)}, nil
 }
 
 // principal resolves the already verified exact-method domain principal and maps any
@@ -101,6 +103,19 @@ func principal(ctx context.Context, method string) (value.Principal, error) {
 		return value.Principal{}, status.Error(codes.Unauthenticated, "verified authorization context is required")
 	}
 	return result, nil
+}
+
+// requestLocale accepts a single display hint from the verified web gateway, never a permission.
+// requestLocale принимает единственную языковую подсказку проверенного веб-шлюза без влияния на права.
+func requestLocale(ctx context.Context, workload string) string {
+	if workload != "control-api-gateway" {
+		return ""
+	}
+	values := metadata.ValueFromIncomingContext(ctx, "x-kodex-ui-locale")
+	if len(values) == 1 && (values[0] == "ru" || values[0] == "en") {
+		return values[0]
+	}
+	return ""
 }
 
 // mutation copies expected-version presence and trims the idempotency key; nil input yields an
@@ -277,6 +292,7 @@ func execute(ctx context.Context, service *platformservice.Service, method strin
 	if err != nil {
 		return command.Result{}, err
 	}
+	ctx = value.WithPresentationLocale(ctx, requestLocale(ctx, p.CallerWorkload))
 	commandMutation := mutation(requestMutation)
 	if commandMutation.IdempotencyKey == "" {
 		commandMutation.IdempotencyKey = "rpc-" + p.CorrelationRef
@@ -286,6 +302,9 @@ func execute(ctx context.Context, service *platformservice.Service, method strin
 	}
 	result, err := service.Execute(ctx, command.Command{Kind: kind, Principal: p, Mutation: commandMutation, Payload: payload})
 	if err != nil {
+		if kind == command.CreateAgent {
+			return command.Result{}, initialInstructionError(err)
+		}
 		if kind == command.ProposeAssistantPlan {
 			return command.Result{}, assistantPlanTransportError(err)
 		}
@@ -335,6 +354,8 @@ func transportError(err error) error {
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrPersonalModelAccountRequired.Error(), "PERSONAL_MODEL_ACCOUNT_REQUIRED")
 	case errors.Is(err, errs.ErrInstallationMaintenance):
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrInstallationMaintenance.Error(), "INSTALLATION_MAINTENANCE")
+	case errors.Is(err, errs.ErrLaunchImageReview):
+		return statusErrorWithReason(codes.FailedPrecondition, "role image requires review", errs.LaunchImageReview)
 	case errors.Is(err, errs.ErrWorkspaceSnapshotFailed):
 		return statusErrorWithReason(codes.FailedPrecondition, errs.ErrWorkspaceSnapshotFailed.Error(), errs.WorkspaceSnapshotFailedReason)
 	case errors.Is(err, errs.ErrCapabilityRequired):
@@ -353,6 +374,8 @@ func transportError(err error) error {
 			return status.Error(codes.Unavailable, kubernetesApprovalUnavailableMessage)
 		}
 		return withDetails.Err()
+	case errors.Is(err, errs.ErrFileSizeLimitExceeded):
+		return statusErrorWithReason(codes.ResourceExhausted, errs.ErrFileSizeLimitExceeded.Error(), "FILE_SIZE_LIMIT_EXCEEDED")
 	case errors.Is(err, errs.ErrKubernetesStagingQuota):
 		return statusErrorWithReason(codes.ResourceExhausted, errs.ErrKubernetesStagingQuota.Error(), managedkubernetes.ReasonStagingQuotaExceeded)
 	case errors.Is(err, errs.ErrKubernetesConfigurationPlanUnsupported):

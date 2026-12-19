@@ -34,6 +34,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 
 import AssistantPlanEditor from "@/features/assistant/components/AssistantPlanEditor.vue";
+import { inlineLaunchRecipe } from "../launch-recipe";
 import AssistantPlanRecord from "./AssistantPlanRecord.vue";
 import AssistantPlanCard from "./AssistantPlanCard.vue";
 import AgentRuntimePanel from "@/features/agents/detail/AgentRuntimePanel.vue";
@@ -94,6 +95,9 @@ import {
   restoreAssistantScope,
   restoreAssistantWorkspaceOpen,
 } from "@/features/assistant/workspace-state";
+import RunStageTimer from "@/features/runs/RunStageTimer.vue";
+import { currentStageTiming } from "@/features/runs/run-stage-timing";
+import { withoutToolDetails } from "@/features/runs/logical-chat-progress";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import {
@@ -143,11 +147,15 @@ import type {
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import OverlayPanel from "@/shared/ui/OverlayPanel.vue";
 import { requestConfirmation } from "@/shared/ui/confirmation";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import { useTranscriptScroll } from "@/features/runs/transcript-scroll";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
+import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import ChatComposer from "@/shared/ui/ChatComposer.vue";
+import ChatDebugButton from "@/shared/ui/ChatDebugButton.vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
 import {
@@ -156,6 +164,8 @@ import {
 } from "@/features/assistant/chat-route";
 import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
+import OwnerInstructionBudget from "./OwnerInstructionBudget.vue";
+import { useOwnerInstructions } from "../owner-instructions";
 import { runPath } from "@/shared/routes";
 
 const props = withDefaults(
@@ -208,8 +218,11 @@ const assistantFormActive = computed(() => route.query.assistantForm === "1");
 const store = useAssistantStore();
 const lookupAvatar = inject(chatAgentAvatarLookup, () => undefined);
 const systemAvatar = ref<{ agentRef: string; path?: string }>();
+const assistantAvatarKind = computed(() =>
+  (props.routeScope ?? store.assistantScope) === "PROJECT" ? "agent" : "kodex",
+);
 const assistantName = computed(() =>
-  props.routeScope === "PROJECT" || store.assistantScope === "PROJECT"
+  assistantAvatarKind.value === "agent"
     ? (store.projectAssistant?.name ?? t("assistant.projectProfile.title"))
     : (store.assistant?.name ?? "Kodex"),
 );
@@ -227,11 +240,12 @@ const titleFieldName = `assistant-conversation-title-${useId()}`;
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const { canDebug, debugMode, chatDebug } = useChatDebug(draftOwner);
-const diagnosticHistory = shallowReactive(
+const verifiedHistory = shallowReactive(
   new Map<string, ChatExecutionHistory>(),
 );
-const diagnosticProblems = shallowReactive(new Map<string, AppProblem>());
-const diagnosticScope = ref<string>();
+const historyProblems = shallowReactive(new Map<string, AppProblem>());
+const historyScope = ref<string>();
+const staleHistory = new Set<string>();
 const transcriptScope = computed(() => {
   const owner = draftOwner();
   const conversation = store.selectedConversation;
@@ -261,15 +275,17 @@ const conversationRunRefs = computed(() => [
 const conversationRunEvents = computed(() =>
   conversationRunRefs.value.flatMap((runRef) => {
     const publicEvents = Object.values(platform.events[runRef] ?? {});
-    const diagnostic =
-      chatDebug.value && diagnosticScope.value === transcriptScope.value
-        ? diagnosticHistory.get(runRef)
+    const verified =
+      historyScope.value === transcriptScope.value
+        ? verifiedHistory.get(runRef)
         : undefined;
-    if (!diagnostic) return publicEvents;
-    const throughSequence = diagnostic.graph.sequence;
+    // Краткая ревизия из потока не заменяет подробную до чтения с текущими правами.
     return [
-      ...diagnostic.events,
-      ...publicEvents.filter((event) => event.sequence > throughSequence),
+      ...(verified?.events ?? []),
+      ...publicEvents.filter(
+        (event) =>
+          !event.toolCall && event.sequence > (verified?.graph.sequence ?? 0),
+      ),
     ];
   }),
 );
@@ -362,26 +378,33 @@ const chatActiveItemId = computed(() =>
 );
 
 async function loadTranscriptHistory(runRef: string, signal: AbortSignal) {
-  if (!chatDebug.value) return platform.loadRunTranscript(runRef, signal);
   const organizationRef = platform.bootstrap?.organizationRef;
   const conversation = store.selectedConversation;
   const scope = transcriptScope.value;
   if (!scope || !organizationRef || !conversation) return;
   const request = AbortSignal.any([signal, ownerRequestSignal()]);
   const active = () => !request.aborted && scope === transcriptScope.value;
-  diagnosticProblems.delete(runRef);
+  historyProblems.delete(runRef);
   try {
     const history = await readChatExecutionHistory(
       runRef,
       conversation.projectRef,
       organizationRef,
-      true,
+      chatDebug.value,
       request,
-      diagnosticHistory.get(runRef),
+      staleHistory.has(runRef) ? undefined : verifiedHistory.get(runRef),
     );
-    if (active()) diagnosticHistory.set(runRef, history);
+    if (active()) {
+      verifiedHistory.set(runRef, history);
+      staleHistory.delete(runRef);
+    }
   } catch (error) {
-    if (active()) diagnosticProblems.set(runRef, asProblem(error));
+    if (active()) {
+      const problem = asProblem(error);
+      if ([401, 403, 404].includes(problem.status))
+        verifiedHistory.delete(runRef);
+      historyProblems.set(runRef, problem);
+    }
   }
 }
 
@@ -392,16 +415,14 @@ const transcriptSubscriptions = createAssistantTranscriptSubscriptions({
     Boolean(platform.graphs[runRef]) && !platform.runProblems[runRef],
   sequence: (runRef) => platform.graphs[runRef]?.sequence ?? -1,
   historySequence: (runRef) =>
-    chatDebug.value
-      ? (diagnosticHistory.get(runRef)?.graph.sequence ?? 0)
-      : platform.runTranscriptSequence(runRef),
+    staleHistory.has(runRef)
+      ? 0
+      : (verifiedHistory.get(runRef)?.graph.sequence ?? 0),
   acquire: (runRef) => realtime.acquireRun(runRef),
 });
 const transcriptProblem = computed(() => {
   for (const runRef of [...conversationRunRefs.value].reverse()) {
-    const historyProblem = chatDebug.value
-      ? diagnosticProblems.get(runRef)
-      : platform.runTranscriptProblems[runRef];
+    const historyProblem = historyProblems.get(runRef);
     const problem = historyProblem ?? platform.runProblems[runRef];
     if (problem) return { runRef, problem };
   }
@@ -481,7 +502,13 @@ watch(
       settingsTab.value = "RUNTIME";
   },
 );
-const assistantInstructions = ref("");
+const {
+  text: assistantInstructions,
+  bytes: instructionBytes,
+  valid: instructionsValid,
+  source: instructionSource,
+  reset: resetInstructions,
+} = useOwnerInstructions();
 const settingsBusy = ref(false);
 const settingsProblem = ref<AppProblem>();
 const projectProfileName = ref("");
@@ -687,7 +714,29 @@ function historyMessageCollapsed(turn: AssistantTurn): boolean {
 }
 
 let followLatestAfterLoad = false;
-let chatResizeObserver: ResizeObserver | undefined;
+const timelineLimit = ref(50);
+const timelineWindow = computed(() =>
+  chatTimeline.value.slice(-timelineLimit.value),
+);
+const chatScroll = useTranscriptScroll(
+  chatLog,
+  chatFollowing,
+  scrollToLatest,
+  () => open.value && !openPlanRef.value,
+);
+async function showEarlierTurns() {
+  chatScroll.remember();
+  timelineLimit.value += 50;
+  await nextTick();
+  chatScroll.adjust();
+}
+watch(
+  () => chatTimeline.value.length,
+  (size, previous) => {
+    if (!chatFollowing.value && previous && size > previous)
+      timelineLimit.value += size - previous;
+  },
+);
 let latestRestoreTimer: number | undefined;
 const historyMenu = ref<HTMLElement>();
 const openConversationMenu = ref<string>();
@@ -755,6 +804,27 @@ const currentPlan = computed<AssistantPlan | undefined>(() => {
   }
   return undefined;
 });
+const inlinePlan = computed(() => {
+  const conversation = store.selectedConversation;
+  if (
+    !props.routeScope ||
+    !conversation ||
+    props.routeScope !== conversation.assistantScope ||
+    conversation.ref !== requestedConversationRef.value ||
+    conversation.projectRef !== props.projectRef
+  )
+    return;
+  return inlineLaunchRecipe(conversation);
+});
+function inlineActionAllowed(plan: AssistantPlan): boolean {
+  return (
+    plan === inlinePlan.value &&
+    !currentPlan.value &&
+    !composerDisabled.value &&
+    !store.loading &&
+    !store.problem
+  );
+}
 const assistantRuntimeState = computed(() =>
   store.assistantScope === "PROJECT"
     ? projectAssistantCanRun.value
@@ -774,6 +844,28 @@ const activeUserTurn = computed(() =>
   ),
 );
 const awaitingReply = computed(() => Boolean(activeUserTurn.value));
+const stageTiming = computed(() => {
+  const turn = activeUserTurn.value;
+  const run = turn?.runRef ? platform.runs[turn.runRef] : undefined;
+  if (
+    !run ||
+    !turn ||
+    transcriptProblem.value ||
+    store.loading ||
+    store.problem
+  )
+    return;
+  const graph = platform.graphs[run.rootRunRef] ?? platform.graphs[run.ref];
+  if (!graph) return;
+  const events = chatTimeline.value.flatMap((entry) =>
+    entry.kind === "ACTIVITY" &&
+    !entry.isolated &&
+    entry.id === `activity:${turn.ref}`
+      ? entry.events
+      : [],
+  );
+  return currentStageTiming({ run, nodes: graph.nodes, events });
+});
 const showWorkingFallback = computed(() => {
   if (!awaitingReply.value) return false;
   const runRef = activeUserTurn.value?.runRef;
@@ -795,16 +887,31 @@ const providerAccountRequired = computed(
     store.assistantScope === "SYSTEM" &&
     assistantRequiresProviderAccount(store.assistant),
 );
-const setupSuggestions = computed(() =>
-  (props.projectRef
-    ? ["agent", "environment", "integration", "launch"]
-    : ["project"]
-  ).map((step) => ({
+const systemUnavailable = computed(
+  () =>
+    props.live &&
+    store.assistantScope === "SYSTEM" &&
+    !!store.assistant &&
+    (assistantRuntimeState.value === "RECOVERING" ||
+      assistantRuntimeState.value === "FAILED" ||
+      assistantRuntimeState.value === "PROVISIONING"),
+);
+const setupSuggestions = computed(() => {
+  const kind = props.context.entityKind;
+  const steps =
+    kind === "RUN"
+      ? ["reviewRun"]
+      : kind && kind !== "PROJECT"
+        ? ["reviewContext"]
+        : props.projectRef
+          ? ["agent", "environment", "integration", "launch"]
+          : ["project"];
+  return steps.map((step) => ({
     step,
     title: t(`assistant.setup.${step}.title`),
     prompt: t(`assistant.setup.${step}.prompt`),
-  })),
-);
+  }));
+});
 const assistantReadinessLabel = computed(() =>
   !props.live
     ? t("app.reconnecting")
@@ -886,6 +993,7 @@ for (const [root, sentinel, visible] of [
   ],
 ] as const) {
   useCursorInfiniteScroll({
+    cursor: () => store.nextPageToken,
     root,
     sentinel,
     enabled: () =>
@@ -1555,7 +1663,7 @@ async function stopActiveTurn(): Promise<void> {
 }
 
 function openAssistantSettings(): void {
-  assistantInstructions.value = store.assistant?.ownerInstructions ?? "";
+  resetInstructions(store.assistant);
   settingsProblem.value = undefined;
   settingsOpen.value = true;
 }
@@ -1623,14 +1731,22 @@ async function openAssistantTurnRun(runRef: string): Promise<void> {
 
 async function saveAssistantInstructions(): Promise<void> {
   if (store.assistantScope !== "SYSTEM") return;
+  const opened = instructionSource.value;
+  if (!opened || !instructionsValid.value || settingsBusy.value) return;
   if (!store.assistant?.nextActions.includes("EDIT")) return;
   settingsBusy.value = true;
   settingsProblem.value = undefined;
   try {
-    await platform.updateAssistantInstructions(assistantInstructions.value);
+    const saved = await platform.updateAssistantInstructions(
+      assistantInstructions.value,
+      opened,
+    );
+    if (opened !== instructionSource.value) return;
+    resetInstructions(saved);
     if (props.routeScope) loadWorkspace();
     else await store.load(props.context, props.projectRef, false);
   } catch (error) {
+    if (opened !== instructionSource.value) return;
     settingsProblem.value = error instanceof AppProblem ? error : undefined;
     if (!(error instanceof AppProblem)) throw error;
   } finally {
@@ -1641,13 +1757,19 @@ async function saveAssistantInstructions(): Promise<void> {
 function scrollToLatest(): void {
   chatFollowing.value = true;
   chatUnread.value = false;
-  chatLog.value?.scrollTo({ top: chatLog.value.scrollHeight });
+  chatLog.value?.scrollTo({
+    top: store.selectedConversation?.turns.length
+      ? chatLog.value.scrollHeight
+      : 0,
+  });
 }
 
 function onChatScroll(): void {
   const log = chatLog.value;
   if (!log) return;
-  chatFollowing.value = isTranscriptNearBottom(log);
+  chatFollowing.value =
+    !store.selectedConversation?.turns.length || isTranscriptNearBottom(log);
+  chatScroll.remember();
   if (chatFollowing.value) chatUnread.value = false;
   else cancelLatestRestore();
 }
@@ -1673,6 +1795,15 @@ function suggestSetup(prompt: string): void {
   if (!canSend.value || message.value.trim()) return;
   message.value = prompt;
   void nextTick(() => composer.value?.focus());
+}
+async function openSetupProject(): Promise<void> {
+  const projectRef = props.projectRef;
+  if (!projectRef) return;
+  if (!props.routeScope) {
+    await close();
+    if (open.value) return;
+  }
+  await router.push({ name: "project", params: { projectRef } });
 }
 function prepareAssistantSettings(
   kind: "RUNTIME" | "ENVIRONMENT" | "IMAGE" | "INSTRUCTIONS",
@@ -1860,19 +1991,18 @@ function handlePlanDialogKeydown(event: KeyboardEvent): void {
 async function savePlan(
   summary: string,
   operations: Parameters<typeof store.saveDraft>[2],
+  plan = currentPlan.value,
 ): Promise<void> {
-  const plan = currentPlan.value;
-  if (!plan) return;
+  if (!plan || store.busy) return;
   await handleStoreMutation(() => store.saveDraft(plan, summary, operations));
 }
 
-async function validatePlan(): Promise<void> {
-  const plan = currentPlan.value;
-  if (plan) await handleStoreMutation(() => store.validate(plan));
+async function validatePlan(plan = currentPlan.value): Promise<void> {
+  if (plan && !store.busy)
+    await handleStoreMutation(() => store.validate(plan));
 }
 
-async function applyPlan(): Promise<void> {
-  const plan = currentPlan.value;
+async function applyPlan(plan = currentPlan.value): Promise<void> {
   if (!plan || store.busy) return;
   const context = contextIdentity.value;
   let receipt: AssistantPlanReceipt | undefined;
@@ -1975,7 +2105,14 @@ async function rejectPlan(): Promise<void> {
 }
 
 async function requestPlanChanges(): Promise<void> {
-  const plan = currentPlan.value;
+  await preparePlanChanges(currentPlan.value, false);
+}
+
+async function preparePlanChanges(
+  plan: AssistantPlan | undefined,
+  inline: boolean,
+  note = "",
+): Promise<void> {
   const conversation = store.selectedConversation;
   if (
     !plan ||
@@ -1993,8 +2130,12 @@ async function requestPlanChanges(): Promise<void> {
   const sameConversation = () =>
     contextIdentity.value === context &&
     store.selectedConversation?.ref === conversation.ref;
-  if (!sameConversation() || openPlanRef.value !== plan.ref) return;
-  await closePlan();
+  if (
+    !sameConversation() ||
+    openPlanRef.value !== (inline ? undefined : plan.ref)
+  )
+    return;
+  if (!inline) await closePlan();
   if (!sameConversation() || openPlanRef.value) return;
   const request = t(
     launch
@@ -2007,7 +2148,9 @@ async function requestPlanChanges(): Promise<void> {
       summary: plan.auditSummary.slice(0, 160),
     },
   );
-  if (launch) message.value = request + message.value;
+  if (launch)
+    message.value =
+      request + [note.trim(), message.value].filter(Boolean).join("\n");
   else if (!message.value.trim()) message.value = request;
   await nextTick();
   if (sameConversation() && !openPlanRef.value) composer.value?.focus();
@@ -2104,29 +2247,11 @@ watch(
   },
 );
 watch(
-  chatLog,
-  (element) => {
-    chatResizeObserver?.disconnect();
-    if (!element || typeof ResizeObserver === "undefined") return;
-    chatResizeObserver ??= new ResizeObserver(() => {
-      const log = chatLog.value;
-      if (
-        open.value &&
-        log &&
-        log.scrollHeight - log.clientHeight - log.scrollTop < 96
-      ) {
-        scrollToLatest();
-      }
-    });
-    chatResizeObserver.observe(element);
-  },
-  { flush: "post" },
-);
-watch(
   () => store.selectedConversation?.ref,
   async () => {
     chatFollowing.value = true;
     chatUnread.value = false;
+    timelineLimit.value = 50;
     expandedHistoryMessages.value = {};
     if (!props.routeScope && store.selectedConversation?.ref)
       persistAssistantConversationRef(
@@ -2151,10 +2276,11 @@ watch(
   },
 );
 watch(
-  () => [
-    store.selectedConversation?.turns.length,
-    ...conversationRunEvents.value.map((event) => event.ref),
-  ],
+  () =>
+    JSON.stringify([
+      store.selectedConversation?.turns.length,
+      ...conversationRunEvents.value.map((event) => event.ref),
+    ]),
   async () => {
     if (!open.value || openPlanRef.value) return;
     if (!chatFollowing.value) {
@@ -2191,18 +2317,43 @@ watch(
       ]),
   ],
   ([scope]) => {
-    if (diagnosticScope.value !== scope) {
-      diagnosticHistory.clear();
-      diagnosticProblems.clear();
-      diagnosticScope.value = scope;
+    if (historyScope.value !== scope) {
+      verifiedHistory.clear();
+      staleHistory.clear();
+      historyProblems.clear();
+      historyScope.value = scope;
     }
     transcriptSubscriptions.sync(scope, conversationRunRefs.value);
   },
   { immediate: true },
 );
 
+function revalidateHistory() {
+  if (!transcriptScope.value) return;
+  for (const [runRef, entry] of verifiedHistory) {
+    if (!entry.events.some((event) => event.toolCall)) continue;
+    staleHistory.add(runRef);
+    verifiedHistory.set(runRef, {
+      ...entry,
+      events: entry.events.map(withoutToolDetails),
+    });
+  }
+  transcriptSubscriptions.revalidate();
+}
+watch(() => platform.integrationRealtimeRevision, revalidateHistory, {
+  flush: "sync",
+});
+watch(
+  () => realtime.platformState.state,
+  (state) => {
+    if (state === "live") revalidateHistory();
+  },
+);
+
 onMounted(() => {
   workspaceMounted = true;
+  window.addEventListener("focus", revalidateHistory);
+  document.addEventListener("visibilitychange", revalidateHistory);
   historyMedia?.addEventListener("change", syncHistoryViewport);
   document.addEventListener("pointerdown", documentPointerDown);
   window.addEventListener(openAssistantEvent, handleOpenAssistant);
@@ -2215,8 +2366,9 @@ onBeforeUnmount(() => {
   ++prefillGeneration.value;
   transcriptSubscriptions.close();
   workspaceMounted = false;
+  window.removeEventListener("focus", revalidateHistory);
+  document.removeEventListener("visibilitychange", revalidateHistory);
   cancelLatestRestore();
-  chatResizeObserver?.disconnect();
   historyMedia?.removeEventListener("change", syncHistoryViewport);
   store.cancelReads();
   document.removeEventListener("pointerdown", documentPointerDown);
@@ -2296,12 +2448,25 @@ onBeforeUnmount(() => {
       <header class="assistant-drawer__header">
         <ChatAvatar
           class="assistant-drawer__mark"
+          :kind="assistantAvatarKind"
+          :entity-ref="store.activeAssistantRef"
           :name="assistantName"
           :image-url="assistantAvatar"
         />
         <div class="assistant-drawer__identity">
-          <strong>{{ assistantName }}</strong>
-          <span v-if="contextTitle">{{ contextTitle }}</span>
+          <strong :title="assistantName">{{ assistantName }}</strong>
+          <button
+            v-if="!routeScope || contextTitle"
+            class="assistant-context-strip"
+            type="button"
+            :aria-label="$t('assistant.context')"
+            :title="contextTitle"
+            :aria-expanded="contextOpen"
+            @click="contextOpen = true"
+          >
+            <span>{{ contextTitle }}</span>
+            <ChevronDown :size="14" aria-hidden="true" />
+          </button>
         </div>
         <label
           v-if="projectRef && !routeScope"
@@ -2560,6 +2725,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :class="{ selected: activeView === 'CHAT' }"
+            :aria-pressed="activeView === 'CHAT'"
             @click="activeView = 'CHAT'"
           >
             <Sparkles :size="16" aria-hidden="true" />
@@ -2568,10 +2734,11 @@ onBeforeUnmount(() => {
           <button
             type="button"
             :class="{ selected: activeView === 'ACTIVITY' }"
+            :aria-pressed="activeView === 'ACTIVITY'"
             @click="activeView = 'ACTIVITY'"
           >
             <Activity :size="16" aria-hidden="true" />
-            {{ $t("runs.activity") }}
+            {{ $t("assistant.contextRun") }}
           </button>
         </nav>
 
@@ -2627,17 +2794,6 @@ onBeforeUnmount(() => {
                 {{ $t("assistant.projectProfile.configure") }}
               </button>
             </div>
-            <button
-              type="button"
-              v-if="!routeScope || contextTitle"
-              class="assistant-context-strip"
-              :aria-label="$t('assistant.context')"
-              :aria-expanded="contextOpen"
-              @click="contextOpen = true"
-            >
-              <span>{{ $t("assistant.context") }}</span>
-              <strong>{{ contextTitle }}</strong>
-            </button>
             <section
               v-if="createdDefinitionRef"
               class="assistant-integration-draft"
@@ -2664,7 +2820,9 @@ onBeforeUnmount(() => {
               <template #header
                 ><strong>{{ contextTitle }}</strong></template
               >
-              <p v-if="!routeScope">{{ context.route }}</p>
+              <p v-if="!routeScope" class="assistant-context-route" dir="auto">
+                {{ context.route }}
+              </p>
               <p v-if="checkedContext" class="assistant-context-details">
                 <span v-if="checkedContextKind">{{
                   $t(`assistant.contextKind.${checkedContextKind}`)
@@ -2789,6 +2947,7 @@ onBeforeUnmount(() => {
               @wheel.passive="cancelLatestRestore"
               @touchstart.passive="cancelLatestRestore"
               @scroll.passive="onChatScroll"
+              @click.capture="chatScroll.inspect"
             >
               <ProblemNotice
                 v-if="store.problem"
@@ -2806,11 +2965,15 @@ onBeforeUnmount(() => {
               <div
                 v-else-if="
                   !store.selectedConversation?.turns.length &&
-                  (!routeScope || providerAccountRequired)
+                  (!routeScope || providerAccountRequired || systemUnavailable)
                 "
                 class="assistant-empty-state"
               >
-                <Sparkles :size="28" aria-hidden="true" />
+                <Sparkles
+                  class="assistant-ready-icon"
+                  :size="28"
+                  aria-hidden="true"
+                />
                 <template v-if="providerAccountRequired">
                   <h2>{{ $t("assistant.providerAccountRequired") }}</h2>
                   <p>{{ $t("assistant.providerAccountRequiredHelp") }}</p>
@@ -2820,6 +2983,26 @@ onBeforeUnmount(() => {
                     @click="close"
                     >{{ $t("assistant.openProviderAccounts") }}</RouterLink
                   >
+                </template>
+                <template v-else-if="systemUnavailable">
+                  <h2>{{ $t("assistant.sendingUnavailable") }}</h2>
+                  <template
+                    v-if="activeSettingsCanEdit && activeSettingsAgentRef"
+                  >
+                    <p>{{ $t("assistant.recoverySettingsHelp") }}</p>
+                    <button
+                      type="button"
+                      class="button"
+                      :disabled="store.busy"
+                      @click="
+                        settingsTab = 'RUNTIME';
+                        openAssistantSettings();
+                      "
+                    >
+                      {{ $t("assistant.checkRuntime") }}
+                    </button>
+                  </template>
+                  <p v-else>{{ $t("assistant.recoveryHelp") }}</p>
                 </template>
                 <template v-else>
                   <h2>{{ $t("assistant.ready") }}</h2>
@@ -2842,6 +3025,23 @@ onBeforeUnmount(() => {
                         </button>
                       </li>
                     </ol>
+                    <template
+                      v-if="
+                        projectRef &&
+                        context.entityKind &&
+                        context.entityKind !== 'PROJECT'
+                      "
+                    >
+                      <p>{{ $t("assistant.setup.openProjectHelp") }}</p>
+                      <button
+                        type="button"
+                        class="button"
+                        :disabled="store.busy"
+                        @click="openSetupProject"
+                      >
+                        {{ $t("assistant.setup.openProject") }}
+                      </button>
+                    </template>
                   </div>
                 </template>
               </div>
@@ -2853,8 +3053,18 @@ onBeforeUnmount(() => {
                     transcriptSubscriptions.retry(transcriptProblem.runRef)
                   "
                 />
+                <ScrollLoader
+                  :root="chatLog"
+                  :context-key="store.selectedConversation.ref"
+                  :cursor="
+                    chatTimeline.length > timelineLimit
+                      ? String(timelineLimit)
+                      : undefined
+                  "
+                  @load="showEarlierTurns"
+                />
                 <template
-                  v-for="(entry, entryIndex) in chatTimeline"
+                  v-for="(entry, entryIndex) in timelineWindow"
                   :key="entry.id"
                 >
                   <RunActivityView
@@ -2885,19 +3095,35 @@ onBeforeUnmount(() => {
                           !turnHasPublishedMessage(turn) &&
                           turn.plan?.state !== 'APPLIED'
                         "
+                        class="chat-message-heading"
                       >
-                        <span class="assistant-message__author">
-                          <ChatAvatar
-                            :name="turnAuthor(turn)"
-                            :image-url="
-                              turn.role === 'ASSISTANT'
-                                ? assistantAvatar
-                                : undefined
-                            "
+                        <div class="chat-message-heading__identity">
+                          <span class="assistant-message__author">
+                            <ChatAvatar
+                              :name="turnAuthor(turn)"
+                              :kind="
+                                turn.role === 'USER'
+                                  ? 'user'
+                                  : assistantAvatarKind
+                              "
+                              :entity-ref="
+                                turn.role === 'USER'
+                                  ? platform.bootstrap?.currentUser.ref
+                                  : store.activeAssistantRef
+                              "
+                              :image-url="
+                                turn.role === 'ASSISTANT'
+                                  ? assistantAvatar
+                                  : undefined
+                              "
+                            />
+                            <strong>{{ turnAuthor(turn) }}</strong>
+                          </span>
+                          <StatusBadge
+                            v-if="!routeScope || turn.state !== 'COMPLETED'"
+                            :state="turn.state"
                           />
-                          <strong>{{ turnAuthor(turn) }}</strong>
-                        </span>
-                        <StatusBadge :state="turn.state" />
+                        </div>
                         <time :datetime="turn.createdAt">{{
                           turnTime(turn.createdAt)
                         }}</time>
@@ -2966,8 +3192,45 @@ onBeforeUnmount(() => {
                         :project-ref="store.selectedConversation?.projectRef"
                         purpose="ASSISTANT_MESSAGE"
                       />
+                      <AssistantPlanEditor
+                        v-if="turn.plan && turn.plan === inlinePlan"
+                        :key="turn.plan.ref"
+                        inline
+                        :plan="turn.plan"
+                        :busy="store.busy || store.loading"
+                        :readonly="composerDisabled || Boolean(store.problem)"
+                        :can-request-changes="props.live"
+                        @save="
+                          (summary, operations) => {
+                            if (turn.plan && inlineActionAllowed(turn.plan))
+                              savePlan(summary, operations, turn.plan);
+                          }
+                        "
+                        @validate="
+                          inlineActionAllowed(turn.plan) &&
+                          validatePlan(turn.plan)
+                        "
+                        @apply="
+                          inlineActionAllowed(turn.plan) && applyPlan(turn.plan)
+                        "
+                        @request-changes="
+                          inlineActionAllowed(turn.plan) &&
+                          preparePlanChanges(turn.plan, true, $event)
+                        "
+                      >
+                        <template #details="{ disabled }">
+                          <button
+                            class="button button--ghost"
+                            type="button"
+                            :disabled="disabled"
+                            @click="turn.plan && openPlan(turn.plan, $event)"
+                          >
+                            {{ $t("assistant.openPlan") }}
+                          </button>
+                        </template>
+                      </AssistantPlanEditor>
                       <AssistantPlanRecord
-                        v-if="turn.plan"
+                        v-else-if="turn.plan"
                         :plan="turn.plan"
                         :variant="planVariantNumber(turn.plan.ref)"
                       >
@@ -3165,8 +3428,18 @@ onBeforeUnmount(() => {
                           }}
                         </button>
                       </AssistantPlanRecord>
-                    </article></template
-                  >
+                      <ChatReplyCopy
+                        v-if="
+                          turn.role === 'ASSISTANT' &&
+                          !turnHasPublishedMessage(turn)
+                        "
+                        :markdown="
+                          turn.plan?.state === 'APPLIED'
+                            ? planCardFallbackContent(turn)
+                            : transcriptTurnContent(turn)
+                        "
+                      /></article
+                  ></template>
                 </template>
               </template>
               <div
@@ -3183,6 +3456,7 @@ onBeforeUnmount(() => {
             </section>
 
             <footer class="assistant-composer">
+              <RunStageTimer v-if="stageTiming" :timing="stageTiming" />
               <p
                 v-if="store.sessionStorageBlocker"
                 class="assistant-composer__storage-notice"
@@ -3257,18 +3531,17 @@ onBeforeUnmount(() => {
                     v-if="projectRef"
                     class="assistant-composer__protected-link"
                     type="button"
+                    :aria-label="$t('assistant.openSecretForm')"
+                    :title="$t('assistant.openSecretForm')"
                     @click="openPlainSecretForm"
                   >
-                    <KeyRound :size="15" aria-hidden="true" />
-                    {{ $t("assistant.openSecretForm") }}
+                    <KeyRound :size="17" aria-hidden="true" />
+                    <span>{{ $t("assistant.newSecret") }}</span>
                   </button>
                   <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
+                  <ChatDebugButton v-if="canDebug" v-model="debugMode" />
                 </template>
               </ChatComposer>
-              <label v-if="canDebug" class="assistant-composer__debug">
-                <input v-model="debugMode" type="checkbox" />
-                {{ $t("runs.debugMode") }}
-              </label>
             </footer>
           </div>
         </div>
@@ -3351,8 +3624,8 @@ onBeforeUnmount(() => {
         :problem="store.problem"
         @close="closePlan"
         @save="savePlan"
-        @validate="validatePlan"
-        @apply="applyPlan"
+        @validate="validatePlan()"
+        @apply="applyPlan()"
         @reject="rejectPlan"
         @request-changes="requestPlanChanges"
         @prepare-secret="openSuggestedSecretForm"
@@ -3467,6 +3740,18 @@ onBeforeUnmount(() => {
             </button>
           </section>
           <section v-if="settingsTab === 'CAPABILITIES'">
+            <p>{{ $t("runtime.integrationNetworkHelp") }}</p>
+            <p v-if="store.assistantScope === 'PROJECT'">
+              {{ $t("runtime.projectAssistantIntegrationHelp") }}
+            </p>
+            <button
+              v-else-if="store.assistantScope === 'SYSTEM'"
+              type="button"
+              class="button"
+              @click="settingsTab = 'INTEGRATIONS'"
+            >
+              {{ $t("runtime.integrationGrantsLink") }}
+            </button>
             <EffectiveCapabilityCatalog
               v-if="
                 activeSettingsAgentRef && activeSettingsProjectRef !== undefined
@@ -3541,14 +3826,19 @@ onBeforeUnmount(() => {
             <VoiceTextarea
               v-model="assistantInstructions"
               rows="8"
-              maxlength="32768"
-              :disabled="settingsBusy"
+              :aria-label="$t('administration.ownerInstructions')"
+              :aria-invalid="!!instructionSource && !instructionsValid"
+              :readonly="!store.assistant?.nextActions.includes('EDIT')"
+              :disabled="settingsBusy || !instructionSource"
             />
+            <OwnerInstructionBudget :bytes="instructionBytes" />
             <button
               class="button button--primary"
               type="button"
               :disabled="
-                settingsBusy || !store.assistant?.nextActions.includes('EDIT')
+                settingsBusy ||
+                !instructionsValid ||
+                !store.assistant?.nextActions.includes('EDIT')
               "
               @click="saveAssistantInstructions"
             >
@@ -3771,21 +4061,19 @@ onBeforeUnmount(() => {
 .assistant-fab:focus-visible {
   filter: brightness(0.94);
 }
-@media (min-width: 901px) {
-  .assistant-fab--toolbar {
-    position: static;
-    flex: 0 0 36px;
-    width: 36px;
-    height: 36px;
-    border-radius: 8px;
-    background: var(--accent-soft);
-    color: var(--accent-strong);
-    box-shadow: none;
-  }
-  .assistant-fab--toolbar svg {
-    width: 20px;
-    height: 20px;
-  }
+.assistant-fab--toolbar {
+  position: static;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  box-shadow: none;
+}
+.assistant-fab--toolbar svg {
+  width: 20px;
+  height: 20px;
 }
 /* Контекстная панель и модалка не должны делить кнопки с помощником. */
 :global(
@@ -4039,6 +4327,7 @@ onBeforeUnmount(() => {
   background: var(--surface);
 }
 .assistant-drawer__mark {
+  --chat-avatar-size: 38px;
   display: grid;
   width: 38px;
   height: 38px;
@@ -4163,6 +4452,8 @@ onBeforeUnmount(() => {
 }
 .assistant-drawer__tabs button {
   display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
   min-height: 38px;
   align-items: center;
   gap: 7px;
@@ -4178,28 +4469,26 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 .assistant-context-strip {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 10px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-  width: 100%;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  padding: 2px 0;
   border: 0;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-  text-align: left;
+  color: var(--muted);
+  background: transparent;
   cursor: pointer;
 }
-.assistant-context-strip > strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.assistant-context-strip:hover span {
+  color: var(--accent);
 }
-.assistant-context-strip > span,
-.assistant-context-strip > small {
-  color: var(--subtle);
-  font-size: 0.76rem;
+.assistant-context-strip svg {
+  flex: none;
+}
+.assistant-context-route {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .assistant-context-details {
   grid-column: 1 / -1;
@@ -4209,12 +4498,6 @@ onBeforeUnmount(() => {
   margin: 6px 0 0;
   font-size: 0.76rem;
   overflow-wrap: anywhere;
-}
-.assistant-context-strip > small {
-  grid-column: 2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .assistant-conversation-title {
   display: flex;
@@ -4237,6 +4520,8 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .assistant-chat-log {
+  container-type: inline-size;
+  overflow-anchor: none;
   min-height: 0;
   flex: 1 1 auto;
   overflow: auto;
@@ -4255,6 +4540,11 @@ onBeforeUnmount(() => {
 .assistant-empty-state h2,
 .assistant-empty-state p {
   margin: 0;
+}
+@container (max-width: 440px) {
+  .assistant-empty-state .assistant-ready-icon {
+    display: none;
+  }
 }
 .assistant-setup-guide {
   display: grid;
@@ -4280,6 +4570,10 @@ onBeforeUnmount(() => {
 .assistant-setup-guide button {
   min-width: 0;
   width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: 40px;
 }
 .assistant-transcript-message--collapsed {
   display: -webkit-box;
@@ -4300,6 +4594,9 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: var(--surface);
   overflow-wrap: anywhere;
+}
+.assistant-message:where(:has(.safe-markdown table)) {
+  width: min(94%, 1040px);
 }
 .assistant-message--user {
   margin-left: auto;
@@ -4364,25 +4661,17 @@ onBeforeUnmount(() => {
     opacity: 0.75;
   }
 }
-.assistant-message > header,
 .assistant-plan-card > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.assistant-message > header {
-  flex-wrap: wrap;
-}
 .assistant-message__author {
   --chat-avatar-size: 24px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.assistant-message > header time {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 .assistant-message__run-link {
   margin-left: auto;
@@ -4451,23 +4740,18 @@ onBeforeUnmount(() => {
   justify-self: start;
 }
 .assistant-composer {
+  container-type: inline-size;
   position: sticky;
   z-index: 2;
   bottom: 0;
   display: grid;
+  max-height: 50dvh;
+  overflow: auto;
   flex: 0 0 auto;
   gap: 6px;
   padding: 12px 16px 14px;
   border-top: 1px solid var(--border);
   background: var(--surface);
-}
-.assistant-composer__debug {
-  justify-self: end;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 0.75rem;
 }
 .assistant-composer__storage-notice {
   margin: 0;
@@ -4510,15 +4794,13 @@ onBeforeUnmount(() => {
   background: var(--warning);
   color: var(--text);
 }
-.assistant-composer__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 16px;
+.assistant-composer :deep(.chat-composer__meta) {
   min-width: 0;
 }
-.assistant-composer__meta > small {
+.assistant-overlay--routed .assistant-composer :deep(.chat-composer__meta) {
+  flex-wrap: nowrap;
+}
+.assistant-composer :deep(.chat-composer__meta > small) {
   color: var(--subtle);
 }
 .assistant-composer__protected-link {
@@ -4545,8 +4827,36 @@ onBeforeUnmount(() => {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+@container (max-width: 900px) {
+  .assistant-composer :deep(.chat-composer__meta) {
+    display: contents;
+  }
+  .assistant-composer__protected-link {
+    margin-inline-start: auto;
+  }
+  .assistant-composer :deep(.chat-composer__meta > small) {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .assistant-composer
+    :deep(.chat-composer__meta > .chat-debug-button:only-of-type) {
+    margin-inline-start: auto;
+  }
+}
+@container (max-width: 560px) {
+  .assistant-composer__protected-link {
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-color: transparent;
+    color: var(--muted);
+  }
+  .assistant-composer__protected-link span {
+    display: none;
+  }
+}
 @media (max-width: 900px) {
-  .assistant-fab {
+  .assistant-fab:not(.assistant-fab--toolbar) {
     right: 16px;
     bottom: calc(var(--mobile-tabs-height) + 14px);
   }
@@ -4741,5 +5051,67 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 0;
   box-shadow: none;
+}
+.assistant-overlay--routed .assistant-drawer__header {
+  flex: 0 0 auto;
+  min-height: 60px;
+  height: auto;
+  padding: 8px var(--page-frame-gutter);
+  gap: 8px;
+}
+.assistant-overlay--routed .assistant-conversation-title {
+  padding: 3px var(--page-frame-gutter);
+  min-height: 40px;
+  flex: none;
+}
+.assistant-overlay--routed .assistant-drawer__identity strong {
+  font-size: 1.05rem;
+}
+.assistant-overlay--routed .assistant-message {
+  padding: 8px 12px;
+}
+.assistant-overlay--routed .assistant-message--with-plan {
+  width: min(100%, 1180px);
+  padding: 0;
+  border: 0;
+}
+.assistant-overlay--routed .assistant-message__author {
+  --chat-avatar-size: 30px;
+}
+.assistant-overlay--routed .chat-message-heading {
+  font-size: 0.83rem;
+}
+.assistant-overlay--routed .assistant-composer {
+  min-width: 0;
+  max-height: 48dvh;
+  overflow: auto;
+  padding: 8px var(--page-frame-gutter);
+}
+.assistant-overlay--routed .assistant-chat-log {
+  padding: 12px var(--page-frame-gutter);
+}
+@media (max-width: 720px) {
+  .assistant-overlay--routed .assistant-new-conversation,
+  .assistant-overlay--routed .assistant-drawer__header > .icon-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (max-height: 540px) {
+  .assistant-drawer__header {
+    min-height: 48px;
+    height: auto;
+    flex-basis: auto;
+    padding-block: 4px;
+    row-gap: 4px;
+  }
+  .assistant-drawer__tabs {
+    padding-top: 0;
+  }
+  .assistant-composer {
+    max-height: 42dvh;
+    padding-block: 6px max(6px, env(safe-area-inset-bottom));
+    overscroll-behavior: contain;
+  }
 }
 </style>

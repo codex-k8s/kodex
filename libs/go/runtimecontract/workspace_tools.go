@@ -40,6 +40,18 @@ const (
 	// WorkspaceToolWrite changes local bytes, without publishing an artifact or a repository commit.
 	// WorkspaceToolWrite меняет локальные bytes без публикации артефакта либо commit в репозиторий.
 	WorkspaceToolWrite = "write_workspace_file"
+	// WorkspaceToolMkdir creates a new directory below work, subject to the same entry budget.
+	// WorkspaceToolMkdir создаёт каталог внутри work в пределах общей квоты объектов.
+	WorkspaceToolMkdir = "create_workspace_directory"
+	// WorkspaceToolRemove deletes a single versioned file or empty directory inside work.
+	// WorkspaceToolRemove удаляет одну проверенную версию файла или пустой каталог внутри work.
+	WorkspaceToolRemove = "remove_workspace_entry"
+	// WorkspaceToolDownload saves an authorized public GET into a new local file.
+	// WorkspaceToolDownload сохраняет разрешённый публичный GET в новый локальный файл.
+	WorkspaceToolDownload = "download_public_file"
+	// WorkspaceToolInstall obtains a versioned package and dependencies in a new local directory.
+	// WorkspaceToolInstall устанавливает версию пакета и зависимости в новый локальный каталог.
+	WorkspaceToolInstall = "install_workspace_package"
 	// WorkspaceToolExecute selects an owner-published environment command, never a provider shell.
 	// WorkspaceToolExecute выбирает опубликованную команду окружения, не shell процесса провайдера.
 	WorkspaceToolExecute = "run_workspace_tool"
@@ -55,7 +67,7 @@ const (
 // неизменного хода и artifact capability. Это не свежий допуск владельца, файловый handle,
 // sandbox либо разрешение внешней записи; каждый consumer обязан сохранить эти проверки.
 func RuntimeWorkspaceToolsAvailable(input RunnerInput) bool {
-	return input.EnvironmentPolicy.ManagedWorkspace && input.Mode == RunnerModeTurn && input.Provider == "opencode" &&
+	return input.EnvironmentPolicy.ManagedWorkspace && input.EnvironmentPolicy.Resources.WorkspaceCommands.Valid() && input.Mode == RunnerModeTurn && input.Provider == "opencode" &&
 		input.ModelProvider != nil && input.ModelProvider.Validate() == nil &&
 		input.ModelProvider.Engine == "opencode" &&
 		input.AssistantScope == AssistantScopeNone && input.WorkspaceAccess == "workspace-write" && input.ProjectRef != "" &&
@@ -64,19 +76,12 @@ func RuntimeWorkspaceToolsAvailable(input RunnerInput) bool {
 		slices.Contains(input.Capabilities, ArtifactCapability) && input.WorkspacePolicy.Validate() == nil
 }
 
-// RuntimeWorkspaceCommandAllowed matches a single executable identifier from the published
-// environment. Arguments are separate data; this predicate does not resolve PATH, execute code,
-// inherit environment, validate a command's effects or replace process confinement.
-// RuntimeWorkspaceCommandAllowed сопоставляет один executable identifier опубликованного
-// окружения. Аргументы передаются отдельно; функция не разрешает PATH, не исполняет код,
-// не наследует environment, не проверяет effects команды и не заменяет изоляцию процесса.
+// RuntimeWorkspaceCommandAllowed evaluates the owner-issued policy for one executable name,
+// without parsing arguments or granting the subprocess any additional permissions.
+// RuntimeWorkspaceCommandAllowed применяет политику владельца к одному имени программы,
+// не разбирая аргументы и не выдавая дочернему процессу дополнительных прав.
 func RuntimeWorkspaceCommandAllowed(input RunnerInput, command string) bool {
-	if !RuntimeWorkspaceToolsAvailable(input) || !runtimeToolCommandPattern.MatchString(command) {
-		return false
-	}
-	return slices.ContainsFunc(input.EnvironmentTools, func(tool RuntimeEnvironmentTool) bool {
-		return tool.Command == command
-	})
+	return RuntimeWorkspaceExecutorAvailable(input) && input.EnvironmentPolicy.Resources.WorkspaceCommands.Allows(command, RuntimeWorkspaceSelectedCommands(input))
 }
 
 // RuntimeWorkspaceCheckoutAvailable requires a complete tree/file/commit grant trio on the same
@@ -86,7 +91,7 @@ func RuntimeWorkspaceCommandAllowed(input RunnerInput, command string) bool {
 // Connection. Неизменный каталог лишь показывает tool: gateway повторно проверяет личные
 // credentials, текущие grants, область репозитория и точный SHA при каждом настоящем чтении.
 func RuntimeWorkspaceCheckoutAvailable(input RunnerInput) bool {
-	if !RuntimeWorkspaceToolsAvailable(input) {
+	if !RuntimeWorkspaceToolsAvailable(input) || !input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Create {
 		return false
 	}
 	connections := map[struct {
@@ -125,8 +130,27 @@ func RuntimeWorkspaceToolNames(input RunnerInput) []string {
 	if !RuntimeWorkspaceToolsAvailable(input) {
 		return nil
 	}
-	names := []string{WorkspaceToolList, WorkspaceToolRead, WorkspaceToolWrite}
-	if len(input.EnvironmentTools) != 0 {
+	permissions := input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions()
+	names := []string{}
+	if permissions.Read {
+		names = append(names, WorkspaceToolList, WorkspaceToolRead)
+	}
+	if permissions.Create || permissions.Update || permissions.PublishFiles || permissions.PublishFolders {
+		names = append(names, WorkspaceToolWrite)
+	}
+	if permissions.Create && input.EnvironmentPolicy.Resources.WorkspacePermissions != nil {
+		names = append(names, WorkspaceToolMkdir)
+	}
+	if permissions.Remove {
+		names = append(names, WorkspaceToolRemove)
+	}
+	if RuntimeWebDownloadAvailable(input) {
+		names = append(names, WorkspaceToolDownload)
+	}
+	if RuntimeWorkspacePackageAllowed(input, PackagePython, nil) || RuntimeWorkspacePackageAllowed(input, PackageNode, nil) {
+		names = append(names, WorkspaceToolInstall)
+	}
+	if RuntimeWorkspaceExecutorAvailable(input) {
 		names = append(names, WorkspaceToolExecute)
 	}
 	if RuntimeWorkspaceCheckoutAvailable(input) {

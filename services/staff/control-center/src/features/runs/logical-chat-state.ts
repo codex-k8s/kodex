@@ -5,7 +5,18 @@ import { useRealtimeStore } from "@/features/realtime/store";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
-import { readLogicalChat, type LogicalChatSnapshot } from "./logical-chat";
+import {
+  chatHistoryPageSize,
+  readChatEvents,
+  readLogicalChat,
+  type LogicalChatSnapshot,
+} from "./logical-chat";
+import {
+  needsToolDetails,
+  withoutToolDetails,
+  advanceChatProgress,
+  workCatalogKey,
+} from "./logical-chat-progress";
 
 interface ChatReadContext {
   anchor: Run;
@@ -30,16 +41,54 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   let request: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshPending = false;
+  let fullRead = false;
+  let recheckGraphs = false;
+  let permissionsChanged = false;
+  let disposed = false;
   const readers = new Map<string, () => void>();
+  let historyDepth = chatHistoryPageSize;
+  const earlierRoot = computed(() => {
+    const current = snapshot.value;
+    if (!current) return;
+    return current.work.executionRootRefs[
+      current.work.executionRootRefs.length - current.executions.length - 1
+    ];
+  });
 
-  async function refresh(): Promise<void> {
+  function loadEarlier() {
+    if (!snapshot.value || !earlierRoot.value || loading.value) return;
+    historyDepth = snapshot.value.executions.length + chatHistoryPageSize;
+    fullRead = true;
+    return refresh(true);
+  }
+
+  async function refresh(onlyScheduled = false): Promise<void> {
+    if (!onlyScheduled) {
+      fullRead = true;
+      recheckGraphs = true;
+    }
     const active = context.value;
     const expectedKey = key.value;
-    if (!active || !expectedKey) return;
+    if (disposed || !active || !expectedKey) return;
+    // Восстановление окна может открыть сразу несколько длинных чатов.
+    // Первый снимок читаем при показе вкладки вместе со сверкой полномочий.
+    if (!snapshot.value && hidden()) {
+      loading.value = true;
+      return;
+    }
+    clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     if (request) {
       refreshPending = true;
       return;
     }
+    const previous = snapshot.value;
+    const renew = permissionsChanged;
+    permissionsChanged = false;
+    const eventsOnly = !fullRead && previous && !renew;
+    const incremental = !recheckGraphs && !renew;
+    recheckGraphs = false;
+    fullRead = false;
     const controller = new AbortController();
     request = controller;
     const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
@@ -47,16 +96,68 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     loading.value = !snapshot.value;
     problem.value = undefined;
     try {
+      if (eventsOnly) {
+        const executions = [...previous.executions];
+        for (const [index, entry] of previous.executions.entries()) {
+          const ref = entry.run.ref;
+          const through = platform.graphs[ref]?.sequence;
+          if (through === undefined || through <= entry.graph.sequence)
+            continue;
+          const next = advanceChatProgress(
+            entry,
+            through,
+            platform.events[ref],
+          );
+          if (!next) {
+            scheduleRefresh();
+            return;
+          }
+          const events = await readChatEvents(
+            ref,
+            through,
+            active.debug,
+            signal,
+            entry.events,
+          );
+          if (events.some((event, i) => event.ref !== next.events[i]?.ref)) {
+            scheduleRefresh();
+            return;
+          }
+          executions[index] = { ...next, events };
+        }
+        if (current() && previous === snapshot.value)
+          snapshot.value = { work: previous.work, executions };
+        else if (current()) scheduleRefresh(false);
+        return;
+      }
       const readback = await readLogicalChat(
         active.anchor,
         active.organizationRef,
         active.debug,
         signal,
-        snapshot.value,
+        renew ? undefined : previous,
+        incremental
+          ? ({ run, graph }) => {
+              const known = platform.runs[run.ref];
+              return (
+                (platform.graphs[run.ref]?.sequence ?? 0) <= graph.sequence &&
+                (!known ||
+                  (known.version <= run.version &&
+                    known.graphRevision <= graph.revision &&
+                    known.lastEventSequence <= graph.sequence &&
+                    known.state === run.state))
+              );
+            }
+          : undefined,
+        historyDepth,
       );
-      if (current()) snapshot.value = readback;
+      if (current()) {
+        historyDepth = Math.max(historyDepth, readback.executions.length);
+        snapshot.value = readback;
+      }
     } catch (error) {
       if (!current()) return;
+      if (renew) permissionsChanged = true;
       const failure = asProblem(error);
       if ([401, 403, 404].includes(failure.status)) snapshot.value = undefined;
       problem.value = failure;
@@ -66,21 +167,58 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         loading.value = false;
         if (refreshPending) {
           refreshPending = false;
-          scheduleRefresh();
+          scheduleRefresh(false);
         }
       }
     }
   }
 
-  function scheduleRefresh(): void {
-    if (!key.value || refreshTimer) return;
+  function scheduleRefresh(full = true): void {
+    fullRead ||= full;
+    // Поток и отзыв прав продолжают работать. При возврате вкладка уже
+    // сверяет все графы, поэтому в фоне не запрашиваем их для каждого этапа.
+    if (disposed || !key.value || refreshTimer || hidden()) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
-      void refresh();
+      if (!hidden()) void refresh(true);
     }, 600);
   }
 
+  function hidden(): boolean {
+    return (
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+    );
+  }
+
+  function revalidate(): void {
+    const hasDetails = snapshot.value?.executions.some((entry) =>
+      entry.events.some(needsToolDetails),
+    );
+    // Первый ответ с подробностями мог ещё не попасть в снимок. После смены
+    // прав нельзя принимать его даже при том же курсоре событий.
+    if (request || hasDetails) {
+      cancelReads();
+      permissionsChanged = true;
+    }
+    if (hasDetails && snapshot.value) {
+      // После возврата или переподключения не показываем ранее разрешённые поля
+      // до подтверждения текущих прав на сервере.
+      snapshot.value = {
+        ...snapshot.value,
+        executions: snapshot.value.executions.map((entry) => ({
+          ...entry,
+          events: entry.events.map(withoutToolDetails),
+        })),
+      };
+    }
+    recheckGraphs = true;
+    scheduleRefresh();
+  }
+
   function cancelReads(): void {
+    recheckGraphs = false;
+    permissionsChanged = false;
+    fullRead = false;
     request?.abort();
     request = undefined;
     clearTimeout(refreshTimer);
@@ -92,6 +230,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     key,
     () => {
       cancelReads();
+      historyDepth = chatHistoryPageSize;
       snapshot.value = undefined;
       problem.value = undefined;
       loading.value = false;
@@ -99,11 +238,45 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     },
     { immediate: true, flush: "sync" },
   );
-  watch(() => realtime.platformSequence, scheduleRefresh);
+  watch(
+    () => {
+      const active = context.value;
+      if (!active) return "";
+      const project = active.anchor.projectRef;
+      // Подготовка папки меняет причину ожидания между событиями графа.
+      // Дереву чатов для этого обновления перечитывать каталог не требуется.
+      return workCatalogKey(
+        project,
+        [
+          ...platform.realtimeRuns(),
+          ...(project ? platform.realtimeRuns(project) : []),
+        ],
+        { trackQueue: true },
+      );
+    },
+    (next, previous) => {
+      if (previous && next && snapshot.value) scheduleRefresh();
+    },
+  );
+  // Отзыв разрешения меняет каталог интеграций даже у завершённой работы.
+  // Её курсор истории и фокус вкладки при этом могут остаться прежними.
+  watch(
+    () => platform.integrationRealtimeRevision,
+    () => {
+      if (
+        request ||
+        snapshot.value?.executions.some(({ events }) =>
+          events.some(needsToolDetails),
+        )
+      )
+        revalidate();
+    },
+    { flush: "sync" },
+  );
   watch(
     () => realtime.platformState.state,
     (state) => {
-      if (state === "live") scheduleRefresh();
+      if (state === "live") revalidate();
     },
   );
   watch(
@@ -130,17 +303,78 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   );
   watch(
     () =>
-      snapshot.value?.work.executionRootRefs
-        .map((ref) => platform.graphs[ref]?.sequence)
+      snapshot.value?.executions
+        .map(({ run, graph }) =>
+          [run.ref, graph.sequence, platform.graphs[run.ref]?.sequence].join(
+            ":",
+          ),
+        )
         .join(","),
-    (next, previous) => {
-      if (next !== previous) scheduleRefresh();
+    () => {
+      const current = snapshot.value;
+      if (!current) return;
+      const executions = current.executions.map((execution) => {
+        const ref = execution.run.ref;
+        const through = platform.graphs[ref]?.sequence;
+        if (through === undefined || through <= execution.graph.sequence)
+          return execution;
+        const progress = advanceChatProgress(
+          execution,
+          through,
+          platform.events[ref],
+        );
+        if (!progress) {
+          scheduleRefresh();
+          return execution;
+        }
+        // Отладочные поля получаем только из авторизованного журнала. Для
+        // непрерывного прогресса достаточно дочитать изменившийся корень.
+        if (
+          context.value?.debug ||
+          progress.events.slice(execution.events.length).some(needsToolDetails)
+        ) {
+          scheduleRefresh(false);
+          return execution;
+        }
+        return progress;
+      });
+      if (
+        executions.some((entry, index) => entry !== current.executions[index])
+      )
+        snapshot.value = { work: current.work, executions };
     },
   );
+
+  const returned = () => {
+    if (!hidden()) revalidate();
+  };
+  if (typeof window !== "undefined") window.addEventListener("focus", returned);
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", returned);
   onScopeDispose(() => {
+    disposed = true;
+    if (typeof window !== "undefined")
+      window.removeEventListener("focus", returned);
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", returned);
     cancelReads();
     for (const release of readers.values()) release();
     readers.clear();
   });
-  return { snapshot, problem, loading, key, refresh };
+  // После принятия досылки немедленно читаем новый состав работы. Обновление
+  // не отменяет полную сверку, уже назначенную при изменении прав или связи.
+  function refreshAfterContinuation() {
+    fullRead = true;
+    return refresh(true);
+  }
+  return {
+    snapshot,
+    problem,
+    loading,
+    key,
+    refresh,
+    refreshAfterContinuation,
+    earlierRoot,
+    loadEarlier,
+  };
 }

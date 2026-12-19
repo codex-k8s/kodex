@@ -217,10 +217,16 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--border);
 }
 .overlay-panel__footer {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   justify-content: flex-end;
   border-top: 1px solid var(--border);
 }
+.overlay-panel__footer > :slotted(*) {
+  max-width: 100%;
+}
 .overlay-panel__heading {
+  overflow-wrap: anywhere;
   min-width: 0;
   flex: 1;
 }
@@ -265,6 +271,20 @@ onBeforeUnmount(() => {
   .overlay-panel__close {
     width: 44px;
     height: 44px;
+  }
+}
+@media (max-height: 480px) {
+  .overlay-panel {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .overlay-panel__header,
+  .overlay-panel__footer {
+    padding-block: 8px;
+    gap: 8px;
+  }
+  .overlay-panel__body {
+    min-height: min(120px, 44dvh);
   }
 }
 </style>

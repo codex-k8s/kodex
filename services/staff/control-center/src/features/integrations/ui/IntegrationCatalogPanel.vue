@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import "@/shared/ui/settings-table.css";
 import { Copy, Info, FileCode2, Plus, Search, ShieldCheck } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
 import IntegrationFieldSchema from "./IntegrationFieldSchema.vue";
@@ -16,7 +18,6 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import type { AppProblem } from "@/shared/api/problem";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 
 const props = defineProps<{
@@ -25,7 +26,8 @@ const props = defineProps<{
   search: string;
   category: string;
   loading?: boolean;
-  hasMore?: boolean;
+  cursor?: string;
+
   problem?: AppProblem;
 }>();
 
@@ -50,12 +52,6 @@ const presentedPackages = computed(() =>
 const fieldPrefix = `integration-catalog-${useId()}`;
 const expandedKey = ref("");
 const copySource = ref<ConfigurationCopySource>();
-const sentinel = ref<HTMLElement>();
-useCursorInfiniteScroll({
-  sentinel,
-  enabled: () => props.hasMore && !props.loading && !props.problem,
-  loadMore: () => emit("more"),
-});
 function copied(configuration: ManagedConfiguration): void {
   copySource.value = undefined;
   emit("copied", configuration);
@@ -128,11 +124,20 @@ function categoryLabel(category: string): string {
         </select>
       </label>
     </div>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="emit('retry')" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="cursor ? undefined : () => emit('retry')"
+    />
     <p v-if="loading && !packages.length" role="status">
       {{ t("common.loading") }}
     </p>
-    <div v-if="packages.length" class="package-table-wrap" :aria-busy="loading">
+    <div
+      v-if="packages.length"
+      class="package-table-wrap"
+      data-settings-list="actions"
+      :aria-busy="loading"
+    >
       <table class="package-table">
         <thead>
           <tr>
@@ -166,12 +171,12 @@ function categoryLabel(category: string): string {
                 <span>{{ item.name }}</span>
               </button>
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.description')">
               <span class="package-description">{{
                 item.description || t("integrations.unavailable")
               }}</span>
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.category')">
               <span class="package-cell-text">{{
                 categoryLabel(item.category)
               }}</span>
@@ -186,7 +191,7 @@ function categoryLabel(category: string): string {
                 }}</small
               >
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.state')">
               <StatusBadge
                 :state="
                   item.connectionCount
@@ -199,7 +204,7 @@ function categoryLabel(category: string): string {
                 "
               />
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.table.access')">
               <span>{{
                 t("integrationsRedesign.connectionCount", {
                   count: item.connectionCount,
@@ -229,7 +234,12 @@ function categoryLabel(category: string): string {
               >
             </td>
             <td>
-              <div class="package-actions" role="group" :aria-label="item.name">
+              <div
+                class="package-actions"
+                data-row-actions
+                role="group"
+                :aria-label="item.name"
+              >
                 <button
                   v-if="integrationCopySource(item.definition)"
                   class="icon-button"
@@ -381,13 +391,19 @@ function categoryLabel(category: string): string {
           </tr>
         </tbody>
       </table>
-      <span ref="sentinel" class="catalog-sentinel" aria-hidden="true" />
     </div>
-    <div v-else-if="!loading && !problem" class="catalog-empty">
+    <div v-else-if="!cursor && !loading && !problem" class="catalog-empty">
       <EntityIcon kind="INTEGRATION" :size="28" />
       <h3>{{ t("integrationsRedesign.noPackages") }}</h3>
       <p>{{ t("integrationsRedesign.noPackagesHint") }}</p>
     </div>
+    <ScrollLoader
+      :cursor="cursor"
+      :context-key="JSON.stringify([search, category])"
+      :busy="loading"
+      :failed="!!problem"
+      @load="emit('more')"
+    />
   </section>
 </template>
 
@@ -469,10 +485,6 @@ function categoryLabel(category: string): string {
   min-width: 180px;
   color: var(--muted);
   font-size: 0.8rem;
-}
-.catalog-sentinel {
-  display: block;
-  height: 1px;
 }
 .package-table-wrap {
   overflow-x: auto;
@@ -713,6 +725,14 @@ function categoryLabel(category: string): string {
   }
   .capability-policy {
     grid-template-columns: 1fr;
+  }
+}
+@container settings-list (width < 1120px) {
+  .package-name span:last-child,
+  .package-cell-text,
+  .package-row small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

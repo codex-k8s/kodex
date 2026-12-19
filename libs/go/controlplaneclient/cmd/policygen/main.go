@@ -103,6 +103,10 @@ const runtimeWebReadPolicyRevision uint64 = 124
 // providerRouteRegistrationPolicyRevision добавляет только прикладные права подачи, чтения и отзыва заявки.
 const providerRouteRegistrationPolicyRevision uint64 = 125
 
+// searchServicesPolicyRevision authorizes only search discovery and versioned scaling.
+// searchServicesPolicyRevision добавляет только чтение состояния поиска и версионное изменение числа реплик.
+const searchServicesPolicyRevision uint64 = 126
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -182,15 +186,19 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", providerRouteRegistrationPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", searchServicesPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > providerRouteRegistrationPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > searchServicesPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	if *policyRevision < searchServicesPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ListSearchServicesOperation)
+		delete(gatewayOperations, controlplaneclient.SetSearchServiceOperation)
+	}
 	if *policyRevision < runtimeInspectionPolicyRevision {
 		delete(gatewayOperations, "platform.query.run-model-inputs.get")
 		delete(gatewayOperations, "platform.query.mattermost-subscription.get")
@@ -419,7 +427,7 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return result
 	}
 	switch operationID {
-	case controlplaneclient.ListProviderRouteRegistrationsOperation:
+	case controlplaneclient.ListSearchServicesOperation, controlplaneclient.ListProviderRouteRegistrationsOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case controlplaneclient.SubmitProviderRouteRegistrationOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
@@ -444,7 +452,7 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 	case controlplaneclient.ReadBrandingOperation, controlplaneclient.ListChatPinsOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation, controlplaneclient.ReplaceChatPinsOperation,
-		controlplaneclient.SetArtifactScanningOperation:
+		controlplaneclient.SetSearchServiceOperation, controlplaneclient.SetArtifactScanningOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.integrations.ssh.setup.begin", "platform.integrations.ssh.setup.get", "platform.integrations.ssh.setup.cancel",
 		"platform.runtime.ssh.setup.resolve", "platform.runtime.ssh.setup.claim", "platform.runtime.ssh.setup.complete",

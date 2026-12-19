@@ -26,6 +26,7 @@ import type {
   RoleImageBuild,
   RoleImageRecipe,
   RoleImageRecipeRevision,
+  RoleImageRecipeRevisionPage,
   RoleImageRecipeCommand,
   RoleImageRecipeCreateInput,
   RoleImageRecipeUpdateInput,
@@ -87,6 +88,74 @@ export const useRoleImagesStore = defineStore("role-images", () => {
   let catalogGeneration = 0;
   let catalogController: AbortController | undefined;
   let detailGeneration = 0;
+  interface DetailLoad {
+    scopeKey: string;
+    recipeRef: string;
+    pageSize: number;
+    replacement?: Promise<void>;
+  }
+  let fullDetailLoad: DetailLoad | undefined;
+  let revisionGeneration = 0;
+  let revisionAnchor:
+    | {
+        scopeKey: string;
+        recipeRef: string;
+        key: string;
+        pageSize: number;
+        activeArtifactRef?: string;
+      }
+    | undefined;
+  const loadingMoreRevisions = ref(false);
+  function invalidateRevisions(): void {
+    revisionGeneration++;
+    loadingMoreRevisions.value = false;
+  }
+  function checkRevisions(
+    recipeRef: string,
+    page: RoleImageRecipeRevisionPage,
+    cursor?: string,
+  ): void {
+    const seen = new Set(
+      cursor ? revisions[recipeRef]?.map((item) => item.ref) : [],
+    );
+    if (
+      page.nextPageToken &&
+      (page.nextPageToken === cursor || !page.items.length)
+    )
+      throw new Error("Invalid role image revision cursor");
+    for (const item of page.items) {
+      if (!item.ref || item.recipeRef !== recipeRef || seen.has(item.ref))
+        throw new Error("Invalid role image revision identity");
+      seen.add(item.ref);
+    }
+  }
+  // История пополняется сверху. Старый хвост с его курсором применим
+  // только при пересечении с подтверждённой неизменяемой ревизией.
+  function setRevisionPage(
+    recipeRef: string,
+    page: RoleImageRecipeRevisionPage,
+    refresh: boolean,
+  ): void {
+    checkRevisions(recipeRef, page);
+    const previous = revisions[recipeRef] ?? [];
+    const last = page.items.at(-1);
+    if (refresh && last && page.nextPageToken) {
+      const index = previous.findIndex(
+        (item) =>
+          item.ref === last.ref && item.manifestDigest === last.manifestDigest,
+      );
+      if (index >= 0 && index < previous.length - 1) {
+        const tail = previous.slice(index + 1);
+        const fresh = new Set(page.items.map((item) => item.ref));
+        if (tail.every((item) => !fresh.has(item.ref))) {
+          revisions[recipeRef] = [...page.items, ...tail];
+          return;
+        }
+      }
+    }
+    revisions[recipeRef] = page.items;
+    revisionNextPageToken[recipeRef] = page.nextPageToken;
+  }
   let supportingGeneration = 0;
   let supportingController: AbortController | undefined;
 
@@ -112,6 +181,14 @@ export const useRoleImagesStore = defineStore("role-images", () => {
       });
   }
 
+  function invalidateCatalogRequest(): void {
+    catalogGeneration += 1;
+    catalogController?.abort();
+    catalogController = undefined;
+    loadingCatalog.value = false;
+    loadingMore.value = false;
+  }
+
   function applyCatalogSnapshot(
     scope: RoleImageResourceScope,
     values: RoleImageRecipe[],
@@ -123,6 +200,10 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     for (const value of values) assertOwned(scope, value);
     if (new Set(values.map((recipe) => recipe.ref)).size !== values.length)
       throw new Error("Invalid role image realtime catalog scope");
+    // У полного снимка собственный курсор. Запоздалый ответ поиска или
+    // догрузки не должен заменять его, даже если транспорт не успел отмениться.
+    invalidateCatalogRequest();
+    catalogFilters.delete(projectRef);
     const refs = new Set(values.map((recipe) => recipe.ref));
     for (const ref of projectRecipeRefs[projectRef] ?? [])
       if (!refs.has(ref)) Reflect.deleteProperty(recipes, ref);
@@ -135,7 +216,6 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     projectNextPageToken[projectRef] = nextPageToken;
     projectTotal[projectRef] = total;
     problem.value = undefined;
-    loadingCatalog.value = false;
   }
 
   async function loadCatalog(
@@ -207,6 +287,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
       if (current === catalogGeneration) problem.value = asProblem(error);
     } finally {
       if (current === catalogGeneration) {
+        catalogController = undefined;
         loadingCatalog.value = false;
         loadingMore.value = false;
       }
@@ -214,6 +295,8 @@ export const useRoleImagesStore = defineStore("role-images", () => {
   }
 
   function clearDetail(recipeRef: string): void {
+    invalidateRevisions();
+    revisionAnchor = undefined;
     for (const cache of [
       recipes,
       builds,
@@ -233,6 +316,35 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     showLoading = true,
     revisionPageSize = 20,
   ): Promise<void> {
+    const scopeKey = roleImageScopeKey(scope);
+    if (
+      !showLoading &&
+      fullDetailLoad?.scopeKey === scopeKey &&
+      fullDetailLoad.recipeRef === recipeRef
+    ) {
+      // Обновление статуса вытесняет первичное чтение. Новый запрос должен
+      // получить и историю, а редактор дождаться её до заполнения формы.
+      const pending = fullDetailLoad;
+      pending.replacement = loadDetail(
+        scope,
+        recipeRef,
+        true,
+        pending.pageSize,
+      );
+      return pending.replacement;
+    }
+    const request: DetailLoad | undefined = showLoading
+      ? { scopeKey, recipeRef, pageSize: revisionPageSize }
+      : undefined;
+    if (
+      showLoading ||
+      revisionAnchor?.scopeKey !== scopeKey ||
+      revisionAnchor.recipeRef !== recipeRef
+    ) {
+      invalidateRevisions();
+      revisionAnchor = undefined;
+    }
+    fullDetailLoad = request;
     const current = ++detailGeneration;
     loadingDetail.value = showLoading;
     problem.value = undefined;
@@ -263,42 +375,58 @@ export const useRoleImagesStore = defineStore("role-images", () => {
         if (artifact.recipeRef !== recipeRef)
           throw new Error("Role image artifact recipe mismatch");
       }
-      if (!showLoading) {
-        recipes[detail.recipe.ref] = detail.recipe;
-        builds[detail.recipe.ref] = detail.builds;
-        artifacts[detail.recipe.ref] =
-          detail.promotionCandidate ?? detail.activeArtifact;
-        admissionFailures[detail.recipe.ref] = detail.admissionFailure;
-        return;
-      }
-      const [dependencyItems, revisionPage] = await Promise.all([
-        detail.activeArtifact
-          ? loadRoleImageDependencies(scope, detail.activeArtifact.ref)
-          : Promise.resolve([]),
-        loadRoleImageRevisionPage(
-          scope,
-          recipeRef,
-          undefined,
-          revisionPageSize,
-        ),
+      // Обновление процента сборки не прерывает догрузку истории.
+      // Новое поколение, успешная сборка или публикация меняют её снимок.
+      const key = JSON.stringify([
+        detail.recipe.generation,
+        detail.recipe.sourceAvailable,
+        detail.activeArtifact?.ref,
+        detail.activeArtifact?.promotedReference,
+        detail.promotionCandidate?.ref,
+        detail.promotionCandidate?.promotedReference,
+        detail.builds
+          .filter((build) => build.stage === "COMPLETED")
+          .map((build) => build.ref),
       ]);
-      if (current !== detailGeneration) return;
-      recipes[detail.recipe.ref] = detail.recipe;
-      builds[detail.recipe.ref] = detail.builds;
-      artifacts[detail.recipe.ref] =
-        detail.promotionCandidate ?? detail.activeArtifact;
-      admissionFailures[detail.recipe.ref] = detail.admissionFailure;
-      dependencies[detail.recipe.ref] = dependencyItems;
-      revisions[detail.recipe.ref] = revisionPage.items;
-      revisionNextPageToken[detail.recipe.ref] = revisionPage.nextPageToken;
+      const activeArtifactRef = detail.activeArtifact?.ref;
+      const previous = revisionAnchor;
+      if (showLoading || (previous && previous.key !== key)) {
+        const pageSize = previous?.pageSize ?? revisionPageSize;
+        const [dependencyItems, page] = await Promise.all([
+          activeArtifactRef
+            ? previous?.activeArtifactRef === activeArtifactRef
+              ? (dependencies[recipeRef] ?? [])
+              : loadRoleImageDependencies(scope, activeArtifactRef)
+            : [],
+          loadRoleImageRevisionPage(scope, recipeRef, undefined, pageSize),
+        ]);
+        if (current !== detailGeneration) return;
+        invalidateRevisions();
+        setRevisionPage(recipeRef, page, !showLoading);
+        dependencies[recipeRef] = dependencyItems;
+        revisionAnchor = {
+          scopeKey,
+          recipeRef,
+          key,
+          pageSize,
+          activeArtifactRef,
+        };
+      }
+      recipes[recipeRef] = detail.recipe;
+      builds[recipeRef] = detail.builds;
+      artifacts[recipeRef] = detail.promotionCandidate ?? detail.activeArtifact;
+      admissionFailures[recipeRef] = detail.admissionFailure;
     } catch (error) {
       if (current === detailGeneration) {
         clearDetail(recipeRef);
         problem.value = asProblem(error);
       }
     } finally {
-      if (current === detailGeneration && showLoading)
+      if (current === detailGeneration && showLoading) {
+        fullDetailLoad = undefined;
         loadingDetail.value = false;
+      }
+      if (request?.replacement) await request.replacement;
     }
   }
 
@@ -308,9 +436,15 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     pageSize = 20,
   ): Promise<void> {
     const pageToken = revisionNextPageToken[recipeRef];
-    if (!pageToken || loadingDetail.value) return;
-    const current = ++detailGeneration;
-    loadingDetail.value = true;
+    if (!pageToken || loadingDetail.value || loadingMoreRevisions.value) return;
+    if (
+      revisionAnchor &&
+      (revisionAnchor.recipeRef !== recipeRef ||
+        revisionAnchor.scopeKey !== roleImageScopeKey(scope))
+    )
+      return;
+    const current = ++revisionGeneration;
+    loadingMoreRevisions.value = true;
     problem.value = undefined;
     try {
       const page = await loadRoleImageRevisionPage(
@@ -319,20 +453,20 @@ export const useRoleImagesStore = defineStore("role-images", () => {
         pageToken,
         pageSize,
       );
-      if (current !== detailGeneration) return;
-      const merged = new Map(
-        (revisions[recipeRef] ?? []).map((item) => [item.ref, item]),
-      );
-      for (const item of page.items) merged.set(item.ref, item);
-      revisions[recipeRef] = [...merged.values()];
+      if (current !== revisionGeneration) return;
+      checkRevisions(recipeRef, page, pageToken);
+      revisions[recipeRef] = [...(revisions[recipeRef] ?? []), ...page.items];
       revisionNextPageToken[recipeRef] = page.nextPageToken;
     } catch (error) {
-      if (current === detailGeneration) {
+      if (current === revisionGeneration) {
+        // Поздний ответ параллельного чтения карточки не восстанавливает
+        // исходники, доступ к которым уже отклонён запросом истории.
+        detailGeneration++;
         clearDetail(recipeRef);
         problem.value = asProblem(error);
       }
     } finally {
-      if (current === detailGeneration) loadingDetail.value = false;
+      if (current === revisionGeneration) loadingMoreRevisions.value = false;
     }
   }
 
@@ -413,7 +547,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     recipe: RoleImageRecipe,
     action: RoleImageRecipeCommand["action"],
     buildRef?: string,
-  ): Promise<void> {
+  ) {
     mutating.value = true;
     problem.value = undefined;
     try {
@@ -436,6 +570,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
         ];
       }
       await loadDetail(projectRef, receipt.recipe.ref);
+      return receipt;
     } catch (error) {
       problem.value = asProblem(error);
       throw error;
@@ -518,11 +653,13 @@ export const useRoleImagesStore = defineStore("role-images", () => {
   }
 
   function dispose(): void {
-    catalogController?.abort();
+    invalidateCatalogRequest();
     supportingController?.abort();
     supportingGeneration += 1;
-    catalogGeneration += 1;
     detailGeneration += 1;
+    invalidateRevisions();
+    revisionAnchor = undefined;
+    fullDetailLoad = undefined;
     loadingDetail.value = false;
   }
 
@@ -530,6 +667,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     () => platform.bootstrap?.organizationRef,
     () => {
       dispose();
+      catalogFilters.clear();
       for (const cache of [
         recipes,
         builds,
@@ -572,6 +710,7 @@ export const useRoleImagesStore = defineStore("role-images", () => {
     loadingCatalog,
     loadingMore,
     loadingDetail,
+    loadingMoreRevisions,
     mutating,
     problem,
     catalog,

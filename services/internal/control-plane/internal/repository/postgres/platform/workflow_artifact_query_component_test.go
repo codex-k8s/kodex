@@ -73,15 +73,15 @@ func seedWorkflowArtifactBoundaryCatalog(t *testing.T, ctx context.Context, pool
 		if len(items) != 1 || stringMap(items[0], "runRef") != run.Ref || stringMap(items[0], "agentRef") != agentRef {
 			t.Fatal("unrelated catalog fixture claimed a different execution")
 		}
-		artifacts := make([]command.CompletedArtifact, 0, 10)
+		artifacts := make([]completionFileFixture, 0, 10)
 		for file := range 10 {
 			name := fmt.Sprintf("common-%02d.md", file)
 			artifacts = append(artifacts, workflowCaptureProgressArtifact(name, []byte("Unrelated native artifact.\n")))
 		}
 		lease := items[0]
-		result := execute(command.CompleteExecution, key+"-complete", nil, command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
+		result := execute(command.CompleteExecution, key+"-complete", nil, withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease),
 			LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"),
-			Success: true, Usage: turnUsageFixture(), ResultSummary: "Unrelated native work completed.", Artifacts: artifacts})
+			Success: true, Usage: turnUsageFixture(), ResultSummary: "Unrelated native work completed."}, artifacts))
 		if len(result.CreatedRefs) != 10 {
 			t.Fatal("unrelated completion did not create its exact artifact batch")
 		}

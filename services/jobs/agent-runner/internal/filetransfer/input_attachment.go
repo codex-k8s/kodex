@@ -33,3 +33,10 @@ func NativeAttachmentRequest(input runtimecontract.RunnerInput, request *http.Re
 	}
 	return runtimecontract.RunnerInputArtifact{}, errDescriptor
 }
+
+// UseWorkingCopies mirrors the conditions under which the initializer creates editable copies.
+// UseWorkingCopies повторяет условия, при которых инициализатор создаёт редактируемые копии.
+func UseWorkingCopies(input runtimecontract.RunnerInput) bool {
+	return !input.WorkMessagePump && input.WorkspaceStorage != nil && input.WorkspaceStorage.ValidateForInput(input) == nil &&
+		runtimecontract.RuntimeWorkspaceToolsAvailable(input)
+}

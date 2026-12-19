@@ -1,3 +1,4 @@
+import { AppProblem } from "@/shared/api/problem";
 import type { Run, RunEvent } from "@/shared/api/generated/openapi/types.gen";
 
 const terminalStates = new Set<Run["state"]>([
@@ -86,7 +87,13 @@ export function createRunRefreshScheduler(
           return;
         const controller = new AbortController();
         retryController = controller;
-        await wait(delayMs, controller.signal);
+        const serverDelayMs =
+          error instanceof AppProblem &&
+          error.status === 429 &&
+          error.code === "RATE_LIMITED"
+            ? (error.retryAfterSeconds ?? 0) * 1000
+            : 0;
+        await wait(Math.max(delayMs, serverDelayMs), controller.signal);
         if (retryController === controller) retryController = undefined;
       }
     }

@@ -172,9 +172,10 @@ describe("OrganizationCatalog realtime", () => {
       header.indexOf("catalog.table.project"),
     );
     const row = catalogTemplate.slice(
-      catalogTemplate.indexOf('<tr\n            v-for="entry in items"'),
+      catalogTemplate.indexOf('v-for="(entry, rowIndex) in group.items"'),
       catalogTemplate.indexOf('class="organization-catalog__description"'),
     );
+    expect(row).toContain('class="organization-catalog__identity"');
     expect(row.indexOf('class="organization-catalog__identity"')).toBeLessThan(
       row.indexOf('class="organization-catalog__project-link"'),
     );

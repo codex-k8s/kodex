@@ -191,6 +191,10 @@ const (
 // ErrProviderCredentialRefreshRejected отделяет отклонённое происхождение либо сверку учётных данных от обычных ошибок доступности Kubernetes; права повторить операцию или переключить ревизию не даёт.
 var ErrProviderCredentialRefreshRejected = errors.New("provider credential refresh is rejected")
 
+// ErrTurnPodQuota represents a confirmed temporary admission refusal for this exact working Pod.
+// ErrTurnPodQuota означает подтверждённый временный отказ в допуске именно этого рабочего Pod.
+var ErrTurnPodQuota = errors.New("working Pod is waiting for resource quota")
+
 // ErrRuntimePodSpec marks a rejected Pod specification before the Kubernetes create request.
 // ErrRuntimePodSpec отмечает отклонённую спецификацию Pod до запроса создания в Kubernetes.
 var ErrRuntimePodSpec = errors.New("runtime Pod specification is invalid")
@@ -984,21 +988,41 @@ func runtimeEnvironmentPolicyFromProto(value *controlplanev1.RuntimeEnvironmentP
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errors.New("runtime environment policy is incomplete")
 	}
 	resources := value.GetResources()
+	workspacePermissions, validPermissions := runtimepolicywire.WorkspacePermissionsFromProto(resources.GetWorkspacePermissions())
+	if !validPermissions {
+		return runtimecontract.RuntimeEnvironmentPolicy{}, errors.New("runtime workspace permissions are incomplete")
+	}
+	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
+	if commands := resources.GetWorkspaceCommands(); commands != nil {
+		workspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}
+	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
-		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles()}
+		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles(), ResultCount: limits.GetResultCount(), ResultFileBytes: limits.GetResultFileBytes(), ResultTotalBytes: limits.GetResultTotalBytes(), ResultExtensions: limits.GetResultExtensions()}
 	}
 	policy := runtimecontract.RuntimeEnvironmentPolicy{
 		ManagedWorkspace: value.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits,
+			ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
+			ImagePullSeconds:      resources.ImagePullSeconds,
+			WorkspaceInitSeconds:  resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:   resources.ModelRequestSeconds,
+			ToolSeconds:           resources.ToolSeconds,
+			CommandSeconds:        resources.CommandSeconds,
+			StopSeconds:           resources.StopSeconds,
+			CheckpointSeconds:     resources.CheckpointSeconds,
+			ResultTransferSeconds: resources.ResultTransferSeconds,
+			TerminalReportSeconds: resources.TerminalReportSeconds,
+			WorkspacePackages:     runtimepolicywire.WorkspacePackagesFromProto(resources.GetWorkspacePackages()),
+			WorkspacePermissions:  workspacePermissions,
+			WorkspaceLimits:       workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
 			EphemeralStorageRequestMiB: resources.GetEphemeralStorageRequestMib(),
 			EphemeralStorageLimitMiB:   resources.GetEphemeralStorageLimitMib(),
 		},
 		Network: runtimecontract.RuntimeNetworkPolicy{DenyByDefault: value.GetNetwork().GetDenyByDefault(),
-			WebAccess: runtimecontract.RuntimeWebAccess{Mode: runtimeWebAccessMode(value.GetNetwork().GetWebAccess().GetMode()), Rules: []runtimecontract.RuntimeWebAccessRule{}}},
+			WebAccess: runtimecontract.RuntimeWebAccess{ExcludedDomains: append([]string(nil), value.GetNetwork().GetWebAccess().GetExcludedDomains()...), Mode: runtimeWebAccessMode(value.GetNetwork().GetWebAccess().GetMode()), Rules: []runtimecontract.RuntimeWebAccessRule{}}},
 		KubernetesAccess: runtimecontract.RuntimeKubernetesAccessProfile{
 			Kind:      runtimepolicywire.KubernetesAccessKindFromProto(value.GetKubernetesAccess().GetKind()),
 			Namespace: value.GetKubernetesAccess().GetNamespace(),
@@ -1258,7 +1282,7 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 		if err := publishContext.Err(); err != nil {
 			return err
 		}
-		_, err = manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(publishContext, pod, metav1.CreateOptions{})
+		_, err := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(publishContext, pod, metav1.CreateOptions{})
 		if apierrors.IsAlreadyExists(err) {
 			existing, getErr := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(publishContext, podName, metav1.GetOptions{})
 			if getErr != nil || !runtimePodMatches(existing, pod) ||
@@ -1266,6 +1290,9 @@ func (manager *Manager) ensureTurnGuarded(ctx context.Context, input runtimecont
 				return errors.New("existing runtime turn pod conflicts with immutable revision")
 			}
 			return nil
+		}
+		if temporaryPreparationQuota(err, podName) {
+			return ErrTurnPodQuota
 		}
 		if err != nil {
 			return fmt.Errorf("create runtime turn pod: %w", err)
@@ -1719,6 +1746,12 @@ func (manager *Manager) StopTurn(ctx context.Context, leaseRef string) error {
 	if err != nil && !apierrors.IsNotFound(err) {
 		return errors.New("read runtime ticket before stopping pod")
 	}
+	return manager.stopTurnWithTicket(ctx, leaseRef, secret)
+}
+
+// stopTurnWithTicket uses the same ticket that determined whether durable writer evidence is needed.
+// stopTurnWithTicket использует тот же билет, по которому определена необходимость подтверждения остановки.
+func (manager *Manager) stopTurnWithTicket(ctx context.Context, leaseRef string, secret *corev1.Secret) error {
 	podName := runtimecontract.RuntimeTurnPodName(leaseRef)
 	if secret != nil {
 		if boundName := secret.Annotations[podAnnotation]; boundName != "" {
@@ -1740,21 +1773,28 @@ func (manager *Manager) StopTurn(ctx context.Context, leaseRef string) error {
 	return nil
 }
 
-// DeleteTurn uses a best-effort ticket lookup to retain the shared warm Pod, otherwise requests stop, then attempts ticket/projection/policy cleanup and joins failures; it neither deletes session PVCs nor commits owner terminal state.
-// DeleteTurn использует необязательное чтение билета для сохранения общего warm Pod, иначе запрашивает остановку, затем пытается очистить билет, проекцию и политики, объединяя ошибки; PVC сессий не удаляет и terminal-состояние владельца не фиксирует.
+// ErrWorkspaceCleanupPending leaves the ticket intact until the owner acknowledges writer quiescence.
+// ErrWorkspaceCleanupPending сохраняет билет до подтверждения владельцем остановки записи.
+var ErrWorkspaceCleanupPending = errors.New("runtime workspace cleanup awaits owner quiescence acknowledgement")
+
+// DeleteTurn stops private Pods and preserves writer evidence on unreadable tickets or pending cleanup.
+// DeleteTurn останавливает отдельные Pod и сохраняет подтверждения записи при ошибке чтения билета или ожидании очистки.
 func (manager *Manager) DeleteTurn(ctx context.Context, leaseRef string) error {
 	secretName := ticketName(leaseRef)
-	secret, _ := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Get(ctx, secretName, metav1.GetOptions{})
+	secret, err := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Get(ctx, secretName, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return errors.New("read runtime ticket before cleanup")
+	}
 	if secret != nil && secret.Annotations[workspaceStorageProfileAnnotation] == runtimecontract.WorkspaceStorageProfile {
-		if err := manager.StopTurn(ctx, leaseRef); err != nil {
+		if err := manager.stopTurnWithTicket(ctx, leaseRef, secret); err != nil {
 			return err
 		}
-		return errors.New("runtime workspace cleanup awaits owner quiescence acknowledgement")
+		return ErrWorkspaceCleanupPending
 	}
 	var result error
 	// Успешный warm turn сохраняет общий Pod; остановка timeout выполняется StopTurn.
 	if secret == nil || secret.Annotations[podAnnotation] != "system-assistant-warm" {
-		result = manager.StopTurn(ctx, leaseRef)
+		result = manager.stopTurnWithTicket(ctx, leaseRef, secret)
 	}
 	if err := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Delete(ctx, secretName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		result = errors.Join(result, errors.New("delete completed runtime ticket"))
@@ -1810,10 +1850,11 @@ func (manager *Manager) deleteExecutionPolicyByHash(ctx context.Context, executi
 // TurnPodObservation carries a closed observational state and diagnostic code, not an authoritative run result or proof of callback completion.
 // TurnPodObservation содержит закрытое наблюдаемое состояние и диагностический код, а не авторитетный результат запуска или доказательство завершения callback.
 type TurnPodObservation struct {
-	State          string
-	DiagnosticCode string
-	Initialization *InitializationObservation
-	ObservedPodUID string
+	State            string
+	DiagnosticCode   string
+	Initialization   *InitializationObservation
+	ObservedPodUID   string
+	FailedBeforeMain bool
 }
 
 // TurnPodMemoryDiagnostic identifies a current OOMKilled termination of a known runtime container, rather than inferring memory failure from exit code 137 alone.
@@ -1825,6 +1866,39 @@ const TurnPodMemoryDiagnostic = "CONTAINER_OOM_KILLED"
 // TurnPodEvictedDiagnostic обозначает типизированную причину Pod без вывода о диске,
 // памяти, нагрузке узла либо конкретном ресурсе из закрытого сообщения.
 const TurnPodEvictedDiagnostic = "ENVIRONMENT_EVICTED"
+
+// unscheduledPod requires a pending unassigned Pod and the explicit scheduler condition, without exporting its text.
+// unscheduledPod требует неназначенный Pod и явный признак планировщика, не передавая текст сообщения.
+func unscheduledPod(pod *corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodPending || pod.Spec.NodeName != "" {
+		return false
+	}
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled {
+			return condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable
+		}
+	}
+	return false
+}
+
+// podStartupProgress selects a closed stage from the exact Pod status, never forwarding Kubernetes diagnostics.
+// podStartupProgress выбирает закрытый этап из состояния точного Pod без передачи диагностического текста Kubernetes.
+func podStartupProgress(pod *corev1.Pod) string {
+	if unscheduledPod(pod) {
+		return "WORKLOAD_WAITING_SCHEDULER"
+	}
+	for _, statuses := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for _, status := range statuses {
+			if waiting := status.State.Waiting; waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff") {
+				return "WORKLOAD_WAITING_REGISTRY"
+			}
+			if (status.Name == "workspace-prepare" || status.Name == "workspace-init") && status.State.Running != nil {
+				return "WORKLOAD_PREPARING_WORKSPACE"
+			}
+		}
+	}
+	return ""
+}
 
 // ObserveTurnPod checks cold execution metadata or warm compatibility from one GET.
 // Closed cold resource diagnostics carry that observed UID, never a historical UID
@@ -1875,6 +1949,14 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 			}
 			observation.Initialization = initialized
 		}
+		if !warmExecution && input.WorkspaceStorage != nil && pod.DeletionTimestamp == nil &&
+			(diagnostic == "WORKSPACE_PREPARE_EXITED_NONZERO" || diagnostic == "WORKSPACE_INIT_EXITED_NONZERO") &&
+			pod.Spec.RestartPolicy == corev1.RestartPolicyNever && manager.workspaceStoragePodMatches(input, pod) && workspaceFailedBeforeMain(pod) {
+			observation.FailedBeforeMain = true
+			if observation.Initialization == nil {
+				observation.Initialization = &InitializationObservation{PodUID: string(pod.UID), Stage: "UNKNOWN", Reason: "UNKNOWN"}
+			}
+		}
 		return observation, nil
 	case corev1.PodRunning:
 		if !warmExecution && runtimePodTerminal(pod, "role-runtime", "provider-runtime", "provider-credential-relay") {
@@ -1888,9 +1970,10 @@ func (manager *Manager) ObserveTurnPod(ctx context.Context, input runtimecontrac
 		if podReady(pod) {
 			return TurnPodObservation{State: "READY"}, nil
 		}
-		return TurnPodObservation{State: "STARTING"}, nil
+		// В фазе Running соседний контейнер ещё может ждать загрузки образа.
+		fallthrough
 	case corev1.PodPending:
-		return TurnPodObservation{State: "STARTING"}, nil
+		return TurnPodObservation{State: "STARTING", DiagnosticCode: podStartupProgress(pod)}, nil
 	default:
 		return TurnPodObservation{State: "UNKNOWN"}, nil
 	}

@@ -291,6 +291,15 @@ func publicRoleEnvironment(input *controlplanev1.RoleEnvironment) generated.Role
 		DockerfileTemplate:        input.GetDockerfileTemplate(),
 		Platforms:                 make([]generated.RoleEnvironmentPlatform, 0, len(input.GetPlatforms())),
 	}
+	if base := input.GetBaseDockerfile(); base != nil {
+		result.BaseDockerfile = &generated.RoleBaseDockerfile{
+			ImageDigest: base.GetImageDigest(), SourceRevision: base.GetSourceRevision(), DockerfileSha256: base.GetDockerfileSha256(),
+			Target: generated.RoleBaseDockerfileTarget(base.GetTarget()), Dockerfile: base.GetDockerfile(),
+		}
+	}
+	if value := input.GetPlatformDockerfileTemplate(); value != "" {
+		result.PlatformDockerfileTemplate = &value
+	}
 	if value := input.GetUnavailableMessageKey(); value != "" {
 		result.UnavailableMessageKey = &value
 	}

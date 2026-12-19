@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   loadRoleImagePage: vi.fn(),
   loadRoleImageDetail: vi.fn(),
   loadRoleImageRevisionPage: vi.fn(),
+  loadRoleImageDependencies: vi.fn(),
 }));
 vi.mock("./api", () => api);
 import { useRoleImagesStore } from "./store";
@@ -245,6 +246,73 @@ describe("role image catalog store", () => {
     );
     expect(store.projectTotal[recipe.projectRef]).toBe(43);
   });
+  it.each(["поиска", "догрузки"] as const)(
+    "после очистки фильтра поздний ответ %s не заменяет полный снимок",
+    async (stage) => {
+      const store = useRoleImagesStore();
+      const scope = recipe.projectRef;
+      const filter = { query: "Среда", state: "ACTIVE" } as const;
+      if (stage === "догрузки") {
+        api.loadRoleImagePage.mockResolvedValueOnce({
+          items: [recipe],
+          total: 3,
+          nextPageToken: "filtered",
+        });
+        await store.loadCatalog(scope, true, filter);
+      }
+      let complete!: (page: RoleImageRecipePage) => void;
+      api.loadRoleImagePage.mockReturnValueOnce(
+        new Promise<RoleImageRecipePage>((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const pending =
+        stage === "поиска"
+          ? store.loadCatalog(scope, true, filter)
+          : store.loadCatalog(scope, false);
+      const signal = api.loadRoleImagePage.mock.lastCall?.[2] as AbortSignal;
+      expect(store.loadingMore).toBe(stage === "догрузки");
+      expect(store.loadingCatalog).toBe(stage === "поиска");
+      expect(() =>
+        store.applyCatalogSnapshot(scope, [recipe, recipe]),
+      ).toThrow();
+      expect(signal.aborted).toBe(false);
+      store.applyCatalogSnapshot(scope, [recipe], "full", 20);
+      expect(signal.aborted).toBe(true);
+      expect(store.loadingCatalog).toBe(false);
+      expect(store.loadingMore).toBe(false);
+      complete({
+        items: [{ ...recipe, ref: "late_result" }],
+        total: 3,
+        nextPageToken: "late",
+      });
+      await pending;
+      expect(store.catalog(scope)).toEqual([recipe]);
+      expect(store.projectTotal[scope]).toBe(20);
+      expect(store.projectNextPageToken[scope]).toBe("full");
+      expect(store.problem).toBeUndefined();
+    },
+  );
+  it("передаёт курсор полного снимка без прежних фильтров имени и статуса", async () => {
+    const store = useRoleImagesStore();
+    const scope = recipe.projectRef;
+    const second = { ...recipe, ref: "second", state: "ARCHIVED" } as const;
+    api.loadRoleImagePage
+      .mockResolvedValueOnce({ items: [recipe], total: 1 })
+      .mockResolvedValueOnce({ items: [second], total: 2 });
+    await store.loadCatalog(scope, true, { query: "Среда", state: "ACTIVE" });
+    store.applyCatalogSnapshot(scope, [recipe], "full", 2);
+    await store.loadCatalog(scope, false, undefined, 12);
+    expect(api.loadRoleImagePage).toHaveBeenLastCalledWith(
+      scope,
+      "full",
+      expect.any(AbortSignal),
+      {},
+      12,
+    );
+    expect(store.catalog(scope)).toEqual([recipe, second]);
+    expect(store.problem).toBeUndefined();
+  });
   it("обновляет справочник ролей при позднем realtime-снимке агентов", () => {
     const store = useRoleImagesStore();
     const environment: RoleEnvironment = {
@@ -293,6 +361,149 @@ describe("role image catalog store", () => {
     });
     expect(store.environmentByKey.get(environment.key)).toEqual(environment);
   });
+  it("подгрузка следующей страницы сохраняет открытый редактор и не теряет статус сборки", async () => {
+    const store = useRoleImagesStore();
+    const first = { ref: "first", recipeRef: recipe.ref };
+    const second = { ref: "second", recipeRef: recipe.ref };
+    api.loadRoleImageDetail.mockResolvedValueOnce({ recipe, builds: [] });
+    api.loadRoleImageRevisionPage.mockResolvedValueOnce({
+      items: [first],
+      nextPageToken: "older",
+    });
+    await store.loadDetail(recipe.projectRef, recipe.ref);
+    let resolve!: (page: { items: unknown[] }) => void;
+    api.loadRoleImageRevisionPage.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const pending = store.loadMoreRevisions(recipe.projectRef, recipe.ref);
+    expect(store.loadingDetail).toBe(false);
+    api.loadRoleImageDetail.mockResolvedValueOnce({
+      recipe: { ...recipe, version: 4 },
+      builds: [],
+    });
+    await store.loadDetail(recipe.projectRef, recipe.ref, false);
+    resolve({ items: [second] });
+    await pending;
+    expect(store.recipes[recipe.ref]?.version).toBe(4);
+    expect(store.revisions[recipe.ref]).toEqual([first, second]);
+    expect(api.loadRoleImageRevisionPage).toHaveBeenCalledTimes(2);
+  });
+  it("смена опубликованного артефакта обновляет зависимости, статус версии и историю без потери старых страниц", async () => {
+    const store = useRoleImagesStore();
+    const item = (ref: string) => ({
+      ref,
+      recipeRef: recipe.ref,
+      manifestDigest: ref,
+    });
+    const old = item("older");
+    const previous = item("previous");
+    const promoted = { ...previous, promotedReference: "image_published" };
+    const newest = item("newest");
+    const artifact = {
+      scopeKind: recipe.scopeKind,
+      projectRef: recipe.projectRef,
+      organizationRef: recipe.organizationRef,
+      recipeRef: recipe.ref,
+      ref: "artifact",
+    };
+    api.loadRoleImageDetail
+      .mockResolvedValueOnce({ recipe, builds: [] })
+      .mockResolvedValue({ recipe, builds: [], activeArtifact: artifact });
+    api.loadRoleImageDependencies.mockResolvedValue([{ ref: "runtime" }]);
+    api.loadRoleImageRevisionPage
+      .mockResolvedValueOnce({ items: [previous], nextPageToken: "more" })
+      .mockResolvedValueOnce({ items: [old], nextPageToken: "tail" })
+      .mockResolvedValueOnce({
+        items: [newest, promoted],
+        nextPageToken: "more",
+      });
+    await store.loadDetail(recipe.projectRef, recipe.ref);
+    await store.loadMoreRevisions(recipe.projectRef, recipe.ref);
+    await store.loadDetail(recipe.projectRef, recipe.ref, false);
+    await store.loadDetail(recipe.projectRef, recipe.ref, false);
+    expect(store.revisions[recipe.ref]).toEqual([newest, promoted, old]);
+    expect(store.revisionNextPageToken[recipe.ref]).toBe("tail");
+    expect(store.dependencies[recipe.ref]).toEqual([{ ref: "runtime" }]);
+    expect(api.loadRoleImageDependencies).toHaveBeenCalledOnce();
+    expect(api.loadRoleImageRevisionPage).toHaveBeenCalledTimes(3);
+  });
+  it.each(["foreign", "cursor", "duplicate"])(
+    "закрывает историю при нарушении границ страницы (%s)",
+    async (failure) => {
+      const store = useRoleImagesStore();
+      const first = { ref: "rev", recipeRef: recipe.ref };
+      api.loadRoleImageDetail.mockResolvedValueOnce({ recipe, builds: [] });
+      api.loadRoleImageRevisionPage
+        .mockResolvedValueOnce({ items: [first], nextPageToken: "next" })
+        .mockResolvedValueOnce({
+          items: [
+            {
+              ref: failure === "duplicate" ? first.ref : "older",
+              recipeRef: failure === "foreign" ? "another" : recipe.ref,
+            },
+          ],
+          nextPageToken: failure === "cursor" ? "next" : "",
+        });
+      await store.loadDetail(recipe.projectRef, recipe.ref);
+      await store.loadMoreRevisions(recipe.projectRef, recipe.ref);
+      expect(store.problem).toBeDefined();
+      expect(store.revisions[recipe.ref]).toBeUndefined();
+      expect(store.recipes[recipe.ref]).toBeUndefined();
+    },
+  );
+  it.each(["refresh", "denied"] as const)(
+    "не теряет историю и не возвращает устаревшие ревизии при realtime во время загрузки (%s)",
+    async (transition) => {
+      const store = useRoleImagesStore();
+      let resolveHistory!: (page: { items: { ref: string }[] }) => void;
+      const history = new Promise((resolve) => {
+        resolveHistory = resolve;
+      });
+      api.loadRoleImageDetail.mockResolvedValueOnce({ recipe, builds: [] });
+      api.loadRoleImageRevisionPage.mockReturnValueOnce(history);
+      const initial = store.loadDetail(recipe.projectRef, recipe.ref, true, 12);
+      await vi.waitFor(() =>
+        expect(api.loadRoleImageRevisionPage).toHaveBeenCalledOnce(),
+      );
+      if (transition === "denied") {
+        api.loadRoleImageDetail.mockRejectedValueOnce(
+          new Error("Access denied"),
+        );
+      } else {
+        api.loadRoleImageDetail.mockResolvedValueOnce({
+          recipe: { ...recipe, version: 4 },
+          builds: [],
+        });
+        api.loadRoleImageRevisionPage.mockResolvedValueOnce({
+          items: [{ ref: "new_revision", recipeRef: recipe.ref }],
+          nextPageToken: "next",
+        });
+      }
+      await store.loadDetail(recipe.projectRef, recipe.ref, false);
+      resolveHistory({ items: [{ ref: "old_revision" }] });
+      await initial;
+      expect(store.loadingDetail).toBe(false);
+      if (transition === "denied") {
+        expect(store.recipes[recipe.ref]).toBeUndefined();
+        expect(store.revisions[recipe.ref]).toBeUndefined();
+        expect(store.problem).toBeDefined();
+        return;
+      }
+      expect(store.recipes[recipe.ref]?.version).toBe(4);
+      expect(store.revisions[recipe.ref]).toEqual([
+        { ref: "new_revision", recipeRef: recipe.ref },
+      ]);
+      expect(store.revisionNextPageToken[recipe.ref]).toBe("next");
+      expect(api.loadRoleImageRevisionPage).toHaveBeenLastCalledWith(
+        recipe.projectRef,
+        recipe.ref,
+        undefined,
+        12,
+      );
+    },
+  );
   it.each(["dispose", "denied", "different-detail"] as const)(
     "не возвращает исходник из поздней history page после %s",
     async (transition) => {

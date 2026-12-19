@@ -50,8 +50,19 @@ func validLogicalWork(item *controlplanev1.LogicalWork) bool {
 		}
 		roots[ref] = true
 	}
-	if !roots[item.RootRunRef] || !roots[item.LatestRunRef] {
+	if len(roots) == 0 || !roots[item.RootRunRef] || item.ExecutionRootRefs[len(item.ExecutionRootRefs)-1] != item.LatestRunRef {
 		return false
+	}
+	switch item.State {
+	case controlplanev1.RunState_RUN_STATE_QUEUED, controlplanev1.RunState_RUN_STATE_RUNNING,
+		controlplanev1.RunState_RUN_STATE_CANCELLING, controlplanev1.RunState_RUN_STATE_WAITING_HUMAN:
+		if !roots[item.EarliestActiveRootRef] {
+			return false
+		}
+	default:
+		if item.EarliestActiveRootRef != "" {
+			return false
+		}
 	}
 	sessions := make(map[string]bool, len(item.Sessions))
 	for _, session := range item.Sessions {

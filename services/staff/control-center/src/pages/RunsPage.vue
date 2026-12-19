@@ -8,6 +8,7 @@ import RunsBoard from "@/features/workboard/components/RunsBoard.vue";
 import WorkboardSection from "@/features/workboard/components/WorkboardSection.vue";
 import { type RunFilter } from "@/features/workboard/model";
 import { useLogicalWorks } from "@/features/workboard/logical-works";
+import { logicalWorkQueueMessages } from "@/shared/ui/runtime-queue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import { projectPath } from "@/shared/routes";
 import {
@@ -94,6 +95,14 @@ const {
     query: debouncedQuery.value,
   }),
   () => 30,
+);
+const queueHints = computed(() =>
+  realtime.platformState.state === "live"
+    ? logicalWorkQueueMessages(
+        items.value,
+        platform.realtimeRuns(projectRef.value),
+      )
+    : undefined,
 );
 const projectNames = computed(() =>
   projectRef.value
@@ -193,15 +202,21 @@ function toggle(ref: string, value: boolean): void {
       :ready="ready"
       :problem="problem"
       :empty="items.length === 0"
-      :empty-text="$t('workboard.noRuns')"
-      @retry="reload"
+      :empty-text="
+        $t(debouncedQuery ? 'workboard.noMatchingRuns' : 'workboard.noRuns')
+      "
+      @retry="nextPageToken ? loadMore() : reload()"
     >
       <RunsBoard
         :works="items"
+        :queue-hints="queueHints"
         :expanded="expanded"
         :project-names="projectNames"
         :query="debouncedQuery"
-        :has-more="Boolean(nextPageToken)"
+        :next-page-token="problem ? undefined : nextPageToken"
+        :context-key="
+          JSON.stringify([owner(), projectRef, filter, mine, debouncedQuery])
+        "
         :loading-more="loadingMore || loading"
         @expand="toggle"
         @more="loadMore"

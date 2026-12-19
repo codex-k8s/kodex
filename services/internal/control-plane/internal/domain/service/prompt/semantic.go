@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -235,7 +236,7 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 		return invalid("PROMPT_ASSISTANT_CORE_INVALID", "Platform assistant core is invalid")
 	}
 	values := semanticValues(snapshot, data, effective, core)
-	if snapshot.StagePurposeTemplate != "" {
+	if _, fresh := snapshot.Variables["runtime.policy"]; !fresh && snapshot.StagePurposeTemplate != "" {
 		values[SlotPurpose] = data["step"].(map[string]any)["purpose"].(string)
 	}
 	if snapshot.StageExpectedResultTemplate != "" {
@@ -262,7 +263,7 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 			userOffset = output.Len()
 		}
 	}
-	slotFunctions := template.FuncMap{"slot": func(name string) (string, error) {
+	insertSlot := func(name string) (string, error) {
 		slot := SemanticSlot(name)
 		if !slices.Contains(required, slot) {
 			return "", ErrInvalid
@@ -277,7 +278,8 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 		flushUser()
 		sections = append(sections, Section{Source: "PLATFORM", Slot: slot, Content: values[slot]})
 		return "", nil
-	}}
+	}
+	slotFunctions := template.FuncMap{"slot": insertSlot, "task_message": func() (string, error) { return insertSlot(string(SlotPurpose)) }}
 	parsed.Funcs(slotFunctions)
 	if analyzeTemplate(parsed, Catalog(), data).unknown != "" {
 		return invalid("PROMPT_TEMPLATE_EXECUTION_INVALID", "Prompt template exceeds its execution budget")
@@ -440,6 +442,15 @@ func materializeSemantic(text string, snapshot Snapshot) (Materialization, error
 // присваивания и pipelines, не доказывающие вставку значения.
 func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 	var slots []SemanticSlot
+	var task *parse.ActionNode
+	for _, node := range parsed.Tree.Root.Nodes {
+		if action, ok := node.(*parse.ActionNode); ok && taskMessageAction(action) {
+			if task != nil {
+				return nil, false
+			}
+			task = action
+		}
+	}
 	var visit func(parse.Node) bool
 	visit = func(node parse.Node) bool {
 		if node == nil || (reflect.ValueOf(node).Kind() == reflect.Pointer && reflect.ValueOf(node).IsNil()) {
@@ -453,6 +464,10 @@ func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 				}
 			}
 		case *parse.ActionNode:
+			if current == task {
+				slots = append(slots, SlotPurpose)
+				return true
+			}
 			if len(current.Pipe.Decl) == 0 && len(current.Pipe.Cmds) == 1 {
 				args := current.Pipe.Cmds[0].Args
 				if len(args) == 2 {
@@ -487,7 +502,7 @@ func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 				}
 			}
 		case *parse.IdentifierNode:
-			return current.Ident != "slot"
+			return current.Ident != "slot" && current.Ident != "task_message"
 		}
 		return true
 	}
@@ -495,7 +510,48 @@ func templateSlots(parsed *template.Template) ([]SemanticSlot, bool) {
 	for _, defined := range parsed.Templates() {
 		valid = visit(defined.Tree.Root) && valid
 	}
+	if task != nil {
+		count := 0
+		for _, slot := range slots {
+			if slot == SlotPurpose {
+				count++
+			}
+		}
+		valid = valid && count == 1 && !slices.Contains(templateVariableReferences(parsed), "task")
+	}
 	return slots, valid
+}
+
+// taskMessageAction recognizes a direct insertion without pipeline transformations or binding.
+// taskMessageAction распознаёт прямую вставку без преобразований или присваивания.
+func taskMessageAction(action *parse.ActionNode) bool {
+	pipe := action.Pipe
+	if len(pipe.Decl) != 0 || len(pipe.Cmds) != 1 || len(pipe.Cmds[0].Args) != 1 {
+		return false
+	}
+	id, ok := pipe.Cmds[0].Args[0].(*parse.IdentifierNode)
+	return ok && id.Ident == "task_message"
+}
+
+// HasTaskMessage requires one unconditional first-message insertion on new instruction revisions.
+// HasTaskMessage требует одну безусловную вставку первого сообщения в новых редакциях инструкций.
+func HasTaskMessage(text string) bool {
+	if len(text) > 100000 {
+		return false
+	}
+	parsed, err := parseTemplate(text)
+	if err != nil {
+		return false
+	}
+	if _, valid := templateSlots(parsed); !valid {
+		return false
+	}
+	for _, node := range parsed.Tree.Root.Nodes {
+		if action, ok := node.(*parse.ActionNode); ok && taskMessageAction(action) {
+			return true
+		}
+	}
+	return false
 }
 
 // semanticDigest returns lowercase SHA-256 of JSON-encoded materialization data, returning an
@@ -511,12 +567,10 @@ func semanticDigest(value any) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// semanticValues builds platform-owned slot values from canonical data and effective grants,
-// preserving historical v2 behavior while adding mandatory current constraints and result
-// guidance.
-// semanticValues собирает значения слотов платформы из канонических данных и effective grants с
-// сохранением поведения исторической v2 и добавлением обязательных текущих ограничений и правил
-// результатов.
+// semanticValues projects data and published owner text. The presence of runtime.policy
+// distinguishes new v3 inputs from stored snapshots that need byte-exact historical rendering.
+// semanticValues выводит данные и опубликованный текст. Наличие runtime.policy отличает
+// новые входы v3 от сохранённых снимков, требующих побайтового воспроизведения.
 func semanticValues(snapshot Snapshot, data map[string]any, effective []string, core string) map[SemanticSlot]string {
 	encode := func(value any) string { encoded, _ := json.Marshal(value); return string(encoded) }
 	workflow, _ := data["workflow"].(map[string]any)
@@ -532,23 +586,31 @@ func semanticValues(snapshot Snapshot, data map[string]any, effective []string, 
 	if workspace, ok := input["workspace"].(map[string]any); ok {
 		files["workspace"] = workspace
 	}
-	resultInstruction := "Place every file requested as a user-visible result directly in this directory. Use the requested file name. Keep scratch files outside this directory."
-	if snapshot.Locale == "ru" {
-		resultInstruction = "Помещай каждый запрошенный пользователем файл результата прямо в этот каталог. Используй запрошенное имя файла. Черновые файлы храни вне этого каталога."
-	}
-	if snapshot.ServiceTemplateRevision == ServiceTemplateRevision {
+	if _, fresh := snapshot.Variables["runtime.policy"]; fresh {
+		files["result"] = map[string]any{"directory": "/workspace/.kodex/outbox"}
+	} else {
+		resultInstruction := "Place every file requested as a user-visible result directly in this directory. Use the requested file name. Keep scratch files outside this directory."
 		if snapshot.Locale == "ru" {
-			resultInstruction += " Промежуточные архивы GZIP, TAR и ZIP, копии репозитория и материалы сборки храни вне этого каталога. Доказательства контрактов публикуй отдельными текстовыми файлами UTF-8 или валидным JSON, не сжатыми архивами. Публикуются только допущенные форматы результата; если запрошенный формат не поддерживается, сообщи об ограничении, не подменяя формат и не объявляя файл опубликованным. Один финальный ответ не подтверждает публикацию артефактов."
-		} else {
-			resultInstruction += " Keep intermediate GZIP, TAR and ZIP archives, repository copies and generated build evidence outside this directory. Publish contract evidence as individual UTF-8 text files or valid JSON, not compressed archives. Only admitted result formats can be published; if a requested format is unsupported, report that restriction without changing the requested format or claiming publication. A final message alone does not confirm artifact publication."
+			resultInstruction = "Помещай каждый запрошенный пользователем файл результата прямо в этот каталог. Используй запрошенное имя файла. Черновые файлы храни вне этого каталога."
 		}
+		if snapshot.ServiceTemplateRevision == ServiceTemplateRevision {
+			if snapshot.Locale == "ru" {
+				resultInstruction += " Промежуточные архивы GZIP, TAR и ZIP, копии репозитория и материалы сборки храни вне этого каталога. Доказательства контрактов публикуй отдельными текстовыми файлами UTF-8 или валидным JSON, не сжатыми архивами. Публикуются только допущенные форматы результата; если запрошенный формат не поддерживается, сообщи об ограничении, не подменяя формат и не объявляя файл опубликованным. Один финальный ответ не подтверждает публикацию артефактов."
+			} else {
+				resultInstruction += " Keep intermediate GZIP, TAR and ZIP archives, repository copies and generated build evidence outside this directory. Publish contract evidence as individual UTF-8 text files or valid JSON, not compressed archives. Only admitted result formats can be published; if a requested format is unsupported, report that restriction without changing the requested format or claiming publication. A final message alone does not confirm artifact publication."
+			}
+		}
+		resultFiles := map[string]any{"directory": "/workspace/.kodex/outbox", "instruction": resultInstruction}
+		if snapshot.ServiceTemplateRevision == ServiceTemplateRevision {
+			resultFiles["instruction_revision"] = "runtime-result-guidance-v1"
+		}
+		files["result"] = resultFiles
 	}
-	resultFiles := map[string]any{"directory": "/workspace/.kodex/outbox", "instruction": resultInstruction}
-	if snapshot.ServiceTemplateRevision == ServiceTemplateRevision {
-		resultFiles["instruction_revision"] = "runtime-result-guidance-v1"
-	}
-	files["result"] = resultFiles
 	workflowContext := map[string]any{"ref": workflow["ref"], "name": workflow["name"], "purpose": workflow["purpose"]}
+	if _, fresh := snapshot.Variables["runtime.policy"]; fresh && snapshot.StagePurposeTemplate != "" {
+		step, _ := data["step"].(map[string]any)
+		workflowContext["stagePurpose"] = step["purpose"]
+	}
 	if publication, ok := workflow["publication"]; ok {
 		workflowContext["publication"] = publication
 	}
@@ -563,6 +625,29 @@ func semanticValues(snapshot Snapshot, data map[string]any, effective []string, 
 		if slot != SlotCapabilities {
 			values[slot] = value
 		}
+	}
+	// Новый снимок содержит только структурные данные и опубликованный текст.
+	// Для исторических снимков сохраняем побайтовое воспроизведение старых правил.
+	if _, fresh := snapshot.Variables["runtime.policy"]; fresh {
+		// Данные расписания сохраняются в снимке и остаются доступны явным
+		// подстановкам. Служебный INPUT не копирует исходник задания ещё раз.
+		if snapshot.Variables["automation.ref"] != "" {
+			dataValues, _ := input["values"].(map[string]any)
+			automation, _ := dataValues["automation"].(map[string]any)
+			text, ok := automation["text"].(string)
+			if ok && text == snapshot.Variables["automation.task"] {
+				projected := maps.Clone(dataValues)
+				metadata := maps.Clone(automation)
+				delete(metadata, "text")
+				projected["automation"] = metadata
+				values[SlotInput] = encode(projected)
+			}
+		}
+		values[SlotConstraints] = snapshot.SemanticValues[SlotConstraints]
+		if core != "" {
+			values[SlotConstraints] = strings.TrimPrefix(values[SlotConstraints]+"\n"+core, "\n")
+		}
+		return values
 	}
 	if snapshot.Locale == "ru" {
 		values[SlotConstraints] = "Доступны только эффективные возможности и предоставленные ресурсы."
@@ -581,4 +666,23 @@ func semanticValues(snapshot Snapshot, data map[string]any, effective []string, 
 		values[SlotConstraints] += "\n\n" + unexpectedOutcomeConstraints(snapshot.Locale)
 	}
 	return values
+}
+
+// PrepareInstructions makes the implicit task position explicit in new plain instruction drafts.
+// Ambiguous legacy expressions require an edit and immutable versions are never rewritten.
+// PrepareInstructions явно задаёт положение задания в новых черновиках простых инструкций.
+// Неоднозначные выражения требуют правки, неизменяемые версии не перезаписываются.
+func PrepareInstructions(text string) string {
+	if len(text) > 100000 {
+		return text
+	}
+	parsed, err := parseTemplate(text)
+	if err != nil {
+		return text
+	}
+	slots, ok := templateSlots(parsed)
+	if !ok || slices.Contains(slots, SlotPurpose) || slices.Contains(templateVariableReferences(parsed), "task") {
+		return text
+	}
+	return text + "\n\n{{task_message}}"
 }

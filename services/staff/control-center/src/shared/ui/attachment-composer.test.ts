@@ -4,9 +4,12 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   attachmentAggregateLimitBytes,
+  attachmentLimits,
+  chatFileSupported,
   attachmentComposerState,
   attachmentQueueState,
   createAttachmentUploadQueue,
+  formatAttachmentSize,
   stageAttachments,
   type AttachmentUploadRequest,
   type AttachmentUploadQueueItem,
@@ -37,6 +40,113 @@ async function flushQueue(): Promise<void> {
 }
 
 describe("attachment composer model", () => {
+  it.each(["ru", "en"])(
+    "различает превышение даже на один байт (%s)",
+    (locale) => {
+      const limits = attachmentLimits("SESSION_TURN", false);
+      const selection = attachmentComposerState(
+        attachmentQueueState(
+          stageAttachments([], [file("single.xls", limits.bytes + 1)]),
+        ),
+        [],
+        limits,
+      );
+      expect(selection.overLimit).toBe(true);
+      expect(selection.ready).toBe(false);
+      expect(
+        formatAttachmentSize(selection.totalBytes - limits.bytes, locale),
+      ).toMatch(/^1\D/);
+    },
+  );
+  it("принимает оригиналы документов и изображений, отклоняет пустые файлы и неподдерживаемые форматы", () => {
+    for (const extension of [
+      "PDF",
+      "PNG",
+      "JPEG",
+      "JPG",
+      "DOC",
+      "DOCX",
+      "XLS",
+      "XLSX",
+      "PPT",
+      "PPTX",
+      "ODS",
+      "ODT",
+      "TXT",
+      "MD",
+      "markdown",
+    ]) {
+      expect(chatFileSupported(file(`Документ 1.${extension}`, 37))).toBe(true);
+    }
+    for (const invalid of [
+      file("empty.pdf", 0),
+      file("invalid.txt", -1),
+      file("script.png.exe", 1),
+      file("book.xlsm", 15),
+      file("archive.zip", 100),
+    ]) {
+      expect(chatFileSupported(invalid)).toBe(false);
+    }
+  });
+
+  it.each([
+    "RUN_INPUT",
+    "WORKFLOW_INPUT",
+    "SESSION_TURN",
+    "ASSISTANT_MESSAGE",
+  ] as const)(
+    "для %s допускает 512 МиБ с учётом ранее загруженных файлов",
+    (purpose) => {
+      const limits = attachmentLimits(purpose, false);
+      const uploaded = attachmentQueueState(
+        stageAttachments([], [file("data.pdf", 512 * 1024 * 1024 - 25)]),
+      );
+      const existing = {
+        name: "plan.docx",
+        ref: "art_1",
+        mediaType: "application/octet-stream",
+        size: 25,
+      };
+      expect(
+        attachmentComposerState(uploaded, [existing], limits).overLimit,
+      ).toBe(false);
+      expect(
+        attachmentComposerState(uploaded, [{ ...existing, size: 26 }], limits),
+      ).toMatchObject({ overLimit: true, ready: false });
+    },
+  );
+
+  it("для активного хода и первого сообщения применяет один предел размера и отдельно проверяет число файлов", () => {
+    const working = attachmentLimits("SESSION_TURN", true);
+    expect(working.bytes).toBe(attachmentAggregateLimitBytes);
+    const existing = Array.from({ length: 8 }, (_, index) => ({
+      name: `notes-${String(index)}.md`,
+      ref: `file_${String(index)}`,
+      size: attachmentAggregateLimitBytes / 8,
+      mediaType: "text/markdown",
+    }));
+    const queue = attachmentQueueState([]);
+    expect(attachmentComposerState(queue, existing, working).ready).toBe(true);
+    required(existing[0]).size++;
+    expect(attachmentComposerState(queue, existing, working).overLimit).toBe(
+      true,
+    );
+    const small = existing.map((item) => ({ ...item, size: 1 }));
+    const added = attachmentQueueState(
+      stageAttachments([], [file("another.txt", 1)]),
+    );
+    expect(attachmentComposerState(added, small, working).overLimit).toBe(true);
+    expect(
+      attachmentComposerState(
+        added,
+        small,
+        attachmentLimits("SESSION_TURN", false),
+      ).overLimit,
+    ).toBe(false);
+    expect(attachmentLimits("OWNER_GATE_MESSAGE", false).bytes).toBe(
+      attachmentAggregateLimitBytes,
+    );
+  });
   it("объединяет загруженные и выбранные Project-файлы без count-limit", () => {
     const uploaded = attachmentQueueState([
       {

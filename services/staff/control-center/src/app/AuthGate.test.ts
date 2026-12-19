@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, createRouter } from "vue-router";
 
 import type { SessionPhase } from "@/features/session/store";
-import type { AppProblem } from "@/shared/api/problem";
+import { AppProblem } from "@/shared/api/problem";
 import AuthGate from "./AuthGate.vue";
 
 const session = vi.hoisted(() => ({
@@ -32,12 +32,15 @@ async function renderGate(): Promise<string> {
             title: "Вход в Kodex",
             description: "Войдите через провайдера организации.",
             checking: "Проверяем защищённую сессию…",
+            sessionUnavailable: "Сервер не ответил при проверке входа.",
             signIn: "Войти",
+            recheck: "Проверить сессию ещё раз",
           },
           common: {
             error: "Ошибка",
             forbidden: "Недостаточно прав",
             retry: "Повторить",
+            unavailable: "Сервис недоступен",
           },
           errors: { default: "Не удалось проверить сессию" },
         },
@@ -75,6 +78,43 @@ describe("AuthGate: начальная проверка сессии", () => {
     expect(html).toContain("<button");
     expect(html).toContain("Войти</button>");
     expect(html).not.toContain("Проверяем защищённую сессию…");
+  });
+
+  it.each([502, 503, 504])(
+    "объясняет недоступность проверки сессии при HTTP %i без повторной отправки",
+    async (status) => {
+      session.phase = "error";
+      session.problem = new AppProblem({
+        status,
+        code: "UNKNOWN",
+        kind: "unavailable",
+        retryable: true,
+      });
+      const html = await renderGate();
+      expect(html).toContain("Сервер не ответил при проверке входа");
+      expect(html).toContain("Повторить");
+      expect(html).not.toContain("UNKNOWN");
+      session.loginFailed = true;
+      expect(await renderGate()).not.toContain(
+        "Сервер не ответил при проверке входа",
+      );
+      expect(session.probe).not.toHaveBeenCalled();
+      expect(session.beginLogin).not.toHaveBeenCalled();
+    },
+  );
+
+  it("предлагает повторить только чтение сессии после неопределённой ошибки", async () => {
+    session.phase = "error";
+    const html = await renderGate();
+    expect(html).toContain("Проверить сессию ещё раз");
+    expect(html).not.toContain("Войдите через");
+    expect(session.probe).not.toHaveBeenCalled();
+    expect(session.beginLogin).not.toHaveBeenCalled();
+    session.loginFailed = true;
+    expect(await renderGate()).not.toContain("Проверить сессию ещё раз");
+    session.loginFailed = false;
+    session.phase = "forbidden";
+    expect(await renderGate()).not.toContain("Проверить сессию ещё раз");
   });
 
   it.each(["error", "forbidden"] as const)(

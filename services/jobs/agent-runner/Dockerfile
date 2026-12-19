@@ -48,14 +48,39 @@ RUN command -v curl \
 
 FROM docker.io/library/node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS node-runtime
 
+# У локального образа тот же проверенный npm и исправления tar, что и у полного.
+# Сборка CLI не устанавливает полный инструментальный набор роли.
+FROM opencode-binary AS local-npm
+COPY services/jobs/agent-runner/npm-toolchain/package.json services/jobs/agent-runner/npm-toolchain/package-lock.json services/jobs/agent-runner/npm-toolchain/install.mjs services/jobs/agent-runner/npm-toolchain/npm-source.json /opt/kodex/npm-toolchain/
+COPY services/jobs/agent-runner/npm-toolchain/npm-tar8.patch /opt/kodex/npm-toolchain/npm-tar8.patch
+COPY services/jobs/agent-runner/npm-toolchain/npm-cli/package.json services/jobs/agent-runner/npm-toolchain/npm-cli/package-lock.json /opt/kodex/npm-toolchain/npm-cli/
+
+RUN set -eu; \
+	node /opt/kodex/npm-toolchain/install.mjs prepare-npm; \
+	npm ci --prefix /opt/kodex/npm-toolchain/npm-cli --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/; \
+	node /opt/kodex/npm-toolchain/install.mjs apply-npm-patches; \
+	node --input-type=module -e 'import {verifyInstalled} from "/opt/kodex/npm-toolchain/install.mjs"; verifyInstalled("/opt/kodex/npm-toolchain/npm-cli", true)'; \
+	chmod 0444 /opt/kodex/npm-toolchain/npm-cli/package.json /opt/kodex/npm-toolchain/npm-cli/package-lock.json
+
+# Контекст сборки может быть приватным. Скрипт доступен непривилегированному
+# пользователю только на время проверки и не попадает в runtime.
+FROM scratch AS document-check
+COPY --chmod=0555 services/jobs/agent-runner/check-document-tools.sh /check-document-tools.sh
+
 FROM docker.io/library/debian:bookworm-slim@sha256:88200866dfff7ea7f5cbcb6ec7c8a701889efe6fe859fe64d6990e4b07ea4171 AS local-runtime
 
 # Установка инструментов не обновляет все библиотеки, уже внесённые базовым
 # образом. Берём исправленные пакеты APT, PAM, zlib и PCRE2 из репозиториев Debian.
 RUN set -eu; \
+	export DEBIAN_FRONTEND=noninteractive; \
 	apt-get -o APT::Update::Error-Mode=any update; \
 	apt-get install -y --no-install-recommends \
 		apt libapt-pkg6.0 libpam-modules libpam-modules-bin libpam-runtime libpam0g zlib1g \
+		bash coreutils diffutils file findutils gawk grep gzip jq less make procps ripgrep sed tar tree unzip xz-utils zip \
+		python-is-python3 python3-pip python3-venv python3-docx python3-openpyxl python3-xlrd python3-xlsxwriter \
+		python3-lxml python3-odf python3-pil python3-pypdf2 python3-reportlab \
+		fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
+		poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
 		bubblewrap ca-certificates git libpcre2-8-0 openssh-client tini; \
 	groupadd --gid 10001 kodex; \
 	useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin kodex; \
@@ -69,6 +94,10 @@ RUN set -eu; \
 COPY --from=opencode-binary --chown=0:0 --chmod=0555 /out/opencode /usr/local/bin/opencode
 # Node.js принадлежит инструментам роли и не является отдельным agent runtime.
 COPY --from=node-runtime --chmod=0555 /usr/local/bin/node /usr/local/bin/node
+COPY --from=local-npm /opt/kodex/npm-toolchain/npm-cli/ /usr/local/lib/node_modules/npm/
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+	&& ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+	&& test "$(npm --version)" = "$(node -p 'require("/usr/local/lib/node_modules/npm/package.json").version')"
 COPY --chmod=0555 --from=build /out/kodex-go-toolchain-guard /usr/local/bin/kodex-init
 COPY --chmod=0555 --from=runner-build /out/kodex-protected/kodex-agent-runner /usr/local/bin/kodex-agent-runner
 
@@ -79,6 +108,13 @@ ENV HOME=/home/kodex \
 	NPM_CONFIG_CACHE=/home/kodex/.npm \
 	XDG_CONFIG_HOME=/home/kodex/.config \
 	XDG_CACHE_HOME=/home/kodex/.cache
+
+# Проверка с UID, GID и чистым окружением контейнера команд.
+USER 10002:29000
+
+RUN --network=none --mount=type=bind,from=document-check,target=/tmp/document-check,readonly \
+	/usr/bin/env -i PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp TMPDIR=/tmp \
+	/bin/sh /tmp/document-check/check-document-tools.sh
 
 USER 10001:10001
 
@@ -339,6 +375,24 @@ RUN set -eu; \
 	for command in pnpm pnpx pn pnx; do \
 		test "$(runuser -u kodex -- env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/nonexistent "$command" --version)" = "$pnpm_version"; \
 	done
+
+# Отдельный слой сохраняет общий toolchain при обновлении офисных пакетов.
+RUN set -eu; export DEBIAN_FRONTEND=noninteractive; \
+    apt-get -o APT::Update::Error-Mode=any update; \
+    apt-get install -y --no-install-recommends \
+        bash coreutils diffutils file findutils gawk grep gzip jq less make procps ripgrep sed tar tree unzip xz-utils zip \
+        python-is-python3 python3-pip python3-venv python3-docx python3-openpyxl python3-xlrd python3-xlsxwriter \
+        python3-lxml python3-odf python3-pil python3-pypdf2 python3-reportlab \
+        fonts-dejavu-core libreoffice-calc libreoffice-impress libreoffice-writer \
+        poppler-utils python3 python3-minimal tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus; \
+    rm -rf /var/lib/apt/lists/*
+
+# Проверка с UID, GID и чистым окружением контейнера команд.
+USER 10002:29000
+
+RUN --network=none --mount=type=bind,from=document-check,target=/tmp/document-check,readonly \
+	/usr/bin/env -i PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp TMPDIR=/tmp \
+	/bin/sh /tmp/document-check/check-document-tools.sh
 
 USER 10001:10001
 

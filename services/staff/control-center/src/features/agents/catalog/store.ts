@@ -36,6 +36,7 @@ export const useAgentCatalogStore = defineStore("agent-catalog", () => {
     query.value = "";
     pageSize.value = nextPageSize;
     items.value = appendUnique([], values);
+    nextPageToken.value = undefined;
     nextPageToken.value = nextPageTokenValue;
     consumedPageTokens.clear();
     loading.value = false;
@@ -153,6 +154,7 @@ export const useAgentCatalogStore = defineStore("agent-catalog", () => {
     loadingMore,
     problem,
     hasMore,
+    nextPageToken,
     applySnapshot,
     load,
     loadMore,

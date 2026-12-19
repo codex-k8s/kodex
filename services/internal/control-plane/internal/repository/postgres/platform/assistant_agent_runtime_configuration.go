@@ -106,9 +106,10 @@ func assistantAgentRuntimeConfigurationJSON(agent entity.Agent, view entity.Agen
 		view.PublishedOverlay.Ref == "" || view.PublishedOverlay.Version < 1 || !exactSHA256(view.PublishedOverlay.Digest) {
 		return nil, errs.ErrUnavailable
 	}
-	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
-	policy.Resources = environment.CurrentVersion.Policy.Resources
-	if _, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy); err != nil {
+	// Validate resources in their pinned workspace mode without exposing the full policy.
+	// Проверяем ресурсы в закреплённом режиме рабочей папки без передачи всей политики.
+	policy := environment.CurrentVersion.Policy
+	if _, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy); err != nil || policy.Resources == (runtimecontract.RuntimeResourcePolicy{}) {
 		return nil, errs.ErrUnavailable
 	}
 	// Настроенные инструменты ENV и подтверждённые бинарники image — разные наборы.

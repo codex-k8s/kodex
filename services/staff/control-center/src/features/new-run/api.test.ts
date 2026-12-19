@@ -97,6 +97,7 @@ describe("new-run cursor API adapters", () => {
       expect.objectContaining({
         path: { projectRef: "project_1" },
         query: {
+          lifecycleState: "ACTIVE",
           pageSize: 40,
           pageToken: "artifact-page-1",
           query: "brief",

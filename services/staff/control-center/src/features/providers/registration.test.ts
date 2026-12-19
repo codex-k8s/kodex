@@ -34,6 +34,17 @@ const draft: ProviderRegistrationDraft = {
 };
 
 describe("заявка на модельный маршрут", () => {
+  it("передаёт поддержку изображений только по явной настройке предложения", () => {
+    expect(
+      buildProviderRegistration(draft).registration?.models[0],
+    ).not.toHaveProperty("image_input");
+    expect(
+      buildProviderRegistration({
+        ...draft,
+        models: [{ ...model, imageInput: true }],
+      }).registration?.models[0]?.image_input,
+    ).toBe(true);
+  });
   it("совпадает с установочной схемой по полям и границам", () => {
     const schema = JSON.parse(
       readFileSync(

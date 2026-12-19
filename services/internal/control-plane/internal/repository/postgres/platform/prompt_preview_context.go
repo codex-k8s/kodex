@@ -295,8 +295,11 @@ func (repository *Repository) promptPreviewAttachmentsTx(ctx context.Context, tx
 	}
 	var set sealedAttachmentSet
 	if err := tx.QueryRow(ctx, queryAttachmentSetsResolveFinalized, pgx.StrictNamedArgs{"organization_id": current.organizationID,
-		"project_id": projectID, "attachment_set_ref": ref, "purpose": purpose}).Scan(&set.ID, &set.Ref, &set.ManifestDigest, &set.Purpose, &set.ItemCount, &set.TotalSizeBytes); err != nil {
-		return errs.ErrNotFound
+		"project_id": projectID, "attachment_set_ref": ref, "purpose": purpose}).Scan(&set.ID, &set.Ref, &set.ManifestDigest, &set.Purpose, &set.ItemCount, &set.TotalSizeBytes, &set.MaxSizeBytes); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.ErrNotFound
+		}
+		return errs.ErrUnavailable
 	}
 	if err := repository.promptPreviewAttachmentSetTx(ctx, tx, current, projectID, snapshot, set, false); err != nil {
 		return err
@@ -345,6 +348,17 @@ func (repository *Repository) promptPreviewAttachmentSetTx(ctx context.Context, 
 		}
 		return err
 	}
+	// Размер нового вложения проверяется после доступа ко всем файлам набора.
+	// Для исторических наборов остаётся проверка доступа к закреплённым версиям.
+	if !historical {
+		limits, err := readFileLimits(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if exceedsFileLimit(set.MaxSizeBytes, limits.FileSizeLimitMib, 0) {
+			return errs.ErrFileSizeLimitExceeded
+		}
+	}
 	items, err := repository.listAttachmentSetItemsTx(ctx, tx, set.ID)
 	if err != nil {
 		return err
@@ -388,22 +402,26 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot := entity.PromptMaterializationSnapshot{ServiceTemplateRevision: promptservice.ServiceTemplateRevision,
 		TargetKind: promptservice.TargetAgent, TargetRef: ref, Variables: map[string]string{}}
 	snapshot.UnavailableVariables = map[string]string{"run.ref": "RUNTIME_CONTEXT_REQUIRED", "session.ref": "RUNTIME_CONTEXT_REQUIRED", "turn.ref": "RUNTIME_CONTEXT_REQUIRED", "node.ref": "RUNTIME_CONTEXT_REQUIRED"}
-	var name, purpose, projectName, organizationName string
+	var name, purpose, description, projectName, organizationName string
+	var systemLimit, agentLimit int32
 	err := tx.QueryRow(ctx, queryPromptPreviewAgent, pgx.StrictNamedArgs{"organization_id": current.organizationID, "agent_ref": ref}).Scan(
-		&snapshot.ContextPin.AgentRef, &name, &purpose, &snapshot.ContextPin.AgentVersion, &snapshot.ProjectRef, &projectName, &snapshot.Locale,
-		&snapshot.TemplateRef, &snapshot.TemplateContent, &snapshot.TemplateDigest, &snapshot.AgentCapabilities, &organizationName)
+		&snapshot.ContextPin.AgentRef, &name, &purpose, &description, &snapshot.ContextPin.AgentVersion, &snapshot.ProjectRef, &projectName, &snapshot.Locale,
+		&snapshot.TemplateRef, &snapshot.TemplateContent, &snapshot.TemplateDigest, &snapshot.AgentCapabilities, &organizationName,
+		&systemLimit, &agentLimit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.PromptMaterializationSnapshot{}, errs.ErrNotFound
 	}
 	if err != nil {
 		return entity.PromptMaterializationSnapshot{}, errs.ErrUnavailable
 	}
+	snapshot.Variables["user.locale"] = ""
+	if execution.actorID == current.actorID && execution.actorRef == current.actorRef {
+		snapshot.Variables["user.locale"] = current.presentationLocale
+	}
 	if err := repository.hydrateAssistantCoreTx(ctx, tx, current, &snapshot); err != nil {
 		return entity.PromptMaterializationSnapshot{}, err
 	}
-	if err := bindPlatformInstructions(&snapshot); err != nil {
-		return entity.PromptMaterializationSnapshot{}, err
-	}
+	snapshot.Variables["agent.purpose"], snapshot.Variables["agent.description"] = purpose, description
 	view, err := repository.getRuntimeConfigurationViewTx(ctx, tx, current, ref)
 	if err != nil {
 		return entity.PromptMaterializationSnapshot{}, err
@@ -416,6 +434,7 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot.Variables["organization.name"] = organizationName
 	snapshot.Variables["user.name"] = execution.actorName
 	snapshot.Variables["environment.ref"] = view.Environment.CurrentVersion.Ref
+	bindWorkingContext(&snapshot, view.Environment.CurrentVersion.Policy, "", "", -1, effectiveFileLimitBytes(systemLimit, agentLimit))
 	tools := make([]runtimecontract.RuntimeEnvironmentTool, 0, len(view.Environment.CurrentVersion.Tools))
 	for _, tool := range view.Environment.CurrentVersion.Tools {
 		tools = append(tools, runtimecontract.RuntimeEnvironmentTool{Name: tool.Name, Description: tool.Description, Command: tool.Command})

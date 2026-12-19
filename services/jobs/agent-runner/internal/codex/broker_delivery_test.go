@@ -22,8 +22,8 @@ import (
 // syntheticBrokerDelivery creates bounded, inert identities shared by the tests below.
 // syntheticBrokerDelivery задаёт ограниченные синтетические идентификаторы для следующих проверок.
 func syntheticBrokerDelivery(session string) runtimecontract.SessionDeliveryIntent {
-	return runtimecontract.SessionDeliveryIntent{Ref: "dlv_fixture", SessionRef: session,
-		NativeID: "msg_" + strings.Repeat("1", 64), Mode: "CANCEL_PENDING", NativeMode: "QUEUE", Revision: 1, ClaimToken: "fixture-claim-token"}
+	return runtimecontract.SessionDeliveryIntent{Ref: "dlv_" + strings.Repeat("r", 24), SessionRef: session,
+		NativeID: "msg_" + strings.Repeat("1", 64), Mode: "CANCEL_PENDING", NativeMode: "QUEUE", Revision: 1, ClaimToken: "dlc_" + strings.Repeat("t", 24)}
 }
 
 // TestBrokerCommandsBindTheSession proves one closed command crosses the same live socket and a
@@ -112,45 +112,45 @@ func TestBrokerDeliveryReceiptRequiresObservedProcess(t *testing.T) {
 	}
 }
 
-// TestBrokerAttachmentsRequireCapabilityAndExactText verifies the active claim's bytes before native admission.
-// TestBrokerAttachmentsRequireCapabilityAndExactText проверяет право и байты активного claim до native admission.
+// TestBrokerAttachmentsRequireCapabilityAndExactText checks that only verified metadata crosses the broker.
+// TestBrokerAttachmentsRequireCapabilityAndExactText проверяет передачу только допущенных метаданных брокеру.
 func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 	input := nativeHandshakeInput()
 	intent := syntheticBrokerDelivery(input.SessionRef)
 	intent.Mode, intent.NativeMode, intent.Text = "STEER", "STEER", ""
 	content := []byte("# Synthetic owner attachment")
 	digest := sha256.Sum256(content)
-	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "fixture.md",
-		MediaType: "text/markdown", SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:]), Content: content}}
+	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "fixture.md",
+		MediaType: "text/markdown", SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:])}}
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("attachment claim without the exact runtime capability was accepted")
 	}
 	input.Capabilities = append(input.Capabilities, runtimecontract.ArtifactCapability)
+	raw, err := json.Marshal(intent)
+	var legacy runtimecontract.SessionDeliveryIntent
+	if err != nil || strictDecode([]byte(strings.Replace(string(raw), `"attachments":[{`, `"attachments":[{"content":"eA==",`, 1)), &legacy) == nil {
+		t.Fatal("raw attachment crossed the provider boundary")
+	}
 	if !validBrokerDelivery(input, intent) {
-		t.Fatal("native attachment claim rejected with capability")
+		t.Fatal("authorized attachment metadata rejected with capability")
 	}
-	files, err := sealedBrokerAttachments(intent.Attachments)
-	if err != nil || len(files) != 1 {
-		t.Fatal("exact verified attachment bytes were lost")
-	}
-	intent.Attachments[0].Content[0] = '!'
-	if _, err := sealedBrokerAttachments(intent.Attachments); err == nil {
-		t.Fatal("changed bytes were accepted")
+	turn, err := nativeWorkMessageInput(intent)
+	if err != nil || len(turn.Files) != 0 || !turn.WorkDelivery || !strings.Contains(turn.Text, "work/delivery-"+intent.NativeID+"/fixture.md") || !strings.Contains(turn.Text, intent.Attachments[0].SHA256) || strings.Contains(turn.Text, string(content)) {
+		t.Fatal("model input did not preserve the path-only delivery")
 	}
 }
 
 // TestBrokerPumpAttachmentRequiresOwnerWake verifies that the dedicated attachment route can
-// carry exact bytes without broad runtime tools, and cannot wake the queue after revocation.
-// TestBrokerPumpAttachmentRequiresOwnerWake проверяет передачу точных байтов без общих
-// файловых инструментов и отказ в возобновлении очереди после отзыва права.
+// carry metadata without inline file parts, and cannot wake the queue after revocation.
+// TestBrokerPumpAttachmentRequiresOwnerWake проверяет передачу метаданных без содержимого файлов и отказ в возобновлении очереди после отзыва права.
 func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 	input := nativeHandshakeInput()
 	intent := syntheticBrokerDelivery(input.SessionRef)
 	intent.Mode, intent.NativeMode = "STEER", "STEER"
 	content := []byte("# Coordinator attachment\n")
 	digest := sha256.Sum256(content)
-	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_fixture", Name: "fixture.md", MediaType: "text/markdown",
-		SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:]), Content: content}}
+	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "fixture.md", MediaType: "text/markdown",
+		SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(digest[:])}}
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("an ordinary input without file capability accepted attachment bytes")
 	}
@@ -184,8 +184,12 @@ func TestBrokerPumpAttachmentRequiresOwnerWake(t *testing.T) {
 		t.Fatal("valid owner grant did not authorize wake", err)
 	}
 	turn, err := nativeWorkMessageInput(intent)
-	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 1 {
-		t.Fatal("owner-verified bytes did not become a native attachment", err)
+	if err != nil || turn.ID != intent.NativeID || !turn.WorkDelivery || len(turn.Files) != 0 || !strings.Contains(turn.Text, "fixture.md") || strings.Contains(turn.Text, string(content)) {
+		t.Fatal("owner-verified path did not reach the model", err)
+	}
+	prefix := intent.Text + "\n\n"
+	if !strings.HasPrefix(turn.Text, prefix) || !json.Valid([]byte(strings.TrimPrefix(turn.Text, prefix))) {
+		t.Fatal("work delivery added instructions outside the attachment manifest")
 	}
 	revoked.Store(true)
 	if err := authorizeWorkMessageWake(t.Context(), authority.URL, "synthetic-test", []string{intent.NativeID}); err == nil {
@@ -251,8 +255,8 @@ func TestBrokerCancellationRejectsPayload(t *testing.T) {
 	content := []byte("revoked test")
 	hash := sha256.Sum256(content)
 	intent.Attachments = []runtimecontract.SessionDeliveryAttachment{{
-		Ref: "art_revoke_test", Name: "fixture.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(hash[:]),
-		SizeBytes: int64(len(content)), Content: content,
+		Ref: "art_" + strings.Repeat("r", 24), Revision: 3, Name: "fixture.txt", MediaType: "text/plain", SHA256: hex.EncodeToString(hash[:]),
+		SizeBytes: int64(len(content)),
 	}}
 	if validBrokerDelivery(input, intent) {
 		t.Fatal("cancel frame can carry revoked attachments")

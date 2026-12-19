@@ -63,7 +63,9 @@ describe("смена контекста async selector", () => {
         flush: "sync",
       });
       useCursorInfiniteScroll({
-        sentinel: shallowRef({} as Element),
+        sentinel: shallowRef({
+          ownerDocument: { defaultView: null },
+        } as unknown as Element),
         enabled: collection.hasMore,
         contextKey,
         loadMore: collection.loadMore,
@@ -109,7 +111,9 @@ describe("смена контекста async selector", () => {
     });
     const scope = effectScope();
     const contextKey = ref("FILES");
-    const sentinel = shallowRef({} as Element);
+    const sentinel = shallowRef({
+      ownerDocument: { defaultView: null },
+    } as unknown as Element);
     const collection = scope.run(() =>
       useAsyncEntityCollection(loader, { immediate: false }),
     );
@@ -225,6 +229,67 @@ describe("смена контекста async selector", () => {
     expect(collection.total.value).toBeUndefined();
     scope.stop();
   });
+  it("один раз запрашивает курсор при ошибке, цикле и позднем пересечении", async () => {
+    const callbacks: IntersectionObserverCallback[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          callbacks.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const enabled = ref(true);
+    const cursor = ref("a");
+    const contextKey = ref("first");
+    const loadMore = vi.fn();
+    const scope = effectScope();
+    scope.run(() =>
+      useCursorInfiniteScroll({
+        sentinel: shallowRef({
+          ownerDocument: { defaultView: null },
+        } as unknown as Element),
+        enabled,
+        cursor,
+        contextKey,
+        loadMore,
+      }),
+    );
+    const intersect = () =>
+      callbacks.at(-1)?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    intersect();
+    intersect();
+    enabled.value = false;
+    await nextTick();
+    enabled.value = true;
+    await nextTick();
+    intersect();
+    expect(loadMore).toHaveBeenCalledOnce();
+    cursor.value = "b";
+    intersect();
+    await nextTick();
+    intersect();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    cursor.value = "a";
+    await nextTick();
+    intersect();
+    contextKey.value = "second";
+    intersect();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    await nextTick();
+    intersect();
+    cursor.value = "";
+    cursor.value = "a";
+    await nextTick();
+    intersect();
+    expect(loadMore).toHaveBeenCalledTimes(4);
+    scope.stop();
+  });
   it("наблюдает уже установленный sentinel и не читает скрытую историю", async () => {
     const callbacks: IntersectionObserverCallback[] = [];
     const roots: (Element | Document | null)[] = [];
@@ -245,8 +310,12 @@ describe("смена контекста async selector", () => {
       },
     );
     const enabled = ref(true);
-    const root = shallowRef({} as HTMLElement);
-    const sentinel = shallowRef({} as Element);
+    const root = shallowRef({
+      contains: () => false,
+    } as unknown as HTMLElement);
+    const sentinel = shallowRef({
+      ownerDocument: { defaultView: null },
+    } as unknown as Element);
     const more = vi.fn();
     const scope = effectScope();
     scope.run(() =>
@@ -268,6 +337,65 @@ describe("смена контекста async selector", () => {
     scope.stop();
     expect(disconnect).toHaveBeenCalledTimes(2);
   });
+  it.each([true, false])(
+    "при изменении ширины переключается с прокрутки диалога на список, явный контейнер %s",
+    (explicit) => {
+      const roots: (Element | Document | null)[] = [];
+      vi.stubGlobal(
+        "IntersectionObserver",
+        class {
+          root: Element | Document | null;
+          constructor(
+            _callback: IntersectionObserverCallback,
+            init?: IntersectionObserverInit,
+          ) {
+            this.root = init?.root ?? null;
+            roots.push(this.root);
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      let resize = () => {};
+      const removeEventListener = vi.fn();
+      const modal = { overflowY: "auto" };
+      const panel = {
+        overflowY: "visible",
+        parentElement: modal,
+        contains: () => true,
+      };
+      const sentinel = {
+        parentElement: panel,
+        ownerDocument: {
+          defaultView: {
+            addEventListener(_type: string, handler: () => void) {
+              resize = handler;
+            },
+            removeEventListener,
+            getComputedStyle: (node: Element) => node,
+          },
+        },
+      } as unknown as Element;
+      const scope = effectScope();
+      scope.run(() =>
+        useCursorInfiniteScroll({
+          root: explicit
+            ? shallowRef(panel as unknown as HTMLElement)
+            : undefined,
+          sentinel: shallowRef(sentinel),
+          enabled: true,
+          loadMore: vi.fn(),
+        }),
+      );
+      resize();
+      expect(roots).toEqual([modal]);
+      panel.overflowY = "auto";
+      resize();
+      expect(roots).toEqual([modal, panel]);
+      scope.stop();
+      expect(removeEventListener).toHaveBeenCalledTimes(2);
+    },
+  );
   it("сохраняет локальный root, только когда sentinel находится внутри него", () => {
     const roots: (Element | Document | null)[] = [];
     vi.stubGlobal(
@@ -283,7 +411,9 @@ describe("смена контекста async selector", () => {
         disconnect() {}
       },
     );
-    const sentinel = {} as Element;
+    const sentinel = {
+      ownerDocument: { defaultView: null },
+    } as unknown as Element;
     const containedRoot = {
       contains: (target: Node) => target === sentinel,
     } as HTMLElement;

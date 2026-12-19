@@ -261,3 +261,43 @@ func TestServiceStreamBindsDownloadArtifactUser(t *testing.T) {
 		t.Fatalf("artifact download stream failed: sent=%d err=%v", transport.sent, err)
 	}
 }
+
+// TestCompletionServiceAdmission binds only a controller upload and rechecks revocation mid-file.
+// TestCompletionServiceAdmission принимает только передачу контроллера и проверяет отзыв посреди файла.
+func TestCompletionServiceAdmission(t *testing.T) {
+	const caller = "spiffe://kodex.local/ns/kodex-system/sa/runtime-controller"
+	const method = cp.RuntimeWorkService_CompleteExecution_FullMethodName
+	revoked := &streamRevocations{}
+	auth, err := serviceidentity.New("spiffe://kodex.local/ns/kodex-system/sa/control-plane", []serviceidentity.Binding{{CallerSPIFFEID: caller, FullMethod: method, OperationID: "platform.runtime.execution.complete", Permission: "platform.runtime.execution.complete", ActorMode: serviceidentity.ServiceActor}}, revoked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := &streamOwnerFixture{}
+	resolver, err := rpcprincipal.New(owner, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := metadata.NewIncomingContext(serviceStreamPeer(t, caller, "synthetic certificate"), metadata.Pairs("x-kodex-rpc-profile", "service-v1"))
+	transport := &streamTransportFixture{ctx: ctx}
+	admit := ServiceIdentityStream(auth, resolver)
+	if err := admit(nil, transport, &grpc.StreamServerInfo{FullMethod: method, IsServerStream: true}, func(any, grpc.ServerStream) error { return nil }); status.Code(err) != codes.PermissionDenied {
+		t.Fatal("wrong direction accepted", err)
+	}
+	err = admit(nil, transport, &grpc.StreamServerInfo{FullMethod: method, IsClientStream: true}, func(_ any, stream grpc.ServerStream) error {
+		if err := stream.RecvMsg(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Manifest{Manifest: &cp.CompleteExecutionManifest{LeaseRef: "synthetic"}}}); err != nil {
+			return err
+		}
+		first := owner.digest
+		if _, err := Principal(stream.Context(), method); err != nil || len(first) != 64 {
+			t.Fatal("missing initial principal")
+		}
+		if err := stream.RecvMsg(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Chunk{Chunk: &cp.CompletionChunk{Data: []byte("body")}}}); err != nil || first != owner.digest {
+			t.Fatal("initial digest lost", err)
+		}
+		revoked.revoked = true
+		return stream.RecvMsg(&cp.CompleteExecutionRequest{Part: &cp.CompleteExecutionRequest_Commit{Commit: true}})
+	})
+	if status.Code(err) != codes.PermissionDenied || transport.sent != 0 {
+		t.Fatal("accepted revoked completion", err)
+	}
+}

@@ -19,7 +19,7 @@ const detail = computed(() => {
   if (props.state === "DRAFT") return copy.value.apply.localDraft;
   if (props.state === "RUNNING") return copy.value.apply.saving;
   if (props.state === "FAILED") return copy.value.apply.failed;
-  return copy.value.apply.apiReadback;
+  return copy.value.apply.boundaries[props.boundary];
 });
 </script>
 
@@ -34,9 +34,11 @@ const detail = computed(() => {
     <Clock3 v-else-if="state === 'RUNNING'" :size="19" aria-hidden="true" />
     <CircleAlert v-else :size="19" aria-hidden="true" />
     <div>
-      <strong>{{ copy.apply.title }} · {{ scope }}</strong>
-      <span>{{ detail }} · {{ copy.apply.boundaries[boundary] }}</span>
-      <code v-if="readback">{{ readback }}</code>
+      <strong>
+        {{ scope }}
+        <span v-if="readback">{{ readback }}</span>
+      </strong>
+      <span>{{ detail }}</span>
     </div>
     <StatusBadge :state="state" />
   </section>
@@ -65,17 +67,17 @@ const detail = computed(() => {
 }
 .apply-state strong {
   font-size: 0.86rem;
+  overflow-wrap: anywhere;
 }
 .apply-state span:not(.status-badge) {
   color: var(--muted);
   font-size: 0.78rem;
   overflow-wrap: anywhere;
 }
-.apply-state code {
-  color: var(--subtle);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  overflow-wrap: anywhere;
+.apply-state strong span {
+  display: inline-block;
+  margin-inline-start: 4px;
+  font-weight: 400;
 }
 .apply-state--draft,
 .apply-state--running {
@@ -91,12 +93,17 @@ const detail = computed(() => {
 .apply-state--failed > svg {
   color: var(--danger);
 }
-@media (max-width: 640px) {
-  .apply-state {
-    grid-template-columns: auto minmax(0, 1fr);
+@media (max-width: 480px) {
+  .apply-state strong span {
+    display: block;
+    margin-inline-start: 0;
   }
-  .apply-state .status-badge {
-    grid-column: 2;
+  .apply-state > svg {
+    display: none;
+  }
+  .apply-state {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
   }
 }
 </style>

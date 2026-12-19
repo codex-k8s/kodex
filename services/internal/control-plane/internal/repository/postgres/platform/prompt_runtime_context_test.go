@@ -135,3 +135,42 @@ func TestWorkflowPromptPublishedDAGDigestsAndCompactness(t *testing.T) {
 		t.Fatal("compact projection copied private instruction bodies or exceeded fixture budget")
 	}
 }
+
+// TestPromptPolicyBindsWorkspaceRights checks that the rendering context distinguishes legacy
+// defaults and explicit denial without changing the execution policy.
+// TestPromptPolicyBindsWorkspaceRights различает прежние значения и явный запрет операций
+// в контексте шаблона, сохраняя исходную политику исполнения.
+func TestPromptPolicyBindsWorkspaceRights(t *testing.T) {
+	policy := runtimecontract.RuntimeEnvironmentPolicy{ManagedWorkspace: true}
+	policy.Network.WebAccess.Mode = runtimecontract.RuntimeWebAccessNone
+	snapshot := workflowPromptFixture()
+	bindWorkingContext(&snapshot, policy, "", "", 0, effectiveFileLimitBytes(64, 0))
+	encoded := snapshot.Variables["runtime.policy"]
+	if policy.Resources.WorkspaceCommands != nil || policy.Resources.WorkspacePackages != nil {
+		t.Fatal("prompt changed immutable environment policy")
+	}
+	for _, field := range []string{`"input_file_max_bytes":67108864`, `"input_set_max_bytes":536870912`, `"workspace_commands":{"mode":"CORPORATE"`, `"workspace_packages":{"mode":"NONE"`} {
+		if !strings.Contains(encoded, field) {
+			t.Fatalf("missing inherited policy %s", field)
+		}
+	}
+	for _, field := range []string{`"workspace_max_files":10000`, `"read":true`, `"remove":false`, `"workspace_commands_permitted_by_files":true`, `"mode":"NONE"`} {
+		if !strings.Contains(encoded, field) {
+			t.Fatalf("missing workspace default %s", field)
+		}
+	}
+	policy.Resources.WorkspacePermissions = &runtimecontract.RuntimeWorkspacePermissions{}
+	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsDenylist, DeniedCommands: []string{"badtool"}}
+	policy.Resources.WorkspacePackages = &runtimecontract.RuntimeWorkspacePackages{Mode: runtimecontract.WorkspacePackagesNone}
+	policy.Resources.WorkspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxFiles: 12, MaxBytes: 1048576}
+	bindWorkingContext(&snapshot, policy, "", "", 0, effectiveFileLimitBytes(64, 3))
+	encoded = snapshot.Variables["runtime.policy"]
+	if !strings.Contains(encoded, `"input_file_max_bytes":3145728`) {
+		t.Fatal("missing agent file limit")
+	}
+	for _, field := range []string{`"workspace_max_files":12`, `"read":false`, `"publish_files":false`, `"workspace_commands_permitted_by_files":false`, `"workspace_packages":{"mode":"NONE"}`, `"denied_commands":["badtool"]`} {
+		if !strings.Contains(encoded, field) {
+			t.Fatalf("missing workspace restriction %s", field)
+		}
+	}
+}

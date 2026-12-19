@@ -43,6 +43,26 @@ function harness() {
   return { view, context, port, model };
 }
 describe("Kubernetes pre-stream tool closure", () => {
+  it("обновляет все просмотренные страницы и удаляет исчезнувшие вызовы", async () => {
+    vi.useFakeTimers();
+    const { view, model, port } = harness();
+    await vi.advanceTimersByTimeAsync(0);
+    const second = { ...view, invocationRef: "inv_second" };
+    const changed = { ...second, version: 4 };
+    port.listKubernetesTools
+      .mockResolvedValueOnce({ items: [view], nextPageToken: "next" })
+      .mockResolvedValueOnce({ items: [second], nextPageToken: "" })
+      .mockResolvedValueOnce({ items: [view], nextPageToken: "new" })
+      .mockResolvedValueOnce({ items: [changed], nextPageToken: "" })
+      .mockResolvedValueOnce({ items: [changed], nextPageToken: "" });
+    await model.refresh();
+    await model.refresh("next");
+    expect(model.items.value).toEqual([view, second]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(model.items.value).toEqual([view, changed]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(model.items.value).toEqual([changed]);
+  });
   it("shows a pending Gate before any stream exists", async () => {
     const h = harness();
     await vi.waitFor(() => expect(h.model.items.value).toHaveLength(1));

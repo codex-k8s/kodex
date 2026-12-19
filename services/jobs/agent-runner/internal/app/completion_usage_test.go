@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -57,6 +56,13 @@ type turnProxyFixture struct {
 	closed bool
 }
 
+// PrepareSessionDelivery forbids implicit workspace access from completion-only tests.
+// PrepareSessionDelivery исключает неожиданный доступ к файлам в проверках завершения.
+func (proxy *turnProxyFixture) PrepareSessionDelivery(context.Context, runtimecontract.SessionDeliveryIntent) (string, error) {
+	proxy.t.Fatal("unexpected file delivery")
+	return "", nil
+}
+
 // SocketPath returns only a synthetic endpoint marker used to assert prepared-turn argument routing.
 // SocketPath возвращает лишь synthetic endpoint marker для проверки передачи аргументов prepared turn.
 func (*turnProxyFixture) SocketPath() string { return "synthetic-mcp-socket" }
@@ -88,7 +94,7 @@ func TestWorkspaceDiagnosticCompletion(t *testing.T) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var payload runtimecontract.RunnerCompletionRequest
-		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "RUNTIME_ARTIFACT_INVALID" || payload.Usage != result.Usage {
+		if readTestCompletion(r.Body, &payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "RUNTIME_ARTIFACT_INVALID" || payload.Usage != result.Usage {
 			t.Error("workspace failure lost its completion or measured usage")
 		}
 		diagnostic := payload.ProviderDiagnostic
@@ -132,7 +138,7 @@ func TestNativeFailureCompletionPreservesUsageAndExactReceipt(t *testing.T) {
 				var payload runtimecontract.RunnerCompletionRequest
 				expectedUsage := usage
 				expectedUsage.Completeness = runtimecontract.UsageComplete
-				if json.Unmarshal(raw, &payload) != nil || payload.Validate() != nil || payload.Success || payload.Usage != expectedUsage || payload.NativeSession != nil || payload.Attempt != 3 ||
+				if readTestCompletion(bytes.NewReader(raw), &payload) != nil || payload.Validate() != nil || payload.Success || payload.Usage != expectedUsage || payload.NativeSession != nil || payload.Attempt != 3 ||
 					r.Method != http.MethodPost || r.URL.Path != "/v1/executions/lease_fixture/complete" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("c", 64) || r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
 					t.Error("failure callback lost measurements, identity or checkpoint boundary")
 				}

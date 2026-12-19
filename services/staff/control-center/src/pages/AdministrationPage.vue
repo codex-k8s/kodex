@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import RuntimeTimeoutOverview from "@/features/runtime/RuntimeTimeoutOverview.vue";
+import "@/shared/ui/settings-table.css";
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
 import ArtifactScanningPanel from "@/features/administration/ArtifactScanningPanel.vue";
+import FileLimitsPanel from "@/features/administration/FileLimitsPanel.vue";
 import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
+import OwnerInstructionBudget from "@/features/assistant/components/OwnerInstructionBudget.vue";
+import { useOwnerInstructions } from "@/features/assistant/owner-instructions";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import {
@@ -23,7 +28,13 @@ const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const observedReleaseUpdate = ref<ReleaseUpdateStatus | null>();
 let stopReleaseUpdate: (() => void) | undefined;
-const ownerInstructions = ref("");
+const {
+  text: ownerInstructions,
+  bytes,
+  valid,
+  source,
+  reset,
+} = useOwnerInstructions();
 const busy = ref(false);
 const problem = ref<AppProblem>();
 const state = computed(() => platform.administration);
@@ -39,15 +50,26 @@ const currentAssistant = computed(() =>
 );
 async function load(): Promise<void> {
   await platform.loadAdministration();
-  ownerInstructions.value = platform.assistant?.ownerInstructions ?? "";
+  reset(currentAssistant.value);
 }
 
 async function save(): Promise<void> {
-  if (!state.value?.assistant.nextActions.includes("EDIT")) return;
+  if (
+    busy.value ||
+    !source.value ||
+    !valid.value ||
+    !currentAssistant.value?.nextActions.includes("EDIT")
+  )
+    return;
   busy.value = true;
   problem.value = undefined;
   try {
-    await platform.updateAssistantInstructions(ownerInstructions.value);
+    reset(
+      await platform.updateAssistantInstructions(
+        ownerInstructions.value,
+        source.value,
+      ),
+    );
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -87,6 +109,7 @@ onUnmounted(() => stopReleaseUpdate?.());
     >
       <template v-if="state"
         ><nav class="configuration-links" :aria-label="$t('managed.title')">
+          <RuntimeTimeoutOverview />
           <RouterLink
             v-for="kind in ['ROLE_IMAGE', 'SYSTEM_STT']"
             :key="kind"
@@ -128,6 +151,11 @@ onUnmounted(() => stopReleaseUpdate?.());
             class="administration-release-update"
             :state="state.maintenance"
           />
+          <FileLimitsPanel
+            v-if="state.fileLimits"
+            :settings="state.fileLimits"
+            @refresh="platform.loadAdministration()"
+          />
           <ArtifactScanningPanel
             v-if="state.artifactScanning"
             :settings="state.artifactScanning"
@@ -135,26 +163,38 @@ onUnmounted(() => stopReleaseUpdate?.());
           />
           <BrandingPanel />
           <section class="panel">
-            <h2>{{ $t("administration.ownerInstructions") }}</h2>
+            <h2 id="system-instruction-heading">
+              {{ $t("administration.ownerInstructions") }}
+            </h2>
             <p>{{ $t("administration.corePromptProtected") }}</p>
             <VoiceTextarea
               v-model="ownerInstructions"
-              maxlength="32768"
-            /><button
-              v-if="state.assistant.nextActions.includes('EDIT')"
+              aria-labelledby="system-instruction-heading"
+              aria-describedby="system-instruction-bytes"
+              :aria-invalid="!!source && !valid"
+              :readonly="!currentAssistant?.nextActions.includes('EDIT')"
+              :disabled="busy || !source"
+            />
+            <div id="system-instruction-bytes">
+              <OwnerInstructionBudget :bytes="bytes" />
+            </div>
+            <button
+              v-if="currentAssistant?.nextActions.includes('EDIT')"
               class="button button--primary"
               type="button"
-              :disabled="busy"
+              :disabled="busy || !valid"
               @click="save"
             >
-              {{ $t("common.save") }}</button
-            ><ProblemNotice v-if="problem" :problem="problem" compact />
+              {{ $t("common.save") }}
+            </button>
+            <ProblemNotice v-if="problem" :problem="problem" compact />
           </section>
           <section class="panel">
             <h2>{{ $t("administration.incidents") }}</h2>
             <div
               v-if="state.incidents.length"
               class="administration-table-wrap"
+              data-settings-list="facts"
             >
               <table
                 class="administration-table administration-table--incidents"
@@ -168,11 +208,15 @@ onUnmounted(() => stopReleaseUpdate?.());
                 </thead>
                 <tbody>
                   <tr v-for="incident in state.incidents" :key="incident.ref">
-                    <td>
+                    <td :data-label="$t('common.description')">
                       <strong>{{ incident.safeSummary }}</strong>
                     </td>
-                    <td>{{ incident.safeNextStep }}</td>
-                    <td><StatusBadge :state="incident.state" /></td>
+                    <td :data-label="$t('administration.nextStep')">
+                      {{ incident.safeNextStep }}
+                    </td>
+                    <td :data-label="$t('common.status')">
+                      <StatusBadge :state="incident.state" />
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -194,9 +238,14 @@ onUnmounted(() => stopReleaseUpdate?.());
 }
 .administration-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 0.8fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(370px, 100%), 1fr));
+  overflow-wrap: anywhere;
   gap: 16px;
 }
+.administration-grid > * {
+  min-width: 0;
+}
+
 .administration-release-update {
   grid-column: 1 / -1;
 }
@@ -238,10 +287,5 @@ onUnmounted(() => stopReleaseUpdate?.());
 }
 .administration-table--incidents th:last-child {
   width: 18%;
-}
-@media (max-width: 900px) {
-  .administration-grid {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

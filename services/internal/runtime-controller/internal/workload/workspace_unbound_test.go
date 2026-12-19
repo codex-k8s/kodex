@@ -1,13 +1,15 @@
 package workload
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"slices"
+	ktesting "k8s.io/client-go/testing"
 )
 
 // TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof exercises the actual qualified
@@ -15,7 +17,7 @@ import (
 // TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof проверяет actual qualified
 // Pod producer и отказ active/later init, missing status, node replacement и changed identity.
 func TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof(t *testing.T) {
-	for _, variant := range []string{"unstarted", "first-failed", "synthetic-first-exit", "active", "later-init", "missing-status", "node-replaced", "node-unready", "foreign-pod", "old-start", "node-lost", "restart", "command", "environment", "mount", "lifecycle", "image-id"} {
+	for _, variant := range []string{"unstarted", "first-failed", "synthetic-first-exit", "active", "later-init", "missing-status", "node-absent", "node-replaced", "node-unready", "foreign-pod", "old-start", "node-lost", "restart", "command", "environment", "mount", "lifecycle", "image-id"} {
 		t.Run(variant, func(t *testing.T) {
 			manager, client, input, pod := workspaceStoragePodFixture(t)
 			created := metav1.NewTime(time.Unix(1000, 0))
@@ -75,9 +77,19 @@ func TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof(t *testing.T
 			case "restart":
 				pod.Status.InitContainerStatuses[0].RestartCount = 1
 			}
-			if _, err := client.CoreV1().Nodes().Create(t.Context(), node, metav1.CreateOptions{}); err != nil {
-				t.Fatal(err)
+			if variant != "node-absent" {
+				if _, err := client.CoreV1().Nodes().Create(t.Context(), node, metav1.CreateOptions{}); err != nil {
+					t.Fatal(err)
+				}
 			}
+			if variant == "first-failed" {
+				pod.DeletionTimestamp = nil
+				if !workspaceFailedBeforeMain(pod) || workspaceStoppedBeforeMain(pod) {
+					t.Fatal("diagnosis must not imply storage release")
+				}
+				pod.DeletionTimestamp = &deleted
+			}
+			client.ClearActions()
 			if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(t.Context(), pod, metav1.CreateOptions{}); err != nil {
 				t.Fatal(err)
 			}
@@ -97,6 +109,27 @@ func TestWorkspaceUnboundStopRequiresExactTerminalNeverStartedProof(t *testing.T
 				}
 				if err := manager.ReleaseWorkspaceUnboundStop(t.Context(), input, record); err != nil {
 					t.Fatal("exact receipt did not release old finalizer", err)
+				}
+				lists, patches := 0, 0
+				for _, op := range client.Actions() {
+					switch {
+					case op.Matches("get", "nodes"), op.Matches("update", "pods"):
+						t.Fatal("operation outside controller RBAC")
+					case op.Matches("list", "nodes"):
+						lists++
+						if op.(ktesting.ListAction).GetListRestrictions().Fields.String() != "metadata.name="+node.Name {
+							t.Fatal("unscoped node list")
+						}
+					case op.Matches("patch", "pods"):
+						patches++
+						var body struct{ Metadata metav1.ObjectMeta }
+						if json.Unmarshal(op.(ktesting.PatchAction).GetPatch(), &body) != nil || body.Metadata.UID != pod.UID || body.Metadata.ResourceVersion != pod.ResourceVersion {
+							t.Fatal("missing pod identity or version")
+						}
+					}
+				}
+				if lists < 4 || patches != 1 {
+					t.Fatal("expected repeated observation and one conditional release")
 				}
 				released, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(t.Context(), pod.Name, metav1.GetOptions{})
 				if err != nil || slices.Contains(released.Finalizers, workspaceWriterFinalizer) {

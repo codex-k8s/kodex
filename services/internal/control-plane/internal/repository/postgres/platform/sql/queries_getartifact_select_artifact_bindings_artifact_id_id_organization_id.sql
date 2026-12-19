@@ -1,5 +1,11 @@
 -- name: queries_getartifact_select_artifact_bindings_artifact_id_id_organization_id :one
-SELECT ar.ref,COALESCE(p.ref,''),COALESCE(r.ref,''),COALESCE(s.ref,''),COALESCE(n.ref,''),ar.file_name,ar.media_type,ar.digest,ar.scan_state,ar.preview_state,
+SELECT ar.ref,COALESCE(p.ref,''),COALESCE(r.ref,''),COALESCE(s.ref,''),COALESCE(n.ref,''),ar.file_name,
+       COALESCE((SELECT folder.folder_path FROM control_plane.vfs_result_files folder
+            JOIN control_plane.catalog_access_targets target ON target.organization_id=ar.organization_id
+               AND target.kind='RUN' AND target.id=ar.run_id
+            WHERE folder.artifact_id=ar.id AND control_plane.catalog_resource_visible(
+                ar.organization_id,$4::uuid,'run.view','RUN',target.id,target.project_id,
+                target.owner_id,target.related_ids,transaction_timestamp(),false)),''),ar.media_type,ar.digest,ar.scan_state,ar.preview_state,
        ar.source,ar.current_revision_ref,
        ar.size_bytes,ar.revision,ar.version,ar.lifecycle_state,ar.created_at,ar.deleted_at,ar.purge_after,
        COALESCE((SELECT array_agg(b.target_ref ORDER BY b.created_at) FROM control_plane.artifact_bindings b WHERE b.artifact_id=ar.id AND b.target_kind='KNOWLEDGE'),'{}'),

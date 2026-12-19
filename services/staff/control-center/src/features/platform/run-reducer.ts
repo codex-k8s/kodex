@@ -1,9 +1,11 @@
+import { validStageEvent } from "@/features/runs/run-stage-timing";
 import { validModelMeasurement } from "@/shared/api/model-measurement";
 import type {
   Artifact,
   OwnerGate,
   Run,
   RunEvent,
+  RunEventServiceCode,
   RunGraph,
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -78,6 +80,14 @@ export function mergeRunGraph(
   };
 }
 
+// Добавление кода в контракт требует явно учесть его и при восстановлении потока.
+const serviceCodes: Record<RunEventServiceCode, true> = {
+  RUN_CANCELLED: true,
+  RUN_NODE_CANCELLED: true,
+  ASSISTANT_TURN_CANCELLED: true,
+  ROOT_PROCESS_COMPLETED: true,
+};
+
 function isConsistent(event: RunEvent): boolean {
   if (event.node && !validWorkflowAttemptEvidence(event.node)) return false;
   try {
@@ -87,11 +97,8 @@ function isConsistent(event: RunEvent): boolean {
   }
   if (
     event.serviceCode !== undefined &&
-    ![
-      "RUN_CANCELLED",
-      "RUN_NODE_CANCELLED",
-      "ASSISTANT_TURN_CANCELLED",
-    ].includes(event.serviceCode)
+    (typeof event.serviceCode !== "string" ||
+      !Object.hasOwn(serviceCodes, event.serviceCode))
   )
     return false;
   if (
@@ -100,6 +107,7 @@ function isConsistent(event: RunEvent): boolean {
     event.run.graphRevision !== event.graphRevision
   )
     return false;
+  if (!validStageEvent(event)) return false;
   if (event.runState && event.runState !== event.run.state) return false;
   if (event.nodeRef && (!event.node || event.node.ref !== event.nodeRef))
     return false;

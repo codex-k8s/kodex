@@ -372,6 +372,37 @@ describe("BFF session lifecycle", () => {
     expect(session.phase).toBe("error");
     expect(api.renewOwnerSession).not.toHaveBeenCalled();
   });
+  test("уважает Retry-After при проверке сессии и не повторяет соседний запрос раньше", async () => {
+    api.getBootstrapState.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 2,
+    });
+    const session = useSessionStore();
+    const pending = session.probe();
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(1);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(session.phase).toBe("authenticated");
+  });
+  test("при долгом ограничении не блокирует форму входа и не повторяет проверку", async () => {
+    api.getOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 60,
+    });
+    const session = useSessionStore();
+    await session.probe();
+    expect(session.phase).toBe("error");
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(1);
+    expect(session.authenticatedBootstrap).toBeUndefined();
+  });
   test("повторяет временно недоступный probe", async () => {
     api.getBootstrapState.mockRejectedValueOnce({
       kind: "unavailable",

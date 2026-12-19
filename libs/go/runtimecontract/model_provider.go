@@ -59,12 +59,15 @@ type ModelProviderConfiguration struct {
 // ModelProviderModel задаёт разрешённый alias и консервативные пределы запросов владельца установки.
 // Эти пределы не доказывают возможности upstream, квоту или размер контекста модели.
 type ModelProviderModel struct {
-	ID                  string                      `json:"id"`
-	ContextWindowTokens int                         `json:"context_window_tokens"`
-	MaximumOutputTokens int                         `json:"maximum_output_tokens"`
-	CachePolicy         *ModelCachePolicy           `json:"cache_policy,omitempty"`
-	ContextPolicy       *ModelContextPolicy         `json:"context_policy,omitempty"`
-	ReasoningEffort     *ModelReasoningEffortPolicy `json:"reasoning_effort,omitempty"`
+	ID                  string `json:"id"`
+	ContextWindowTokens int    `json:"context_window_tokens"`
+	MaximumOutputTokens int    `json:"maximum_output_tokens"`
+	// ImageInput opts this installed route into native image parts for authorized attachments.
+	// ImageInput разрешает нативную передачу изображений из допущенных вложений по этому маршруту.
+	ImageInput      bool                        `json:"image_input,omitempty"`
+	CachePolicy     *ModelCachePolicy           `json:"cache_policy,omitempty"`
+	ContextPolicy   *ModelContextPolicy         `json:"context_policy,omitempty"`
+	ReasoningEffort *ModelReasoningEffortPolicy `json:"reasoning_effort,omitempty"`
 	// ThinkingBudgetTokens fixes manual Messages thinking for this model within its output limit.
 	// ThinkingBudgetTokens закрепляет ручной бюджет рассуждений Messages для модели в пределах её вывода.
 	ThinkingBudgetTokens *int32 `json:"thinking_budget_tokens,omitempty"`

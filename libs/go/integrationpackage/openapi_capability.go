@@ -33,6 +33,9 @@ func validateOpenAPICapability(definition *Package, capability Capability) error
 		len(binding.InputSchema) == 0 {
 		return errors.New("OpenAPI capability binding is invalid")
 	}
+	if ManagedSearchOrigin(binding.ServerOrigin) && !ManagedSearchOperation(capability) {
+		return errors.New("managed search operation is invalid")
+	}
 	if _, _, err := validateOpenAPIInputSchema(binding.InputSchema); err != nil {
 		return err
 	}

@@ -80,5 +80,18 @@ export function createAssistantTranscriptSubscriptions(reads: TranscriptReads) {
     pump();
   }
 
-  return { sync, retry, close: () => sync(undefined, []) };
+  // Перепроверяем права, не отпуская подписку на события этого запуска.
+  function revalidate(): void {
+    for (const [ref, entry] of entries) {
+      entry.controller.abort();
+      entries.set(ref, {
+        controller: new AbortController(),
+        running: false,
+        release: entry.release,
+      });
+    }
+    pump();
+  }
+
+  return { sync, retry, revalidate, close: () => sync(undefined, []) };
 }

@@ -193,3 +193,52 @@ describe("Адресная доставка в чате", () => {
     }
   });
 });
+
+it("редко опрашивает пустой чат, быстро сверяет доставку и перечитывает при возвращении", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", new EventTarget());
+  const tab = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  vi.stubGlobal("document", tab);
+  const scope = effectScope();
+  const active = ref(true);
+  const rootRunRef = "run_first";
+  const history: WorkMessage[] = [];
+  view.list.mockReset().mockImplementation(() => ({
+    data: { items: [...history] },
+    response: new Response(null, { status: 200 }),
+  }));
+  try {
+    scope.run(() =>
+      useWorkMessages(
+        () => ({ owner: "owner_first", rootRunRef }),
+        () => active.value,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(240000);
+    expect(view.list).toHaveBeenCalledTimes(9);
+    tab.visibilityState = "hidden";
+    tab.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(view.list).toHaveBeenCalledTimes(9);
+    history.push(message(rootRunRef));
+    tab.visibilityState = "visible";
+    tab.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(50);
+    expect(view.list).toHaveBeenCalledTimes(10);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(view.list).toHaveBeenCalledTimes(11);
+    history.length = 0;
+    active.value = false;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(view.list).toHaveBeenCalledTimes(12);
+    scope.stop();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(view.list).toHaveBeenCalledTimes(12);
+  } finally {
+    scope.stop();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

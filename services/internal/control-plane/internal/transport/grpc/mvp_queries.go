@@ -243,7 +243,12 @@ func (server *Server) GetRuntimeEnvironmentReadiness(ctx context.Context, reques
 		return &controlplanev1.GetRuntimeEnvironmentReadinessResponse{Readiness: &controlplanev1.RuntimeEnvironmentReadiness{
 			EnvironmentRef: item.EnvironmentRef, EnvironmentVersion: item.EnvironmentVersion,
 			PublishedVersionRef: item.PublishedVersionRef, PublishedVersionDigest: item.PublishedVersionDigest,
-			Ready: item.Ready, Blockers: item.Blockers, ObservedAt: timestamp(item.ObservedAt),
+			ImageBuildLeaseSeconds:         item.ImageBuildLeaseSeconds,
+			ImageAdmissionLeaseSeconds:     item.ImageAdmissionLeaseSeconds,
+			ImagePromotionLeaseSeconds:     item.ImagePromotionLeaseSeconds,
+			DefaultImagePreparationSeconds: item.DefaultImagePreparationSeconds,
+			ImageReportLeaseSeconds:        item.ImageReportLeaseSeconds,
+			Ready:                          item.Ready, Blockers: item.Blockers, ObservedAt: timestamp(item.ObservedAt),
 		}}, nil
 	})
 }

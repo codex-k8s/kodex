@@ -8,6 +8,7 @@ import (
 	"errors"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/systemassistant"
 	"github.com/jackc/pgx/v5"
@@ -60,5 +61,9 @@ func (repository *Repository) hydrateAssistantCoreTx(ctx context.Context, tx pgx
 		return errs.ErrConflict
 	}
 	snapshot.AssistantCore = &core
+	if snapshot.Variables == nil {
+		snapshot.Variables = make(map[string]string)
+	}
+	snapshot.Variables["runtime.employee_template"] = promptservice.EmployeeTemplateForActor(snapshot.Variables["user.locale"], snapshot.Locale)
 	return nil
 }

@@ -262,6 +262,8 @@ describe("files model", () => {
 
   it("показывает inline preview только для допущенных ревизий", () => {
     expect(supportsInlinePreview(artifact())).toBe(true);
+    for (const scanState of ["FAILED", "QUARANTINED", "SCANNING"] as const)
+      expect(supportsInlinePreview(artifact({ scanState }))).toBe(false);
     expect(supportsInlinePreview(artifact({ previewAvailable: false }))).toBe(
       false,
     );
@@ -270,6 +272,21 @@ describe("files model", () => {
         artifact({ fileName: "notes.txt", mediaType: "text/plain" }),
       ),
     ).toBe(true);
+  });
+
+  it.each([
+    "application/vnd.ms-powerpoint",
+    "application/vnd.oasis.opendocument.text",
+    "application/vnd.oasis.opendocument.spreadsheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ])("поддерживает %s только с серверным допуском", (mediaType) => {
+    expect(supportsInlinePreview(artifact({ mediaType }))).toBe(true);
+    expect(
+      supportsInlinePreview(artifact({ mediaType, previewAvailable: false })),
+    ).toBe(false);
+    expect(
+      supportsInlinePreview(artifact({ mediaType, scanState: "QUARANTINED" })),
+    ).toBe(false);
   });
 
   it("требует точную фразу для необратимых массовых операций", () => {

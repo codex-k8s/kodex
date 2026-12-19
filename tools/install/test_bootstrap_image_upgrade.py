@@ -455,8 +455,73 @@ class ImageUpgradeTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                 upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
 
-    def test_provider_route_registration_requires_the_proved_workspace_snapshot_predecessor(self):
+    def test_session_delivery_requires_the_proved_agent_limits_predecessor(self):
         _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for mode in ('plain', 'backup'):
+            with self.subTest(mode=mode):
+                forward['schema_profile'] = mode
+                forward['from_schema_heads']['control-plane'] = upgrade.AGENT_FILE_LIMITS_IMAGE_SCHEMA
+                self.assertEqual(upgrade.validate(forward), forward)
+                forward['from_schema_heads']['control-plane'] = upgrade.VFS_RESULT_PURGE_IMAGE_SCHEMA
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    upgrade.validate(forward)
+
+    def test_agent_file_limits_require_the_proved_folder_purge_predecessor(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.AGENT_FILE_LIMITS_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for mode in ('plain', 'backup'):
+            with self.subTest(mode=mode):
+                forward['schema_profile'] = mode
+                forward['from_schema_heads']['control-plane'] = upgrade.VFS_RESULT_PURGE_IMAGE_SCHEMA
+                self.assertEqual(upgrade.validate(forward), forward)
+                forward['from_schema_heads']['control-plane'] = upgrade.VFS_RESULT_FILES_IMAGE_SCHEMA
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    upgrade.validate(forward)
+
+    def test_result_folder_purge_requires_the_proved_result_folders_predecessor(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.VFS_RESULT_PURGE_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for mode in ('plain', 'backup'):
+            with self.subTest(mode=mode):
+                forward['schema_profile'] = mode
+                forward['from_schema_heads']['control-plane'] = upgrade.VFS_RESULT_FILES_IMAGE_SCHEMA
+                self.assertEqual(upgrade.validate(forward), forward)
+                forward['from_schema_heads']['control-plane'] = upgrade.CAPACITY_PAUSE_IMAGE_SCHEMA
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    upgrade.validate(forward)
+
+    def test_result_folders_require_the_proved_capacity_pause_predecessor(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.VFS_RESULT_FILES_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for mode in ('plain', 'backup'):
+            with self.subTest(mode=mode):
+                forward['schema_profile'] = mode
+                forward['from_schema_heads']['control-plane'] = upgrade.CAPACITY_PAUSE_IMAGE_SCHEMA
+                self.assertEqual(upgrade.validate(forward), forward)
+                forward['from_schema_heads']['control-plane'] = upgrade.ROUTE_REGISTRATION_IMAGE_SCHEMA
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    upgrade.validate(forward)
+
+    def test_capacity_pause_requires_the_proved_provider_route_predecessor(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.CAPACITY_PAUSE_IMAGE_SCHEMA)
+        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+        forward['schema'] = upgrade.SCHEMA
+        for mode in ('plain', 'backup'):
+            with self.subTest(mode=mode):
+                forward['schema_profile'] = mode
+                forward['from_schema_heads']['control-plane'] = upgrade.ROUTE_REGISTRATION_IMAGE_SCHEMA
+                self.assertEqual(upgrade.validate(forward), forward)
+                forward['from_schema_heads']['control-plane'] = upgrade.WORKSPACE_SNAPSHOT_FAILED_IMAGE_SCHEMA
+                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                    upgrade.validate(forward)
+
+    def test_provider_route_registration_requires_the_proved_workspace_snapshot_predecessor(self):
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.ROUTE_REGISTRATION_IMAGE_SCHEMA)
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         for mode in ('plain', 'backup'):

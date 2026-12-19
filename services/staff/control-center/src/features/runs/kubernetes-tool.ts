@@ -1,3 +1,4 @@
+import { readKubernetesList } from "./kubernetes-list";
 import { onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
 import * as api from "@/shared/api/kubernetes-tool";
 import type { KubernetesToolView } from "@/shared/api/generated/openapi/types.gen";
@@ -57,6 +58,7 @@ export function useKubernetesTools(
   }
   async function refresh(token = "", background = false) {
     if (disposed || owner.aborted || writing.value) return;
+    if (token && (busy.value || token !== nextPageToken.value)) return;
     cancel();
     const id = generation,
       selected = { ...context.value };
@@ -67,7 +69,13 @@ export function useKubernetesTools(
       problem.value = undefined;
     }
     try {
-      const page = await port.listKubernetesTools(selected, signal, token);
+      const page = await readKubernetesList(
+        items.value,
+        token,
+        signal,
+        (item) => item.invocationRef,
+        (cursor) => port.listKubernetesTools(selected, signal, cursor),
+      );
       if (!current(id)) return;
       setSnapshotValue(items, page.items);
       nextPageToken.value = page.nextPageToken;
@@ -82,7 +90,7 @@ export function useKubernetesTools(
     } finally {
       if (current(id)) {
         busy.value = false;
-        if (!token) schedule();
+        if (!problem.value) schedule();
       }
     }
   }

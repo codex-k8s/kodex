@@ -12,7 +12,10 @@ type ArtifactScan struct {
 	ScannedAt              time.Time
 	CheckedAt              time.Time
 	Infected               bool
-	NotScanned             bool
+	// ArchiveFileLimit refines a blocking scanner verdict without persisting its signature.
+	// ArchiveFileLimit уточняет причину запрета без сохранения сигнатуры сканера.
+	ArchiveFileLimit bool `json:"-"`
+	NotScanned       bool
 }
 
 // ArtifactAntivirusPolicy pins the scanner policy revision carried with an

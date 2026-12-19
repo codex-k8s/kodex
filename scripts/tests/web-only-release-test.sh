@@ -20,6 +20,18 @@ for path in sys.argv[1:]:
     for item in original:
         if item['kind']=='ConfigMap' and 'roleRuntimeContractRevision' in item.get('data',{}):
             item['data']['roleRuntimeContractRevision']='5'
+    # Проверяем конечную политику шлюза на обоих профилях. Порт 80 не открывает
+    # служебные адреса и не предоставляется потребителям шлюза.
+    from ipaddress import ip_address, ip_network
+    gateway=next(item for item in original if item['kind']=='NetworkPolicy' and item['metadata']['name']=='egress-gateway-exact-runtime-paths')
+    rules=[rule for rule in gateway['spec']['egress'] if {'protocol':'TCP','port':80} in rule.get('ports',[])]
+    assert len(rules)==1 and len(rules[0]['to'])==2 and len(rules[0]['ports'])==1
+    blocks=[peer['ipBlock'] for peer in rules[0]['to']]
+    def public_route(value):
+        address=ip_address(value)
+        return any(address in ip_network(block['cidr']) and all(address not in ip_network(exclusion) for exclusion in block['except']) for block in blocks)
+    assert all(map(public_route, ['93.184.216.34', '2606:4700:4700::1111']))
+    assert not any(map(public_route, ['10.0.0.1','100.64.0.1','127.0.0.1','169.254.169.254','172.16.0.1','192.168.0.1','192.0.2.1','::1','2001:db8::1','fc00::1','fe80::1']))
     selected=transform(original, PROFILE)
     assert transform(selected, PROFILE)==selected
     assert transform(original, 'disabled')==original

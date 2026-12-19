@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { useModelDiscovery } from "./model-discovery";
@@ -26,16 +30,22 @@ const {
   loading,
   failed,
   loaded,
+  cancelSearch,
   search,
 } = useModelDiscovery();
 
+const expanded = ref(false);
+const sections = computed(() =>
+  groups.value.map(({ id, label, items: rows }) => ({
+    id,
+    label,
+    pages: measuredListPages(rows, items.value.length),
+  })),
+);
 function opened(event: Event): void {
-  if (
-    (event.currentTarget as HTMLDetailsElement).open &&
-    !loaded.value &&
-    !loading.value
-  )
-    void search();
+  expanded.value = (event.currentTarget as HTMLDetailsElement).open;
+  if (!expanded.value) cancelSearch();
+  else if (!loaded.value && !failed.value && !loading.value) void search();
 }
 </script>
 
@@ -131,7 +141,17 @@ function opened(event: Event): void {
         >
       </fieldset>
     </form>
-    <p v-if="failed" role="alert">{{ t("modelDiscovery.failed") }}</p>
+    <p v-if="failed" role="alert">
+      {{ t("modelDiscovery.failed") }}
+      <button
+        v-if="!nextPageToken"
+        type="button"
+        class="button"
+        @click="search()"
+      >
+        {{ t("common.retry") }}
+      </button>
+    </p>
     <p v-if="connectMissing" role="status">
       {{ t("modelDiscovery.connectionUnavailable") }}
     </p>
@@ -154,7 +174,7 @@ function opened(event: Event): void {
       </details>
     </template>
     <section
-      v-for="group in groups"
+      v-for="group in sections"
       :key="group.id"
       class="model-discovery__group"
     >
@@ -163,9 +183,15 @@ function opened(event: Event): void {
           group.label === "UNKNOWN" ? t("modelDiscovery.unknown") : group.label
         }}
       </h3>
-      <ul class="model-discovery__models">
+      <MeasuredListPage
+        v-for="page in group.pages"
+        :key="page.offset"
+        :enabled="page.enabled"
+        :list-size="page.items.length"
+        class="model-discovery__models"
+      >
         <li
-          v-for="model in group.items"
+          v-for="model in page.items"
           :key="`${model.providerId}/${model.modelId}`"
         >
           <h4>{{ model.name }}</h4>
@@ -344,21 +370,23 @@ function opened(event: Event): void {
             />
           </details>
         </li>
-      </ul>
+      </MeasuredListPage>
     </section>
-    <button
-      v-if="nextPageToken"
-      type="button"
-      :disabled="loading"
-      @click="search(true)"
-    >
-      {{ t("modelDiscovery.more") }}
-    </button>
+    <ScrollLoader
+      v-if="expanded"
+      :cursor="nextPageToken"
+      :busy="loading"
+      :failed="failed"
+      @load="search(true)"
+    />
   </details>
 </template>
 
 <style scoped>
 .model-discovery {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  container: model-catalog / inline-size;
   margin-block: 1rem;
   padding: 1rem;
   border: 1px solid var(--border-color, #d9dce4);
@@ -377,7 +405,9 @@ function opened(event: Event): void {
 .model-discovery__filters {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  min-width: 0;
+  margin: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
   gap: 0.75rem;
   border: 0;
   padding: 0;
@@ -386,15 +416,32 @@ function opened(event: Event): void {
   list-style: none;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
-.model-discovery__models li {
+.model-discovery__models > li {
   border-block-start: 1px solid var(--border-color, #d9dce4);
   padding-block-start: 1rem;
 }
+.model-discovery__models h4 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+.model-discovery__models > li > p {
+  margin: 0.45rem 0;
+}
+.model-discovery__models .button {
+  max-width: 100%;
+  white-space: normal;
+  margin-block: 0.25rem 0.75rem;
+}
+.model-discovery__models summary {
+  cursor: pointer;
+  padding-block: 0.5rem;
+}
 dl {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, 2fr);
   gap: 0.4rem 1rem;
 }
 dd {
@@ -405,5 +452,25 @@ code {
 }
 .model-discovery__source code {
   display: block;
+}
+@container model-catalog (width < 480px) {
+  dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.125rem;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin-bottom: 8px;
+  }
+  .model-discovery__search label {
+    min-width: 0;
+    width: 100%;
+  }
+  .model-discovery__search :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 </style>

@@ -57,6 +57,7 @@ type roleEnvironmentDocument struct {
 	CustomInstallationAllowed bool                              `json:"customInstallationAllowed"`
 	BaseImageReference        string                            `json:"baseImageReference"`
 	BaseImageDigest           string                            `json:"baseImageDigest"`
+	BaseDockerfile            *roleimageservice.BaseDockerfile  `json:"baseDockerfile,omitempty"`
 	Platforms                 []roleEnvironmentPlatformDocument `json:"platforms"`
 	Packages                  []roleEnvironmentPackageDocument  `json:"packages"`
 	Tools                     []roleEnvironmentToolDocument     `json:"tools"`
@@ -115,6 +116,9 @@ func loadRoleEnvironmentCatalog(config Config) (*roleimageservice.Catalog, error
 	}
 	environments := make([]roleimageservice.Environment, 0, len(document.Environments))
 	for _, current := range document.Environments {
+		if current.BaseDockerfile != nil && current.BaseImageDigest != config.TrustedRoleBaseDigest {
+			return nil, errors.New("role environment Dockerfile digest does not match trusted base")
+		}
 		input := entity.RoleImageRecipeInput{
 			BaseImageReference: current.BaseImageReference,
 			BaseImageDigest:    current.BaseImageDigest,
@@ -156,6 +160,7 @@ func loadRoleEnvironmentCatalog(config Config) (*roleimageservice.Catalog, error
 			Available:                 current.Available,
 			CustomInstallationAllowed: current.CustomInstallationAllowed,
 			Input:                     input,
+			BaseDockerfile:            current.BaseDockerfile,
 		})
 	}
 	return roleimageservice.NewCatalog(environments)

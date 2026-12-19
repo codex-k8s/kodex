@@ -189,8 +189,8 @@ func testWorkflowCoordinatorFilesComponent(t *testing.T, freshRetry bool) {
 			Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "Verified fixture", Usage: turnUsageFixture()}
 		if text != "" {
 			digest := sha256.Sum256([]byte(text))
-			result.Artifacts = []command.CompletedArtifact{{FileName: "result.txt", MediaType: "text/plain",
-				Content: []byte(text), SizeBytes: int64(len(text)), SHA256: hex.EncodeToString(digest[:])}}
+			result = withCompletionFiles(result, []completionFileFixture{{FileName: "result.txt", MediaType: "text/plain",
+				Content: []byte(text), SizeBytes: int64(len(text)), SHA256: hex.EncodeToString(digest[:])}})
 		}
 		return result
 	}

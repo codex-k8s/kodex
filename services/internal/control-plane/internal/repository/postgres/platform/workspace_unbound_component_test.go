@@ -244,6 +244,11 @@ func testWorkspaceUnboundResumeOwner(t *testing.T, ctx context.Context, service 
 	if _, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "unbound-resume-cancel", ExpectedVersion: &current.Version}, Payload: command.RunCommandInput{RunRef: run.Ref}}); err != nil {
 		t.Fatal("close unbound resume", err)
 	}
+	held, err := service.GetRun(ctx, owner, run.Ref)
+	if err != nil || held.SessionReadiness == nil || held.SessionReadiness.StorageState != "LIVE" ||
+		held.SessionReadiness.Reason != "WORKSPACE_WRITER_UNCONFIRMED" || contains(held.NextActions, "RETRY") {
+		t.Fatal("live history masked the unresolved managed writer", err)
+	}
 	stop, _ := unboundStopForClaimFixture(t, claimed.RuntimeItems[0], binding)
 	result := execute(command.ObserveWorkspace, observer, "unbound-resume-stop", stop)
 	if stringMap(result.Runtime, "workspaceStorageState") != "RESTORED" || readNative() != before {

@@ -29,6 +29,7 @@ export function agentDetailTabFromQuery(value: unknown): AgentDetailTab {
 export type ApplyBoundary = "next-run" | "next-turn" | "published";
 
 export interface AgentProfileDraft {
+  fileSizeLimitMib?: number | "";
   name: string;
   purpose: string;
   roleDescription: string;
@@ -198,6 +199,7 @@ export function sameProfileDraft(
   current: AgentProfileDraft,
 ): boolean {
   return (
+    (draft.fileSizeLimitMib ?? "") === (current.fileSizeLimitMib ?? "") &&
     draft.name === current.name &&
     draft.purpose === current.purpose &&
     draft.roleDescription === current.roleDescription
@@ -260,7 +262,11 @@ export function extractTemplateVariables(content: string): string[] {
         ),
       ].flatMap((match) =>
         match[1] && match[1] !== "end" && match[1] !== "else"
-          ? [`{{ .${match[1]} }}`]
+          ? [
+              match[1] === "task_message"
+                ? "{{task_message}}"
+                : `{{ .${match[1]} }}`,
+            ]
           : [],
       ),
     ),

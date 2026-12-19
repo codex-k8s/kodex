@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import {
   createSSRApp,
   defineComponent,
+  nextTick,
   reactive,
   ssrContextKey,
   type Ref,
@@ -18,6 +19,9 @@ import type { UploadQueueItem } from "./model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 
 const api = vi.hoisted(() => ({
+  readArtifactPreview: vi.fn(),
+  downloadRevisionContent: vi.fn(),
+  downloadBlob: vi.fn(),
   loadArtifactPage: vi.fn(),
   uploadArtifactItem: vi.fn(),
 }));
@@ -27,6 +31,8 @@ const platform = vi.hoisted(() => ({
   realtimeSnapshot: vi.fn(),
   readArtifact: vi.fn(),
 }));
+vi.mock("@/shared/api/artifact-revisions", () => api);
+vi.mock("@/shared/ui/download-blob", () => api);
 vi.mock("./api", () => ({
   ...api,
   deleteArtifactItem: vi.fn(),
@@ -69,6 +75,12 @@ const unavailable = new AppProblem({
 });
 
 type State = {
+  openPreview: (file: Artifact) => Promise<void>;
+  download: (file: Artifact) => Promise<void>;
+  previewOpen: Ref<boolean>;
+  previewText: Ref<
+    import("@/shared/lib/preview-encoding").PreviewText | undefined
+  >;
   uploadQueue: Ref<UploadQueueItem[]>;
   uploadQueueItem: (item: UploadQueueItem) => Promise<void>;
   items: Ref<{ artifact: Artifact }[]>;
@@ -77,11 +89,12 @@ type State = {
   refresh: () => void;
   query: Ref<string>;
   selectedRef: Ref<string>;
+  fileDetails: Ref<HTMLElement | undefined>;
   selectedArtifact: Ref<Artifact | undefined>;
   operationProblem: Ref<AppProblem | undefined>;
 };
 const unmounts: (() => void)[] = [];
-function mount(initialArtifactRef?: string) {
+function mount(initialArtifactRef?: string, embedded = false) {
   let state!: State;
   const renderer = createNoopRenderer();
   const component = FilesWorkspace as unknown as {
@@ -95,6 +108,7 @@ function mount(initialArtifactRef?: string) {
             projectRef: "prj_fixture",
             mode: "ACTIVE",
             initialArtifactRef,
+            embedded,
           }),
           context,
         );
@@ -126,6 +140,84 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("защищённый просмотр файла", () => {
+  function prepare() {
+    const file: Artifact = { ...artifact, nextActions: ["DOWNLOAD"] };
+    platform.artifacts[file.ref] = file;
+    platform.realtimeSnapshot.mockReturnValue({ scopeKey: file.projectRef });
+    api.readArtifactPreview.mockResolvedValue(new Blob(["abc"]));
+    return { file, state: mount() };
+  }
+
+  it.each([
+    { currentRevisionRef: "arv_replaced" },
+    { scanState: "QUARANTINED" },
+    { previewAvailable: false },
+    { nextActions: [] },
+  ] satisfies Partial<Artifact>[])(
+    "закрывает данные при изменении версии или прав %j",
+    async (change) => {
+      const { state, file } = prepare();
+      await state.openPreview(file);
+      expect(state.previewText.value).toEqual({
+        bytes: new TextEncoder().encode("abc"),
+        encoding: "utf-8",
+      });
+      platform.artifacts[file.ref] = { ...file };
+      expect(state.previewOpen.value).toBe(true);
+      platform.artifacts[file.ref] = { ...file, ...change };
+      expect(state.previewOpen.value).toBe(false);
+      expect(state.previewText.value).toBeUndefined();
+    },
+  );
+
+  it("закрепляет скачивание за показанной версией и отменяет запоздалый результат", async () => {
+    const { state, file } = prepare();
+    await state.openPreview(file);
+    let resolve!: (body: Blob) => void;
+    api.downloadRevisionContent.mockImplementationOnce(
+      () =>
+        new Promise<Blob>((finish) => {
+          resolve = finish;
+        }),
+    );
+    const pending = state.download(file);
+    expect(api.downloadRevisionContent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        artifactRef: file.ref,
+        ref: file.currentRevisionRef,
+      }),
+      "DOWNLOAD",
+      expect.any(AbortSignal),
+    );
+    platform.artifacts[file.ref] = {
+      ...file,
+      currentRevisionRef: "arv_replaced",
+    };
+    resolve(new Blob(["abc"]));
+    await pending;
+    expect(api.downloadBlob).not.toHaveBeenCalled();
+  });
+
+  it("при отказе скачивания закрывает ранее показанное содержимое", async () => {
+    const { state, file } = prepare();
+    await state.openPreview(file);
+    api.downloadRevisionContent.mockRejectedValueOnce(
+      new AppProblem({
+        kind: "forbidden",
+        status: 403,
+        code: "FORBIDDEN",
+        retryable: false,
+      }),
+    );
+    await state.download(file);
+    expect(state.previewOpen.value).toBe(false);
+    expect(state.previewText.value).toBeUndefined();
+    expect(api.downloadBlob).not.toHaveBeenCalled();
+    expect(state.operationProblem.value?.status).toBe(403);
+  });
+});
+
 describe("FilesWorkspace initial loading and retry", () => {
   it.each(["CLEAN", "QUARANTINED", "PENDING", "SCANNING", "FAILED"] as const)(
     "сохраняет серверный результат %s при успешной передаче файла",
@@ -152,41 +244,90 @@ describe("FilesWorkspace initial loading and retry", () => {
     },
   );
 
-  it("показывает настоящую карточку результата, даже если текущий раздел списка пуст", async () => {
-    const result = {
-      ...artifact,
-      source: "AGENT_RESULT" as const,
-      nextActions: ["DOWNLOAD"] as Artifact["nextActions"],
-    };
-    platform.artifacts[artifact.ref] = result;
-    platform.readArtifact.mockResolvedValue(result);
-    platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });
-    const app = createSSRApp(FilesWorkspace, {
-      projectRef: "prj_fixture",
-      mode: "ACTIVE",
-      initialArtifactRef: artifact.ref,
-    });
-    app.use(
-      createI18n({
-        legacy: false,
-        locale: "ru",
-        messages: { ru: {} },
-        missingWarn: false,
-        fallbackWarn: false,
-      }),
-    );
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: "/:pathMatch(.*)*", component: { render: () => null } }],
-    });
-    app.use(router);
-    await router.push("/projects/prj_fixture/files");
-    await router.isReady();
-    const html = await renderToString(app);
-    expect(html).toContain('class="file-details"');
-    expect(html).toContain(result.fileName);
-    expect(html).not.toContain("files.emptyTitle");
-  });
+  it.each([false, true])(
+    "показывает карточку даже при пустом списке и включает её в обход по Tab внутри окна чата (embedded=%s)",
+    async (embedded) => {
+      const result = {
+        ...artifact,
+        source: "AGENT_RESULT" as const,
+        nextActions: ["DOWNLOAD"] as Artifact["nextActions"],
+      };
+      platform.artifacts[artifact.ref] = result;
+      platform.readArtifact.mockResolvedValue(result);
+      platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });
+      const app = createSSRApp(FilesWorkspace, {
+        projectRef: "prj_fixture",
+        mode: "ACTIVE",
+        initialArtifactRef: artifact.ref,
+        embedded,
+      });
+      app.use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          messages: { ru: {} },
+          missingWarn: false,
+          fallbackWarn: false,
+        }),
+      );
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/:pathMatch(.*)*", component: { render: () => null } },
+        ],
+      });
+      app.use(router);
+      await router.push("/projects/prj_fixture/files");
+      await router.isReady();
+      const html = await renderToString(app);
+      expect(html).toMatch(
+        new RegExp(
+          `<aside[^>]*tabindex="${embedded ? "0" : "-1"}"[^>]*class="file-details"`,
+        ),
+      );
+      expect(html).toContain(result.fileName);
+      expect(html).not.toContain("files.emptyTitle");
+    },
+  );
+
+  it.each([
+    { embedded: true, editing: false, expected: 1 },
+    { embedded: false, editing: false, expected: 0 },
+    { embedded: true, editing: true, expected: 0 },
+  ])(
+    "переход к вложенному файлу после загрузки без захвата фокуса при обновлениях %j",
+    async ({ embedded, editing, expected }) => {
+      platform.artifacts[artifact.ref] = artifact;
+      platform.readArtifact.mockResolvedValue(artifact);
+      platform.realtimeSnapshot.mockReturnValue({
+        scopeKey: artifact.projectRef,
+      });
+      const state = mount(artifact.ref, embedded);
+      const focus = vi.fn();
+      const scrollIntoView = vi.fn();
+      const panel = {
+        focus,
+        scrollIntoView,
+        ownerDocument: {
+          activeElement: editing ? { closest: () => ({}) } : null,
+        },
+      } as unknown as HTMLElement;
+      state.fileDetails.value = panel;
+      await nextTick();
+      expect(focus).toHaveBeenCalledTimes(expected);
+      expect(scrollIntoView).toHaveBeenCalledTimes(expected);
+      state.fileDetails.value = undefined;
+      await nextTick();
+      state.fileDetails.value = {
+        focus,
+        scrollIntoView,
+        ownerDocument: { activeElement: null },
+      } as unknown as HTMLElement;
+      await nextTick();
+      expect(focus).toHaveBeenCalledTimes(expected);
+      expect(scrollIntoView).toHaveBeenCalledTimes(expected);
+    },
+  );
 
   it("сохраняет ссылку до загрузки списка и читает файл отдельно от первой страницы", async () => {
     vi.useFakeTimers();

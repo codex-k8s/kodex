@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import "@/shared/ui/settings-table.css";
 import { RefreshCw, ShieldCheck, Trash2 } from "@lucide/vue";
 import { nextTick, onBeforeUnmount, onMounted, ref, useId } from "vue";
 import { useI18n } from "vue-i18n";
@@ -62,10 +64,15 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
         <RefreshCw :size="17" aria-hidden="true" />
       </button>
     </header>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="model.load()" />
+    <ProblemNotice
+      v-if="problem"
+      :problem="problem"
+      :on-retry="nextPageToken ? undefined : () => model.load()"
+    />
     <div
       v-if="items.length"
       class="personal-consents__table-wrap"
+      data-settings-list="actions"
       role="region"
       tabindex="0"
       :aria-labelledby="`${id}-title`"
@@ -97,10 +104,10 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
             <td>
               <strong>{{ item.connectionName }}</strong>
             </td>
-            <td>
+            <td :data-label="t('integrationConsents.operation')">
               <code>{{ item.capabilityKey }}</code>
             </td>
-            <td>
+            <td :data-label="t('integrationsRedesign.grantColumns.resource')">
               <details>
                 <summary>
                   {{ t(`integrationConsents.lifetimes.${item.lifetime}`) }}
@@ -111,7 +118,11 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
                 />
               </details>
             </td>
-            <td data-consent-status tabindex="-1">
+            <td
+              :data-label="t('integrationsRedesign.table.state')"
+              data-consent-status
+              tabindex="-1"
+            >
               <StatusBadge
                 :state="item.state"
                 :tone="item.state === 'EXHAUSTED' ? 'warning' : undefined"
@@ -123,7 +134,7 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
                 })
               }}</time>
             </td>
-            <td>
+            <td :data-label="t('integrationConsents.callCount')">
               {{
                 t("integrationConsents.remaining", {
                   used: item.reservedEffects,
@@ -155,15 +166,12 @@ async function revoke(item: IntegrationApprovalConsent, event: MouseEvent) {
       /></span>
       <h3>{{ t("integrationConsents.empty") }}</h3>
     </div>
-    <button
-      v-if="nextPageToken"
-      class="button"
-      type="button"
-      :disabled="loading || !!busyRef"
-      @click="model.load(true)"
-    >
-      {{ t("integrationConsents.more") }}
-    </button>
+    <ScrollLoader
+      :cursor="nextPageToken"
+      :busy="loading || !!busyRef"
+      :failed="!!problem"
+      @load="model.load(true)"
+    />
   </section>
 </template>
 

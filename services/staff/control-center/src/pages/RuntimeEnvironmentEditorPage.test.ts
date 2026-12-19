@@ -7,6 +7,7 @@ import {
   defineComponent,
   h,
   reactive,
+  nextTick,
   ssrContextKey,
   type Ref,
   type SetupContext,
@@ -73,6 +74,7 @@ vi.mock("vue", async (original) => ({
   onBeforeUnmount: (callback: () => void) => cleanup.push(callback),
 }));
 const route = reactive({
+  hash: "",
   params: { projectRef: "project_1", environmentRef: "environment_1" },
   query: {},
 });
@@ -124,6 +126,9 @@ async function editor(localized = false) {
   return (await captureSetupState(RuntimeEnvironmentEditorPage, (app) =>
     app.use(localized ? i18n : createI18n({ legacy: false, locale: "ru" })),
   )) as unknown as {
+    activeSection: Ref<string>;
+    policySection: Ref<string>;
+    compactSection: Ref<string>;
     input: RuntimeEnvironmentInput;
     nameFieldValue: Ref<string>;
     descriptionFieldValue: Ref<string>;
@@ -152,6 +157,7 @@ async function editor(localized = false) {
     loadImagePage(query: string): Promise<AsyncEntityOptionPage>;
     load(): Promise<void>;
     initialize(): Promise<void>;
+    save(): Promise<void>;
     validateDraft(): Promise<void>;
     publish(selected: string[]): Promise<void>;
     preparePublication(): Promise<void>;
@@ -225,6 +231,69 @@ function savedDraft(): RuntimeEnvironmentDraft {
   };
 }
 
+describe("сохранение ресурсов и доступа", () => {
+  beforeEach(() => {
+    runtime.environments = {
+      environment_1: {
+        ref: "environment_1",
+        version: 1,
+        nextActions: ["UPDATE"],
+      },
+    };
+  });
+
+  it("не помечает старый черновик изменённым и сохраняет правила при первой правке", async () => {
+    const state = await editor();
+    const draft = savedDraft();
+    state.applyServerDraft(draft);
+    expect(state.draftDirty.value).toBe(false);
+    expect(state.specification.value.policy).toEqual({
+      ...defaultRuntimeEnvironmentPolicy(),
+      resources: {},
+    });
+    state.input.name = "Другое имя";
+    expect(state.draftDirty.value).toBe(true);
+    draftApi.saveEnvironmentDraft.mockResolvedValueOnce({
+      ...draft,
+      version: 2,
+      specification: state.specification.value,
+    });
+    await state.save();
+    expect(draftApi.saveEnvironmentDraft).toHaveBeenCalledExactlyOnceWith(
+      draft,
+      expect.objectContaining({ policy: state.input.policy }),
+      expect.any(AbortSignal),
+    );
+    expect(state.draftDirty.value).toBe(false);
+  });
+
+  it("передаёт в черновик настройки всех панелей при сохранении из истории", async () => {
+    const state = await editor();
+    const draft = savedDraft();
+    state.applyServerDraft(draft);
+    state.input.policy.managedWorkspace = true;
+    state.input.policy.resources = {
+      workspaceCommands: { mode: "YOLO" },
+      turnSeconds: 86400,
+      cpuRequestMilli: 250,
+    };
+    state.input.policy.webAccess = { mode: "PUBLIC_READ_ONLY", rules: [] };
+    state.compactSection.value = "HISTORY";
+    draftApi.saveEnvironmentDraft.mockResolvedValueOnce({
+      ...draft,
+      version: 2,
+      specification: state.specification.value,
+    });
+    await state.save();
+    expect(draftApi.saveEnvironmentDraft).toHaveBeenCalledExactlyOnceWith(
+      draft,
+      expect.objectContaining({ policy: state.input.policy }),
+      expect.any(AbortSignal),
+    );
+    expect(state.draftDirty.value).toBe(false);
+  });
+});
+
 it("показывает незаполненные обязательные поля нового окружения как подготовку к публикации", async () => {
   route.params.environmentRef = "";
   const state = await editor();
@@ -245,6 +314,61 @@ it("показывает незаполненные обязательные п�
     "description",
   ]);
 });
+
+it("переключает разделы и историю с узкого экрана без потери черновика", async () => {
+  const state = await editor();
+  state.input.name = "Новые настройки";
+  state.compactSection.value = "packages";
+  expect(state.activeSection.value).toBe("POLICY");
+  expect(state.policySection.value).toBe("packages");
+  state.compactSection.value = "HISTORY";
+  expect(state.activeSection.value).toBe("HISTORY");
+  state.activeSection.value = "POLICY";
+  expect(state.compactSection.value).toBe("packages");
+  expect(state.input.name).toBe("Новые настройки");
+  expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
+});
+
+it("при создании окружения история недоступна", async () => {
+  route.params.environmentRef = "";
+  const state = await editor();
+  state.compactSection.value = "HISTORY";
+  expect(state.activeSection.value).toBe("GENERAL");
+});
+
+it.each([
+  { turnSeconds: 8 * 86400 },
+  { cpuRequestMilli: 2800, cpuLimitMilli: 2000 },
+  { memoryRequestMib: 5000, memoryLimitMib: 4096 },
+])(
+  "при ошибке в ресурсах %j возвращает фокус к полю без записи черновика",
+  async (changes) => {
+    route.params.environmentRef = "";
+    const state = await editor();
+    const focus = vi.fn();
+    const group = { open: false };
+    vi.stubGlobal("document", {
+      getElementById: () => ({
+        querySelector: () => ({
+          querySelector: () => ({
+            focus,
+            scrollIntoView: vi.fn(),
+            closest: () => group,
+          }),
+        }),
+      }),
+    });
+    Object.assign(state.input.policy.resources, changes);
+    await state.save();
+    expect(state.activeSection.value).toBe("POLICY");
+    expect(state.policySection.value).toBe(
+      "turnSeconds" in changes ? "timeouts" : "resources",
+    );
+    expect(group.open).toBe(true);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
+  },
+);
 
 describe("ошибка страницы после повторного чтения", () => {
   const oldProblem = () =>
@@ -304,6 +428,39 @@ describe("ошибка страницы после повторного чтен
       recipeName: "Образ",
     });
   });
+  it("открывает сроки по ссылке в том же окружении и сохраняет незаписанные поля", async () => {
+    const focus = vi.fn();
+    const scrollIntoView = vi.fn();
+    const revealTab = vi.fn();
+    vi.stubGlobal("document", {
+      getElementById: () => ({
+        scrollIntoView: revealTab,
+        querySelector: () => ({ focus, scrollIntoView }),
+      }),
+    });
+    const state = mountedEditor();
+    await state.initialize();
+    runtime.loadEnvironment.mockClear();
+    state.input.name = "Несохранённое имя";
+    try {
+      route.hash = "#timeouts";
+      await nextTick();
+      await nextTick();
+      expect(state.activeSection.value).toBe("POLICY");
+      expect(state.compactSection.value).toBe("timeouts");
+      expect(focus).toHaveBeenCalledTimes(1);
+      expect(revealTab).toHaveBeenCalledWith({
+        block: "nearest",
+        inline: "nearest",
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(runtime.loadEnvironment).not.toHaveBeenCalled();
+      expect(state.input.name).toBe("Несохранённое имя");
+    } finally {
+      route.hash = "";
+    }
+  });
+
   it.each(["load", "initialize"] as const)(
     "успешный текущий %s очищает прежний UNKNOWN",
     async (action) => {
@@ -467,6 +624,7 @@ describe("проверка черновика после свежего SSO", ()
       version: 2,
     });
     await state.validateDraft();
+    expect(state.reauthRestored.value).toBe(false);
     expect(draftApi.transitionEnvironmentDraft).toHaveBeenCalledTimes(1);
     expect(state.serverDraft.value?.state).toBe("VALID");
   });
@@ -712,9 +870,9 @@ describe("компактная шапка редактора окружения"
     expect(/\.revision-summary\s*{[^}]*flex-wrap: wrap;/.test(source)).toBe(
       true,
     );
-    expect(source.includes("max-height: min(560px, calc(100vh - 270px))")).toBe(
-      true,
-    );
+    expect(
+      source.includes("max-height: max(220px, calc(100dvh - 350px))"),
+    ).toBe(true);
   });
 });
 

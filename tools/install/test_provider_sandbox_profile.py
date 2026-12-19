@@ -68,6 +68,129 @@ class Tests(unittest.TestCase):
         values.extend([new, dict(apiVersion='apps/v1', kind='Deployment', metadata=dict(name='image-admission-controller', namespace='kodex-system', labels={'app.kubernetes.io/part-of': 'kodex'}), spec=dict(template=dict(spec=dict(containers=[dict(name='image-admission-controller', env=[dict(name='IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP', value=new['metadata']['name'])])]))))])
         return values, new
 
+    def contract_transition(self, references):
+        resources = fixture()
+        old = resources[0]
+        old['metadata']['labels']['kodex.dev/owner-intent'] = 'true'
+        old['data'].update(policyRevision='25', roleRuntimeContractRevision='5', roleRuntimeContractSHA256='1'*64,
+                           trustedRoleBaseDigest='sha256:'+'a'*64)
+
+        def seal(policy):
+            data = policy['data']
+            data['policySHA256'] = profile.digest({k: v for k, v in data.items()
+                                                   if k not in ('policySHA256', 'orchestrationRevision')})
+            return profile.SOURCE + '-' + data['policySHA256'][:32]
+
+        seal(old)
+        previous, new = self.changed_policy(profile.PROFILE, resources)
+        previous[0]['metadata']['name'] = seal(previous[0])
+        new['data'].update(policyRevision='26', roleRuntimeContractSHA256='2'*64, trustedRoleBaseDigest='sha256:'+'f'*64)
+        new['metadata']['name'] = seal(new)
+        previous[-1]['spec']['template']['spec']['containers'][0]['env'][0]['value'] = new['metadata']['name']
+        historical = copy.deepcopy(old)
+        historical['data']['policyRevision'] = '1'
+        seal(historical)
+        historical['metadata']['name'] = profile.SOURCE
+        previous.append(historical)
+        app = previous[1]['spec']['template']['spec']['containers'][0]
+        app['env'].extend([{'name': profile.IMAGE_PREPARATION_ENV, 'value': 'true'},
+                           {'name': profile.DEFAULT_RUNNER_ENV, 'valueFrom': {'configMapKeyRef': {
+                               'name': previous[0]['metadata']['name'], 'key': 'nodeReadbackImage'}}}])
+        for suffix, key in [('REVISION', 'roleRuntimeContractRevision'), ('SHA256', 'roleRuntimeContractSHA256')]:
+            entry = {'name': 'RUNTIME_CONTROLLER_ROLE_RUNTIME_CONTRACT_' + suffix}
+            if references:
+                entry['valueFrom'] = {'configMapKeyRef': {'name': historical['metadata']['name'], 'key': key}}
+            else:
+                entry['value'] = old['data'][key]
+            app['env'].append(entry)
+        return previous, new
+
+    def test_runner_contract_moves_in_sandbox_without_changing_projection_or_history(self):
+        for references in (True, False):
+            with self.subTest(references=references):
+                previous, new = self.contract_transition(references)
+                initial = copy.deepcopy(previous)
+                desired = profile.reconcile_policy(previous)
+                projection, binding, controller = profile.transition(previous, desired, reconcile=True)
+                self.assertEqual(previous, initial)
+                self.assertEqual(profile.reconcile_policy(desired), desired)
+                self.assertNotIn('roleRuntimeContractSHA256', projection['data'])
+                self.assertEqual(binding['spec']['validationActions'], ['Deny'])
+                self.assertEqual(controller['spec']['template']['spec']['containers'][0]['env'][-3]
+                                 ['valueFrom']['configMapKeyRef']['name'], new['metadata']['name'])
+                env = controller['spec']['template']['spec']['containers'][0]['env'][-2:]
+                if references:
+                    self.assertEqual([entry['valueFrom']['configMapKeyRef'] for entry in env],
+                                     [{'name': new['metadata']['name'], 'key': key}
+                                      for key in ('roleRuntimeContractRevision', 'roleRuntimeContractSHA256')])
+                else:
+                    self.assertEqual([entry['value'] for entry in env], ['5', '2'*64])
+                self.assertIn(previous[-1], desired)
+                env[-1]['name'] = 'UNRELATED'
+                with self.assertRaises(Rejected):
+                    profile.transition(previous, desired, reconcile=True)
+
+    def test_runner_contract_rejects_ambiguous_mixed_or_forged_predecessors(self):
+        for fault in ('missing', 'duplicate', 'optional', 'wrong-key', 'secret', 'mixed', 'foreign',
+                      'mutable', 'owner', 'stale', 'literal', 'unrelated-image', 'wrong-revision'):
+            with self.subTest(fault=fault), self.assertRaises(Rejected):
+                previous, new = self.contract_transition(fault != 'literal')
+                env = previous[1]['spec']['template']['spec']['containers'][0]['env']
+                if fault == 'missing':
+                    env.pop()
+                elif fault == 'duplicate':
+                    env.append(copy.deepcopy(env[-1]))
+                elif fault == 'optional':
+                    env[-1]['valueFrom']['configMapKeyRef']['optional'] = True
+                elif fault == 'wrong-key':
+                    env[-1]['valueFrom']['configMapKeyRef']['key'] = 'policySHA256'
+                elif fault == 'secret':
+                    env[-1]['valueFrom'] = {'secretKeyRef': {'name': 'foreign', 'key': 'digest'}}
+                elif fault == 'mixed':
+                    env[-1] = {'name': env[-1]['name'], 'value': '1'*64}
+                elif fault == 'foreign':
+                    env[-1]['valueFrom']['configMapKeyRef']['name'] = previous[0]['metadata']['name']
+                elif fault == 'mutable':
+                    previous[-1]['immutable'] = False
+                elif fault == 'owner':
+                    previous[-1]['metadata']['labels'].pop('kodex.dev/owner-intent')
+                elif fault == 'stale':
+                    previous[-1]['data']['roleRuntimeContractSHA256'] = '3'*64
+                elif fault == 'literal':
+                    env[-1]['value'] = '9'*64
+                else:
+                    if fault == 'unrelated-image':
+                        new['data']['trustedRoleBaseDigest'] = 'sha256:'+'a'*64
+                    else:
+                        new['data']['roleRuntimeContractRevision'] = '6'
+                    profile.align_runner_contract(previous, previous[1], previous[0], new)
+                    continue
+                profile.reconcile_policy(previous)
+
+    def test_default_and_contract_move_together_for_enabled_and_disabled_preparation(self):
+        for enabled in ('false', 'true'):
+            for literal in (True, False):
+                with self.subTest(enabled=enabled, literal=literal):
+                    previous, new = self.contract_transition(not literal)
+                    env = previous[1]['spec']['template']['spec']['containers'][0]['env']
+                    env[-4]['value'] = enabled
+                    if literal:
+                        env[-3] = {'name': profile.DEFAULT_RUNNER_ENV, 'value': previous[0]['data']['nodeReadbackImage']}
+                    desired = profile.reconcile_policy(previous)
+                    _, _, controller = profile.transition(previous, desired, reconcile=True)
+                    after = controller['spec']['template']['spec']['containers'][0]['env']
+                    self.assertEqual(after[-4]['value'], enabled)
+                    if literal:
+                        self.assertEqual(after[-3]['value'], new['data']['nodeReadbackImage'])
+                        self.assertEqual(after[-1]['value'], new['data']['roleRuntimeContractSHA256'])
+                        env[-3]['value'] = new['data']['nodeReadbackImage']
+                    else:
+                        self.assertEqual([entry['valueFrom']['configMapKeyRef']['name'] for entry in after[-3:]],
+                                         [new['metadata']['name']]*3)
+                        env[-3]['valueFrom']['configMapKeyRef']['name'] = profile.SOURCE
+                    with self.assertRaises(Rejected):
+                        profile.reconcile_policy(previous)
+
     def test_policy_reconciliation_preserves_profile_and_all_unrelated_resources(self):
         for configured_profile in ('', profile.PROFILE):
             for binding_moved in (False, True):

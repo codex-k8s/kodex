@@ -24,10 +24,14 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { useRoute, useRouter } from "vue-router";
 import { environmentImageRevision } from "@/features/runtime/environment-image-editor-link";
 
+import WorkspaceCatalogEditor from "./WorkspaceCatalogEditor.vue";
+import RoleImageSourceLayers from "@/features/role-images/RoleImageSourceLayers.vue";
 import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfileEditor.vue";
+import { revisionSource } from "./source-layers";
 import RoleImageLineage from "./RoleImageLineage.vue";
 import RoleImageAdmissionFailureNotice from "./RoleImageAdmissionFailureNotice.vue";
 import RoleImageAdmissionRejectionNotice from "./RoleImageAdmissionRejectionNotice.vue";
@@ -84,6 +88,7 @@ const resourceScope = computed<RoleImageResourceScope>(() => {
 const scopeKey = computed(() => roleImageScopeKey(resourceScope.value));
 const catalogPath = computed(() => roleImageCatalogPath(resourceScope.value));
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const localizeServerMessage = useServerMessage();
 const router = useRouter();
 const route = useRoute();
@@ -106,6 +111,7 @@ const programSelection = ref<{
   tools: RoleImageRecipe["declaredTools"];
 }>();
 const buildsExpanded = ref(false);
+const reusedVersion = ref<number>();
 const revisionsExpanded = ref(false);
 const revisionRoot = ref<HTMLElement>();
 const revisionSentinel = ref<HTMLElement>();
@@ -118,7 +124,7 @@ function toggleBuildSource(ref: string, event: Event): void {
   else openedBuildSources.value.delete(ref);
 }
 const confirmationAction = ref<"ARCHIVE" | "RESTORE">();
-const buildConfirmationPending = ref(false);
+const promotionPending = ref(false);
 const copyOpen = ref(false);
 const copySource = computed(() =>
   recipe.value && !props.organizationScope
@@ -180,9 +186,12 @@ const artifact = computed(() =>
   props.recipeRef ? store.artifacts[props.recipeRef] : undefined,
 );
 const currentArtifact = computed(() =>
-  currentBuild.value?.recipeGeneration === recipe.value?.generation &&
-  artifact.value?.buildRef === currentBuild.value?.ref &&
-  artifact.value?.recipeGeneration === currentBuild.value?.recipeGeneration
+  currentBuild.value?.stage === "COMPLETED" &&
+  currentBuild.value.recipeRef === recipe.value?.ref &&
+  currentBuild.value.recipeGeneration === recipe.value.generation &&
+  artifact.value?.recipeRef === recipe.value.ref &&
+  artifact.value.buildRef === currentBuild.value.ref &&
+  artifact.value.recipeGeneration === currentBuild.value.recipeGeneration
     ? artifact.value
     : undefined,
 );
@@ -219,6 +228,25 @@ const rejectedWithScannerEvidence = computed(
 const revisions = computed(() =>
   props.recipeRef ? (store.revisions[props.recipeRef] ?? []) : [],
 );
+const revisionSources = computed(
+  () =>
+    new Map(
+      revisions.value.map((revision) => [
+        revision.ref,
+        revisionSource(revision, builds.value),
+      ]),
+    ),
+);
+const currentSource = computed(() => {
+  const build = currentBuild.value;
+  return build?.sourceAvailable &&
+    build.recipeRef === recipe.value?.ref &&
+    build.recipeGeneration === recipe.value.generation &&
+    build.dockerfile === dockerfile.value &&
+    recipe.value.environment.environmentKey === environmentKey.value
+    ? build.generatedDockerfile
+    : undefined;
+});
 const revisionPageSize = useAdaptiveCursorPageSize({
   container: revisionRoot,
   itemSelector: ".revision-row",
@@ -229,11 +257,15 @@ const revisionPageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 useCursorInfiniteScroll({
+  cursor: () => recipe.value && store.revisionNextPageToken[recipe.value.ref],
+  contextKey: () => recipe.value?.ref ?? "",
   root: revisionRoot,
   sentinel: revisionSentinel,
   enabled: () =>
+    !store.problem &&
     Boolean(recipe.value && store.revisionNextPageToken[recipe.value.ref]) &&
-    !store.loadingDetail,
+    !store.loadingDetail &&
+    !store.loadingMoreRevisions,
   loadMore: () =>
     recipe.value &&
     store.loadMoreRevisions(
@@ -242,44 +274,65 @@ useCursorInfiniteScroll({
       revisionPageSize.value,
     ),
 });
-const promotionReceipt = computed(() =>
-  props.recipeRef ? store.promotionReceipts[props.recipeRef] : undefined,
-);
-const promotionEvidenceState = computed(() => {
-  if (recipe.value?.promotedImageReady)
-    return artifact.value?.promotionState ?? "PROMOTED";
-  return promotionReceipt.value?.state;
+const promotionReceipt = computed(() => {
+  const current = currentArtifact.value;
+  if (!current) return;
+  const receipt = store.promotionReceipts[current.recipeRef];
+  return receipt?.imageArtifactRef === current.ref &&
+    receipt.recipeRef === current.recipeRef &&
+    receipt.provenanceSha256 === current.provenanceSha256 &&
+    receipt.manifestDigest === current.manifestDigest
+    ? receipt
+    : undefined;
 });
 const promotionVisualState = computed(() => {
+  const current = currentArtifact.value;
   if (admissionFailure.value) return "FAILED";
   if (
-    currentArtifact.value?.admissionVerdict === "REJECTED" ||
-    currentArtifact.value?.promotionState === "REJECTED"
+    current?.admissionVerdict === "REJECTED" ||
+    current?.promotionState === "REJECTED"
   )
     return "REJECTED";
-  if (recipe.value?.promotedImageReady) return "PROMOTED";
-  if (promotionReceipt.value?.state === "PROMOTING") return "RUNNING";
-  return promotionReceipt.value?.state ?? "PENDING";
+  if (current?.admissionVerdict !== "ACCEPTED") return "PENDING";
+  if (
+    recipe.value?.promotedImageReady &&
+    recipe.value.activeImageArtifactRef === current.ref
+  )
+    return "PROMOTED";
+  const receipt = promotionReceipt.value;
+  if (receipt?.state === "FAILED") return "FAILED";
+  if (
+    receipt?.state === "PROMOTING" ||
+    receipt?.state === "PROMOTED" ||
+    current.promotionState === "CLAIMED" ||
+    current.promotionState === "AUTHORIZED"
+  )
+    return "PROMOTING";
+  if (current.promotionRequested || receipt?.state === "QUEUED")
+    return current.promotionState === "PROMOTED" ? "PROMOTING" : "QUEUED";
+  return "PENDING";
+});
+const promotionLabel = computed(() => {
+  if (admissionFailure.value) return t("roleImages.promotionBlockedByFailure");
+  if (promotionVisualState.value === "REJECTED")
+    return t("roleImages.promotionBlockedByAdmission");
+  if (promotionVisualState.value !== "PENDING")
+    return t(`states.${promotionVisualState.value}`);
+  if (currentArtifact.value?.admissionVerdict === "ACCEPTED")
+    return t("roleImages.awaitingPromotion");
+  return undefined;
 });
 const summaryStatus = computed<{ state: string; label?: string }>(() => {
   if (!recipe.value) return { state: "PENDING" };
   if (admissionFailure.value)
     return { state: "FAILED", label: t("roleImages.admissionFailed") };
   const state = roleImageState(recipe.value, currentBuild.value);
-  if (state === "PROMOTED") return { state, label: t("roleImages.promoted") };
-  if (state !== "COMPLETED") return { state };
-  if (!currentArtifact.value)
-    return { state: "PENDING", label: t("roleImages.awaitingAdmission") };
-  if (currentArtifact.value.admissionVerdict === "REJECTED")
+  if (state !== "COMPLETED" && state !== "PROMOTED") return { state };
+  if (currentArtifact.value?.admissionVerdict === "REJECTED")
     return { state: "REJECTED", label: t("roleImages.admissionRejected") };
-  if (currentArtifact.value.admissionVerdict !== "ACCEPTED")
+  if (currentArtifact.value?.admissionVerdict !== "ACCEPTED")
     return { state: "PENDING", label: t("roleImages.awaitingAdmission") };
-  if (promotionReceipt.value?.imageArtifactRef === currentArtifact.value.ref) {
-    if (promotionReceipt.value.state === "FAILED") return { state: "FAILED" };
-    if (promotionReceipt.value.state === "PROMOTING")
-      return { state: "PROMOTING" };
-  }
-  return { state: "PENDING", label: t("roleImages.awaitingPromotion") };
+  return { state: promotionVisualState.value, label: promotionLabel.value };
 });
 const dependencies = computed(() =>
   props.recipeRef ? (store.dependencies[props.recipeRef] ?? []) : [],
@@ -332,7 +385,6 @@ const requestBuildBlocked = computed(
   () =>
     store.mutating ||
     hasLocalChanges.value ||
-    buildConfirmationPending.value ||
     Boolean(currentBuild.value && buildIsActive(currentBuild.value)),
 );
 const canSave = computed(
@@ -452,6 +504,10 @@ function clearDraft(): void {
   dockerfile.value = "";
   diffOpen.value = false;
   openedBuildSources.value.clear();
+  buildsExpanded.value = false;
+  revisionsExpanded.value = false;
+  copyOpen.value = false;
+  confirmationAction.value = undefined;
   templateConfirmationPending.value = false;
   programSelection.value = undefined;
 }
@@ -627,59 +683,30 @@ async function runCommand(
 ): Promise<void> {
   if (!recipe.value || store.mutating || hasLocalChanges.value) return;
   try {
-    await store.command(resourceScope.value, recipe.value, action);
+    const context = contextGeneration;
+    reusedVersion.value = undefined;
+    const receipt = await store.command(
+      resourceScope.value,
+      recipe.value,
+      action,
+    );
+    if (!contextIsCurrent(context)) return;
+    if (action === "REQUEST_BUILD" && receipt.reused) {
+      reusedVersion.value = receipt.recipe.version;
+    }
     confirmationAction.value = undefined;
   } catch {
     // Store сохраняет нормализованную problem-модель для видимого состояния.
   }
 }
 
-function buildRequestRecipe() {
-  const current = recipe.value;
-  return !disposed &&
-    current &&
-    canRequestBuild(current) &&
-    !requestBuildBlocked.value
-    ? current
-    : undefined;
-}
-
 async function requestBuild(): Promise<void> {
-  const current = buildRequestRecipe();
-  if (!current) return;
-  const previous = currentBuild.value;
-  const expected = {
-    scopeKey: scopeKey.value,
-    recipeRef: current.ref,
-    recipeVersion: current.version,
-    generation: current.generation,
-    buildRef: previous?.ref,
-    buildVersion: previous?.version,
-  };
-  if (previous) {
-    buildConfirmationPending.value = true;
-    let confirmed = false;
-    try {
-      confirmed = await requestConfirmation({
-        title: t("roleImages.rebuild"),
-        message: t("roleImages.rebuildConfirm"),
-        confirmLabel: t("roleImages.rebuild"),
-        tone: "primary",
-      });
-    } finally {
-      buildConfirmationPending.value = false;
-    }
-    if (!confirmed) return;
-  }
-  const fresh = buildRequestRecipe();
+  const current = recipe.value;
   if (
-    !fresh ||
-    scopeKey.value !== expected.scopeKey ||
-    fresh.ref !== expected.recipeRef ||
-    fresh.version !== expected.recipeVersion ||
-    fresh.generation !== expected.generation ||
-    currentBuild.value?.ref !== expected.buildRef ||
-    currentBuild.value?.version !== expected.buildVersion
+    disposed ||
+    !current ||
+    !canRequestBuild(current) ||
+    requestBuildBlocked.value
   )
     return;
   await runCommand("REQUEST_BUILD");
@@ -718,20 +745,76 @@ async function confirmLifecycle(): Promise<void> {
   await runCommand(confirmationAction.value);
 }
 
-async function promote(): Promise<void> {
+const promotionTarget = computed(() => {
+  const current = recipe.value;
+  const build = currentBuild.value;
+  const candidate = currentArtifact.value;
   if (
-    admissionFailure.value ||
-    !recipe.value ||
-    !artifact.value ||
-    store.mutating ||
-    hasLocalChanges.value
+    !current ||
+    !build ||
+    !candidate ||
+    current.state !== "ACTIVE" ||
+    promotionVisualState.value !== "PENDING" ||
+    candidate.promotionState !== "PENDING" ||
+    !canPromoteRoleImage(current, candidate)
   )
     return;
-  if (!canPromoteRoleImage(recipe.value, artifact.value)) return;
+  // Снимок значений сохраняется и при обновлении объекта на месте.
+  const key = JSON.stringify([
+    scopeKey.value,
+    current.ref,
+    current.version,
+    current.generation,
+    build.ref,
+    build.version,
+    build.attempt,
+    candidate.ref,
+    candidate.version,
+    candidate.manifestDigest,
+    candidate.provenanceSha256,
+  ]);
+  return { current, build, candidate, key };
+});
+const promotionBlocked = computed(
+  () => store.mutating || store.loadingDetail || hasLocalChanges.value,
+);
+
+function availablePromotion() {
+  if (disposed || promotionBlocked.value) return;
+  return promotionTarget.value;
+}
+
+async function promote(): Promise<void> {
+  const target = availablePromotion();
+  if (!target || promotionPending.value) return;
+  const context = contextGeneration;
+  promotionPending.value = true;
   try {
-    await store.promote(resourceScope.value, recipe.value, artifact.value);
+    const action = t("assistant.roleImageBuild.promote");
+    const confirmed = await requestConfirmation({
+      title: action,
+      message: [
+        recipeDisplayName.value,
+        t("roleImages.generationLabel", {
+          generation: target.current.generation,
+        }) +
+          " · " +
+          t("roleImages.attempt", { attempt: target.build.attempt }),
+        t("assistant.roleImageBuild.buildRef") + " " + target.build.ref,
+        "",
+        t("assistant.roleImageBuild.promoteConfirm"),
+      ].join("\n"),
+      confirmLabel: action,
+      tone: "primary",
+    });
+    const fresh = availablePromotion();
+    if (!confirmed || !contextIsCurrent(context) || fresh?.key !== target.key)
+      return;
+    await store.promote(resourceScope.value, fresh.current, fresh.candidate);
   } catch {
     // Store сохраняет нормализованную problem-модель для видимого состояния.
+  } finally {
+    promotionPending.value = false;
   }
 }
 
@@ -748,7 +831,7 @@ watch(
     if (visible) sync();
     else dockerfile.value = "";
     diffOpen.value = false;
-    openedBuildSources.value.clear();
+    if (!visible) openedBuildSources.value.clear();
   },
   { flush: "sync" },
 );
@@ -756,6 +839,7 @@ watch(
   () => [scopeKey.value, props.recipeRef],
   () => {
     contextGeneration += 1;
+    reusedVersion.value = undefined;
     clearDraft();
     void load();
   },
@@ -814,6 +898,14 @@ onBeforeUnmount(() => {
             <span class="eyebrow">{{ entityLabel }}</span>
             <h2>{{ recipeDisplayName }}</h2>
             <p>{{ roleLabel }}</p>
+            <p
+              v-if="
+                recipe && reusedVersion === recipe.version && !store.problem
+              "
+              role="status"
+            >
+              {{ t("roleImages.buildReused") }}
+            </p>
           </div>
         </div>
         <StatusBadge
@@ -867,6 +959,7 @@ onBeforeUnmount(() => {
             class="button button--primary"
             type="button"
             :disabled="requestBuildBlocked"
+            :title="currentBuild ? t('roleImages.rebuildHint') : undefined"
             @click="requestBuild"
           >
             <Hammer :size="16" aria-hidden="true" />
@@ -909,14 +1002,14 @@ onBeforeUnmount(() => {
             {{ t("roleImages.restoreAndBuild") }}
           </button>
           <button
-            v-if="!admissionFailure && canPromoteRoleImage(recipe, artifact)"
+            v-if="promotionTarget"
             class="button button--primary"
             type="button"
-            :disabled="store.mutating || hasLocalChanges"
+            :disabled="promotionPending || promotionBlocked"
             @click="promote"
           >
             <PackageCheck :size="16" aria-hidden="true" />
-            {{ t("roleImages.promotion") }}
+            {{ t("assistant.roleImageBuild.promote") }}
           </button>
         </div>
       </section>
@@ -976,20 +1069,22 @@ onBeforeUnmount(() => {
           <ShieldCheck :size="18" aria-hidden="true" />
           <div>
             <span>{{ t("roleImages.admissionVerdict") }}</span>
-            <small v-if="artifact">{{ artifact.manifestDigest }}</small>
+            <small v-if="currentArtifact">{{
+              currentArtifact.manifestDigest
+            }}</small>
           </div>
           <StatusBadge
             :state="
               admissionFailure
                 ? 'FAILED'
-                : (artifact?.admissionVerdict ?? 'PENDING')
+                : (currentArtifact?.admissionVerdict ?? 'PENDING')
             "
             :label="
               admissionFailure
                 ? t('roleImages.admissionFailed')
-                : artifact?.admissionVerdict === 'ACCEPTED'
+                : currentArtifact?.admissionVerdict === 'ACCEPTED'
                   ? t('states.APPROVED')
-                  : artifact?.admissionVerdict === 'REJECTED'
+                  : currentArtifact?.admissionVerdict === 'REJECTED'
                     ? t('states.REJECTED')
                     : t('states.PENDING')
             "
@@ -999,20 +1094,16 @@ onBeforeUnmount(() => {
           <PackageCheck :size="18" aria-hidden="true" />
           <div>
             <span>{{ t("roleImages.promotion") }}</span>
-            <small v-if="recipe.promotedImageReference">
+            <small
+              v-if="
+                promotionVisualState === 'PROMOTED' &&
+                recipe.promotedImageReference
+              "
+            >
               {{ recipe.promotedImageReference }}
             </small>
           </div>
-          <StatusBadge
-            :state="promotionVisualState"
-            :label="
-              admissionFailure
-                ? t('roleImages.promotionBlockedByFailure')
-                : promotionVisualState === 'REJECTED'
-                  ? t('roleImages.promotionBlockedByAdmission')
-                  : undefined
-            "
-          />
+          <StatusBadge :state="promotionVisualState" :label="promotionLabel" />
         </article>
       </section>
 
@@ -1142,6 +1233,13 @@ onBeforeUnmount(() => {
                 <small>{{ t("roleImages.buildBaseHelp") }}</small>
               </label>
             </div>
+            <WorkspaceCatalogEditor
+              v-if="
+                sourceVisible &&
+                (!recipe || recipe.nextActions.includes('UPDATE'))
+              "
+              :key="JSON.stringify([scopeKey, recipeRef, environmentKey])"
+            />
             <button
               v-if="
                 sourceVisible &&
@@ -1159,16 +1257,27 @@ onBeforeUnmount(() => {
             >
               {{ t("roleImages.applyDockerfileTemplate") }}
             </button>
-            <RoleImageDockerfileEditor
+            <RoleImageSourceLayers
               v-if="sourceVisible"
-              v-model="dockerfile"
-              :label="t('roleImages.dockerfile')"
-              :validation-messages="dockerfileMessages"
-              :readonly="
-                store.mutating ||
-                (!!recipe && !recipe.nextActions.includes('UPDATE'))
+              :source="dockerfile"
+              :environments="store.environments"
+              :system-base="
+                recipe?.environment.environmentKey === 'system-base' &&
+                !recipe.nextActions.includes('UPDATE') &&
+                recipe.environment.dockerfile === dockerfile
               "
-            />
+              :generated="currentSource"
+              :preview="!historicalDockerfileBase"
+            >
+              <RoleImageDockerfileEditor
+                v-model="dockerfile"
+                :label="t('roleImages.dockerfile')"
+                :validation-messages="dockerfileMessages"
+                :readonly="
+                  store.mutating ||
+                  (!!recipe && !recipe.nextActions.includes('UPDATE'))
+                "
+            /></RoleImageSourceLayers>
             <p v-else class="source-unavailable">
               {{ t("roleImages.sourceUnavailable") }}
             </p>
@@ -1298,12 +1407,27 @@ onBeforeUnmount(() => {
                 </div>
                 <span>{{ build.progressPercent }}%</span>
                 <StatusBadge :state="build.stage" />
-                <p v-if="build.diagnosticSummary" class="build-diagnostic">
-                  {{ build.diagnosticSummary }}
-                  <code v-if="build.diagnosticCode">
-                    {{ build.diagnosticCode }}
-                  </code>
+                <p
+                  v-if="build.safeErrorCode || build.diagnosticSummary"
+                  class="build-diagnostic"
+                >
+                  {{
+                    problemMessage(
+                      build.safeErrorCode ?? "",
+                      "errors.buildFailed",
+                    )
+                  }}
                 </p>
+                <details
+                  v-if="build.diagnosticSummary"
+                  class="build-diagnostic"
+                >
+                  <summary>{{ t("roleImages.technicalDetails") }}</summary>
+                  {{ build.diagnosticSummary }}
+                  <code v-if="build.diagnosticCode">{{
+                    build.diagnosticCode
+                  }}</code>
+                </details>
                 <button
                   v-if="
                     ['FAILED', 'EXPIRED', 'DEAD_LETTER'].includes(build.stage)
@@ -1320,6 +1444,7 @@ onBeforeUnmount(() => {
                     typeof build.dockerfile === 'string'
                   "
                   class="build-source"
+                  :open="openedBuildSources.has(build.ref)"
                   @toggle="toggleBuildSource(build.ref, $event)"
                 >
                   <summary>
@@ -1334,17 +1459,17 @@ onBeforeUnmount(() => {
                     {{ t("roleImages.configuration") }}:
                     {{ build.configurationRevisionRef }}
                   </p>
-                  <CodeEditor
+                  <RoleImageSourceLayers
                     v-if="openedBuildSources.has(build.ref)"
-                    :model-value="build.dockerfile"
-                    :label="t('roleImages.sourceTitle')"
-                    language="dockerfile"
-                    readonly
+                    :source="build.dockerfile"
+                    :environments="store.environments"
+                    :separate-platform="!!build.generatedDockerfile"
                   />
                 </details>
                 <details
                   v-if="build.sourceAvailable && build.generatedDockerfile"
                   class="build-source"
+                  :open="openedBuildSources.has(`${build.ref}:generated`)"
                   @toggle="toggleBuildSource(`${build.ref}:generated`, $event)"
                 >
                   <summary>
@@ -1435,8 +1560,34 @@ onBeforeUnmount(() => {
                     }
                   "
                 >
-                  {{ t("roleImages.viewDeclaredTools") }}
+                  {{ t("roleImages.revisionTools") }}
                 </button>
+                <details
+                  v-if="
+                    sourceVisible &&
+                    revisionSources.get(revision.ref)?.dockerfile
+                  "
+                  class="build-source"
+                  :open="openedBuildSources.has('revision:' + revision.ref)"
+                  @toggle="
+                    toggleBuildSource('revision:' + revision.ref, $event)
+                  "
+                >
+                  <summary>{{ t("roleImages.sourceTitle") }}</summary>
+                  <RoleImageSourceLayers
+                    v-if="openedBuildSources.has('revision:' + revision.ref)"
+                    :source="
+                      revisionSources.get(revision.ref)?.dockerfile ?? ''
+                    "
+                    :environments="store.environments"
+                    :generated="
+                      revisionSources.get(revision.ref)?.generatedDockerfile
+                    "
+                  />
+                </details>
+                <small v-else-if="sourceVisible" class="build-source">{{
+                  t("roleImages.revisionSourceMissing")
+                }}</small>
               </article>
               <div
                 v-if="store.revisionNextPageToken[recipe.ref]"
@@ -1463,13 +1614,7 @@ onBeforeUnmount(() => {
               <div>
                 <dt>{{ t("roleImages.promotion") }}</dt>
                 <dd>
-                  {{
-                    admissionRejected
-                      ? t("roleImages.promotionBlockedByAdmission")
-                      : recipe?.promotedImageReady
-                        ? t("roleImages.promoted")
-                        : t("roleImages.notPromoted")
-                  }}
+                  {{ promotionLabel ?? t("roleImages.notPromoted") }}
                 </dd>
               </div>
               <div>
@@ -1535,8 +1680,9 @@ onBeforeUnmount(() => {
               </dl>
             </details>
             <StatusBadge
-              v-if="promotionEvidenceState"
-              :state="promotionEvidenceState"
+              v-if="promotionLabel"
+              :state="promotionVisualState"
+              :label="promotionLabel"
             />
             <p v-else>{{ t("roleImages.noPromotedArtifact") }}</p>
           </section>
@@ -2046,6 +2192,8 @@ onBeforeUnmount(() => {
   white-space: normal;
 }
 .build-history__scroll--revisions {
+  container: revision-list / inline-size;
+  min-width: 0;
   max-height: 528px;
 }
 .build-history--expanded .build-history__scroll {
@@ -2055,16 +2203,44 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 3px;
 }
-.revision-row code {
+.revision-row > * {
+  min-width: 0;
+}
+.revision-row > code {
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.76rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.revision-row small,
-.revision-row span {
+.revision-row > small,
+.revision-row > div > span {
   color: var(--text-secondary);
+}
+/* Ширина истории зависит и от боковых панелей. Длинный хеш получает отдельную строку. */
+@container revision-list (max-width: 720px) {
+  .revision-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+  .revision-row > code {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .revision-row > .status-badge {
+    grid-area: 1 / 2;
+    justify-self: end;
+    max-width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .revision-row > .revision-programs {
+    justify-self: end;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .empty-section {
   padding: 28px;
@@ -2190,9 +2366,6 @@ onBeforeUnmount(() => {
   .build-progress {
     grid-column: 1 / -1;
     grid-row: 2;
-  }
-  .revision-row {
-    grid-template-columns: minmax(0, 1fr) auto;
   }
   .save-boundary {
     align-items: stretch;

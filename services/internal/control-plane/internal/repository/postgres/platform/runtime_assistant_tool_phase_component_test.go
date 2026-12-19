@@ -115,6 +115,49 @@ func TestRuntimeAssistantRecordToolCallPhaseComponent(t *testing.T) {
 	}
 	execute := newComponentCommandExecutor(t, ctx, service, "tool-phase-")
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Tool phase project", Language: "en"}).Project
+	t.Run("search_receipt_current_visibility", func(t *testing.T) {
+		resolved, err := r.ResolvePrincipal(ctx, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := r.resolveScope(ctx, resolved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := tx.Rollback(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+		row := fmt.Sprintf(`{"kind":"PROJECT","ref":"%s","project_ref":"%s","title":"Sample"}`, project.Ref, project.Ref)
+		receipt := `{"items":[` + row + `]}`
+		for _, test := range []struct {
+			response           string
+			initiator, visible bool
+		}{
+			{receipt, true, true},
+			{receipt, false, false},
+			{`{"items":[` + row + `,{"kind":"PROJECT","ref":"prj_missing_search_result","project_ref":"prj_missing_search_result"}]}`, true, false},
+			{`{"items":[{"kind":"SECRET","ref":"hidden"}]}`, true, false},
+			{`{"results":{"PROJECT":1}}`, true, true},
+			{`{"items":[`, true, false},
+		} {
+			params := map[string]any{}
+			runtimecontract.AddUserActivity(params, map[string]any{"request": "{}", "response": test.response}, 4096)
+			tool := &entity.RunToolCall{Tool: "find_platform_resources", CapabilityRef: "platform.resources.search", Revision: 2, State: "SUCCEEDED", SafeParameters: params}
+			events := []entity.RunEvent{{ToolCall: tool}}
+			if err := r.restrictActivityDetails(ctx, tx, current, project.Ref, test.initiator, events); err != nil {
+				t.Fatal(err)
+			}
+			if (tool.SafeParameters[runtimecontract.UserActivityKey] != nil) != test.visible || (tool.SafeParameters["activityRestricted"] == true) == test.visible {
+				t.Fatalf("unexpected resource visibility for initiator=%t visible=%t", test.initiator, test.visible)
+			}
+		}
+	})
 	profile := execute(command.CreateProjectAssistant, owner, "profile", nil, command.ProjectAssistantInput{ProjectRef: project.Ref, Name: "Own helper", Purpose: "Synthetic tool phase", Instructions: "Use only approved project operations."}).ProjectAssistant
 	conversation := execute(command.CreateAssistantConversation, owner, "conversation", nil, command.AssistantConversationInput{AssistantScope: "PROJECT", ProjectRef: project.Ref}).Conversation
 	execute(command.AddAssistantTurn, owner, "turn", nil, command.AssistantTurnInput{ConversationRef: conversation.Ref, Content: "Inspect project configuration", DeliveryMode: "QUEUE"})
@@ -189,6 +232,7 @@ func TestRuntimeAssistantRecordToolCallPhaseComponent(t *testing.T) {
 		t.Fatal("own read invented a capability or changed actor")
 	}
 	own.State, own.Revision, own.SafeResult = "SUCCEEDED", 2, runtimecontract.ExecutionSnapshotTool+":completed"
+	runtimecontract.AddUserActivity(own.SafeParameters, map[string]any{"request": "{}", "response": `{"model":"demo"}`}, 4096)
 	execute(command.RecordRunToolCall, toolActor, "own-read-finish", nil, own)
 	for name, change := range map[string]func(*command.RunToolCallInput){
 		"stale-fence":      func(v *command.RunToolCallInput) { v.Fence = "stale-fixture" },
@@ -270,6 +314,7 @@ func TestRuntimeAssistantRecordToolCallPhaseComponent(t *testing.T) {
 		err = tx.QueryRow(ctx, queryRuntimeRecordtoolcallSelectActorAndGrant, pgx.StrictNamedArgs{
 			"organization_id": organization, "node_id": nodeID, "generation": generation,
 			"grant_ref": "", "capability_ref": "platform.configuration.read", "tool": "get_configuration_catalog", "purpose": "",
+			"activity_grant_version": "", "activity_connection_version": "", "activity_connection_ref": "",
 		}).Scan(&actorRef, &actorName, &system, &eligible, &grant)
 		if organization != organizationID && errors.Is(err, pgx.ErrNoRows) {
 			return

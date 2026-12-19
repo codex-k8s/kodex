@@ -16,6 +16,7 @@ SET name = $4,
               AND role.lifecycle = 'ACTIVE'
         )
     END,
+    file_size_limit_mib = COALESCE($10::integer, a.file_size_limit_mib),
     version = version + 1,
     updated_at = clock_timestamp()
 WHERE a.organization_id = $1::uuid

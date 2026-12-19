@@ -64,6 +64,9 @@ export default mergeConfig(base, {
         bootstrapCancel: fileURLToPath(
           new URL("./e2e/fixtures/bootstrap-cancel.html", import.meta.url),
         ),
+        settingsLayout: fileURLToPath(
+          new URL("./e2e/fixtures/settings-layout.html", import.meta.url),
+        ),
         modalPattern: fileURLToPath(
           new URL("./e2e/fixtures/modal-pattern.html", import.meta.url),
         ),

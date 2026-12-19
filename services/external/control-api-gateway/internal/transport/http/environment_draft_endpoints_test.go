@@ -378,7 +378,8 @@ func TestEnvironmentDraftPreservesAuthorityFailures(t *testing.T) {
 // policy.
 func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T) {
 	input := &controlplanev1.RuntimeEnvironmentPolicyInput{
-		Resources: &controlplanev1.RuntimeResourcePolicy{CpuRequestMilli: 1000, CpuLimitMilli: 2000, MemoryRequestMib: 1024, MemoryLimitMib: 4096,
+		ManagedWorkspace: true,
+		Resources: &controlplanev1.RuntimeResourcePolicy{WorkspaceCommands: &controlplanev1.RuntimeWorkspaceCommands{Mode: "DENYLIST", DeniedCommands: []string{"git"}}, CpuRequestMilli: 1000, CpuLimitMilli: 2000, MemoryRequestMib: 1024, MemoryLimitMib: 4096,
 			EphemeralStorageRequestMib: 1024, EphemeralStorageLimitMib: 2048},
 		Volumes: []*controlplanev1.RuntimeVolumeInput{{Name: "scratch", Kind: controlplanev1.RuntimeVolumeKind_RUNTIME_VOLUME_KIND_EPHEMERAL_DISK, SizeMib: 256}},
 		NetworkDestinations: []controlplanev1.RuntimeNetworkDestination{
@@ -388,6 +389,15 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 		}, KubernetesAccess: controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE,
 		WebAccess: &controlplanev1.RuntimeWebAccess{Mode: controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_NONE},
 	}
+	input.Resources.ImagePullSeconds = proto.Int64(25)
+	input.Resources.WorkspaceInitSeconds = proto.Int64(22)
+	input.Resources.ModelRequestSeconds = proto.Int64(360)
+	input.Resources.ToolSeconds = proto.Int64(57)
+	input.Resources.CommandSeconds = proto.Int64(38)
+	input.Resources.StopSeconds = proto.Int64(4)
+	input.Resources.CheckpointSeconds = proto.Int64(19)
+	input.Resources.ResultTransferSeconds = proto.Int64(114)
+	input.Resources.TerminalReportSeconds = proto.Int64(118)
 	view, ok := environmentDraftPolicyView(input)
 	if !ok || view == nil {
 		t.Fatal("valid draft policy was rejected")
@@ -400,14 +410,24 @@ func TestEnvironmentDraftPolicyKeepsTypedResourceAndNetworkSettings(t *testing.T
 	view.Resources.CpuLimitMilli = nil
 	view.Resources.MemoryRequestMib = nil
 	defaulted, ok := runtimeEnvironmentPolicyInput(*view)
-	if !ok || defaulted.GetResourceOverrides() == nil || defaulted.GetResourceOverrides().CpuLimitMilli != nil || defaulted.GetResourceOverrides().MemoryRequestMib != nil || defaulted.GetResources().GetCpuRequestMilli() != 1000 || defaulted.GetResources().GetCpuLimitMilli() != 2000 || defaulted.GetResources().GetMemoryRequestMib() != 4096 {
+	if !ok || !proto.Equal(defaulted.GetResourceOverrides().GetWorkspaceCommands(), input.GetResources().GetWorkspaceCommands()) || defaulted.GetResourceOverrides() == nil || defaulted.GetResourceOverrides().CpuLimitMilli != nil || defaulted.GetResourceOverrides().MemoryRequestMib != nil || defaulted.GetResources().GetCpuRequestMilli() != 1000 || defaulted.GetResources().GetCpuLimitMilli() != 2000 || defaulted.GetResources().GetMemoryRequestMib() != 4096 {
 		t.Fatal("HTTP omission did not retain markers and legacy effective resources")
 	}
 	defaultedView, ok := environmentDraftPolicyView(defaulted)
 	if !ok || defaultedView.Resources.CpuLimitMilli != nil || defaultedView.Resources.MemoryRequestMib != nil || defaultedView.Resources.CpuRequestMilli == nil {
 		t.Fatal("draft response filled explicitly omitted HTTP fields")
 	}
+	sparse, valid := runtimeEnvironmentPolicyInput(*defaultedView)
+	expected := proto.Clone(input.Resources).(*controlplanev1.RuntimeResourcePolicy)
+	expected.MemoryRequestMib = 4096
+	if !valid || !proto.Equal(sparse, defaulted) || !proto.Equal(sparse.Resources, expected) {
+		t.Fatal("draft round trip lost optional stage timeouts")
+	}
 	zero := int64(0)
+	defaultedView.Resources.ToolSeconds = &zero
+	if _, ok := runtimeEnvironmentPolicyInput(*defaultedView); ok {
+		t.Fatal("zero tool timeout accepted")
+	}
 	view.Resources.MemoryRequestMib = &zero
 	explicitZero, ok := runtimeEnvironmentPolicyInput(*view)
 	if !ok || explicitZero.GetResourceOverrides().MemoryRequestMib == nil || explicitZero.GetResources().GetMemoryRequestMib() != 0 {

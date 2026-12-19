@@ -388,7 +388,10 @@ export async function logicalWorkPages(page: Page, pin: FixturePin) {
     const first = await readPage("");
     if (!first.works.length || !first.nextPageToken)
       throw new FixtureUnavailable("EMPTY_PAGE");
-    await page.locator(".runs-board__pagination button").click();
+    await page
+      .locator(".runs-board .run-table__row")
+      .nth(first.works.length - 1)
+      .scrollIntoViewIfNeeded();
     const next = await readPage(first.nextPageToken);
     if (!next.works.length) throw new FixtureUnavailable("EMPTY_PAGE");
     const roots = [...first.works, ...next.works].map(

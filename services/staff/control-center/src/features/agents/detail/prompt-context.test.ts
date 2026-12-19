@@ -185,6 +185,52 @@ it("отклоняет diff чужой Session или прежней ревиз�
     runtimeDiff: { sessionRef: "session", previousRevisionRef: "previous" },
   });
 });
+it("редактор запрашивает каталог и подстановку по одной версии без явного задания", async () => {
+  const signal = new AbortController().signal;
+  sdk.preview.mockResolvedValueOnce({
+    data: { ...preview, editorPreview: "Пример задачи" },
+    response: new Response(null),
+  });
+  const result = await previewContextPrompt(
+    target,
+    "{{task_message}}",
+    signal,
+    false,
+    true,
+  );
+  expect(result.editorPreview).toBe("Пример задачи");
+  const context = { expectedAgentVersion: 7 };
+  expect(sdk.catalog.mock.calls[0]?.[0]).toHaveProperty(
+    "body.context",
+    context,
+  );
+  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty(
+    "body.context",
+    context,
+  );
+  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty(
+    "body.editorMode",
+    true,
+  );
+  expect(target.context?.task).toBe("Входной текст");
+});
+it("для полного примера сверяет и версию контекста открытого редактора", async () => {
+  const digest = "f".repeat(64);
+  const signal = new AbortController().signal;
+  await expect(
+    previewContextPrompt(target, "Шаблон", signal, true, false, digest),
+  ).rejects.toThrow("Invalid prompt variable snapshot");
+  expect(sdk.catalog.mock.calls[1]?.[0]).toMatchObject({
+    body: {
+      expectedContextDigest: digest,
+      context: { expectedAgentVersion: 7 },
+    },
+  });
+  expect(sdk.preview.mock.calls[0]?.[0]).toHaveProperty(
+    "body.context",
+    target.context,
+  );
+});
 it("safe preview использует fresh catalog pin и не запрашивает full permission неявно", async () => {
   const signal = new AbortController().signal;
   await expect(previewContextPrompt(target, "Шаблон", signal)).resolves.toEqual(

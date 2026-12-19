@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
+	resourcehelper "k8s.io/component-helpers/resource"
 )
 
 const (
@@ -57,6 +58,10 @@ func (manager *Manager) runtimeImagePreparationPod(work runtimecontract.RuntimeI
 		(requiredNode != "" && !validDNSSubdomain(requiredNode)) {
 		return nil, errors.New("runtime image preparation is outside admitted image policy")
 	}
+	deadline := runtimeImagePreparationDeadlineSeconds
+	if work.ImagePreparationSeconds != 0 {
+		deadline = work.ImagePreparationSeconds
+	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: manager.config.RuntimeNamespace,
@@ -74,7 +79,7 @@ func (manager *Manager) runtimeImagePreparationPod(work runtimecontract.RuntimeI
 			ServiceAccountName:           manager.config.RunnerServiceAccount,
 			AutomountServiceAccountToken: boolPointer(false), EnableServiceLinks: boolPointer(false),
 			RestartPolicy: corev1.RestartPolicyNever, TerminationGracePeriodSeconds: int64Pointer(3),
-			ActiveDeadlineSeconds: int64Pointer(runtimeImagePreparationDeadlineSeconds),
+			ActiveDeadlineSeconds: int64Pointer(deadline),
 			SecurityContext:       runtimeWorkloadPodSecurityContext(),
 		},
 	}
@@ -188,7 +193,30 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 	pods := manager.client.CoreV1().Pods(desired.Namespace)
 	actual, err := pods.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) && now.Unix() < work.DeadlineUnix {
+		if work.ActiveBudgetSeconds > 0 && requiredNode != "" {
+			// Общий снимок может показывать свободное место на другой ноде.
+			// Для local-path решение допустимо только по ноде самого тома.
+			node, nodeErr := manager.runtimeImagePreparationNode(ctx, requiredNode)
+			if nodeErr != nil {
+				return nil, nodeErr
+			}
+			if node == nil && work.WorkspacePVCUID != "" {
+				return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationWorkspaceUnavailable), nil
+			}
+			if node == nil || !runtimePreparationNodeHealthy(*node) {
+				return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationSchedulingBlocked), nil
+			}
+			requests := resourcehelper.PodRequests(desired, resourcehelper.PodResourcesOptions{})
+			available := schedulingRequests(node.Status.Allocatable)
+			available.PodSlots = node.Status.Allocatable.Pods().Value()
+			if !schedulingRequestsFit(available, schedulingRequests(requests)) {
+				return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationWorkspaceUnavailable), nil
+			}
+		}
 		_, err := pods.Create(ctx, desired, metav1.CreateOptions{})
+		if work.ActiveBudgetSeconds > 0 && temporaryPreparationQuota(err, desired.Name) {
+			return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationSchedulingBlocked), nil
+		}
 		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
 			return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationImageRejected), nil
 		}
@@ -208,6 +236,9 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 	}
 	if actual.DeletionTimestamp != nil {
 		return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationNodeChanged), nil
+	}
+	if work.ActiveBudgetSeconds > 0 && unscheduledPod(actual) {
+		return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationSchedulingBlocked), nil
 	}
 	observedAt := time.Now()
 	if actual.Spec.NodeName != "" {
@@ -237,9 +268,16 @@ func (manager *Manager) ReconcileRuntimeImagePreparation(ctx context.Context, wo
 		}
 		return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationImageRejected), nil
 	}
-	if work.DeadlineUnix-now.Unix() <= 20 {
-		for _, container := range actual.Status.ContainerStatuses {
-			if waiting := container.State.Waiting; waiting != nil && (waiting.Reason == "ErrImagePull" || waiting.Reason == "ImagePullBackOff") {
+	for _, container := range actual.Status.ContainerStatuses {
+		waiting := container.State.Waiting
+		if waiting == nil || (container.Name != "prepare-role" && container.Name != "prepare-relay") {
+			continue
+		}
+		switch waiting.Reason {
+		case "InvalidImageName", "ErrImageNeverPull":
+			return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationImageRejected), nil
+		case "ErrImagePull", "ImagePullBackOff":
+			if work.DeadlineUnix-now.Unix() <= 20 {
 				return preparationFailure(work, now, runtimecontract.RuntimeImagePreparationRegistryUnavailable), nil
 			}
 		}

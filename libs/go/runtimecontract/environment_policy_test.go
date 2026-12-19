@@ -323,3 +323,43 @@ func TestManagedWorkspacePolicyIsExplicitAndDigestBound(t *testing.T) {
 		t.Fatal("typed input lost opt-in", err)
 	}
 }
+
+// TestRuntimeResourceTimeouts binds independent, bounded timeouts to a version without retaining caller pointers.
+// TestRuntimeResourceTimeouts закрепляет сроки в версии и исключает изменение значений через переданные указатели.
+func TestRuntimeResourceTimeouts(t *testing.T) {
+	policy := DefaultRuntimeEnvironmentPolicy()
+	previous := policy.ResourcesDigest
+	for _, test := range []struct {
+		field     **int64
+		low, high int64
+	}{{&policy.Resources.ImagePreparationSeconds, 30, 604800}, {&policy.Resources.PodStartupSeconds, 10, 300}, {&policy.Resources.TurnSeconds, 60, 604800},
+		{&policy.Resources.ImagePullSeconds, 5, 300},
+		{&policy.Resources.WorkspaceInitSeconds, 5, 300},
+		{&policy.Resources.ModelRequestSeconds, 5, 604800},
+		{&policy.Resources.ToolSeconds, 2, 60},
+		{&policy.Resources.CommandSeconds, 1, 45},
+		{&policy.Resources.StopSeconds, 1, 10},
+		{&policy.Resources.CheckpointSeconds, 3, 20},
+		{&policy.Resources.ResultTransferSeconds, 5, 120},
+		{&policy.Resources.TerminalReportSeconds, 10, 120}} {
+		for _, seconds := range []int64{0, test.low - 1, test.high + 1, test.low, test.high} {
+			*test.field = &seconds
+			result, err := NormalizeRuntimeEnvironmentPolicy(policy)
+			if seconds < test.low || seconds > test.high {
+				if err == nil {
+					t.Fatal("invalid deadline accepted", seconds)
+				}
+				continue
+			}
+			if err != nil || result.ResourcesDigest == previous || result.Resources.ImagePreparationSeconds == policy.Resources.ImagePreparationSeconds || result.Resources.TurnSeconds != nil && result.Resources.TurnSeconds == policy.Resources.TurnSeconds || result.Resources.PodStartupSeconds != nil && result.Resources.PodStartupSeconds == policy.Resources.PodStartupSeconds {
+				t.Fatal("deadline not bound independently", seconds, err)
+			}
+			for _, bound := range result.Resources.stageTimeouts() {
+				if bound.seconds != nil && bound.seconds == *test.field {
+					t.Fatal("deadline pointer aliased", bound.key)
+				}
+			}
+			previous = result.ResourcesDigest
+		}
+	}
+}

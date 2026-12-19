@@ -1,3 +1,8 @@
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
+import {
+  artifactUploadProblem,
+  artifactUploadTimeoutMs,
+} from "@/shared/api/artifact-upload";
 import { requestSignal } from "@/shared/api/client";
 import {
   changeArtifactBinding,
@@ -144,17 +149,6 @@ function parseResponseBody(xhr: XMLHttpRequest): unknown {
   }
 }
 
-function utf8HeaderValue(value: string): string {
-  for (const character of value) {
-    const codePoint = character.codePointAt(0) ?? 0;
-    if (codePoint <= 31 || codePoint === 127)
-      throw new Error("Artifact file name contains unsupported characters");
-  }
-  return Array.from(new TextEncoder().encode(value), (byte) =>
-    String.fromCharCode(byte),
-  ).join("");
-}
-
 function uploadArtifactRequest(
   projectRef: string,
   file: File,
@@ -175,7 +169,7 @@ function uploadArtifactRequest(
       url.searchParams.set("folderPath", request.folderPath);
     xhr.open("POST", url.toString());
     xhr.withCredentials = true;
-    xhr.timeout = runtimeConfig().requestTimeoutMs;
+    xhr.timeout = artifactUploadTimeoutMs;
     xhr.setRequestHeader("Accept", "application/json");
     xhr.setRequestHeader("Accept-Language", currentLocale());
     xhr.setRequestHeader(
@@ -219,7 +213,14 @@ function uploadArtifactRequest(
         error: { code: "ARTIFACT_UPLOAD_FAILED", retryable: true, status: 0 },
       });
     };
-    xhr.ontimeout = xhr.onerror;
+    xhr.ontimeout = () => {
+      cleanup();
+      reject(
+        artifactUploadProblem(
+          new DOMException("Artifact upload timed out", "TimeoutError"),
+        ),
+      );
+    };
     xhr.onabort = () => {
       cleanup();
       reject(new DOMException("Artifact upload was cancelled", "AbortError"));
@@ -306,7 +307,9 @@ export async function uploadArtifactItem(
   return (
     await mutate((headers) =>
       uploadArtifactRequest(projectRef, file, headers, request),
-    )
+    ).catch((error: unknown) => {
+      throw artifactUploadProblem(error);
+    })
   ).data;
 }
 

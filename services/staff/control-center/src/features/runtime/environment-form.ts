@@ -1,3 +1,5 @@
+import { validWorkspacePackages } from "@/features/runtime/workspace-packages";
+import { validWorkspacePermissions } from "@/features/runtime/workspace-permissions";
 import type {
   RuntimeEnvironmentInput,
   RuntimeEnvironmentPolicy,
@@ -10,7 +12,11 @@ import type {
   RuntimeVolumeInput,
   RuntimeWebAccessMode,
   RuntimeWebAccessRule,
+  RuntimeWorkspaceCommands,
+  RuntimeWorkspaceLimits,
 } from "@/shared/api/generated/openapi/types.gen";
+
+import { isRecord } from "@/shared/lib/exact-object";
 
 export function toolDescriptionProblem(description: string) {
   const trimmed = description.trim();
@@ -69,7 +75,33 @@ export const mandatoryRuntimeNetworkDestinations = [
   "RUNTIME_CALLBACK",
 ] as const satisfies readonly RuntimeNetworkDestination[];
 
+export const runtimeTimeoutFields = [
+  "imagePreparationSeconds",
+  "podStartupSeconds",
+  "imagePullSeconds",
+  "workspaceInitSeconds",
+  "turnSeconds",
+  "modelRequestSeconds",
+  "toolSeconds",
+  "commandSeconds",
+  "resultTransferSeconds",
+  "stopSeconds",
+  "checkpointSeconds",
+  "terminalReportSeconds",
+] as const;
 export const runtimeResourceBounds = {
+  imagePreparationSeconds: { min: 30, max: 604800 },
+  podStartupSeconds: { min: 10, max: 300 },
+  imagePullSeconds: { min: 5, max: 300 },
+  workspaceInitSeconds: { min: 5, max: 300 },
+  turnSeconds: { min: 60, max: 604800 },
+  modelRequestSeconds: { min: 5, max: 604800 },
+  toolSeconds: { min: 2, max: 60 },
+  commandSeconds: { min: 1, max: 45 },
+  resultTransferSeconds: { min: 5, max: 120 },
+  stopSeconds: { min: 1, max: 10 },
+  checkpointSeconds: { min: 3, max: 20 },
+  terminalReportSeconds: { min: 10, max: 120 },
   cpuRequestMilli: { min: 100, max: 8000 },
   cpuLimitMilli: { min: 100, max: 16000 },
   memoryRequestMib: { min: 128, max: 32768 },
@@ -89,6 +121,7 @@ export const runtimeWebAccessModes = [
   "NONE",
   "ALLOWLIST_READ_ONLY",
   "ALLOWLIST_FULL",
+  "PUBLIC_READ_ONLY",
   "FULL_PUBLIC",
 ] as const satisfies readonly RuntimeWebAccessMode[];
 export const runtimeWebReadMethods = ["GET", "HEAD", "OPTIONS"] as const;
@@ -166,6 +199,9 @@ export function editableRuntimeEnvironmentPolicy(
     networkDestinations: runtimeNetworkDestinations(),
     webAccess: {
       mode: policy.network.webAccess.mode,
+      ...(policy.network.webAccess.excludedDomains?.length
+        ? { excludedDomains: [...policy.network.webAccess.excludedDomains] }
+        : {}),
       rules: policy.network.webAccess.rules.map((rule) => ({
         ...rule,
         httpMethods: [...rule.httpMethods],
@@ -309,6 +345,13 @@ export function normalizeRuntimeEnvironmentInput(
       networkDestinations: [...input.policy.networkDestinations],
       webAccess: {
         mode: input.policy.webAccess.mode,
+        ...(input.policy.webAccess.excludedDomains?.length
+          ? {
+              excludedDomains: input.policy.webAccess.excludedDomains
+                .map((domain) => domain.trim().toLowerCase())
+                .sort(),
+            }
+          : {}),
         rules: input.policy.webAccess.rules.map((item) => ({
           domainPattern: item.domainPattern.trim().toLowerCase(),
           protocol: item.protocol,
@@ -335,6 +378,17 @@ export function runtimeResourceProblems(
 ): EnvironmentFormProblem[] {
   const resources = effectiveRuntimeResources(input);
   const problems: EnvironmentFormProblem[] = [];
+  for (const key of runtimeTimeoutFields) {
+    const seconds = resources[key];
+    if (seconds !== undefined)
+      validateIntegerRange(
+        seconds,
+        runtimeResourceBounds[key],
+        `policy.resources.${key}`,
+        "runtime.timeoutRangeError",
+        problems,
+      );
+  }
   validateIntegerRange(
     resources.cpuRequestMilli,
     runtimeResourceBounds.cpuRequestMilli,
@@ -395,11 +449,128 @@ export function runtimeResourceProblems(
   return problems;
 }
 
+export const publicationFields = [
+  "resultCount",
+  "resultFileBytes",
+  "resultTotalBytes",
+  "resultExtensions",
+] as const;
+
+export function workspaceLimitsDraft(
+  value: unknown,
+): value is RuntimeWorkspaceLimits {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every((key) =>
+      ["maxBytes", "maxFiles", ...publicationFields].includes(key),
+    ) &&
+    typeof value.maxBytes === "number" &&
+    typeof value.maxFiles === "number" &&
+    publicationFields.every(
+      (key) =>
+        !(key in value) ||
+        typeof value[key] ===
+          (key === "resultExtensions" ? "string" : "number"),
+    )
+  );
+}
+
+export function validWorkspaceLimits(
+  value: unknown,
+): value is RuntimeWorkspaceLimits {
+  if (!workspaceLimitsDraft(value)) return false;
+  const positive = (n: number, cap: number) =>
+    Number.isSafeInteger(n) && n >= 1 && n <= cap;
+  return (
+    positive(value.maxBytes, 1_073_741_824) &&
+    positive(value.maxFiles, 100_000) &&
+    publicationFields.every((key) => {
+      const v = value[key];
+      if (v === undefined) return true;
+      if (typeof v === "string")
+        return v.length <= 512 && /^[a-z0-9]{1,16}(,[a-z0-9]{1,16})*$/.test(v);
+      return positive(v, key === "resultCount" ? 100_000 : 1_073_741_824);
+    })
+  );
+}
+
+export function workspaceCommandDraft(
+  value: unknown,
+): value is RuntimeWorkspaceCommands {
+  return (
+    isRecord(value) &&
+    Object.keys(value).every(
+      (key) => key === "mode" || key === "deniedCommands",
+    ) &&
+    (value.mode === "CORPORATE" ||
+      value.mode === "YOLO" ||
+      value.mode === "DENYLIST") &&
+    (!("deniedCommands" in value) ||
+      (Array.isArray(value.deniedCommands) &&
+        value.deniedCommands.every(
+          (item: unknown) => typeof item === "string",
+        )))
+  );
+}
+
+export function validWorkspaceCommands(
+  value: unknown,
+): value is RuntimeWorkspaceCommands {
+  if (!workspaceCommandDraft(value)) return false;
+  const names = value.deniedCommands ?? [];
+  if (value.mode !== "DENYLIST") return names.length === 0;
+  return (
+    names.length > 0 &&
+    names.length <= 128 &&
+    names.every((name) => toolCommand.test(name)) &&
+    new Set(names).size === names.length
+  );
+}
+
 function validateRuntimePolicy(
   policy: RuntimeEnvironmentPolicyInput,
   problems: EnvironmentFormProblem[],
 ): void {
   problems.push(...runtimeResourceProblems(policy.resources));
+  if (
+    policy.resources.workspaceLimits !== undefined &&
+    !validWorkspaceLimits(policy.resources.workspaceLimits)
+  ) {
+    problems.push({
+      field: "policy.resources.workspaceLimits",
+      message: "runtime.errors.resultLimits",
+    });
+  }
+  if (
+    policy.resources.workspacePackages !== undefined &&
+    (!policy.managedWorkspace ||
+      !validWorkspacePackages(policy.resources.workspacePackages))
+  ) {
+    problems.push({
+      field: "policy.resources.workspacePackages",
+      message: "runtime.errors.workspacePackages",
+    });
+  }
+  if (
+    policy.resources.workspacePermissions !== undefined &&
+    (!policy.managedWorkspace ||
+      !validWorkspacePermissions(policy.resources.workspacePermissions))
+  ) {
+    problems.push({
+      field: "policy.resources.workspacePermissions",
+      message: "runtime.errors.workspacePermissions",
+    });
+  }
+  if (
+    policy.resources.workspaceCommands !== undefined &&
+    (!policy.managedWorkspace ||
+      !validWorkspaceCommands(policy.resources.workspaceCommands))
+  ) {
+    problems.push({
+      field: "policy.resources.workspaceCommands",
+      message: "runtime.errors.workspaceCommands",
+    });
+  }
   if (policy.volumes.length > runtimeVolumeBounds.maxItems)
     problems.push({
       field: "policy.volumes",
@@ -459,6 +630,7 @@ function validateRuntimePolicy(
   validateRuntimeWebAccess(
     policy.webAccess.mode,
     policy.webAccess.rules,
+    policy.webAccess.excludedDomains ?? [],
     problems,
   );
 }
@@ -466,6 +638,7 @@ function validateRuntimePolicy(
 function validateRuntimeWebAccess(
   mode: RuntimeWebAccessMode,
   rules: readonly RuntimeWebAccessRule[],
+  excluded: readonly string[],
   problems: EnvironmentFormProblem[],
 ): void {
   if (!runtimeWebAccessModes.includes(mode)) {
@@ -475,7 +648,28 @@ function validateRuntimeWebAccess(
     });
     return;
   }
-  if (mode === "NONE" || mode === "FULL_PUBLIC") {
+  const domainPattern =
+    /^(?:\*\*\.|\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+  const publicMode = mode === "FULL_PUBLIC" || mode === "PUBLIC_READ_ONLY";
+  if (excluded.length) {
+    const denied = excluded.map((domain) => domain.trim().toLowerCase());
+    if (
+      !publicMode ||
+      excluded.length > 64 ||
+      new Set(denied).size !== denied.length ||
+      denied.some(
+        (domain) =>
+          domain.length > 253 ||
+          !domainPattern.test(domain) ||
+          isIPv4Literal(domain.replace(/^\*\*?\./, "")),
+      )
+    )
+      problems.push({
+        field: "policy.webAccess.excludedDomains",
+        message: "runtime.invalidExclusions",
+      });
+  }
+  if (mode === "NONE" || publicMode) {
     if (rules.length)
       problems.push({
         field: "policy.webAccess.rules",
@@ -490,8 +684,6 @@ function validateRuntimeWebAccess(
     });
     return;
   }
-  const domainPattern =
-    /^(?:\*\*\.|\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
   const seen = new Set<string>();
   for (const [index, rule] of rules.entries()) {
     const domain = rule.domainPattern.trim().toLowerCase();

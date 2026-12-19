@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -47,6 +49,30 @@ func TestRuntimeEligibilityErrorClassIsBounded(t *testing.T) {
 	} {
 		if got := runtimeEligibilityErrorClass(test.err); got != test.want {
 			t.Fatalf("error class = %q, want %q", got, test.want)
+		}
+	}
+}
+
+// TestLeaseLookupFailure separates true absence from infrastructure failure and marks only
+// serialization conflicts for a whole read retry. No database diagnostic is returned to callers.
+// TestLeaseLookupFailure отличает отсутствие аренды от сбоя инфраструктуры. Только конфликт
+// сериализации допускает повтор чтения. Диагностика базы к вызывающему коду не передаётся.
+func TestLeaseLookupFailure(t *testing.T) {
+	for _, test := range []struct {
+		cause, want error
+		retry       bool
+	}{
+		{pgx.ErrNoRows, errs.ErrNotFound, false},
+		{errors.Join(pgx.ErrNoRows, context.Canceled), errs.ErrUnavailable, false},
+		{context.DeadlineExceeded, errs.ErrUnavailable, false},
+		{errors.New("synthetic lease scan failure"), errs.ErrUnavailable, false},
+		{&pgconn.PgError{Code: "40P01"}, errs.ErrUnavailable, false},
+		{&pgconn.PgError{Code: "40001"}, errs.ErrUnavailable, true},
+	} {
+		tx := &accessFailureTx{rows: []error{test.cause}}
+		row, err := (&Repository{}).lease(t.Context(), tx, scope{}, command.LeaseInput{}, true)
+		if row != nil || !errors.Is(err, test.want) || errors.Is(err, errSerializableTransactionRetry) != test.retry || errors.Is(err, test.cause) {
+			t.Fatal("incorrect lease failure classification")
 		}
 	}
 }

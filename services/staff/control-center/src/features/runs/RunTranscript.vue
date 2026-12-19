@@ -1,16 +1,30 @@
 <script setup lang="ts">
+import {
+  integrationOperation,
+  toolActivityDetails,
+  userToolDetails,
+  workspaceToolLabel,
+} from "./tool-activity-details";
+import { webReadDetails } from "./public-web-activity";
 import ModelMeasurements from "./ModelMeasurements.vue";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import {
+  restoreTranscriptBookmark,
+  useTranscriptScroll,
+} from "./transcript-scroll";
+import ToolActivityText from "./ToolActivityText.vue";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
 import {
   configurationCatalogActivity,
   configurationCatalogKinds,
 } from "./configuration-catalog-activity";
-import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import { isServiceArtifact } from "./run-artifacts";
 
 import {
+  ArrowDown,
   Bot,
   Clock,
   CircleDot,
@@ -35,13 +49,17 @@ import {
   isTranscriptNearBottom,
   isUnboundRunCancellation,
   ordinaryChatItem,
+  distinctChatFailures,
+  chatImageFailureCode,
   presentRunTranscriptItems,
   type RunActivityItem,
+  type RunChatNotice,
   type RunChatReadingPosition,
   type PresentedTranscriptItem,
 } from "@/features/runs/run-activity";
 import {
   presentRuntimeText,
+  activeProgressKey,
   runtimeProgressKey,
 } from "@/features/runs/runtime-text";
 import type {
@@ -49,6 +67,8 @@ import type {
   WorkMessage,
   WorkMessageRecipient,
 } from "@/shared/api/generated/openapi/types.gen";
+import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
+import { groupResultFolders } from "@/features/files/result-folder";
 import ResultFileCard from "@/features/files/ResultFileCard.vue";
 import ChatMessageAttachments from "@/features/files/ChatMessageAttachments.vue";
 import { chatAgentAvatarLookup } from "@/shared/lib/avatar";
@@ -67,9 +87,14 @@ const props = withDefaults(
     activeItemId?: string | null;
     closedExecutionKeys?: readonly string[];
     chronological?: boolean;
+    launchNotice?: RunChatNotice;
     conversation?: boolean;
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
+    initialReadingId?: string;
+    earlierRoot?: string;
+    historyBusy?: boolean;
+    historyFailed?: boolean;
     commandBusy?: boolean;
     recipientScope?: string;
     labelRecipient?: (
@@ -80,6 +105,7 @@ const props = withDefaults(
   { embedded: false, groupTools: true, closedExecutionKeys: () => [] },
 );
 const emit = defineEmits<{
+  loadEarlier: [];
   download: [artifact: Artifact];
   readingPosition: [position: RunChatReadingPosition];
   cancelMessage: [message: WorkMessage];
@@ -133,34 +159,73 @@ const activeItemId = computed(() =>
     ? activeTranscriptItemId(props.items, props.closedExecutionKeys)
     : props.activeItemId,
 );
-const displayItems = computed(() =>
-  presentRunTranscriptItems(
+// Пока открыт документ, позднее получение пути из VFS не должно превращать
+// его карточку в директорию или скрывать её под первой карточкой той же папки.
+const previewing = ref(new Set<string>());
+function previewChange(id: string, open: boolean) {
+  if (open) previewing.value.add(id);
+  else previewing.value.delete(id);
+}
+const displayItems = computed(() => {
+  const visible = presentRunTranscriptItems(
     props.items.filter((item) => !item.modelMeasurement),
     activeItemId.value,
     props.closedExecutionKeys,
-  )
-    .filter(
-      (item) =>
-        !props.conversation ||
-        props.debug ||
-        ordinaryChatItem(item) ||
-        item.working,
-    )
+  ).filter(
+    (item) =>
+      !props.conversation ||
+      props.debug ||
+      ((ordinaryChatItem(item) || item.working) &&
+        !isServiceArtifact(item, props.artifactProjectRef)),
+  );
+  const entries =
+    props.conversation && !props.debug
+      ? distinctChatFailures(visible)
+      : visible;
+  const folders =
+    props.conversation && !props.debug
+      ? groupResultFolders(
+          entries.filter((item) => !previewing.value.has(item.id)),
+          props.artifactProjectRef,
+        )
+      : undefined;
+  return entries
+    .filter((item) => folders?.get(item) !== null)
     .map((item) => {
+      const folder = folders?.get(item) ?? undefined;
+      const activity =
+        item.toolCall &&
+        toolActivityDetails(item.toolCall, locale.value, serverMessage);
       const fileRead = item.toolCall && fileReadPage(item.toolCall);
       const catalog =
         item.toolCall && configurationCatalogActivity(item.toolCall);
+      const web =
+        item.toolCall?.tool === "read_public_web"
+          ? webReadDetails(item.toolCall, locale.value)
+          : undefined;
       const metadata =
-        item.toolCall && !fileRead && !catalog
+        item.toolCall && !fileRead && !catalog && !web && !activity
           ? toolMetadata(item.toolCall)
           : undefined;
       const toolResult = item.toolCall
         ? {
+            web,
+            searchSummary:
+              integrationOperation(item.toolCall) === "search" &&
+              !!activity?.output,
+            details: userToolDetails(
+              item.toolCall,
+              locale.value,
+              serverMessage,
+            ),
+            refreshing:
+              item.toolCall.safeParameters.activityRefreshing === true,
+            activity,
             fileRead,
             catalog,
             metadata,
             response:
-              fileRead || catalog || metadata
+              fileRead || catalog || metadata || web || activity
                 ? undefined
                 : toolResponse(item.toolCall),
           }
@@ -177,7 +242,10 @@ const displayItems = computed(() =>
       const summaryText = (entry: RunActivityItem) => {
         const key =
           entry.kind === "system" && !entry.phase
-            ? assistantFailureMessageKey(entry.summary, entry.state)
+            ? assistantFailureMessageKey(
+                entry.serviceFailureCode ?? entry.summary,
+                entry.state,
+              )
             : undefined;
         return key ? t(key) : text(entry.summary, entry.messageKind);
       };
@@ -195,6 +263,7 @@ const displayItems = computed(() =>
             : undefined;
         return {
           ...item,
+          folder,
           toolResult,
           summary: key ? t(key) : item.summary,
           completedServiceHistory,
@@ -203,12 +272,18 @@ const displayItems = computed(() =>
       }
       const summary = summaryText(item);
       const progress = text(item.progress);
+      const preparation =
+        item.working && item.preparationKey
+          ? t(item.preparationKey)
+          : undefined;
       const compactIntegrationSuccess = isStandaloneIntegrationSuccess(item);
       return {
         ...item,
+        folder,
         toolResult,
-        summary,
-        progress,
+        summary: preparation && summary === preparation ? undefined : summary,
+        progress:
+          preparation && progress === preparation ? undefined : progress,
         compactIntegrationSuccess,
         serviceHistory: compactIntegrationSuccess
           ? [{ ...item, summary, progress }]
@@ -218,8 +293,8 @@ const displayItems = computed(() =>
               progress: text(step.progress, step.messageKind),
             })),
       };
-    }),
-);
+    });
+});
 
 // Самостоятельная квитанция сохраняет свои pins: с соседним tool не объединяется.
 function isStandaloneIntegrationSuccess(
@@ -245,27 +320,28 @@ function isStandaloneIntegrationSuccess(
   );
 }
 
-// Только представление зарезервированной runner-квитанции; доступ не меняется.
 function isWorkspaceReceipt(item: RunActivityItem): boolean {
-  const artifact = item.artifact;
-  return Boolean(
-    artifact?.source === "AGENT_RESULT" &&
-    artifact.fileName === "workspace-write-result.json" &&
-    artifact.mediaType === "application/json" &&
-    artifactContentAdmitted(artifact.scanState) &&
-    artifact.runRef &&
-    artifact.sessionRef &&
-    artifact.runRef === item.execution?.runRef &&
-    artifact.sessionRef === item.execution.sessionRef,
+  return (
+    item.artifact?.fileName === "workspace-write-result.json" &&
+    isServiceArtifact(item, props.artifactProjectRef)
   );
 }
 
 function toolIcon(item: RunActivityItem) {
+  if (
+    item.toolCall?.tool === "CODEX_DYNAMIC_TOOL" &&
+    item.toolCall.safeParameters.namespace === "workspace"
+  )
+    return item.toolCall.safeParameters.tool === "run_workspace_tool"
+      ? Terminal
+      : FileText;
+  if (item.toolCall && integrationOperation(item.toolCall)) return Globe;
   switch (item.toolCall?.tool) {
     case "CODEX_SHELL":
       return Terminal;
     case "CODEX_FILE_CHANGE":
       return FileText;
+    case "read_public_web":
     case "CODEX_WEB_SEARCH":
       return Globe;
     case "CODEX_IMAGE_VIEW":
@@ -288,6 +364,18 @@ function visibleState(state: string | undefined, working: boolean): boolean {
 }
 function toolState(tool: NonNullable<RunActivityItem["toolCall"]>): string {
   return integrationToolPresentationState(tool) ?? tool.state;
+}
+function missingToolResult(
+  tool: NonNullable<RunActivityItem["toolCall"]>,
+): string {
+  const state = toolState(tool);
+  if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION")
+    return t(`states.${state}`);
+  return t(
+    state === "RUNNING"
+      ? "runs.toolResultPending"
+      : "runs.toolResultUnavailable",
+  );
 }
 // Завершение web-обёртки не подтверждает успешное получение содержимого страницы.
 function completedWebTool(
@@ -365,11 +453,13 @@ const nativeTools = new Set([
   "CODEX_SLEEP",
 ]);
 const managedTools = new Set([
+  "read_public_web",
   "get_configuration_catalog",
   "read_task_session",
   "get_workflow_catalog",
   "propose_configuration_plan",
   "get_integration_catalog",
+  "get_workspace_policy",
   "find_platform_resources",
   "propose_assistant_metadata",
   "propose_run_metadata",
@@ -466,7 +556,7 @@ function structuredToolResult(result: string): boolean {
   }
 }
 const protectedToolField =
-  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload/i;
+  /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|userActivity|activityRestricted|^input$/i;
 const opaqueToolRef =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 function sanitizeToolValue(value: unknown, depth = 0): unknown {
@@ -478,7 +568,18 @@ function sanitizeToolValue(value: unknown, depth = 0): unknown {
   return Object.fromEntries(
     Object.entries(value)
       .filter(([key]) => !protectedToolField.test(key))
-      .map(([key, field]) => [key, sanitizeToolValue(field, depth + 1)]),
+      .map(([key, field]) => {
+        // Только это имя инструмента рабочей области совпадает с маской run_*.
+        if (
+          depth === 0 &&
+          key === "tool" &&
+          field === "run_workspace_tool" &&
+          "namespace" in value &&
+          value.namespace === "workspace"
+        )
+          return [key, field];
+        return [key, sanitizeToolValue(field, depth + 1)];
+      }),
   );
 }
 function formatToolCode(value: unknown): string {
@@ -639,6 +740,12 @@ function compactServiceRow(item: (typeof displayItems.value)[number]): boolean {
 }
 
 function toolLabel(toolCall: NonNullable<RunActivityItem["toolCall"]>): string {
+  const operation = integrationOperation(toolCall);
+  if (operation === "search") return t("runs.nativeToolNames.CODEX_WEB_SEARCH");
+  if (operation === "read" || toolCall.tool === "read_public_web")
+    return locale.value.startsWith("ru")
+      ? "Чтение веб-страницы"
+      : "Read web page";
   if (toolCall.tool === "invoke_integration") {
     const label = t("runs.managedToolNames.invoke_integration");
     const capability = toolCall.capabilityRef;
@@ -660,6 +767,8 @@ function toolLabel(toolCall: NonNullable<RunActivityItem["toolCall"]>): string {
       : t("runs.nativeToolNames.CODEX_DYNAMIC_TOOL");
   const label = t(`runs.nativeToolNames.${toolCall.tool}`);
   if (toolCall.tool === "CODEX_DYNAMIC_TOOL") {
+    const workspaceLabel = workspaceToolLabel(toolCall, locale.value);
+    if (workspaceLabel) return workspaceLabel;
     const { namespace, tool } = toolCall.safeParameters;
     const safeName = (value: unknown): value is string =>
       typeof value === "string" && /^[A-Za-z0-9_.:/-]{1,128}$/.test(value);
@@ -685,10 +794,13 @@ function messageBodyId(section: number, group: number, item: number): string {
   return [messageIdPrefix, section, group, item].join("-");
 }
 
-const unread = ref(false);
 const following = ref(props.readingPosition?.following ?? true);
 const historicalLimit = ref(props.readingPosition?.limit ?? 50);
 let restoreOffset = following.value ? undefined : props.readingPosition?.offset;
+const initialBookmark = following.value
+  ? undefined
+  : props.readingPosition?.bookmark;
+const initialReadingId = props.initialReadingId ?? initialBookmark?.id;
 
 const sections = computed(() =>
   (props.chronological ? [false] : [false, true]).map((historical) => {
@@ -721,29 +833,86 @@ const sections = computed(() =>
       historical || props.chronological
         ? Math.max(0, entries.length - historicalLimit.value)
         : 0;
+    if (initialReadingId && remaining) {
+      const index = entries.findIndex(
+        (item) =>
+          item.id === initialReadingId ||
+          "group:" + item.id === initialReadingId,
+      );
+      if (index >= 0) remaining = Math.min(remaining, index);
+    }
+    let hidden = 0;
     const visibleGroups = groups.flatMap((group) => {
       if (remaining >= group.items.length) {
         remaining -= group.items.length;
+        hidden += group.items.length;
         return [];
       }
-      const items = group.items.slice(remaining);
+      // Вложенная лента сама ограничивает число строк. В сводке группы
+      // учитываем все вызовы, даже если на границе страницы есть только часть.
       remaining = 0;
-      return [{ ...group, items, tools: group.items.length >= 4 }];
+      return [
+        {
+          ...group,
+          summarized: group.items.length >= 4,
+          tools: Boolean(
+            props.groupTools &&
+            group.items[0]?.toolCall &&
+            executionKey(group.items[0].execution),
+          ),
+        },
+      ];
     });
-    return { historical, groups: visibleGroups, total: entries.length };
+    return { historical, groups: visibleGroups, total: entries.length, hidden };
   }),
 );
 
+// Во время чтения истории сохраняем закреплённый статус. Внизу ленты
+// его заменяет только индикатор той же подготовки в том же запуске.
+const showLaunchNotice = computed(() => {
+  const notice = props.launchNotice;
+  if (!notice) return false;
+  // Сводку отказа заменяет только реально показанная запись этой попытки.
+  // Смена фильтра или неполная страница не должна скрывать причину.
+  const failure = notice.imageFailure;
+  if (failure)
+    return !sections.value.some((section) =>
+      section.groups.some((group) =>
+        group.items.some(
+          (item) =>
+            item.graphFailure?.runRef === notice.runRef &&
+            item.graphFailure.version === failure.version &&
+            chatImageFailureCode(item) === failure.code &&
+            (!item.execution || item.execution.attempt === failure.attempt) &&
+            item.summary === notice.text,
+        ),
+      ),
+    );
+  const last = sections.value[0]?.groups.at(-1)?.items.at(-1);
+  return !(
+    following.value &&
+    last?.working &&
+    last.preparationKey &&
+    last.execution?.runRef === notice.runRef &&
+    t(last.preparationKey) === notice.text
+  );
+});
+
+const scroll = useTranscriptScroll(
+  log,
+  following,
+  latest,
+  () => !props.embedded,
+);
+const scrollRoot = computed(() =>
+  props.embedded ? log.value?.closest<HTMLElement>('[role="log"]') : log.value,
+);
 async function showEarlier(): Promise<void> {
-  const element = log.value;
-  const previousHeight = element?.scrollHeight ?? 0;
-  const previousTop = element?.scrollTop ?? 0;
+  if (!props.embedded) scroll.remember();
   historicalLimit.value += 50;
   await nextTick();
-  if (element) {
-    if (!element.contains(document.activeElement))
-      element.focus({ preventScroll: true });
-    element.scrollTop = previousTop + element.scrollHeight - previousHeight;
+  if (!props.embedded) {
+    scroll.adjust();
     saveReadingPosition();
   }
 }
@@ -756,26 +925,44 @@ function saveReadingPosition(): void {
     offset: element.scrollTop,
     limit: historicalLimit.value,
     following: following.value,
+    bookmark: following.value ? undefined : scroll.bookmark(),
   };
   if (
     next.offset === previous.offset &&
     next.limit === previous.limit &&
-    next.following === previous.following
+    next.following === previous.following &&
+    next.bookmark?.id === previous.bookmark?.id &&
+    next.bookmark?.top === previous.bookmark?.top &&
+    next.bookmark?.details === previous.bookmark?.details
   )
     return;
   emit("readingPosition", next);
 }
+function onDisclosure(event: Event) {
+  if (
+    props.embedded ||
+    following.value ||
+    !(event.target instanceof HTMLDetailsElement)
+  )
+    return;
+  if (event.target.querySelector(":scope > summary") !== document.activeElement)
+    return;
+  scroll.remember();
+  saveReadingPosition();
+}
 function onScroll(): void {
   const element = log.value;
   if (!element) return;
+  // Событие после программной прокрутки может опередить ResizeObserver.
+  // Пока смещение не менял читатель, учитываем новый размер строк сверху.
+  if (!following.value && !props.embedded) scroll.reconcileScroll(element);
   following.value = isTranscriptNearBottom(element);
-  if (following.value) unread.value = false;
+  scroll.remember();
   saveReadingPosition();
 }
 function latest(): void {
   restoreOffset = undefined;
   following.value = true;
-  unread.value = false;
   log.value?.scrollTo({ top: log.value.scrollHeight });
   saveReadingPosition();
 }
@@ -787,35 +974,84 @@ function restoreReadingPosition(): boolean {
     displayItems.value.length === 0
   )
     return false;
-  element.scrollTop = restoreOffset;
+  if (!initialBookmark || !restoreTranscriptBookmark(element, initialBookmark))
+    element.scrollTop = restoreOffset;
   restoreOffset = undefined;
   return true;
 }
 watch(
   () =>
-    displayItems.value.map((item) => [
-      item.id,
-      item.revision,
-      item.summary,
-      item.state,
-      item.toolCall?.state,
-    ]),
-  async () => {
+    displayItems.value.map((item) =>
+      JSON.stringify([
+        item.id,
+        item.revision,
+        item.summary,
+        item.state,
+        item.toolCall?.state,
+      ]),
+    ),
+  async (next, previous) => {
+    if (
+      next.length === previous.length &&
+      next.every((value, i) => value === previous[i])
+    )
+      return;
+    if (previous.length && (!following.value || props.embedded)) {
+      // Новое событие не должно вытолкнуть первую видимую запись из окна.
+      historicalLimit.value += Math.max(0, next.length - previous.length);
+    }
     if (props.embedded) return;
-    const follow = following.value;
-    if (!follow) unread.value = true;
     await nextTick();
     if (restoreReadingPosition()) {
-      unread.value = false;
-      return;
-    }
-    if (follow && following.value) latest();
+      scroll.remember();
+    } else scroll.adjust();
   },
 );
 onMounted(() => {
   if (props.embedded) return;
   if (!restoreReadingPosition() && following.value) latest();
+  else scroll.remember();
 });
+
+// Не держим в DOM прежние параметры при проверке прав. Сохраняем высоту
+// раскрытого блока до ответа, чтобы не сдвигать читаемые сообщения.
+const vToolHeight = {
+  beforeUpdate(
+    el: HTMLDetailsElement,
+    {
+      value,
+      oldValue,
+    }: { value: boolean | undefined; oldValue: boolean | undefined | null },
+  ) {
+    if (value && !oldValue && el.open)
+      el.style.minHeight = String(el.getBoundingClientRect().height) + "px";
+    if (!value) el.style.removeProperty("min-height");
+  },
+};
+function clearClosedHeight(event: Event) {
+  const el = event.currentTarget as HTMLDetailsElement;
+  if (!el.open) el.style.removeProperty("min-height");
+}
+
+// С самого первого вызова у группы один экземпляр вложенной ленты.
+// При появлении сводки не закрываем раскрытую строку и не теряем фокус.
+const vToolGroup = {
+  mounted(el: HTMLDetailsElement, { value }: { value: boolean }) {
+    el.open = !value;
+  },
+  beforeUpdate(
+    el: HTMLDetailsElement,
+    { value, oldValue }: { value: boolean; oldValue: boolean | null },
+  ) {
+    if (!value) el.open = true;
+    else if (
+      !oldValue &&
+      !el.querySelector("details[open]") &&
+      !el.contains(document.activeElement)
+    )
+      el.open = false;
+  },
+};
 
 function time(value: string): string {
   return new Date(value).toLocaleTimeString(locale.value, {
@@ -838,13 +1074,30 @@ function time(value: string): string {
     :aria-live="embedded ? undefined : 'polite'"
     tabindex="-1"
     @scroll.passive="onScroll"
+    @toggle.capture="onDisclosure"
+    @click.capture="scroll.inspect"
   >
+    <div
+      v-if="showLaunchNotice"
+      class="run-transcript__launch-notice"
+      role="status"
+    >
+      {{ launchNotice?.text }}
+    </div>
     <ModelMeasurements v-if="!conversation || debug" :items="props.items" />
     <ModelCostEstimates :items="props.items" />
     <ModelInputInspector
       v-if="debug"
       ref="inputInspector"
       :items="props.items"
+    />
+    <ScrollLoader
+      v-if="earlierRoot && !sections[0]?.hidden"
+      :cursor="earlierRoot"
+      :root="scrollRoot"
+      :busy="historyBusy"
+      :failed="historyFailed"
+      @load="emit('loadEarlier')"
     />
     <template
       v-for="(section, sectionIndex) in sections"
@@ -859,31 +1112,29 @@ function time(value: string): string {
           {{ $t("runs.earlierServiceHistory") }}
           · {{ section.total }}
         </summary>
-        <button
-          v-if="
-            (section.historical || chronological) &&
-            section.total > historicalLimit
-          "
-          type="button"
-          class="button button--ghost"
-          @click="showEarlier"
-        >
-          {{
-            $t(
-              chronological
-                ? "runs.activityOlder"
-                : "runs.earlierServiceHistory",
-            )
-          }}
-        </button>
+        <ScrollLoader
+          :cursor="section.hidden ? String(section.hidden) : undefined"
+          :root="scrollRoot"
+          @load="showEarlier"
+        />
         <ol class="run-activity-list">
           <template
             v-for="(group, groupIndex) in section.groups"
             :key="group.id"
           >
-            <li v-if="group.tools" class="run-transcript__tool-group">
-              <details>
-                <summary>
+            <li
+              v-if="group.tools"
+              :class="
+                group.summarized
+                  ? 'run-transcript__tool-group'
+                  : 'run-transcript__tool-sequence'
+              "
+            >
+              <details v-tool-group="group.summarized">
+                <summary
+                  v-if="group.summarized"
+                  :data-reading-id="'group:' + group.id"
+                >
                   {{ group.items[0]?.actor || $t("runs.platformActor") }} ·
                   {{ $t("runs.toolGroup", { count: group.items.length }) }}
                   <span
@@ -916,11 +1167,15 @@ function time(value: string): string {
                     "
                   />
                 </summary>
+                <summary v-else hidden></summary>
                 <RunTranscript
                   :items="group.items"
+                  :initial-reading-id="initialReadingId"
                   embedded
                   :group-tools="false"
-                  :active-item-id="null"
+                  chronological
+                  :active-item-id="group.summarized ? null : activeItemId"
+                  :closed-execution-keys="closedExecutionKeys"
                   :conversation="conversation"
                   :debug="debug"
                   @download="emit('download', $event)"
@@ -932,6 +1187,7 @@ function time(value: string): string {
                 v-for="(item, itemIndex) in group.items"
                 :key="item.id"
                 class="run-activity-item"
+                :data-reading-id="item.id"
                 :class="[
                   `run-activity-item--${item.kind}`,
                   {
@@ -963,6 +1219,12 @@ function time(value: string): string {
                 >
                   <ChatAvatar
                     v-if="showAuthorAvatar(item)"
+                    :kind="
+                      item.kind === 'initiator'
+                        ? 'user'
+                        : (item.avatarKind ?? 'agent')
+                    "
+                    :entity-ref="item.avatarAgentRef"
                     :name="item.actor || $t('runs.platformActor')"
                     :image-url="
                       item.avatarAgentRef
@@ -988,62 +1250,68 @@ function time(value: string): string {
                   <CircleDot v-else :size="16" />
                 </span>
                 <article class="run-activity-item__content">
-                  <header v-if="!item.artifact && !compactServiceRow(item)">
-                    <strong>{{
-                      item.toolCall
-                        ? toolLabel(item.toolCall)
-                        : item.actor || $t("runs.platformActor")
-                    }}</strong>
-                    <span v-if="item.toolCall && item.actor">{{
-                      item.actor
-                    }}</span>
-                    <span
-                      v-if="
-                        item.contextLabel && item.contextLabel !== item.actor
-                      "
-                      >{{ authorContext(item) }}</span
-                    >
-                    <span v-if="item.phase" class="run-transcript__phase">{{
-                      $t(`runs.messagePhases.${item.phase}`)
-                    }}</span>
-                    <span
-                      v-if="item.working"
-                      class="run-transcript__work"
-                      role="status"
-                    >
-                      {{
-                        $t(
-                          runtimeProgressKey(item.serviceProgressCode) ??
-                            "runs.workIndicator",
-                        )
-                      }}<span class="run-transcript__dots" aria-hidden="true"
-                        ><i /><i /><i
-                      /></span>
-                    </span>
-                    <StatusBadge
-                      v-if="
-                        visibleState(item.state, item.working) &&
-                        !item.phase &&
-                        !item.toolCall &&
-                        !item.working
-                      "
-                      :state="item.state ?? ''"
-                    />
-                    <StatusBadge
-                      v-if="
-                        item.toolCall &&
-                        visibleState(toolState(item.toolCall), false)
-                      "
-                      :state="toolState(item.toolCall)"
-                      :tone="
-                        completedWebTool(item.toolCall) ? 'neutral' : undefined
-                      "
-                      :label="
-                        completedWebTool(item.toolCall)
-                          ? $t('runs.nativeToolResults.COMPLETED')
-                          : undefined
-                      "
-                    />
+                  <header
+                    v-if="!item.artifact && !compactServiceRow(item)"
+                    class="chat-message-heading"
+                  >
+                    <div class="chat-message-heading__identity">
+                      <strong>{{
+                        item.toolCall
+                          ? (item.toolResult?.activity?.label ??
+                            toolLabel(item.toolCall))
+                          : item.actor || $t("runs.platformActor")
+                      }}</strong>
+                      <span v-if="item.toolCall && item.actor">{{
+                        item.actor
+                      }}</span>
+                      <span
+                        v-if="
+                          item.contextLabel && item.contextLabel !== item.actor
+                        "
+                        >{{ authorContext(item) }}</span
+                      >
+                      <span
+                        v-if="item.phase && (!conversation || debug)"
+                        class="run-transcript__phase"
+                        >{{ $t(`runs.messagePhases.${item.phase}`) }}</span
+                      >
+                      <span
+                        v-if="item.working"
+                        class="run-transcript__work"
+                        role="status"
+                      >
+                        {{ $t(activeProgressKey(item))
+                        }}<span class="run-transcript__dots" aria-hidden="true"
+                          ><i /><i /><i
+                        /></span>
+                      </span>
+                      <StatusBadge
+                        v-if="
+                          visibleState(item.state, item.working) &&
+                          !item.phase &&
+                          !item.toolCall &&
+                          !item.working
+                        "
+                        :state="item.state ?? ''"
+                      />
+                      <StatusBadge
+                        v-if="
+                          item.toolCall &&
+                          visibleState(toolState(item.toolCall), false)
+                        "
+                        :state="toolState(item.toolCall)"
+                        :tone="
+                          completedWebTool(item.toolCall)
+                            ? 'neutral'
+                            : undefined
+                        "
+                        :label="
+                          completedWebTool(item.toolCall)
+                            ? $t('runs.nativeToolResults.COMPLETED')
+                            : undefined
+                        "
+                      />
+                    </div>
                     <time :datetime="item.occurredAt">{{
                       time(item.occurredAt)
                     }}</time>
@@ -1057,21 +1325,36 @@ function time(value: string): string {
                     </button>
                     <details
                       v-if="item.toolCall"
+                      v-tool-height="item.toolResult?.refreshing"
+                      @toggle="clearClosedHeight"
                       class="run-tool-event__details"
                     >
                       <summary
                         :aria-label="
                           $t('runs.toolDetailsFor', {
-                            tool: toolLabel(item.toolCall),
+                            tool:
+                              item.toolResult?.activity?.label ??
+                              toolLabel(item.toolCall),
                           })
                         "
                       >
                         {{ $t("runs.toolDetails") }}
                       </summary>
-                      <div class="run-tool-event__body">
+                      <p v-if="item.toolResult?.refreshing" role="status">
+                        {{ $t("runs.checkingToolDetails") }}
+                      </p>
+                      <div v-else class="run-tool-event__body">
                         <p v-if="managedTools.has(item.toolCall.tool)">
                           {{ $t("runs.toolTechnicalId") }}:
                           <code>{{ item.toolCall.tool }}</code>
+                          <template
+                            v-if="
+                              integrationOperation(item.toolCall) &&
+                              !item.toolCall.safeParameters.capability_key
+                            "
+                          >
+                            · <code>{{ item.toolCall.capabilityRef }}</code>
+                          </template>
                         </p>
                         <section>
                           <strong>{{ $t("runs.toolParameters") }}</strong>
@@ -1096,8 +1379,22 @@ function time(value: string): string {
                               </template>
                             </dl>
                           </template>
+                          <ToolActivityText
+                            v-if="item.toolResult?.details?.request"
+                            :value="item.toolResult.details.request"
+                          />
+                          <pre
+                            v-else-if="item.toolResult?.activity"
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{ item.toolResult.activity.input || "—" }}</code></pre>
+                          <pre
+                            v-else-if="item.toolResult?.web"
+                            class="run-tool-code"
+                            tabindex="0"
+                          ><code>{{item.toolResult.web.input||"—"}}</code></pre>
                           <dl
-                            v-if="item.toolResult?.catalog"
+                            v-else-if="item.toolResult?.catalog"
                             class="run-native-tool__fields run-catalog__fields"
                           >
                             <dt>
@@ -1164,7 +1461,70 @@ function time(value: string): string {
                           <p v-if="nativeResultLabel(item.toolCall)">
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
-                          <template v-if="item.toolResult?.fileRead">
+                          <ToolActivityText
+                            v-if="
+                              item.toolResult?.searchSummary &&
+                              item.toolResult.activity?.output
+                            "
+                            :value="item.toolResult.activity.output"
+                            :copy-label="$t('runs.copySearchSummary')"
+                          />
+                          <details
+                            v-if="
+                              item.toolResult?.searchSummary &&
+                              item.toolResult.details?.truncated &&
+                              item.toolResult.details.output
+                            "
+                            class="run-native-tool__diagnostics"
+                          >
+                            <summary>
+                              {{ $t("runs.toolResultFragment") }}
+                            </summary>
+                            <ToolActivityText
+                              :value="item.toolResult.details.output"
+                            />
+                          </details>
+                          <ToolActivityText
+                            v-else-if="item.toolResult?.details?.output"
+                            :value="item.toolResult.details.output"
+                          />
+                          <small v-if="item.toolResult?.details?.size">{{
+                            item.toolResult.details.size
+                          }}</small>
+                          <small v-if="item.toolResult?.details?.truncated">{{
+                            $t("runs.toolResultTruncated")
+                          }}</small>
+                          <p
+                            v-if="
+                              item.toolCall.safeParameters
+                                .activityRestricted === true
+                            "
+                          >
+                            {{ $t("runs.toolDetailsRestricted") }}
+                          </p>
+                          <template v-else-if="item.toolResult?.activity">
+                            <pre
+                              v-if="
+                                item.toolResult.activity.output &&
+                                !item.toolResult.searchSummary
+                              "
+                              class="run-tool-code"
+                              tabindex="0"
+                            ><code>{{ item.toolResult.activity.output }}</code></pre>
+                            <p
+                              v-else-if="
+                                !item.toolResult.activity.output &&
+                                !nativeResultLabel(item.toolCall) &&
+                                !item.toolResult.details?.output
+                              "
+                            >
+                              {{ missingToolResult(item.toolCall) }}
+                            </p>
+                          </template>
+                          <p v-else-if="item.toolResult?.web?.output">
+                            {{ item.toolResult.web.output }}
+                          </p>
+                          <template v-else-if="item.toolResult?.fileRead">
                             <p v-if="item.toolResult.fileRead.size === 0">
                               {{ $t("runs.fileReadEmpty") }}
                             </p>
@@ -1259,12 +1619,35 @@ function time(value: string): string {
                             }}</small>
                           </template>
                           <SafeMarkdown
-                            v-else-if="item.toolResult?.metadata"
+                            v-else-if="
+                              item.toolResult?.metadata &&
+                              !item.toolResult.details?.output
+                            "
                             :content="item.toolResult.metadata"
                           />
-                          <p v-else-if="!nativeResultLabel(item.toolCall)">
-                            {{ $t("runs.toolResultUnavailable") }}
+                          <p
+                            v-else-if="
+                              !nativeResultLabel(item.toolCall) &&
+                              !item.toolResult?.details?.output
+                            "
+                          >
+                            {{ missingToolResult(item.toolCall) }}
                           </p>
+                          <small v-if="item.toolResult?.details?.masked">{{
+                            $t("runs.toolValueMasked")
+                          }}</small>
+                          <small
+                            v-else-if="
+                              !item.toolResult?.details &&
+                              item.toolCall.safeParameters
+                                .activityRestricted !== true &&
+                              item.toolCall.state === 'SUCCEEDED' &&
+                              (item.toolResult?.web?.output ||
+                                item.toolResult?.activity?.output)
+                            "
+                          >
+                            {{ $t("runs.toolSummaryOnly") }}
+                          </small>
                         </section>
                         <details
                           v-if="nativeTools.has(item.toolCall.tool)"
@@ -1331,21 +1714,22 @@ function time(value: string): string {
                   >
                   <component
                     :is="
-                      (!conversation || debug) && isWorkspaceReceipt(item)
+                      !conversation && isWorkspaceReceipt(item)
                         ? 'details'
                         : 'div'
                     "
                     v-if="item.artifact"
                     :class="{ 'run-file-receipt': isWorkspaceReceipt(item) }"
                   >
-                    <summary
-                      v-if="
-                        (!conversation || debug) && isWorkspaceReceipt(item)
-                      "
-                    >
+                    <summary v-if="!conversation && isWorkspaceReceipt(item)">
                       {{ $t("runs.workspaceReceipt") }}
                     </summary>
-                    <ResultFileCard :artifact="item.artifact" />
+                    <ResultFileCard
+                      :artifact="item.artifact"
+                      :folder="item.folder"
+                      @preview-change="previewChange(item.id, $event)"
+                      :chat="conversation"
+                    />
                     <details
                       v-if="item.artifact && (!conversation || debug)"
                       class="run-file-event__details"
@@ -1454,14 +1838,6 @@ function time(value: string): string {
                       {{ $t("runs.delivery.clarify") }}
                     </button>
                   </details>
-                  <ChatMessageAttachments
-                    v-if="
-                      item.workMessage?.attachmentSetRef && artifactProjectRef
-                    "
-                    :attachment-set-ref="item.workMessage.attachmentSetRef"
-                    :project-ref="artifactProjectRef"
-                    purpose="SESSION_TURN"
-                  />
                   <template v-if="item.toolCall">
                     <p
                       v-if="integrationToolAdmissionBlocked(item.toolCall)"
@@ -1469,8 +1845,33 @@ function time(value: string): string {
                     >
                       {{ $t("serverMessages.INTEGRATION_ADMISSION_BLOCKED") }}
                     </p>
+                    <p
+                      v-if="item.toolResult?.refreshing"
+                      class="run-transcript__web"
+                      aria-hidden="true"
+                    >
+                      &nbsp;
+                    </p>
+                    <p
+                      v-else-if="item.toolResult?.activity?.summary"
+                      class="run-transcript__web run-transcript__action"
+                    >
+                      {{ item.toolResult.activity.summary }}
+                    </p>
+                    <p
+                      v-else-if="item.toolResult?.web"
+                      class="run-transcript__web"
+                    >
+                      <span v-if="item.toolResult.web.input">{{
+                        item.toolResult.web.input
+                      }}</span>
+                      <span v-if="item.toolResult.web.output">{{
+                        item.toolResult.web.output
+                      }}</span>
+                    </p>
                     <SafeMarkdown
-                      v-if="
+                      v-else-if="
+                        !item.toolResult?.activity &&
                         !item.toolResult?.catalog &&
                         !item.toolResult?.response?.truncated &&
                         toolPreview(item.toolCall, item.working)
@@ -1516,6 +1917,16 @@ function time(value: string): string {
                       :content="item.summary ?? ''"
                       class="run-activity-item__message"
                     />
+                    <ChatMessageAttachments
+                      v-if="item.inputFiles && artifactProjectRef"
+                      :attachment-set-ref="item.inputFiles.attachmentSetRef"
+                      :project-ref="artifactProjectRef"
+                      :purpose="item.inputFiles.purpose"
+                      expanded
+                    />
+                    <code v-if="debug && item.serviceFailureCode">{{
+                      item.serviceFailureCode
+                    }}</code>
                     <SafeMarkdown
                       v-if="
                         item.progress && !item.artifact && !item.serviceHistory
@@ -1573,6 +1984,17 @@ function time(value: string): string {
                       {{ $t("runs.artifactUnavailable") }}
                     </p>
                   </template>
+                  <ChatReplyCopy
+                    v-if="
+                      showMessageSummary(item) &&
+                      !item.toolCall &&
+                      (item.phase === 'FINAL' ||
+                        item.phase === 'COMMENTARY' ||
+                        item.messageKind === 'FINAL_MESSAGE' ||
+                        item.messageKind === 'ASSISTANT_MESSAGE')
+                    "
+                    :markdown="item.summary ?? ''"
+                  />
                 </article>
               </li>
             </template>
@@ -1580,16 +2002,21 @@ function time(value: string): string {
         </ol>
       </component>
     </template>
-    <p v-if="!displayItems.length" class="run-transcript__empty">
+    <p
+      v-if="!displayItems.length && !launchNotice"
+      class="run-transcript__empty"
+    >
       {{ $t("runs.noNodeActivity") }}
     </p>
     <button
-      v-if="unread && !embedded"
-      class="button run-transcript__latest"
+      v-if="!following && !embedded"
+      class="icon-button run-transcript__latest"
+      :aria-label="$t('runs.jumpToLatestMessage')"
+      :title="$t('runs.jumpToLatestMessage')"
       type="button"
       @click="latest"
     >
-      {{ $t("runs.jumpToLatestMessage") }}
+      <ArrowDown :size="18" aria-hidden="true" />
     </button>
   </section>
 </template>
@@ -1604,10 +2031,22 @@ function time(value: string): string {
   background: var(--surface);
 }
 .run-transcript {
+  overflow-anchor: none;
   position: relative;
   min-height: 0;
   overflow: auto;
   padding: 16px;
+}
+.run-transcript__launch-notice {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding-block: 4px;
+  margin-bottom: 6px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 .run-transcript--embedded {
   overflow: visible;
@@ -1615,7 +2054,8 @@ function time(value: string): string {
 }
 .run-activity-list {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1652,6 +2092,9 @@ function time(value: string): string {
 .run-transcript--conversation
   .run-activity-item:has(.run-activity-item__icon--avatar) {
   grid-template-columns: auto minmax(0, 1fr);
+  width: fit-content;
+  max-width: min(94%, 760px);
+  gap: 10px;
 }
 .run-transcript--conversation
   .run-activity-item--initiator:has(.run-activity-item__icon--avatar) {
@@ -1659,7 +2102,7 @@ function time(value: string): string {
 }
 .run-activity-item__icon--avatar {
   --chat-avatar-size: 32px;
-  align-self: end;
+  align-self: start;
   width: auto;
   height: auto;
   background: transparent;
@@ -1684,6 +2127,8 @@ function time(value: string): string {
 .run-transcript--conversation .run-activity-item--initiator > article {
   grid-row: 1;
   grid-column: 1;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-start-end-radius: 3px;
 }
 .run-transcript--conversation
   .run-activity-item--initiator
@@ -1694,8 +2139,47 @@ function time(value: string): string {
 .run-transcript--conversation .run-activity-item--agent {
   max-width: min(92%, 760px);
 }
+.run-transcript--conversation
+  .run-activity-item--agent:has(.run-activity-item__message table) {
+  max-width: min(94%, 1040px);
+}
 .run-activity-item--agent > article {
   border-left: 3px solid var(--success);
+}
+.run-transcript--conversation .run-activity-item__content {
+  padding: 8px 12px;
+  font-size: 0.9rem;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+}
+.run-transcript--conversation .run-activity-item--agent > article {
+  border-left: 1px solid var(--border);
+  border-start-start-radius: 3px;
+}
+.run-transcript--conversation .chat-message-heading {
+  font-size: 0.81rem;
+}
+.run-transcript--conversation
+  .run-activity-item__message
+  > :deep(:first-child) {
+  margin-block-start: 3px;
+}
+.run-transcript--conversation .run-activity-item__message > :deep(:last-child) {
+  margin-block-end: 0;
+}
+.run-message-delivery {
+  margin-block: 4px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.run-transcript--conversation .run-transcript__tool-group > details > summary {
+  margin: 0 0 0 42px;
+  padding: 7px 12px;
+  max-width: 718px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--accent-soft);
+  font-size: 0.82rem;
 }
 .run-activity-item--compact > article {
   padding: 6px 10px;
@@ -1752,12 +2236,6 @@ function time(value: string): string {
     opacity: 0.7;
   }
 }
-.run-activity-item header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 .run-activity-item time {
   margin-left: auto;
 }
@@ -1781,6 +2259,21 @@ small {
 }
 .run-activity-item__message--commentary {
   -webkit-line-clamp: 3;
+}
+.run-transcript__web {
+  display: grid;
+  gap: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  margin: 6px 0;
+  font-size: 0.875rem;
+}
+.run-transcript__action {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .run-transcript__preview {
   display: -webkit-box;
@@ -1859,9 +2352,6 @@ small {
   font-size: 0.75rem;
   color: var(--muted);
 }
-.run-tool-event__details[open] {
-  flex: 1 0 100%;
-}
 .run-tool-event__details > summary:focus-visible,
 .run-native-tool__diagnostics > summary:focus-visible {
   outline: 2px solid var(--accent);
@@ -1869,12 +2359,18 @@ small {
 }
 .run-tool-event__body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 8px;
   margin-top: 4px;
   border-radius: 6px;
   background: var(--panel);
   color: var(--text);
+}
+.run-tool-event__body > section > small {
+  display: block;
+  margin-block: 4px;
+  color: var(--muted);
 }
 .run-native-tool__fields {
   display: grid;
@@ -1939,9 +2435,18 @@ summary {
 .run-transcript__latest {
   position: sticky;
   bottom: 8px;
-  display: block;
-  margin: 12px auto 0;
+  display: grid;
+  margin: -32px 0 0 auto;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--accent-strong);
   background: var(--surface);
+  box-shadow: 0 2px 6px rgba(16, 22, 30, 0.12);
+}
+@media (max-width: 900px) {
+  .run-transcript__latest {
+    margin-top: -44px;
+  }
 }
 @media (max-width: 720px) {
   .run-transcript:not(.run-transcript--embedded) {

@@ -489,7 +489,8 @@ spec:
                 path: sentry-dsn
         - name: tmp
           emptyDir:
-            sizeLimit: 16Mi
+            # Два независимых файла до 512 МиБ и место для остальных временных операций.
+            sizeLimit: 1152Mi
         - name: kubernetes-capture-spool
           emptyDir:
             sizeLimit: 512Mi

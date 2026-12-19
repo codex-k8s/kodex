@@ -1,5 +1,10 @@
 import { getAgentEffectiveCapabilities } from "@/shared/api/generated/openapi/sdk.gen";
-import type { AgentEffectiveCapability } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  AgentEffectiveCapability,
+  AgentEffectiveCapabilityPage,
+  BootstrapState,
+} from "@/shared/api/generated/openapi/types.gen";
+import type { RouteLocationRaw } from "vue-router";
 import { requestSignal } from "@/shared/api/client";
 import { AppProblem, unwrap } from "@/shared/api/problem";
 
@@ -10,6 +15,62 @@ export interface EffectiveCapabilityScope {
   workflowRef?: string;
   workflowVersionRef?: string;
   stepKey?: string;
+}
+
+// Ссылки строятся после проверки ответа на принадлежность текущей области.
+// Помощник может иметь проект, но не отдельную карточку сотрудника.
+export function capabilitySettings(
+  page: AgentEffectiveCapabilityPage,
+  mode: "GRANTS" | "REQUIREMENTS" | "READ",
+  user?: Pick<BootstrapState, "currentUser" | "platformRole">,
+) {
+  const links: { label: string; to: RouteLocationRaw }[] = [];
+  const { projectRef, agentRef } = page;
+  const step = mode === "REQUIREMENTS" || Boolean(page.workflowRef);
+  if (projectRef && (step || mode === "GRANTS")) {
+    const agent = { name: "agent", params: { projectRef, agentRef } };
+    if (step)
+      links.push({
+        label: "capabilityAuthority.agentAccess",
+        to: { ...agent, query: { tab: "access" } },
+      });
+    links.push({
+      label: "capabilityAuthority.environmentPolicy",
+      to: { ...agent, query: { tab: "environment" } },
+    });
+    if (!page.runtimeReady)
+      links.push({
+        label: "capabilityAuthority.runtimeSettings",
+        to: { ...agent, query: { tab: "runtime" } },
+      });
+  }
+  if (step)
+    links.push({
+      label: "runtime.integrationGrantsLink",
+      to: { name: "integrations", query: { section: "grants" } },
+    });
+  if (user?.currentUser.ref) {
+    const subjectRef = user.currentUser.ref;
+    if (projectRef)
+      links.push({
+        label: "capabilityAuthority.projectPermissions",
+        to: {
+          name: "project-access",
+          params: { projectRef },
+          query: { section: "effective", subjectRef },
+        },
+      });
+    if (["OWNER", "ADMINISTRATOR"].includes(user.platformRole))
+      links.push({
+        label: "capabilityAuthority.platformPermissions",
+        to: {
+          name: "access",
+          params: { section: "effective" },
+          query: { subjectRef },
+        },
+      });
+  }
+  return links;
 }
 
 export function effectiveCapabilityIdentity(

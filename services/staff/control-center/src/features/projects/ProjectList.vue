@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { computed } from "vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
+import "@/shared/ui/settings-table.css";
 import {
   ArrowUpRight,
   Bot,
@@ -12,20 +16,24 @@ import {
   Workflow,
 } from "@lucide/vue";
 import type { Project } from "@/shared/api/generated/openapi/types.gen";
-import EntityIcon from "@/shared/ui/EntityIcon.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-withDefaults(defineProps<{ items: Project[]; trashed?: boolean }>(), {
-  trashed: false,
-});
+const props = withDefaults(
+  defineProps<{ items: Project[]; trashed?: boolean }>(),
+  {
+    trashed: false,
+  },
+);
 const emit = defineEmits<{
   trash: [project: Project];
   restore: [project: Project];
   purge: [project: Project];
   recovery: [project: Project];
 }>();
+const rowGroups = computed(() => measuredListPages(props.items));
 </script>
 <template>
-  <div class="project-list">
+  <div v-if="items.length" class="project-list" data-settings-list="actions">
     <table
       class="project-list__table"
       :class="{ 'project-list__table--trash': trashed }"
@@ -46,15 +54,26 @@ const emit = defineEmits<{
           <th scope="col">{{ $t("common.actions") }}</th>
         </tr>
       </thead>
-      <tbody>
+      <MeasuredListPage
+        v-for="group in rowGroups"
+        :key="group.offset"
+        :enabled="group.enabled"
+        :columns="trashed ? 4 : 6"
+      >
         <tr
-          v-for="project in items"
+          v-for="(project, rowIndex) in group.items"
+          :aria-rowindex="group.offset + rowIndex + 2"
           :key="project.ref"
           class="project-list__item"
         >
           <td>
             <div class="project-list__identity">
-              <EntityIcon kind="PROJECT" />
+              <ChatAvatar
+                kind="project"
+                :name="project.name"
+                :entity-ref="project.ref"
+                :image-url="trashed ? undefined : project.iconContentPath"
+              />
               <div>
                 <strong v-if="trashed" :title="project.name">{{
                   project.name
@@ -103,8 +122,14 @@ const emit = defineEmits<{
               </div>
             </td>
           </template>
-          <td><StatusBadge :state="project.lifecycle" /></td>
-          <td>
+          <td :data-label="$t('common.status')">
+            <StatusBadge :state="project.lifecycle" />
+          </td>
+          <td
+            :data-label="
+              $t(trashed ? 'projects.purgeAfter' : 'entityCards.lastActivityAt')
+            "
+          >
             <time
               v-if="
                 trashed && project.lifecycle === 'TRASHED' && project.purgeAfter
@@ -137,6 +162,7 @@ const emit = defineEmits<{
             <nav
               v-if="trashed"
               class="project-list__actions"
+              data-row-actions
               :aria-label="project.name"
             >
               <button
@@ -173,6 +199,7 @@ const emit = defineEmits<{
             <nav
               v-else
               class="project-list__actions"
+              data-row-actions
               :aria-label="project.name"
             >
               <RouterLink
@@ -238,7 +265,7 @@ const emit = defineEmits<{
             </nav>
           </td>
         </tr>
-      </tbody>
+      </MeasuredListPage>
     </table>
   </div>
 </template>
@@ -252,7 +279,6 @@ const emit = defineEmits<{
 }
 .project-list__table {
   width: 100%;
-  min-width: 1050px;
   table-layout: fixed;
   border-collapse: collapse;
 }
@@ -355,28 +381,13 @@ const emit = defineEmits<{
   white-space: normal;
   text-align: left;
 }
-@media (max-width: 640px) {
-  .project-list__table--trash {
-    min-width: 0;
+@container settings-list (width < 1120px) {
+  .project-list__table > tbody > .project-list__item {
+    grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr));
   }
-  .project-list__table--trash thead {
-    display: none;
-  }
-  .project-list__table--trash tbody,
-  .project-list__table--trash tr,
-  .project-list__table--trash td {
-    display: block;
-    width: 100%;
-  }
-  .project-list__table--trash td {
-    padding-block: 6px;
-  }
-  .project-list__table--trash tr {
-    padding-block: 8px;
-  }
-  .project-list__table--trash .project-list__actions {
+  .project-list__table .project-list__actions[data-row-actions] {
+    gap: 4px;
     justify-content: flex-start;
-    flex-wrap: wrap;
   }
 }
 </style>

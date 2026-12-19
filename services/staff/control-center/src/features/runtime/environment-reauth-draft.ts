@@ -1,3 +1,5 @@
+import { validWorkspacePackages } from "@/features/runtime/workspace-packages";
+import { validWorkspacePermissions } from "@/features/runtime/workspace-permissions";
 import { hasExactKeys, isRecord } from "@/shared/lib/exact-object";
 import { runtimeEnvironmentPolicyPath } from "@/features/session/reauth";
 import type {
@@ -14,6 +16,8 @@ import {
   normalizeRuntimeEnvironmentInput,
   runtimeResourceBounds,
   validateEnvironmentInput,
+  validWorkspaceCommands,
+  validWorkspaceLimits,
 } from "./environment-form";
 
 const opaqueReferencePattern = /^[A-Za-z0-9_-]{8,128}$/;
@@ -122,21 +126,6 @@ function parseVolumes(value: unknown): RuntimeVolumeInput[] | undefined {
   return value as RuntimeVolumeInput[];
 }
 
-function validWorkspaceLimits(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    hasExactKeys(value, ["maxBytes", "maxFiles"]) &&
-    typeof value.maxBytes === "number" &&
-    Number.isSafeInteger(value.maxBytes) &&
-    value.maxBytes >= 1 &&
-    value.maxBytes <= 1_073_741_824 &&
-    typeof value.maxFiles === "number" &&
-    Number.isSafeInteger(value.maxFiles) &&
-    value.maxFiles >= 1 &&
-    value.maxFiles <= 100_000
-  );
-}
-
 function parsePolicy(
   value: unknown,
 ): RuntimeEnvironmentPolicyInput | undefined {
@@ -158,12 +147,23 @@ function parsePolicy(
     !isRecord(value.resources) ||
     !isRecord(value.webAccess) ||
     !Array.isArray(value.webAccess.rules) ||
+    (value.webAccess.excludedDomains !== undefined &&
+      (!Array.isArray(value.webAccess.excludedDomains) ||
+        !value.webAccess.excludedDomains.every(
+          (name) => typeof name === "string",
+        ))) ||
     !Object.entries(value.resources).every(([key, item]) =>
-      key === "workspaceLimits"
-        ? validWorkspaceLimits(item)
-        : Object.hasOwn(runtimeResourceBounds, key) &&
-          typeof item === "number" &&
-          Number.isSafeInteger(item),
+      key === "workspacePackages"
+        ? validWorkspacePackages(item)
+        : key === "workspacePermissions"
+          ? validWorkspacePermissions(item)
+          : key === "workspaceCommands"
+            ? validWorkspaceCommands(item)
+            : key === "workspaceLimits"
+              ? validWorkspaceLimits(item)
+              : Object.hasOwn(runtimeResourceBounds, key) &&
+                typeof item === "number" &&
+                Number.isSafeInteger(item),
     )
   )
     return undefined;

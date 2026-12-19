@@ -139,7 +139,11 @@ func nativeSessionSource(ctx context.Context, tx pgx.Tx, current scope, snapshot
 		return nil, errs.ErrConflict
 	}
 	var unresolved bool
-	if err := tx.QueryRow(ctx, queryNativeSessionUnresolvedEffects, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_ref": stringMap(snapshot, "sessionRef")}).Scan(&unresolved); err != nil {
+	var checkedRef string
+	sessionRef := stringMap(snapshot, "sessionRef")
+	if err := tx.QueryRow(ctx, queryNativeSessionUnresolvedEffects, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "session_refs": []string{sessionRef},
+	}).Scan(&checkedRef, &unresolved); err != nil || checkedRef != sessionRef {
 		return nil, errs.ErrUnavailable
 	}
 	if unresolved {
@@ -154,8 +158,12 @@ func nativeSessionSource(ctx context.Context, tx pgx.Tx, current scope, snapshot
 		return nil, errs.ErrConflict
 	}
 	workspace, err := runtimeWorkspaceSnapshotBinding(snapshot)
-	if err != nil || checkpoint.ValidateWorkspace(workspace) != nil {
+	if err != nil {
 		return nil, errs.ErrConflict
+	}
+	checkpoint, err = nativeCheckpointForWorkspace(ctx, tx, current, checkpoint, workspace)
+	if err != nil {
+		return nil, err
 	}
 	return &checkpoint, nil
 }
@@ -282,19 +290,27 @@ func completeNativeSessionCheckpoint(ctx context.Context, tx pgx.Tx, current sco
 		}
 		input.NativeSession = &previous
 	}
-	if len(storedRaw) > 0 {
-		stored, err := runtimecontract.DecodeNativeSessionCheckpoint(storedRaw)
-		if err != nil || input.NativeSession == nil || stored != *input.NativeSession {
-			return errs.ErrConflict
-		}
-	} else if input.NativeSession != nil {
-		return errs.ErrConflict
-	}
 	workspace, err := runtimeWorkspaceSnapshotBinding(snapshot)
 	if err != nil {
 		return errs.ErrConflict
 	}
 	input.WorkspaceStorage = workspace
+	if len(storedRaw) > 0 {
+		stored, err := runtimecontract.DecodeNativeSessionCheckpoint(storedRaw)
+		if err != nil || input.NativeSession == nil {
+			return errs.ErrConflict
+		}
+		stored, err = nativeCheckpointForWorkspace(ctx, tx, current, stored, workspace)
+		if err != nil {
+			return err
+		}
+		if stored != *input.NativeSession {
+			return errs.ErrConflict
+		}
+	} else if input.NativeSession != nil {
+		return errs.ErrConflict
+	}
+
 	if checkpoint.ValidateCompletion(input) != nil {
 		return errs.ErrInvalid
 	}

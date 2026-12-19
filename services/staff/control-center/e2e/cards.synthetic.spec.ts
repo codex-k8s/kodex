@@ -194,7 +194,7 @@ for (const width of [390, 2900]) {
         launchUrl.pathname + launchUrl.search,
       );
 
-      // На узком экране прокручивается таблица проектов, а не документ.
+      // На узком экране таблица превращается в карточки. Действия видны без горизонтальной прокрутки.
       const tableOverflow = await projectList
         .locator(".project-list")
         .evaluate((element) => {
@@ -206,20 +206,16 @@ for (const width of [390, 2900]) {
           };
         });
       expect(tableOverflow.fits).toBe(true);
+      expect(tableOverflow.width).toBeLessThanOrEqual(1);
       if (width === 390) {
-        expect(tableOverflow.width).toBeGreaterThan(0);
-        const scroll = projectList.locator(".project-list");
-        await scroll.evaluate((element) => {
-          element.scrollLeft = element.scrollWidth;
-        });
-        await expect
-          .poll(() => scroll.evaluate((element) => element.scrollLeft))
-          .toBeGreaterThan(0);
-        await scroll.evaluate((element) => {
-          element.scrollLeft = 0;
-        });
-      } else {
-        expect(tableOverflow.width).toBeLessThanOrEqual(1);
+        await expect(project).toHaveCSS("display", "grid");
+        for (const action of await project.getByRole("link").all()) {
+          await expect(action).toBeVisible();
+          const rect = await action.boundingBox();
+          if (!rect) throw new Error("Missing project action");
+          expect(rect.x).toBeGreaterThanOrEqual(0);
+          expect(rect.x + rect.width).toBeLessThanOrEqual(width + 1);
+        }
       }
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),

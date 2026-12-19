@@ -1,7 +1,46 @@
 import { computed, ref } from "vue";
+import type {
+  Artifact,
+  AttachmentSetPurpose,
+} from "@/shared/api/generated/openapi/types.gen";
 
 export const attachmentAggregateLimitBytes = 512 * 1024 * 1024;
 export const attachmentUploadConcurrency = 2;
+
+export const chatFileExtensions = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".doc",
+  ".docx",
+  ".xls",
+  ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".ods",
+  ".odt",
+  ".txt",
+  ".md",
+  ".markdown",
+];
+export function chatFileSupported(item: { name: string; size: number }) {
+  return (
+    Number.isSafeInteger(item.size) &&
+    item.size > 0 &&
+    chatFileExtensions.some((ext) => item.name.toLowerCase().endsWith(ext))
+  );
+}
+
+export function attachmentLimits(
+  purpose: AttachmentSetPurpose,
+  workMessage: boolean,
+) {
+  return {
+    bytes: attachmentAggregateLimitBytes,
+    count: purpose === "SESSION_TURN" && workMessage ? 8 : Infinity,
+  };
+}
 
 export type AttachmentUploadState =
   | "QUEUED"
@@ -20,6 +59,7 @@ export interface AttachmentUploadQueueItem {
   key: string;
   idempotencyKey: string;
   file: File;
+  relativePath?: string;
   name: string;
   mediaType: string;
   size: number;
@@ -54,6 +94,7 @@ export interface AttachmentComposerState {
   attachmentSetRef?: string;
   fileNames?: string[];
   fileRefs?: string[];
+  folderMap?: string;
 }
 
 export interface AttachmentSelectionState extends AttachmentComposerState {
@@ -61,6 +102,7 @@ export interface AttachmentSelectionState extends AttachmentComposerState {
 }
 
 export interface ExistingAttachmentSelection {
+  artifact?: Artifact;
   scanState?: string;
   ref: string;
   name: string;
@@ -70,7 +112,7 @@ export interface ExistingAttachmentSelection {
 
 export interface AttachmentComposerHandle {
   clear: () => void;
-  finalize: () => Promise<string | undefined>;
+  finalize: (folderMap?: string) => Promise<string | undefined>;
 }
 
 export interface AttachmentUploadQueueOptions {
@@ -92,15 +134,19 @@ function attachmentKey(file: File): string {
 export function stageAttachments(
   current: readonly AttachmentUploadQueueItem[],
   files: Iterable<File>,
+  folder = false,
 ): AttachmentUploadQueueItem[] {
   const staged = new Map(current.map((item) => [item.key, item]));
   for (const file of files) {
-    const key = attachmentKey(file);
+    // У одноимённых файлов в разных каталогах могут совпадать все метаданные.
+    // Совпадающие пути оставляем видимыми для явного исправления пользователем.
+    const key = folder ? crypto.randomUUID() : attachmentKey(file);
     if (staged.has(key)) continue;
     staged.set(key, {
       key,
       idempotencyKey: crypto.randomUUID(),
       file,
+      ...(folder ? { relativePath: file.webkitRelativePath || "" } : {}),
       name: file.name,
       mediaType: file.type || "application/octet-stream",
       size: file.size,
@@ -141,6 +187,7 @@ export function attachmentQueueState(
 export function attachmentComposerState(
   uploadState: AttachmentSelectionState,
   existing: readonly ExistingAttachmentSelection[],
+  limits = { bytes: attachmentAggregateLimitBytes, count: Infinity },
 ): AttachmentSelectionState {
   const selected = new Map(existing.map((item) => [item.ref, item]));
   const references = [
@@ -150,10 +197,11 @@ export function attachmentComposerState(
   const totalBytes =
     uploadState.totalBytes +
     [...selected.values()].reduce((total, item) => total + item.size, 0);
-  const overLimit = totalBytes > attachmentAggregateLimitBytes;
+  const count = uploadState.count + selected.size;
+  const overLimit = totalBytes > limits.bytes || count > limits.count;
   return {
     references,
-    count: uploadState.count + selected.size,
+    count,
     uploadedCount: uploadState.uploadedCount + selected.size,
     totalBytes,
     busy: uploadState.busy,
@@ -192,8 +240,8 @@ export function createAttachmentUploadQueue(
   );
   const concurrency = options.concurrency ?? attachmentUploadConcurrency;
 
-  function enqueue(files: Iterable<File>): void {
-    items.value = stageAttachments(items.value, files);
+  function enqueue(files: Iterable<File>, folder = false): void {
+    items.value = stageAttachments(items.value, files, folder);
     process();
   }
 

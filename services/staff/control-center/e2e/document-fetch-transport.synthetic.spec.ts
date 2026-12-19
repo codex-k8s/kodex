@@ -311,9 +311,14 @@ test("synthetic: handled stream abort не создаёт browser console error"
   browserName,
 }) => {
   const staticRoot = resolve("dist-synthetic");
+  const closed: string[] = [];
   const server = createServer((request, response) => {
     const address = new URL(request.url ?? "/", "http://127.0.0.1");
     if (address.pathname === "/stream") {
+      response.once("close", () => {
+        if (!response.writableFinished)
+          closed.push(address.searchParams.get("probe") ?? "");
+      });
       response.writeHead(200, { "Content-Type": "text/plain" });
       response.write("partial");
       return;
@@ -354,12 +359,15 @@ test("synthetic: handled stream abort не создаёт browser console error"
       }, transport);
 
     await expect(run("native")).resolves.toBe("AbortError");
-    await page.waitForTimeout(100);
+    await expect.poll(() => closed).toEqual(["native-1"]);
     expect(consoleErrors).toEqual([]);
     await expect(run("document")).resolves.toBe("AbortError");
+    await expect.poll(() => closed).toEqual(["native-1", "document-2"]);
     await page.waitForTimeout(100);
-    expect(consoleErrors).toHaveLength(browserName === "firefox" ? 1 : 0);
-    if (browserName === "firefox") {
+    // Отмену проверяем с обеих сторон соединения. Если Firefox добавил
+    // собственную диагностику, допускается ровно одна известная запись.
+    if (browserName === "firefox" && consoleErrors.length) {
+      expect(consoleErrors).toHaveLength(1);
       const message = consoleErrors[0];
       if (!message) throw new Error("Missing Firefox stream abort advisory");
       expect(message).toMatchObject({ type: "error", line: 1 });
@@ -370,7 +378,7 @@ test("synthetic: handled stream abort не создаёт browser console error"
       expect(message.text).toBe(
         `[JavaScript Error: "Failed to read data from the ReadableStream: “AbortError: The operation was aborted. ”." {file: "${message.source}" line: 1}]`,
       );
-    }
+    } else expect(consoleErrors).toEqual([]);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

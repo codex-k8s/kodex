@@ -172,7 +172,7 @@ func newRepositoryBundleFixtureProfile(t *testing.T, delegated, personal bool) *
 		for i, a := range artifacts {
 			f.execute(command.ChangeArtifactBinding, fmt.Sprintf("source-binding-%d", i), &a.Version, command.ArtifactBindingInput{ArtifactRef: a.Ref, AgentRef: f.agent.Ref, Enabled: true})
 		}
-		target = *f.execute(command.CreateAgent, "manager", nil, command.AgentInput{ProjectRef: f.project, Name: "Bundle manager", Purpose: "Receive exact native child outcome", RoleDescription: "Manager without Git grant", Instructions: "Delegate once and use owner receipts", InitialCapabilities: []string{"platform.run.delegate", runtimecontract.ArtifactCapability}}).Agent
+		target = *f.execute(command.CreateAgent, "manager", nil, command.AgentInput{ProjectRef: f.project, Name: "Bundle manager", Purpose: "Receive exact native child outcome", RoleDescription: "Manager without Git grant", Instructions: "Delegate once and use owner receipts\n\n{{task_message}}", InitialCapabilities: []string{"platform.run.delegate", runtimecontract.ArtifactCapability}}).Agent
 	}
 	set := finalizedAttachmentSetRef(t, ctx, service, f.owner, f.project, "RUN_INPUT", "bundle-input", artifacts[0].Ref, artifacts[1].Ref)
 	f.run = *f.execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{ProjectRef: f.project, Title: "Bundle producer", Task: "Prepare exact captured CLEAN sources", Target: entity.RunTarget{Type: "AGENT", Ref: target.Ref}, AttachmentSetRef: set}).Run

@@ -61,6 +61,7 @@ interface ActiveRun {
 }
 
 interface SessionConnection {
+  waitingForTicketLimit?: boolean;
   ticketController?: AbortController;
   socket?: WebSocket;
   handshakeTimer?: number;
@@ -115,6 +116,8 @@ const platformKinds = new Set<PlatformKind>([
 
 const platformStreamRef = "PLATFORM";
 const clientReconnectCloseCode = 4000;
+// Браузер не разрешает передавать протокольный код 1002 в WebSocket.close().
+const clientProtocolErrorCloseCode = 4002;
 const fastReconnectLimit = 6;
 export const gatewayRecoveryIntervalMs = 30_000;
 export const webSocketHandshakeTimeoutMs = 10_000;
@@ -329,24 +332,32 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
   }
 
-  function scheduleReconnect(gatewayUnavailable = false): void {
+  function scheduleReconnect(
+    transientOutage = false,
+    retryAfterSeconds = 0,
+  ): void {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
     const exhausted = session.attempt >= fastReconnectLimit;
     markOffline();
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
-    if (exhausted && !gatewayUnavailable) {
+    if (exhausted && !transientOutage) {
       session.stopped = true;
       return;
     }
     const delay = exhausted
       ? gatewayRecoveryIntervalMs
       : Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
-    session.timer = window.setTimeout(() => {
-      session.timer = undefined;
-      void connect();
-    }, delay);
+    session.waitingForTicketLimit = retryAfterSeconds > 0;
+    session.timer = window.setTimeout(
+      () => {
+        session.timer = undefined;
+        session.waitingForTicketLimit = false;
+        void connect();
+      },
+      Math.max(delay, retryAfterSeconds * 1000),
+    );
   }
 
   function send(value: unknown): boolean {
@@ -554,7 +565,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function failProtocol(socket: WebSocket, reason: string): void {
-    if (activeSocket(socket)) socket.close(1002, reason);
+    if (activeSocket(socket))
+      socket.close(clientProtocolErrorCloseCode, reason);
   }
 
   function processPlatformEnvelope(
@@ -827,6 +839,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (envelope.streamKind !== "RUN" || typeof envelope.streamRef !== "string")
       return false;
     const runRef = envelope.streamRef;
+    if (envelope.type === "STREAM_PROBLEM") return false;
     const active = activeRuns.get(runRef);
     if (!active) return true;
     if (!hasStreamIdentity(envelope, "RUN", runRef)) return false;
@@ -977,12 +990,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
     )
       return false;
     if (envelope.streamKind === "RUN") {
+      // Начальная подписка может завершиться уже после повторного открытия
+      // того же запуска. Отказ меняет только ожидаемый состав её SESSION_READY.
+      if (envelope.requestRef === session.requestRef)
+        session.resumeRunRefs?.delete(envelope.streamRef);
       const active = activeRuns.get(envelope.streamRef);
       if (!active || envelope.requestRef !== active.requestRef) return true;
       if (envelope.code === "RUN_UNAVAILABLE")
         platform.clearRunReadinessSnapshot(envelope.streamRef);
-      if (envelope.requestRef === session.requestRef)
-        session.resumeRunRefs?.delete(envelope.streamRef);
       state[envelope.streamRef] = {
         state: envelope.retryable ? "recovering" : "offline",
         attempt: state[envelope.streamRef]?.attempt ?? 0,
@@ -1072,7 +1087,9 @@ export const useRealtimeStore = defineStore("realtime", () => {
           if (ref === platformStreamRef)
             return cursor === platformSequence.value;
           return (
-            !activeRuns.has(ref) ||
+            // Снимок прежней подписки не подтверждает готовность новой.
+            // Новая ждёт собственные RUN_GRAPH_SNAPSHOT и RUN_READY.
+            activeRuns.get(ref)?.requestRef !== session.requestRef ||
             platform.hasRunReadinessSnapshot(ref, Number(cursor)) ||
             hasCompleteRunSnapshot(
               platform.graphs[ref],
@@ -1138,7 +1155,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   async function connect(): Promise<void> {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
-    if (session.ticketController) return;
+    if (session.ticketController || session.waitingForTicketLimit) return;
     if (
       session.socket &&
       (session.socket.readyState === WebSocket.CONNECTING ||
@@ -1146,7 +1163,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
     )
       return;
     if (!navigator.onLine) {
-      scheduleReconnect();
+      // Долгая потеря сети не должна блокировать следующее событие online.
+      scheduleReconnect(true);
       return;
     }
     if (platformWanted)
@@ -1177,7 +1195,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
         markOffline();
         if (problem.status === 401 || problem.status === 403)
           notifyAuthoritativeUnauthorized();
-      } else scheduleReconnect([502, 503, 504].includes(problem.status));
+      } else if (problem.status === 429 && problem.code === "RATE_LIMITED") {
+        // Подписка на следующий запуск не должна сокращать паузу выдачи билета.
+        scheduleReconnect(true, problem.retryAfterSeconds ?? 1);
+      } else scheduleReconnect([0, 502, 503, 504].includes(problem.status));
       return;
     } finally {
       if (session.ticketController === controller)
@@ -1269,7 +1290,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
             socket.close(clientReconnectCloseCode, "REALTIME_REDUCER_FAILED");
         });
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       if (session.socket !== socket) return;
       releaseUpdateDisconnected(socket);
       clearRunRecoveries();
@@ -1279,7 +1300,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
       session.requestRef = undefined;
       session.resumeRunRefs = undefined;
       session.resumeReady = false;
-      if (!session.stopped && hasConsumers()) scheduleReconnect();
+      // После потери транспорта или перезапуска шлюза сохраняем редкие
+      // попытки. Для нарушений протокола остаётся ограниченная серия.
+      if (!session.stopped && hasConsumers())
+        scheduleReconnect([1006, 1011, 1012, 1013].includes(event.code));
     });
     socket.addEventListener("error", () => {
       if (activeSocket(socket)) socket.close();
@@ -1291,7 +1315,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       clearRunRecoveries();
       session.socket = undefined;
       retireWebSocket(socket, "HANDSHAKE_TIMEOUT");
-      scheduleReconnect();
+      scheduleReconnect(true);
     }, webSocketHandshakeTimeoutMs);
   }
 
@@ -1373,6 +1397,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function disconnect(reason: string): void {
+    session.waitingForTicketLimit = false;
     clearRunRecoveries();
     session.ticketController?.abort();
     session.ticketController = undefined;
@@ -1439,6 +1464,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function handleOnline(): void {
+    if (session.waitingForTicketLimit) return;
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
     void connect();

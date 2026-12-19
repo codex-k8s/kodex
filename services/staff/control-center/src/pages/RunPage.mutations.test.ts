@@ -12,6 +12,8 @@ import { i18n as applicationI18n } from "@/app/i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import { createDeferred } from "@/test-utils/create-deferred";
+import { memoryStorage } from "@/test-utils/memory-storage";
 import type {
   LogicalWorkSession,
   OwnerGate,
@@ -22,6 +24,8 @@ import { AppProblem } from "@/shared/api/problem";
 import RunPage from "./RunPage.vue";
 
 const {
+  readSubscription,
+  readMattermostSubscription,
   loadAssignedAgent,
   loadAttachmentEligibility,
   readLogicalChat,
@@ -29,6 +33,8 @@ const {
   preflightWorkMessages,
   sendWorkMessage,
 } = vi.hoisted(() => ({
+  readSubscription: vi.fn().mockResolvedValue({ canManage: false }),
+  readMattermostSubscription: vi.fn().mockResolvedValue({ canManage: false }),
   loadAssignedAgent: vi.fn(),
   loadAttachmentEligibility: vi.fn(),
   readLogicalChat: vi.fn(),
@@ -40,11 +46,16 @@ vi.mock("@/shared/locale", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/locale")>()),
   currentLocale: () => "ru",
 }));
+vi.mock("@/features/telegram-notifications/api", () => ({ readSubscription }));
+vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
+  readMattermostSubscription,
+}));
 vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
   loadAttachmentEligibility,
 }));
-vi.mock("@/features/runs/logical-chat", () => ({
+vi.mock("@/features/runs/logical-chat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/runs/logical-chat")>()),
   readLogicalChat,
   readChatRecipient,
 }));
@@ -77,9 +88,11 @@ async function page(
 ) {
   preflightWorkMessages.mockReset().mockResolvedValue({ recipients: [] });
   sendWorkMessage.mockReset().mockResolvedValue(undefined);
+  const events = new EventTarget();
   vi.stubGlobal("window", {
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
     setTimeout,
     clearTimeout,
   });
@@ -121,7 +134,10 @@ async function page(
   options.prepare?.(run);
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/runs/:runRef", component: RunPage }],
+    routes: [
+      { path: "/runs/:runRef", component: RunPage },
+      { path: "/projects/:projectRef/runs/:runRef", component: RunPage },
+    ],
   });
   await router.push(
     options.fullChat ? "/runs/run_one?chat=1" : "/runs/run_one",
@@ -135,8 +151,17 @@ async function page(
   vi.spyOn(platform, "loadArtifacts").mockResolvedValue();
   interface SetupState {
     turn: Ref<string>;
+    debugMode: Ref<boolean>;
+    chatDebug: Ref<boolean>;
+    canChooseRecipients: Ref<boolean>;
+    mentionCandidates: Ref<LogicalWorkSession[]>;
+    setRecipients(refs: string[]): void;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    historyOnly: Ref<boolean>;
+    canRetryTurnAttachments: Ref<boolean>;
+    retryAttachmentAccess: Ref<number>;
+    selectedContinuationNotificationRefs: Ref<string[]>;
     canAttachDuringWork: Ref<boolean>;
     canDeliverWorkMessage: Ref<boolean>;
     broadcastSessionLimitExceeded: Ref<boolean>;
@@ -149,6 +174,9 @@ async function page(
     turnAttachmentComposer: Ref<
       { finalize(): Promise<string>; clear(): void } | undefined
     >;
+    command(action: "CANCEL" | "RETRY"): Promise<void>;
+    actionRun: Ref<Run | undefined>;
+    retryAlternative: Ref<{ path: object } | undefined>;
     continueRun(): Promise<void>;
     submitChat(mode?: WorkMessageMode): Promise<void>;
     addRecipient(sessionRef: string): Promise<void>;
@@ -197,6 +225,167 @@ async function page(
     realtime,
   };
 }
+
+it.each([true, false])(
+  "после повтора сохраняет режим просмотра запуска, чат %s",
+  async (fullChat) => {
+    const { state, platform, router } = await page("FAILED", {
+      fullChat,
+      prepare(run) {
+        run.nextActions = ["RETRY"];
+        readLogicalChat.mockResolvedValue({
+          work: {
+            rootRunRef: run.ref,
+            latestRunRef: run.ref,
+            state: run.state,
+            projectRef: run.projectRef,
+            executionRootRefs: [run.ref],
+            sessions: [],
+          },
+          executions: [{ run, graph: { nodes: [] }, events: [] }],
+        });
+      },
+    });
+    await vi.waitFor(() => expect(state.actionRun.value?.ref).toBe("run_one"));
+    const change = vi.spyOn(platform, "changeRun").mockResolvedValue({
+      ...platform.runs.run_one,
+      ref: "run_next",
+      rootRunRef: "run_next",
+    } as Run);
+    await state.command("RETRY");
+    expect(change).toHaveBeenCalledOnce();
+    expect(router.currentRoute.value.fullPath).toBe(
+      "/projects/project_one/runs/run_next" + (fullChat ? "?chat=1" : ""),
+    );
+  },
+);
+
+it.each([true, false])(
+  "при недоступной рабочей области не запускает повтор, RETRY от сервера %s",
+  async (legacyRetry) => {
+    const { state, platform } = await page("FAILED", {
+      prepare(run) {
+        run.nextActions = legacyRetry ? ["RETRY"] : ["OPEN"];
+        run.sessionReadiness = {
+          sessionRef: "session_one",
+          reason: "STORAGE_NOT_LIVE",
+          storageState: "INITIALIZING",
+        };
+      },
+    });
+    const command = vi.spyOn(platform, "changeRun");
+    await state.command("RETRY");
+    expect(command).not.toHaveBeenCalled();
+    expect(state.retryAlternative.value?.path).toEqual({
+      name: "new-run",
+      params: { projectRef: "project_one" },
+      query: { chat: "1", targetType: "AGENT", targetRef: "agent_one" },
+    });
+  },
+);
+
+it.each([
+  "WORKSPACE_WRITER_UNCONFIRMED",
+  "SESSION_EFFECT_PENDING",
+  "DEFAULT_ROLE_IMAGE_STALE",
+  "ROLE_RUNTIME_CONTRACT_STALE",
+] as const)(
+  "отклоняет старые подсказки повтора и нового хода при %s",
+  async (reason) => {
+    const { state, platform, send } = await page("FAILED", {
+      prepare(run) {
+        run.nextActions = ["RETRY", "ADD_TURN"];
+        run.sessionReadiness = {
+          sessionRef: "session_one",
+          reason,
+          storageState: "LIVE",
+        };
+      },
+    });
+    const change = vi.spyOn(platform, "changeRun");
+    state.openActivity();
+    await vi.waitFor(() =>
+      expect(state.continuationNotice.value?.message).toBe(
+        reason === "DEFAULT_ROLE_IMAGE_STALE"
+          ? "runtime.environmentDefaultImageStale"
+          : `serverMessages.${reason}`,
+      ),
+    );
+    state.turn.value = "Сохранённый черновик";
+    await state.command("RETRY");
+    await state.continueRun();
+    expect(state.turn.value).toBe("Сохранённый черновик");
+    expect(change).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+  },
+);
+
+it("после потери первого снимка показывает причину и новый чат без пересылки запроса", async () => {
+  const { state, platform } = await page("FAILED", {
+    prepare(run) {
+      run.safeErrorCode = "RUNTIME_CHECKPOINT_MISSING";
+      run.nextActions = ["OPEN"];
+      run.sessionReadiness = {
+        sessionRef: "session_one",
+        reason: "STORAGE_NOT_LIVE",
+        storageState: "INITIALIZING",
+      };
+    },
+  });
+  const change = vi.spyOn(platform, "changeRun");
+  state.openActivity();
+  await vi.waitFor(() =>
+    expect(state.continuationNotice.value).toEqual({
+      message: "serverMessages.RUNTIME_CHECKPOINT_MISSING",
+      action: "START_NEW",
+    }),
+  );
+  expect(state.startAgain.value?.path).toEqual(
+    state.retryAlternative.value?.path,
+  );
+  expect(change).not.toHaveBeenCalled();
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+});
+
+it("после подключения повторяет чтение решений с Retry-After, без повторной отправки команды", async () => {
+  vi.useFakeTimers();
+  try {
+    const { platform, realtime, send } = await page("SUCCEEDED", {
+      fullChat: true,
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    const gates = vi.mocked(platform.loadGates);
+    gates.mockClear();
+    platform.problems.gates = new AppProblem({
+      kind: "unavailable",
+      status: 429,
+      code: "RATE_LIMITED",
+      retryable: true,
+      retryAfterSeconds: 3,
+    });
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(gates).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gates).toHaveBeenCalledExactlyOnceWith("project_one", "run_one");
+    realtime.platformState.state = "recovering";
+    await vi.advanceTimersByTimeAsync(1);
+    platform.problems.gates = new AppProblem({
+      kind: "forbidden",
+      status: 403,
+      code: "FORBIDDEN",
+      retryable: false,
+    });
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(gates).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("обновляет авторитетные nextActions при открытии хода работы", async () => {
   const { state, loadRun } = await page();
@@ -274,9 +463,13 @@ it.each([
             : `runs.delivery.reasons.${reason}`,
       );
       expect(state.canDeliverWorkMessage.value).toBe(allowed);
+      expect(state.historyOnly.value).toBe(
+        reason === "WORKSPACE_SNAPSHOT_FAILED",
+      );
     });
     expect(state.canAttachDuringWork.value).toBe(false);
     state.turn.value = "Продолжи эту сессию";
+    expect(state.historyOnly.value).toBe(false);
     await state.submitChat();
     expect(send).not.toHaveBeenCalled();
     if (allowed) {
@@ -346,8 +539,14 @@ it("фиксирует по одному адресату на сотрудни�
     undefined,
   );
 
-  await state.addRecipient(recent.sessionRef);
+  expect(state.canChooseRecipients.value).toBe(true);
+  state.setRecipients([recent.sessionRef]);
+  state.turn.value = "Дополнить @";
+  expect(
+    state.mentionCandidates.value.map(({ sessionRef }) => sessionRef),
+  ).toEqual([other.sessionRef, old.sessionRef]);
   await state.addRecipient(old.sessionRef);
+  expect(state.turn.value).toBe("Дополнить ");
   await state.addRecipient(other.sessionRef);
   expect(
     state.addressedRecipients.value.map((entry) => entry.sessionRef),
@@ -356,6 +555,9 @@ it("фиксирует по одному адресату на сотрудни�
   await vi.waitFor(() =>
     expect(state.addressedRecipients.value).toEqual([old]),
   );
+  expect(state.canChooseRecipients.value).toBe(false);
+  state.turn.value = "@";
+  expect(state.mentionCandidates.value).toEqual([]);
   expect(readChatRecipient).toHaveBeenCalledWith(
     expect.any(Object),
     old.sessionRef,
@@ -435,6 +637,18 @@ it.each([true, false])(
 );
 
 it.each([
+  [
+    "WORKSPACE_WRITER_UNCONFIRMED",
+    "LIVE",
+    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+    "START_NEW",
+  ],
+  [
+    "SESSION_EFFECT_PENDING",
+    "LIVE",
+    "serverMessages.SESSION_EFFECT_PENDING",
+    "REFRESH",
+  ],
   ["STORAGE_NOT_LIVE", "ARCHIVED", "runs.chatStorageArchived", "REFRESH"],
   ["STORAGE_NOT_LIVE", "PURGED", "runs.chatStoragePurged", "START_NEW"],
   [
@@ -516,6 +730,7 @@ it.each([true, false])(
       query: { chat: "1", targetRef: "agent_one" },
     });
     expect(state.canAttachToTurn.value).toBe(false);
+    expect(state.historyOnly.value).toBe(false);
     expect(readChatRecipient).toHaveBeenCalledTimes(1);
     await state.continueRun();
     for (const mode of ["STEER", "QUEUE", "INTERRUPT", "RESUME"] as const)
@@ -789,6 +1004,78 @@ it("фиксирует текст до ожидания вложений и от
   );
 });
 
+it("при отзыве каналов во время подготовки вложений не отправляет старые ссылки и не добавляет новые", async () => {
+  readSubscription.mockResolvedValueOnce({
+    launchChannels: [{ ref: "tgs_fixture", kind: "TELEGRAM" }],
+    personalLaunchSelectionSupported: true,
+  });
+  readMattermostSubscription.mockResolvedValueOnce({
+    channel: { ref: "mms_fixture", kind: "MATTERMOST" },
+  });
+  const { state, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => {
+    expect(state.canAttachToTurn.value).toBe(true);
+    expect(state.selectedContinuationNotificationRefs.value).toEqual([
+      "tgs_fixture",
+      "mms_fixture",
+    ]);
+  });
+  let finish!: (value: string) => void;
+  state.turnAttachmentComposer.value = {
+    finalize: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    clear: vi.fn(),
+  };
+  state.turn.value = "Первый текст";
+  const saving = state.continueRun();
+  readSubscription.mockRejectedValueOnce({ status: 403 });
+  readMattermostSubscription.mockResolvedValueOnce({
+    channel: { ref: "mms_new", kind: "MATTERMOST" },
+  });
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() =>
+    expect(state.selectedContinuationNotificationRefs.value).toEqual([
+      "mms_new",
+    ]),
+  );
+  finish("attachments_one");
+  await saving;
+  expect(send).toHaveBeenCalledExactlyOnceWith(
+    "session_one",
+    {
+      runRef: "run_one",
+      task: "Первый текст",
+      attachmentSetRef: "attachments_one",
+      notificationSelection: { channelRefs: [], explicitPersonal: true },
+    },
+    expect.any(String),
+  );
+});
+
+it("при отзыве ADD_TURN во время подготовки вложений оставляет черновик", async () => {
+  const { state, send, platform } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const clear = vi.fn();
+  state.turnAttachmentComposer.value = {
+    finalize: () => {
+      const current = platform.runs.run_one;
+      if (!current) throw new Error("Missing run fixture");
+      current.nextActions = [];
+      return Promise.resolve("attachments_one");
+    },
+    clear,
+  };
+  state.turn.value = "Оставить черновик";
+  await state.continueRun();
+  expect(send).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  expect(state.turn.value).toBe("Оставить черновик");
+});
+
 it("не отправляет continuation после смены Run во время finalize", async () => {
   const { state, router, send } = await page();
   state.openActivity();
@@ -809,6 +1096,33 @@ it("не отправляет continuation после смены Run во вре
   await saving;
   expect(send).not.toHaveBeenCalled();
   expect(state.turn.value).toBe("Новый контекст");
+});
+
+it("после 429 позволяет повторить проверку файлов без отправки черновика", async () => {
+  const { state, send, realtime } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  state.turn.value = "Сохранить текст";
+  loadAttachmentEligibility.mockRejectedValueOnce(
+    new AppProblem({
+      code: "RATE_LIMITED",
+      retryable: true,
+      status: 429,
+      kind: "unavailable",
+    }),
+  );
+  realtime.platformSequence++;
+  await vi.waitFor(() =>
+    expect(state.canRetryTurnAttachments.value).toBe(true),
+  );
+  expect(state.canAttachToTurn.value).toBe(false);
+  const count = loadAttachmentEligibility.mock.calls.length;
+  state.retryAttachmentAccess.value++;
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  expect(state.canRetryTurnAttachments.value).toBe(false);
+  expect(loadAttachmentEligibility).toHaveBeenCalledTimes(count + 1);
+  expect(state.turn.value).toBe("Сохранить текст");
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("после отзыва права сбрасывает вложения и оставляет отправку текста", async () => {
@@ -869,4 +1183,72 @@ it("сохраняет исходные version/comment решения при о
       attachmentSetRef: "attachments_one",
     },
   );
+});
+
+it.each(["session", "owner"] as const)(
+  "смена контекста %s во время подготовки прерывает продолжение до мутации",
+  async (change) => {
+    const { state, router, send, platform } = await page("SUCCEEDED", {
+      fullChat: true,
+    });
+    Object.assign(window, { sessionStorage: memoryStorage() });
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    const prepared = createDeferred<string>();
+    state.turnAttachmentComposer.value = {
+      finalize: () => prepared.promise,
+      clear: vi.fn(),
+    };
+    state.turn.value = "Черновик общего чата";
+    const pending = state.continueRun();
+    if (change === "session")
+      await router.replace({ query: { chat: "1", sessionRef: "session_one" } });
+    else if (platform.bootstrap)
+      platform.bootstrap.currentUser.ref = "usr_other";
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    expect(state.turn.value).toBe("");
+    state.turn.value = "Отдельный черновик";
+    prepared.resolve("");
+    await pending;
+    expect(send).not.toHaveBeenCalled();
+    expect(state.turn.value).toBe("Отдельный черновик");
+    if (change === "session") await router.replace({ query: { chat: "1" } });
+    else if (platform.bootstrap)
+      platform.bootstrap.currentUser.ref = "usr_synthetic";
+    expect(state.turn.value).toBe("Черновик общего чата");
+  },
+);
+
+it("поздняя квитанция не очищает такой же текст в отдельной сессии того же запуска", async () => {
+  const { state, router, send, platform } = await page("SUCCEEDED", {
+    fullChat: true,
+  });
+  Object.assign(window, { sessionStorage: memoryStorage() });
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const run = platform.runs.run_one;
+  if (!run) throw new Error("Missing test run");
+  const receipt = createDeferred<Run>();
+  send.mockImplementationOnce(() => receipt.promise);
+  state.turn.value = "Продолжай";
+  const pending = state.continueRun();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  await router.replace({ query: { chat: "1", sessionRef: run.sessionRef } });
+  expect(state.turn.value).toBe("");
+  state.turn.value = "Продолжай";
+  receipt.resolve(run);
+  await pending;
+  expect(state.turn.value).toBe("Продолжай");
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("отзыв роли немедленно снимает режим отладки, повторное назначение само его не включает", async () => {
+  const { state, platform } = await page("SUCCEEDED", { fullChat: true });
+  const bootstrap = platform.bootstrap;
+  if (!bootstrap) throw new Error("Missing bootstrap");
+  bootstrap.platformRole = "OWNER";
+  state.debugMode.value = true;
+  expect(state.chatDebug.value).toBe(true);
+  bootstrap.platformRole = "MEMBER";
+  expect(state.chatDebug.value).toBe(false);
+  bootstrap.platformRole = "ADMINISTRATOR";
+  expect(state.chatDebug.value).toBe(false);
 });

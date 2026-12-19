@@ -45,3 +45,19 @@ func TestPinnedOwnerStages(t *testing.T) {
 		}
 	}
 }
+
+// TestPlatformTemplateIsOnlyAPreview verifies protected instructions come from the builder
+// while an owner cannot submit this template as the editable source.
+// TestPlatformTemplateIsOnlyAPreview проверяет единое происхождение защитных инструкций
+// и невозможность передать этот шаблон вместо редактируемого исходника.
+func TestPlatformTemplateIsOnlyAPreview(t *testing.T) {
+	source := PlatformTemplate()
+	if _, err := ParseSource(source, "registry.invalid/base@sha256:"+strings.Repeat("a", 64)); err == nil {
+		t.Fatal("preview was accepted as an editable source")
+	}
+	for _, step := range []string{"<USER_DOCKERFILE>", "COPY --from=trusted-runtime", "USER 10001:10001", "RUN --network=none", "image-tool-inventory", "<BUILD_SHA256>"} {
+		if !strings.Contains(source, step) {
+			t.Fatalf("missing platform step %q", step)
+		}
+	}
+}

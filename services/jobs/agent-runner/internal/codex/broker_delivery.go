@@ -3,8 +3,6 @@ package codex
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,14 +12,17 @@ import (
 	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/managedworkspace"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
 )
 
-// SessionDeliveryOwner models only the controller callback operations of the current execution.
-// SessionDeliveryOwner описывает только callback-операции контроллера текущего исполнения.
+// SessionDeliveryOwner joins the bound controller callbacks with the current workspace writer.
+// SessionDeliveryOwner связывает вызовы контроллера с записью в рабочую область текущего исполнения.
 type SessionDeliveryOwner interface {
 	ClaimSessionDelivery(context.Context, model.Input) (runtimecontract.SessionDeliveryIntent, bool, error)
+	PrepareSessionDelivery(context.Context, runtimecontract.SessionDeliveryIntent) (string, error)
 	ConfirmSessionDelivery(context.Context, model.Input, runtimecontract.SessionDeliveryReceipt) error
 }
 
@@ -45,18 +46,13 @@ func validBrokerDelivery(input model.Input, intent runtimecontract.SessionDelive
 	if input.SessionRef == "" || intent.SessionRef != input.SessionRef || intent.Revision < 1 ||
 		len(intent.Ref) < 8 || len(intent.Ref) > 128 || len(intent.ClaimToken) < 8 || len(intent.ClaimToken) > 256 ||
 		len(intent.Text) > 64<<10 || !utf8.ValidString(intent.Text) || strings.ContainsRune(intent.Text, 0) ||
-		len(intent.Attachments) > 8 || len(intent.Attachments) > 0 && !attachmentInput {
+		len(intent.Attachments) > runtimecontract.MaximumSessionDeliveryAttachments || len(intent.Attachments) > 0 && !attachmentInput {
 		return false
 	}
-	var total int64
-	seen := make(map[string]bool, len(intent.Attachments))
-	for _, artifact := range intent.Attachments {
-		if len(artifact.Ref) < 8 || len(artifact.Ref) > 128 || !strings.HasPrefix(artifact.Ref, "art_") || seen[artifact.Ref] ||
-			artifact.SizeBytes < 1 || artifact.SizeBytes > 64<<10-total || int64(len(artifact.Content)) != artifact.SizeBytes {
+	if len(intent.Attachments) > 0 {
+		if _, err := managedworkspace.DeliveryManifest(intent); err != nil {
 			return false
 		}
-		total += artifact.SizeBytes
-		seen[artifact.Ref] = true
 	}
 	switch intent.Mode {
 	case "STOP":
@@ -148,8 +144,26 @@ func relayBrokerDeliveries(ctx context.Context, owner SessionDeliveryOwner, inpu
 			if err != nil || !found {
 				continue
 			}
-			if !validBrokerDelivery(input, intent) ||
-				connection.SetWriteDeadline(time.Now().Add(brokerFrameWriteTimeout)) != nil ||
+			if len(intent.Attachments) > 0 {
+				reason := "ATTACHMENT_UNAVAILABLE"
+				if validBrokerDelivery(input, intent) {
+					prepare, cancelPrepare := context.WithTimeout(ctx, filetransfer.TotalTimeout)
+					reason, err = owner.PrepareSessionDelivery(prepare, intent)
+					cancelPrepare()
+					if err != nil {
+						continue
+					}
+				}
+				if reason != "" {
+					confirmBrokerDelivery(ctx, owner, input, runtimecontract.SessionDeliveryReceipt{
+						Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "FAILED", Reason: reason,
+					})
+					continue
+				}
+			} else if !validBrokerDelivery(input, intent) {
+				return
+			}
+			if connection.SetWriteDeadline(time.Now().Add(brokerFrameWriteTimeout)) != nil ||
 				encoder.Encode(brokerCommand{Version: providerBrokerVersion, Delivery: intent}) != nil {
 				return
 			}
@@ -176,12 +190,18 @@ func relayBrokerDeliveries(ctx context.Context, owner SessionDeliveryOwner, inpu
 			default:
 				delete(admitted, receipt.Ref)
 			}
-			ack, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			if owner.ConfirmSessionDelivery(ack, input, receipt) != nil && ack.Err() == nil {
-				_ = owner.ConfirmSessionDelivery(ack, input, receipt)
-			}
-			cancelAck()
+			confirmBrokerDelivery(ctx, owner, input, receipt)
 		}
+	}
+}
+
+// confirmBrokerDelivery retries one exact claim with a bounded context independent of shutdown.
+// confirmBrokerDelivery повторяет ту же квитанцию один раз с отдельным ограниченным контекстом.
+func confirmBrokerDelivery(ctx context.Context, owner SessionDeliveryOwner, input model.Input, receipt runtimecontract.SessionDeliveryReceipt) {
+	ack, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancelAck()
+	if owner.ConfirmSessionDelivery(ack, input, receipt) != nil && ack.Err() == nil {
+		_ = owner.ConfirmSessionDelivery(ack, input, receipt)
 	}
 }
 
@@ -251,37 +271,28 @@ func runNativeBrokerDelivery(ctx context.Context, client *native.Client, session
 	return receipt
 }
 
-// nativeWorkMessageInput materializes the exact owner input for admission and native readback.
-// nativeWorkMessageInput формирует точный вход владельца для приёма и сверки состояния.
+// nativeWorkMessageInput binds admission and readback to a stable manifest. The model marker
+// remains mandatory even though the provider receives no file parts or extracted document data.
+// nativeWorkMessageInput связывает приём и сверку с устойчивым манифестом. Маркер проверки
+// модели обязателен и без передачи провайдеру файлов или извлечённых данных.
 func nativeWorkMessageInput(intent runtimecontract.SessionDeliveryIntent) (native.Input, error) {
 	mode := native.DeliverySteer
 	if intent.NativeMode == "QUEUE" {
 		mode = native.DeliveryQueue
 	}
-	files, err := sealedBrokerAttachments(intent.Attachments)
-	if err != nil {
-		return native.Input{}, err
-	}
-	return native.Input{ID: intent.NativeID, Text: intent.Text, Files: files, Delivery: mode, WorkDelivery: true}, nil
-}
-
-// sealedBrokerAttachments accepts only exact bytes already authorized under the recipient claim.
-// sealedBrokerAttachments принимает точные байты, допущенные по claim адресата.
-func sealedBrokerAttachments(artifacts []runtimecontract.SessionDeliveryAttachment) ([]native.Attachment, error) {
-	var files []native.Attachment
-	for _, artifact := range artifacts {
-		actual := sha256.Sum256(artifact.Content)
-		if hex.EncodeToString(actual[:]) != artifact.SHA256 ||
-			(artifact.MediaType != "text/plain" && artifact.MediaType != "text/markdown") {
-			return nil, native.ErrUnsupportedAttachment
-		}
-		file, err := native.NewAttachment(artifact.Name, artifact.MediaType, artifact.Content)
+	input := native.Input{ID: intent.NativeID, Text: intent.Text, Delivery: mode, WorkDelivery: true}
+	if len(intent.Attachments) > 0 {
+		files, err := managedworkspace.DeliveryManifest(intent)
 		if err != nil {
-			return nil, err
+			return native.Input{}, native.ErrUnsupportedAttachment
 		}
-		files = append(files, file)
+		manifest, err := json.Marshal(files)
+		if err != nil {
+			return native.Input{}, native.ErrUnsupportedAttachment
+		}
+		input.Text += "\n\n" + string(manifest)
 	}
-	return files, nil
+	return input, nil
 }
 
 // runBrokerDeliverySession serializes native commands until initial settlement. The two cleanup

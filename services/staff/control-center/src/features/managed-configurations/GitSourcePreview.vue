@@ -1,14 +1,22 @@
 <script setup lang="ts">
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { IntegrationGitSourcePreview } from "@/shared/api/generated/openapi/types.gen";
 
-defineProps<{
+const props = defineProps<{
   preview: IntegrationGitSourcePreview;
   stale: boolean;
   disabled: boolean;
 }>();
 defineEmits<{ apply: [] }>();
 const { t } = useI18n();
+const expectedFileDigest = ref("");
+const digestMismatch = computed(
+  () =>
+    !!expectedFileDigest.value.trim() &&
+    expectedFileDigest.value.trim().toLowerCase() !==
+      props.preview.rawContentSha256,
+);
 </script>
 
 <template>
@@ -21,7 +29,7 @@ const { t } = useI18n();
       <button
         type="button"
         class="button button--primary"
-        :disabled="disabled || stale"
+        :disabled="disabled || stale || digestMismatch"
         @click="$emit('apply')"
       >
         {{ t("gitSource.publishPreview") }}
@@ -29,6 +37,35 @@ const { t } = useI18n();
     </div>
     <p v-if="stale" role="status">{{ t("gitSource.previewStale") }}</p>
     <p v-else>{{ t("gitSource.publishHelp") }}</p>
+    <dl>
+      <dt>{{ t("gitSource.commit") }}</dt>
+      <dd>
+        <code>{{ preview.commitSha }}</code>
+      </dd>
+      <dt>{{ t("gitSource.fileDigest") }}</dt>
+      <dd>
+        <code>{{ preview.rawContentSha256 }}</code>
+      </dd>
+      <dt>{{ t("gitSource.revisionDigest") }}</dt>
+      <dd>
+        <code>{{ preview.canonicalContentSha256 }}</code>
+      </dd>
+    </dl>
+    <label class="git-source-preview__digest">
+      {{ t("gitSource.expectedDigest") }}
+      <input
+        v-model="expectedFileDigest"
+        :disabled="disabled || stale"
+        autocomplete="off"
+        spellcheck="false"
+        :aria-invalid="digestMismatch"
+      />
+    </label>
+    <p role="status" v-if="expectedFileDigest.trim()">
+      {{
+        t(digestMismatch ? "gitSource.digestMismatch" : "gitSource.digestMatch")
+      }}
+    </p>
     <dl
       v-if="
         preview.requiredConfigurationFields.length || preview.credentialKind
@@ -88,19 +125,6 @@ const { t } = useI18n();
         </tr>
       </tbody>
     </table>
-    <details>
-      <summary>{{ t("gitSource.previewDigests") }}</summary>
-      <dl>
-        <dt>{{ t("gitSource.fileDigest") }}</dt>
-        <dd>
-          <code>{{ preview.rawContentSha256 }}</code>
-        </dd>
-        <dt>{{ t("gitSource.revisionDigest") }}</dt>
-        <dd>
-          <code>{{ preview.canonicalContentSha256 }}</code>
-        </dd>
-      </dl>
-    </details>
   </section>
 </template>
 
@@ -161,8 +185,17 @@ const { t } = useI18n();
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.git-source-preview details dl {
-  margin-block-start: 10px;
+.git-source-preview__digest {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.git-source-preview__digest input {
+  min-width: 0;
+  width: 100%;
+}
+.git-source-preview [aria-invalid="true"] {
+  border-color: var(--danger);
 }
 @media (max-width: 640px) {
   .git-source-preview dl {

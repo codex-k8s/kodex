@@ -1,3 +1,5 @@
+import { appendChatReturn } from "@/shared/lib/chat-return";
+
 const storageKey = "kodex.session.login-return";
 const slug = /^[a-z][a-z-]{0,47}$/;
 const reference = /^[A-Za-z0-9_-]{8,128}$/;
@@ -6,17 +8,13 @@ const queryPatterns = {
   section: slug,
   view: slug,
   connections: slug,
-  chat: /^1$/,
-  conversationRef: /^cnv_[A-Za-z0-9_-]{1,120}$/,
   artifactRef: reference,
   connectionRef: reference,
   draftRef: reference,
   gateRef: reference,
-  nodeRef: reference,
   planRef: reference,
   projectRef: reference,
   scheduleRef: reference,
-  sessionRef: reference,
 };
 
 export function safeLoginReturnPath(value?: string): string | undefined {
@@ -35,14 +33,8 @@ export function safeLoginReturnPath(value?: string): string | undefined {
     queryIndex < 0 ? "" : location.slice(queryIndex + 1),
   );
   const result = new URLSearchParams();
+  appendChatReturn(path, input, result);
   for (const [key, pattern] of Object.entries(queryPatterns)) {
-    if (
-      key === "conversationRef" &&
-      !/^\/(?:chats\/kodex|projects\/[A-Za-z0-9_-]+\/chats\/assistant)\/?$/.test(
-        path,
-      )
-    )
-      continue;
     const values = input.getAll(key);
     const candidate = values[0];
     if (values.length === 1 && candidate && pattern.test(candidate))

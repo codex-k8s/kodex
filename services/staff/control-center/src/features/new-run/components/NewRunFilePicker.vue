@@ -11,10 +11,7 @@ import {
 } from "vue";
 
 import FileTypeIcon from "@/features/new-run/components/FileTypeIcon.vue";
-import {
-  formatTimestamp,
-  type ArtifactPickerItem,
-} from "@/features/new-run/model";
+import type { ArtifactPickerItem } from "@/features/new-run/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import { formatFileSize } from "@/shared/lib/file-size";
 import AsyncEntityPicker, {
@@ -69,9 +66,24 @@ const selectedItems = computed(() =>
   }),
 );
 const virtualItemHeight = computed(() =>
-  viewMode.value === "grid" ? 198 : 64,
+  viewMode.value === "grid" ? 224 : 92,
 );
 let gridMedia: MediaQueryList | undefined;
+
+function fileContext(artifact: Artifact): string {
+  return (
+    artifact.folderPath ||
+    new Date(artifact.createdAt).toLocaleString(props.locale)
+  );
+}
+
+function fileLabel(artifact: Artifact): string {
+  return [
+    artifact.fileName,
+    fileContext(artifact),
+    props.labels.revision(artifact.revision),
+  ].join(" · ");
+}
 
 function syncGridColumns(): void {
   gridColumns.value = gridMedia?.matches ? 2 : 3;
@@ -192,14 +204,18 @@ onBeforeUnmount(() =>
             :artifact="item.artifact"
             :large="viewMode === 'grid'"
           />
-          <span class="new-run-file-picker__file-copy">
+          <span
+            class="new-run-file-picker__file-copy"
+            :title="fileLabel(item.artifact)"
+          >
             <strong>{{ item.artifact.fileName }}</strong>
+            <span class="new-run-file-picker__context"
+              ><bdi>{{ fileContext(item.artifact) }}</bdi></span
+            >
             <span class="new-run-file-picker__metadata">
               <span>{{ formatFileSize(item.artifact.sizeBytes, locale) }}</span>
               <span>{{ labels.revision(item.artifact.revision) }}</span>
-              <span>{{
-                formatTimestamp(item.artifact.createdAt, locale)
-              }}</span>
+              <span>{{ $t(`files.source.${item.artifact.source}`) }}</span>
             </span>
             <span v-if="item.disabled" class="new-run-file-picker__unavailable">
               {{ labels.unavailable }}
@@ -221,11 +237,11 @@ onBeforeUnmount(() =>
             :key="artifact.ref"
             class="new-run-file-picker__chip"
           >
-            <span :title="artifact.fileName">{{ artifact.fileName }}</span>
+            <span :title="fileLabel(artifact)">{{ fileLabel(artifact) }}</span>
             <button
               type="button"
-              :aria-label="labels.remove(artifact.fileName)"
-              :title="labels.remove(artifact.fileName)"
+              :aria-label="labels.remove(fileLabel(artifact))"
+              :title="labels.remove(fileLabel(artifact))"
               @click="remove(artifact.ref)"
             >
               <X :size="14" aria-hidden="true" />
@@ -299,7 +315,7 @@ onBeforeUnmount(() =>
   border-radius: 0;
 }
 .new-run-file-picker__picker :deep(.async-picker__option) {
-  min-height: 64px;
+  height: 92px;
 }
 .new-run-file-picker__file-copy {
   display: grid;
@@ -307,18 +323,33 @@ onBeforeUnmount(() =>
   flex: 1;
   gap: 3px;
 }
-.new-run-file-picker__file-copy strong {
+.new-run-file-picker__file-copy strong,
+.new-run-file-picker__context,
+.new-run-file-picker__metadata span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.new-run-file-picker__context {
+  color: var(--text-secondary);
+  font-size: 12px;
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: isolate;
+}
+.new-run-file-picker__picker--grid .new-run-file-picker__context {
+  text-align: center;
+}
 .new-run-file-picker__metadata {
   display: flex;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px 10px;
   color: var(--text-secondary);
   font-size: 12px;
+}
+.new-run-file-picker__metadata span:first-child {
+  flex-shrink: 0;
 }
 .new-run-file-picker__unavailable {
   color: var(--danger);
@@ -332,7 +363,7 @@ onBeforeUnmount(() =>
   padding: 12px;
 }
 .new-run-file-picker__picker--grid :deep(.async-picker__option) {
-  min-height: 188px;
+  height: 214px;
   align-content: start;
   align-items: center;
   flex-direction: column;
@@ -430,7 +461,7 @@ onBeforeUnmount(() =>
     padding: 8px;
   }
   .new-run-file-picker__picker--grid :deep(.async-picker__option) {
-    min-height: 180px;
+    height: 216px;
   }
   .new-run-file-picker__selection {
     min-height: 56px;

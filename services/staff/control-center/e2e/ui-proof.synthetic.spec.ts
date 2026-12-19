@@ -35,10 +35,7 @@ for (const width of [390, 768, 1280, 1440, 1920, 2560, 2900]) {
       const launcher = page.locator(
         "#ui-proof-assistant-launcher .assistant-fab",
       );
-      await expect(launcher).toHaveCSS(
-        "position",
-        width > 900 ? "static" : "fixed",
-      );
+      await expect(launcher).toHaveCSS("position", "static");
       await launcher.click();
       const dialog = page.locator("#assistant-workspace");
       await expect(dialog).toBeVisible();

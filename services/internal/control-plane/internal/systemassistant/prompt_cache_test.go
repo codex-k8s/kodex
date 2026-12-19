@@ -22,12 +22,12 @@ func TestCorePromptV53RecommendsScopedRepositoryCache(t *testing.T) {
 	version53, version53Err := os.ReadFile("prompts/system-assistant-core-v53.md")
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(previous)) != "66e76fe7c279e0f97d611608a0b29071228fe88d5f4eb2aaabd46501426fe698" ||
 		version53Err != nil || fmt.Sprintf("%x", sha256.Sum256(version53)) != "b779cfe89738e2804d7afac4ce9dcfb9afe164b95489a1dd9ef8733e7e960fb5" ||
-		CorePromptRevision != "system-assistant-core-v54" || !strings.HasPrefix(string(version53), string(previous)+"\n") ||
-		!strings.HasPrefix(CorePrompt(), string(version53)+"\n") {
+		CorePromptRevision != "system-assistant-core-v56" || !strings.HasPrefix(string(version53), string(previous)+"\n") ||
+		!strings.HasPrefix(publishedCore55(t), string(version53)+"\n") {
 		t.Fatal("published prompt bytes or current revision binding changed")
 	}
 	addition := strings.TrimPrefix(string(version53), string(previous))
-	if len(addition) > 2048 || len(CorePrompt()) > 64<<10 {
+	if !strings.Contains(CorePrompt(), addition) || len(addition) > 2048 || len(CorePrompt()) > 64<<10 {
 		t.Fatal("cache recommendation exceeds its byte budget")
 	}
 	for _, required := range []string{

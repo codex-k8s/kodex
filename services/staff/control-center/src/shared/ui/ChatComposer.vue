@@ -37,6 +37,7 @@ defineExpose({
   <div class="chat-composer">
     <slot name="context" />
     <div class="chat-composer__input">
+      <slot name="suggestions" />
       <VoiceTextarea
         ref="field"
         :model-value="props.modelValue"
@@ -70,15 +71,20 @@ defineExpose({
         </template>
       </VoiceTextarea>
     </div>
-    <div v-if="$slots.actions || $slots.meta" class="chat-composer__footer">
+    <div
+      v-if="$slots.actions || $slots.attachments || $slots.meta"
+      class="chat-composer__footer"
+    >
       <div v-if="$slots.actions" class="chat-composer__actions">
         <slot name="actions" />
+      </div>
+      <div v-if="$slots.attachments" class="chat-composer__attachments">
+        <slot name="attachments" />
       </div>
       <div v-if="$slots.meta" class="chat-composer__meta">
         <slot name="meta" />
       </div>
     </div>
-    <slot name="attachments" />
   </div>
 </template>
 
@@ -86,12 +92,15 @@ defineExpose({
 .chat-composer {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: 6px;
+}
+.chat-composer__input {
+  min-width: 0;
 }
 .chat-composer__input :deep(textarea) {
   field-sizing: content;
   min-height: 56px;
-  max-height: 180px;
+  max-height: clamp(72px, 20dvh, 180px);
   resize: vertical;
 }
 .chat-composer__send {
@@ -105,7 +114,6 @@ defineExpose({
   border-radius: 50%;
 }
 .chat-composer__footer,
-.chat-composer__actions,
 .chat-composer__meta {
   display: flex;
   flex: 0 1 auto;
@@ -113,11 +121,36 @@ defineExpose({
   align-items: center;
   gap: 6px;
 }
-.chat-composer__footer {
-  justify-content: space-between;
+/* Все действия переносятся по отдельности. Справа остаётся место для переключателя. */
+.chat-composer__actions {
+  display: contents;
 }
 .chat-composer__meta {
   justify-content: flex-end;
   margin-inline-start: auto;
+}
+.chat-composer__attachments {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 100%;
+  gap: 6px;
+}
+/* В одну строку помещаем только кнопки. Очередь и выбор файлов получают всю ширину. */
+.chat-composer__attachments:has(
+    > :deep(
+      .attachment-composer--compact:only-child
+        > .attachment-composer__controls:last-child
+    )
+  ):not(:has(:deep(.attachment-composer__restore))) {
+  flex: 0 1 auto;
+}
+.chat-composer__footer > :empty,
+.chat-composer__footer:not(:has(> :not(:empty))) {
+  display: none;
+}
+@media (max-width: 760px) {
+  .chat-composer__input :deep(textarea) {
+    font-size: 16px;
+  }
 }
 </style>

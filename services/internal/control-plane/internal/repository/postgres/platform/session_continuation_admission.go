@@ -26,20 +26,26 @@ func readLockedContinuationState(ctx context.Context, tx pgx.Tx, organizationID,
 	return snapshotFailed, turnActive, nil
 }
 
+// queryLockContinuationStorage holds current workspace and native rows until the turn commits.
+// queryLockContinuationStorage удерживает рабочую область и историю до фиксации нового хода.
+//
+//go:embed sql/session_continuation__lock_storage.sql
+var queryLockContinuationStorage string
+
 // checkLockedContinuationSession prevents creation of another physical turn when the locked session is blocked or busy.
 // checkLockedContinuationSession запрещает новый физический ход, когда заблокированная сессия недоступна или занята.
 func checkLockedContinuationSession(ctx context.Context, tx pgx.Tx, organizationID, sessionID string) error {
-	snapshotFailed, turnActive, err := readLockedContinuationState(ctx, tx, organizationID, sessionID)
-	switch {
-	case err != nil:
-		return err
-	case snapshotFailed:
-		return errs.ErrWorkspaceSnapshotFailed
-	case turnActive:
-		return errs.ErrConflict
-	default:
-		return nil
+	var workspaceRows, nativeRows int64
+	if err := tx.QueryRow(ctx, queryLockContinuationStorage, pgx.StrictNamedArgs{
+		"organization_id": organizationID, "session_id": sessionID,
+	}).Scan(&workspaceRows, &nativeRows); err != nil || workspaceRows > 1 || nativeRows > 1 {
+		return errs.ErrUnavailable
 	}
+	admission, err := readSessionAdmission(ctx, tx, organizationID, sessionID, "")
+	if err != nil {
+		return err
+	}
+	return admission.check()
 }
 
 // recheckWorkMessageSnapshotAdmission locks approved recipients that reuse an existing turn or pause.

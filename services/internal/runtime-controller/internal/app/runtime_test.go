@@ -28,10 +28,12 @@ import (
 // Успешные ответы не означают сетевую доставку или устойчивую фиксацию владельцем.
 type runtimeWorkClientStub struct {
 	controlplanev1.RuntimeWorkServiceClient
-	mu       sync.Mutex
-	requests []*controlplanev1.CompleteExecutionRequest
-	complete func(int) error
-	renew    func() error
+	mu        sync.Mutex
+	requests  []*controlplanev1.CompleteExecutionManifest
+	progress  []string
+	deadlines []time.Time
+	complete  func(int) error
+	renew     func() error
 }
 
 // claimBatchClient records the requested batch limit and returns no executions, isolating claim-size tests from materialization.
@@ -96,19 +98,55 @@ func renewalTestResponse(request *controlplanev1.RenewExecutionRequest, expiry t
 		Generation: request.Generation, ExpiresAt: timestamppb.New(expiry)}}
 }
 
-// ReportExecutionProgress returns an empty successful synthetic acknowledgement without persisting or inspecting progress.
-// ReportExecutionProgress возвращает пустое успешное синтетическое подтверждение без сохранения или проверки прогресса.
-func (client *runtimeWorkClientStub) ReportExecutionProgress(context.Context, *controlplanev1.ReportExecutionProgressRequest, ...grpc.CallOption) (*controlplanev1.ReportExecutionProgressResponse, error) {
+// ReportExecutionProgress records synthetic progress under the client mutex for phase transition assertions.
+// ReportExecutionProgress сохраняет коды под блокировкой клиента для проверки переходов между этапами.
+func (client *runtimeWorkClientStub) ReportExecutionProgress(_ context.Context, request *controlplanev1.ReportExecutionProgressRequest, _ ...grpc.CallOption) (*controlplanev1.ReportExecutionProgressResponse, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	client.progress = append(client.progress, request.GetProgress())
+	client.deadlines = append(client.deadlines, request.GetStageDeadlineAt().AsTime())
 	return &controlplanev1.ReportExecutionProgressResponse{}, nil
 }
 
-// CompleteExecution stores an independent protobuf copy before applying the failure callback with the one-based attempt number.
-// Failed calls remain in the request count; a successful empty response does not mutate a real owner execution.
-// CompleteExecution сохраняет независимую копию protobuf до вызова функции ошибки с номером попытки, начиная с единицы.
-// Неуспешные вызовы остаются в счётчике запросов; пустой успешный ответ не меняет настоящее выполнение владельца.
-func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, request *controlplanev1.CompleteExecutionRequest, _ ...grpc.CallOption) (*controlplanev1.CompleteExecutionResponse, error) {
+// CompleteExecution opens an independent fake stream for each controller failure attempt.
+// CompleteExecution открывает отдельный тестовый поток для каждой доставки ошибки контроллера.
+func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, _ ...grpc.CallOption) (controlplanev1.RuntimeWorkService_CompleteExecutionClient, error) {
+	return &failureCompletionStream{client: client}, nil
+}
+
+// failureCompletionStream admits only one fileless failure manifest followed by a true commit.
+// failureCompletionStream допускает только один манифест ошибки без файлов и явную фиксацию.
+type failureCompletionStream struct {
+	grpc.ClientStream
+	client    *runtimeWorkClientStub
+	manifest  *controlplanev1.CompleteExecutionManifest
+	committed bool
+}
+
+// Send snapshots the manifest and rejects unexpected chunks and repeated frames.
+// Send сохраняет манифест и отвергает неожиданные части файлов и повторные кадры.
+func (stream *failureCompletionStream) Send(frame *controlplanev1.CompleteExecutionRequest) error {
+	if manifest := frame.GetManifest(); stream.manifest == nil && manifest != nil && !manifest.Success && len(manifest.Artifacts) == 0 {
+		stream.manifest = proto.Clone(manifest).(*controlplanev1.CompleteExecutionManifest)
+		return nil
+	}
+	if stream.manifest == nil || stream.committed || !frame.GetCommit() {
+		return status.Error(codes.InvalidArgument, "unexpected failure completion frame")
+	}
+	stream.committed = true
+	return nil
+}
+
+// CloseAndRecv records only a complete stream and applies the synthetic owner outcome once.
+// CloseAndRecv учитывает только полный поток и однократно применяет тестовый ответ владельца.
+func (stream *failureCompletionStream) CloseAndRecv() (*controlplanev1.CompleteExecutionResponse, error) {
+	if !stream.committed {
+		return nil, status.Error(codes.InvalidArgument, "failure completion commit required")
+	}
+	stream.committed = false
+	client := stream.client
 	client.mu.Lock()
-	client.requests = append(client.requests, proto.Clone(request).(*controlplanev1.CompleteExecutionRequest))
+	client.requests = append(client.requests, stream.manifest)
 	attempt := len(client.requests)
 	client.mu.Unlock()
 	if client.complete != nil {
@@ -116,7 +154,7 @@ func (client *runtimeWorkClientStub) CompleteExecution(_ context.Context, reques
 			return nil, err
 		}
 	}
-	return &controlplanev1.CompleteExecutionResponse{}, nil
+	return &controlplanev1.CompleteExecutionResponse{Run: &controlplanev1.Run{}, Graph: &controlplanev1.RunGraph{}}, nil
 }
 
 // count returns the number of recorded completion attempts while holding the request mutex, including failed deliveries.
@@ -639,6 +677,77 @@ func TestResourceQueueObservationFailureHasNoLegacyFallback(t *testing.T) {
 			}
 		} else if err != nil || client.observedCapacity == nil || len(client.observedCapacity.Nodes) != 0 {
 			t.Fatal("empty observation lost its closed meaning")
+		}
+	}
+}
+
+// TestRuntimeStartupProgressReportsOnce keeps the expiry of a previously authorized projection despite a scheduler delay.
+// TestRuntimeStartupProgressReportsOnce сохраняет срок выданной проекции при задержке планировщика и однократно сообщает этап.
+func TestRuntimeStartupProgressReportsOnce(t *testing.T) {
+	input := runtimeTrackingInput()
+	coordinator := callback.NewCoordinator()
+	done := coordinator.Register(input)
+	client := &runtimeWorkClientStub{}
+	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "STARTING", DiagnosticCode: "WORKLOAD_WAITING_SCHEDULER"}}
+	tracker := trackingRuntime(client, turns, coordinator)
+	deadline := time.Now().Add(150 * time.Millisecond)
+	tracker.track(t.Context(), input, done, false, time.Now().Add(time.Second), deadline)
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if len(client.deadlines) != 2 || !client.deadlines[0].Equal(deadline) || !client.deadlines[1].Equal(deadline) {
+		t.Fatal("startup progress reset the projection deadline")
+	}
+	if len(client.progress) != 2 || client.progress[0] != "i18n:WORKLOAD_STARTING" || client.progress[1] != "i18n:WORKLOAD_WAITING_SCHEDULER" || len(client.requests) != 1 || client.requests[0].ResultSummary != "i18n:RUNTIME_STARTUP_TIMEOUT" {
+		t.Fatal("scheduler delay changed authority or duplicated progress")
+	}
+}
+
+// TestTrackStopsDeliveryOnReceiptConflict returns a transient failure followed by a
+// definitive intent conflict. Tracking must release its slot without retrying again,
+// disclosing the upstream error or treating the other receipt as this turn's acknowledgment.
+// TestTrackStopsDeliveryOnReceiptConflict возвращает временную ошибку, затем конфликт
+// намерений. Наблюдатель должен освободить место без дальнейшего повтора, раскрытия
+// исходной ошибки и принятия чужой квитанции за подтверждение этого хода.
+func TestTrackStopsDeliveryOnReceiptConflict(t *testing.T) {
+	input := runtimeTrackingInput()
+	coordinator := callback.NewCoordinator()
+	done := coordinator.Register(input)
+	client := &runtimeWorkClientStub{complete: func(attempt int) error {
+		if attempt == 1 {
+			return status.Error(codes.Unavailable, "PRIVATE_TRANSIENT_SENTINEL")
+		}
+		return status.Error(codes.AlreadyExists, "PRIVATE_CONFLICT_SENTINEL")
+	}}
+	turns := &turnLifecycleStub{observation: workload.TurnPodObservation{State: "FAILED", DiagnosticCode: "ROLE_RUNTIME_EXITED_NONZERO"}}
+	runtime := trackingRuntime(client, turns, coordinator)
+	var logs bytes.Buffer
+	runtime.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	runtime.track(t.Context(), input, done, false, time.Time{}, time.Time{})
+	if client.count() != 2 || !proto.Equal(client.requests[0], client.requests[1]) || len(runtime.capacity) != 0 {
+		t.Fatal("tracker changed intent, retried a conflict or retained capacity")
+	}
+	if turns.deletions.Load() != 0 || turns.stops.Load() != 0 {
+		t.Fatal("conflicting receipt triggered workload cleanup")
+	}
+	select {
+	case <-done:
+		t.Fatal("conflicting receipt signaled local completion")
+	default:
+	}
+	if strings.Count(logs.String(), failureCompletionConflict) != 1 || strings.Contains(logs.String(), "PRIVATE_") || strings.Contains(logs.String(), input.LeaseFence) {
+		t.Fatal("conflict diagnostic missing, repeated or unsafe")
+	}
+}
+
+// TestStandaloneTurnLimit checks explicit multi-day turns, short overrides and an omitted setting.
+// TestStandaloneTurnLimit проверяет многодневные ходы, короткие сроки и отсутствие настройки.
+func TestStandaloneTurnLimit(t *testing.T) {
+	if standaloneTurnLimit(time.Hour, nil) != time.Hour {
+		t.Fatal("lost installation default")
+	}
+	for _, seconds := range []int64{60, 3 * 86400, 7 * 86400} {
+		if standaloneTurnLimit(time.Hour, &seconds) != time.Duration(seconds)*time.Second {
+			t.Fatalf("environment timeout ignored: %d", seconds)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
 	"google.golang.org/protobuf/proto"
 )
@@ -403,6 +404,9 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	if resources == nil {
 		return nil, false
 	}
+	if overrides := input.GetResourceOverrides(); overrides != nil && (!proto.Equal(overrides.GetWorkspacePackages(), resources.GetWorkspacePackages()) || !proto.Equal(overrides.GetWorkspacePermissions(), resources.GetWorkspacePermissions())) {
+		return nil, false
+	}
 	// Отсутствующая policy в сохранённом черновике пока возвращается владельцем как нулевая структура.
 	if !input.GetManagedWorkspace() && proto.Equal(resources, &controlplanev1.RuntimeResourcePolicy{}) && len(input.GetVolumes()) == 0 && len(input.GetNetworkDestinations()) == 0 &&
 		(input.GetKubernetesAccess() == controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE || input.GetKubernetesAccess() == controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_UNSPECIFIED) {
@@ -416,19 +420,83 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 	}
 	managedWorkspace := input.GetManagedWorkspace()
 	result := &generated.RuntimeEnvironmentPolicyInput{ManagedWorkspace: &managedWorkspace, Resources: generated.RuntimeResourcePolicyInput{
-		CpuRequestMilli: &resources.CpuRequestMilli, CpuLimitMilli: &resources.CpuLimitMilli, MemoryRequestMib: &resources.MemoryRequestMib, MemoryLimitMib: &resources.MemoryLimitMib,
+		ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
+		ImagePullSeconds:      resources.ImagePullSeconds,
+		WorkspaceInitSeconds:  resources.WorkspaceInitSeconds,
+		ModelRequestSeconds:   resources.ModelRequestSeconds,
+		ToolSeconds:           resources.ToolSeconds,
+		CommandSeconds:        resources.CommandSeconds,
+		StopSeconds:           resources.StopSeconds,
+		CheckpointSeconds:     resources.CheckpointSeconds,
+		ResultTransferSeconds: resources.ResultTransferSeconds,
+		TerminalReportSeconds: resources.TerminalReportSeconds,
+		CpuRequestMilli:       &resources.CpuRequestMilli, CpuLimitMilli: &resources.CpuLimitMilli, MemoryRequestMib: &resources.MemoryRequestMib, MemoryLimitMib: &resources.MemoryLimitMib,
 		EphemeralStorageRequestMib: &resources.EphemeralStorageRequestMib, EphemeralStorageLimitMib: &resources.EphemeralStorageLimitMib,
 	}, Volumes: []generated.RuntimeVolumeInput{}, NetworkDestinations: []generated.RuntimeNetworkDestination{},
 		WebAccess: generated.RuntimeWebAccess{Mode: generated.RuntimeWebAccessMode("NONE"), Rules: []generated.RuntimeWebAccessRule{}}}
 	if overrides := input.GetResourceOverrides(); overrides != nil {
 		result.Resources = generated.RuntimeResourcePolicyInput{
-			CpuRequestMilli: overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
+			ImagePreparationSeconds: overrides.ImagePreparationSeconds, PodStartupSeconds: overrides.PodStartupSeconds, TurnSeconds: overrides.TurnSeconds,
+			ImagePullSeconds:      overrides.ImagePullSeconds,
+			WorkspaceInitSeconds:  overrides.WorkspaceInitSeconds,
+			ModelRequestSeconds:   overrides.ModelRequestSeconds,
+			ToolSeconds:           overrides.ToolSeconds,
+			CommandSeconds:        overrides.CommandSeconds,
+			StopSeconds:           overrides.StopSeconds,
+			CheckpointSeconds:     overrides.CheckpointSeconds,
+			ResultTransferSeconds: overrides.ResultTransferSeconds,
+			TerminalReportSeconds: overrides.TerminalReportSeconds,
+			CpuRequestMilli:       overrides.CpuRequestMilli, CpuLimitMilli: overrides.CpuLimitMilli,
 			MemoryRequestMib: overrides.MemoryRequestMib, MemoryLimitMib: overrides.MemoryLimitMib,
 			EphemeralStorageRequestMib: overrides.EphemeralStorageRequestMib, EphemeralStorageLimitMib: overrides.EphemeralStorageLimitMib,
 		}
 	}
+	if p := resources.GetWorkspacePackages(); p != nil {
+		policy := runtimecontract.RuntimeWorkspacePackages{Mode: p.Mode, PythonIndexURL: p.PythonIndexUrl, NodeRegistryURL: p.NodeRegistryUrl, ArtifactDomains: append([]string(nil), p.ArtifactDomains...)}
+		if !managedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspacePackages = &generated.RuntimeWorkspacePackages{Mode: generated.RuntimeWorkspacePackagesMode(p.Mode)}
+		if policy.PythonIndexURL != "" {
+			result.Resources.WorkspacePackages.PythonIndexUrl = &policy.PythonIndexURL
+		}
+		if policy.NodeRegistryURL != "" {
+			result.Resources.WorkspacePackages.NodeRegistryUrl = &policy.NodeRegistryURL
+		}
+		if len(policy.ArtifactDomains) > 0 {
+			result.Resources.WorkspacePackages.ArtifactDomains = &policy.ArtifactDomains
+		}
+	}
+	if p := resources.GetWorkspacePermissions(); p != nil {
+		if !managedWorkspace || p.Read == nil || p.Create == nil || p.Update == nil || p.Remove == nil || p.PublishFiles == nil || p.PublishFolders == nil {
+			return nil, false
+		}
+		result.Resources.WorkspacePermissions = &generated.RuntimeWorkspacePermissions{Read: p.GetRead(), Create: p.GetCreate(), Update: p.GetUpdate(), Remove: p.GetRemove(), PublishFiles: p.GetPublishFiles(), PublishFolders: p.GetPublishFolders()}
+	}
+	if commands := resources.GetWorkspaceCommands(); commands != nil {
+		policy := runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}
+		if !managedWorkspace || !policy.Valid() {
+			return nil, false
+		}
+		result.Resources.WorkspaceCommands = &generated.RuntimeWorkspaceCommands{Mode: generated.RuntimeWorkspaceCommandsMode(policy.Mode)}
+		if len(policy.DeniedCommands) != 0 {
+			result.Resources.WorkspaceCommands.DeniedCommands = &policy.DeniedCommands
+		}
+	}
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
 		result.Resources.WorkspaceLimits = &generated.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		if limits.ResultExtensions != "" {
+			result.Resources.WorkspaceLimits.ResultExtensions = &limits.ResultExtensions
+		}
+		if limits.ResultTotalBytes != 0 {
+			result.Resources.WorkspaceLimits.ResultTotalBytes = &limits.ResultTotalBytes
+		}
+		if limits.ResultFileBytes != 0 {
+			result.Resources.WorkspaceLimits.ResultFileBytes = &limits.ResultFileBytes
+		}
+		if limits.ResultCount != 0 {
+			result.Resources.WorkspaceLimits.ResultCount = &limits.ResultCount
+		}
 	}
 	switch input.GetKubernetesAccess() {
 	case controlplanev1.RuntimeKubernetesAccessKind_RUNTIME_KUBERNETES_ACCESS_KIND_NONE:
@@ -455,6 +523,10 @@ func environmentDraftPolicyView(input *controlplanev1.RuntimeEnvironmentPolicyIn
 		mode := strings.TrimPrefix(webAccess.GetMode().String(), "RUNTIME_WEB_ACCESS_MODE_")
 		if mode == "UNSPECIFIED" {
 			mode = "NONE"
+		}
+		if len(webAccess.GetExcludedDomains()) > 0 {
+			denied := append([]string(nil), webAccess.GetExcludedDomains()...)
+			result.WebAccess.ExcludedDomains = &denied
 		}
 		result.WebAccess.Mode = generated.RuntimeWebAccessMode(mode)
 		if !result.WebAccess.Mode.Valid() {

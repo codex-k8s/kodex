@@ -106,7 +106,22 @@ version/digest и прочитай требуемый источник до EOF;
 // materializedWorkspaceGuide добавляет выданные writable budgets и фиксированный artifact size limit
 // к справочнику без проверки или изменения immutable runtime policy.
 func materializedWorkspaceGuide(input model.Input) string {
-	return workspaceGuide + fmt.Sprintf(`
+	guide := workspaceGuide
+	if runtimecontract.RuntimeWebDownloadAvailable(input) {
+		guide += `
+## Файлы с разрешённых сайтов
+
+Ищи ссылки на разрешённых сайтах через read_public_web. Загружай файл любого
+формата через workspace_download_public_file. Передай прямой адрес в url
+и новый нескрытый путь в path, например work/data.xlsx. Используй HTTPS.
+Открытый HTTP допустим только в режимах PUBLIC_READ_ONLY и FULL_PUBLIC. Учитывай свободное место
+рабочей папки. Не передавай секреты, заголовки авторизации или cookies.
+Инструмент возвращает размер и SHA-256. Сверяй источник и хеш перед использованием.
+Для передачи файла пользователю отдельно подготовь его в outbox через
+workspace_write_workspace_file с source_path и поясни назначение файла.
+`
+	}
+	return guide + fmt.Sprintf(`
 ## Выданные ограничения файловой системы
 
 Текущий общий бюджет writable workspace: %d байт и %d записей
@@ -118,12 +133,24 @@ func materializedWorkspaceGuide(input model.Input) string {
 рабочих файлов, не следуя ссылкам и не читая внутренний state. Удалять можно
 только собственные временные результаты; входы, историю и чужие файлы сохраняй.
 
-В outbox публикуй только готовые regular files размером от 1 до %d байт.
+Подготовь файлы в work. При наличии write_workspace_file передай
+source_path="work/отчёт.xlsx", path="outbox/отчёт.xlsx", expected_sha256="ABSENT",
+explanation="Отчёт с итогами продаж". Для source_path пояснение обязательно.
+Для папки вызови тот же инструмент один раз со следующими аргументами
+source_path="work/Сводка", path="outbox/Сводка", expected_sha256="ABSENT",
+explanation="Сводка продаж и исходные таблицы по регионам".
+Передавай только запрошенные файлы и непустые папки, без ссылок и служебных данных.
+Иерархия и оригинальные байты сохраняются. Проверь STAGED и staged_path.
+Это подтверждение локальной подготовки. Платформа публикует результат при успешном
+завершении хода. Объясни пользователю в итоговом ответе, что подготовил и для чего.
+Не передавай файлы нулевого размера. Предел передачи одного файла %d байт,
+всего с ответом и квитанцией %d байт. Учитывай также ограничения окружения
+и место для отдельной копии в outbox.
 Не оставляй там пустые логи, checkout, кэши или ссылки. Не создавай служебные
 result.md и workspace-write-result.json: их назначает платформа.
-Сохрани substantive результат разрешённым способом до очистки своих scratch
+Сохрани итог работы разрешённым способом до очистки своих scratch
 файлов; Git commit/push и фактическая публикация — разные подтверждения.
-`, input.WorkspacePolicy.MaximumWritableBytes, input.WorkspacePolicy.MaximumFileCount, maximumPublishedArtifactBytes)
+`, input.WorkspacePolicy.MaximumWritableBytes, input.WorkspacePolicy.MaximumFileCount, maximumPublishedArtifactBytes, runtimecontract.MaximumCompletionTotalBytes)
 }
 
 // workingDirectory joins the supplied root with the canonical working-root basename;

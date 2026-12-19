@@ -54,9 +54,9 @@ func TestAuthorityDiagnosticCoversStreamAndContinuationBoundaries(t *testing.T) 
 				provider.errors = []error{NewProofFailure(StageGrantRead, errors.New(diagnosticSecret))}
 				wantStage = StageGrantRead
 			}
-			var methods []string
+			var methods []RequestBoundStream
 			if bound {
-				methods = []string{"/test"}
+				methods = []RequestBoundStream{{Method: "/test"}}
 			}
 			opened := false
 			stream, err := IssuerStreamClientInterceptor(issuer, fakeOperationResolver{"/test": "test"}, provider, methods...)(t.Context(), &grpc.StreamDesc{ServerStreams: true}, nil, "/test",

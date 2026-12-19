@@ -95,8 +95,8 @@ func (manager *Manager) ObserveWorkspaceUnboundStop(ctx context.Context, input r
 	if evidence == "" || pod.CreationTimestamp.IsZero() {
 		return empty, denied
 	}
-	node, err := manager.client.CoreV1().Nodes().Get(ctx, pod.Spec.NodeName, metav1.GetOptions{})
-	if err != nil || !validInitializationPodUID(string(node.UID)) || node.CreationTimestamp.IsZero() || node.CreationTimestamp.After(pod.CreationTimestamp.Time) || node.DeletionTimestamp != nil {
+	node, err := manager.runtimeImagePreparationNode(ctx, pod.Spec.NodeName)
+	if err != nil || node == nil || !validInitializationPodUID(string(node.UID)) || node.CreationTimestamp.IsZero() || node.CreationTimestamp.After(pod.CreationTimestamp.Time) || node.DeletionTimestamp != nil {
 		return empty, denied
 	}
 	ready := false
@@ -140,16 +140,16 @@ func (manager *Manager) ObserveWorkspaceUnboundStop(ctx context.Context, input r
 	if err != nil || again.UID != pod.UID || again.Spec.NodeName != node.Name || workspaceUnboundEvidence(again) != evidence || !slices.Contains(again.Finalizers, workspaceWriterFinalizer) || !manager.workspaceStoragePodMatches(input, again) {
 		return empty, denied
 	}
-	nodeAgain, err := manager.client.CoreV1().Nodes().Get(ctx, node.Name, metav1.GetOptions{})
+	nodeAgain, err := manager.runtimeImagePreparationNode(ctx, node.Name)
 	ready = false
-	if err == nil {
+	if err == nil && nodeAgain != nil {
 		for _, condition := range nodeAgain.Status.Conditions {
 			if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
 				ready = true
 			}
 		}
 	}
-	if err != nil || nodeAgain.UID != node.UID || nodeAgain.DeletionTimestamp != nil || !ready {
+	if err != nil || nodeAgain == nil || nodeAgain.UID != node.UID || nodeAgain.DeletionTimestamp != nil || !ready {
 		return empty, denied
 	}
 	volumeAgain, err := manager.client.CoreV1().PersistentVolumeClaims(manager.config.RuntimeNamespace).Get(ctx, pvcName, metav1.GetOptions{})
@@ -175,15 +175,11 @@ func (manager *Manager) ReleaseWorkspaceUnboundStop(ctx context.Context, input r
 		return errors.New("runtime workspace unbound stop receipt changed")
 	}
 	pod, err := manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Get(ctx, runtimecontract.RuntimeTurnPodName(input.LeaseRef), metav1.GetOptions{})
-	if err != nil || string(pod.UID) != record.Execution.PodUID {
+	if err != nil || string(pod.UID) != record.Execution.PodUID || pod.Spec.NodeName != record.NodeName ||
+		workspaceUnboundEvidence(pod) != record.Evidence || !manager.workspaceStoragePodMatches(input, pod) {
 		return errors.New("runtime workspace unbound Pod changed")
 	}
-	next := pod.DeepCopy()
-	next.Finalizers = slices.DeleteFunc(next.Finalizers, func(value string) bool { return value == workspaceWriterFinalizer })
-	if _, err = manager.client.CoreV1().Pods(manager.config.RuntimeNamespace).Update(ctx, next, metav1.UpdateOptions{}); err != nil {
-		return errors.New("release runtime workspace unbound Pod")
-	}
-	return nil
+	return manager.releaseWriterFinalizer(ctx, pod)
 }
 
 // CleanupWorkspaceUnboundDependencies requires a durable exact stop receipt and absent/released

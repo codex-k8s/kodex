@@ -17,7 +17,9 @@ interface AttachmentMutationOptions {
 
 const createProjectDraftMock = vi.hoisted(() => vi.fn());
 const createOrganizationDraftMock = vi.hoisted(() => vi.fn());
-const uploadProjectArtifactMock = vi.hoisted(() => vi.fn());
+const uploadProjectArtifactMock = vi.hoisted(() =>
+  vi.fn<(options: OrganizationUploadOptions) => Promise<{ data: Artifact }>>(),
+);
 const uploadOrganizationArtifactMock = vi.hoisted(() =>
   vi.fn<(options: OrganizationUploadOptions) => Promise<{ data: Artifact }>>(),
 );
@@ -30,6 +32,7 @@ const addItemsMock = vi.hoisted(() =>
 );
 const removeItemsMock = vi.hoisted(() => vi.fn());
 const finalizeDraftMock = vi.hoisted(() => vi.fn());
+const getSetMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   addAttachmentSetItems: addItemsMock,
@@ -37,13 +40,14 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", () => ({
   createOrganizationAttachmentSetDraft: createOrganizationDraftMock,
   finalizeAttachmentSet: finalizeDraftMock,
   getArtifact: vi.fn(),
-  getAttachmentSet: vi.fn(),
+  getAttachmentSet: getSetMock,
   removeAttachmentSetItems: removeItemsMock,
   uploadArtifact: uploadProjectArtifactMock,
   uploadOrganizationArtifact: uploadOrganizationArtifactMock,
 }));
 vi.mock("@/shared/api/client", () => ({
-  requestSignal: (signal?: AbortSignal) => signal,
+  requestSignal: (signal?: AbortSignal) =>
+    signal ?? new AbortController().signal,
 }));
 vi.mock("@/shared/api/mutation", () => ({
   mutate: mutationMock,
@@ -67,6 +71,7 @@ import {
   addAttachmentItems,
   createAttachmentDraft,
   finalizeAttachmentDraft,
+  readAttachmentSet,
   removeAttachmentItems,
   uploadCleanAttachmentArtifact,
   waitForCleanAttachmentArtifact,
@@ -108,6 +113,86 @@ function artifact(): Artifact {
     nextActions: ["DOWNLOAD"],
   };
 }
+
+describe("Постраничное чтение набора вложений", () => {
+  beforeEach(() => {
+    getSetMock.mockReset();
+  });
+  function page(
+    start: number,
+    end: number,
+    nextPageToken?: string,
+    overrides: Partial<AttachmentSet> = {},
+  ) {
+    return {
+      response: new Response(),
+      data: {
+        nextPageToken,
+        attachmentSet: {
+          ...attachmentSet("RUN_INPUT"),
+          state: "FINALIZED",
+          projectRef: "project_1",
+          manifestDigest: "a".repeat(64),
+          itemCount: 205,
+          totalSizeBytes: 205,
+          items: Array.from({ length: end - start + 1 }, (_, i) => ({
+            artifactRef: "file_" + String(start + i),
+            position: start + i,
+            sizeBytes: 1,
+          })),
+          ...overrides,
+        },
+      },
+    };
+  }
+  it("читает все страницы одного набора без перенумерации и передачи нового сигнала", async () => {
+    const controller = new AbortController();
+    getSetMock
+      .mockResolvedValueOnce(page(1, 100, "second"))
+      .mockResolvedValueOnce(page(101, 200, "third"))
+      .mockResolvedValueOnce(page(201, 205));
+    const result = await readAttachmentSet(
+      "aset_revision_1",
+      controller.signal,
+    );
+    expect(result.items.map((item) => item.position)).toEqual(
+      Array.from({ length: 205 }, (_, i) => i + 1),
+    );
+    expect(getSetMock).toHaveBeenCalledTimes(3);
+    expect(getSetMock).toHaveBeenNthCalledWith(3, {
+      path: { attachmentSetRef: "aset_revision_1" },
+      query: { pageSize: 100, pageToken: "third" },
+      signal: controller.signal,
+    });
+  });
+  it.each([
+    ["преждевременный конец", page(101, 200)],
+    ["пропуск", page(102, 201, "third")],
+    ["повтор позиции", page(100, 199, "third")],
+    ["повтор курсора", page(101, 200, "second")],
+    ["чужая область", page(101, 200, "third", { projectRef: "other" })],
+    ["другая версия", page(101, 200, "third", { version: 2 })],
+    ["другой набор", page(101, 200, "third", { ref: "other" })],
+    [
+      "подмена состава",
+      page(101, 200, "third", { manifestDigest: "b".repeat(64) }),
+    ],
+  ] as const)("отклоняет весь набор при ошибке «%s»", async (_, invalid) => {
+    getSetMock
+      .mockResolvedValueOnce(page(1, 100, "second"))
+      .mockResolvedValueOnce(invalid);
+    await expect(readAttachmentSet("aset_revision_1")).rejects.toThrow();
+    expect(getSetMock).toHaveBeenCalledTimes(2);
+  });
+  it("отмена первой страницы не запускает вторую", async () => {
+    const controller = new AbortController();
+    getSetMock.mockResolvedValueOnce(page(1, 100, "second"));
+    const pending = readAttachmentSet("aset_revision_1", controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+    expect(getSetMock).toHaveBeenCalledOnce();
+  });
+});
 
 describe("AttachmentSet endpoint routing", () => {
   beforeEach(() => {
@@ -181,6 +266,7 @@ describe("AttachmentSet endpoint routing", () => {
     expect(uploadOptions?.body).toBe(file);
     expect(uploadOptions?.headers["Idempotency-Key"]).toBe("stable-upload-key");
     expect(uploadOptions?.headers["X-File-Name"]).toBe("context.txt");
+    expect(uploadOptions?.headers["Content-Type"]).toBe("text/plain");
     expect(uploadProjectArtifactMock).not.toHaveBeenCalled();
     expect(mutationMock).toHaveBeenCalledTimes(1);
     expect(retryingMutationMock).not.toHaveBeenCalled();
@@ -189,6 +275,119 @@ describe("AttachmentSet endpoint routing", () => {
       totalBytes: 7,
     });
     expect(onScanning).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [413, "PAYLOAD_TOO_LARGE", "FILE_SIZE_LIMIT_EXCEEDED"],
+    [413, "FILE_SIZE_LIMIT_EXCEEDED", "FILE_SIZE_LIMIT_EXCEEDED"],
+    [504, "UNKNOWN", "ARTIFACT_UPLOAD_TIMEOUT"],
+  ] as const)(
+    "преобразует ошибку загрузки %s %s без повтора",
+    async (status, code, expected) => {
+      uploadProjectArtifactMock.mockRejectedValue({ status, code });
+      await expect(
+        uploadCleanAttachmentArtifact(
+          "project_1",
+          "RUN_INPUT",
+          new File(["pdf"], "plan.pdf"),
+          {
+            idempotencyKey: "stable-upload-key",
+            signal: new AbortController().signal,
+            onProgress: vi.fn(),
+            onScanning: vi.fn(),
+          },
+        ),
+      ).rejects.toMatchObject({
+        status,
+        code: expected,
+        retryable: status !== 413,
+      });
+      expect(uploadProjectArtifactMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    ["Скан.png", "image/png"],
+    ["Скан.jpg", "image/jpeg"],
+    ["Скан.pdf", "application/pdf"],
+    ["План.doc", "application/msword"],
+    [
+      "План.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    ["Цены.xls", "application/vnd.ms-excel"],
+    [
+      "Цены.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+    ["Отчёт.ppt", "application/vnd.ms-powerpoint"],
+    [
+      "Отчёт.pptx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+    ["Расчёт.ods", "application/vnd.oasis.opendocument.spreadsheet"],
+    ["Письмо.odt", "application/vnd.oasis.opendocument.text"],
+    ["Текст.txt", "text/plain"],
+    ["План.md", "text/markdown"],
+    ["Без MIME.pdf", ""],
+  ])(
+    "передаёт оригинал %s без преобразования имени, тела и MIME",
+    async (name, type) => {
+      uploadProjectArtifactMock.mockResolvedValue({ data: artifact() });
+      const file = new File([new Uint8Array([0, 240, 255, 1])], name, { type });
+      await uploadCleanAttachmentArtifact("project_1", "RUN_INPUT", file, {
+        idempotencyKey: "upload",
+        signal: new AbortController().signal,
+        onProgress: vi.fn(),
+        onScanning: vi.fn(),
+      });
+      const request = uploadProjectArtifactMock.mock.calls[0]?.[0];
+      expect(request?.body).toBe(file);
+      expect(request?.headers["Content-Type"]).toBe(
+        type || "application/octet-stream",
+      );
+      const header = request?.headers["X-File-Name"] ?? "";
+      expect(
+        new TextDecoder().decode(
+          Uint8Array.from(header, (byte: string) => byte.charCodeAt(0)),
+        ),
+      ).toBe(name);
+    },
+  );
+  it("передаёт кириллицу в заголовке без потери байтов и отклоняет перенос строки", async () => {
+    uploadProjectArtifactMock.mockResolvedValue({ data: artifact() });
+    const request = {
+      idempotencyKey: "upload-ru",
+      signal: new AbortController().signal,
+      onProgress: vi.fn(),
+      onScanning: vi.fn(),
+    };
+    const file = new File(["test"], "Сводка-декабрь.txt");
+    await uploadCleanAttachmentArtifact(
+      "project_1",
+      "RUN_INPUT",
+      file,
+      request,
+    );
+    const header =
+      uploadProjectArtifactMock.mock.calls[0]?.[0].headers["X-File-Name"] ?? "";
+    expect(new Headers({ "X-File-Name": header }).get("X-File-Name")).toBe(
+      header,
+    );
+    expect(
+      new TextDecoder().decode(
+        Uint8Array.from(header, (c: string) => c.charCodeAt(0)),
+      ),
+    ).toBe(file.name);
+    await expect(
+      uploadCleanAttachmentArtifact(
+        "project_1",
+        "RUN_INPUT",
+        new File([], "bad\nname.txt"),
+        request,
+      ),
+    ).rejects.toThrow("unsupported characters");
+    expect(uploadProjectArtifactMock).toHaveBeenCalledTimes(1);
   });
 
   it("выполняет create/add/remove/finalize через bounded retry primitive", async () => {

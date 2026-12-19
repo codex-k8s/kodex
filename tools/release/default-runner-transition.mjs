@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { portableRunnerTarget } from "./portable-runner-target.mjs";
 import { fingerprint } from "./scoped-release.mjs";
-import { runnerPullReference, policyEnvironmentValue } from "./runner-policy-model.mjs";
+import { runnerPullReference, policyEnvironmentValue, contractAnnotation, pinRuntimeContract, policyDigest, requireStaging } from "./runner-policy-model.mjs";
 
 const namespace = "kodex-system";
 const annotation = "kodex.dev/default-runner-transition";
@@ -47,7 +47,7 @@ function literal(container, name) {
   return entries[0];
 }
 
-export function planDefaultRunner(deployments, nextReference, operationID = randomUUID(), policy, target, sourcePolicies = [], runtimeSandboxAligned = false) {
+export function planDefaultRunner(deployments, nextReference, operationID = randomUUID(), policy, target, sourcePolicies = [], runtimeSandboxAligned = false, contractWindow) {
   requirePublishedNodeReadback(policy, nextReference);
   requireValue(uuidPattern.test(operationID) && deployments.length === 2,
     "DEFAULT_RUNNER_INPUT_INVALID");
@@ -76,6 +76,14 @@ export function planDefaultRunner(deployments, nextReference, operationID = rand
       ...(stabilizedAfter ? { stabilizedAfter, stabilizedAfterSpecSHA256 } : {}) };
   });
   const [runtime, controlPlane] = operations;
+  if (contractWindow || policy.metadata.annotations?.[contractAnnotation] !== undefined) {
+    requireValue(/^[a-f0-9]{64}$/.test(contractWindow ?? "") && runtimeSandboxAligned === true &&
+      policy.metadata.annotations?.[contractAnnotation] === policy.data.roleRuntimeContractSHA256 &&
+      operations.every(item => !item.changed), "EXACT_DEFAULT_CONTRACT_PAIR_REQUIRED");
+    const observed = operations.map(({patch, stabilizedAfter, stabilizedAfterSpecSHA256, ...item}) =>
+      ({...item, afterSpecSHA256:item.beforeSpecSHA256, patch:[]}));
+    return { version:1, kind:"DEFAULT_RUNNER_CONTRACT_READBACK", id:operationID, contractWindow, nextReference, operations:observed };
+  }
   const samePredecessor = runtime.beforeReference === controlPlane.beforeReference;
   const runtimeAlreadyAligned = runtimeSandboxAligned === true && !runtime.changed && controlPlane.changed;
   requireValue((samePredecessor || runtimeAlreadyAligned) && operations.some((item) => item.changed), "DEFAULT_RUNNER_PREDECESSOR_MISMATCH");
@@ -111,6 +119,23 @@ export function requireRuntimeBinding(policy, binding, nextReference, resources)
 
 function privateJSON(path) { const stat=lstatSync(path);requireValue(stat.isFile()&&stat.nlink===1&&(stat.mode&0o077)===0&&stat.size<8<<20,"PRIVATE_INPUT_REQUIRED");return JSON.parse(readFileSync(path,"utf8")); }
 
+// Подтверждаем только то же закрытое окно, в котором CP уже получил пару
+// образа и контракта, а RC принял её при переходе sandbox. Откат не лечим записью.
+export function verifyContractWindow(bundle, policy, gateway, get, target) {
+  requireStaging(gateway, target);
+  const marker = JSON.parse(gateway.metadata.annotations?.["kodex.dev/runner-policy-maintenance"] ?? "null");
+  const hash = fingerprint(bundle);
+  requireValue(gateway.kind === "Deployment" && gateway.metadata.name === "control-api-gateway" &&
+    gateway.spec.replicas === 0 && (gateway.status?.replicas ?? 0) === 0 && marker?.bundleSHA256 === hash &&
+    bundle.previous.roleRuntimeContractSHA256 && bundle.previous.publications &&
+    bundle.resources[0].metadata.name === policy.metadata.name &&
+    fingerprint(bundle.resources[0].data) === fingerprint(policy.data) && policyDigest(policy.data) === policy.data.policySHA256 &&
+    policy.metadata.annotations?.[contractAnnotation] === policy.data.roleRuntimeContractSHA256,
+  "DEFAULT_CONTRACT_WINDOW_REQUIRED");
+  pinRuntimeContract(structuredClone(bundle), get, target, bundle.previous.roleRuntimeContractSources, "open");
+  return hash;
+}
+
 function main(args) {
   const command=args.shift(),options={};requireValue(["plan","apply","inspect"].includes(command),"INVALID_COMMAND");
   while(args.length){const key=args.shift();requireValue(/^--[a-z-]+$/.test(key??"")&&args.length&&!Object.hasOwn(options,key),"INVALID_ARGUMENTS");options[key]=args.shift();}
@@ -145,17 +170,43 @@ function main(args) {
     }));
     return [...names].map(name=>JSON.parse(kube(["-n",namespace,"get","configmap",name,"-o","json"])));
   };
-  const extra = portableTarget ? 1 : 0;
+  const contractBundle = options["--contract-bundle"] ? privateJSON(options["--contract-bundle"]) : undefined;
+  const extra = (portableTarget ? 1 : 0) + (contractBundle ? 1 : 0);
+  const contractWindow = () => {
+    if (!contractBundle && activePolicy.metadata.annotations?.[contractAnnotation] === undefined) return undefined;
+    requireValue(contractBundle?.clusterUID === clusterUID && contractBundle.kubeconfig === kubeconfig &&
+      contractBundle.portableTargetSHA256 === portableTarget?.digest &&
+      contractBundle.namespaceUID === JSON.parse(kube(["get","namespace",namespace,"-o","json"])).metadata.uid,
+    "DEFAULT_CONTRACT_WINDOW_REQUIRED");
+    return verifyContractWindow(contractBundle, activePolicy, get("control-api-gateway"),
+      (kind,name) => JSON.parse(kube(["-n",namespace,"get",kind,name,"-o","json"])), portableTarget);
+  };
   if(command==="plan"){
     requireValue(options["--runner-reference"]&&options["--output"]&&Object.keys(options).length===4+extra,"PLAN_ARGUMENTS_INVALID");
     requirePublishedNodeReadback(activePolicy,options["--runner-reference"]);
     const runtimeSandboxAligned=requireRuntimeBinding(activePolicy,runtimeBinding,options["--runner-reference"],runtimeResources());
-    const plan={...planDefaultRunner(deployments(),options["--runner-reference"],randomUUID(),activePolicy,portableTarget,sourcePolicies(),runtimeSandboxAligned),context,kubeconfig,clusterUID,...(portableTarget?{portableTargetSHA256:portableTarget.digest}:{})};writeFileSync(options["--output"],`${JSON.stringify(plan)}\n`,{flag:"wx",mode:0o600});process.stdout.write(`${JSON.stringify({status:"PLANNED",id:plan.id,targets:plan.operations.filter(operation=>operation.changed).length})}\n`);return;
+    const plan={...planDefaultRunner(deployments(),options["--runner-reference"],randomUUID(),activePolicy,portableTarget,sourcePolicies(),runtimeSandboxAligned,contractWindow()),context,kubeconfig,clusterUID,...(portableTarget?{portableTargetSHA256:portableTarget.digest}:{})};writeFileSync(options["--output"],`${JSON.stringify(plan)}\n`,{flag:"wx",mode:0o600});process.stdout.write(`${JSON.stringify({status:"PLANNED",id:plan.id,targets:plan.operations.filter(operation=>operation.changed).length})}\n`);return;
   }
   requireValue(options["--plan"]&&options["--evidence"]&&(command!=="apply"||options["--confirm"]===(portableTarget?"APPLY-PORTABLE-DEFAULT-RUNNER":"APPLY-STAGING-DEFAULT-RUNNER")),"OPERATION_ARGUMENTS_INVALID");
   const saved=privateJSON(options["--plan"]);requireValue(saved.context===context&&saved.kubeconfig===kubeconfig&&saved.clusterUID===clusterUID&&saved.portableTargetSHA256===portableTarget?.digest,"PLAN_SCOPE_CHANGED");
   requirePublishedNodeReadback(activePolicy,saved.nextReference);
   const runtimeSandboxAligned=requireRuntimeBinding(activePolicy,runtimeBinding,saved.nextReference,runtimeResources());
+  if (contractBundle || saved.contractWindow || activePolicy.metadata.annotations?.[contractAnnotation] !== undefined) {
+    const observed = planDefaultRunner(deployments(), saved.nextReference, saved.id, activePolicy, portableTarget,
+      sourcePolicies(), runtimeSandboxAligned, contractWindow());
+    requireValue(saved.kind === "DEFAULT_RUNNER_CONTRACT_READBACK" && observed.kind === saved.kind &&
+      observed.contractWindow === saved.contractWindow && fingerprint(observed.operations) === fingerprint(saved.operations) &&
+      Object.keys(options).length === (command === "inspect" ? 4 : 5) + extra &&
+      (command !== "inspect" || !options["--confirm"]), "DEFAULT_CONTRACT_READBACK_CHANGED");
+    const states = observed.operations.map(item => ({ name:item.name, uid:item.uid, specSHA256:item.beforeSpecSHA256, status:"NEW" }));
+    const status = command === "inspect" ? "INSPECTED" : "PASS";
+    const evidence = { at:new Date().toISOString(), id:observed.id, status, contractWindow:observed.contractWindow,
+      nextReference:observed.nextReference, writes:0, states };
+    const fd = openSync(options["--evidence"], "wx", 0o600);
+    try { writeSync(fd, JSON.stringify(evidence) + "\n"); fsyncSync(fd); } finally { closeSync(fd); }
+    process.stdout.write(JSON.stringify({status,id:observed.id,states,writes:0}) + "\n");
+    return;
+  }
   if(command==="inspect"){
     requireValue(!options["--confirm"]&&Object.keys(options).length===4+extra,"INSPECT_ARGUMENTS_INVALID");
     const states=deployments().map((deployment)=>{const expected=saved.operations.find((item)=>item.name===deployment.metadata.name),app=application(deployment,portableTarget), source=sourcePolicies().find(item=>item.metadata.name===app.env?.find(entry=>entry.name===expected.key)?.valueFrom?.configMapKeyRef?.name),current=policyEnvironmentValue(app,expected.key,source);return{name:expected.name,status:current===expected.afterReference?"NEW":current===expected.beforeReference?"OLD":"DRIFT"};});

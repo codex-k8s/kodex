@@ -53,3 +53,42 @@ func TestRuntimeWebAccessAllowsRequestHonorsMethodPolicy(t *testing.T) {
 		t.Fatal("foreign hostname was accepted")
 	}
 }
+
+// TestPublicExclusions proves the proxy and controller agree on denials and the revision binds exclusions.
+// TestPublicExclusions сверяет запреты у прокси и контроллера и их привязку к конкретной редакции.
+func TestPublicExclusions(t *testing.T) {
+	for _, mode := range []string{RuntimeWebAccessPublicReadOnly, RuntimeWebAccessFullPublic} {
+		base := DefaultRuntimeEnvironmentPolicyWithoutDigests()
+		base.Network.WebAccess = RuntimeWebAccess{Mode: mode}
+		unrestricted, err := NormalizeRuntimeEnvironmentPolicy(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base.Network.WebAccess.ExcludedDomains = []string{" Ads.Example.ORG ", "**.private.example.org", "*.apps.example.org"}
+		policy, err := NormalizeRuntimeEnvironmentPolicy(base)
+		if err != nil || policy.NetworkDigest == unrestricted.NetworkDigest {
+			t.Fatalf("missing policy binding: %v", err)
+		}
+		web := policy.Network.WebAccess
+		for _, domain := range []string{"ADS.example.org", "private.example.org", "x.y.private.example.org", "a.apps.example.org"} {
+			endpoint, err := ParsePublicWebURL("https://" + domain + "/")
+			if err != nil || RuntimeWebAccessAllowsGET(web, endpoint) || RuntimeWebAccessAllowsHost(web, domain) || RuntimeWebAccessAllowsRequest(web, domain, "POST") {
+				t.Errorf("excluded host %s bypassed policy: %v", domain, err)
+			}
+		}
+		for _, domain := range []string{"xads.example.org", "a.b.apps.example.org", "apps.example.org", "other.example.org"} {
+			if !RuntimeWebAccessAllowsHost(web, domain) || !RuntimeWebAccessAllowsRequest(web, domain, "GET") || RuntimeWebAccessAllowsRequest(web, domain, "PUT") != (mode == RuntimeWebAccessFullPublic) {
+				t.Errorf("wrong method policy for %s", domain)
+			}
+		}
+	}
+	for _, web := range []RuntimeWebAccess{
+		{Mode: RuntimeWebAccessNone, ExcludedDomains: []string{"example.org"}},
+		{Mode: RuntimeWebAccessPublicReadOnly, ExcludedDomains: []string{"*"}},
+		{Mode: RuntimeWebAccessFullPublic, ExcludedDomains: []string{"example.org", "example.org"}},
+	} {
+		if validateRuntimeWebAccess(web) == nil {
+			t.Error("accepted invalid web exclusion policy")
+		}
+	}
+}

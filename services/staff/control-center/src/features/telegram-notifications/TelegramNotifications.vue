@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { computed, shallowRef, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { TelegramSubscription } from "@/shared/api/generated/openapi/types.gen";
@@ -23,6 +24,11 @@ const emit = defineEmits<{
   saving: [value: boolean];
 }>();
 const heading = useId();
+const historyOpen = shallowRef(false);
+function toggleHistory(event: Event) {
+  historyOpen.value = (event.currentTarget as HTMLDetailsElement).open;
+  if (!historyOpen.value) closeHistory();
+}
 const personalConnection = shallowRef<ConnectionChoice>();
 const savingDestination = shallowRef(false);
 const { t, locale } = useI18n();
@@ -48,6 +54,7 @@ const {
   connectionPage,
   deliveries,
   deliveryPage,
+  deliveryFailure,
   connectionRef,
   hours,
   maxEffects,
@@ -57,6 +64,7 @@ const {
   reportWatchFailure,
   save,
   more,
+  closeHistory,
   chooseConnection,
   loadConnectionOptions,
 } = useTelegramNotifications(
@@ -318,7 +326,7 @@ const deliveryState = {
           </div>
         </fieldset>
       </form>
-      <details class="telegram-notifications__history">
+      <details class="telegram-notifications__history" @toggle="toggleHistory">
         <summary>{{ t("telegramNotifications.history") }}</summary>
         <p v-if="deliveries.length === 0">
           {{ t("telegramNotifications.empty") }}
@@ -343,15 +351,14 @@ const deliveryState = {
             </p>
           </li>
         </ul>
-        <button
-          v-if="deliveryPage && deliveries.length < 100"
-          class="button"
-          type="button"
-          :disabled="busy"
-          @click="more('deliveries')"
-        >
-          {{ t("telegramNotifications.more") }}
-        </button>
+        <ScrollLoader
+          v-if="active && historyOpen"
+          :cursor="deliveryPage"
+          :context-key="JSON.stringify([projectRef, audience])"
+          :busy="busy"
+          :failed="deliveryFailure"
+          @load="more('deliveries')"
+        />
       </details>
     </template>
     <button

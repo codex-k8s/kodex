@@ -56,7 +56,7 @@ const emit = defineEmits<{ retry: [] }>();
         :problem="problem"
         @retry="emit('retry')"
       />
-      <div v-if="empty" class="workboard-section__empty">
+      <div v-if="empty" class="workboard-section__empty" role="status">
         {{ emptyText ?? $t("common.empty") }}
       </div>
       <slot v-else />

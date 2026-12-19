@@ -3,7 +3,6 @@ package callback
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -34,35 +33,85 @@ func completionDiagnostic(input runtimecontract.RunnerInput) *runtimecontract.Pr
 		Notification: "thread/tokenUsage/updated", NotificationError: "TOKEN_USAGE_LAST_EXCEEDS_TOTAL", AccountRead: "NONE"}
 }
 
-// diagnosticCompletionClient is a typed completion RPC spy with a pre-call
-// assertion hook and configurable result; embedded unexercised RPCs are not fakes.
-// diagnosticCompletionClient записывает типизированные completion RPC с hook
-// проверки до записи и заданным результатом; остальные встроенные RPC не подменены.
+// diagnosticCompletionClient records each authorized stream and supplies its final RPC status.
+// diagnosticCompletionClient сохраняет каждый авторизованный поток и задаёт итоговый статус RPC.
 type diagnosticCompletionClient struct {
 	cp.RuntimeWorkServiceClient
-	err      error
-	requests []*cp.CompleteExecutionRequest
-	before   func()
+	err        error
+	incomplete bool
+	requests   []*cp.CompleteExecutionManifest
+	streams    []*diagnosticCompletionStream
+	before     func()
+	onSend     func(*cp.CompleteExecutionRequest) error
 }
 
-// CompleteExecution invokes the required hook, retains the request and returns
-// an empty response plus the configured error without committing owner state.
-// CompleteExecution вызывает обязательный hook, сохраняет запрос и возвращает
-// пустой ответ с заданной ошибкой, не фиксируя состояние владельца.
-func (client *diagnosticCompletionClient) CompleteExecution(_ context.Context, request *cp.CompleteExecutionRequest, _ ...grpc.CallOption) (*cp.CompleteExecutionResponse, error) {
-	client.before()
-	client.requests = append(client.requests, request)
-	return &cp.CompleteExecutionResponse{}, client.err
+// CompleteExecution opens a fresh synthetic stream without observing a successful delivery yet.
+// CompleteExecution открывает новый тестовый поток без предварительного подтверждения доставки.
+func (client *diagnosticCompletionClient) CompleteExecution(ctx context.Context, _ ...grpc.CallOption) (cp.RuntimeWorkService_CompleteExecutionClient, error) {
+	if client.before != nil {
+		client.before()
+	}
+	stream := &diagnosticCompletionStream{client: client, ctx: ctx}
+	client.streams = append(client.streams, stream)
+	return stream, nil
+}
+
+// diagnosticCompletionStream tracks frame ordering, cancellation and terminal receipt reads.
+// diagnosticCompletionStream учитывает порядок кадров, отмену и чтение итоговой квитанции.
+type diagnosticCompletionStream struct {
+	grpc.ClientStream
+	client                     *diagnosticCompletionClient
+	ctx                        context.Context
+	started, committed, closed bool
+	chunks                     []*cp.CompletionChunk
+}
+
+// Send rejects misplaced frames and permits early simulated owner rejections at each step.
+// Send отклоняет кадры вне очереди и позволяет моделировать ранний отказ на каждом шаге.
+func (stream *diagnosticCompletionStream) Send(frame *cp.CompleteExecutionRequest) error {
+	if stream.client.onSend != nil {
+		if err := stream.client.onSend(frame); err != nil {
+			return err
+		}
+	}
+	switch {
+	case !stream.started && frame.GetManifest() != nil:
+		stream.started = true
+		stream.client.requests = append(stream.client.requests, frame.GetManifest())
+	case stream.started && !stream.committed && frame.GetChunk() != nil:
+		stream.chunks = append(stream.chunks, frame.GetChunk())
+	case stream.started && !stream.committed && frame.GetCommit():
+		stream.committed = true
+	default:
+		return status.Error(codes.InvalidArgument, "unexpected completion frame")
+	}
+	return nil
+}
+
+// CloseAndRecv returns the configured status, including early rejection before commit.
+// CloseAndRecv возвращает заданный статус, включая ранний отказ до фиксации.
+func (stream *diagnosticCompletionStream) CloseAndRecv() (*cp.CompleteExecutionResponse, error) {
+	if stream.closed {
+		return nil, status.Error(codes.FailedPrecondition, "completion receipt already read")
+	}
+	stream.closed = true
+	if stream.client.err != nil {
+		return nil, stream.client.err
+	}
+	if stream.client.incomplete {
+		return &cp.CompleteExecutionResponse{Run: &cp.Run{}}, nil
+	}
+	return &cp.CompleteExecutionResponse{Run: &cp.Run{}, Graph: &cp.RunGraph{}}, nil
 }
 
 // TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup checks local route
 // ordering: a nil mock owner result permits one safe pre-cleanup observation,
-// whereas replay, failure, success and rejected bindings do not fabricate it.
+// whereas conflict, failure, success and rejected bindings do not fabricate it.
 // TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup проверяет порядок
 // локального маршрута: nil от mock владельца допускает одно безопасное наблюдение
-// до очистки; повтор, ошибка, успех и неверные привязки не подделывают его.
+// до очистки. Конфликт, ошибка, успех и неверные привязки не подделывают его.
 func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
-	for _, scenario := range []string{"exact", "overload", "overload missing", "overload quota", "overload input", "interrupted", "workspace", "workspace mismatched code", "missing", "CP error", "replay", "success", "unauthorized", "input", "execution", "session", "turn", "attempt", "private enum"} {
+	for _, scenario := range []string{"exact", "overload", "overload missing", "overload quota", "overload input", "interrupted", "workspace", "workspace mismatched code", "missing", "CP error", "owner conflict", "success", "unauthorized", "input", "execution", "session", "turn", "attempt", "private enum"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, kube, input, _, ticket := providerCredentialRefreshRouteFixture(t)
 			var logs bytes.Buffer
@@ -74,13 +123,13 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			if scenario == "CP error" {
 				client.err = status.Error(codes.Unavailable, "PRIVATE_OWNER_SENTINEL")
 			}
-			if scenario == "replay" {
+			if scenario == "owner conflict" {
 				client.err = status.Error(codes.AlreadyExists, "PRIVATE_OWNER_SENTINEL")
 			}
 			payload := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Attempt: input.Attempt,
 				SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "PRIVATE_SUMMARY_SENTINEL",
 				Usage: runtimecontract.TokenUsage{Completeness: runtimecontract.UsagePartial, TotalTokens: 3, InputTokens: 2, OutputTokens: 1}, ProviderDiagnostic: completionDiagnostic(input)}
-			wantStatus, commits := http.StatusNoContent, 1
+			wantStatus, calls := http.StatusNoContent, 1
 			switch scenario {
 			case "overload", "overload missing", "overload quota", "overload input":
 				payload.SafeErrorCode = runtimecontract.ProviderOverloadedFailureCode
@@ -88,7 +137,7 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 				payload.ProviderDiagnostic.Notification, payload.ProviderDiagnostic.NotificationError = "NONE", "NONE"
 				payload.ProviderDiagnostic.TerminalCode = "server_overloaded"
 				if scenario != "overload" {
-					wantStatus, commits = http.StatusBadRequest, 0
+					wantStatus, calls = http.StatusBadRequest, 0
 				}
 				switch scenario {
 				case "overload missing":
@@ -112,36 +161,38 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 				if scenario == "workspace" {
 					payload.SafeErrorCode = "RUNTIME_ARTIFACT_INVALID"
 				} else {
-					wantStatus, commits = http.StatusBadRequest, 0
+					wantStatus, calls = http.StatusBadRequest, 0
 				}
 			case "missing":
 				payload.ProviderDiagnostic = nil
 			case "success":
 				payload.Success, payload.SafeErrorCode, payload.ProviderDiagnostic = true, "", nil
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "unauthorized":
 				ticket = strings.Repeat("0", 64)
-				wantStatus, commits = http.StatusNotFound, 0
+				wantStatus, calls = http.StatusNotFound, 0
 			case "CP error":
 				wantStatus = http.StatusServiceUnavailable
+			case "owner conflict":
+				wantStatus = http.StatusConflict
 			case "input":
 				payload.ProviderDiagnostic.InputDigest = strings.Repeat("f", 64)
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "execution":
 				payload.ProviderDiagnostic.ExecutionBindingDigest = strings.Repeat("f", 64)
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "session":
 				payload.ProviderDiagnostic.SessionRef = "ses_foreign"
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "turn":
 				payload.ProviderDiagnostic.TurnRef = "trn_foreign"
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "attempt":
 				payload.ProviderDiagnostic.Attempt++
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			case "private enum":
 				payload.ProviderDiagnostic.Detail = "PRIVATE_DIAGNOSTIC_SENTINEL"
-				wantStatus, commits = http.StatusBadRequest, 0
+				wantStatus, calls = http.StatusBadRequest, 0
 			}
 			deleted := false
 			kube.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
@@ -153,14 +204,15 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			})
 			server := &Server{manager: manager, coordinator: NewCoordinator(), config: Config{RequestTimeout: time.Second},
 				control: &controlplaneclient.Client{Runtime: client}, logger: slog.New(slog.NewJSONHandler(&logs, nil))}
-			raw, _ := json.Marshal(payload)
+			raw := completionWire(t, payload)
 			request := httptest.NewRequest(http.MethodPost, "/v1/executions/"+input.LeaseRef+"/complete", bytes.NewReader(raw))
 			request.Header.Set("Authorization", "Bearer "+ticket)
+			request.Header.Set("Content-Type", runtimecontract.CompletionMediaType)
 			bindTestExecutionHeaders(request, input, "complete")
 			response := httptest.NewRecorder()
 			server.route(response, request)
-			if response.Code != wantStatus || len(client.requests) != commits {
-				t.Fatalf("status=%d commits=%d", response.Code, len(client.requests))
+			if response.Code != wantStatus || len(client.requests) != calls {
+				t.Fatalf("status=%d calls=%d", response.Code, len(client.requests))
 			}
 			if scenario == "exact" || scenario == "overload" || scenario == "interrupted" || scenario == "workspace" || scenario == "missing" {
 				if !deleted || strings.Count(logs.String(), providerCompletionDiagnosticLog) != 1 {
@@ -175,15 +227,18 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			} else if strings.Contains(logs.String(), providerCompletionDiagnosticLog) {
 				t.Fatal("non-commit or success acquired failure observation")
 			}
-			if (scenario == "CP error" || commits == 0) && deleted {
+			if wantStatus != http.StatusNoContent && deleted {
 				t.Fatal("failed completion changed cleanup behavior")
 			}
 			for _, secret := range []string{"PRIVATE_SUMMARY_SENTINEL", "PRIVATE_OWNER_SENTINEL", "PRIVATE_DIAGNOSTIC_SENTINEL", ticket, input.LeaseFence} {
-				if secret != "" && strings.Contains(logs.String(), secret) {
+				if secret != "" && (strings.Contains(logs.String(), secret) || strings.Contains(response.Body.String(), secret)) {
 					t.Fatal("failure observation disclosed private data")
 				}
 			}
-			if commits == 1 {
+			if calls == 1 {
+				if len(client.streams) != 1 || !client.streams[0].committed || !client.streams[0].closed || len(client.streams[0].chunks) != 0 {
+					t.Fatal("fileless completion framing changed")
+				}
 				got := client.requests[0]
 				if got.GetMutation().GetIdempotencyKey() != stableKey(input.LeaseRef, "complete") || got.GetLeaseRef() != input.LeaseRef || got.GetFence() != input.LeaseFence || got.GetGeneration() != input.LeaseGeneration {
 					t.Fatal("completion changed the existing owner intent scope")

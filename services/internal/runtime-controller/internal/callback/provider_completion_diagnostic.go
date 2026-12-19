@@ -9,17 +9,17 @@ import (
 )
 
 // providerCompletionDiagnosticLog identifies a failure observation after a
-// newly accepted owner completion, not an independent durable receipt.
-// providerCompletionDiagnosticLog обозначает наблюдение ошибки после нового
-// принятого владельцем завершения, а не отдельную устойчивую квитанцию.
+// successful owner response, including a matching receipt replay.
+// providerCompletionDiagnosticLog обозначает наблюдение ошибки после успешного
+// ответа владельца, включая повторное чтение совпавшей квитанции.
 const providerCompletionDiagnosticLog = "runtime provider failure observation after owner completion"
 
 // logCommittedProviderDiagnostic records a failed completion only after a nil
-// owner error; AlreadyExists is not new-commit evidence. Exact matching provider
+// owner error; AlreadyExists rejects a different intent. Exact matching provider
 // diagnostics and a bounded current-Pod read precede caller-owned cleanup;
 // missing evidence stays unavailable and the completion payload is unchanged.
 // logCommittedProviderDiagnostic пишет ошибочное завершение лишь после nil ошибки
-// владельца; AlreadyExists не доказывает новый commit. Точная диагностика
+// владельца. AlreadyExists означает конфликт намерений. Точная диагностика
 // провайдера и ограниченное чтение текущего Pod предшествуют очистке caller;
 // отсутствие данных остаётся недоступностью, payload завершения не меняется.
 func (server *Server) logCommittedProviderDiagnostic(ctx context.Context, input runtimecontract.RunnerInput, payload runtimecontract.RunnerCompletionRequest, ownerError error) {

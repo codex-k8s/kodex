@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import type { AccessSection } from "@/features/access/model";
 
 defineProps<{ active: AccessSection }>();
@@ -14,7 +15,11 @@ const sections: AccessSection[] = [
 </script>
 
 <template>
-  <nav class="access-tabs" :aria-label="$t('access.sections.label')">
+  <nav
+    v-section-tabs="active"
+    class="access-tabs"
+    :aria-label="$t('access.sections.label')"
+  >
     <button
       v-for="section in sections"
       :key="section"
@@ -49,19 +54,15 @@ const sections: AccessSection[] = [
   border: 0;
   border-bottom: 2px solid transparent;
   color: var(--muted);
+  font-weight: 500;
   background: transparent;
   cursor: pointer;
 }
 .access-tab--active {
   border-bottom-color: var(--accent);
-  color: var(--text);
-  font-weight: 600;
+  color: var(--accent-strong);
 }
 @media (max-width: 720px) {
-  .access-tabs {
-    margin-inline: -16px;
-    padding-inline: 16px;
-  }
   .access-tab {
     padding-inline: 10px;
   }

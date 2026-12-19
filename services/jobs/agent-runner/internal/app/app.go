@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -206,8 +205,8 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 			logMCPStartupFailure(ctx, logger, err)
 		}
 		return prepared, code, err
-	}, execute: func(ctx context.Context, input model.Input, prompt []byte, socket, token string, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
-		return codex.ExecuteViaBroker(ctx, input, prompt, socket, token, activity, client)
+	}, execute: func(ctx context.Context, input model.Input, prompt []byte, proxy turnMCPProxy, activity func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
+		return codex.ExecuteViaBroker(ctx, input, prompt, proxy.SocketPath(), proxy.LocalBearerToken(), activity, deliveryOwner{client, proxy})
 	}, checkWorkspace: checkWorkspaceProcess,
 		workspaceFailure: recordWorkspaceQuiescenceFailure, logger: logger}
 	if mode == "runtime-session" {
@@ -243,9 +242,19 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	}
 }
 
-// turnMCPProxy exposes only the prepared turn's local MCP endpoint, local bearer and bounded close operation, allowing unit tests to replace process plumbing without bypassing callback authority.
-// turnMCPProxy предоставляет лишь локальный MCP endpoint подготовленного хода, local bearer и ограниченное закрытие, позволяя unit-тестам заменить процессную обвязку без обхода callback authority.
+// deliveryOwner binds the execution ticket to the same writer gate as the current turn's tools.
+// deliveryOwner объединяет билет исполнения и общую блокировку инструментов текущего хода.
+type deliveryOwner struct {
+	*callback.Client
+	turnMCPProxy
+}
+
+// turnMCPProxy scopes the local endpoint, file delivery and shutdown to one prepared turn.
+// turnMCPProxy ограничивает локальный адрес, доставку файлов и остановку одним подготовленным ходом.
 type turnMCPProxy interface {
+	// PrepareSessionDelivery installs only authorized original files before broker admission.
+	// PrepareSessionDelivery размещает допущенные оригиналы до передачи сообщения брокеру.
+	PrepareSessionDelivery(context.Context, runtimecontract.SessionDeliveryIntent) (string, error)
 	// SocketPath returns the prepared local Unix endpoint used by the provider broker, not a remotely supplied tool destination.
 	// SocketPath возвращает подготовленный локальный Unix endpoint provider broker, не удалённый tool destination клиента.
 	SocketPath() string
@@ -269,7 +278,7 @@ type preparedTurn struct {
 // turnRuntime передаёт подготовку, broker, workspace probe, запись отказа и logging. Тесты заменяют эти зависимости без настоящего провайдера.
 type turnRuntime struct {
 	prepare          func(context.Context, model.Input, *callback.Client) (preparedTurn, string, error)
-	execute          func(context.Context, model.Input, []byte, string, string, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
+	execute          func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error)
 	checkWorkspace   func(context.Context) error
 	workspaceFailure func(error) error
 	logger           *slog.Logger
@@ -286,7 +295,7 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 		return preparedTurn{}, "RUNTIME_INPUT_INVALID", errors.New("runtime context is invalid")
 	}
 	ctx, cancelContext := snapshot.BoundExecutionContext(ctx)
-	deadlineContext, cancelDeadline := input.BoundExecutionDeadline(ctx, 0)
+	deadlineContext, cancelDeadline := model.BoundTurnContext(ctx, input)
 	previousCancel := cancelContext
 	ctx = deadlineContext
 	cancelContext = func() { cancelDeadline(); previousCancel() }
@@ -295,7 +304,7 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 			cancelContext()
 		}
 	}()
-	if input.ExecutionDeadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if model.TurnTimedOut(ctx, input) {
 		return preparedTurn{}, "RUNTIME_TIMEOUT", ctx.Err()
 	}
 	if err := materializeWorkspace(ctx, input); err != nil {
@@ -348,7 +357,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		}
 	}
 	activityFailed := false
-	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy.SocketPath(), prepared.proxy.LocalBearerToken(), func(activity runtimecontract.RuntimeActivity) error {
+	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy, func(activity runtimecontract.RuntimeActivity) error {
 		if err := activity.Validate(); err != nil {
 			activityFailed = true
 			return errors.New("runtime activity is invalid")
@@ -382,7 +391,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		}
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}
-	if input.ExecutionDeadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if model.TurnTimedOut(ctx, input) {
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_TIMEOUT")
 	}
 	if activityFailed {
@@ -390,7 +399,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	}
 	if executionErr != nil {
 		code := runtimeExecutionFailureCode(executionErr)
-		if input.ExecutionDeadline != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if model.TurnTimedOut(ctx, input) {
 			code = "RUNTIME_TIMEOUT"
 		}
 		return completeMeasuredFailure(ctx, input, client, result, code)
@@ -470,7 +479,7 @@ func completeExecutedTurn(ctx context.Context, input model.Input, client *callba
 			return completeExecutedFailure(ctx, input, client, result, "RUNTIME_WORKSPACE_INVALID", "i18n:RUNTIME_WORKSPACE_INVALID")
 		}
 	}
-	artifacts, err := completionArtifacts(input, result.FinalMessage)
+	artifacts, err := completionArtifacts(ctx, input, result.FinalMessage)
 	if err != nil {
 		logWorkspaceCompletionDenial(ctx, logger, workspaceCompletionPublish, err)
 		result = result.WithWorkspaceDiagnostic(input, workspaceCompletionPublish, workspaceCompletionDenialReason(err))
@@ -538,11 +547,11 @@ func providerCompletionFailureCode(outcome, code string, diagnostic *runtimecont
 
 // completionArtifacts returns no project artifacts for assistant scopes or missing artifact capability; otherwise it delegates outbox collection without enlarging capabilities.
 // completionArtifacts не создаёт проектных артефактов для областей помощника или без artifact capability; иначе передаёт сбор outbox без расширения capabilities.
-func completionArtifacts(input model.Input, finalMessage string) ([]runtimecontract.RunnerArtifact, error) {
+func completionArtifacts(ctx context.Context, input model.Input, finalMessage string) ([]runtimecontract.RunnerArtifact, error) {
 	if input.IsAssistant() || !hasCapability(input, runtimecontract.ArtifactCapability) {
 		return nil, nil
 	}
-	return collectArtifacts(input, finalMessage)
+	return collectArtifacts(ctx, input, finalMessage)
 }
 
 // hasCapability checks exact membership in the input's already materialized capability list; matching a string is not independent server authorization.
@@ -682,17 +691,22 @@ func buildPrompt(input model.Input) ([]byte, error) {
 	if input.Mode != runtimecontract.RunnerModeTurn {
 		return nil, errors.New("turn prompt is unavailable")
 	}
-	if input.PromptServiceTemplateRevision != "" || input.PromptServiceTemplateDigest != "" || input.PromptTargetKind != "" {
-		if err := validateMaterializedInstructions(input); err != nil {
+	task := input.Task
+	if input.PromptServiceTemplateRevision != "" {
+		envelope, err := runtimecontract.DecodePromptService(input)
+		if err != nil {
 			return nil, err
 		}
+		task, _ = model.FirstMessage(input, envelope)
+	} else if input.PromptServiceTemplateDigest != "" || input.PromptTargetKind != "" {
+		return nil, errors.New("runtime prompt service provenance is invalid")
 	}
 	var builder strings.Builder
 	_, err := appendSessionContext(&builder, input)
 	if err != nil {
 		return nil, err
 	}
-	builder.WriteString(input.Task)
+	builder.WriteString(task)
 
 	result := []byte(builder.String())
 	if len(result) == 0 || len(result) > 1<<20 || !utf8.Valid(result) {
@@ -1090,17 +1104,23 @@ func writeWorkspaceFile(root, relative string, payload []byte) error {
 	return nil
 }
 
-// collectArtifacts begins with result.md, prioritizes workspace provenance and collects at most sixteen total artifacts from guarded immediate outbox files. Unsafe names/directories and unsupported sizes/types are skipped; open/read/link guards fail with redacted typed denials. Single-link regular files are read with a one-MiB bound without traversing subdirectories.
-// collectArtifacts начинает с result.md, отдаёт приоритет workspace provenance и собирает не более шестнадцати артефактов из защищённых непосредственных outbox-файлов. Небезопасные имена/каталоги и недопустимые размеры/типы пропускаются; open/read/link guards дают очищенный typed denial. Single-link обычные файлы читаются с пределом один MiB без обхода подкаталогов.
-func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.RunnerArtifact, error) {
-	artifacts := []runtimecontract.RunnerArtifact{artifact("result.md", "text/markdown", []byte(markdown))}
+// collectArtifacts includes every eligible outbox file or rejects the whole completion.
+// The aggregate transport budget is checked before reading bytes, with no silent truncation.
+// collectArtifacts включает каждый допустимый файл или отклоняет весь результат.
+// Общий предел передачи проверяется до чтения байтов без молчаливого усечения.
+func collectArtifacts(ctx context.Context, input model.Input, markdown string) ([]runtimecontract.RunnerArtifact, error) {
+	artifacts := []runtimecontract.RunnerArtifact{summaryArtifact(markdown)}
 	directory, err := workspacepolicy.OpenOutbox(input.WorkspaceRoot)
 	if err != nil {
 		return nil, denyCompletionArtifact(err)
 	}
 	defer directory.Close()
-	entries, err := directory.ReadDir(-1)
-	if err != nil {
+	var before, after unix.Stat_t
+	if err := unix.Fstat(int(directory.Fd()), &before); err != nil {
+		return nil, denyCompletionArtifact(err)
+	}
+	entries, err := directory.ReadDir(runtimecontract.MaximumCompletionFiles + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > runtimecontract.MaximumCompletionFiles {
 		return nil, denyCompletionArtifact(err)
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -1112,54 +1132,50 @@ func collectArtifacts(input model.Input, markdown string) ([]runtimecontract.Run
 		}
 		return entries[i].Name() < entries[j].Name()
 	})
+	remaining := int64(runtimecontract.MaximumCompletionTotalBytes - len(markdown))
 	for _, entry := range entries {
-		if len(artifacts) >= 16 {
-			break
-		}
 		name := entry.Name()
-		if entry.IsDir() || name == "result.md" || safeFileName(name) != name {
+		if ctx.Err() != nil || managedworkspace.TemporaryResult(name) {
+			return nil, denyCompletionArtifact(nil)
+		}
+		if name == "result.md" {
 			continue
 		}
-		descriptor, err := unix.Openat(int(directory.Fd()), name, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if entry.IsDir() {
+			files, folderErr := managedworkspace.CollectResultFolder(ctx, input, int(directory.Fd()), name, remaining, runtimecontract.MaximumCompletionFiles-len(artifacts))
+			if folderErr != nil {
+				return nil, denyCompletionArtifact(nil)
+			}
+			for _, file := range files {
+				remaining -= file.SizeBytes
+			}
+			artifacts = append(artifacts, files...)
+			continue
+		}
+		if safeFileName(name) != name || len(artifacts) >= runtimecontract.MaximumCompletionFiles {
+			return nil, denyCompletionArtifact(nil)
+		}
+		file, err := managedworkspace.CollectResultFile(ctx, input, int(directory.Fd()), name, remaining)
 		if err != nil {
 			return nil, denyCompletionArtifact(err)
 		}
-		file := os.NewFile(uintptr(descriptor), "runtime-artifact")
-		if file == nil {
-			_ = unix.Close(descriptor)
-			return nil, denyCompletionArtifact(nil)
-		}
-		info, statErr := file.Stat()
-		if statErr != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 1<<20 {
-			file.Close()
-			continue
-		}
-		metadata, ok := info.Sys().(*syscall.Stat_t)
-		trustedProvenance := name == "workspace-write-result.json" && metadata != nil && metadata.Mode&0o7777 == 0o600
-		if !ok || metadata.Nlink != 1 || runtimecontract.RuntimeWorkspaceToolsAvailable(input) &&
-			(metadata.Uid != 10001 || metadata.Gid != 29000 || metadata.Mode&0o7777 != 0o640 && !trustedProvenance) {
-			file.Close()
-			return nil, denyCompletionArtifact(nil)
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(file, 1<<20+1))
-		closeErr := file.Close()
-		if readErr != nil || closeErr != nil || int64(len(raw)) != info.Size() {
-			return nil, denyCompletionArtifact(errors.Join(readErr, closeErr))
-		}
-		mediaType := mime.TypeByExtension(filepath.Ext(name))
-		if mediaType == "" {
-			mediaType = "application/octet-stream"
-		}
-		artifacts = append(artifacts, artifact(name, mediaType, raw))
+		remaining -= file.SizeBytes
+		artifacts = append(artifacts, file)
+	}
+	if err := unix.Fstat(int(directory.Fd()), &after); err != nil || before.Ctim != after.Ctim || before.Mtim != after.Mtim || before.Nlink != after.Nlink {
+		return nil, denyCompletionArtifact(err)
+	}
+	if err := input.EnvironmentPolicy.Resources.ValidateWorkspaceResults(artifacts); err != nil {
+		return nil, denyCompletionArtifact(err)
 	}
 	return artifacts, nil
 }
 
-// artifact computes the content SHA-256 and pairs it with name/media type while retaining the supplied byte slice rather than copying it; callers own content immutability until serialization.
-// artifact вычисляет SHA-256 содержимого и связывает его с name/media type, сохраняя исходный срез без копирования; вызывающий отвечает за immutable content до сериализации.
-func artifact(name, mediaType string, content []byte) runtimecontract.RunnerArtifact {
-	digest := sha256.Sum256(content)
-	return runtimecontract.RunnerArtifact{FileName: name, MediaType: mediaType, SHA256: hex.EncodeToString(digest[:]), Content: content}
+// summaryArtifact exposes the immutable final message without creating another file in the outbox.
+// summaryArtifact передаёт неизменяемый итоговый текст без создания дополнительного файла в outbox.
+func summaryArtifact(markdown string) runtimecontract.RunnerArtifact {
+	digest := sha256.Sum256([]byte(markdown))
+	return runtimecontract.RunnerArtifact{FileName: "result.md", MediaType: "text/markdown", SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(markdown)), Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(markdown)), nil }}
 }
 
 // safeFileName accepts only a nonempty single filename up to 255 bytes without separators, NUL or line breaks and rejects dot names; it returns the original spelling without normalization.

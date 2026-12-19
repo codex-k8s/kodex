@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -66,7 +67,7 @@ func (repository *Repository) vfs(ctx context.Context, principal value.Principal
 		filter.State = "ACTIVE"
 	}
 	if filter.State != "ACTIVE" && filter.State != "DELETED" || !utf8.ValidString(filter.Query) || len([]rune(filter.Query)) > 200 || strings.ContainsRune(filter.Query, 0) ||
-		filter.ResourceRef != "" && (!strings.HasPrefix(filter.ResourceRef, "/projects") || strings.Contains(filter.ResourceRef, "..") || strings.ContainsAny(filter.ResourceRef, "\\\x00\r\n") || len(filter.ResourceRef) > 1000) {
+		filter.ResourceRef != "" && (!strings.HasPrefix(filter.ResourceRef, "/projects") || slices.Contains(strings.Split(filter.ResourceRef, "/"), "..") || strings.ContainsAny(filter.ResourceRef, "\\\x00\r\n") || len(filter.ResourceRef) > 1000) {
 		return nil, 0, "", errs.ErrInvalid
 	}
 	filter.VFSKinds = slices.Clone(filter.VFSKinds)
@@ -245,16 +246,17 @@ func vfsFilterDigest(mode string, filter query.Filter) string {
 	return base64.RawURLEncoding.EncodeToString(digest[:12])
 }
 
-// encodeVFSCursor sets version one and the current filter/scope digest on a cursor copy before
-// ordinary JSON/raw URL base64 encoding. It preserves the ignored marshal error and adds no
-// signature, expiry or source version.
-// encodeVFSCursor назначает version один и current filter/scope digest cursor copy до ordinary
-// JSON/raw URL base64 encoding. Сохраняет ignored marshal error, не добавляет signature, expiry
-// либо source version.
+// encodeVFSCursor avoids HTML escaping so literal folder names stay within the page token budget.
+// encodeVFSCursor исключает HTML-экранирование, чтобы имена папок помещались в бюджет курсора.
 func encodeVFSCursor(cursor vfsCursor, mode string, filter query.Filter) string {
 	cursor.Version, cursor.Filter = 1, vfsFilterDigest(mode, filter)
-	raw, _ := json.Marshal(cursor)
-	return base64.RawURLEncoding.EncodeToString(raw)
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	encoder.SetEscapeHTML(false)
+	if encoder.Encode(cursor) != nil {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString(raw.Bytes())
 }
 
 // decodeVFSCursor accepts whitespace-only input as first page; otherwise bounds token/raw bytes
@@ -273,7 +275,7 @@ func decodeVFSCursor(token, mode string, filter query.Filter) (vfsCursor, error)
 		return vfsCursor{}, errs.ErrInvalid
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil || len(raw) > 1024 {
+	if err != nil || len(raw) > 1536 {
 		return vfsCursor{}, errs.ErrInvalid
 	}
 	var cursor vfsCursor

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import { MessagesSquare, PackageOpen, PlugZap, ShieldCheck } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 
@@ -9,7 +10,8 @@ defineProps<{
   connectionCount: number;
   connectionsHasMore: boolean;
   packageCount: number;
-  grantCount: number;
+  grantCount?: number;
+  grantsHaveMore?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -33,6 +35,7 @@ const tabs: Array<{
 <template>
   <nav
     class="integration-tabs"
+    v-section-tabs="active"
     role="tablist"
     :aria-label="t('integrationsRedesign.tabsLabel')"
   >
@@ -54,9 +57,12 @@ const tabs: Array<{
       <span v-else-if="tab.count === 'packages'" class="tab-count">{{
         packageCount
       }}</span>
-      <span v-else-if="tab.count === 'grants'" class="tab-count">{{
-        grantCount
-      }}</span>
+      <span v-else-if="tab.count === 'grants'" class="tab-count">
+        <template v-if="grantCount != null && (grantCount || !grantsHaveMore)">
+          {{ grantCount }}{{ grantsHaveMore ? "+" : "" }}
+        </template>
+        <span v-else aria-hidden="true">…</span>
+      </span>
     </button>
   </nav>
 </template>

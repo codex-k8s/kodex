@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
+import "@/shared/ui/settings-table.css";
 import {
   Check,
   CircleAlert,
@@ -48,7 +51,6 @@ import type {
   AsyncEntityOption,
   AsyncEntityOptionPage,
 } from "@/shared/ui/async-entity-picker";
-import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import {
   loadExactProviderDefinition,
@@ -184,7 +186,6 @@ const createForm = reactive({
 });
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const definitionsRoot = ref<HTMLElement>();
-const definitionsSentinel = ref<HTMLElement>();
 const definitionsPageSize = useAdaptiveCursorPageSize({
   container: definitionsRoot,
   itemSelector: ".provider-readiness__row",
@@ -193,20 +194,12 @@ const definitionsPageSize = useAdaptiveCursorPageSize({
   estimatedColumns: 1,
 });
 const accountsRoot = ref<HTMLElement>();
-const accountsSentinel = ref<HTMLElement>();
 const accountsPageSize = useAdaptiveCursorPageSize({
   container: accountsRoot,
   itemSelector: ".provider-account-row",
   itemCount: () => accounts.value.length,
   estimatedItemHeight: 72,
   estimatedColumns: 1,
-});
-useCursorInfiniteScroll({
-  root: definitionsRoot,
-  sentinel: definitionsSentinel,
-  enabled: () =>
-    Boolean(definitionsNextPageToken.value) && !definitionsLoadingMore.value,
-  loadMore: () => store.loadMoreDefinitions(definitionsPageSize.value),
 });
 
 watch(
@@ -239,15 +232,6 @@ function closeOffers(): void {
     emit("close-model-account");
   offersAccount.value = undefined;
 }
-useCursorInfiniteScroll({
-  root: accountsRoot,
-  sentinel: accountsSentinel,
-  enabled: () =>
-    Boolean(accountsNextPageToken.value) &&
-    !loading.value &&
-    !loadingMore.value,
-  loadMore: () => store.loadMore(accountsPageSize.value),
-});
 
 const canCreate = computed(() =>
   pageAllowsAccountCreation(pageNextActions.value),
@@ -513,14 +497,7 @@ function dismissRegistrationPublication(): void {
 }
 
 const accountListLoading = computed(
-  () =>
-    !accounts.value.length &&
-    (loading.value ||
-      (!props.personal &&
-        !snapshotReady.value &&
-        !store.catalogUnavailable &&
-        !store.query &&
-        !problem?.value)),
+  () => !accounts.value.length && loading.value,
 );
 const hasAuthorizedApiKeyAccount = computed(() =>
   accounts.value.some(
@@ -964,10 +941,7 @@ async function copyUserCode(): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.personal) {
-    store.$reset();
-    void reload();
-  } else store.restoreSnapshot();
+  void store.openCatalog(accountsPageSize.value, definitionsPageSize.value);
 });
 watch(accounts, (items) => {
   if (settingsAccount.value) {
@@ -993,6 +967,7 @@ onBeforeUnmount(() => {
   closeRegistration();
   resetRegistrationPublication();
   closeCreate();
+  store.cancelPages();
   store.stopAllPolling();
   if (props.personal) store.$reset();
   apiKey.value = "";
@@ -1132,6 +1107,7 @@ onBeforeUnmount(() => {
     <section
       ref="definitionsRoot"
       class="provider-readiness"
+      data-settings-list="facts"
       :aria-label="$t('providers.definitions')"
     >
       <table v-if="definitions.length" class="provider-readiness__table">
@@ -1148,7 +1124,7 @@ onBeforeUnmount(() => {
             :key="definition.key"
             class="provider-readiness__row"
           >
-            <td>
+            <td :data-label="$t('providers.definition')">
               <strong>{{ definition.name }}</strong>
               <small v-if="definition.key !== definition.name">
                 <code>{{ definition.key }}</code>
@@ -1166,12 +1142,12 @@ onBeforeUnmount(() => {
                 >{{ definitionModels(definition) }}</small
               >
             </td>
-            <td>
+            <td :data-label="$t('common.status')">
               <StatusBadge
                 :state="definition.ready ? 'READY' : 'UNAVAILABLE'"
               />
             </td>
-            <td>
+            <td :data-label="$t('common.details')">
               <span v-if="!definition.readinessBlockers.length">{{
                 $t("providers.noReadinessBlockers")
               }}</span>
@@ -1187,18 +1163,12 @@ onBeforeUnmount(() => {
           </tr>
         </tbody>
       </table>
-      <div
-        v-if="definitionsNextPageToken"
-        ref="definitionsSentinel"
-        class="provider-readiness__more"
-      >
-        <LoaderCircle
-          v-if="definitionsLoadingMore"
-          class="spin"
-          :size="16"
-          aria-hidden="true"
-        />
-      </div>
+      <ScrollLoader
+        :cursor="definitionsNextPageToken"
+        :busy="definitionsLoadingMore || loading"
+        :failed="store.definitionsPageFailed"
+        @load="store.loadMoreDefinitions(definitionsPageSize)"
+      />
     </section>
 
     <AsyncState
@@ -1242,6 +1212,7 @@ onBeforeUnmount(() => {
           v-if="accounts.length"
           ref="accountsRoot"
           class="provider-account-list"
+          data-settings-list="actions"
           :class="{ 'provider-account-list--expanded': expanded }"
         >
           <table class="provider-account-list__table">
@@ -1272,8 +1243,10 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </td>
-                <td><StatusBadge :state="account.state" /></td>
-                <td>
+                <td :data-label="$t('common.status')">
+                  <StatusBadge :state="account.state" />
+                </td>
+                <td :data-label="$t('providers.tableAvailability')">
                   <span v-if="account.authorization?.method">{{
                     $t(`providers.methods.${account.authorization.method}`)
                   }}</span>
@@ -1288,16 +1261,19 @@ onBeforeUnmount(() => {
                     }}</small
                   >
                 </td>
-                <td>
+                <td :data-label="$t('providers.tableExternalAccount')">
                   {{
                     account.externalAccountMasked ||
                     $t("providers.externalAccountPending")
                   }}
                 </td>
-                <td><ProviderUsageDetails :usage="account.usage" /></td>
+                <td :data-label="$t('providers.tableUsage')">
+                  <ProviderUsageDetails :usage="account.usage" />
+                </td>
                 <td>
                   <nav
                     class="provider-account-row__actions"
+                    data-row-actions
                     :aria-label="account.name"
                   >
                     <button
@@ -1423,18 +1399,14 @@ onBeforeUnmount(() => {
               </tr>
             </tbody>
           </table>
-          <div
-            v-if="accountsNextPageToken"
-            ref="accountsSentinel"
-            class="providers-load-more"
-          >
-            <LoaderCircle
-              v-if="loadingMore"
-              class="spin"
-              :size="16"
-              aria-hidden="true"
-            />
-          </div>
+          <ScrollLoader
+            :root="accountsRoot"
+            :cursor="accountsNextPageToken"
+            :busy="loadingMore || loading || search.trim() !== store.query"
+            :failed="store.accountsPageFailed"
+            :context-key="store.query"
+            @load="store.loadMore(accountsPageSize)"
+          />
         </div>
         <section v-else class="empty-state">
           <KeyRound :size="28" aria-hidden="true" />
@@ -1665,6 +1637,7 @@ onBeforeUnmount(() => {
         <div class="authorization-dialog">
           <div
             class="authorization-methods"
+            v-section-tabs="authorizationMethod"
             role="tablist"
             :aria-label="$t('providers.authorizationMethod')"
           >
@@ -2040,9 +2013,6 @@ onBeforeUnmount(() => {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.provider-readiness__more {
-  min-height: 24px;
-}
 .provider-readiness ul {
   margin: 0;
   padding-left: 16px;
@@ -2087,7 +2057,7 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .provider-account-list--expanded {
-  max-height: calc(100dvh - 230px);
+  max-height: max(180px, calc(100dvh - 230px));
 }
 .provider-account-row__identity {
   display: flex;
@@ -2134,14 +2104,10 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   gap: 2px;
-  white-space: nowrap;
+  flex-wrap: wrap;
 }
 .provider-account-row__actions .icon-button--danger {
   color: var(--danger);
-}
-.providers-load-more {
-  display: flex;
-  justify-content: center;
 }
 .provider-form,
 .authorization-dialog,
@@ -2221,6 +2187,13 @@ onBeforeUnmount(() => {
     max-width: 100%;
     flex: 1 1 auto;
     white-space: normal;
+  }
+}
+@container settings-list (width < 1120px) {
+  .provider-account-row__identity strong,
+  .provider-account-row__identity small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 </style>

@@ -73,7 +73,7 @@ func TestObserveWorkspaceRetriesOnlyBeforeTCPConnection(t *testing.T) {
 // TestObserveWorkspaceNeverReplaysAnUncertainEffect rejects HTTP errors, lost ACKs and redirects after one owner request, even when another endpoint could accept a replay.
 // TestObserveWorkspaceNeverReplaysAnUncertainEffect отклоняет HTTP errors, lost ACK и redirects после одного запроса без повтора эффекта.
 func TestObserveWorkspaceNeverReplaysAnUncertainEffect(t *testing.T) {
-	for _, kind := range []string{"status", "lost acknowledgement", "redirect", "invalid acknowledgement"} {
+	for _, kind := range []string{"status", "deadline", "lost acknowledgement", "redirect", "invalid acknowledgement"} {
 		t.Run(kind, func(t *testing.T) {
 			input, observation, ack := workspaceObservationFixture(t)
 			var posts atomic.Int32
@@ -81,6 +81,8 @@ func TestObserveWorkspaceNeverReplaysAnUncertainEffect(t *testing.T) {
 				posts.Add(1)
 				_, _ = io.Copy(io.Discard, r.Body)
 				switch kind {
+				case "deadline":
+					http.Error(w, "private diagnostic", http.StatusGatewayTimeout)
 				case "status":
 					http.Error(w, "private diagnostic", http.StatusServiceUnavailable)
 				case "lost acknowledgement":
@@ -101,7 +103,7 @@ func TestObserveWorkspaceNeverReplaysAnUncertainEffect(t *testing.T) {
 				}
 			}))
 			got, err := client.ObserveWorkspace(t.Context(), input, observation)
-			if err == nil || got.Matches(input) || posts.Load() != 1 || strings.Contains(err.Error(), "private") {
+			if (kind == "deadline") != errors.Is(err, context.DeadlineExceeded) || err == nil || got.Matches(input) || posts.Load() != 1 || strings.Contains(err.Error(), "private") {
 				t.Fatalf("uncertain BIND: error=%v, posts=%d", err, posts.Load())
 			}
 		})
@@ -177,7 +179,7 @@ func TestObserveWorkspaceCancellationStopsConnectionWait(t *testing.T) {
 	defer timer.Stop()
 	start := time.Now()
 	_, err := client.ObserveWorkspace(ctx, input, observation)
-	if err == nil || dials.Load() != 1 || time.Since(start) > time.Second {
+	if !errors.Is(err, context.Canceled) || dials.Load() != 1 || time.Since(start) > time.Second {
 		t.Fatalf("cancelled BIND: error=%v, dials=%d", err, dials.Load())
 	}
 }

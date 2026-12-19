@@ -146,10 +146,10 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 	claim := func(key string) []map[string]any {
 		return execute(command.ClaimExecution, key, nil, command.LeaseInput{WorkloadInstance: "workflow-upstream-fixture", Limit: 2}).RuntimeItems
 	}
-	completion := func(lease map[string]any, summary string, artifacts []command.CompletedArtifact) command.CompleteExecutionInput {
-		return command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: summary, Artifacts: artifacts}
+	completion := func(lease map[string]any, summary string, artifacts []completionFileFixture) command.CompleteExecutionInput {
+		return withCompletionFiles(command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, Usage: turnUsageFixture(), ResultSummary: summary}, artifacts)
 	}
-	complete := func(key string, lease map[string]any, summary string, artifacts []command.CompletedArtifact) {
+	complete := func(key string, lease map[string]any, summary string, artifacts []completionFileFixture) {
 		execute(command.CompleteExecution, key, nil, completion(lease, summary, artifacts))
 	}
 	findGate := func(parentRef string) entity.OwnerGate {
@@ -213,10 +213,10 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 	if author1 == nil || independent == nil {
 		t.Fatal("initial logical identities missing")
 	}
-	complete("independent-complete", independent, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []command.CompletedArtifact{workflowCaptureProgressArtifact("independent.md", []byte("Независимый материал.\n"))})
+	complete("independent-complete", independent, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []completionFileFixture{workflowCaptureProgressArtifact("independent.md", []byte("Независимый материал.\n"))})
 	independentGate := findGate(stringMap(independent, "nodeRef"))
 	body1 := []byte("Первый неизменяемый материал.\n")
-	complete("author1-complete", author1, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []command.CompletedArtifact{workflowCaptureProgressArtifact("spec.md", body1)})
+	complete("author1-complete", author1, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []completionFileFixture{workflowCaptureProgressArtifact("spec.md", body1)})
 	var authorAnchor workflowCaptureProgressNode
 	for _, node := range read().Nodes {
 		if node.StepKey == "author" && node.BusinessAttempt == 1 {
@@ -253,7 +253,7 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 		return string(raw)
 	}
 	finishReview := func(key, verdict string) {
-		complete(key+"1-complete", leases[key], reviewSummary(firstResult, revision1.Revision, verdict), []command.CompletedArtifact{workflowCaptureProgressArtifact(key+".md", []byte("Точные замечания reviewer "+key+".\n"))})
+		complete(key+"1-complete", leases[key], reviewSummary(firstResult, revision1.Revision, verdict), []completionFileFixture{workflowCaptureProgressArtifact(key+".md", []byte("Точные замечания reviewer "+key+".\n"))})
 	}
 	var oldGate entity.OwnerGate
 	switch scenario {
@@ -451,7 +451,7 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 		return
 	}
 	// A real technical continuation must inherit the same approval pin without consuming attempt3.
-	complete("author2-progress", author2, `{"schema":"kodex.workflow-capture-progress.v1","phase":"CAPTURE_PROGRESS","cause":"ARTIFACTS_FOR_CONTINUATION","artifactKeys":["spec"]}`, []command.CompletedArtifact{workflowCaptureProgressArtifact("spec.md", []byte("Ранняя доработка.\n"))})
+	complete("author2-progress", author2, `{"schema":"kodex.workflow-capture-progress.v1","phase":"CAPTURE_PROGRESS","cause":"ARTIFACTS_FOR_CONTINUATION","artifactKeys":["spec"]}`, []completionFileFixture{workflowCaptureProgressArtifact("spec.md", []byte("Ранняя доработка.\n"))})
 	continued := claim("author2-technical")
 	if len(continued) != 1 || stringMap(continued[0], "runRef") != stringMap(author2, "runRef") {
 		t.Fatal("technical continuation changed business run")
@@ -462,7 +462,7 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 		t.Fatal("technical continuation lost immutable rework gate")
 	}
 	body2 := []byte("Новый материал после замечаний.\n")
-	complete("author2-complete", author2, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []command.CompletedArtifact{workflowCaptureProgressArtifact("spec.md", body2)})
+	complete("author2-complete", author2, `{"schema":"kodex.workflow-result.v1","results":[{"key":"spec","source":{"kind":"CURRENT_COMPLETION"}}]}`, []completionFileFixture{workflowCaptureProgressArtifact("spec.md", body2)})
 	proof := read()
 	if proof.State == "SUCCEEDED" || proof.Managers != 1 {
 		t.Fatal("old PASS completed new author work or re-opened covered sibling refusal")
@@ -496,7 +496,7 @@ func testWorkflowUpstreamScenario(t *testing.T, scenario string) {
 			t.Fatal("reviewer reused old physical attempt")
 		}
 		assertWorkflowUpstreamFile(t, ctx, repository, service, lease, secondResult.ArtifactRef, "spec.md", revision2.Digest, revision2.Revision, body2)
-		complete(fmt.Sprintf("review2-%d", index), lease, reviewSummary(secondResult, revision2.Revision, "PASS"), []command.CompletedArtifact{workflowCaptureProgressArtifact(key+".md", []byte("Повторная проверка нового материала.\n"))})
+		complete(fmt.Sprintf("review2-%d", index), lease, reviewSummary(secondResult, revision2.Revision, "PASS"), []completionFileFixture{workflowCaptureProgressArtifact(key+".md", []byte("Повторная проверка нового материала.\n"))})
 		newGate := findGate(stringMap(lease, "nodeRef"))
 		execute(command.ResolveOwnerGate, fmt.Sprintf("final-approve-%d", index), &newGate.Version, command.GateResolutionInput{GateRef: newGate.Ref, Decision: "APPROVE"})
 	}

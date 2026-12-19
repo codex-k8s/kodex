@@ -89,15 +89,9 @@ func TestPlatformInstructionsGitHelperIsConditionalScopedAndNotAuthority(t *test
 	}
 }
 
-// TestPlatformInstructionsEveryFreshTargetAndLocale tests all four fresh target kinds in both
-// locales, requiring one platform CONSTRAINTS projection while preserving owner overlays/input,
-// ABI and effective capabilities. Content digests must change, safe preview must omit binding ref,
-// and serialized rejoin must reproduce exact prompt/digests through the shared consumer.
-// TestPlatformInstructionsEveryFreshTargetAndLocale проверяет четыре fresh target kinds в обеих
-// locale, требуя одну platform CONSTRAINTS projection с сохранением owner overlays/input, ABI и
-// effective capabilities. Content digests должны меняться, safe preview исключать binding ref,
-// serialized rejoin воспроизводить exact prompt/digests через shared consumer.
-func TestPlatformInstructionsEveryFreshTargetAndLocale(t *testing.T) {
+// TestPlatformInstructionsHistoricalTargets verifies historical bindings across targets and locales.
+// TestPlatformInstructionsHistoricalTargets сверяет прежние привязки для всех целей и локалей.
+func TestPlatformInstructionsHistoricalTargets(t *testing.T) {
 	for _, locale := range []string{"en", "ru"} {
 		for _, kind := range []string{promptservice.TargetAgent, promptservice.TargetWorkflowStage, promptservice.TargetAutomation, promptservice.TargetSessionContinuation} {
 			t.Run(locale+"/"+kind, func(t *testing.T) {
@@ -263,7 +257,7 @@ func TestPlatformInstructionsWarmHasNoAuthorityAndEscapesOwner(t *testing.T) {
 	if err != nil || !current.Complete || !strings.Contains(current.Prompt, "OWNER") || len(current.EffectiveCapabilities) != 0 || current.ServiceTemplateDigest != previous.ServiceTemplateDigest {
 		t.Fatal("warm input changed ABI, owner text or authority", err)
 	}
-	assertPlatformInstructions(t, snapshot)
+	assertEditablePrompt(t, snapshot)
 	rejoined, err := promptservice.Materialize(snapshot.TemplateContent, promptservice.FromSnapshot(snapshot))
 	if err != nil || current.Prompt != rejoined.Prompt || current.Digest != rejoined.Digest {
 		t.Fatal("warm binding cannot exactly rejoin")
@@ -351,4 +345,67 @@ func TestPlatformInstructionsV5ConsumerBudget(t *testing.T) {
 		}
 		t.Logf("locale=%s instruction_bytes=%d instruction_sha256=%s composite_bytes=%d", locale, len(current.Content), current.Digest, len(after.Prompt))
 	}
+}
+
+// assertEditablePrompt rejects a residual hidden policy in a fresh execution snapshot.
+// assertEditablePrompt обнаруживает скрытые инструкции в новом снимке исполнения.
+func assertEditablePrompt(t *testing.T, snapshot entity.PromptMaterializationSnapshot) {
+	t.Helper()
+	if snapshot.PlatformInstructions != nil || !json.Valid([]byte(snapshot.Variables["runtime.policy"])) || strings.Contains(snapshot.SemanticValues["CONSTRAINTS"], "platform-source-conformity") {
+		t.Fatal("unexpected hidden instruction binding or missing policy data")
+	}
+}
+
+// TestWorkingContextKeepsPolicyAndActor verifies complete data, including the last domain,
+// while preserving prior owner text and excluding the task.
+// TestWorkingContextKeepsPolicyAndActor проверяет полноту данных вплоть до последнего домена,
+// сохраняя текст владельца и исключая задачу.
+func TestWorkingContextKeepsPolicyAndActor(t *testing.T) {
+	snapshot := entity.PromptMaterializationSnapshot{Locale: "ru", Variables: map[string]string{"task": "task-example"}, SemanticValues: map[string]string{"CONSTRAINTS": "OWNER"}}
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	policy.ManagedWorkspace = true
+	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
+	policy.Network.WebAccess.Rules = make([]runtimecontract.RuntimeWebAccessRule, 6)
+	policy.Network.WebAccess.Rules[5].DomainPattern = "final.example"
+	bindWorkingContext(&snapshot, policy, "agt_example", "coordinator-example", 2, 64<<20)
+	assertEditablePrompt(t, snapshot)
+	data := snapshot.Variables["runtime.policy"]
+	if !strings.Contains(data, "final.example") || !strings.Contains(data, "YOLO") || strings.Contains(data, "task-example") ||
+		!strings.Contains(snapshot.Variables["runtime.delegator"], "coordinator-example") || snapshot.SemanticValues["CONSTRAINTS"] != "OWNER" {
+		t.Fatal("working context changed owner text, lost a rule or copied the task")
+	}
+}
+
+// platformInstructionBinding builds the current instruction revision for a normalized supported
+// locale by delegating to the closed historical revision resolver.
+// platformInstructionBinding собирает текущую ревизию инструкций для нормализованной допустимой
+// locale через закрытый resolver исторических ревизий.
+func platformInstructionBinding(locale string) (entity.PromptPlatformInstructions, error) {
+	return platformInstructionBindingForRevision(platformSourceConformityRevision, locale)
+}
+
+// bindPlatformInstructions binds only an unbound prompt-service-v3 snapshot, preserving an
+// existing CONSTRAINTS overlay and adding the canonical current instructions; it is not used to
+// rebind historical input.
+// bindPlatformInstructions привязывает только непривязанный prompt-service-v3 snapshot, сохраняя
+// прежний CONSTRAINTS overlay и добавляя канонические текущие инструкции; не перепривязывает
+// исторический input.
+func bindPlatformInstructions(snapshot *entity.PromptMaterializationSnapshot) error {
+	if snapshot.ServiceTemplateRevision != "prompt-service-v3" || snapshot.PlatformInstructions != nil {
+		return errs.ErrConflict
+	}
+	binding, err := platformInstructionBinding(snapshot.Locale)
+	if err != nil {
+		return err
+	}
+	if snapshot.SemanticValues == nil {
+		snapshot.SemanticValues = make(map[string]string)
+	}
+	projection := platformInstructionProjection(binding)
+	if overlay := snapshot.SemanticValues["CONSTRAINTS"]; overlay != "" {
+		projection = overlay + "\n\n" + projection
+	}
+	snapshot.SemanticValues["CONSTRAINTS"] = projection
+	snapshot.PlatformInstructions = &binding
+	return nil
 }

@@ -1,3 +1,4 @@
+import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import type {
   RunEvent,
   RunNode,
@@ -30,6 +31,54 @@ const conversationalMessageKinds = new Set<RunEvent["messageKind"]>([
   "INTERMEDIATE_MESSAGE",
   "FINAL_MESSAGE",
 ]);
+
+const preparationCodes = [
+  "RUNTIME_WAITING_SCHEDULER",
+  "WORKLOAD_WAITING_SCHEDULER",
+  "WORKLOAD_WAITING_REGISTRY",
+  "WORKLOAD_PREPARING_WORKSPACE",
+  "RUNTIME_WAITING_NODES",
+  "RUNTIME_WAITING_CPU",
+  "RUNTIME_WAITING_MEMORY",
+  "RUNTIME_WAITING_DISK",
+  "RUNTIME_WAITING_SLOTS",
+  "RUNTIME_WAITING_CAPACITY",
+  "RUNTIME_REQUEST_EXCEEDS_CAPACITY",
+  "RUNTIME_PREPARING_IMAGES",
+  "RUNTIME_SAVING_WORKSPACE",
+  "RUNTIME_RESTORING_WORKSPACE",
+  "WORKLOAD_STARTING",
+] as const satisfies readonly (keyof typeof serverTokenTranslations)[];
+
+export function preparationProgressKey(value?: string): string | undefined {
+  const code = value?.trim().replace(/^i18n:/, "");
+  if (!code) return undefined;
+  // Шлюз может локализовать служебное событие до выдачи истории.
+  // Сопоставляем только точный перевод из закрытого каталога этапов.
+  const key = preparationCodes.find(
+    (item) =>
+      item === code ||
+      serverTokenTranslations[item].some((label) => label === code),
+  );
+  return key ? `serverMessages.${key}` : undefined;
+}
+
+export function activeProgressKey(item: {
+  eventType?: string;
+  state?: string;
+  preparationKey?: string;
+  serviceProgressCode?: string;
+}): string {
+  return (
+    item.preparationKey ??
+    runtimeProgressKey(item.serviceProgressCode) ??
+    (item.state === "QUEUED" || item.state === "CLAIMED"
+      ? `states.${item.state}`
+      : item.eventType === "RUN_CREATED"
+        ? "runs.waitingForActivity"
+        : "runs.workIndicator")
+  );
+}
 
 export function runtimeProgressKey(
   value: string | undefined,

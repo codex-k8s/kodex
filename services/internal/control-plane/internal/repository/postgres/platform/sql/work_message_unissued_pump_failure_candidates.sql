@@ -21,7 +21,7 @@ WHERE message.organization_id=@organization_id::uuid AND message.mode IN ('STEER
       JOIN LATERAL (
           SELECT preparation.state FROM control_plane.runtime_image_preparations preparation
           WHERE preparation.organization_id=node.organization_id AND preparation.node_id=node.id
-            AND preparation.execution_attempt=node.attempt AND preparation.execution_generation=1
+            AND preparation.execution_attempt=node.attempt AND preparation.execution_generation=1 AND preparation.state <> 'SUSPENDED'
           ORDER BY preparation.attempt DESC LIMIT 1
       ) last_preparation ON last_preparation.state='FAILED'
       WHERE node.organization_id=pump.organization_id AND node.root_run_id=pump.id AND node.run_id=pump.id

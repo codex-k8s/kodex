@@ -83,7 +83,7 @@ func (server *Server) ClaimSessionDelivery(ctx context.Context, request *control
 			for _, attachment := range item.Attachments {
 				result.Intent.Attachments = append(result.Intent.Attachments, &controlplanev1.SessionDeliveryAttachment{
 					Ref: attachment.Ref, Name: attachment.Name, MediaType: attachment.MediaType, Sha256: attachment.SHA256,
-					SizeBytes: attachment.SizeBytes, Content: attachment.Content,
+					SizeBytes: attachment.SizeBytes, Revision: attachment.Revision,
 				})
 			}
 		}

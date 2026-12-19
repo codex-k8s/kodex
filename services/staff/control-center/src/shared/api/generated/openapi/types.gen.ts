@@ -1380,6 +1380,7 @@ export type InstructionVersionPage = {
 };
 
 export type Agent = {
+    fileSizeLimitMib?: number;
     ref: OpaqueRef;
     version: number;
     projectRef: OpaqueRef;
@@ -1422,6 +1423,7 @@ export type AgentInstructionsBinding = {
 };
 
 export type AgentInput = {
+    fileSizeLimitMib?: number;
     name: string;
     purpose: string;
     roleDescription: string;
@@ -1881,7 +1883,7 @@ export type RuntimeNetworkDestination = 'DNS' | 'RUNTIME_CALLBACK' | 'PROVIDER_P
 
 export type RuntimeNetworkProtocol = 'TCP' | 'UDP';
 
-export type RuntimeWebAccessMode = 'NONE' | 'ALLOWLIST_READ_ONLY' | 'ALLOWLIST_FULL' | 'FULL_PUBLIC';
+export type RuntimeWebAccessMode = 'NONE' | 'ALLOWLIST_READ_ONLY' | 'ALLOWLIST_FULL' | 'FULL_PUBLIC' | 'PUBLIC_READ_ONLY';
 
 export type RuntimeWebAccessRule = {
     domainPattern: string;
@@ -1893,12 +1895,28 @@ export type RuntimeWebAccessRule = {
 export type RuntimeWebAccess = {
     mode: RuntimeWebAccessMode;
     rules: Array<RuntimeWebAccessRule>;
+    excludedDomains?: Array<string>;
 };
 
 export type RuntimeKubernetesAccessKind = 'NONE';
 
 export type RuntimeResourcePolicy = {
+    workspaceCommands?: RuntimeWorkspaceCommands;
+    workspacePackages?: RuntimeWorkspacePackages;
+    workspacePermissions?: RuntimeWorkspacePermissions;
     workspaceLimits?: RuntimeWorkspaceLimits;
+    imagePreparationSeconds?: number;
+    podStartupSeconds?: number;
+    turnSeconds?: number;
+    imagePullSeconds?: number;
+    workspaceInitSeconds?: number;
+    modelRequestSeconds?: number;
+    toolSeconds?: number;
+    commandSeconds?: number;
+    stopSeconds?: number;
+    checkpointSeconds?: number;
+    resultTransferSeconds?: number;
+    terminalReportSeconds?: number;
     cpuRequestMilli: number;
     cpuLimitMilli: number;
     memoryRequestMib: number;
@@ -1907,16 +1925,68 @@ export type RuntimeResourcePolicy = {
     ephemeralStorageLimitMib: number;
 };
 
+/**
+ * В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+ */
+export type RuntimeWorkspaceCommands = {
+    mode: 'CORPORATE' | 'YOLO' | 'DENYLIST';
+    /**
+     * Непустой список запрещённых имён для DENYLIST. Для остальных режимов список пуст или отсутствует.
+     */
+    deniedCommands?: Array<string>;
+};
+
+/**
+ * Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+ */
+export type RuntimeWorkspacePackages = {
+    mode: 'NONE' | 'MIRRORS' | 'PUBLIC';
+    pythonIndexUrl?: string;
+    nodeRegistryUrl?: string;
+    artifactDomains?: Array<string>;
+};
+
+/**
+ * Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+ */
+export type RuntimeWorkspacePermissions = {
+    read: boolean;
+    create: boolean;
+    update: boolean;
+    remove: boolean;
+    publishFiles: boolean;
+    publishFolders: boolean;
+};
+
 export type RuntimeWorkspaceLimits = {
     maxBytes: number;
     maxFiles: number;
+    resultCount?: number;
+    resultFileBytes?: number;
+    resultTotalBytes?: number;
+    resultExtensions?: string;
 };
 
 /**
  * Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
  */
 export type RuntimeResourcePolicyInput = {
+    workspaceCommands?: RuntimeWorkspaceCommands;
+    workspacePackages?: RuntimeWorkspacePackages;
+    workspacePermissions?: RuntimeWorkspacePermissions;
     workspaceLimits?: RuntimeWorkspaceLimits;
+    imagePreparationSeconds?: number;
+    podStartupSeconds?: number;
+    turnSeconds?: number;
+    imagePullSeconds?: number;
+    workspaceInitSeconds?: number;
+    modelRequestSeconds?: number;
+    toolSeconds?: number;
+    commandSeconds?: number;
+    stopSeconds?: number;
+    checkpointSeconds?: number;
+    resultTransferSeconds?: number;
+    terminalReportSeconds?: number;
     cpuRequestMilli?: number;
     cpuLimitMilli?: number;
     memoryRequestMib?: number;
@@ -2015,6 +2085,11 @@ export type RuntimeEnvironmentReadiness = {
     ready: boolean;
     blockers: Array<string>;
     observedAt: Timestamp;
+    readonly imageBuildLeaseSeconds?: number;
+    readonly imageAdmissionLeaseSeconds?: number;
+    readonly imagePromotionLeaseSeconds?: number;
+    readonly defaultImagePreparationSeconds?: number;
+    readonly imageReportLeaseSeconds?: number;
 };
 
 export type RuntimeSecretImpactConsumer = {
@@ -2815,6 +2890,19 @@ export type RoleEnvironment = {
     unavailableMessageKey?: string;
     customInstallationAllowed: boolean;
     dockerfileTemplate: string;
+    baseDockerfile?: RoleBaseDockerfile;
+    /**
+     * Защитные этапы платформы с обозначениями ещё не вычисленных параметров
+     */
+    platformDockerfileTemplate?: string;
+};
+
+export type RoleBaseDockerfile = {
+    imageDigest: string;
+    sourceRevision: string;
+    dockerfileSha256: string;
+    target: 'local-runtime' | 'full-runtime' | 'default-runtime';
+    dockerfile: string;
 };
 
 export type RoleEnvironmentPage = {
@@ -3686,9 +3774,9 @@ export type Run = ({
     assistantPin?: AssistantRunPin;
     sessionReadiness?: RunSessionReadiness;
     /**
-     * Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+     * Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
      */
-    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES';
+    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES' | 'SAVING_WORKSPACE' | 'RESTORING_WORKSPACE';
     sessionRef: OpaqueRef;
     rootRunRef: OpaqueRef;
     parentRunRef?: OpaqueRef;
@@ -3825,7 +3913,7 @@ export type RunDelta = {
     /**
      * Полный серверный снимок причины ожидания; отсутствие очищает прежнее значение.
      */
-    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES';
+    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES' | 'SAVING_WORKSPACE' | 'RESTORING_WORKSPACE';
     graphRevision: number;
     lastEventSequence: number;
     resultSummary?: string;
@@ -3868,6 +3956,7 @@ export type RunEvent = {
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
+    stageTiming?: RunStageTiming;
     message?: RunMessage;
     occurredAt: Timestamp;
     graphRevision: number;
@@ -3904,6 +3993,17 @@ export type ModelMeasurementPhase = 'NORMAL' | 'COMPACTION' | 'AUXILIARY';
 export type ModelMeasurementOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
 export type ModelMeasurementCompleteness = 'COMPLETE' | 'PARTIAL' | 'UNKNOWN';
+
+export type RunStage = 'IMAGE_PREPARATION' | 'POD_STARTUP' | 'TURN';
+
+/**
+ * Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+ */
+export type RunStageTiming = {
+    stage: RunStage;
+    deadlineAt?: Timestamp;
+    pausedSeconds?: number;
+};
 
 export type RunEventExecution = {
     runRef: OpaqueRef;
@@ -3956,12 +4056,12 @@ export type RunGraph = {
 };
 
 /**
- * Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+ * Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
  */
 export type RunSessionReadiness = {
     sessionRef: OpaqueRef;
     storageState: 'INITIALIZING' | 'UNTRACKED' | 'LIVE' | 'SNAPSHOT_READY' | 'SNAPSHOTTING' | 'DELETE_PVC_READY' | 'ARCHIVED' | 'RESTORE_READY' | 'RESTORING' | 'ERROR' | 'PURGED';
-    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE' | 'WORKSPACE_SNAPSHOT_FAILED';
+    reason: 'STORAGE_NOT_LIVE' | 'SESSION_ACCOUNT_UNAVAILABLE' | 'EARLIER_EXECUTION' | 'NO_SESSION_BLOCKER' | 'UNSUPPORTED_NATIVE_VERSION' | 'DEFAULT_ROLE_IMAGE_STALE' | 'ROLE_RUNTIME_CONTRACT_STALE' | 'WORKSPACE_SNAPSHOT_FAILED' | 'WORKSPACE_WRITER_UNCONFIRMED' | 'SESSION_EFFECT_PENDING';
     latestArchiveTask?: RunSessionArchiveTask;
 };
 
@@ -4142,7 +4242,14 @@ export type RunPage = {
 export type LogicalWork = {
     rootRunRef: OpaqueRef;
     latestRunRef: OpaqueRef;
+    /**
+     * Доступные исполнения от первого к последнему в порядке создания и идентификатора.
+     */
     executionRootRefs: Array<OpaqueRef>;
+    /**
+     * Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
+     */
+    earliestActiveRootRef?: OpaqueRef;
     projectRef?: OpaqueRef;
     title: string;
     state: LogicalWorkRunState;
@@ -4434,6 +4541,10 @@ export type Artifact = {
     projectRef?: OpaqueRef;
     runRef?: OpaqueRef;
     sessionRef?: OpaqueRef;
+    /**
+     * Относительный путь папки результата от workspace/results с разделителем /. У одиночных файлов отсутствует.
+     */
+    folderPath?: string;
     fileName: string;
     mediaType: string;
     sizeBytes: number;
@@ -6358,7 +6469,30 @@ export type AdministrationState = {
     observedAt: Timestamp;
     releaseUpdate?: ReleaseUpdateStatus;
     maintenance?: MaintenanceState;
+    fileLimits?: FileLimits;
     artifactScanning?: ArtifactScanningSettings;
+};
+
+export type SearchServiceStatus = {
+    service: 'searxng' | 'crawl4ai';
+    state: 'UNAVAILABLE' | 'UNMANAGED' | 'STOPPED' | 'STARTING' | 'READY' | 'STOPPING' | 'FAILED';
+    version?: number;
+    revision?: string;
+};
+
+export type SetSearchServiceRequest = {
+    service: 'searxng' | 'crawl4ai';
+    enabled: boolean;
+    revision: string;
+};
+
+export type FileLimits = {
+    version: number;
+    fileSizeLimitMib: number;
+};
+
+export type SetFileLimitsRequest = {
+    fileSizeLimitMib: number;
 };
 
 export type ArtifactScanningSettings = {
@@ -6415,6 +6549,16 @@ export type ProviderFinancialOverview = {
 export type PersonalTelegramDestinationInputWritable = {
     chatId: string;
     botToken?: string;
+};
+
+export type RuntimeEnvironmentReadinessWritable = {
+    environmentRef: OpaqueRef;
+    environmentVersion: number;
+    publishedVersionRef: OpaqueRef;
+    publishedVersionDigest: string;
+    ready: boolean;
+    blockers: Array<string>;
+    observedAt: Timestamp;
 };
 
 export type RunWritable = ({
@@ -6503,6 +6647,7 @@ export type RunEventWritable = {
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
+    stageTiming?: RunStageTiming;
     message?: RunMessage;
     occurredAt: Timestamp;
     graphRevision: number;
@@ -16592,6 +16737,96 @@ export type SetMaintenanceModeResponses = {
 };
 
 export type SetMaintenanceModeResponse = SetMaintenanceModeResponses[keyof SetMaintenanceModeResponses];
+
+export type ListSearchServicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/search-services';
+};
+
+export type ListSearchServicesErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListSearchServicesError = ListSearchServicesErrors[keyof ListSearchServicesErrors];
+
+export type ListSearchServicesResponses = {
+    /**
+     * Состояние служб поиска и чтения страниц для всей установки
+     */
+    200: {
+        items: [
+            SearchServiceStatus,
+            SearchServiceStatus
+        ];
+    };
+};
+
+export type ListSearchServicesResponse = ListSearchServicesResponses[keyof ListSearchServicesResponses];
+
+export type SetSearchServiceData = {
+    body: SetSearchServiceRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/search-services';
+};
+
+export type SetSearchServiceErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetSearchServiceError = SetSearchServiceErrors[keyof SetSearchServiceErrors];
+
+export type SetSearchServiceResponses = {
+    /**
+     * Наблюдаемое состояние службы после команды
+     */
+    200: SearchServiceStatus;
+};
+
+export type SetSearchServiceResponse = SetSearchServiceResponses[keyof SetSearchServiceResponses];
+
+export type SetFileLimitsData = {
+    body: SetFileLimitsRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/file-limits';
+};
+
+export type SetFileLimitsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SetFileLimitsError = SetFileLimitsErrors[keyof SetFileLimitsErrors];
+
+export type SetFileLimitsResponses = {
+    /**
+     * Сохранённые лимиты файлов и версия настройки
+     */
+    200: FileLimits;
+};
+
+export type SetFileLimitsResponse = SetFileLimitsResponses[keyof SetFileLimitsResponses];
 
 export type SetArtifactScanningData = {
     body: SetArtifactScanningRequest;

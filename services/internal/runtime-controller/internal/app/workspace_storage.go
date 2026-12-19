@@ -32,6 +32,11 @@ func (runtime *runtime) reconcileWorkspaceStorage(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if value.StopRemaining {
+			// До нового наблюдения нельзя ни передать подтверждение владельцу, ни освободить том.
+			_ = runtime.manager.StopRemainingWorkspaceContainers(ctx, value)
+			continue
+		}
 		absent, absenceErr := runtime.manager.WorkspacePodAbsent(ctx, value.Input)
 		if absenceErr != nil {
 			continue

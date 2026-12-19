@@ -85,13 +85,13 @@ func processPersonalCredentialTests(ctx context.Context, client cp.PersonalInteg
 		return 0, errors.New("personal credential admission allowance is invalid")
 	}
 	freshUntil := personalInvocationDeadline(observed, admission.GetAuthorizedUntil().AsTime())
-	if !freshUntil.After(observed) || !time.Now().Before(freshUntil) || admissionContext.Err() != nil {
+	if !freshUntil.After(observed) || !time.Now().Before(freshUntil) || personalOperationError(admissionContext, time.Now()) != nil {
 		return 0, errors.New("personal credential admission allowance expired")
 	}
 	allowanceContext, cancelAllowance := context.WithDeadline(admissionContext, freshUntil)
 	defer cancelAllowance()
 	operation, cancel := context.WithTimeout(allowanceContext, config.OperationTimeout)
-	if err := operation.Err(); err != nil {
+	if err := personalOperationError(operation, time.Now()); err != nil {
 		cancel()
 		return 0, err
 	}
@@ -155,4 +155,18 @@ func githubDiscoveryProto(page *integrationpackage.GitHubDiscoveryPage) *cp.GitH
 		result.Items = append(result.Items, &cp.GitHubDiscoveredRepository{Id: repo.ID, FullName: repo.FullName, OwnerKind: repo.OwnerKind, Private: repo.Private, Archived: repo.Archived, CanRead: repo.CanRead, CanPush: repo.CanPush})
 	}
 	return result
+}
+
+// personalOperationError checks the earliest effective deadline even if its timer callback
+// is still queued. A late admission response cannot extend the originating lease.
+// personalOperationError сверяет ближайшую границу времени, даже если обработчик таймера
+// ещё ждёт запуска. Позднее подтверждение не может продлить исходную аренду.
+func personalOperationError(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !now.Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }

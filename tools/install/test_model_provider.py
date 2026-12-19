@@ -343,6 +343,8 @@ class ModelProviderTests(unittest.TestCase):
         self.assertEqual(provider['api'], 'CHAT_COMPLETIONS')
         self.assertEqual(provider['engine_version'], '2.4.6')
         self.assertEqual([model['id'] for model in provider['models']], ['glm-5.3', 'glm-5.3-flash'])
+        self.assertNotIn('image_input', provider['models'][0])
+        self.assertIs(provider['models'][1]['image_input'], True)
         self.assertTrue(all('cache_policy' not in model for model in provider['models']))
         with self.assertRaises(ValueError):
             MODULE.zai_coding_plan('a' * 40, ['0.0.0.0/0'], 'glm-5.3')

@@ -95,13 +95,17 @@ export function useLogicalWorks(
   const ready = ref(false);
   let currentRequest: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let deferred = false;
+  let cursorPageSize: number | undefined;
 
   function clear(): void {
+    deferred = false;
     currentRequest?.abort();
     clearTimeout(refreshTimer);
     items.value = [];
     total.value = undefined;
     nextPageToken.value = undefined;
+    cursorPageSize = undefined;
     ready.value = false;
     problem.value = undefined;
     loading.value = false;
@@ -133,7 +137,12 @@ export function useLogicalWorks(
       const merged = [...(more ? items.value : [])];
       const seen = new Set(merged.map((work) => work.rootRunRef));
       const cursors = new Set<string>();
-      const size = pageSize();
+      // При изменении запуска обновляем уже открытое окно за минимальное
+      // число запросов. Продолжаем курсор с тем же размером, а новый поиск
+      // начинает с исходной порции. Верхняя граница задана в OpenAPI PageSize.
+      const size = more
+        ? (cursorPageSize ?? pageSize())
+        : Math.min(100, Math.max(pageSize(), minimum));
       let cursor = token;
       let expectedTotal: number | undefined;
       do {
@@ -157,6 +166,7 @@ export function useLogicalWorks(
       } while (cursor && merged.length < minimum);
       items.value = merged;
       total.value = expectedTotal;
+      cursorPageSize = cursor ? size : undefined;
       nextPageToken.value = cursor;
       ready.value = true;
     } catch (error) {
@@ -191,15 +201,29 @@ export function useLogicalWorks(
   );
   function invalidate(): void {
     clearTimeout(refreshTimer);
+    deferred = hidden();
+    if (deferred) return;
     refreshTimer = setTimeout(() => {
-      if (loading.value || loadingMore.value) {
+      if (loading.value || loadingMore.value || hidden()) {
         invalidate();
         return;
       }
       void load(false, true);
     }, 400);
   }
+  function hidden(): boolean {
+    return (
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+    );
+  }
+  function resume(): void {
+    if (deferred) invalidate();
+  }
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", resume);
   onScopeDispose(() => {
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", resume);
     currentRequest?.abort();
     clearTimeout(refreshTimer);
   });

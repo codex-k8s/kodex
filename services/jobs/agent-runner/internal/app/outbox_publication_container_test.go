@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/codex"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/managedworkspace"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 	workspacepolicy "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/workspace"
 	"golang.org/x/sys/unix"
@@ -62,7 +66,7 @@ func TestRunnerOutboxPublicationContainer(t *testing.T) {
 	if runtimecontract.RuntimeWorkspaceToolsAvailable(legacy) {
 		t.Fatal("read-only legacy fixture qualified for managed tools")
 	}
-	artifacts, err := collectArtifacts(legacy, "synthetic completion")
+	artifacts, err := collectArtifacts(t.Context(), legacy, "synthetic completion")
 	if mode == "UNPUBLISHED" {
 		if err == nil {
 			t.Fatal("unpublished private artifacts were collected")
@@ -76,7 +80,7 @@ func TestRunnerOutboxPublicationContainer(t *testing.T) {
 	for _, artifact := range artifacts {
 		body, ok := want[artifact.FileName]
 		digest := sha256.Sum256([]byte(body))
-		if !ok || string(artifact.Content) != body || artifact.SHA256 != hex.EncodeToString(digest[:]) {
+		if !ok || string(testArtifactBytes(t, artifact)) != body || artifact.SHA256 != hex.EncodeToString(digest[:]) {
 			t.Fatal("published artifact bytes or digest changed")
 		}
 	}
@@ -112,7 +116,7 @@ func testManagedOutboxCollection(t *testing.T, mode string) {
 	if err := workspacepolicy.RunCanary(t.Context(), root, input.WorkspacePolicy); err != nil {
 		t.Fatal("managed completion quota guard rejected fixture")
 	}
-	artifacts, err := collectArtifacts(input, "synthetic managed completion")
+	artifacts, err := collectArtifacts(t.Context(), input, "synthetic managed completion")
 	if mode == "MANAGED_REJECT_FOREIGN" {
 		if err == nil || len(artifacts) != 0 {
 			t.Fatal("managed collector accepted a provider-owned file")
@@ -127,9 +131,11 @@ func testManagedOutboxCollection(t *testing.T, mode string) {
 		t.Fatal("managed artifact metadata changed")
 	}
 	digest := sha256.Sum256(body)
-	if artifacts[1].FileName != "managed-report.md" || string(artifacts[1].Content) != string(body) || artifacts[1].SHA256 != hex.EncodeToString(digest[:]) {
+	if artifacts[1].FileName != "managed-report.md" || string(testArtifactBytes(t, artifacts[1])) != string(body) || artifacts[1].SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatal("managed artifact bytes or digest changed")
 	}
+	testManagedFolderCollection(t, input)
+	testManagedImageCollection(t, input)
 }
 
 // testManagedOutboxGuards checks real role-UID rejection of links and unsafe modes,
@@ -162,7 +168,7 @@ func testManagedOutboxGuards(t *testing.T, input model.Input, report string) {
 				}
 				defer os.Chmod(report, 0o640)
 			}
-			if artifacts, err := collectArtifacts(input, "synthetic completion"); err == nil || len(artifacts) != 0 {
+			if artifacts, err := collectArtifacts(t.Context(), input, "synthetic completion"); err == nil || len(artifacts) != 0 {
 				t.Fatal("managed collector accepted unsafe metadata")
 			}
 		})
@@ -214,7 +220,7 @@ func testManagedCompletionPublication(t *testing.T, input model.Input) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		var payload runtimecontract.RunnerCompletionRequest
-		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "PROVIDER_RESPONSE_INVALID" || payload.ResultSummary != "i18n:RUNTIME_RESULT_INVALID" {
+		if readTestCompletion(r.Body, &payload) != nil || payload.Validate() != nil || payload.Success || payload.SafeErrorCode != "PROVIDER_RESPONSE_INVALID" || payload.ResultSummary != "i18n:RUNTIME_RESULT_INVALID" {
 			t.Errorf("completion did not reach native checkpoint boundary: success=%t code=%s", payload.Success, payload.SafeErrorCode)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -235,14 +241,145 @@ func testManagedCompletionPublication(t *testing.T, input model.Input) {
 	if unix.Stat(path, &metadata) != nil || metadata.Uid != 10001 || metadata.Gid != 29000 || metadata.Mode&0o7777 != 0o600 {
 		t.Fatal("completion provenance lost trusted private metadata")
 	}
-	artifacts, err := completionArtifacts(input, result.FinalMessage)
+	artifacts, err := completionArtifacts(t.Context(), input, result.FinalMessage)
 	if err != nil || len(artifacts) != 3 || artifacts[1].FileName != "workspace-write-result.json" {
 		t.Fatal("completion did not collect private trusted provenance and managed report")
 	}
 	var provenance workspacepolicy.ResultProvenance
 	provenanceArtifact := artifacts[1]
-	digest := sha256.Sum256(provenanceArtifact.Content)
-	if json.Unmarshal(provenanceArtifact.Content, &provenance) != nil || provenance.RuntimeRevisionDigest != input.RuntimeRevisionDigest || provenance.ExecutionBindingDigest != input.ExecutionBindingDigest || provenance.Attempt != input.Attempt || provenanceArtifact.SHA256 != hex.EncodeToString(digest[:]) {
+	provenanceBytes := testArtifactBytes(t, provenanceArtifact)
+	digest := sha256.Sum256(provenanceBytes)
+	if json.Unmarshal(provenanceBytes, &provenance) != nil || provenance.RuntimeRevisionDigest != input.RuntimeRevisionDigest || provenance.ExecutionBindingDigest != input.ExecutionBindingDigest || provenance.Attempt != input.Attempt || provenanceArtifact.SHA256 != hex.EncodeToString(digest[:]) {
 		t.Fatal("completion provenance binding or hash changed")
+	}
+}
+
+// testManagedFolderCollection exercises MCP staging and post-join collection with the real runner UID.
+// testManagedFolderCollection проверяет подготовку через MCP и выдачу после остановки с реальным UID исполнителя.
+func testManagedFolderCollection(t *testing.T, input model.Input) {
+	t.Helper()
+	owner := func(context.Context, string, string, map[string]any) (map[string]any, error) {
+		return map[string]any{"profile": "managed-workspace-v1", "input_digest": input.InputDigest, "tools": runtimecontract.RuntimeWorkspaceToolNames(input)}, nil
+	}
+	execute := func(_ context.Context, request managedworkspace.ExecutorRequest) (managedworkspace.CommandResult, error) {
+		if request.Action != "QUIESCE" {
+			t.Fatal("unexpected command")
+		}
+		return managedworkspace.CommandResult{Status: "QUIESCENT"}, nil
+	}
+	record := func(_ context.Context, call runtimecontract.NativeToolCall) error { return call.Validate() }
+	handler, err := managedworkspace.NewHandler(input, owner, execute, record, slog.Default(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(input.WorkspaceRoot, "work")
+	if err := os.Mkdir(work, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	sub := filepath.Join(work, "report", "part")
+	if os.MkdirAll(sub, 0o770) != nil || os.WriteFile(filepath.Join(sub, "a.bin"), []byte{0, 255}, 0o640) != nil {
+		t.Fatal("create source fixture")
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://workspace/workspace/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"write_workspace_file","arguments":{"path":"outbox/Итог","source_path":"work/report","expected_sha256":"ABSENT","explanation":"Содержимое папки"}}}`))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, req)
+	if response.Code != 200 || !strings.Contains(response.Body.String(), `"status":"STAGED"`) || handler.Close(t.Context()) != nil {
+		t.Fatal("MCP did not stage a complete tree", response.Body.String())
+	}
+	dest := filepath.Join(input.WorkspaceRoot, ".kodex", "outbox", "Итог")
+	defer os.RemoveAll(dest)
+	if err := workspacepolicy.RunCanary(t.Context(), input.WorkspaceRoot, input.WorkspacePolicy); err != nil {
+		t.Fatal(err)
+	}
+	files, err := completionArtifacts(t.Context(), input, "Папка подготовлена")
+	if err != nil || len(files) != 3 || files[2].FolderPath != "Итог/part" || files[2].FileName != "a.bin" || string(testArtifactBytes(t, files[2])) != "\x00\xff" {
+		t.Fatal("folder did not reach completion", err)
+	}
+	if os.Chmod(filepath.Join(dest, "part", "a.bin"), 0o660) != nil {
+		t.Fatal("fixture mode change failed")
+	}
+	if partial, err := completionArtifacts(t.Context(), input, "Папка подготовлена"); err == nil || len(partial) != 0 {
+		t.Fatal("partial publication after mode denial")
+	}
+}
+
+// testManagedImageCollection exercises the real MCP catalog, protected runner UID and final
+// capture permissions with in-memory synthetic image streams and no external network.
+// testManagedImageCollection проверяет каталог MCP, UID исполнителя и права сбора результата
+// на синтетических потоках изображений без доступа к внешней сети.
+func testManagedImageCollection(t *testing.T, input model.Input) {
+	t.Helper()
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
+	policy.ManagedWorkspace = true
+	policy.Network.WebAccess = runtimecontract.RuntimeWebAccess{Mode: runtimecontract.RuntimeWebAccessAllowlistReadOnly, Rules: []runtimecontract.RuntimeWebAccessRule{
+		{DomainPattern: "example.com", Protocol: "HTTPS", Port: 443, HTTPMethods: []string{"GET"}},
+	}}
+	var err error
+	input.EnvironmentPolicy, err = runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+	if err != nil || !runtimecontract.RuntimeWebDownloadAvailable(input) {
+		t.Fatal("web image fixture unavailable", err)
+	}
+	owner := func(context.Context, string, string, map[string]any) (map[string]any, error) {
+		return map[string]any{"profile": "managed-workspace-v1", "input_digest": input.InputDigest, "tools": runtimecontract.RuntimeWorkspaceToolNames(input)}, nil
+	}
+	record := func(_ context.Context, call runtimecontract.NativeToolCall) error { return call.Validate() }
+	if _, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), nil); err == nil {
+		t.Fatal("image profile accepted missing callback")
+	}
+	bodies := map[string]string{"a.jpg": "\xff\xd8\xffimage", "b.png": "\x89PNG\r\n\x1a\nimage", "c.gif": "GIF89aimage", "d.webp": "RIFF\x00\x00\x00\x00WEBPVP8 image"}
+	fetch := func(_ context.Context, _ runtimecontract.RunnerInput, raw string, _ ...string) (filetransfer.WebFile, error) {
+		data := bodies[strings.TrimPrefix(raw, "https://example.com/")]
+		sum := sha256.Sum256([]byte(data))
+		return filetransfer.WebFile{Body: io.NopCloser(strings.NewReader(data)), Digest: func() string { return hex.EncodeToString(sum[:]) }}, nil
+	}
+	h, err := managedworkspace.NewHandler(input, owner, nil, record, slog.Default(), fetch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(input.WorkspaceRoot, "work")
+	if err := os.Mkdir(work, 0770); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(work)
+	invoke := func(method, params string) string {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://workspace/workspace/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"`+method+`","params":`+params+`}`))
+		response := httptest.NewRecorder()
+		h.ServeHTTP(response, req)
+		if response.Code != http.StatusOK || strings.Contains(response.Body.String(), `"isError":true`) {
+			t.Fatal("image tool failed")
+		}
+		return response.Body.String()
+	}
+	if !strings.Contains(invoke("tools/list", "{}"), `"download_public_file"`) {
+		t.Fatal("image selector missing from workspace catalog")
+	}
+	for name, data := range bodies {
+		defer os.Remove(filepath.Join(input.WorkspaceRoot, ".kodex", "outbox", name))
+		sum := sha256.Sum256([]byte(data))
+		if !strings.Contains(invoke("tools/call", `{"name":"download_public_file","arguments":{"path":"work/`+name+`","url":"https://example.com/`+name+`"}}`), hex.EncodeToString(sum[:])) {
+			t.Fatal("unexpected saved image digest")
+		}
+		if !strings.Contains(invoke("tools/call", `{"name":"write_workspace_file","arguments":{"path":"outbox/`+name+`","source_path":"work/`+name+`","expected_sha256":"ABSENT","explanation":"Product photo"}}`), `"status":"STAGED"`) {
+			t.Fatal("image not staged")
+		}
+	}
+	if h.Close(t.Context()) != nil || workspacepolicy.RunCanary(t.Context(), input.WorkspaceRoot, input.WorkspacePolicy) != nil {
+		t.Fatal("runner image collection guard failed")
+	}
+	files, err := completionArtifacts(t.Context(), input, "Synthetic product photos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if data, ok := bodies[file.FileName]; ok {
+			if file.MediaType != http.DetectContentType([]byte(data)) || string(testArtifactBytes(t, file)) != data {
+				t.Fatal("image bytes or type changed during capture")
+			}
+			delete(bodies, file.FileName)
+		}
+	}
+	if len(bodies) != 0 {
+		t.Fatal("image missing in completion")
 	}
 }

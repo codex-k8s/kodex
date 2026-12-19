@@ -7504,6 +7504,64 @@ paths:
                 properties:
                   version: { type: integer, format: int64, minimum: 1 }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/search-services:
+    get:
+      tags: [Administration]
+      operationId: listSearchServices
+      responses:
+        "200":
+          description: Состояние служб поиска и чтения страниц для всей установки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    minItems: 2
+                    maxItems: 2
+                    items: { $ref: "#/components/schemas/SearchServiceStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Administration]
+      operationId: setSearchService
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetSearchServiceRequest" }
+      responses:
+        "200":
+          description: Наблюдаемое состояние службы после команды
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchServiceStatus" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/file-limits:
+    put:
+      tags: [Administration]
+      operationId: setFileLimits
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetFileLimitsRequest" }
+      responses:
+        "200":
+          description: Сохранённые лимиты файлов и версия настройки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileLimits" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration/artifact-scanning:
     put:
       tags: [Administration]
@@ -13888,6 +13946,7 @@ components:
           nextActions,
         ]
       properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 512 }
         ref: { $ref: "#/components/schemas/OpaqueRef" }
         version: { type: integer, format: int64, minimum: 1 }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -13948,6 +14007,7 @@ components:
       additionalProperties: false
       required: [name, purpose, roleDescription]
       properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 0, maximum: 512 }
         name: { type: string, minLength: 1, maxLength: 120 }
         purpose: { type: string, minLength: 1, maxLength: 1000 }
         roleDescription: { type: string, minLength: 1, maxLength: 1000 }
@@ -15024,7 +15084,7 @@ components:
       enum: [TCP, UDP]
     RuntimeWebAccessMode:
       type: string
-      enum: [NONE, ALLOWLIST_READ_ONLY, ALLOWLIST_FULL, FULL_PUBLIC]
+      enum: [NONE, ALLOWLIST_READ_ONLY, ALLOWLIST_FULL, FULL_PUBLIC, PUBLIC_READ_ONLY]
     RuntimeWebAccessRule:
       type: object
       additionalProperties: false
@@ -15057,6 +15117,15 @@ components:
           type: array
           maxItems: 64
           items: { $ref: "#/components/schemas/RuntimeWebAccessRule" }
+        excludedDomains:
+          type: array
+          maxItems: 64
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 3
+            maxLength: 253
+            pattern: '^(?:\*\*\.|\*\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$'
     RuntimeKubernetesAccessKind:
       type: string
       enum: [NONE]
@@ -15073,7 +15142,22 @@ components:
           ephemeralStorageLimitMib,
         ]
       properties:
+        workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
+        workspacePackages: { $ref: "#/components/schemas/RuntimeWorkspacePackages" }
+        workspacePermissions: { $ref: "#/components/schemas/RuntimeWorkspacePermissions" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
+        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
+        podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
+        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
+        imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
+        toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
+        commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
+        stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
+        checkpointSeconds: { type: integer, format: int64, minimum: 3, maximum: 20 }
+        resultTransferSeconds: { type: integer, format: int64, minimum: 5, maximum: 120 }
+        terminalReportSeconds: { type: integer, format: int64, minimum: 10, maximum: 120 }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
         cpuLimitMilli:
@@ -15086,6 +15170,45 @@ components:
           { type: integer, format: int64, minimum: 256, maximum: 20480 }
         ephemeralStorageLimitMib:
           { type: integer, format: int64, minimum: 256, maximum: 102400 }
+    RuntimeWorkspaceCommands:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      description: В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+      properties:
+        mode: { type: string, enum: [CORPORATE, YOLO, DENYLIST] }
+        deniedCommands:
+          type: array
+          description: Непустой список запрещённых имён для DENYLIST. Для остальных режимов список пуст или отсутствует.
+          maxItems: 128
+          uniqueItems: true
+          items: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$" }
+    RuntimeWorkspacePackages:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      description: Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+      properties:
+        mode: { type: string, enum: [NONE, MIRRORS, PUBLIC] }
+        pythonIndexUrl: { type: string, minLength: 10, maxLength: 512 }
+        nodeRegistryUrl: { type: string, minLength: 10, maxLength: 512 }
+        artifactDomains:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, minLength: 3, maxLength: 253 }
+    RuntimeWorkspacePermissions:
+      type: object
+      additionalProperties: false
+      required: [read, create, update, remove, publishFiles, publishFolders]
+      description: Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+      properties:
+        read: { type: boolean }
+        create: { type: boolean }
+        update: { type: boolean }
+        remove: { type: boolean }
+        publishFiles: { type: boolean }
+        publishFolders: { type: boolean }
     RuntimeWorkspaceLimits:
       type: object
       additionalProperties: false
@@ -15094,12 +15217,31 @@ components:
         maxBytes:
           { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
         maxFiles: { type: integer, format: int64, minimum: 1, maximum: 100000 }
+        resultCount: { type: integer, format: int64, minimum: 1, maximum: 100000 }
+        resultFileBytes: { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
+        resultTotalBytes: { type: integer, format: int64, minimum: 1, maximum: 1073741824 }
+        resultExtensions: { type: string, minLength: 1, maxLength: 512, pattern: '^[a-z0-9]{1,16}(,[a-z0-9]{1,16})*$' }
     RuntimeResourcePolicyInput:
       type: object
       additionalProperties: false
       description: Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
       properties:
+        workspaceCommands: { $ref: "#/components/schemas/RuntimeWorkspaceCommands" }
+        workspacePackages: { $ref: "#/components/schemas/RuntimeWorkspacePackages" }
+        workspacePermissions: { $ref: "#/components/schemas/RuntimeWorkspacePermissions" }
         workspaceLimits: { $ref: "#/components/schemas/RuntimeWorkspaceLimits" }
+        imagePreparationSeconds: { type: integer, format: int64, minimum: 30, maximum: 604800 }
+        podStartupSeconds: { type: integer, format: int64, minimum: 10, maximum: 300 }
+        turnSeconds: { type: integer, format: int64, minimum: 60, maximum: 604800 }
+        imagePullSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        workspaceInitSeconds: { type: integer, format: int64, minimum: 5, maximum: 300 }
+        modelRequestSeconds: { type: integer, format: int64, minimum: 5, maximum: 604800 }
+        toolSeconds: { type: integer, format: int64, minimum: 2, maximum: 60 }
+        commandSeconds: { type: integer, format: int64, minimum: 1, maximum: 45 }
+        stopSeconds: { type: integer, format: int64, minimum: 1, maximum: 10 }
+        checkpointSeconds: { type: integer, format: int64, minimum: 3, maximum: 20 }
+        resultTransferSeconds: { type: integer, format: int64, minimum: 5, maximum: 120 }
+        terminalReportSeconds: { type: integer, format: int64, minimum: 10, maximum: 120 }
         cpuRequestMilli:
           { type: integer, format: int64, minimum: 100, maximum: 8000 }
         cpuLimitMilli:
@@ -15287,6 +15429,11 @@ components:
             items: { type: string, pattern: "^[A-Z0-9_]+$", maxLength: 80 },
           }
         observedAt: { $ref: "#/components/schemas/Timestamp" }
+        imageBuildLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        imageAdmissionLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        imagePromotionLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        defaultImagePreparationSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
+        imageReportLeaseSeconds: { type: integer, format: int64, minimum: 1, readOnly: true }
     RuntimeSecretImpactConsumer:
       type: object
       additionalProperties: false
@@ -17200,6 +17347,22 @@ components:
           { type: string, pattern: "^[a-z][a-z0-9.-]*$", maxLength: 100 }
         customInstallationAllowed: { type: boolean }
         dockerfileTemplate: { type: string, minLength: 1, maxLength: 262144 }
+        baseDockerfile: { $ref: "#/components/schemas/RoleBaseDockerfile" }
+        platformDockerfileTemplate:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: Защитные этапы платформы с обозначениями ещё не вычисленных параметров
+    RoleBaseDockerfile:
+      type: object
+      additionalProperties: false
+      required: [imageDigest, sourceRevision, dockerfileSha256, target, dockerfile]
+      properties:
+        imageDigest: { type: string, pattern: "^sha256:[a-f0-9]{64}$" }
+        sourceRevision: { type: string, pattern: "^[a-f0-9]{40}$" }
+        dockerfileSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        target: { type: string, enum: [local-runtime, full-runtime, default-runtime] }
+        dockerfile: { type: string, minLength: 1, maxLength: 262144 }
     RoleEnvironmentPage:
       type: object
       additionalProperties: false
@@ -18949,8 +19112,8 @@ components:
         queueReason:
           type: string
           readOnly: true
-          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES]
-          description: Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES, SAVING_WORKSPACE, RESTORING_WORKSPACE]
+          description: Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
         rootRunRef: { $ref: "#/components/schemas/OpaqueRef" }
         parentRunRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -19287,7 +19450,7 @@ components:
         queueReason:
           type: string
           readOnly: true
-          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES]
+          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES, SAVING_WORKSPACE, RESTORING_WORKSPACE]
           description: Полный серверный снимок причины ожидания; отсутствие очищает прежнее значение.
         graphRevision: { type: integer, format: int64, minimum: 1 }
         lastEventSequence: { type: integer, format: int64, minimum: 1 }
@@ -19423,6 +19586,7 @@ components:
         modelMeasurement: { $ref: "#/components/schemas/ModelMeasurement" }
         modelCostEstimate: { $ref: "#/components/schemas/ModelCostEstimate" }
         execution: { $ref: "#/components/schemas/RunEventExecution" }
+        stageTiming: { $ref: "#/components/schemas/RunStageTiming" }
         message: { $ref: "#/components/schemas/RunMessage" }
         occurredAt: { $ref: "#/components/schemas/Timestamp" }
         graphRevision: { type: integer, format: int64, minimum: 1 }
@@ -19458,8 +19622,8 @@ components:
         completeness:
           { $ref: "#/components/schemas/ModelMeasurementCompleteness" }
         durationMs:
-          { type: integer, format: int64, minimum: 0, maximum: 86400000 }
-        ttftMs: { type: integer, format: int64, minimum: 0, maximum: 86400000 }
+          { type: integer, format: int64, minimum: 0, maximum: 604800000 }
+        ttftMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
         usage: { $ref: "#/components/schemas/TokenUsage" }
     ModelMeasurementSource:
       type: string
@@ -19473,6 +19637,18 @@ components:
     ModelMeasurementCompleteness:
       type: string
       enum: [COMPLETE, PARTIAL, UNKNOWN]
+    RunStage:
+      type: string
+      enum: [IMAGE_PREPARATION, POD_STARTUP, TURN]
+    RunStageTiming:
+      type: object
+      additionalProperties: false
+      description: Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+      required: [stage]
+      properties:
+        stage: { $ref: "#/components/schemas/RunStage" }
+        deadlineAt: { $ref: "#/components/schemas/Timestamp" }
+        pausedSeconds: { type: integer, format: int32, minimum: 1, maximum: 604800 }
     RunEventExecution:
       type: object
       additionalProperties: false
@@ -19553,7 +19729,7 @@ components:
     RunSessionReadiness:
       type: object
       additionalProperties: false
-      description: Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+      description: Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
       required: [sessionRef, storageState, reason]
       properties:
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
@@ -19583,7 +19759,10 @@ components:
               NO_SESSION_BLOCKER,
               UNSUPPORTED_NATIVE_VERSION,
               DEFAULT_ROLE_IMAGE_STALE,
+              ROLE_RUNTIME_CONTRACT_STALE,
               WORKSPACE_SNAPSHOT_FAILED,
+              WORKSPACE_WRITER_UNCONFIRMED,
+              SESSION_EFFECT_PENDING,
             ]
         latestArchiveTask:
           { $ref: "#/components/schemas/RunSessionArchiveTask" }
@@ -19866,7 +20045,12 @@ components:
         executionRootRefs:
           type: array
           minItems: 1
+          description: Доступные исполнения от первого к последнему в порядке создания и идентификатора.
           items: { $ref: "#/components/schemas/OpaqueRef" }
+        earliestActiveRootRef:
+          description: Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
+          allOf:
+            - { $ref: "#/components/schemas/OpaqueRef" }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         title: { type: string }
         state: { $ref: "#/components/schemas/LogicalWorkRunState" }
@@ -20532,6 +20716,10 @@ components:
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         runRef: { $ref: "#/components/schemas/OpaqueRef" }
         sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        folderPath:
+          type: string
+          maxLength: 512
+          description: Относительный путь папки результата от workspace/results с разделителем /. У одиночных файлов отсутствует.
         fileName: { type: string, maxLength: 255 }
         mediaType: { type: string, maxLength: 160 }
         sizeBytes:
@@ -25394,8 +25582,39 @@ components:
         observedAt: { $ref: "#/components/schemas/Timestamp" }
         releaseUpdate: { $ref: "#/components/schemas/ReleaseUpdateStatus" }
         maintenance: { $ref: "#/components/schemas/MaintenanceState" }
+        fileLimits: { $ref: "#/components/schemas/FileLimits" }
         artifactScanning: { $ref: "#/components/schemas/ArtifactScanningSettings" }
 
+    SearchServiceStatus:
+      type: object
+      additionalProperties: false
+      required: [service, state]
+      properties:
+        service: { type: string, enum: [searxng, crawl4ai] }
+        state: { type: string, enum: [UNAVAILABLE, UNMANAGED, STOPPED, STARTING, READY, STOPPING, FAILED] }
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        revision: { type: string, pattern: "^[a-f0-9]{64}$" }
+    SetSearchServiceRequest:
+      type: object
+      additionalProperties: false
+      required: [service, enabled, revision]
+      properties:
+        service: { type: string, enum: [searxng, crawl4ai] }
+        enabled: { type: boolean, x-go-type: "*bool" }
+        revision: { type: string, pattern: "^[a-f0-9]{64}$" }
+    FileLimits:
+      type: object
+      additionalProperties: false
+      required: [fileSizeLimitMib, version]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 512 }
+    SetFileLimitsRequest:
+      type: object
+      additionalProperties: false
+      required: [fileSizeLimitMib]
+      properties:
+        fileSizeLimitMib: { type: integer, format: int32, minimum: 1, maximum: 512 }
     ArtifactScanningSettings:
       type: object
       additionalProperties: false

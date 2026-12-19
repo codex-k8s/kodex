@@ -67,14 +67,14 @@ describe("AgentCard", () => {
   it("показывает avatar fallback, состояние, активность и явный переход", async () => {
     const html = await render(item);
 
-    expect(html).toContain("АП");
+    expect(html).toContain("data:image/svg+xml,");
     expect(html).toContain("Выполняется");
     expect(html).toContain("Собирает сводку по обращениям");
     expect(html).toContain("Стандартный runtime");
     expect(html).toContain("gpt-5");
     expect(html).toContain("/projects/project_sales/agents/agent_sales");
     expect(html).toContain("Открыть");
-    expect(html).not.toContain("<img");
+    expect(html).not.toContain("/api/v1/artifacts/");
   });
 
   it("не выдумывает активность, когда API её не передал", async () => {

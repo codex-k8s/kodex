@@ -94,7 +94,7 @@ func (repository *Repository) resolveRunFileReadPage(ctx context.Context, runner
 	}
 	page, err := runtimecontract.ParseFileReadPageReceipt(call.SafeResult)
 	purpose, _ := call.SafeParameters["purpose"].(string)
-	if err != nil || nodeRef == "" || page.CatalogRef != call.GrantRef || page.Purpose != purpose || len(call.SafeParameters) != 1 {
+	if err != nil || nodeRef == "" || page.CatalogRef != call.GrantRef || page.Purpose != purpose || len(commonToolParameters(call.SafeParameters)) != 1 {
 		return entity.Run{}, runtimecontract.FileReadPageReceipt{}, errs.ErrNotFound
 	}
 	var exactCatalog bool

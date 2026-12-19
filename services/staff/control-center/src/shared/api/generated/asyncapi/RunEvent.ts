@@ -16,6 +16,7 @@ import type { RunToolCall } from "./RunToolCall";
 import type { ModelMeasurement } from "./ModelMeasurement";
 import type { ModelCostEstimate } from "./ModelCostEstimate";
 import type { RunEventExecution } from "./RunEventExecution";
+import type { RunStageTiming } from "./RunStageTiming";
 import type { RunMessage } from "./RunMessage";
 
 export interface RunEvent {
@@ -47,5 +48,6 @@ export interface RunEvent {
   modelMeasurement?: ModelMeasurement;
   modelCostEstimate?: ModelCostEstimate;
   execution?: RunEventExecution;
+  stageTiming?: RunStageTiming;
   message?: RunMessage;
 }

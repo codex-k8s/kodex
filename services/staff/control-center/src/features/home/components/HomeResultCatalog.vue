@@ -276,7 +276,7 @@ onBeforeUnmount(() => {
     <HomeResultRows
       :items="dashboardItems"
       :loading="loading"
-      :more="dashboard ? undefined : cursor"
+      :more="dashboard || problem ? undefined : cursor"
       :dashboard="dashboard"
       @more="load(true, $event)"
     />
@@ -315,7 +315,7 @@ onBeforeUnmount(() => {
       <HomeResultRows
         :items="items"
         :loading="loading"
-        :more="cursor"
+        :more="problem ? undefined : cursor"
         @more="load(true, $event)"
       />
     </ModalDialog>

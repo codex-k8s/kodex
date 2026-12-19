@@ -81,7 +81,7 @@ func templateDependencies(text string, snapshot Snapshot) ([]Dependency, error) 
 					if validDigest(pin.EnvironmentDigest) && pin.EnvironmentVersionRef != "" {
 						entry.Stability, entry.SourceDigest = "VERSION_PINNED", pin.EnvironmentDigest
 					}
-				case "agent.ref", "agent.name":
+				case "agent.ref", "agent.name", "agent.purpose", "agent.description":
 					if pin.AgentRef != "" && pin.AgentVersion > 0 {
 						entry.Stability, entry.SourceDigest = "VERSION_PINNED", pin.Digest
 					}

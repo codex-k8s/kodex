@@ -51,6 +51,16 @@ func (service *Service) CancelWorkMessage(ctx context.Context, principal value.P
 	return service.repository.CancelWorkMessage(ctx, p, mutation, runRef, messageRef)
 }
 
+// OpenSessionDeliveryArtifact resolves the verified stream caller before checking the delivery claim.
+// OpenSessionDeliveryArtifact разрешает проверенного инициатора потока до проверки квитанции доставки.
+func (service *Service) OpenSessionDeliveryArtifact(ctx context.Context, principal value.Principal, lease command.LeaseInput, binding runtimecontract.SessionDeliveryArtifactBinding) (platformrepo.DeliveryArtifactTransfer, error) {
+	p, err := service.principal(ctx, principal)
+	if err != nil {
+		return platformrepo.DeliveryArtifactTransfer{}, err
+	}
+	return service.repository.OpenSessionDeliveryArtifact(ctx, p, lease, binding)
+}
+
 // ClaimSessionDelivery resolves the worker before applying live lease and session eligibility.
 // ClaimSessionDelivery разрешает исполнителя перед проверкой аренды и сессии.
 func (service *Service) ClaimSessionDelivery(ctx context.Context, principal value.Principal, lease command.LeaseInput) (*runtimecontract.SessionDeliveryIntent, error) {

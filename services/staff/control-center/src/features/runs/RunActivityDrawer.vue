@@ -5,9 +5,9 @@ import { useI18n } from "vue-i18n";
 import {
   buildRunActivityItems,
   ordinaryRunActiveTranscriptItemId,
-  ordinaryChatItem,
   type PresentedRunEvent,
   type RunActivityItem,
+  type RunChatNotice,
   type RunChatReadingPosition,
 } from "@/features/runs/run-activity";
 import { indexVisibleRunSessionOwnership } from "@/features/runs/run-session-graph";
@@ -18,6 +18,10 @@ import type {
   RunNode,
   WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
+import RunChatSessions from "@/features/runs/RunChatSessions.vue";
+import { currentStageTiming } from "@/features/runs/run-stage-timing";
+import { runtimeQueueMessage } from "@/shared/ui/runtime-queue";
+import RunStageTimer from "@/features/runs/RunStageTimer.vue";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 
 const props = withDefaults(
@@ -39,12 +43,18 @@ const props = withDefaults(
       run: Run;
       nodes: RunNode[];
       events: PresentedRunEvent[];
+      initiatorSummary?: string;
     }[];
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
     workMessages?: WorkMessage[];
     commandBusy?: boolean;
     hideHistory?: boolean;
+    earlierRoot?: string;
+    historyBusy?: boolean;
+    historyFailed?: boolean;
+    launchNotice?: RunChatNotice;
+    externalSessionFilter?: boolean;
   }>(),
   {
     initiatorSummary: undefined,
@@ -57,6 +67,7 @@ const props = withDefaults(
 );
 const contextField = `run-activity-context-${useId()}`;
 const emit = defineEmits<{
+  loadEarlier: [];
   download: [artifact: Artifact];
   selectSession: [nodeRef: string | undefined];
   readingPosition: [position: RunChatReadingPosition];
@@ -79,6 +90,15 @@ const sessionNodes = computed(() =>
 );
 const sessionLabels = computed(
   () => new Map(sessionNodes.value.map((node) => [node.ref, node.displayName])),
+);
+const sessionAgents = computed(
+  () =>
+    new Map(
+      props.workSessions?.map((session) => [
+        session.sessionRef,
+        session.agentRef,
+      ]),
+    ),
 );
 const workSessionLabels = computed(
   () =>
@@ -108,10 +128,33 @@ const artifactsByRef = computed(
   () => new Map(props.artifacts.map((artifact) => [artifact.ref, artifact])),
 );
 function applyArtifact(item: RunActivityItem): Artifact | undefined {
-  return (
-    item.artifact ??
-    (item.artifactRef ? artifactsByRef.value.get(item.artifactRef) : undefined)
-  );
+  // Событие не содержит путь VFS. Только чтение конкретной версии с проверкой
+  // прав может дополнить его. Не переносим путь на другую ревизию или запуск.
+  const snapshot = item.artifact;
+  const ref = item.artifactRef ?? snapshot?.ref;
+  const current = ref && artifactsByRef.value.get(ref);
+  if (!current) return snapshot;
+  if (!snapshot) return current;
+  if (
+    current.ref !== snapshot.ref ||
+    current.projectRef !== snapshot.projectRef ||
+    current.runRef !== snapshot.runRef ||
+    current.source !== snapshot.source ||
+    current.version < snapshot.version
+  )
+    return snapshot;
+  if (
+    current.currentRevisionRef !== snapshot.currentRevisionRef ||
+    current.revision !== snapshot.revision ||
+    current.digest !== snapshot.digest
+  )
+    return {
+      ...snapshot,
+      folderPath: undefined,
+      previewAvailable: false,
+      nextActions: [],
+    };
+  return current;
 }
 const items = computed(() => {
   const rootItems = buildRunActivityItems(
@@ -120,8 +163,9 @@ const items = computed(() => {
     props.events,
     props.initiatorSummary,
   );
-  const relatedItems = props.otherExecutions.flatMap(({ run, nodes, events }) =>
-    buildRunActivityItems(run, nodes, events),
+  const relatedItems = props.otherExecutions.flatMap(
+    ({ run, nodes, events, initiatorSummary }) =>
+      buildRunActivityItems(run, nodes, events, initiatorSummary),
   );
   const sentMessages = props.workMessages.map(
     (message): RunActivityItem => ({
@@ -138,6 +182,12 @@ const items = computed(() => {
       phase: "USER",
       messageKind: "USER_MESSAGE",
       workMessage: message,
+      inputFiles: message.attachmentSetRef
+        ? {
+            attachmentSetRef: message.attachmentSetRef,
+            purpose: "SESSION_TURN",
+          }
+        : undefined,
       revision: message.version,
       historical: false,
     }),
@@ -146,6 +196,15 @@ const items = computed(() => {
   return [...new Map(allItems.map((item) => [item.id, item])).values()].map(
     (item) => ({
       ...item,
+      // У ответа actor.ref может указывать на узел конкретного запуска.
+      // У входного задания автор и адресат могут быть разными сотрудниками.
+      avatarAgentRef:
+        item.kind === "agent" &&
+        item.phase !== "USER" &&
+        item.execution &&
+        sessionAgents.value.has(item.execution.sessionRef)
+          ? sessionAgents.value.get(item.execution.sessionRef)
+          : item.avatarAgentRef,
       contextLabel:
         props.workSessions && item.execution
           ? workSessionLabels.value.get(item.execution.sessionRef)
@@ -160,19 +219,6 @@ const items = computed(() => {
     }),
   );
 });
-const choices = computed(() =>
-  props.workSessions
-    ? props.workSessions.map((session) => ({
-        ref: session.sessionRef,
-        title: workSessionLabels.value.get(session.sessionRef) ?? session.title,
-        state: session.state,
-      }))
-    : sessionNodes.value.map((node) => ({
-        ref: node.ref,
-        title: node.displayName,
-        state: node.state,
-      })),
-);
 const filteredItems = computed(() =>
   selectedNodeRef.value
     ? items.value.filter((item) =>
@@ -181,16 +227,13 @@ const filteredItems = computed(() =>
               (entry) => entry.sessionRef === selectedNodeRef.value,
             ) ||
             item.execution?.sessionRef === selectedNodeRef.value ||
+            item.inputSessionRef === selectedNodeRef.value ||
+            item.inputFiles?.sessionRef === selectedNodeRef.value ||
             item.artifact?.sessionRef === selectedNodeRef.value
           : item.nodeRef &&
             sessionOwnership.value.get(item.nodeRef) === selectedNodeRef.value,
       )
     : items.value,
-);
-const visibleCount = computed(() =>
-  props.debug
-    ? filteredItems.value.length
-    : filteredItems.value.filter(ordinaryChatItem).length,
 );
 const activeRun = computed(() => {
   const node = props.nodes.find((entry) => entry.ref === selectedNodeRef.value);
@@ -198,6 +241,26 @@ const activeRun = computed(() => {
   return runRef === props.run.ref
     ? props.run
     : props.activityRuns.find((entry) => entry.ref === runRef);
+});
+const stageTiming = computed(() => {
+  if (props.hideHistory || notStarted.value) return;
+  const clocks = [
+    {
+      run: activeRun.value ?? props.run,
+      nodes: props.nodes,
+      events: props.events,
+    },
+    ...props.otherExecutions,
+  ]
+    .map((source) =>
+      currentStageTiming(
+        source,
+        props.workSessions ? selectedNodeRef.value : undefined,
+        props.workSessions ? undefined : selectedNodeRef.value,
+      ),
+    )
+    .filter(Boolean);
+  return clocks.length === 1 ? clocks[0] : undefined;
 });
 const activeItemId = computed(() => {
   if (props.workSessions) return undefined;
@@ -252,12 +315,19 @@ watch(
     <div
       v-if="
         !hideHistory &&
+        !externalSessionFilter &&
         !initialNodeRef &&
-        (choices.length > 1 || Boolean(workSessions && selectedNodeRef))
+        (workSessions ? workSessions.length : sessionNodes.length > 1)
       "
       class="run-activity-drawer__tools"
     >
-      <label class="run-activity-drawer__session-filter">
+      <RunChatSessions
+        v-if="workSessions"
+        :sessions="workSessions"
+        :selection="selection"
+        @select="emit('selectSession', $event)"
+      />
+      <label v-else class="run-activity-drawer__session-filter">
         <span>{{ $t("runs.sessionFilter") }}</span>
         <select
           :value="selectedNodeRef"
@@ -267,26 +337,39 @@ watch(
         >
           <option value="">{{ $t("runs.allSessions") }}</option>
           <option
-            v-for="session in choices"
+            v-for="session in sessionNodes"
             :key="session.ref"
             :value="session.ref"
           >
-            {{ session.title }} · {{ $t(`states.${session.state}`) }}
+            {{ session.displayName }} · {{ $t(`states.${session.state}`) }}
           </option>
         </select>
       </label>
-      <span>{{ $t("runs.activityItemCount", { count: visibleCount }) }}</span>
     </div>
 
-    <div v-if="hideHistory" class="run-activity-drawer__body" />
+    <div v-if="hideHistory" class="run-activity-drawer__body">
+      <p v-if="launchNotice" role="status">{{ launchNotice.text }}</p>
+    </div>
     <p v-else-if="notStarted" class="run-activity-drawer__empty" role="status">
-      {{ $t("runs.activityNotStarted") }}
+      {{
+        launchNotice?.imageFailure ||
+        (activeRun &&
+          runtimeQueueMessage(activeRun) &&
+          launchNotice?.runRef === activeRun.ref)
+          ? launchNotice.text
+          : $t("runs.activityNotStarted")
+      }}
     </p>
     <RunTranscript
       v-else
       :key="selectedNodeRef"
       class="run-activity-drawer__body"
       :items="filteredItems"
+      :earlier-root="earlierRoot"
+      :history-busy="historyBusy"
+      :history-failed="historyFailed"
+      @load-earlier="emit('loadEarlier')"
+      :launch-notice="launchNotice"
       :active-item-id="activeItemId"
       :debug="debug"
       :reading-position="readingPosition"
@@ -302,6 +385,7 @@ watch(
       @edit-message="emit('editMessage', $event)"
       @clarify-message="emit('clarifyMessage', $event)"
     />
+    <RunStageTimer v-if="stageTiming" :timing="stageTiming" />
     <footer v-if="$slots.composer" class="run-activity-drawer__composer">
       <slot name="composer" />
     </footer>
@@ -312,7 +396,7 @@ watch(
 .run-activity-drawer {
   display: flex;
   width: 100%;
-  height: min(68vh, 720px);
+  height: min(78dvh, 760px);
   min-width: 0;
   min-height: 0;
   flex-direction: column;
@@ -349,36 +433,38 @@ watch(
   max-width: 520px;
   flex: 1 1 auto;
 }
-.run-activity-drawer__tools > span {
-  flex: 0 0 auto;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-}
 .run-activity-drawer__body {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 8px 18px 24px;
+  padding: 12px clamp(10px, 2vw, 28px);
   overflow: auto;
   overscroll-behavior: contain;
 }
 .run-activity-drawer__composer {
-  flex: 0 0 auto;
-  padding: 12px 16px 14px;
+  flex: none;
+  min-height: 0;
+  max-height: 75%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px clamp(8px, 1.5vw, 20px);
   border-top: 1px solid var(--border);
   background: var(--surface);
+}
+@media (max-height: 540px) {
+  .run-activity-drawer__composer {
+    max-height: 60%;
+    padding-block: 4px;
+  }
 }
 .run-activity-drawer__composer :deep(.field) {
   margin: 0;
 }
-.run-activity-drawer__composer :deep(textarea) {
-  min-height: 78px;
-  max-height: 180px;
-  resize: vertical;
-}
 @media (max-width: 760px) {
   .run-activity-drawer__body {
-    padding-inline: 14px;
+    padding: 8px;
+  }
+  .run-activity-drawer__tools {
+    padding: 6px 8px;
   }
 }
 </style>

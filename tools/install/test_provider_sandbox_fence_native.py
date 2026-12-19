@@ -1,4 +1,5 @@
 """Настоящий PostgreSQL18: maintenance lock не допускает нового claim и не переживает потерю backend."""
+import hashlib
 import json
 import os
 import subprocess
@@ -6,6 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 from deployment_profile import Rejected
+from provider_sandbox_transition import preparation_sql, verify_preparations
 from provider_sandbox_transition import Fence, POSTGRES_IDENTITY_SQL, retained_lease_sql, require_closed_retained_leases
 
 IMAGE='docker.io/library/postgres:18.3-alpine3.23@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7'
@@ -30,7 +32,9 @@ class Native(unittest.TestCase):
         cls.sql('CREATE SCHEMA control_plane; CREATE TABLE control_plane.runs(state text,id integer);'
                 'CREATE TABLE control_plane.run_nodes(state text,id integer, run_id integer);'
                 'CREATE TABLE control_plane.runtime_leases(state text,ref text,run_id integer,node_id integer);'
-                'CREATE TABLE control_plane.session_workspace_volume_attempts(grant_state text);')
+                'CREATE TABLE control_plane.session_workspace_volume_attempts(grant_state text);'
+                'CREATE TABLE control_plane.runtime_image_preparations(ref text,attempt integer,state text,'
+                'workload_instance text,fence_sha256 text,claim_expires_at timestamptz,work jsonb,observed jsonb);')
 
     @classmethod
     def sql(cls,value,check=True):
@@ -39,7 +43,28 @@ class Native(unittest.TestCase):
         return result
 
     def setUp(self):
-        self.sql('TRUNCATE control_plane.runs, control_plane.run_nodes, control_plane.runtime_leases, control_plane.session_workspace_volume_attempts;')
+        self.sql('TRUNCATE control_plane.runs, control_plane.run_nodes, control_plane.runtime_leases, control_plane.session_workspace_volume_attempts, control_plane.runtime_image_preparations;')
+
+    def test_preparation_handoff_must_match_owner_and_remain_locked(self):
+        ref, digest, image = 'rip_synthetic', '1'*64, 'local/runner@sha256:'+'2'*64
+        name = 'runtime-image-preparation-'+hashlib.sha256(ref.encode()).hexdigest()[:16]+'-1'
+        pinned = {'reference':image,'digest':image.split('@')[1]}
+        work = dict(task_ref=ref,task_attempt=1,input_digest=digest,role_image=pinned,relay_image=pinned,deadline_unix=800)
+        observed = dict(work,pod_uid='uid',node_uid='node',node_name='local',observed_at_unix=700)
+        entries = {digest:['uid','local','node',name,'800',hashlib.sha256(image.encode()).hexdigest(),hashlib.sha256(image.encode()).hexdigest()]}
+        table = 'control_plane.runtime_image_preparations'
+        self.sql(f"""INSERT INTO {table} VALUES ('{ref}',1,'HANDOFF','','',NULL,
+            '{json.dumps(work)}','{json.dumps(observed)}');""")
+        with Fence(self.command,reconcile=True) as fence:
+            fence.verify_preparations(entries)
+            blocked=self.sql(f"SET lock_timeout='100ms'; UPDATE {table} SET state='OPEN';",check=False)
+            self.assertNotEqual(blocked.returncode,0)
+        query = preparation_sql(entries)
+        for change in ("state='OPEN'", "attempt=2", "workload_instance='active'", "claim_expires_at=now()",
+                       "fence_sha256='other'", "observed=observed-'pod_uid'", "observed=observed-'task_ref'",
+                       "observed=observed-'role_image'", "observed=observed-'input_digest'", "observed=observed-'node_uid'"):
+            with self.subTest(change=change),self.assertRaises(Rejected):
+                verify_preparations(entries,self.sql(f"BEGIN; UPDATE {table} SET {change}; {query} ROLLBACK;").stdout)
 
     def test_native_backend_identity_keeps_database_numeric_and_system_exact(self):
         backend=json.loads(self.sql(POSTGRES_IDENTITY_SQL).stdout)

@@ -10,7 +10,7 @@ import type {
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
-import { useServerMessage } from "@/shared/ui/server-message";
+import { useVariableDescription } from "@/features/agents/detail/variable-labels";
 import PromptContextDetails from "@/features/agents/detail/PromptContextDetails.vue";
 import { loadSchedulePreview } from "./api";
 import { scheduleInput } from "./model";
@@ -28,7 +28,7 @@ const props = defineProps<{
 }>();
 const { t, locale } = useI18n();
 const fieldNamePrefix = `automation-prompt-preview-${useId()}`;
-const serverMessage = useServerMessage();
+const variableDescription = useVariableDescription();
 const mode = ref<"DRAFT" | "CURRENT_REVISION">("DRAFT");
 const full = ref(false);
 const busy = ref(false);
@@ -191,6 +191,8 @@ async function refresh() {
         </li>
       </ol>
       <SafeMarkdown
+        literal
+        preview
         v-if="
           preview.materializedPrompt.fullMaterializedPrompt !== undefined ||
           !preview.materializedPrompt.sections.length
@@ -222,6 +224,8 @@ async function refresh() {
           </template>
         </dl>
         <SafeMarkdown
+          literal
+          preview
           v-if="
             preview.materializedPrompt.fullMaterializedPrompt === undefined &&
             preview.materializedPrompt.sections.length
@@ -239,7 +243,7 @@ async function refresh() {
               <code>{{ variable.name }}</code>
             </dt>
             <dd>
-              {{ serverMessage(variable.description) }} ·
+              {{ variableDescription(variable) }} ·
               {{ t(`templateAvailability.${variable.reason}`) }}
               <pre v-if="variable.available">{{ variable.example }}</pre>
             </dd></template

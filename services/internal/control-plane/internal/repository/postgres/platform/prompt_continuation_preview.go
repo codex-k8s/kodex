@@ -173,6 +173,10 @@ func (repository *Repository) promptContinuationPreviewForActorTx(ctx context.Co
 		return entity.PromptMaterializationSnapshot{}, fmt.Errorf("resolve continuation capability authority: %w", err)
 	}
 	snapshot.UserCapabilities = userCapabilities
+	snapshot.TemplateContent, err = promptservice.FirstMessageTemplate(snapshot.TemplateContent)
+	if err != nil {
+		return entity.PromptMaterializationSnapshot{}, errs.ErrConflict
+	}
 	materialized, err := promptservice.Materialize(snapshot.TemplateContent, promptservice.FromSnapshot(snapshot))
 	if err != nil {
 		return entity.PromptMaterializationSnapshot{}, fmt.Errorf("materialize continuation base: %w", errs.ErrConflict)

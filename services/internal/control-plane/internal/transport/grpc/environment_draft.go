@@ -170,6 +170,16 @@ func castEnvironmentDraft(input *entity.RuntimeEnvironmentDraft) *controlplanev1
 				return value
 			}
 			specification.Policy.ResourceOverrides = &controlplanev1.RuntimeResourcePolicyInput{
+				ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
+				ImagePullSeconds:           resources.ImagePullSeconds,
+				WorkspaceInitSeconds:       resources.WorkspaceInitSeconds,
+				ModelRequestSeconds:        resources.ModelRequestSeconds,
+				ToolSeconds:                resources.ToolSeconds,
+				CommandSeconds:             resources.CommandSeconds,
+				StopSeconds:                resources.StopSeconds,
+				CheckpointSeconds:          resources.CheckpointSeconds,
+				ResultTransferSeconds:      resources.ResultTransferSeconds,
+				TerminalReportSeconds:      resources.TerminalReportSeconds,
 				CpuRequestMilli:            present("cpuRequestMilli", &resources.CpuRequestMilli),
 				CpuLimitMilli:              present("cpuLimitMilli", &resources.CpuLimitMilli),
 				MemoryRequestMib:           present("memoryRequestMib", &resources.MemoryRequestMib),
@@ -177,6 +187,9 @@ func castEnvironmentDraft(input *entity.RuntimeEnvironmentDraft) *controlplanev1
 				EphemeralStorageRequestMib: present("ephemeralStorageRequestMib", &resources.EphemeralStorageRequestMib),
 				EphemeralStorageLimitMib:   present("ephemeralStorageLimitMib", &resources.EphemeralStorageLimitMib),
 				WorkspaceLimits:            resources.WorkspaceLimits,
+				WorkspacePackages:          resources.WorkspacePackages,
+				WorkspacePermissions:       resources.WorkspacePermissions,
+				WorkspaceCommands:          resources.WorkspaceCommands,
 			}
 		}
 		for _, volume := range policy.Volumes {

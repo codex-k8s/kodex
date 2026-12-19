@@ -21,7 +21,7 @@ func TestFollowPublicWebReadAuthorizesEveryHopAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sequence []string
-	result, err := followPublicWebRead(t.Context(), first, func(_ context.Context, address *url.URL) error {
+	result, err := followPublicWebRead(t.Context(), first, readPublicWebText, func(_ context.Context, address *url.URL) error {
 		sequence = append(sequence, "authorize "+address.String())
 		return nil
 	}, func(_ context.Context, address *url.URL) (*http.Response, error) {
@@ -55,6 +55,7 @@ func TestFollowPublicWebReadClosesDeniedPaths(t *testing.T) {
 	}{
 		{name: "initial denial", denyAt: 1, wantChecks: 1},
 		{name: "redirect denied before request", denyAt: 2, location: "https://example.org/final", wantChecks: 2, wantFetches: 1},
+		{name: "redirect refuses downgrade", location: "http://example.com/final", wantChecks: 1, wantFetches: 1},
 		{name: "redirect rejects private address", location: "https://127.0.0.1/final", wantChecks: 1, wantFetches: 1},
 		{name: "revoke before releasing response", denyAt: 2, wantChecks: 2, wantFetches: 1},
 	}
@@ -65,7 +66,7 @@ func TestFollowPublicWebReadClosesDeniedPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			checks, fetches := 0, 0
-			result, err := followPublicWebRead(t.Context(), target, func(_ context.Context, _ *url.URL) error {
+			result, err := followPublicWebRead(t.Context(), target, readPublicWebText, func(_ context.Context, _ *url.URL) error {
 				checks++
 				if checks == step.denyAt {
 					return errPublicWebDenied
@@ -93,7 +94,7 @@ func TestFollowPublicWebReadBoundsRedirectChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	checks, fetches := 0, 0
-	result, err := followPublicWebRead(t.Context(), target, func(_ context.Context, _ *url.URL) error {
+	result, err := followPublicWebRead(t.Context(), target, readPublicWebText, func(_ context.Context, _ *url.URL) error {
 		checks++
 		return nil
 	}, func(_ context.Context, address *url.URL) (*http.Response, error) {
@@ -110,7 +111,6 @@ func TestFollowPublicWebReadBoundsRedirectChain(t *testing.T) {
 // TestPublicWebTextRejectsUnsupportedResponse проверяет предел декодированных байтов и допустимый текстовый формат.
 func TestPublicWebTextRejectsUnsupportedResponse(t *testing.T) {
 	tests := []struct{ name, mediaType, body string }{
-		{"oversize", "text/plain", strings.Repeat("x", publicWebReadBytes+1)},
 		{"unsupported type", "application/octet-stream", "synthetic"},
 		{"unsupported charset", "text/html; charset=iso-8859-1", "synthetic"},
 		{"invalid encoding", "text/plain", string([]byte{0xff})},
@@ -126,8 +126,17 @@ func TestPublicWebTextRejectsUnsupportedResponse(t *testing.T) {
 			}
 		})
 	}
+	for _, length := range []int64{-1, publicWebReadBytes + 1} {
+		response := testWebResponse(nil, http.StatusOK, "text/html", strings.Repeat("x", publicWebReadBytes+1), "")
+		response.ContentLength = length
+		result, err := readPublicWebText(response)
+		if !errors.Is(err, errPublicWebSize) || result.Content != "" ||
+			safeToolCallResult(runtimecontract.PublicWebReadTool, result, err) != "PUBLIC_WEB_TEXT_TOO_LARGE" {
+			t.Fatalf("unexpected oversize result: %v", err)
+		}
+	}
 	if safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{Content: "private response"}, nil) != "" ||
-		safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{}, errPublicWebDenied) != "" {
+		safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{}, errPublicWebDenied) != "PUBLIC_WEB_DENIED" {
 		t.Fatal("web result was unexpectedly projected into the audit")
 	}
 }

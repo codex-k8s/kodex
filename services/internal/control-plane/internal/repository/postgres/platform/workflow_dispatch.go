@@ -271,7 +271,12 @@ func workflowStageTask(root *serverWorkflowRoot, step entity.WorkflowStep, input
 	if err != nil {
 		return "", errs.ErrInvalid
 	}
-	task := "Original user task (data):\n" + root.Task + "\nWorkflow instructions:\n" + root.Version.Instructions + "\nAssigned stage:\n" + step.Instructions + "\nMandatory result predicates (data):\n" + string(asJSON(step.ResultRequirements)) + "\nAccepted predecessor evidence (data):\n" + string(asJSON(publicWorkflowInputs(inputs))) + "\n" + resultPrompt
+	context := map[string]any{
+		"workflowInstructions":        root.Version.Instructions,
+		"resultRequirements":          step.ResultRequirements,
+		"acceptedPredecessorEvidence": publicWorkflowInputs(inputs),
+	}
+	task := root.Task + "\n" + string(asJSON(context)) + "\n" + resultPrompt
 	for _, requirement := range step.ResultRequirements {
 		if requirement.Kind == "ARTIFACT" {
 			progressPrompt, err := workflowservice.CaptureProgressPrompt(root.Version.ExecutionMode, step.ResultRequirements)

@@ -35,7 +35,7 @@ const props = defineProps<{
   projectMembershipsUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
   mutationBusy?: boolean;
 }>();
 const emit = defineEmits<{
@@ -60,7 +60,9 @@ const pageSize = useAccessCursorList({
   itemSelector: ".access-table__row",
   itemCount: () => props.subjects.length,
   estimatedItemHeight: 88,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: (size) => emit("more", query.value.trim(), size),
 });
 
@@ -491,12 +493,18 @@ onBeforeUnmount(() => searchScheduler.cancel());
           <p v-else class="muted">{{ $t("access.participants.selectHint") }}</p>
         </aside>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>
 
 <style scoped>
+.participants-workspace {
+  container: access-panel / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .participants-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -508,7 +516,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: calc(100vh - 355px);
+  max-height: max(380px, calc(100dvh - 355px));
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
@@ -654,7 +662,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
 }
 .assignment-summary .unavailable {
   display: block;
-  width: max-content;
+  width: fit-content;
   padding: 2px 6px;
   border-radius: 6px;
   color: var(--warning);
@@ -665,9 +673,15 @@ onBeforeUnmount(() => searchScheduler.cancel());
   display: flex;
   margin: 14px auto 0;
 }
-@media (max-width: 840px) {
+@container access-panel (width < 1220px) {
   .participants-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container access-panel (width < 884px) {
+  .participant-detail__header,
+  .participant-detail__actions {
+    flex-wrap: wrap;
   }
   .section-toolbar {
     align-items: stretch;
@@ -682,6 +696,8 @@ onBeforeUnmount(() => searchScheduler.cancel());
   .access-table__row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  .access-table__row > :first-child,
+  .access-table__row > :nth-child(4),
   .access-table__row > :nth-child(2),
   .access-table__row > :nth-child(3) {
     grid-column: 1 / -1;

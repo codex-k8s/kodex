@@ -164,9 +164,9 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 	}}
 	var workspaceHandler *managedworkspace.Handler
 	var executorClient *managedworkspace.ExecutorClient
-	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
+	if len(runtimecontract.RuntimeWorkspaceToolNames(input)) > 0 {
 		var execute managedworkspace.ExecutorCall
-		if len(input.EnvironmentTools) > 0 {
+		if runtimecontract.RuntimeWorkspaceExecutorAvailable(input) {
 			executorClient = managedworkspace.NewExecutorClient()
 			execute = executorClient.Call
 		}
@@ -174,7 +174,7 @@ func StartMCPProxy(ctx context.Context, input model.Input, token string, require
 		workspaceHandler, err = managedworkspace.NewHandler(input, workspaceOwnerCall(&http.Client{Transport: localTransport, Timeout: time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+5) * time.Second}, endpoint, localToken), execute,
 			func(ctx context.Context, call runtimecontract.NativeToolCall) error {
 				return fileClient.RecordNativeToolCall(ctx, input, call)
-			}, logger)
+			}, logger, fileClient.OpenWebFile)
 		if err != nil {
 			fileClient.Close()
 			listener.Close()

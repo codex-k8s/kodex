@@ -136,7 +136,7 @@ func TestNativeCompletionCapabilityRevokeComponent(t *testing.T) {
 				t.Fatal("claim", err)
 			}
 			lease := claimed.RuntimeItems[0]
-			payload := command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "Must not become published success", Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(lease), Artifacts: []command.CompletedArtifact{workflowCaptureProgressArtifact("result.md", []byte("Synthetic denied result\n"))}}
+			payload := withCompletionFiles(command.CompleteExecutionInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: true, ResultSummary: "Must not become published success", Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(lease)}, []completionFileFixture{workflowCaptureProgressArtifact("result.md", []byte("Synthetic denied result\n"))})
 			expectedState, expectedCode := "FAILED", "RUNTIME_INPUT_INVALID"
 			if mode != "after-staging" {
 				if !withoutGrant {
@@ -185,6 +185,7 @@ func TestNativeCompletionCapabilityRevokeComponent(t *testing.T) {
 				if json.Unmarshal(frozenPayload, &request) != nil {
 					t.Fatal("decode completion replay")
 				}
+				request.Stream = payload.Stream
 				completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "revoke-complete"}, Payload: request})
 				if err != nil || completed.Run == nil || completed.Run.State != expectedState || completed.Run.SafeErrorCode != expectedCode || len(completed.CreatedRefs) != 0 {
 					t.Fatalf("denied completion lost checkpoint or reported success: err=%v run=%v", err, completed.Run)

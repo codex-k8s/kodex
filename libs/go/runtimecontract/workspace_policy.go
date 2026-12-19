@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -64,15 +65,23 @@ type RuntimeWorkspacePathRule struct {
 // RuntimeWorkspaceLimits задаёт квоты ресурсов в пределах платформенных потолков; отсутствие сохраняет значения по умолчанию.
 // Корень, защищённые пути и источники томов не настраиваются владельцем.
 type RuntimeWorkspaceLimits struct {
-	MaxBytes int64 `json:"max_bytes"`
-	MaxFiles int64 `json:"max_files"`
+	MaxBytes         int64  `json:"max_bytes"`
+	MaxFiles         int64  `json:"max_files"`
+	ResultCount      int64  `json:"result_count,omitempty"`
+	ResultFileBytes  int64  `json:"result_file_bytes,omitempty"`
+	ResultTotalBytes int64  `json:"result_total_bytes,omitempty"`
+	ResultExtensions string `json:"result_extensions,omitempty"`
 }
 
 // Validate requires positive quota limits no larger than the platform ceilings.
 // Validate требует положительные квоты не выше платформенных пределов.
 func (limits RuntimeWorkspaceLimits) Validate() error {
 	if limits.MaxBytes < 1 || limits.MaxBytes > RuntimeWorkspaceWritableBytes ||
-		limits.MaxFiles < 1 || limits.MaxFiles > RuntimeWorkspaceMaximumFiles {
+		limits.MaxFiles < 1 || limits.MaxFiles > RuntimeWorkspaceMaximumFiles ||
+		limits.ResultCount < 0 || limits.ResultCount > RuntimeWorkspaceMaximumFiles ||
+		limits.ResultFileBytes < 0 || limits.ResultFileBytes > RuntimeWorkspaceWritableBytes ||
+		limits.ResultTotalBytes < 0 || limits.ResultTotalBytes > RuntimeWorkspaceWritableBytes ||
+		len(limits.ResultExtensions) > 512 || (limits.ResultExtensions != "" && !resultExtensionsPattern.MatchString(limits.ResultExtensions)) {
 		return errors.New("runtime workspace limits are invalid")
 	}
 	return nil
@@ -135,11 +144,11 @@ func (policy RuntimeWorkspacePolicy) Validate() error {
 		return errors.New("runtime workspace policy is invalid")
 	}
 	expectedRules := map[string]string{
-		RuntimeWorkspaceRoot + "/input":                             RuntimeWorkspaceReadOnly,
-		RuntimeWorkspaceRoot + "/knowledge":                         RuntimeWorkspaceReadOnly,
-		RuntimeContextRoot:                                          RuntimeWorkspaceReadOnly,
+		RuntimeWorkspaceRoot + "/input":                           RuntimeWorkspaceReadOnly,
+		RuntimeWorkspaceRoot + "/knowledge":                       RuntimeWorkspaceReadOnly,
+		RuntimeContextRoot:                                        RuntimeWorkspaceReadOnly,
 		RuntimeWorkspaceRoot + "/.kodex/state/opencode/auth.json": RuntimeWorkspaceReadOnly,
-		RuntimeWorkspaceRoot:                                        RuntimeWorkspaceWritable,
+		RuntimeWorkspaceRoot:                                      RuntimeWorkspaceWritable,
 	}
 	seen := make(map[string]struct{}, len(policy.Rules))
 	for _, rule := range policy.Rules {
@@ -220,4 +229,49 @@ func (policy RuntimeWorkspacePolicy) AccessForPath(candidate string) (string, st
 		return "", RuntimeWorkspacePathOutsideWorkspace
 	}
 	return access, ""
+}
+
+// resultExtensionsPattern matches the same optional list of lowercase file extensions as the API.
+// resultExtensionsPattern проверяет список расширений в нижнем регистре по правилам API.
+var resultExtensionsPattern = regexp.MustCompile(`^[a-z0-9]{1,16}(,[a-z0-9]{1,16})*$`)
+
+// ValidateResults checks the entire publication against the revision's optional employee quotas.
+// Only reserved runner records are exempt. Transport limits are enforced independently.
+// ValidateResults проверяет всю публикацию по необязательным квотам ревизии сотрудника.
+// Исключены только зарезервированные записи исполнителя. Транспортные лимиты проверяются отдельно.
+func (limits *RuntimeWorkspaceLimits) ValidateResults(artifacts []RunnerArtifact) error {
+	if limits == nil {
+		return nil
+	}
+	if err := limits.Validate(); err != nil {
+		return err
+	}
+	var count, total int64
+	for _, file := range artifacts {
+		if file.FolderPath == "" && (file.FileName == "result.md" || file.FileName == "workspace-write-result.json") {
+			continue
+		}
+		count++
+		size := file.SizeBytes
+		if size < 0 || size > MaximumCompletionFileBytes || size > MaximumCompletionTotalBytes-total {
+			return errCompletionStream
+		}
+		total += size
+		if limits.ResultCount > 0 && count > limits.ResultCount {
+			return errors.New("result count limit exceeded")
+		}
+		if limits.ResultFileBytes > 0 && size > limits.ResultFileBytes {
+			return errors.New("result file size limit exceeded")
+		}
+		if limits.ResultTotalBytes > 0 && total > limits.ResultTotalBytes {
+			return errors.New("result total size limit exceeded")
+		}
+		if limits.ResultExtensions != "" {
+			ext := strings.TrimPrefix(strings.ToLower(path.Ext(file.FileName)), ".")
+			if !resultExtensionsPattern.MatchString(ext) || strings.Contains(ext, ",") || !strings.Contains(","+limits.ResultExtensions+",", ","+ext+",") {
+				return errors.New("result file extension denied")
+			}
+		}
+	}
+	return nil
 }

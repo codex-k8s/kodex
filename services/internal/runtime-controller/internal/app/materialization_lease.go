@@ -35,6 +35,7 @@ type materializationLeaseKeeper struct {
 	mu             sync.Mutex
 	failure        error
 	confirmedUntil time.Time
+	waitingPod     func(context.Context) error
 }
 
 // keepMaterializationClaims creates one independently running keeper per claimed execution in the original order.
@@ -186,6 +187,19 @@ func (keeper *materializationLeaseKeeper) publish(action func(context.Context) e
 	publication, cancel := leaseBoundedRequest(keeper.ctx, keeper.runtime.config.RequestTimeout, keeper.confirmedUntil)
 	defer cancel()
 	return action(publication)
+}
+
+// publishTurn transfers only a refused Pod create to the tracker, never the setup or credential calls.
+// The claim goroutine owns this slot until handoff. No new admission attempt is allowed before renewal.
+// publishTurn передаёт отслеживанию только отклонённое создание Pod, без повторного выпуска проекций.
+// До передачи полем владеет горутина заявки. Следующий допуск возможен только после продления аренды.
+func (keeper *materializationLeaseKeeper) publishTurn(create func(context.Context) error) error {
+	err := keeper.publish(create)
+	if errors.Is(err, workload.ErrTurnPodQuota) {
+		keeper.waitingPod = create
+		return nil
+	}
+	return err
 }
 
 // stop marks intentional keeper cancellation and waits for its renewal goroutine to close done.

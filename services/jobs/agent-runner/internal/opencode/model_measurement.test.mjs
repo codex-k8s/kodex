@@ -4,14 +4,16 @@ import { measuredModelRequest } from "./model_measurement.mjs";
 
 // Внешняя модель заменена контролируемым fetch только для проверки границ wrapper.
 // Отдельный native harness проверяет этот же hook внутри настоящего pinned OpenCode.
-async function fixture(api, send, run, snapshot) {
-  const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION"];
+async function fixture(api, send, run, snapshot, limits = {}) {
+  const keys = ["KODEX_MODEL_MEASUREMENT_URL", "KODEX_MCP_PROXY_TOKEN", "KODEX_NATIVE_REVISION", "KODEX_MODEL_REQUEST_SECONDS"];
   const previous = Object.fromEntries(keys.map(key => [key, process.env[key]])), previousFetch = globalThis.fetch;
   const reports = [];
   const paths = { CHAT_COMPLETIONS: "/chat/completions", RESPONSES: "/responses", MESSAGES: "/messages" };
   process.env.KODEX_MODEL_MEASUREMENT_URL = "http://127.0.0.1:19001/model-measurements";
   process.env.KODEX_MCP_PROXY_TOKEN = "a".repeat(64);
   process.env.KODEX_NATIVE_REVISION = "b".repeat(64);
+  if (limits.seconds === undefined) delete process.env.KODEX_MODEL_REQUEST_SECONDS;
+  else process.env.KODEX_MODEL_REQUEST_SECONDS = String(limits.seconds);
   globalThis.fetch = async (url, init) => {
     if (new URL(url).pathname === "/model-inputs" && snapshot) return snapshot.handle(init);
     assert.equal(String(url), process.env.KODEX_MODEL_MEASUREMENT_URL);
@@ -21,7 +23,7 @@ async function fixture(api, send, run, snapshot) {
   };
   try {
     const request = () => measuredModelRequest(send, "https://model.example.invalid/v1" + paths[api],
-      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }) }, api, "COMPACTION", snapshot?.body, snapshot ? "compaction" : undefined);
+      { method: "POST", headers: new Headers(), body: JSON.stringify({ model: "tiny", stream: true }), signal: limits.signal }, api, "COMPACTION", snapshot?.body, snapshot ? "compaction" : undefined);
     await run(request,reports);
   } finally {
     globalThis.fetch = previousFetch;
@@ -104,5 +106,85 @@ test("диагностика не удерживает терминальный 
     });
   } finally {
     sink.resolve(new Response(null, {status: 204}));
+  }
+});
+
+test("у каждой попытки модели собственный срок до конца потока, отмена SDK сохраняется", async t => {
+  const timers = [];
+  const originalTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", ms => {
+    if (ms !== 7000) return originalTimeout(ms);
+    const controller = new AbortController();
+    timers.push(controller);
+    return controller.signal;
+  });
+  const caller = new AbortController();
+  await fixture("CHAT_COMPLETIONS", async (_url, init) => {
+    assert.notEqual(init.signal, caller.signal);
+    assert.equal(init.signal.aborted, false);
+    return new Response(new ReadableStream({
+      start(controller) {
+        init.signal.addEventListener("abort", () => controller.error(init.signal.reason), { once: true });
+      },
+    }, { highWaterMark: 0 }), { headers: { "content-type": "text/event-stream" } });
+  }, async (request, reports) => {
+    const first = await request();
+    assert.equal(timers.length, 1);
+    timers[0].abort(new DOMException("Deadline expired", "TimeoutError"));
+    await assert.rejects(first.text(), { name: "TimeoutError" });
+    assert.equal(caller.signal.aborted, false);
+    const retry = await request();
+    assert.equal(timers.length, 2);
+    caller.abort();
+    await assert.rejects(retry.text(), { name: "AbortError" });
+    assert.deepEqual(reports.map(item => item.outcome), ["FAILED", "CANCELLED"]);
+    assert.notEqual(reports[0].ref, reports[1].ref);
+  }, undefined, { seconds: 7, signal: caller.signal });
+});
+
+test("без ограничения используется исходный сигнал, неверный срок исключает отправку", async () => {
+  const caller = new AbortController();
+  await fixture("CHAT_COMPLETIONS", async (_url, init) => {
+    assert.equal(init.signal, caller.signal);
+    assert.equal(init.timeout, undefined);
+    return new Response(null, { status: 204 });
+  }, async request => { await request(); }, undefined, { signal: caller.signal });
+  for (const seconds of [0, 4, "5.5", 604801]) {
+    let calls = 0;
+    await fixture("CHAT_COMPLETIONS", async () => { calls++; }, async (request, reports) => {
+      await assert.rejects(request(), /timeout is invalid/);
+      assert.equal(calls, 0);
+      assert.equal(reports[0].outcome, "FAILED");
+    }, undefined, { seconds });
+  }
+});
+
+test("явный срок до семи суток охватывает ответ модели и длительное ожидание первого фрагмента", async t => {
+  const deadlines = [];
+  const original = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", ms => {
+    if (ms === 5000) return original(ms);
+    deadlines.push(ms);
+    return new AbortController().signal;
+  });
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  for (const seconds of [14401, 172800, 604800]) {
+    elapsed = 0;
+    await fixture("CHAT_COMPLETIONS", async (_url, init) => {
+      assert.equal(init.timeout, false);
+      assert.equal(init.signal.aborted, false);
+      assert.equal(deadlines.at(-1), seconds * 1000);
+      elapsed = seconds * 1000 - 1;
+      const body = 'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n';
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    }, async (request, reports) => {
+      const response = await request();
+      await response.text();
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].duration_ms, seconds * 1000 - 1);
+      assert.equal(reports[0].ttft_ms, seconds * 1000 - 1);
+      assert.equal(reports[0].completeness, "COMPLETE");
+    }, undefined, { seconds });
   }
 });

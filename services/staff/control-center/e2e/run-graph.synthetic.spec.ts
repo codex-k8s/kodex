@@ -203,25 +203,30 @@ for (const large of [false, true]) {
       await expect(dialog.getByText("Запись 01", { exact: true })).toHaveCount(
         0,
       );
-      const earlier = dialog.getByRole("button", {
-        name: "Показать более ранние записи",
-      });
-      await earlier.scrollIntoViewIfNeeded();
+      const log = dialog.getByRole("log");
       const retained = dialog.locator(".run-activity-item").first();
       const retainedText = await retained.textContent();
       expect(retainedText).toBeTruthy();
       const anchor = dialog.locator(".run-activity-item").filter({
         hasText: retainedText ?? "",
       });
-      const before = await anchor.boundingBox();
-      await earlier.click();
-      const after = await anchor.boundingBox();
-      expect(before).not.toBeNull();
-      expect(after).not.toBeNull();
-      expect(Math.abs((after?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(5);
+      const before = await anchor.evaluate((item) => {
+        const log = item.closest('[role="log"]');
+        if (!log) throw new Error("Chat log unavailable");
+        log.scrollTop = 0;
+        return item.getBoundingClientRect().top;
+      });
       await expect(
         dialog.getByText("Запись 01", { exact: true }),
       ).toBeVisible();
+      await expect
+        .poll(async () =>
+          Math.abs(((await anchor.boundingBox())?.y ?? Infinity) - before),
+        )
+        .toBeLessThan(5);
+      await expect(
+        log.getByRole("button", { name: "Показать более ранние записи" }),
+      ).toHaveCount(0);
       const timestamps = await dialog
         .locator(".run-activity-item time")
         .evaluateAll((entries) =>

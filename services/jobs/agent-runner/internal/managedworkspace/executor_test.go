@@ -88,7 +88,7 @@ func TestCommandCWDAndEnvironmentAreExplicit(t *testing.T) {
 func TestCommandOutputAndExitRemainTruthful(t *testing.T) {
 	request := ExecutorRequest{Command: "bash", Directory: "work", TimeoutSeconds: 2, Arguments: []string{"-c", "printf bad >&2; exit 7"}}
 	result, err := runCommandInWork(context.Background(), request, t.TempDir(), func() error { return nil })
-	if err != nil || result.Status != "FAILED" || result.ExitCode != 7 || result.Output != "bad" {
+	if err != nil || result.Status != "FAILED" || result.ExitCode != 7 || result.Output != "bad" || result.streams == nil || result.streams.Stderr != "bad" || result.streams.Stdout != "" {
 		t.Fatal(result, err)
 	}
 	result, err = runCommandInWork(context.Background(), request, t.TempDir(), func() error { return errExecutor })
@@ -99,5 +99,29 @@ func TestCommandOutputAndExitRemainTruthful(t *testing.T) {
 	_, _ = output.Write([]byte(strings.Repeat("x", maximumCommandOutput+10)))
 	if len(output.data) != maximumCommandOutput || !output.truncated {
 		t.Fatal("output limit lost")
+	}
+}
+
+// TestExecutorCommandDeadlineCannotBeRaised verifies the executor rejects a changed initialization
+// or a direct command over its bound before opening the working directory.
+// TestExecutorCommandDeadlineCannotBeRaised проверяет отказ при смене срока инициализации или прямом
+// вызове сверх срока до открытия рабочей директории.
+func TestExecutorCommandDeadlineCannotBeRaised(t *testing.T) {
+	executor := commandExecutor{probe: func(context.Context) error { return nil }}
+	init := ExecutorRequest{Action: "INITIALIZE", Binding: strings.Repeat("a", 64), Commands: []string{"bash"}, CommandLimitSeconds: 2}
+	if _, err := executor.handle(t.Context(), init); err != nil {
+		t.Fatal(err)
+	}
+	init.CommandLimitSeconds = 0
+	if _, err := executor.handle(t.Context(), init); err == nil {
+		t.Fatal("deadline removed on repeated initialization")
+	}
+	run := ExecutorRequest{Action: "RUN", Binding: init.Binding, Directory: "work", Command: "bash", TimeoutSeconds: 3}
+	if _, err := executor.handle(t.Context(), run); err == nil || executor.closed {
+		t.Fatal("direct command passed deadline guard")
+	}
+	run.TimeoutSeconds, run.CommandLimitSeconds = 1, 5
+	if _, err := executor.handle(t.Context(), run); err == nil || executor.closed {
+		t.Fatal("command selected its own ceiling")
 	}
 }

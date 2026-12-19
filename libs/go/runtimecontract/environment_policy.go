@@ -49,6 +49,9 @@ const (
 	// RuntimeWebAccessFullPublic selects managed public-web access without per-domain rules.
 	// RuntimeWebAccessFullPublic выбирает управляемый публичный веб-доступ без правил отдельных доменов.
 	RuntimeWebAccessFullPublic = "FULL_PUBLIC"
+	// RuntimeWebAccessPublicReadOnly permits public reading without permitting methods that write.
+	// RuntimeWebAccessPublicReadOnly допускает чтение публичных адресов без методов записи.
+	RuntimeWebAccessPublicReadOnly = "PUBLIC_READ_ONLY"
 	// RuntimeWebProtocolHTTPS is the sole admitted protocol for web allowlist rules.
 	// RuntimeWebProtocolHTTPS — единственный допускаемый протокол доменных веб-правил.
 	RuntimeWebProtocolHTTPS = "HTTPS"
@@ -100,13 +103,28 @@ var reservedRuntimeVolumeNames = map[string]struct{}{
 // RuntimeResourcePolicy использует целые milli-CPU и MiB и необязательные меньшие квоты workspace,
 // сохраняя типизированный browser-контракт без неоднозначного разбора Kubernetes quantities.
 type RuntimeResourcePolicy struct {
-	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspace_limits,omitempty"`
-	CPURequestMilli            int64                   `json:"cpu_request_milli"`
-	CPULimitMilli              int64                   `json:"cpu_limit_milli"`
-	MemoryRequestMiB           int64                   `json:"memory_request_mib"`
-	MemoryLimitMiB             int64                   `json:"memory_limit_mib"`
-	EphemeralStorageRequestMiB int64                   `json:"ephemeral_storage_request_mib"`
-	EphemeralStorageLimitMiB   int64                   `json:"ephemeral_storage_limit_mib"`
+	ImagePullSeconds           *int64                       `json:"image_pull_seconds,omitempty"`
+	WorkspaceInitSeconds       *int64                       `json:"workspace_init_seconds,omitempty"`
+	ModelRequestSeconds        *int64                       `json:"model_request_seconds,omitempty"`
+	ToolSeconds                *int64                       `json:"tool_seconds,omitempty"`
+	CommandSeconds             *int64                       `json:"command_seconds,omitempty"`
+	StopSeconds                *int64                       `json:"stop_seconds,omitempty"`
+	CheckpointSeconds          *int64                       `json:"checkpoint_seconds,omitempty"`
+	ResultTransferSeconds      *int64                       `json:"result_transfer_seconds,omitempty"`
+	TerminalReportSeconds      *int64                       `json:"terminal_report_seconds,omitempty"`
+	ImagePreparationSeconds    *int64                       `json:"image_preparation_seconds,omitempty"`
+	PodStartupSeconds          *int64                       `json:"pod_startup_seconds,omitempty"`
+	TurnSeconds                *int64                       `json:"turn_seconds,omitempty"`
+	WorkspacePackages          *RuntimeWorkspacePackages    `json:"workspace_packages,omitempty"`
+	WorkspacePermissions       *RuntimeWorkspacePermissions `json:"workspace_permissions,omitempty"`
+	WorkspaceCommands          *RuntimeWorkspaceCommands    `json:"workspace_commands,omitempty"`
+	WorkspaceLimits            *RuntimeWorkspaceLimits      `json:"workspace_limits,omitempty"`
+	CPURequestMilli            int64                        `json:"cpu_request_milli"`
+	CPULimitMilli              int64                        `json:"cpu_limit_milli"`
+	MemoryRequestMiB           int64                        `json:"memory_request_mib"`
+	MemoryLimitMiB             int64                        `json:"memory_limit_mib"`
+	EphemeralStorageRequestMiB int64                        `json:"ephemeral_storage_request_mib"`
+	EphemeralStorageLimitMiB   int64                        `json:"ephemeral_storage_limit_mib"`
 }
 
 // RuntimeVolume describes only execution-scoped emptyDir storage; source names, host paths,
@@ -142,8 +160,9 @@ type RuntimeWebAccessRule struct {
 // RuntimeWebAccess selects one closed public-web mode and its mode-compatible domain rules.
 // RuntimeWebAccess выбирает один закрытый режим публичного веб-доступа и совместимые доменные правила.
 type RuntimeWebAccess struct {
-	Mode  string                 `json:"mode"`
-	Rules []RuntimeWebAccessRule `json:"rules"`
+	Mode            string                 `json:"mode"`
+	Rules           []RuntimeWebAccessRule `json:"rules"`
+	ExcludedDomains []string               `json:"excluded_domains,omitempty"`
 }
 
 // RuntimeNetworkPolicy combines mandatory deny-by-default service egress with optional managed web access.
@@ -228,6 +247,42 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 	if err := validateRuntimeResources(input.Resources); err != nil {
 		return RuntimeEnvironmentPolicy{}, err
 	}
+	if p := input.Resources.WorkspacePermissions; p != nil {
+		if !input.ManagedWorkspace {
+			return RuntimeEnvironmentPolicy{}, errors.New("workspace permissions require a managed workspace")
+		}
+		permissions := *p
+		input.Resources.WorkspacePermissions = &permissions
+	}
+	packages, err := normalizedWorkspacePackages(input.Resources.WorkspacePackages, input.ManagedWorkspace)
+	if err != nil {
+		return RuntimeEnvironmentPolicy{}, err
+	}
+	input.Resources.WorkspacePackages = packages
+	commands, err := normalizedWorkspaceCommands(input.Resources.WorkspaceCommands, input.ManagedWorkspace)
+	if err != nil {
+		return RuntimeEnvironmentPolicy{}, err
+	}
+	input.Resources.WorkspaceCommands = commands
+	for _, bound := range []**int64{
+		&input.Resources.ImagePreparationSeconds,
+		&input.Resources.PodStartupSeconds,
+		&input.Resources.TurnSeconds,
+		&input.Resources.ImagePullSeconds,
+		&input.Resources.WorkspaceInitSeconds,
+		&input.Resources.ModelRequestSeconds,
+		&input.Resources.ToolSeconds,
+		&input.Resources.CommandSeconds,
+		&input.Resources.StopSeconds,
+		&input.Resources.CheckpointSeconds,
+		&input.Resources.ResultTransferSeconds,
+		&input.Resources.TerminalReportSeconds,
+	} {
+		if *bound != nil {
+			seconds := **bound
+			*bound = &seconds
+		}
+	}
 	if input.Resources.WorkspaceLimits != nil {
 		if err := input.Resources.WorkspaceLimits.Validate(); err != nil {
 			return RuntimeEnvironmentPolicy{}, err
@@ -248,6 +303,10 @@ func NormalizeRuntimeEnvironmentPolicy(input RuntimeEnvironmentPolicy) (RuntimeE
 		return RuntimeEnvironmentPolicy{}, err
 	}
 	network := RuntimeNetworkPolicy{DenyByDefault: input.Network.DenyByDefault, Egress: append([]RuntimeNetworkEgress{}, input.Network.Egress...), WebAccess: RuntimeWebAccess{Mode: input.Network.WebAccess.Mode, Rules: append([]RuntimeWebAccessRule{}, input.Network.WebAccess.Rules...)}}
+	for _, domain := range input.Network.WebAccess.ExcludedDomains {
+		network.WebAccess.ExcludedDomains = append(network.WebAccess.ExcludedDomains, strings.ToLower(strings.TrimSpace(domain)))
+	}
+	sort.Strings(network.WebAccess.ExcludedDomains)
 	if network.WebAccess.Mode == "" {
 		network.WebAccess.Mode = RuntimeWebAccessNone
 	}
@@ -425,10 +484,19 @@ func RuntimeNetworkPolicyName(leaseRef string) string {
 	return runtimeResourceName("runtime-net-", leaseRef)
 }
 
+// ValidResourceTimeouts rejects explicit zeroes while preserving absent bounds for existing policies.
+// ValidResourceTimeouts отклоняет явные нули, сохраняя отсутствие ограничений в прежних политиках.
+func ValidResourceTimeouts(preparation, startup, turn *int64) bool {
+	return (preparation == nil || *preparation >= 30 && *preparation <= MaximumRuntimeStageSeconds) &&
+		(startup == nil || *startup >= 10 && *startup <= 300) &&
+		(turn == nil || *turn >= 60 && *turn <= MaximumRuntimeStageSeconds)
+}
+
 // validateRuntimeResources enforces fixed CPU, memory, and storage admission bounds with limits at least requests.
 // validateRuntimeResources проверяет фиксированные пределы CPU, памяти и диска и требует limits не ниже requests.
 func validateRuntimeResources(value RuntimeResourcePolicy) error {
-	if value.CPURequestMilli < 100 || value.CPURequestMilli > 8000 || value.CPULimitMilli < value.CPURequestMilli || value.CPULimitMilli > 16000 ||
+	if !value.ValidTimeouts() ||
+		value.CPURequestMilli < 100 || value.CPURequestMilli > 8000 || value.CPULimitMilli < value.CPURequestMilli || value.CPULimitMilli > 16000 ||
 		value.MemoryRequestMiB < 128 || value.MemoryRequestMiB > 32768 || value.MemoryLimitMiB < value.MemoryRequestMiB || value.MemoryLimitMiB > 65536 ||
 		value.EphemeralStorageRequestMiB < 256 || value.EphemeralStorageRequestMiB > 20480 ||
 		value.EphemeralStorageLimitMiB < value.EphemeralStorageRequestMiB || value.EphemeralStorageLimitMiB > 102400 {
@@ -486,10 +554,18 @@ func validateRuntimeNetwork(value RuntimeNetworkPolicy) error {
 // validateRuntimeWebAccess checks mode-compatible rule counts, scoped domains, HTTPS/443, and exact method subsets.
 // validateRuntimeWebAccess проверяет число правил режима, доменные шаблоны, HTTPS/443 и точные подмножества методов.
 func validateRuntimeWebAccess(value RuntimeWebAccess) error {
-	if !containsString([]string{RuntimeWebAccessNone, RuntimeWebAccessAllowlistReadOnly, RuntimeWebAccessAllowlistFull, RuntimeWebAccessFullPublic}, value.Mode) {
+	if !containsString([]string{RuntimeWebAccessNone, RuntimeWebAccessAllowlistReadOnly, RuntimeWebAccessAllowlistFull, RuntimeWebAccessFullPublic, RuntimeWebAccessPublicReadOnly}, value.Mode) {
 		return errors.New("runtime web access mode is invalid")
 	}
-	if value.Mode == RuntimeWebAccessNone || value.Mode == RuntimeWebAccessFullPublic {
+	if len(value.ExcludedDomains) > 64 || (len(value.ExcludedDomains) > 0 && !value.isPublic()) {
+		return errors.New("runtime web exclusions are invalid for selected mode")
+	}
+	for idx, domain := range value.ExcludedDomains {
+		if !validRuntimeDomainPattern(domain) || (idx > 0 && value.ExcludedDomains[idx-1] >= domain) {
+			return errors.New("runtime web domain exclusion is invalid")
+		}
+	}
+	if value.Mode == RuntimeWebAccessNone || value.isPublic() {
 		if len(value.Rules) != 0 {
 			return errors.New("runtime web access rules are invalid for selected mode")
 		}
@@ -522,7 +598,7 @@ func validateRuntimeWebAccess(value RuntimeWebAccess) error {
 // runtimeWebAccessMethods returns a fresh closed method set, narrowing read-only mode to GET/HEAD/OPTIONS.
 // runtimeWebAccessMethods возвращает новый закрытый набор методов, сужая режим чтения до GET/HEAD/OPTIONS.
 func runtimeWebAccessMethods(mode string) []string {
-	if mode == RuntimeWebAccessAllowlistReadOnly {
+	if mode == RuntimeWebAccessAllowlistReadOnly || mode == RuntimeWebAccessPublicReadOnly {
 		return []string{RuntimeHTTPMethodGet, RuntimeHTTPMethodHead, RuntimeHTTPMethodOptions}
 	}
 	return []string{RuntimeHTTPMethodDelete, RuntimeHTTPMethodGet, RuntimeHTTPMethodHead, RuntimeHTTPMethodOptions, RuntimeHTTPMethodPatch, RuntimeHTTPMethodPost, RuntimeHTTPMethodPut}
@@ -563,8 +639,36 @@ func digestRuntimeResources(value RuntimeResourcePolicy) string {
 	parts := []string{"resources-v1", strconv.FormatInt(value.CPURequestMilli, 10), strconv.FormatInt(value.CPULimitMilli, 10),
 		strconv.FormatInt(value.MemoryRequestMiB, 10), strconv.FormatInt(value.MemoryLimitMiB, 10),
 		strconv.FormatInt(value.EphemeralStorageRequestMiB, 10), strconv.FormatInt(value.EphemeralStorageLimitMiB, 10)}
+	if value.ImagePreparationSeconds != nil {
+		parts = append(parts, "image-preparation-seconds-v1", strconv.FormatInt(*value.ImagePreparationSeconds, 10))
+	}
+	if value.PodStartupSeconds != nil {
+		parts = append(parts, "pod-startup-seconds-v1", strconv.FormatInt(*value.PodStartupSeconds, 10))
+	}
+	if value.TurnSeconds != nil {
+		parts = append(parts, "turn-seconds-v1", strconv.FormatInt(*value.TurnSeconds, 10))
+	}
+	for _, bound := range value.stageTimeouts() {
+		if bound.seconds != nil {
+			parts = append(parts, bound.key, strconv.FormatInt(*bound.seconds, 10))
+		}
+	}
 	if value.WorkspaceLimits != nil {
 		parts = append(parts, "workspace-limits-v1", strconv.FormatInt(value.WorkspaceLimits.MaxBytes, 10), strconv.FormatInt(value.WorkspaceLimits.MaxFiles, 10))
+		if l := value.WorkspaceLimits; l.ResultCount != 0 || l.ResultFileBytes != 0 || l.ResultTotalBytes != 0 || l.ResultExtensions != "" {
+			parts = append(parts, "result-limits-v1", strconv.FormatInt(l.ResultCount, 10), strconv.FormatInt(l.ResultFileBytes, 10), strconv.FormatInt(l.ResultTotalBytes, 10), l.ResultExtensions)
+		}
+	}
+	if p := value.WorkspacePackages; p != nil {
+		parts = append(parts, "workspace-packages-v1", p.Mode, p.PythonIndexURL, p.NodeRegistryURL, strconv.Itoa(len(p.ArtifactDomains)))
+		parts = append(parts, p.ArtifactDomains...)
+	}
+	if p := value.WorkspacePermissions; p != nil {
+		parts = append(parts, "workspace-permissions-v1", strconv.FormatBool(p.Read), strconv.FormatBool(p.Create), strconv.FormatBool(p.Update), strconv.FormatBool(p.Remove), strconv.FormatBool(p.PublishFiles), strconv.FormatBool(p.PublishFolders))
+	}
+	if commands := value.WorkspaceCommands; commands != nil {
+		parts = append(parts, "workspace-commands-v1", commands.Mode)
+		parts = append(parts, commands.DeniedCommands...)
 	}
 	return digestParts(parts...)
 }
@@ -587,6 +691,9 @@ func digestRuntimeNetwork(value RuntimeNetworkPolicy) string {
 		parts = append(parts, item.Destination, item.Protocol, strconv.FormatInt(int64(item.Port), 10))
 	}
 	parts = append(parts, value.WebAccess.Mode)
+	for _, domain := range value.WebAccess.ExcludedDomains {
+		parts = append(parts, "exclude", domain)
+	}
 	for _, rule := range value.WebAccess.Rules {
 		parts = append(parts, rule.DomainPattern, rule.Protocol, strconv.FormatInt(int64(rule.Port), 10))
 		parts = append(parts, rule.HTTPMethods...)

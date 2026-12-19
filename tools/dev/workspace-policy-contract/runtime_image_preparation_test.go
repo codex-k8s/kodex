@@ -28,7 +28,16 @@ func TestRuntimeImagePreparationAdmission(t *testing.T) {
 			t.Fatal("exact credential-free two-image fixture rejected")
 		}
 	}
+	for _, seconds := range []int{30, 1800, 1801, 2 * 24 * 60 * 60, 7 * 24 * 60 * 60} {
+		input := runtimeClone(t, valid)
+		input["object"].(map[string]any)["spec"].(map[string]any)["activeDeadlineSeconds"] = seconds
+		if !runtimeAccepted(rules[0], input) || !runtimeAccepted(rules[1], input) {
+			t.Fatal("allowed preparation budget rejected")
+		}
+	}
 	mutations := map[string]func(map[string]any, map[string]any, map[string]any){
+		"excess-budget": func(_, spec, _ map[string]any) { spec["activeDeadlineSeconds"] = 7*24*60*60 + 1 },
+		"short-budget":  func(_, spec, _ map[string]any) { spec["activeDeadlineSeconds"] = 29 },
 		"wrong-caller": func(input, _, _ map[string]any) {
 			input["request"] = map[string]any{"userInfo": map[string]any{"username": "system:serviceaccount:kodex-runtime:agent-runner"}}
 		},

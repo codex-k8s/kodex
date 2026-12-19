@@ -68,6 +68,7 @@ type Administration struct {
 	ReleaseUpdate        *ReleaseUpdate
 	Maintenance          *MaintenanceState
 	ArtifactScanning     *entity.ArtifactScanningSettings
+	FileLimits           *entity.FileLimits
 }
 
 // MaintenanceState contains the versioned installation admission and a snapshot of run counts while closed.
@@ -143,6 +144,15 @@ type ArtifactDownload struct {
 	Artifact entity.Artifact
 	Reader   io.ReadCloser
 	GrantRef string
+}
+
+// DeliveryArtifactTransfer carries an open immutable revision and a fresh authorization check for completion.
+// DeliveryArtifactTransfer передаёт открытую ревизию и повторную проверку права перед завершением потока.
+type DeliveryArtifactTransfer struct {
+	ArtifactDownload
+	// Confirm reopens the authorization transaction after the last byte, without reading storage twice.
+	// Confirm заново проверяет полномочия после последнего байта без повторного чтения объекта.
+	Confirm func(context.Context) error
 }
 
 // ProofPrincipalInput carries an already authenticated external subject/session context or stable
@@ -973,6 +983,9 @@ type Repository interface {
 	// CancelWorkMessage requests cancellation under the message author's expected version.
 	// CancelWorkMessage запрашивает отмену от автора с ожидаемой версией.
 	CancelWorkMessage(context.Context, value.Principal, value.Mutation, string, string) (entity.WorkMessage, error)
+	// OpenSessionDeliveryArtifact binds a streamed revision to one exact active recipient and lease.
+	// OpenSessionDeliveryArtifact связывает поток ревизии с одним активным получателем и его арендой.
+	OpenSessionDeliveryArtifact(context.Context, value.Principal, command.LeaseInput, runtimecontract.SessionDeliveryArtifactBinding) (DeliveryArtifactTransfer, error)
 	// ClaimSessionDelivery resolves a pending recipient only under the exact live execution lease.
 	// ClaimSessionDelivery разрешает адресата только по точной действующей аренде исполнения.
 	ClaimSessionDelivery(context.Context, value.Principal, command.LeaseInput) (*runtimecontract.SessionDeliveryIntent, error)
@@ -1218,6 +1231,15 @@ type Repository interface {
 	// это не команда ремонта инфраструктуры или полное live-доказательство готовности.
 	GetAdministration(context.Context, value.Principal) (Administration, error)
 
+	// ListSearchServices reads readiness for the administrator of this installation.
+	// ListSearchServices читает готовность служб для администратора этой установки.
+	ListSearchServices(context.Context, value.Principal) ([]entity.SearchServiceStatus, error)
+	// SetSearchService admits one conditional change and returns a fresh observation.
+	// SetSearchService допускает одно условное изменение и возвращает свежее наблюдение.
+	SetSearchService(context.Context, value.Principal, value.Mutation, entity.SearchServiceChange) (entity.SearchServiceStatus, error)
+	// SetFileLimits updates the installation file policy using the verified caller and expected version.
+	// SetFileLimits обновляет лимиты установки от имени проверенного субъекта с учётом ожидаемой версии.
+	SetFileLimits(context.Context, value.Principal, value.Mutation, entity.FileLimits) (entity.FileLimits, error)
 	// UpdateArtifactScanning saves settings as the authorized installation administrator.
 	// UpdateArtifactScanning сохраняет настройки от администратора установки.
 	UpdateArtifactScanning(context.Context, value.Principal, value.Mutation, entity.ArtifactScanningSpec) (entity.ArtifactScanningSettings, error)

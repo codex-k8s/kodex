@@ -32,7 +32,7 @@ import {
   sessionResumeTimeoutMs,
 } from "@/features/realtime/store";
 
-type SocketListener = (event: { data?: string }) => void;
+type SocketListener = (event: { data?: string; code?: number }) => void;
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -70,10 +70,17 @@ class FakeWebSocket {
   }
 
   close(code = 1000, reason = ""): void {
+    if (code !== 1000 && (code < 3000 || code > 4999))
+      throw new DOMException("Недопустимый код закрытия", "InvalidAccessError");
+    this.receiveClose(code, reason);
+  }
+
+  receiveClose(code: number, reason: string): void {
     this.closeCode = code;
     this.closeReason = reason;
     this.readyState = FakeWebSocket.CLOSED;
-    this.emit("close");
+    for (const listener of this.listeners.get("close") ?? [])
+      listener({ code });
   }
 
   emit(type: string, data?: string): void {
@@ -921,7 +928,7 @@ describe("browser-session realtime multiplexer", () => {
       await flushProcessing();
 
       if (mode === "live-invalid") {
-        expect(socket.closeCode).toBe(1002);
+        expect(socket.closeCode).toBe(4002);
         expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
         expect(store.state.run_realtime01?.state).not.toBe("live");
         expect(platform.graphs.run_realtime01?.sequence).toBe(1);
@@ -942,6 +949,90 @@ describe("browser-session realtime multiplexer", () => {
       store.closeAll();
     },
   );
+
+  it.each([1006, 1011, 1012, 1013])(
+    "переходит на редкое восстановление после разрыва %i без повторной отправки действий",
+    async (code) => {
+      const store = useRealtimeStore();
+      store.openPlatform();
+      await flushProcessing();
+      for (let index = 0; index <= 6; index++) {
+        const socket = socketAt(index);
+        socket.open();
+        socket.receiveClose(code, "CONNECTION_LOST");
+        if (index < 6) {
+          runScheduled(Math.min(10_000, 1000 * 2 ** index));
+          await flushProcessing();
+        }
+      }
+      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+        gatewayRecoveryIntervalMs,
+      ]);
+      runScheduled(gatewayRecoveryIntervalMs);
+      await flushProcessing();
+      const recovered = socketAt(7);
+      recovered.open();
+      expect(recovered.sent).toHaveLength(1);
+      expect(resumeRequest(recovered)).toMatchObject({
+        type: "SESSION_RESUME",
+        platformSnapshotRequired: true,
+      });
+      store.closeAll();
+      expect(scheduled.size).toBe(0);
+    },
+  );
+
+  it("выдерживает Retry-After билета при подписке и восстанавливается после серии ограничений", async () => {
+    const store = useRealtimeStore();
+    const limited = new AppProblem({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 7,
+    });
+    ticketApi.requestRealtimeTicket.mockRejectedValue(limited);
+    store.openPlatform();
+    await flushProcessing();
+    store.openRun("run_realtime01");
+    windowEvents.get("online")?.();
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    for (const delay of [7000, 7000, 7000, 8000, 10000, 10000]) {
+      runScheduled(delay);
+      await flushProcessing();
+    }
+    ticketApi.requestRealtimeTicket.mockResolvedValue("t".repeat(43));
+    runScheduled(gatewayRecoveryIntervalMs);
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const restored = socketAt(0);
+    restored.open();
+    expect(resumeRequest(restored)).toMatchObject({ type: "SESSION_RESUME" });
+    store.closeAll();
+    expect(scheduled.size).toBe(0);
+  });
+
+  it("возвращается после долгого отсутствия сети по событию online", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    for (let i = 0; i < 7 && scheduled.size; i++) {
+      runScheduled();
+      await flushProcessing();
+    }
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    vi.stubGlobal("navigator", { onLine: true });
+    windowEvents.get("online")?.();
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const restored = socketAt(0);
+    restored.open();
+    expect(resumeRequest(restored)).toMatchObject({ type: "SESSION_RESUME" });
+    store.closeAll();
+    expect(scheduled.size).toBe(0);
+  });
 
   it.each(["socket-open", "platform-only", "session-only", "invalid-session"])(
     "не сбрасывает шесть последовательных retry при неполном resume: %s",
@@ -989,7 +1080,7 @@ describe("browser-session realtime multiplexer", () => {
         await flushProcessing();
         if (partial === "invalid-session") {
           expect(socket.closeReason).toBe("INVALID_SESSION_READY");
-          expect(socket.closeCode).toBe(1002);
+          expect(socket.closeCode).toBe(4002);
         } else {
           runScheduled(sessionResumeTimeoutMs);
           expect(socket.closeReason).toBe("SESSION_RESUME_TIMEOUT");
@@ -1063,7 +1154,7 @@ describe("browser-session realtime multiplexer", () => {
       });
       await flushProcessing();
 
-      first.close(1006, "CONNECTION_LOST");
+      first.receiveClose(1006, "CONNECTION_LOST");
       if (gatewayOutage) {
         ticketApi.requestRealtimeTicket.mockRejectedValue(
           new AppProblem({
@@ -1145,7 +1236,7 @@ describe("browser-session realtime multiplexer", () => {
     });
     await flushProcessing();
 
-    expect(socket.closeCode).toBe(1002);
+    expect(socket.closeCode).toBe(4002);
     expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
     store.closeAll();
   });
@@ -1258,7 +1349,7 @@ describe("browser-session realtime multiplexer", () => {
       });
       await flushProcessing();
       expect(speech).not.toHaveBeenCalled();
-      expect(socket.closeCode).toBe(1002);
+      expect(socket.closeCode).toBe(4002);
       expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
       store.closeAll();
     },
@@ -1281,7 +1372,7 @@ describe("browser-session realtime multiplexer", () => {
       snapshot: { catalog: { projects: [], page: {} } },
     });
     await flushProcessing();
-    first.close(1006, "CONNECTION_LOST");
+    first.receiveClose(1006, "CONNECTION_LOST");
     runScheduled();
     await flushProcessing();
     const second = socketAt(1);
@@ -1316,7 +1407,7 @@ describe("browser-session realtime multiplexer", () => {
       retryable: true,
     });
     await flushProcessing();
-    first.close(1006, "CONNECTION_LOST");
+    first.receiveClose(1006, "CONNECTION_LOST");
     runScheduled();
     await flushProcessing();
     const second = socketAt(1);
@@ -1558,6 +1649,71 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it.each(["ready", "unavailable"])(
+    "отделяет повторное открытие того же чата от старой подписки до SESSION_READY (%s)",
+    async (outcome) => {
+      const store = useRealtimeStore();
+      const ref = "run_realtime01";
+      store.openPlatform();
+      store.openRun(ref);
+      await flushProcessing();
+      const socket = socketAt(0);
+      socket.open();
+      store.closeRun(ref);
+      store.openRun(ref);
+      const current = sent(socket, 2).requestRef;
+      expect(current).not.toBe(requestRef(socket));
+      socket.message({
+        type: "PLATFORM_READY",
+        requestRef: requestRef(socket),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+        availableKinds: [],
+      });
+      if (outcome === "ready") {
+        socket.message(runSnapshot(socket, ref, 1));
+        socket.message(
+          runEnvelope(socket, ref, { type: "RUN_READY", cursor: 1 }),
+        );
+      } else {
+        socket.message(
+          runEnvelope(socket, ref, {
+            type: "STREAM_PROBLEM",
+            code: "RUN_UNAVAILABLE",
+            title: "Снимок недоступен",
+            retryable: true,
+            cursor: 0,
+          }),
+        );
+      }
+      socket.message({
+        type: "SESSION_READY",
+        requestRef: requestRef(socket),
+        streams: [
+          { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 },
+          ...(outcome === "ready"
+            ? [{ streamKind: "RUN", streamRef: ref, cursor: 1 }]
+            : []),
+        ],
+      });
+      await flushProcessing();
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+      expect(store.state[ref]?.state).toBe("recovering");
+      socket.message({ ...runSnapshot(socket, ref, 2), requestRef: current });
+      socket.message(
+        runEnvelope(socket, ref, {
+          type: "RUN_READY",
+          requestRef: current,
+          cursor: 2,
+        }),
+      );
+      await flushProcessing();
+      expect(store.state[ref]?.state).toBe("live");
+      store.closeAll();
+    },
+  );
+
   it("восстанавливает platform cursor и все активные run cursors", async () => {
     const store = useRealtimeStore();
     store.openPlatform();
@@ -1599,7 +1755,7 @@ describe("browser-session realtime multiplexer", () => {
     first.message(runSnapshot(first, "run_realtime02", 4));
     await flushProcessing();
 
-    first.close(1006, "CONNECTION_LOST");
+    first.receiveClose(1006, "CONNECTION_LOST");
     expect(scheduled.size).toBe(1);
     runScheduled();
     await flushProcessing();
@@ -1830,7 +1986,7 @@ describe("browser-session realtime multiplexer", () => {
       expect(previous).toBeDefined();
 
       if (transition === "socket-close") {
-        first.close(1006, "CONNECTION_LOST");
+        first.receiveClose(1006, "CONNECTION_LOST");
         runScheduled(1_000);
       } else if (transition === "document-suspend") {
         windowEvents.get("kodex:document-requests-suspended")?.();
@@ -2084,7 +2240,7 @@ describe("browser-session realtime multiplexer", () => {
     );
     await flushProcessing();
 
-    expect(socket.closeCode).toBe(1002);
+    expect(socket.closeCode).toBe(4002);
     expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
     expect(usePlatformStore().loadRun).not.toHaveBeenCalled();
     store.closeAll();
@@ -2128,7 +2284,7 @@ describe("browser-session realtime multiplexer", () => {
     });
     await flushProcessing();
 
-    expect(socket.closeCode).toBe(1002);
+    expect(socket.closeCode).toBe(4002);
     expect(socket.closeReason).toBe("INVALID_SESSION_READY");
     store.closeAll();
   });

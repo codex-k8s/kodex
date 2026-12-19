@@ -1,3 +1,4 @@
+import { canonicalEncoding, unicodeEncoding } from "./preview-encoding";
 import { unzipSync } from "fflate";
 
 export const maximumDocumentPreviewBytes = 16 * 1024 * 1024;
@@ -6,6 +7,13 @@ const wordNamespace =
 export const documentPreviewKinds = new Map([
   ["application/pdf", "pdf"],
   ["application/msword", "doc"],
+  ["application/vnd.oasis.opendocument.text", "odt"],
+  ["application/vnd.oasis.opendocument.spreadsheet", "spreadsheet"],
+  ["application/vnd.ms-powerpoint", "ppt"],
+  [
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "pptx",
+  ],
   [
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "docx",
@@ -16,7 +24,8 @@ export const documentPreviewKinds = new Map([
     "spreadsheet",
   ],
 ] as const);
-export type DocumentPreviewKind = "pdf" | "doc" | "docx" | "spreadsheet";
+export type OfficePdfKind = "doc" | "docx" | "ppt" | "pptx";
+export type DocumentPreviewKind = "pdf" | "odt" | OfficePdfKind | "spreadsheet";
 export function documentPreviewKind(
   mediaType: string,
 ): DocumentPreviewKind | undefined {
@@ -25,8 +34,8 @@ export function documentPreviewKind(
   );
 }
 
-// Preview text uses saved page breaks where available. Pages that have no saved
-// layout are divided by a fixed text budget rather than loading fonts or links.
+// Без сохранённой разметки приблизительно делим текст на страницы.
+const pageSize = 52 * 90;
 export function paginateWordText(text: string): string[] {
   const savedPages = text
     .split("\f")
@@ -35,7 +44,6 @@ export function paginateWordText(text: string): string[] {
   if (savedPages.length > 1) return savedPages;
   const pages: string[] = [];
   let remainder = savedPages[0] ?? "";
-  const pageSize = 52 * 90;
   while (remainder.length > pageSize) {
     const threshold = pageSize / 2;
     const paragraph = remainder.lastIndexOf("\n", pageSize);
@@ -52,51 +60,254 @@ export function paginateWordText(text: string): string[] {
   return [...pages, remainder];
 }
 
-export function readDocxPages(bytes: Uint8Array): string[] {
-  const name = "word/document.xml";
+export interface WordSpan {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+export type WordBlock =
+  | { kind: "paragraph"; spans: WordSpan[] }
+  | { kind: "table"; rows: WordSpan[][][] };
+
+export function readDocxPages(bytes: Uint8Array): WordBlock[][] {
+  return docxPagesFromXml(readOfficeXml(bytes, "word/document.xml"));
+}
+
+function readOfficeXml(bytes: Uint8Array, name: string): XMLDocument {
   const entry = unzipSync(bytes, {
     filter: (file) =>
       file.name === name && file.originalSize <= maximumDocumentPreviewBytes,
   })[name];
   if (!entry) throw new Error("Document body unavailable");
-  const text = new TextDecoder().decode(entry);
+  const declaration = new TextDecoder("ascii").decode(entry.subarray(0, 200));
+  const declared = canonicalEncoding(
+    /^<\?xml[^>]+encoding=["']([^"']+)/i.exec(declaration)?.[1],
+  );
+  const encoding =
+    unicodeEncoding(entry, declared) ??
+    (entry[0] === 0 && entry[1] === 60
+      ? "utf-16be"
+      : entry[0] === 60 && entry[1] === 0
+        ? "utf-16le"
+        : "utf-8");
+  return parseDocumentXml(
+    new TextDecoder(encoding, { fatal: true }).decode(entry),
+  );
+}
+
+export function parseDocumentXml(text: string): XMLDocument {
   if (/<!DOCTYPE|<!ENTITY/i.test(text))
     throw new Error("Unsupported document declaration");
   const document = new DOMParser().parseFromString(text, "application/xml");
-  const body = document.getElementsByTagNameNS(wordNamespace, "body")[0];
-  if (document.doctype || !body) throw new Error("Invalid document body");
-  let content = "";
-  for (const element of body.getElementsByTagNameNS(wordNamespace, "*")) {
+  if (document.doctype || document.querySelector("parsererror"))
+    throw new Error("Invalid document XML");
+  return document;
+}
+
+function wordPropertyEnabled(element: Element): boolean {
+  return !["0", "false", "off", "none"].includes(
+    element.getAttributeNS(wordNamespace, "val") ?? "",
+  );
+}
+
+// Переносим только текст и явно разрешённые признаки оформления. Отношения
+// документа, ссылки, макросы и произвольная разметка в DOM не попадают.
+function paragraphSpans(paragraph: Element): WordSpan[] {
+  const spans: WordSpan[] = [];
+  let format: Omit<WordSpan, "text"> = {};
+  for (const element of paragraph.getElementsByTagNameNS(wordNamespace, "*")) {
     switch (element.localName) {
-      case "p":
-        content += "\n";
+      case "r":
+        format = {};
+        break;
+      case "b":
+        format.bold = wordPropertyEnabled(element);
+        break;
+      case "i":
+        format.italic = wordPropertyEnabled(element);
+        break;
+      case "u":
+        format.underline = wordPropertyEnabled(element);
         break;
       case "t":
-        content += element.textContent;
+        if (element.childElementCount)
+          throw new Error("Unexpected Word text element");
+        spans.push({ ...format, text: element.textContent });
         break;
       case "tab":
-        content += "\t";
+        spans.push({ text: "\t" });
         break;
       case "lastRenderedPageBreak":
-        content += "\f";
-        break;
       case "pageBreakBefore":
-        if (
-          !["0", "false", "off"].includes(
-            element.getAttributeNS(wordNamespace, "val") ?? "",
-          )
-        )
-          content += "\f";
+        if (wordPropertyEnabled(element)) spans.push({ text: "\f" });
         break;
       case "br":
-        content +=
-          element.getAttributeNS(wordNamespace, "type") === "page"
-            ? "\f"
-            : "\n";
+        spans.push({
+          text:
+            element.getAttributeNS(wordNamespace, "type") === "page"
+              ? "\f"
+              : "\n",
+        });
         break;
     }
   }
-  return paginateWordText(content);
+  return spans;
+}
+
+function wordAncestor(element: Element, name: string): Element | undefined {
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    if (parent.namespaceURI === wordNamespace && parent.localName === name)
+      return parent;
+  }
+}
+
+export function docxPagesFromXml(document: XMLDocument): WordBlock[][] {
+  const body = document.getElementsByTagNameNS(wordNamespace, "body")[0];
+  if (!body) throw new Error("Invalid document body");
+  const pages: WordBlock[][] = [];
+  let page: WordBlock[] = [];
+  let rows: WordSpan[][][] = [];
+  let row: WordSpan[][] = [];
+  let cell: WordSpan[] = [];
+  let currentTable: Element | undefined;
+  let currentRow: Element | undefined;
+  let currentCell: Element | undefined;
+  const next = () => {
+    if (page.length) pages.push(page);
+    page = [];
+    currentTable = currentRow = currentCell = undefined;
+  };
+  for (const paragraph of body.getElementsByTagNameNS(wordNamespace, "p")) {
+    if (wordAncestor(paragraph, "p")) continue;
+    const table = wordAncestor(paragraph, "tbl");
+    const tr = wordAncestor(paragraph, "tr");
+    const tc = wordAncestor(paragraph, "tc");
+    let spans: WordSpan[] | undefined;
+    const content = paragraphSpans(paragraph);
+    if (!content.length && tc) content.push({ text: "" });
+    for (const span of content) {
+      if (span.text === "\f") {
+        next();
+        spans = undefined;
+        continue;
+      }
+      if (!spans && table && tr && tc) {
+        if (currentTable !== table) {
+          currentTable = table;
+          rows = [];
+          page.push({ kind: "table", rows });
+        }
+        if (currentRow !== tr) {
+          currentRow = tr;
+          row = [];
+          rows.push(row);
+        }
+        if (currentCell !== tc) {
+          currentCell = tc;
+          cell = [];
+          row.push(cell);
+        } else if (cell.length) cell.push({ text: "\n" });
+        spans = cell;
+      }
+      if (!spans) {
+        spans = [];
+        page.push({ kind: "paragraph", spans });
+      }
+      spans.push(span);
+    }
+  }
+  next();
+  return splitLongDocument(pages);
+}
+
+function splitLongDocument(pages: WordBlock[][]): WordBlock[][] {
+  if (pages.length !== 1 || !pages[0]) return pages;
+  // Если Word не сохранил разрывы, переносим целые абзацы и таблицы.
+  const chunks: WordBlock[][] = [];
+  let length = 0;
+  let chunk: WordBlock[] = [];
+  for (const block of pages[0]) {
+    const spans = block.kind === "table" ? block.rows.flat(2) : block.spans;
+    const size = spans.reduce((total, span) => total + span.text.length, 1);
+    if (chunk.length && length + size > pageSize) {
+      chunks.push(chunk);
+      chunk = [];
+      length = 0;
+    }
+    length += size;
+    chunk.push(block);
+  }
+  return [...chunks, chunk];
+}
+
+// Для OpenDocument читаем только текстовую часть архива. Внешние ссылки,
+// объекты, обработчики и стили документа в DOM приложения не попадают.
+export function readOdtPages(bytes: Uint8Array): WordBlock[][] {
+  const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+  const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+  const tables = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
+  const document = readOfficeXml(bytes, "content.xml");
+  const body = document.getElementsByTagNameNS(office, "body")[0];
+  const root = body?.getElementsByTagNameNS(office, "text")[0];
+  if (!root) throw new Error("Missing OpenDocument text");
+  const page: WordBlock[] = [];
+  let budget = maximumDocumentPreviewBytes;
+  let rows: WordSpan[][][] | undefined;
+  let row: WordSpan[][] | undefined;
+  let cell: WordSpan[] | undefined;
+  let paragraph: WordSpan[] | undefined;
+  function visit(node: Node, depth: number) {
+    if (depth > 128) throw new Error("Document nesting limit exceeded");
+    if (node.nodeType === 3 || node.nodeType === 4) {
+      if (paragraph && node.nodeValue) paragraph.push({ text: node.nodeValue });
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const element = node as Element;
+    const tag = element.localName;
+    const ns = element.namespaceURI;
+    if (ns === office && tag !== "text") return;
+    const outer = { rows, row, cell, paragraph };
+    if (ns === tables) {
+      if (tag === "table") {
+        rows = [];
+        row = cell = paragraph = undefined;
+        page.push({ kind: "table", rows });
+      } else if (tag === "table-row" && rows) {
+        row = [];
+        rows.push(row);
+      } else if (tag === "table-cell" && row) {
+        cell = [];
+        row.push(cell);
+      }
+    } else if (ns === text) {
+      if (tag === "h" || tag === "p") {
+        if (cell) {
+          if (cell.length) cell.push({ text: "\n" });
+          paragraph = cell;
+        } else {
+          paragraph = [];
+          page.push({ kind: "paragraph", spans: paragraph });
+        }
+      } else if (tag === "s" && paragraph) {
+        const spaces = Number(element.getAttributeNS(text, "c") ?? 1);
+        if (!Number.isSafeInteger(spaces) || spaces <= 0 || spaces > budget)
+          throw new Error("Invalid OpenDocument space count");
+        budget -= spaces;
+        paragraph.push({ text: " ".repeat(spaces) });
+      } else if (tag === "line-break" || tag === "tab")
+        paragraph?.push({ text: tag === "tab" ? "\t" : "\n" });
+    }
+    for (const child of element.childNodes) visit(child, depth + 1);
+    ({ rows, row, cell, paragraph } = outer);
+  }
+  visit(root, 0);
+  return splitLongDocument(page.length ? [page] : []);
 }
 
 interface CompoundFile {
@@ -257,7 +468,10 @@ function insertWordParagraphBreaks(
 
 // Read only the main story from the Word 97+ text piece table (MS-DOC 2.4.1).
 // The preview never opens hyperlinks, fields, embedded objects or VBA streams.
-export function readBinaryWordText(container: CompoundFile): string {
+export function readBinaryWordText(
+  container: CompoundFile,
+  encoding?: string,
+): string {
   const root = container.FullPaths[0];
   if (root === undefined) throw new Error("Word stream missing");
   const getStream = (name: string) => {
@@ -295,7 +509,11 @@ export function readBinaryWordText(container: CompoundFile): string {
   const text: string[] = [];
   const pieces: WordTextPiece[] = [];
   const unicode = new TextDecoder("utf-16le");
-  const singleByte = new TextDecoder("windows-1252");
+  const language = word.getUint16(6, true) & 0x3ff;
+  const cyrillic = [2, 25, 34, 35, 47, 63, 64, 68].includes(language);
+  const singleByte = new TextDecoder(
+    encoding || (cyrillic ? "windows-1251" : "windows-1252"),
+  );
   const pieceData = start + (numPieces + 1) * 4;
   let last = 0;
   for (let piece = 0; piece < numPieces && last < mainLength; piece++) {

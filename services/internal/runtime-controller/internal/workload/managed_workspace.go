@@ -174,7 +174,7 @@ func managedWorkspacePodMatches(pod *corev1.Pod, input runtimecontract.RunnerInp
 // workspaceContainerCount binds the optional container count to the immutable execution profile.
 // workspaceContainerCount связывает optional container count с immutable execution profile.
 func workspaceContainerCount(input runtimecontract.RunnerInput) int {
-	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) && len(input.EnvironmentTools) > 0 {
+	if runtimecontract.RuntimeWorkspaceExecutorAvailable(input) {
 		return 4
 	}
 	return 3

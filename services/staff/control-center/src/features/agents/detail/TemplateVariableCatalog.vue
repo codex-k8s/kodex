@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVariableDescription, searchVariables } from "./variable-labels";
 import {
   Braces,
   Copy,
@@ -23,6 +24,7 @@ import {
 } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 
+const variableDescription = useVariableDescription();
 const props = defineProps<{
   projectRef: string;
   agentRef?: string;
@@ -52,21 +54,22 @@ const pageSize = useAdaptiveCursorPageSize({
   minimum: 6,
   maximum: 100,
 });
-const loader: ReturnType<typeof createTemplateVariableLoader> = (request) =>
-  props.loadItems
-    ? props.loadItems({
-        ...request,
-        source: activeScope.value === "ALL" ? undefined : activeScope.value,
-      })
-    : createTemplateVariableLoader(props.projectRef, {
+const loader: TemplateVariableLoader = (request) =>
+  searchVariables(
+    props.loadItems ??
+      createTemplateVariableLoader(props.projectRef, {
         agentRef: props.agentRef,
         runtimeRevisionRef: props.runtimeRevisionRef,
-      })({
-        ...request,
-        source: activeScope.value === "ALL" ? undefined : activeScope.value,
-      });
+      }),
+    {
+      ...request,
+      source: activeScope.value === "ALL" ? undefined : activeScope.value,
+    },
+    variableDescription,
+  );
 const {
   hasMore,
+  nextCursor,
   items,
   loadMore,
   loadMoreError,
@@ -88,6 +91,7 @@ watch(
     props.agentRef,
     props.runtimeRevisionRef,
     props.contextKey,
+    locale.value,
   ],
   () => refresh(),
   { flush: "sync" },
@@ -121,6 +125,7 @@ const groups = computed(() =>
 watch(activeScope, () => refresh(), { flush: "sync" });
 
 useCursorInfiniteScroll({
+  cursor: nextCursor,
   root: list,
   sentinel,
   enabled: () => hasMore.value && !loadingMore.value && !loadMoreError.value,
@@ -234,7 +239,7 @@ useCursorInfiniteScroll({
                 <code>{{ item.variable.name }}</code>
                 <span>{{ item.variable.valueType }}</span>
               </span>
-              <small>{{ item.variable.description }}</small>
+              <small>{{ variableDescription(item.variable) }}</small>
               <small v-if="item.disabled" class="variable-catalog__reason">{{
                 $t(`templateAvailability.${item.variable.reason}`)
               }}</small>

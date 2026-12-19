@@ -205,6 +205,15 @@ func TestProviderCredentialRefreshReadbackRequiresExactNewRevision(t *testing.T)
 // Необязательные изменения входа применяются до вычисления дайджестов ревизии и привязок; возвращаемый запрос обновления содержит только неактивные тестовые строки.
 func providerCredentialRefreshRouteFixture(t *testing.T, configure ...func(*runtimecontract.RunnerInput)) (*workload.Manager, *fake.Clientset, runtimecontract.RunnerInput, runtimecontract.RunnerProviderCredentialRefreshRequest, string) {
 	t.Helper()
+	return executionRouteFixture(t, false, configure...)
+}
+
+// executionRouteFixture can prepare an employee PVC before issuing the real callback ticket.
+// Every Kubernetes object and credential is confined to the synthetic in-memory client.
+// executionRouteFixture подготавливает том сотрудника до выдачи настоящего билета обработчика.
+// Объекты Kubernetes и тестовые реквизиты существуют только в подставном клиенте.
+func executionRouteFixture(t *testing.T, workspace bool, configure ...func(*runtimecontract.RunnerInput)) (*workload.Manager, *fake.Clientset, runtimecontract.RunnerInput, runtimecontract.RunnerProviderCredentialRefreshRequest, string) {
+	t.Helper()
 	client := fake.NewSimpleClientset()
 	client.PrependReactor("create", "secrets", func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
 		created := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
@@ -216,8 +225,13 @@ func providerCredentialRefreshRouteFixture(t *testing.T, configure ...func(*runt
 	})
 	const imageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const contractDigest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	storageClass := ""
+	if workspace {
+		storageClass = "local-path"
+	}
 	manager, err := workload.New(client, workload.Config{
-		Environment: "test", ControlNamespace: "kodex-system", RuntimeNamespace: "kodex-runtime",
+		StorageClass: storageClass,
+		Environment:  "test", ControlNamespace: "kodex-system", RuntimeNamespace: "kodex-runtime",
 		ControllerPodUID: "controller-pod-uid", ControllerPodIP: "10.0.0.10",
 		CallbackTLSServerName:  "runtime-controller-callback.kodex-system.svc.cluster.local",
 		CallbackClientCASecret: "runtime-execution-client-tls", CallbackClientTLSSecret: "runtime-execution-client-tls",
@@ -254,6 +268,9 @@ func providerCredentialRefreshRouteFixture(t *testing.T, configure ...func(*runt
 	}
 	input.EffectiveKubernetesAccess = access
 	input.RuntimeEnvironmentDigest, _ = runtimecontract.RuntimeEnvironmentDigest(nil, nil, input.EnvironmentImage, nil, policy)
+	if workspace {
+		prepareWorkspaceCallbackVolume(t, client, &input, storageClass)
+	}
 	snapshot := runtimecontract.RuntimeContextSnapshot{Schema: runtimecontract.RuntimeContextSchema, OrganizationRef: input.OrganizationRef,
 		ProjectRef: input.ProjectRef, AgentRef: input.AgentRef, Skills: []runtimecontract.RuntimeSkillBundle{}, Memories: []runtimecontract.RuntimeMemoryRecord{}}
 	snapshot.Digest, _ = snapshot.ComputeDigest()

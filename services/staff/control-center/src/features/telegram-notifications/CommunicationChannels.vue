@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import { Plus, Send, Settings2 } from "@lucide/vue";
 import { computed, onScopeDispose, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
@@ -37,6 +38,8 @@ const rows = shallowRef<Channel[]>([]);
 const loading = ref(false);
 const listProblem = ref<AppProblem>();
 const nextPage = ref<string>();
+const listGeneration = ref(0);
+const pageTokens = new Set<string>();
 const dialog = ref(false);
 const editing = ref(false);
 const saving = ref(false);
@@ -107,7 +110,7 @@ async function loadChannel(
 async function refresh(append = false) {
   if (owner.aborted) return;
   const cursor = append ? nextPage.value : undefined;
-  if (append && !cursor) return;
+  if (append && (!cursor || loading.value)) return;
   listRequest?.abort();
   const request = new AbortController();
   listRequest = request;
@@ -116,7 +119,11 @@ async function refresh(append = false) {
   listProblem.value = undefined;
   try {
     const page = await searchProjects("", cursor, signal, 6);
-    if (cursor && page.nextPageToken === cursor)
+    if (
+      cursor &&
+      page.nextPageToken &&
+      (page.nextPageToken === cursor || pageTokens.has(page.nextPageToken))
+    )
       throw new Error("Project cursor did not advance");
     const channels = await Promise.all(
       page.items
@@ -136,6 +143,8 @@ async function refresh(append = false) {
     );
     for (const row of result) distinct.set(row.subscription.ref, row);
     rows.value = [...distinct.values()];
+    if (cursor) pageTokens.add(cursor);
+    else pageTokens.clear();
     nextPage.value = page.nextPageToken || undefined;
   } catch (error) {
     if (!signal.aborted) listProblem.value = asProblem(error);
@@ -195,6 +204,7 @@ function applied(
   const current = project.value;
   if (!current || current.ref !== subscription.projectRef) return;
   listRequest?.abort();
+  listGeneration.value++;
   loading.value = false;
   rows.value = [
     ...rows.value.filter((row) => row.subscription.ref !== subscription.ref),
@@ -208,6 +218,7 @@ function applyMattermost(subscription: MattermostSubscription) {
   const current = project.value;
   if (!current || current.ref !== subscription.projectRef) return;
   listRequest?.abort();
+  listGeneration.value++;
   loading.value = false;
   rows.value = [
     ...rows.value.filter((row) => row.subscription.ref !== subscription.ref),
@@ -311,7 +322,7 @@ void refresh();
     </div>
     <div v-if="nextPage || listProblem" class="channels__footer">
       <button
-        v-if="listProblem"
+        v-if="listProblem && !nextPage"
         class="button"
         type="button"
         :disabled="loading"
@@ -319,15 +330,14 @@ void refresh();
       >
         {{ t("telegramNotifications.retryChannels") }}
       </button>
-      <button
-        v-else-if="nextPage"
-        class="button"
-        type="button"
-        :disabled="loading"
-        @click="refresh(true)"
-      >
-        {{ t("telegramNotifications.moreProjects") }}
-      </button>
+      <ScrollLoader
+        v-else
+        :cursor="nextPage"
+        :context-key="String(listGeneration)"
+        :busy="loading"
+        :failed="!!listProblem"
+        @load="refresh(true)"
+      />
     </div>
 
     <ModalDialog

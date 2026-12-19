@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,6 +151,86 @@ func TestArtifactProjectionChecksExactOwnerResponseBeforeExposingBytes(t *testin
 			} else if len(client.requests) != 1 || client.requests[0].GetLeaseRef() != input.LeaseRef ||
 				client.requests[0].GetFence() != input.LeaseFence || client.requests[0].GetGeneration() != input.LeaseGeneration {
 				t.Fatal("download lost execution authority")
+			}
+		})
+	}
+}
+
+// TestDeliveryArtifactProjection checks the private stream, including rejections before and
+// after opening it. An attachment can never select ordinary artifact access by dropping a pin.
+// TestDeliveryArtifactProjection проверяет закрытый поток и отказы до и после его открытия.
+// Пропуск привязки не позволяет использовать обычный маршрут чтения артефактов.
+func TestDeliveryArtifactProjection(t *testing.T) {
+	content := []byte("synthetic delivery data")
+	sum := sha256.Sum256(content)
+	file := runtimecontract.SessionDeliveryAttachment{Ref: "art_" + strings.Repeat("a", 24), Revision: 6, Name: "test.txt", MediaType: "text/plain", SizeBytes: int64(len(content)), SHA256: hex.EncodeToString(sum[:])}
+	binding := runtimecontract.SessionDeliveryArtifactBinding{DeliveryRef: "dlv_" + strings.Repeat("d", 24), ClaimToken: "dlc_" + strings.Repeat("c", 24), NativeID: "msg_" + strings.Repeat("1", 64), Attachment: file}
+	raw, err := json.Marshal(binding)
+	if err != nil || !binding.Valid() {
+		t.Fatal("invalid fixture")
+	}
+	for _, scenario := range []string{"exact", "missing-capability", "duplicate", "unbound", "query", "wrong-ticket", "wrong-method", "wrong-revision", "wrong-media", "corrupt"} {
+		t.Run(scenario, func(t *testing.T) {
+			manager, _, input, _, ticket := providerCredentialRefreshRouteFixture(t, func(in *runtimecontract.RunnerInput) {
+				in.AssistantScope = runtimecontract.AssistantScopeNone
+				if scenario != "missing-capability" {
+					in.Capabilities = append(in.Capabilities, runtimecontract.ArtifactCapability)
+					in.WorkspaceAccess = "workspace-write"
+				}
+			})
+			response := &controlplanev1.ReadExecutionArtifactResponse{Artifact: &controlplanev1.Artifact{
+				Ref: file.Ref, ProjectRef: input.ProjectRef, Revision: int32(file.Revision), FileName: file.Name, MediaType: file.MediaType, SizeBytes: file.SizeBytes, Digest: "sha256:" + file.SHA256,
+			}, Content: content}
+			owner := &artifactProjectionClient{response: response}
+			server := &Server{manager: manager, control: &controlplaneclient.Client{Runtime: owner}, config: Config{FileTransferTimeout: time.Second}, spool: fixtureArtifactSpool(t)}
+			path := "/v1/executions/" + input.LeaseRef + "/delivery-artifact"
+			body, method := string(raw), "delivery-artifact"
+			switch scenario {
+			case "duplicate":
+				body = `{"claim_token":"bad",` + body[1:]
+			case "unbound":
+				body = "{}"
+			case "query":
+				path += "?x=1"
+			case "wrong-ticket":
+				ticket = strings.Repeat("0", 64)
+			case "wrong-method":
+				method = "artifact"
+			case "wrong-revision":
+				response.Artifact.Revision++
+			case "wrong-media":
+				response.Artifact.MediaType = "text/markdown"
+			case "corrupt":
+				response.Content = []byte("Synthetic delivery data")
+			}
+			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+			request.Header.Set("Authorization", "Bearer "+ticket)
+			bindTestExecutionHeaders(request, input, method)
+			writer := httptest.NewRecorder()
+			server.route(writer, request)
+			if scenario == "exact" {
+				if writer.Code != http.StatusOK || writer.Body.String() != string(content) || writer.Header().Get("X-Kodex-Artifact-Digest") != "sha256:"+file.SHA256 {
+					t.Fatalf("file unavailable: %d", writer.Code)
+				}
+			} else if writer.Code < 400 || strings.Contains(writer.Body.String(), "delivery data") {
+				t.Fatalf("invalid request accepted: %d", writer.Code)
+			}
+			if scenario != "exact" && scenario != "wrong-revision" && scenario != "wrong-media" && scenario != "corrupt" {
+				if len(owner.requests) != 0 {
+					t.Fatal("invalid request reached the owner")
+				}
+				return
+			}
+			if len(owner.requests) != 1 {
+				t.Fatal("missing owner stream")
+			}
+			got := owner.requests[0]
+			delivery := got.GetDelivery()
+			if got.LeaseRef != input.LeaseRef || got.Fence != input.LeaseFence || got.Generation != input.LeaseGeneration || got.ArtifactRef != file.Ref ||
+				delivery.GetDeliveryRef() != binding.DeliveryRef || delivery.GetClaimToken() != binding.ClaimToken || delivery.GetNativeId() != binding.NativeID ||
+				delivery.GetAttachment().GetRevision() != file.Revision || delivery.GetAttachment().GetSha256() != file.SHA256 ||
+				delivery.GetAttachment().GetRef() != file.Ref || delivery.GetAttachment().GetMediaType() != file.MediaType || delivery.GetAttachment().GetName() != file.Name || delivery.GetAttachment().GetSizeBytes() != file.SizeBytes {
+				t.Fatal("owner stream lost a required lease, claim or revision pin")
 			}
 		})
 	}

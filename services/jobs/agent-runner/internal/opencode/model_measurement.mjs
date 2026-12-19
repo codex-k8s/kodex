@@ -1,11 +1,28 @@
 import { randomBytes } from "node:crypto";
 import { publishModelInputSnapshot } from "./model_input_snapshot.mjs";
 
+const maximumRequestSeconds = 7 * 24 * 60 * 60;
+
 // Измерение выполняется на actual fetch, включая SDK retry. В памяти остаётся лишь ограниченный SSE frame;
 // поток передаётся без изменения bytes, без tee и без чтения следующего chunk до запроса consumer.
 export async function measuredModelRequest(send, input, init, api, phase, body, kind) {
+  // У каждой фактической попытки свой срок до конца ответа. Сигнал SDK
+  // сохраняется отдельно для отличия отмены пользователем от ошибки по времени.
+  const dispatch = () => {
+    const configured = process.env.KODEX_MODEL_REQUEST_SECONDS;
+    if (configured === undefined) return send(input, init);
+    const seconds = Number(configured);
+    if (!Number.isInteger(seconds) || String(seconds) !== configured || seconds < 5 || seconds > maximumRequestSeconds) {
+      throw new Error("Managed model request timeout is invalid");
+    }
+    const limit = AbortSignal.timeout(seconds * 1000);
+    const signal = init.signal ? AbortSignal.any([init.signal, limit]) : limit;
+    // Встроенный fetch в Bun имеет отдельный срок простоя сокета.
+    // Явная граница всего запроса действует до конца ответа и сохраняет отмену SDK.
+    return send(input, { ...init, signal, timeout: false });
+  };
   const endpoint = process.env.KODEX_MODEL_MEASUREMENT_URL;
-  if (!endpoint) return send(input, init);
+  if (!endpoint) return dispatch();
   const target = new URL(endpoint);
   const key = process.env.KODEX_MCP_PROXY_TOKEN;
   const revision = process.env.KODEX_NATIVE_REVISION;
@@ -23,7 +40,7 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
   const finish = (outcome) => {
     if (sent) return sent;
     const duration = Math.round(performance.now() - started);
-    const bounded = duration >= 0 && duration <= 86400000;
+    const bounded = duration >= 0 && duration <= maximumRequestSeconds * 1000;
     const value = { ref, source: "HTTP_REQUEST", phase, outcome,
       completeness: !bounded ? "UNKNOWN" : outcome === "COMPLETED" && ttft !== undefined && !malformed ? "COMPLETE" : "PARTIAL" };
     if (bounded) { value.duration_ms = duration; if (ttft !== undefined) value.ttft_ms = Math.min(ttft, duration); }
@@ -76,7 +93,7 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
   };
   let response;
   try {
-    const pending = send(input, init);
+    const pending = dispatch();
     // Диагностический callback выполняется параллельно с transport. EOF и измерение
     // не удерживаются диагностикой, а незаписанная часть остаётся недоступной.
     void Promise.resolve().then(() => publishModelInputSnapshot(target, key, revision, ref, phase, kind, occurredAt, body, init.headers)).catch(() => {});

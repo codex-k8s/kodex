@@ -31,5 +31,6 @@ type RunEvent struct {
 	ModelMeasurement         *ModelMeasurement    `json:"modelMeasurement,omitempty"`
 	ModelCostEstimate        *ModelCostEstimate   `json:"modelCostEstimate,omitempty"`
 	Execution                *RunEventExecution   `json:"execution,omitempty"`
+	StageTiming              *RunStageTiming      `json:"stageTiming,omitempty"`
 	Message                  *RunMessage          `json:"message,omitempty"`
 }

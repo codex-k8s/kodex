@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -33,6 +34,9 @@ const (
 	// failureCompletionMaximumTries caps repeated delivery of one immutable failure-completion request at five calls.
 	// failureCompletionMaximumTries ограничивает повторную доставку одного неизменного запроса завершения с ошибкой пятью вызовами.
 	failureCompletionMaximumTries = 5
+	// failureCompletionConflict reports a rejected intent without disclosing the owner message or request.
+	// failureCompletionConflict сообщает об отклонённом намерении без раскрытия сообщения владельца или запроса.
+	failureCompletionConflict = "runtime failure completion idempotency conflict"
 	// warmReconcileRPCFailure supplies the fixed operation label for sanitized warm-reconciliation RPC failures.
 	// warmReconcileRPCFailure задаёт фиксированную метку операции для очищенных ошибок RPC согласования прогретой среды.
 	warmReconcileRPCFailure = "reconcile system assistant warm runtime"
@@ -45,6 +49,12 @@ const (
 	// warmDesiredRevisionMissing reports an absent desired warm revision outside the explicit provider-unconfigured response.
 	// warmDesiredRevisionMissing сообщает об отсутствующей требуемой ревизии прогретой среды вне явного ответа о ненастроенном провайдере.
 	warmDesiredRevisionMissing = "system assistant warm runtime desired revision is missing"
+	// materializationFailureCode closes a permanent setup or Pod publication failure.
+	// materializationFailureCode завершает ход при постоянной ошибке подготовки или создания Pod.
+	materializationFailureCode = "RUNTIME_MATERIALIZATION_FAILED"
+	// waitingSchedulerPhase also covers temporary Pod admission refusal before the scheduler sees it.
+	// waitingSchedulerPhase охватывает и временный отказ допуска Pod до передачи планировщику.
+	waitingSchedulerPhase = "WORKLOAD_WAITING_SCHEDULER"
 	// turnMaterializationFailure labels sanitized credential-projection or workload-creation errors in materialization logs.
 	// turnMaterializationFailure помечает очищенные ошибки проекции учётных данных или создания нагрузки в журнале размещения.
 	turnMaterializationFailure = "runtime turn materialization"
@@ -436,9 +446,9 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 					ProviderAuthKey: projection.ProviderAuthKey, RuntimeSecretKeys: projection.RuntimeSecretKeys,
 				}
 				if preparedNode == "" {
-					projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publish)
+					projectionErr = runtime.manager.EnsureTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publishTurn)
 				} else {
-					projectionErr = runtime.manager.EnsurePreparedTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publish, preparedNode)
+					projectionErr = runtime.manager.EnsurePreparedTurnGuarded(keeper.ctx, input, providerBinding, credentials, keeper.publishTurn, preparedNode)
 				}
 			}
 			if projectionErr != nil {
@@ -459,7 +469,7 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 				}
 				runtime.logger.WarnContext(ctx, "runtime turn materialization failed", attributes...)
 				<-runtime.capacity
-				runtime.failClaim(ctx, input, execution, "RUNTIME_MATERIALIZATION_FAILED")
+				runtime.failClaim(ctx, input, execution, materializationFailureCode)
 				continue
 			}
 		}
@@ -471,6 +481,10 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 		runtime.trackers.Add(1)
 		go func() {
 			defer runtime.trackers.Done()
+			if keeper.waitingPod != nil {
+				runtime.trackPod(ctx, input, done, false, keeper.confirmedUntil, startupDeadline, keeper.waitingPod)
+				return
+			}
 			runtime.track(ctx, input, done, warmExecution, keeper.confirmedUntil, startupDeadline)
 		}()
 	}
@@ -515,8 +529,28 @@ func warmFileProjectionEligible(input runtimecontract.RunnerInput) bool {
 // track владеет одним зарезервированным местом ёмкости до завершения обратного вызова, очистки при отзыве или ограниченного завершающего запасного пути.
 // Наблюдаются точные Pod, продлеваются только подтверждённые владельцем полномочия, сохраняются период ожидания обратного вызова и диагностика памяти, а потеря лидерства отличается от мягкого завершения выполнения.
 func (runtime *runtime) track(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time) {
+	runtime.trackPod(parent, input, done, warmExecution, confirmedUntil, startupDeadline, nil)
+}
+
+// standaloneTurnLimit uses the controller default only for an unset environment field.
+// The owner workflow clock and the parent context still take precedence in BoundExecutionDeadline.
+// standaloneTurnLimit берёт значение контроллера только при пустом поле окружения.
+// В BoundExecutionDeadline сохраняется приоритет часов процесса и родительского контекста.
+func standaloneTurnLimit(fallback time.Duration, seconds *int64) time.Duration {
+	if seconds == nil {
+		return fallback
+	}
+	return runtimecontract.ShorterTimeout(runtimecontract.MaximumRuntimeStageSeconds*time.Second, seconds)
+}
+
+// trackPod keeps one absolute startup budget during quota deferral, publication and observation.
+// A missing Pod is expected until admission succeeds. Never treat a lost Create response as a retry signal.
+// trackPod сохраняет единый срок запуска во время ожидания квоты, создания и наблюдения.
+// До успешного допуска отсутствие Pod ожидаемо. Потеря ответа Create не даёт права на повтор.
+func (runtime *runtime) trackPod(parent context.Context, input runtimecontract.RunnerInput, done <-chan struct{}, warmExecution bool, confirmedUntil time.Time, startupDeadline time.Time, waitingPod func(context.Context) error) {
 	defer func() { <-runtime.capacity }()
-	execution, cancel := input.BoundExecutionDeadline(parent, runtime.config.ExecutionTimeout)
+	turnLimit := standaloneTurnLimit(runtime.config.ExecutionTimeout, input.EnvironmentPolicy.Resources.TurnSeconds)
+	execution, cancel := input.BoundExecutionDeadline(parent, turnLimit)
 	defer cancel()
 	renew := time.NewTicker(runtime.config.LeaseRenewInterval)
 	defer renew.Stop()
@@ -528,15 +562,36 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 	if startupDeadline.IsZero() {
 		startupDeadline = time.Now().Add(2 * time.Minute)
 	}
+	if seconds := input.EnvironmentPolicy.Resources.PodStartupSeconds; seconds != nil {
+		if bound := time.Now().Add(time.Duration(*seconds) * time.Second); bound.Before(startupDeadline) {
+			startupDeadline = bound
+		}
+	}
 	startup := time.NewTimer(max(time.Until(startupDeadline), time.Nanosecond))
 	defer startup.Stop()
 	startupExpired := startup.C
 	var terminalObservedAt time.Time
 	terminalDiagnostic := ""
 	terminalInitializationKey := ""
+	failedBeforeMain := false
 	var terminalInitialization *workload.InitializationObservation
 	progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
-	_ = runtime.progress(progress, input, "WORKLOAD_STARTING")
+	turnDeadline, _ := execution.Deadline()
+	displayStartupDeadline := startupDeadline
+	if !turnDeadline.IsZero() && turnDeadline.Before(displayStartupDeadline) {
+		displayStartupDeadline = turnDeadline
+	}
+	startupPhase := "WORKLOAD_STARTING"
+	substeps := startupClock{remaining: make(map[string]time.Duration)}
+	resources := input.EnvironmentPolicy.Resources
+	admission := execution
+	if waitingPod != nil {
+		startupPhase = waitingSchedulerPhase
+		var cancelAdmission context.CancelFunc
+		admission, cancelAdmission = context.WithDeadline(execution, displayStartupDeadline)
+		defer cancelAdmission()
+	}
+	_ = runtime.progress(progress, input, startupPhase, displayStartupDeadline)
 	cancelProgress()
 	for {
 		select {
@@ -558,7 +613,7 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 		case <-startupExpired:
 			// The original projection deadline cannot be renewed into permission to wait indefinitely.
 			// Исходный срок проекции не продлевается в разрешение на бесконечное ожидание.
-			stop, stopCancel := context.WithTimeout(context.WithoutCancel(parent), runtime.config.RequestTimeout)
+			stop, stopCancel := context.WithTimeout(context.WithoutCancel(parent), runtimecontract.ShorterTimeout(runtime.config.RequestTimeout, resources.StopSeconds))
 			stopErr := runtime.turns.StopTurn(stop, input.LeaseRef)
 			stopCancel()
 			if stopErr != nil {
@@ -587,14 +642,80 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 			confirmedUntil = until
 			expired = resetLeaseExpiry(expiry, confirmedUntil)
 		case <-inspect.C:
+			if waitingPod != nil {
+				if renewalContextError(admission) != nil {
+					continue
+				}
+				select {
+				case <-done:
+					return
+				default:
+				}
+				until, err := runtime.renewLease(admission, input, renewalPhaseMaterialization, confirmedUntil)
+				if err != nil {
+					if renewalContextError(admission) != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || transientControlPlaneFailure(err)) {
+						continue
+					}
+					runtime.closeRevokedTurn(parent, input, done)
+					return
+				}
+				confirmedUntil = until
+				expired = resetLeaseExpiry(expiry, confirmedUntil)
+				publication, cancelPublication := leaseBoundedRequest(admission, runtime.config.RequestTimeout, confirmedUntil)
+				if renewalContextError(publication) != nil {
+					cancelPublication()
+					continue
+				}
+				select {
+				case <-done:
+					cancelPublication()
+					return
+				default:
+				}
+				err = waitingPod(publication)
+				cancelPublication()
+				if errors.Is(err, workload.ErrTurnPodQuota) || renewalContextError(admission) != nil {
+					continue
+				}
+				if err != nil {
+					if execution.Err() != nil || !time.Now().Before(confirmedUntil) {
+						runtime.closeRevokedTurn(parent, input, done)
+						return
+					}
+					runtime.completeFailure(parent, input, materializationFailureCode, "")
+					return
+				}
+				waitingPod = nil
+			}
 			request, cancelRequest := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
 			observation, err := runtime.turns.ObserveTurnPod(request, input, warmExecution)
 			cancelRequest()
+			if startupExpired != nil && substeps.expired(time.Now()) {
+				continue
+			}
+			if err == nil && observation.State == "STARTING" && startupExpired != nil {
+				phase := observation.DiagnosticCode
+				if phase == "" {
+					phase = "WORKLOAD_STARTING"
+				}
+				changed := substeps.phase != phase
+				phaseDeadline := substeps.observe(phase, time.Now(), displayStartupDeadline, resources)
+				if changed {
+					startup.Reset(max(time.Until(phaseDeadline), time.Nanosecond))
+				}
+				if phase != startupPhase {
+					progress, cancelProgress := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
+					if runtime.progress(progress, input, phase, phaseDeadline) == nil {
+						startupPhase = phase
+					}
+					cancelProgress()
+				}
+			}
 			if err == nil && observation.State == "READY" && startupExpired != nil {
 				startup.Stop()
 				startupExpired = nil
 				started, startedCancel := leaseBoundedRequest(execution, runtime.config.RequestTimeout, confirmedUntil)
-				_ = runtime.progress(started, input, "WORKLOAD_SCHEDULED")
+				_ = runtime.progress(started, input, "WORKLOAD_SCHEDULED", turnDeadline)
 				startedCancel()
 			}
 			if err != nil || !terminalTurnState(observation.State) {
@@ -605,14 +726,26 @@ func (runtime *runtime) track(parent context.Context, input runtimecontract.Runn
 				continue
 			}
 			initializationKey := workload.InitializationObservationKey(observation.Initialization)
-			if terminalObservedAt.IsZero() || terminalInitializationKey != initializationKey {
+			confirmedInitExit := observation.FailedBeforeMain && observation.State == "FAILED" && observation.Initialization != nil &&
+				observation.Initialization.Valid() && observation.Initialization.PodUID == observation.ObservedPodUID
+			if terminalObservedAt.IsZero() || terminalInitializationKey != initializationKey || failedBeforeMain != confirmedInitExit || (confirmedInitExit && terminalDiagnostic != observation.DiagnosticCode) {
+				failedBeforeMain = confirmedInitExit
 				terminalObservedAt = time.Now()
 				terminalDiagnostic = observation.DiagnosticCode
 				terminalInitializationKey = initializationKey
 				terminalInitialization = observation.Initialization
 				continue
 			}
-			if time.Since(terminalObservedAt) < runtime.terminalGrace {
+			if failedBeforeMain {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				runtime.deliverFailureCompletion(context.WithoutCancel(parent), input, runtimecontract.InitializationFailureCode, terminalDiagnostic, terminalInitialization)
+				return
+			}
+			if time.Since(terminalObservedAt) < runtimecontract.ShorterTimeout(runtime.terminalGrace, resources.TerminalReportSeconds) {
 				if observation.DiagnosticCode == workload.TurnPodMemoryDiagnostic ||
 					(observation.DiagnosticCode == workload.TurnPodEvictedDiagnostic && terminalDiagnostic != workload.TurnPodMemoryDiagnostic) {
 					terminalDiagnostic = observation.DiagnosticCode
@@ -656,20 +789,21 @@ func (runtime *runtime) drainTurn(parent context.Context, input runtimecontract.
 	default:
 	}
 	base := context.WithoutCancel(parent)
-	stop, cancelStop := context.WithTimeout(base, runtime.config.RequestTimeout)
+	stop, cancelStop := context.WithTimeout(base, runtimecontract.ShorterTimeout(runtime.config.RequestTimeout, input.EnvironmentPolicy.Resources.StopSeconds))
 	err := runtime.turns.StopTurn(stop, input.LeaseRef)
 	cancelStop()
 	if err != nil {
 		runtime.logger.WarnContext(base, "runtime graceful stop failed", "error_class", "kubernetes")
 	}
-	timer := time.NewTimer(runtime.terminalGrace)
+	grace := runtimecontract.ShorterTimeout(runtime.terminalGrace, input.EnvironmentPolicy.Resources.TerminalReportSeconds)
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	renew := time.NewTicker(runtime.config.LeaseRenewInterval)
 	defer renew.Stop()
 	expiry := time.NewTimer(time.Hour)
 	defer expiry.Stop()
 	expired := resetLeaseExpiry(expiry, confirmedUntil)
-	drain, cancelDrain := context.WithTimeout(base, runtime.terminalGrace)
+	drain, cancelDrain := context.WithTimeout(base, grace)
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
@@ -745,26 +879,30 @@ func (runtime *runtime) closeRevokedTurn(base context.Context, input runtimecont
 // It returns the RPC error and does not retry or finish the execution.
 // progress передаёт код прогресса с привязками аренды/ограждения/поколения и существующим префиксом i18n в таймауте запроса.
 // Ошибка RPC возвращается без повтора или завершения выполнения.
-func (runtime *runtime) progress(ctx context.Context, input runtimecontract.RunnerInput, code string) error {
+func (runtime *runtime) progress(ctx context.Context, input runtimecontract.RunnerInput, code string, deadline time.Time) error {
 	request, cancel := context.WithTimeout(ctx, runtime.config.RequestTimeout)
 	defer cancel()
-	_, err := runtime.control.ReportExecutionProgress(request, &controlplanev1.ReportExecutionProgressRequest{LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Progress: "i18n:" + code})
+	report := &controlplanev1.ReportExecutionProgressRequest{LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Progress: "i18n:" + code}
+	if !deadline.IsZero() {
+		report.StageDeadlineAt = timestamppb.New(deadline)
+	}
+	_, err := runtime.control.ReportExecutionProgress(request, report)
 	return err
 }
 
 // completeFailure builds one stable-idempotency failure request and retries only transient delivery errors within the fixed attempt/delay limits.
-// Success or AlreadyExists follows the existing delete/coordinator-completion path; PermissionDenied requests revoked-turn cleanup, while other unresolved failures keep resources and log a closed diagnostic.
+// Only a successful RPC confirms the intent. PermissionDenied triggers separate revoked-turn cleanup. Other errors preserve resources.
 // Each RPC has an independent budget, but retry waits still honor the supplied base context; cleanup is best effort rather than proof of owner commit or exactly-once delivery.
 // completeFailure строит один запрос ошибки со стабильной идемпотентностью и повторяет только временные ошибки доставки в фиксированных пределах попыток/задержек.
-// Успех или AlreadyExists ведут по существующему пути удаления/завершения координатора; PermissionDenied запрашивает очистку отозванного хода, а прочие неразрешённые ошибки сохраняют ресурсы и фиксируют закрытую диагностику.
+// Только успешный RPC подтверждает намерение. PermissionDenied запускает отдельную очистку отозванного хода. Прочие ошибки сохраняют ресурсы.
 // Каждый RPC имеет независимый бюджет, но ожидание повторов соблюдает переданный базовый контекст; очистка выполняется по возможности и не доказывает фиксацию владельцем или однократную доставку.
 func (runtime *runtime) completeFailure(base context.Context, input runtimecontract.RunnerInput, code, diagnosticCode string) {
 	runtime.deliverFailureCompletion(base, input, code, diagnosticCode, nil)
 }
 
-// deliverFailureCompletion freezes one request and preserves existing retry/owner/cleanup semantics.
+// deliverFailureCompletion retries only the frozen request on transient errors. A conflicting receipt stops delivery without cleanup.
 // Optional init observation changes only the closed summary and post-ACK safe diagnostic log.
-// deliverFailureCompletion закрепляет один запрос и сохраняет retry/owner/cleanup semantics.
+// deliverFailureCompletion повторяет неизменённый запрос только при временных ошибках. Конфликт квитанции останавливает доставку без очистки.
 // Init observation меняет лишь closed summary и безопасный diagnostic log после ACK.
 func (runtime *runtime) deliverFailureCompletion(base context.Context, input runtimecontract.RunnerInput, code, diagnosticCode string, initialization *workload.InitializationObservation) {
 	safeCode := safeRuntimeErrorCode(code)
@@ -778,17 +916,18 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 	if initialization != nil && code == runtimecontract.InitializationFailureCode {
 		summary = runtimecontract.InitializationFailureSummary(initialization.Stage, initialization.Reason)
 	}
-	request := &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableIdempotency(input.LeaseRef, "failure:"+code)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: false, ResultSummary: summary, SafeErrorCode: safeCode}
+	request := &controlplanev1.CompleteExecutionManifest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableIdempotency(input.LeaseRef, "failure:"+code)}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: false, ResultSummary: summary, SafeErrorCode: safeCode}
 	var err error
-	acknowledged := false
 	for attempt := 0; attempt < failureCompletionMaximumTries; attempt++ {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)
-		_, err = runtime.control.CompleteExecution(ctx, request)
+		err = callback.SendFailureCompletion(ctx, runtime.control, request)
 		cancel()
-		if err == nil || status.Code(err) == codes.AlreadyExists {
-			acknowledged = err == nil
-			err = nil
+		if err == nil {
 			break
+		}
+		if status.Code(err) == codes.AlreadyExists {
+			runtime.logger.WarnContext(base, failureCompletionConflict)
+			return
 		}
 		if !transientControlPlaneFailure(err) || attempt >= len(runtime.completionRetries) {
 			break
@@ -809,12 +948,12 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 		runtime.logger.ErrorContext(base, "complete failed runtime execution failed", "error_class", "control_plane", "diagnostic_code", diagnosticCode)
 		return
 	}
-	if acknowledged && initialization != nil {
+	if initialization != nil {
 		runtime.logInitializationAcknowledgment(base, input, initialization)
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)
 	defer cancel()
-	if err := runtime.turns.DeleteTurn(cleanup, input.LeaseRef); err != nil {
+	if err := runtime.turns.DeleteTurn(cleanup, input.LeaseRef); err != nil && !errors.Is(err, workload.ErrWorkspaceCleanupPending) {
 		runtime.logger.ErrorContext(cleanup, "failed runtime resource cleanup failed", "error_class", "kubernetes", "diagnostic_code", diagnosticCode)
 	}
 	runtime.coordinator.Complete(input.LeaseRef)

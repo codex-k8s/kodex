@@ -11,6 +11,7 @@ import type {
   AgentBackendFeatureAvailability,
   AgentProfileDraft,
 } from "@/features/agents/detail/model";
+import AvatarLibrary from "@/shared/ui/AvatarLibrary.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 
 const props = defineProps<{
@@ -19,17 +20,20 @@ const props = defineProps<{
   canEdit: boolean;
   busy: boolean;
   dirty: boolean;
+  agentRef: string;
   avatarUrl?: string;
   avatarAsset: AgentBackendFeatureAvailability;
 }>();
 const emit = defineEmits<{
   "update:modelValue": [value: AgentProfileDraft];
   "upload-avatar": [file: File];
+  "apply-avatar": [file: File];
   "remove-avatar": [];
   save: [];
 }>();
 const { locale } = useI18n();
 const copy = computed(() => agentDetailCopy(locale.value));
+const profileValid = ref(false);
 const avatarInputId = useId();
 const fileInput = ref<HTMLInputElement>();
 const avatarProblem = ref("");
@@ -56,6 +60,12 @@ function selectAvatarFile(file: File | undefined): void {
   }
   avatarProblem.value = "";
   emit("upload-avatar", file);
+}
+
+function applyPreset(file: File): void {
+  if (!props.canEdit || props.busy || !avatarAvailable.value) return;
+  avatarProblem.value = "";
+  emit("apply-avatar", file);
 }
 
 function uploadAvatar(event: Event): void {
@@ -105,6 +115,7 @@ function confirmAvatarRemoval(): void {
     <div class="profile-panel__identity">
       <AgentAvatar
         :name="modelValue.name"
+        :entity-ref="agentRef"
         :url="avatarUrl"
         :label="copy.avatar.preview"
       />
@@ -119,6 +130,8 @@ function confirmAvatarRemoval(): void {
 
     <form class="profile-panel__form" @submit.prevent="emit('save')">
       <AgentProfileFields
+        with-limits
+        @valid="profileValid = $event"
         :model-value="modelValue"
         :disabled="!canEdit || busy"
         @update:model-value="emit('update:modelValue', $event)"
@@ -150,6 +163,12 @@ function confirmAvatarRemoval(): void {
           @change="uploadAvatar"
         />
         <div class="profile-panel__avatar-actions">
+          <AvatarLibrary
+            :key="agentRef"
+            kind="agent"
+            :disabled="!canEdit || busy || !avatarAvailable"
+            @apply="applyPreset"
+          />
           <button
             class="button"
             type="button"
@@ -176,10 +195,10 @@ function confirmAvatarRemoval(): void {
         >
           {{ avatarProblem }}
         </p>
-        <code v-if="avatarAsset.state === 'UNAVAILABLE'">
-          {{ avatarAsset.code }}: {{ $t("states.UNAVAILABLE") }} ·
+        <p v-if="avatarAsset.state === 'UNAVAILABLE'">
+          {{ $t("states.UNAVAILABLE") }} ·
           {{ avatarAsset.reason }}
-        </code>
+        </p>
       </section>
       <div v-if="canEdit" class="profile-panel__actions field--wide">
         <span v-if="dirty" class="profile-panel__dirty">
@@ -188,13 +207,7 @@ function confirmAvatarRemoval(): void {
         <button
           class="button button--primary"
           type="submit"
-          :disabled="
-            busy ||
-            !dirty ||
-            !modelValue.name.trim() ||
-            !modelValue.purpose.trim() ||
-            !modelValue.roleDescription.trim()
-          "
+          :disabled="busy || !dirty || !profileValid"
         >
           {{ copy.profile.save }}
         </button>
@@ -236,6 +249,9 @@ function confirmAvatarRemoval(): void {
 <style scoped>
 .profile-panel {
   display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  container: employee-profile / inline-size;
   gap: 20px;
 }
 .profile-panel__identity {
@@ -324,9 +340,9 @@ function confirmAvatarRemoval(): void {
 .field--wide {
   grid-column: 1 / -1;
 }
-@media (max-width: 640px) {
+@container employee-profile (width < 560px) {
   .profile-panel__form {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .field--wide {
     grid-column: auto;

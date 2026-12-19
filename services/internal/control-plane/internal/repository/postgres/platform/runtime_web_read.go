@@ -26,17 +26,17 @@ import (
 //go:embed sql/runtime_web_read__authority.sql
 var runtimeWebReadAuthoritySQL string
 
-// AuthorizeRuntimeWebRead permits a single public HTTPS GET after rechecking current actor
+// AuthorizeRuntimeWebRead permits a single public HTTP(S) GET after rechecking current actor
 // permissions, execution lineage and the unchanged environment binding. It creates no reusable
 // permission and makes no network request. Every redirect and response disclosure is rechecked.
-// AuthorizeRuntimeWebRead допускает один публичный HTTPS GET после сверки прав инициатора,
+// AuthorizeRuntimeWebRead допускает один публичный HTTP(S) GET после сверки прав инициатора,
 // цепочки выполнения и неизменной привязки окружения. Повторно используемое право и сетевой
 // запрос не создаются. Переход по редиректу и выдача ответа требуют повторной проверки.
 func (repository *Repository) AuthorizeRuntimeWebRead(ctx context.Context, principal value.Principal, input command.LeaseInput, revisionDigest, rawURL string) error {
 	if principal.CallerWorkload != "runtime-controller" || principal.Permission != controlplaneclient.AuthorizeRuntimeWebReadOperation {
 		return errs.ErrForbidden
 	}
-	target, err := runtimecontract.ParseRuntimeWebReadURL(rawURL)
+	target, err := runtimecontract.ParsePublicWebURL(rawURL)
 	if err != nil || target.String() != rawURL || !runtimecontract.ValidSHA256Text(revisionDigest) ||
 		input.LeaseRef == "" || input.Fence == "" || input.Generation < 1 {
 		return errs.ErrInvalid

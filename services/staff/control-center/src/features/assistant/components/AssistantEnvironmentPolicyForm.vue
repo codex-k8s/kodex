@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { validWorkspacePackages } from "@/features/runtime/workspace-packages";
+import { validWorkspacePermissions } from "@/features/runtime/workspace-permissions";
 import { computed, watch } from "vue";
 
 import {
@@ -7,7 +9,10 @@ import {
 } from "@/features/assistant/model";
 import {
   defaultRuntimeEnvironmentPolicy,
+  runtimeTimeoutFields,
   validateEnvironmentInput,
+  workspaceCommandDraft,
+  workspaceLimitsDraft,
 } from "@/features/runtime/environment-form";
 import RuntimeEnvironmentPolicyFields from "@/features/runtime/RuntimeEnvironmentPolicyFields.vue";
 import type {
@@ -72,7 +77,25 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
   ] as const;
   if (
     !resources ||
-    !exactKeys(resources, resourceKeys) ||
+    !exactKeys(resources, [
+      ...resourceKeys,
+      ...runtimeTimeoutFields.filter((key) => key in resources),
+      ...("workspaceLimits" in resources ? ["workspaceLimits"] : []),
+      ...("workspacePackages" in resources ? ["workspacePackages"] : []),
+      ...("workspacePermissions" in resources ? ["workspacePermissions"] : []),
+      ...("workspaceCommands" in resources ? ["workspaceCommands"] : []),
+    ]) ||
+    ("workspaceLimits" in resources &&
+      !workspaceLimitsDraft(resources.workspaceLimits)) ||
+    ("workspacePackages" in resources &&
+      !validWorkspacePackages(resources.workspacePackages)) ||
+    ("workspacePermissions" in resources &&
+      !validWorkspacePermissions(resources.workspacePermissions)) ||
+    ("workspaceCommands" in resources &&
+      !workspaceCommandDraft(resources.workspaceCommands)) ||
+    runtimeTimeoutFields.some(
+      (key) => key in resources && typeof resources[key] !== "number",
+    ) ||
     resourceKeys.some((key) => typeof resources[key] !== "number")
   )
     return undefined;
@@ -110,10 +133,19 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
   if (!record(webAccess)) return undefined;
   const typedWebAccess = webAccess as RuntimeWebAccess;
   if (
-    !["NONE", "ALLOWLIST_READ_ONLY", "ALLOWLIST_FULL", "FULL_PUBLIC"].includes(
-      typedWebAccess.mode,
-    ) ||
-    !Array.isArray(typedWebAccess.rules)
+    ![
+      "NONE",
+      "ALLOWLIST_READ_ONLY",
+      "ALLOWLIST_FULL",
+      "FULL_PUBLIC",
+      "PUBLIC_READ_ONLY",
+    ].includes(typedWebAccess.mode) ||
+    !Array.isArray(typedWebAccess.rules) ||
+    (typedWebAccess.excludedDomains !== undefined &&
+      (!Array.isArray(typedWebAccess.excludedDomains) ||
+        !typedWebAccess.excludedDomains.every(
+          (name) => typeof name === "string",
+        )))
   )
     return undefined;
   return {
@@ -121,6 +153,23 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       ? { managedWorkspace: value.managedWorkspace as boolean }
       : {}),
     resources: {
+      ...(workspaceLimitsDraft(resources.workspaceLimits)
+        ? { workspaceLimits: resources.workspaceLimits }
+        : {}),
+      ...(validWorkspacePackages(resources.workspacePackages)
+        ? { workspacePackages: resources.workspacePackages }
+        : {}),
+      ...(validWorkspacePermissions(resources.workspacePermissions)
+        ? { workspacePermissions: resources.workspacePermissions }
+        : {}),
+      ...(workspaceCommandDraft(resources.workspaceCommands)
+        ? { workspaceCommands: resources.workspaceCommands }
+        : {}),
+      ...Object.fromEntries(
+        runtimeTimeoutFields
+          .filter((key) => key in resources)
+          .map((key) => [key, resources[key] as number]),
+      ),
       cpuRequestMilli: resources.cpuRequestMilli as number,
       cpuLimitMilli: resources.cpuLimitMilli as number,
       memoryRequestMib: resources.memoryRequestMib as number,
@@ -134,6 +183,9 @@ function parsePolicy(raw: unknown): RuntimeEnvironmentPolicyInput | undefined {
       value.networkDestinations as RuntimeEnvironmentPolicyInput["networkDestinations"],
     webAccess: {
       mode: typedWebAccess.mode,
+      ...(typedWebAccess.excludedDomains?.length
+        ? { excludedDomains: [...typedWebAccess.excludedDomains] }
+        : {}),
       rules: typedWebAccess.rules.map((rule) => ({
         ...rule,
         httpMethods: [...rule.httpMethods],
@@ -234,6 +286,9 @@ function update(value: RuntimeEnvironmentPolicyInput): void {
         :policy="policy ?? defaultRuntimeEnvironmentPolicy()"
         :disabled="disabled || !policy"
         :resource-defaults-available="false"
+        :managed-workspace-available="
+          !operation.value.before.systemAssistantRef
+        "
         @update:policy="update"
       />
     </component>

@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -31,6 +33,12 @@ func TestWorkspaceWriterOwnerComponent(t *testing.T) {
 // TestWorkspacePreMainWriterOwnerComponent проверяет сбой подготовки после BIND, закрытие
 // аренды владельцем, точное физическое освобождение и сохранение снимка рабочего каталога.
 func TestWorkspacePreMainWriterOwnerComponent(t *testing.T) {
+	t.Run("resume_after_timeout_with_documents", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "restored-documents")
+	})
+	t.Run("reject_changed_archive_after_timeout", func(t *testing.T) {
+		runWorkspaceWriterOwnerComponent(t, false, "restored-changed")
+	})
 	t.Run("retire_empty_initialization", func(t *testing.T) {
 		runWorkspaceWriterOwnerComponent(t, false, "empty")
 	})
@@ -61,6 +69,9 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	}
 	defer pool.Close()
 	repository := newConfiguredAssistantComponentRepository(t, pool, "gpt-5")
+	if preMain == "restored-documents" || preMain == "restored-changed" {
+		configureComponentArtifactScanner(t, repository)
+	}
 	configuration := repository.roleImages
 	configuration.RoleRuntimeContractRevision = runtimecontract.WorkspaceStorageRuntimeContractRevision
 	configuration.WorkspaceStorageProfile = runtimecontract.WorkspaceStorageProfile
@@ -121,8 +132,12 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	if workflowMode {
 		target, workflowVersionRef = testWorkspaceWorkflowTarget(t, ctx, service, owner, project.Ref, agent, execute)
 	}
-	run := execute(command.LaunchRun, owner, "launch", command.LaunchRunInput{ProjectRef: project.Ref,
-		Title: "Сохранить рабочие исходники", Task: "Подготовить небольшой сервис", Target: target}).Run
+	launch := command.LaunchRunInput{ProjectRef: project.Ref,
+		Title: "Сохранить рабочие исходники", Task: "Подготовить небольшой сервис", Target: target}
+	if preMain == "restored-documents" || preMain == "restored-changed" {
+		launch.AttachmentSetRef = workspaceDocumentPair(t, ctx, service, owner, project.Ref)
+	}
+	run := execute(command.LaunchRun, owner, "launch", launch).Run
 	if run == nil {
 		t.Fatal("workspace run was not returned")
 	}
@@ -156,18 +171,97 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		RuntimeRevisionDigest: stringMap(item, "revisionDigest"), ExecutionBindingDigest: strings.Repeat("c", 64),
 		WorkspaceRef: binding.WorkspaceRef, WorkspaceGeneration: binding.Generation, Phase: runtimecontract.WorkspaceObserveBind,
 		PodUID: "00000000-0000-4000-8000-000000000009", PVCUID: "00000000-0000-4000-8000-000000000010"}
+	var firstAck string
 	if !t.Run("fresh_bind", func(t *testing.T) {
 		result := execute(command.ObserveWorkspace, observer, "bind", payload)
-		if stringMap(result.Runtime, "workspaceStorageState") != "WRITING" || stringMap(result.Runtime, "workspaceWriterAck") == "" {
+		firstAck = stringMap(result.Runtime, "workspaceWriterAck")
+		if stringMap(result.Runtime, "workspaceStorageState") != "WRITING" || firstAck == "" {
 			t.Fatal("owner did not acknowledge current writer")
 		}
 	}) {
 		return
 	}
+	if preMain == "startup-timeout" {
+		assertWorkspaceBindReplay(t, ctx, service, pool, run.Ref, observer, worker, owner, payload, firstAck)
+	}
 	bound := execute(command.ObserveWorkspace, observer, "bind", payload)
 	ack, err := runtimecontract.DecodeWorkspaceWriterAcknowledgement([]byte(stringMap(bound.Runtime, "workspaceWriterAck")))
 	if err != nil || ack.Scope != binding.Scope || ack.Generation != binding.Generation {
 		t.Fatal("bound writer receipt lost exact scope", err)
+	}
+	if preMain == "startup-timeout" {
+		mutation := value.Mutation{IdempotencyKey: "startup-durable-queue"}
+		message := port.WorkMessageInput{RunRef: run.Ref, SessionRefs: []string{run.SessionRef}, Mode: "QUEUE", Text: "Preserve the accepted request."}
+		queued, err := service.SendWorkMessage(ctx, owner, mutation, message)
+		if err != nil || len(queued.Recipients) != 1 || queued.Recipients[0].State != "ACCEPTED" {
+			t.Fatal("could not queue input during startup", err)
+		}
+		result := execute(command.CompleteExecution, worker, "startup-timeout", command.CompleteExecutionInput{
+			LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation,
+			SafeErrorCode: "RUNTIME_UNAVAILABLE", ResultSummary: "i18n:RUNTIME_STARTUP_TIMEOUT",
+		})
+		if result.Run == nil || result.Run.State != "FAILED" {
+			t.Fatal("startup timeout did not close the run")
+		}
+		block := payload
+		block.Phase, block.PodUID, block.PVCUID = runtimecontract.WorkspaceObserveBlocked, "", ""
+		block.BlockReason = "WRITER_JOIN_UNCONFIRMED"
+		if observed := execute(command.ObserveWorkspace, observer, "unconfirmed-stop", block); observed.Runtime["workspaceStorageState"] != "BLOCKED" {
+			t.Fatal("unconfirmed stop did not block the workspace")
+		}
+		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run)
+		replay, err := service.SendWorkMessage(ctx, owner, mutation, message)
+		if err != nil || replay.Ref != queued.Ref || replay.Version != queued.Version || len(replay.Recipients) != 1 || replay.Recipients[0].State != "ACCEPTED" {
+			t.Fatal("startup timeout changed the queued request", err)
+		}
+		return
+	}
+	if preMain == "restored-documents" || preMain == "restored-changed" {
+		native := nativeCheckpointForClaimFixture(item)
+		native.WorkspaceRef, native.WorkspaceGeneration = binding.WorkspaceRef, binding.Generation
+		joined, err := runtimecontract.EncodeWorkspaceQuiescence(runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema,
+			Scope: ack.Scope, WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Writer: ack.Writer, Joined: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		quiescent := payload
+		quiescent.Phase, quiescent.Quiescence = runtimecontract.WorkspaceObserveQuiescent, joined
+		earlyContinuation := preMain == "restored-documents"
+		if !earlyContinuation {
+			execute(command.ObserveWorkspace, observer, "documents-joined", quiescent)
+		}
+		done := execute(command.CompleteExecution, worker, "documents-complete", command.CompleteExecutionInput{LeaseRef: payload.LeaseRef,
+			Fence: payload.Fence, Generation: payload.Generation, Success: true, ResultSummary: "Read the documents.", Usage: turnUsageFixture(), NativeSession: native})
+		if done.Run == nil || done.Run.State != "SUCCEEDED" {
+			t.Fatal("failed to complete first request with two documents")
+		}
+		if earlyContinuation {
+			next := launchWorkspaceContinuation(execute, owner, binding, target)
+			if next == nil || next.Ref == run.Ref {
+				t.Fatal("expected a separate continuation")
+			}
+			checkSaving := func() {
+				t.Helper()
+				view, err := service.GetRun(ctx, owner, next.Ref)
+				if err != nil || view.QueueReason != "SAVING_WORKSPACE" {
+					t.Fatalf("continuation waiting for volume release: state=%s hint=%q error=%v", view.State, view.QueueReason, err)
+				}
+			}
+			checkSaving()
+			execute(command.ObserveWorkspace, observer, "documents-joined", quiescent)
+			checkSaving()
+		}
+		released := payload
+		released.Phase, released.PodUID, released.PVCUID = runtimecontract.WorkspaceObserveReleased, "", ""
+		execute(command.ObserveWorkspace, observer, "documents-released", released)
+		claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
+		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "SUCCEEDED")
+		testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, preMain)
+		return
+	}
+	if preMain == "expired-before-checkpoint" {
+		testExpiredWorkspaceWriter(t, ctx, repository, service, pool, owner, worker, observer, payload, ack, item, binding, *run, execute)
+		return
 	}
 	if preMain != "" && preMain != "snapshot-exhausted" {
 		var existingCompletion *runtimecontract.NativeSessionCheckpoint
@@ -180,7 +274,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		testWorkspaceCheckpointOwner(t, ctx, repository, service, pool, owner, claimer, binding, run.Ref, "FAILED")
 		if existingCompletion != nil && !t.Failed() {
 			t.Run("retry_claims_new_runtime_revision_after_marked_release", func(t *testing.T) {
-				testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute)
+				testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, "")
 			})
 		}
 		return
@@ -224,6 +318,9 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	blockResult := execute(command.ObserveWorkspace, observer, "blocked", blocked)
 	if stringMap(blockResult.Runtime, "workspaceStorageState") != "BLOCKED" {
 		t.Fatal("unknown writer was not retained")
+	}
+	if preMain == "" {
+		assertWorkspaceRetryBlocked(t, ctx, service, owner, *run)
 	}
 	released := blocked
 	released.Phase, released.BlockReason = runtimecontract.WorkspaceObserveReleased, ""
@@ -298,7 +395,7 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 	}
 	if restoreProfile && !t.Failed() {
 		if !t.Run("restore_owner_generation", func(t *testing.T) {
-			testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute)
+			testWorkspaceRestoreOwner(t, ctx, repository, service, pool, owner, worker, observer, binding, payload, target, execute, "")
 		}) {
 			return
 		}
@@ -311,4 +408,37 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 			testWorkflowWorkspaceVersionConflict(t, ctx, repository, service, owner, target.Ref, binding, execute)
 		})
 	}
+}
+
+// workspaceDocumentPair finalizes two independent synthetic Office uploads using the owner API.
+// workspaceDocumentPair фиксирует два независимых тестовых документа Office через команды владельца.
+func workspaceDocumentPair(t *testing.T, ctx context.Context, service *platformservice.Service, owner value.Principal, projectRef string) string {
+	t.Helper()
+	var refs []string
+	for _, name := range []string{"first.docx", "second.docx"} {
+		var buffer bytes.Buffer
+		writer := zip.NewWriter(&buffer)
+		for part, content := range map[string]string{
+			"[Content_Types].xml": `<Types><Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+			"word/document.xml":   "<document>" + name + "</document>",
+		} {
+			entry, err := writer.Create(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := entry.Write([]byte(content)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "workspace-upload-" + name}, port.ArtifactUpload{
+			ProjectRef: projectRef, FileName: name, MediaType: "application/octet-stream", SizeBytes: int64(buffer.Len()), Reader: bytes.NewReader(buffer.Bytes())})
+		if err != nil || file.ScanState != "CLEAN" {
+			t.Fatal("failed to upload synthetic document", err)
+		}
+		refs = append(refs, file.Ref)
+	}
+	return finalizedAttachmentSetRef(t, ctx, service, owner, projectRef, "RUN_INPUT", "workspace-documents", refs...)
 }

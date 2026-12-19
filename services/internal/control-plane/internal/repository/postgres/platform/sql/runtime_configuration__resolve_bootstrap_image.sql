@@ -21,7 +21,12 @@ WHERE environment.organization_id = @organization_id::uuid
   AND recipe.organization_id = environment.organization_id
   AND artifact.organization_id = environment.organization_id
   AND version.organization_id = environment.organization_id
-  AND recipe.state = 'ACTIVE'
+  AND recipe.state = 'ACTIVE' AND recipe.name = 'i18n:SYSTEM_BASE_ROLE_IMAGE'
+  AND artifact.signature_identity = 'platform-owned-bootstrap'
+  AND recipe.active_image_artifact_id = artifact.id AND recipe.generation=artifact.recipe_generation
+  AND recipe.spec_sha256 = artifact.spec_sha256
+  AND artifact.role_runtime_contract_revision=@contract_revision
+  AND artifact.role_runtime_contract_sha256=@contract_sha256
   AND artifact.admission_state = 'ACCEPTED'
   AND artifact.promotion_state = 'PROMOTED'
   AND artifact.promoted_reference = @default_image_reference

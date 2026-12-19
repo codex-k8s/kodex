@@ -1,14 +1,49 @@
 package roleimage
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract/roleimagebuild"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
+
+// baseRevisionPattern restricts the revision to a full immutable Git SHA-1 object ID.
+// baseRevisionPattern ограничивает ревизию полным неизменяемым Git-идентификатором SHA-1.
+var baseRevisionPattern = regexp.MustCompile(`^[a-f0-9]{40}$`)
+
+// BaseDockerfile ties one public build target and source to the exact standard OCI manifest.
+// This metadata is presentation-only and cannot influence the resolved owner recipe.
+// BaseDockerfile связывает публичную цель сборки и исходник с точным стандартным OCI-манифестом.
+// Метаданные предназначены для просмотра и не влияют на разрешение рецепта владельца.
+type BaseDockerfile struct {
+	ImageDigest      string `json:"imageDigest"`
+	SourceRevision   string `json:"sourceRevision"`
+	DockerfileSHA256 string `json:"dockerfileSha256"`
+	Target           string `json:"target"`
+	Dockerfile       string `json:"dockerfile"`
+}
+
+// matches checks the configured source against the pinned catalog entry before exposure.
+// matches сверяет настроенный исходник с закреплённой записью каталога перед выдачей.
+func (base *BaseDockerfile) matches(environment Environment) bool {
+	if base == nil {
+		return true
+	}
+	return environment.Key == "standard" && base.ImageDigest == environment.Input.BaseImageDigest &&
+		baseRevisionPattern.MatchString(base.SourceRevision) && base.SourceRevision != strings.Repeat("0", 40) &&
+		(base.Target == "local-runtime" || base.Target == "full-runtime" || base.Target == "default-runtime") &&
+		len(base.Dockerfile) > 0 && len(base.Dockerfile) <= roleimagebuild.MaximumSourceBytes &&
+		utf8.ValidString(base.Dockerfile) && !strings.ContainsAny(base.Dockerfile, "\x00\r") &&
+		strings.Contains(base.Dockerfile+"\n", " AS "+base.Target+"\n") &&
+		fmt.Sprintf("%x", sha256.Sum256([]byte(base.Dockerfile))) == base.DockerfileSHA256
+}
 
 // Environment combines localization/readback metadata with one server-owned recipe and Dockerfile
 // template; Input is internal material and must not be exposed to browser clients.
@@ -20,6 +55,7 @@ type Environment struct {
 	Recommended, Available, CustomInstallationAllowed                 bool
 	Input                                                             entity.RoleImageRecipeInput
 	DockerfileTemplate                                                string
+	BaseDockerfile                                                    *BaseDockerfile
 }
 
 // Catalog keeps validated environments in deterministic key order and an exact-key index,
@@ -48,7 +84,7 @@ func NewCatalog(environments []Environment) (*Catalog, error) {
 		current.Input.EnvironmentKey = current.Key
 		current.DockerfileTemplate = dockerfileTemplate(current.Input)
 		current.Input.Dockerfile = current.DockerfileTemplate
-		if !validCatalogKey(current.Key) || !validMessageKey(current.NameMessageKey) ||
+		if !current.BaseDockerfile.matches(current) || !validCatalogKey(current.Key) || !validMessageKey(current.NameMessageKey) ||
 			!validMessageKey(current.DescriptionMessageKey) || !validOptionalMessageKey(current.UnavailableMessageKey) ||
 			len(current.SoftwareMessageKeys) > 100 || validateRecipe(current.Input) != nil {
 			return nil, errors.New("role environment catalog entry is invalid")
@@ -223,6 +259,10 @@ func validOptionalMessageKey(value string) bool { return value == "" || validMes
 // cloneEnvironment копирует software message keys и каждый срез рецепта с сохранением scalar
 // метаданных и immutable строки Dockerfile template.
 func cloneEnvironment(input Environment) Environment {
+	if input.BaseDockerfile != nil {
+		copied := *input.BaseDockerfile
+		input.BaseDockerfile = &copied
+	}
 	input.SoftwareMessageKeys = append([]string(nil), input.SoftwareMessageKeys...)
 	input.Input = cloneRecipeInput(input.Input)
 	return input

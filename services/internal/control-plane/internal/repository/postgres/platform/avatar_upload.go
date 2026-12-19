@@ -372,6 +372,7 @@ func (repository *Repository) finalizeAgentAvatarUpload(
 		return entity.Agent{}, err
 	}
 	if err := tx.QueryRow(ctx, queryCommandsChangeagentSelectAgentsRef, item.Ref).Scan(
+		&item.FileSizeLimitMib,
 		&item.ProjectRef, &item.RoleDefinitionRef, &item.RoleDefinitionName,
 		&item.RuntimeKey, &item.RuntimeName, &item.Provider, &item.Model,
 		&item.RuntimeRevision, &item.Capabilities, &item.KnowledgeArtifactRefs,

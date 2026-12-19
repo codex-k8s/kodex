@@ -197,7 +197,7 @@ func testWorkflowCaptureCompletion(t *testing.T, withArtifact bool) {
 	sum := sha256.Sum256(body)
 	digest := hex.EncodeToString(sum[:])
 	if withArtifact {
-		payload.Artifacts = []command.CompletedArtifact{{FileName: "capture.md", MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: digest}}
+		payload = withCompletionFiles(payload, []completionFileFixture{{FileName: "capture.md", MediaType: "text/markdown", Content: body, SizeBytes: int64(len(body)), SHA256: digest}})
 	}
 	// Every call reconstructs the external intent. Object preparation deliberately replaces
 	// artifact bytes with private prepared receipts in its own invocation payload.
@@ -213,6 +213,7 @@ func testWorkflowCaptureCompletion(t *testing.T, withArtifact bool) {
 		if json.Unmarshal(intent, &fresh) != nil {
 			t.Fatal("decode independent capture completion intent")
 		}
+		fresh.Stream = payload.Stream
 		return fresh
 	}
 	completed := execute(command.CompleteExecution, "complete", nil, freshPayload())

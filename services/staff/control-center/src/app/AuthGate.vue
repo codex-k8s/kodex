@@ -24,11 +24,13 @@ function retryAuthentication(): void {
   <main class="auth-gate">
     <section class="auth-card">
       <div class="brand-mark" aria-hidden="true">
-        <img src="/logo.png" alt="" />
+        <img :src="'/logo.png'" alt="" />
       </div>
       <template v-if="session.phase !== 'checking'">
         <h1>{{ $t("auth.title") }}</h1>
-        <p>{{ $t("auth.description") }}</p>
+        <p v-if="session.phase === 'unauthenticated'">
+          {{ $t("auth.description") }}
+        </p>
       </template>
       <p v-if="session.phase === 'checking'" role="status">
         {{ $t("auth.checking") }}
@@ -44,8 +46,26 @@ function retryAuthentication(): void {
       <template v-else>
         <ProblemNotice
           :problem="session.problem"
+          :fallback-key="
+            !session.loginFailed && session.problem?.kind === 'unavailable'
+              ? 'auth.sessionUnavailable'
+              : undefined
+          "
           @retry="retryAuthentication"
         />
+        <!-- Повторяем только чтение состояния входа. Прежняя команда не воспроизводится. -->
+        <button
+          v-if="
+            session.phase === 'error' &&
+            !session.loginFailed &&
+            !session.problem?.retryable
+          "
+          class="button button--secondary"
+          type="button"
+          @click="session.probe()"
+        >
+          {{ $t("auth.recheck") }}
+        </button>
       </template>
     </section>
   </main>

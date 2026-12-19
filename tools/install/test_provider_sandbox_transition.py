@@ -75,6 +75,8 @@ class FakeState(State):
     def get(self, resource):return copy.deepcopy(self.values.get(key(resource)))
 
     def call(self, args, value=None):
+        if args[:2]==['get','nodes']:
+            return json.dumps({'items':[{'metadata':{'name':name,'uid':uid}} for name,uid in self.nodes.items()]}).encode()
         if args[:2]==['get','namespace']:
             name=args[2];return json.dumps({'metadata':{'name':name,'uid':self.namespaces[name]}}).encode()
         if 'exec'in args:
@@ -121,6 +123,9 @@ class FakeFence:
     def ping(self):
         if self.lose:raise Rejected('PROVIDER_PROFILE_FENCE_LOST')
     def before_write(self):self.ping()
+    def verify_preparations(self,entries):
+        assert self.state.fenced
+        delivery.verify_preparations(entries,json.dumps(self.state.preparations))
     def verify_retained_leases(self,refs):
         if not self.state.fenced or set(refs) != self.state.closed_leases:
             raise Rejected('RETAINED_RUNTIME_OWNER_STATE_REQUIRED')
@@ -128,6 +133,27 @@ class FakeFence:
 
 
 class Tests(unittest.TestCase):
+    def test_controller_stop_waits_for_observation_before_exact_pod_readback(self):
+        before,_=self.reconciliation()
+        state=FakeState(before)
+        expected=state.get(before[1])
+        expected['spec']['replicas']=0
+        state.store(expected)
+        current=state.values[key(expected)]
+        observed=current['metadata']['generation']
+        with patch.object(delivery,'controller_serving_readback',side_effect=[False,True]) as bridge:
+            for change in ({'observedGeneration':observed-1},{'replicas':1},{'terminatingReplicas':1}):
+                current['status']={'observedGeneration':observed,**change}
+                self.assertFalse(delivery.controller_stopped(state,expected))
+                bridge.assert_not_called()
+            # В кластерах без счётчика завершающихся Pod проверка остаётся обязательной.
+            current['status']={'observedGeneration':observed}
+            self.assertFalse(delivery.controller_stopped(state,expected))
+            current['status']['terminatingReplicas']=0
+            self.assertTrue(delivery.controller_stopped(state,expected))
+            self.assertEqual(bridge.call_count,2)
+            bridge.assert_called_with(state,current,'stopped')
+
     def test_controller_replacement_before_bridge_rejects_old_lineage_loss(self):
         before,target=self.reconciliation();state=FakeState(before)
         expected=state.get(before[1])
@@ -340,8 +366,119 @@ class Tests(unittest.TestCase):
                 self.assertIsNone(delivery.retained_initialization_lease(candidate))
 
     def test_retained_initialization_is_verified_before_plan_and_during_fenced_apply(self):
+        self.check_retained_pod(retained_initialization_pod())
+
+    def test_workspace_executor_requires_full_join_identity_and_closed_lease(self):
+        pod = retained_initialization_pod()
+        for field in ('annotations', 'labels'):
+            pod['metadata'][field]['runtime.kodex.dev/workspace-storage-profile'] = 'SESSION_WORKSPACE_V2'
+        pod['spec']['containers'].append({'name': 'workspace-executor'})
+        for spec, status in (('initContainers', 'initContainerStatuses'), ('containers', 'containerStatuses')):
+            pod['status'][status] = [
+                {'name': c['name'], 'state': {'terminated': {'exitCode': int(c['name'] == 'role-runtime')}}}
+                for c in pod['spec'][spec]]
+        self.assertTrue(delivery.stopped_runtime_history(pod))
+        self.check_retained_pod(pod)
+        for change in ('running', 'missing', 'wrong-profile', 'lease', 'unknown', 'init', 'restart'):
+            bad = copy.deepcopy(pod)
+            statuses = bad['status']['containerStatuses']
+            if change == 'running':
+                statuses[-1]['state'] = {'running': {}}
+            elif change == 'missing':
+                statuses.pop()
+            elif change == 'wrong-profile':
+                bad['metadata']['labels'].pop('runtime.kodex.dev/workspace-storage-profile')
+            elif change == 'lease':
+                bad['metadata']['annotations']['runtime.kodex.dev/lease-ref'] = 'lea_'+'c'*24
+            elif change == 'unknown':
+                bad['spec']['containers'][-1]['name'] = statuses[-1]['name'] = 'other'
+            elif change == 'init':
+                bad['status']['initContainerStatuses'].pop()
+            else:
+                bad['spec']['restartPolicy'] = 'Always'
+            with self.subTest(change=change):
+                self.assertFalse(delivery.stopped_runtime_history(bad))
+
+    def test_completed_preparation_requires_exact_handoff_and_recheck_under_fence(self):
+        uid = '329d573e-25b8-4032-98f2-a005d23147e5'
+        node = '509d573e-25b8-4032-98f2-a005d23147e5'
+        digest, name, image = 'e'*64, 'runtime-image-preparation-'+'a'*16+'-2', 'local/runner@sha256:'+'1'*64
+        pod = {
+            'metadata': {'namespace':'kodex-runtime','uid':uid,'name':name,
+                         'labels':{'runtime.kodex.dev/managed':'true','runtime.kodex.dev/mode':'image-preparation',
+                                   'app.kubernetes.io/part-of':'kodex','app.kubernetes.io/component':'image-preparation'},
+                         'annotations':{'runtime.kodex.dev/image-preparation-until':'800',
+                                        'runtime.kodex.dev/image-preparation-input-digest':digest}},
+            'spec': {'nodeName':'local','serviceAccountName':'agent-runner','restartPolicy':'Never',
+                     'automountServiceAccountToken':False,'enableServiceLinks':False,
+                     'volumes':[{'name':'prepare-role-scratch','emptyDir':{'medium':'Memory','sizeLimit':'8Mi'}}],
+                     'containers':[{'name':'prepare-role','image':image,'args':['runtime-prepare-workspace'],
+                                    'volumeMounts':[{'name':'prepare-role-scratch','mountPath':'/workspace'}]}]},
+            'status': {'phase':'Succeeded','conditions':[{'type':k,'status':'False'} for k in
+                        ('Ready','ContainersReady','PodReadyToStartContainers')],
+                       'containerStatuses':[{'name':'prepare-role','ready':False,'started':False,'restartCount':0,
+                            'imageID':image,'containerID':'cid','state':{'terminated':{'reason':'Completed',
+                            'containerID':'cid','exitCode':0,'finishedAt':'2026-01-01T10:00:00Z'}}}]}}
+        expected = [digest,uid,'local',node,name,'800',hashlib.sha256(image.encode()).hexdigest(),hashlib.sha256(image.encode()).hexdigest()]
         before,target=self.reconciliation()
-        pod=retained_initialization_pod()
+        for change in ('success','running','failed','token','mount','unknown','missing','fenced','uid','duplicate'):
+            state=FakeState(before)
+            state.nodes={'local':node}
+            current=copy.deepcopy(pod)
+            state.runtime_history=[current]
+            state.preparations=[expected] if change!='fenced' else []
+            if change=='running':current['status']['phase']='Running'
+            if change=='failed':current['status']['containerStatuses'][0]['state']['terminated']['exitCode']=1
+            if change=='token':current['spec']['automountServiceAccountToken']=True
+            if change=='mount':current['spec']['volumes'][0]['hostPath']={'path':'/'}
+            if change=='unknown':current['status']['conditions'][0]['status']='Unknown'
+            if change=='duplicate':state.runtime_history.append(current)
+            receipt=json.dumps([] if change=='missing' else [expected])
+            with self.subTest(change=change),tempfile.TemporaryDirectory() as directory, \
+                    patch.object(delivery,'read_owner_state',return_value=receipt):
+                if change not in ('success','fenced','uid'):
+                    with self.assertRaises(Rejected):self.execute(state,before,target,directory,'plan',reconcile=True)
+                else:
+                    self.execute(state,before,target,directory,'plan',reconcile=True)
+                    if change=='success':
+                        result=self.execute(state,before,target,directory,reconcile=True,joined_checker=lambda *_:True)
+                        self.assertEqual(result['phase'],'PROVIDER_PROFILE_APPLIED')
+                        self.assertEqual(state.runtime_history,[pod])
+                        continue
+                    if change=='uid':current['metadata']['uid']=node
+                    with self.assertRaises(Rejected):self.execute(state,before,target,directory,reconcile=True)
+                self.assertFalse(state.writes)
+
+        # UID аренды и квитанции подготовки сохраняются в одном инвентаре.
+        state=FakeState(before)
+        state.nodes={'local':node}
+        history=retained_initialization_pod()
+        lease=history['metadata']['annotations']['runtime.kodex.dev/lease-ref']
+        state.runtime_history=[history]
+        entries={}
+        for i in range(17):
+            row=copy.deepcopy(pod)
+            d=f'{i:064x}'
+            row['metadata']['annotations']['runtime.kodex.dev/image-preparation-input-digest']=d
+            row['metadata']['uid']=f'{i:08x}'+uid[8:]
+            row['metadata']['name']=f'runtime-image-preparation-{i:016x}-2'
+            entries[d]=[row['metadata']['uid'],'local',node,row['metadata']['name'],*expected[5:]]
+            state.runtime_history.append(row)
+        counts=[]
+        def check(batch):
+            counts.append(len(batch))
+            delivery.preparation_sql(batch)
+            delivery.verify_preparations(batch,json.dumps([[d,*entries[d]] for d in sorted(batch)]))
+        observed=delivery.runtime_guard(state,before,True,lambda refs:self.assertEqual(refs,[lease]),check)
+        self.assertEqual(counts,[8,8,1])
+        self.assertEqual(observed,{lease:history['metadata']['uid'],**entries})
+        known=json.loads(json.dumps(observed))
+        delivery.check_retained_inventory(observed,known)
+        known[d][-1]='wrong'
+        with self.assertRaises(Rejected):delivery.check_retained_inventory(observed,known)
+
+    def check_retained_pod(self, pod):
+        before,target=self.reconciliation()
         ref=pod['metadata']['annotations']['runtime.kodex.dev/lease-ref']
         binding=next(row for row in target if row['kind']=='ValidatingAdmissionPolicyBinding')
         for change in ('none','unknown-owner','new-uid','fenced-owner-change','lost-binding-ack','retired-after-ack'):

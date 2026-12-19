@@ -74,6 +74,7 @@ func TestProviderWorkspaceAccessPreservesRunnerMaterializedInput(t *testing.T) {
 	if os.MkdirAll(input, 0o750) != nil || os.WriteFile(filepath.Join(input, "source.txt"), []byte("pinned input"), 0o640) != nil {
 		t.Fatal("prepare runner input")
 	}
+	setFixtureInputModes(t, path, filepath.Join(input, "source.txt"), 0o640)
 	before, _ := os.Stat(input)
 	if normalizeWorkspaceAccess(t.Context(), directory, runtimecontract.RuntimeWorkspacePolicyV1(), uid, uid+1, group) != nil {
 		t.Fatal("healthy runner input rejected")

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "@/shared/ui/settings-table.css";
 import { Box, ChevronRight, Plus, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -9,7 +10,11 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
-import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import {
+  measuredListPages,
+  useAdaptiveCursorPageSize,
+} from "@/shared/ui/cursor-list";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
 import RoleImageLineage from "./RoleImageLineage.vue";
 import {
@@ -38,6 +43,22 @@ const platform = usePlatformStore();
 const query = ref("");
 const state = ref<"ALL" | "ACTIVE" | "ARCHIVED">("ALL");
 const items = computed(() => store.catalog(resourceScope.value));
+const rowGroups = computed(() => measuredListPages(items.value));
+const catalogSnapshot = computed(() =>
+  props.organizationScope
+    ? platform.organizationRoleImagePage
+    : platform.realtimeSnapshot("ROLE_IMAGE_RECIPE", props.projectRef),
+);
+const loading = computed(() => !catalogSnapshot.value || store.loadingCatalog);
+const settled = computed(
+  () => !loading.value && !store.loadingMore && !store.problem,
+);
+const showEmpty = computed(
+  () =>
+    settled.value &&
+    !items.value.length &&
+    !store.projectNextPageToken[scopeKey.value],
+);
 const scrollRoot = ref<HTMLElement>();
 const sentinel = ref<HTMLElement>();
 const pageSize = useAdaptiveCursorPageSize({
@@ -47,19 +68,19 @@ const pageSize = useAdaptiveCursorPageSize({
   estimatedItemHeight: 72,
   estimatedColumns: 1,
 });
+const canLoadMore = computed(
+  () => settled.value && Boolean(store.projectNextPageToken[scopeKey.value]),
+);
 useCursorInfiniteScroll({
+  cursor: () => store.projectNextPageToken[scopeKey.value],
+  contextKey: scopeKey,
   sentinel,
-  enabled: () =>
-    Boolean(store.projectNextPageToken[scopeKey.value]) &&
-    !store.loadingCatalog &&
-    !store.loadingMore,
+  enabled: canLoadMore,
   loadMore: () =>
     store.loadCatalog(resourceScope.value, false, undefined, pageSize.value),
 });
 function applyRealtimeCatalog(): boolean {
-  const snapshot = props.organizationScope
-    ? platform.organizationRoleImagePage
-    : platform.realtimeSnapshot("ROLE_IMAGE_RECIPE", props.projectRef);
+  const snapshot = catalogSnapshot.value;
   if (!snapshot) {
     store.applyCatalogSnapshot(resourceScope.value, []);
     if (props.organizationScope) store.createAllowed[scopeKey.value] = false;
@@ -92,9 +113,7 @@ function loadFiltered() {
 }
 
 const realtimeVersion = computed(() => {
-  const snapshot = props.organizationScope
-    ? platform.organizationRoleImagePage
-    : platform.realtimeSnapshot("ROLE_IMAGE_RECIPE", props.projectRef);
+  const snapshot = catalogSnapshot.value;
   return JSON.stringify([
     snapshot?.nextPageToken,
     snapshot?.total,
@@ -223,21 +242,25 @@ onBeforeUnmount(() => store.dispose());
     <div
       ref="scrollRoot"
       class="role-image-catalog__scroll"
-      :aria-busy="store.loadingCatalog || store.loadingMore"
+      :aria-busy="loading || store.loadingMore"
     >
       <div
-        v-if="store.loadingCatalog && !items.length"
+        v-if="loading && !items.length && !store.problem"
         class="catalog-state"
         role="status"
       >
         {{ t("common.loading") }}
       </div>
-      <div v-else-if="!items.length" class="catalog-state">
+      <div v-else-if="showEmpty" class="catalog-state">
         <Box :size="32" aria-hidden="true" />
         <strong>{{ t("roleImages.empty") }}</strong>
         <p>{{ t("roleImages.emptyHelp") }}</p>
       </div>
-      <div v-else class="role-image-catalog__table-wrap">
+      <div
+        v-else-if="items.length"
+        class="role-image-catalog__table-wrap"
+        data-settings-list="facts"
+      >
         <table class="role-image-catalog__table">
           <thead>
             <tr>
@@ -252,9 +275,15 @@ onBeforeUnmount(() => store.dispose());
               </th>
             </tr>
           </thead>
-          <tbody>
+          <MeasuredListPage
+            v-for="group in rowGroups"
+            :key="group.offset"
+            :enabled="group.enabled"
+            :columns="7"
+          >
             <tr
-              v-for="recipe in items"
+              v-for="(recipe, rowIndex) in group.items"
+              :aria-rowindex="group.offset + rowIndex + 2"
               :key="recipe.ref"
               class="role-image-catalog__row"
             >
@@ -279,7 +308,7 @@ onBeforeUnmount(() => store.dispose());
                   </div>
                 </div>
               </td>
-              <td>
+              <td :data-label="t('roleImages.buildBase')">
                 <span>{{
                   store.environmentByKey.get(recipe.environment.environmentKey)
                     ? t(
@@ -294,8 +323,10 @@ onBeforeUnmount(() => store.dispose());
                   collapsible
                 />
               </td>
-              <td><StatusBadge :state="recipe.state" /></td>
-              <td>
+              <td :data-label="t('common.status')">
+                <StatusBadge :state="recipe.state" />
+              </td>
+              <td :data-label="t('roleImages.promotion')">
                 <StatusBadge
                   :state="recipe.promotedImageReady ? 'PROMOTED' : 'PENDING'"
                   :label="
@@ -305,8 +336,10 @@ onBeforeUnmount(() => store.dispose());
                   "
                 />
               </td>
-              <td>{{ recipe.generation }}</td>
-              <td>
+              <td :data-label="t('roleImages.generation')">
+                {{ recipe.generation }}
+              </td>
+              <td :data-label="t('roleImages.updatedAt')">
                 <time :datetime="recipe.updatedAt">{{
                   new Date(recipe.updatedAt).toLocaleString()
                 }}</time>
@@ -321,7 +354,7 @@ onBeforeUnmount(() => store.dispose());
                 /></RouterLink>
               </td>
             </tr>
-          </tbody>
+          </MeasuredListPage>
         </table>
       </div>
       <p v-if="store.loadingMore" class="catalog-loading" role="status">
@@ -339,6 +372,7 @@ onBeforeUnmount(() => store.dispose());
 <style scoped>
 .role-image-catalog {
   min-width: 0;
+  container: role-images / inline-size;
 }
 .role-image-catalog__toolbar {
   display: flex;
@@ -357,6 +391,7 @@ onBeforeUnmount(() => store.dispose());
 }
 .catalog-search input {
   width: 100%;
+  min-width: 0;
 }
 .catalog-filter {
   display: grid;
@@ -498,10 +533,32 @@ onBeforeUnmount(() => store.dispose());
 .catalog-loading {
   margin: 16px auto 0;
 }
-@media (max-width: 820px) {
+@container settings-list (width < 1120px) {
+  .role-image-catalog__row > td:first-child {
+    grid-area: 1 / 1 / 2 / -1;
+    align-self: center;
+    margin-inline-end: 52px;
+  }
+  .role-image-catalog__open {
+    grid-area: 1 / -2 / 2 / -1;
+    justify-self: end;
+    align-self: center;
+  }
+  .role-image-catalog__open .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+  .role-image-catalog__identity a,
+  .role-image-catalog__identity small,
+  .role-image-catalog__table td:nth-child(2) > span,
+  .role-image-catalog__table :deep(.role-image-lineage summary) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@container role-images (width < 820px) {
   .role-image-catalog__toolbar {
     align-items: stretch;
-    flex-wrap: wrap;
   }
   .catalog-search {
     flex: 1 1 100%;

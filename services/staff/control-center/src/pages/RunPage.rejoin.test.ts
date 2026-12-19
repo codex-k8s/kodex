@@ -19,6 +19,7 @@ import type {
 import { selectProjectRef } from "@/shared/project-context";
 
 const api = vi.hoisted(() => ({
+  listRuns: vi.fn(),
   getRunGraph: vi.fn(),
   listRunEvents: vi.fn(),
   listOwnerGates: vi.fn(),
@@ -105,6 +106,10 @@ beforeEach(() => {
     removeEventListener: vi.fn(),
     location: { origin: "https://kodex.test" },
   });
+  api.listRuns.mockResolvedValue({
+    data: { works: [] },
+    response: new Response(null, { status: 200 }),
+  });
   api.getRunGraph.mockResolvedValue({
     data: workspace(),
     response: new Response(null, { status: 200 }),
@@ -183,6 +188,49 @@ async function mount() {
 }
 
 describe("Восстановление точного Run route", () => {
+  it.each(["success", "denied", "error", "owner", "project"])(
+    "сохраняет открытый чат до ответа по точному маршруту и сбрасывает при потере доступа — %s",
+    async (outcome) => {
+      const { platform, router, state, path } = await mount();
+      platform.bootstrap = {
+        ...bootstrap,
+        currentUser: { ref: "usr_fixture" },
+      } as BootstrapState;
+      await router.push(path + "?chat=1");
+      let resolve!: (value: object) => void;
+      api.getRunGraph.mockReturnValueOnce(
+        new Promise((ready) => {
+          resolve = ready;
+        }),
+      );
+      platform.applyRealtimeAvailability([], projectRef);
+      expect(platform.runs[runRef]).toBeUndefined();
+      expect(state.hasAuthoritativeSnapshot.value).toBe(false);
+      expect(state.run.value?.version).toBe(1);
+      await vi.waitFor(() => expect(api.getRunGraph).toHaveBeenCalledTimes(2));
+      expect(state.run.value?.version).toBe(1);
+      if (outcome === "owner") platform.bootstrap = undefined;
+      if (outcome === "project")
+        await router.push(path.replace(projectRef, "prj_other") + "?chat=1");
+      if (outcome === "owner" || outcome === "project")
+        expect(state.run.value).toBeUndefined();
+      if (outcome === "success") {
+        resolve({
+          data: workspace(2),
+          response: new Response(null, { status: 200 }),
+        });
+        await vi.waitFor(() => expect(state.run.value?.version).toBe(2));
+        expect(state.hasAuthoritativeSnapshot.value).toBe(true);
+      } else {
+        const status = outcome === "denied" ? 403 : 400;
+        resolve({
+          error: { status, code: "UNAVAILABLE", retryable: false },
+          response: new Response(null, { status }),
+        });
+        await vi.waitFor(() => expect(state.run.value).toBeUndefined());
+      }
+    },
+  );
   it("восстанавливает exact route после потери snapshot во время уже активного чтения", async () => {
     const { platform, state } = await mount();
     platform.runLoading[runRef] = true;

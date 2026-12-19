@@ -778,16 +778,9 @@ func (repository *Repository) validateAssistantLaunchReadiness(
 		personalLaunchTargets(targetAgentRefs, personalWorkflow), personalLaunchContext{source: payload.Source, sessionRef: payload.SessionRef, targetType: payload.Target.Type, targetRef: payload.Target.Ref}); err != nil {
 		return err
 	}
-	var runtimeContractReady bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
-		"organization_id":                scope.organizationID,
-		"project_id":                     projectID,
-		"agent_refs":                     targetAgentRefs,
-		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
-		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
-		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}).Scan(&runtimeContractReady); err != nil {
-		return errs.ErrUnavailable
+	runtimeContractReady, err := repository.launchContractReady(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
+	if err != nil {
+		return err
 	}
 	if !runtimeContractReady {
 		return errs.ErrConflict

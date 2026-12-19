@@ -38,6 +38,42 @@ function fixture(): KubernetesCapturePage {
   };
 }
 describe("original-root capture history lifecycle", () => {
+  it("добавляет страницу и очищает всё окно при потере доступа на второй странице сверки", async () => {
+    vi.useFakeTimers();
+    const context = ref({ runRef: "run_synthetic", nodeRef: "nod_synthetic" });
+    const first = { ...fixture(), nextPageToken: "second" };
+    const second = fixture();
+    if (!second.items[0]) throw new Error("Missing capture");
+    second.items[0].summary.captureRef = "koc_successor";
+    const listKubernetesCaptures = vi
+      .fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second)
+      .mockResolvedValueOnce(first)
+      .mockRejectedValue(
+        new AppProblem({
+          status: 403,
+          code: "FORBIDDEN",
+          kind: "forbidden",
+          retryable: false,
+        }),
+      );
+    scope = effectScope();
+    const model = scope.run(() =>
+      useKubernetesCaptureHistory(context, { listKubernetesCaptures }),
+    );
+    if (!model) throw new Error("History scope unavailable");
+    await vi.advanceTimersByTimeAsync(0);
+    await model.refresh("second");
+    expect(model.items.value).toEqual([...first.items, ...second.items]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(
+      listKubernetesCaptures.mock.calls.map((call: unknown[]) => call[2]),
+    ).toEqual(["", "second", "", "second"]);
+    expect(model.items.value).toEqual([]);
+    expect(model.nextPageToken.value).toBe("");
+    expect(model.problem.value?.status).toBe(403);
+  });
   it("оставляет интерфейс доступным во время фоновой проверки", async () => {
     vi.useFakeTimers();
     const context = ref({ runRef: "run_synthetic", nodeRef: "nod_synthetic" });

@@ -115,11 +115,9 @@ func (repository *Repository) GetRunAttachmentEligibility(ctx context.Context, p
 			result.Reason = runAttachmentSessionUnavailable
 		}
 		if result.Reason == "" {
-			var candidate resumableSessionCandidate
-			if err := tx.QueryRow(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
-				"organization_id": current.organizationID, "actor_id": current.actorID,
-				"authority_project_id": current.authorityProjectID, "run_ref": runRef, "native_version": runtimecontract.OpenCodeVersion,
-			}).Scan(&candidate.RunRef, &candidate.Version, &candidate.SessionID, &candidate.SessionRef, &candidate.ProjectID, &candidate.ProjectRef, &candidate.TargetType, &candidate.TargetRef, &candidate.AccountRef, &candidate.InputJSON); err != nil {
+			candidates, err := readContinuationCandidates(ctx, tx, current, []string{runRef})
+			candidate, found := candidates[runRef]
+			if err != nil || !found || candidate.SessionRef != run.SessionRef {
 				return result, errs.ErrUnavailable
 			}
 			binding, err := readSessionModelCatalog(ctx, tx, current.organizationID, candidate.SessionID, candidate.AccountRef)
@@ -224,16 +222,7 @@ func (repository *Repository) resolveAttachmentLaunchTarget(ctx context.Context,
 // attachmentRuntimeContractReady проверяет всех целевых агентов относительно настроенных
 // role-runtime contract revision/digest и default image через отдельный авторитетный SQL.
 func (repository *Repository) attachmentRuntimeContractReady(ctx context.Context, tx pgx.Tx, organizationID, projectID string, refs []string) (bool, error) {
-	var ready bool
-	if err := tx.QueryRow(ctx, queryCommandsLaunchrunValidateAgentRuntimeContract, pgx.StrictNamedArgs{
-		"organization_id": organizationID, "project_id": projectID, "agent_refs": refs,
-		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
-		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
-		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}).Scan(&ready); err != nil {
-		return false, errs.ErrUnavailable
-	}
-	return ready, nil
+	return repository.launchContractReady(ctx, tx, organizationID, projectID, refs)
 }
 
 // attachmentAgentsAllowed requires the artifact capability for the exact tenant/project agent list

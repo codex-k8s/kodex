@@ -262,7 +262,7 @@ func applyAutomationPromptVariables(snapshot *entity.PromptMaterializationSnapsh
 // для начального координатора workflow. Остальные цели не меняются; ошибки преобразуются в
 // Invalid, исполнение и запись расписания не выполняются.
 func prepareAutomationCoordinatorPurpose(snapshot *entity.PromptMaterializationSnapshot) error {
-	if snapshot.TargetKind != promptservice.TargetWorkflowStage || snapshot.ContextPin.WorkflowStageKey != "workflow.coordinator.initial" {
+	if _, fresh := snapshot.Variables["runtime.policy"]; fresh || snapshot.TargetKind != promptservice.TargetWorkflowStage || snapshot.ContextPin.WorkflowStageKey != "workflow.coordinator.initial" {
 		return nil
 	}
 	purpose, err := promptservice.AutomationTaskPurpose(snapshot.StagePurposeTemplate, promptservice.FromSnapshot(*snapshot))

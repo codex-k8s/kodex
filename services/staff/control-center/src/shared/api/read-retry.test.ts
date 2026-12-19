@@ -89,3 +89,30 @@ describe("readWithRetry", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 });
+
+it("пропускает попытки раньше Retry-After и сохраняет общий срок ожидания", async () => {
+  vi.useFakeTimers();
+  const limited = (retryAfterSeconds: number) =>
+    new AppProblem({
+      kind: "unavailable",
+      code: "RATE_LIMITED",
+      status: 429,
+      retryable: true,
+      retryAfterSeconds,
+    });
+  const first = limited(1);
+  const last = limited(30);
+  const read = vi
+    .fn<() => Promise<string>>()
+    .mockRejectedValueOnce(first)
+    .mockRejectedValueOnce(last);
+  const result = expect(
+    readWithRetry(read, [0, 200, 600, 1500, 3000, 5000]),
+  ).rejects.toBe(last);
+  await vi.advanceTimersByTimeAsync(2299);
+  expect(read).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  await result;
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});

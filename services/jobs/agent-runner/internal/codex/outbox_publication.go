@@ -14,9 +14,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// maximumPublishedArtifactBytes caps each nonempty published regular file at one MiB.
-// maximumPublishedArtifactBytes ограничивает каждый непустой публикуемый regular file одним МиБ.
-const maximumPublishedArtifactBytes = 1 << 20
+// maximumPublishedArtifactBytes caps each nonempty published regular file at the per-file transport limit.
+// maximumPublishedArtifactBytes ограничивает каждый непустой публикуемый regular file пределом передачи одного файла.
+const maximumPublishedArtifactBytes = runtimecontract.MaximumCompletionFileBytes
 
 // errProviderOutboxPublication is the fixed sentinel wrapped with a closed filesystem reason;
 // it does not contain the artifact path or underlying operating-system diagnostic.

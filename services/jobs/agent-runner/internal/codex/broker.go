@@ -497,9 +497,9 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 		return atProviderStage(providerStageBrokerRequest, errProviderBrokerFailed)
 	}
 	scanner := bufio.NewScanner(connection)
-	scanner.Buffer(make([]byte, 64<<10), maximumBrokerBytes)
+	scanner.Buffer(make([]byte, 64<<10), max(maximumBrokerBytes, runtimecontract.MaximumSessionDeliveryWireBytes+1))
 	var request brokerRequest
-	if !scanner.Scan() || rejectDuplicateJSONKeys(scanner.Bytes()) != nil || strictDecode(scanner.Bytes(), &request) != nil || request.Version != providerBrokerVersion || request.Input.Validate() != nil ||
+	if !scanner.Scan() || len(scanner.Bytes()) >= maximumBrokerBytes || rejectDuplicateJSONKeys(scanner.Bytes()) != nil || strictDecode(scanner.Bytes(), &request) != nil || request.Version != providerBrokerVersion || request.Input.Validate() != nil ||
 		(len(request.Prompt) == 0) != request.Input.WorkMessagePump || len(request.Prompt) > 1<<20 {
 		return atProviderStage(providerStageBrokerRequest, errors.New("provider broker request is invalid"))
 	}
@@ -518,7 +518,7 @@ func serveBrokerRequest(ctx context.Context, connection net.Conn, proofObserver 
 	}
 	ctx, commands, joinPeer := bindBrokerCommands(ctx, connection, scanner, request.Input)
 	defer joinPeer()
-	ctx, cancelDeadline := request.Input.BoundExecutionDeadline(ctx, 0)
+	ctx, cancelDeadline := model.BoundTurnContext(ctx, request.Input)
 	defer cancelDeadline()
 	auth, err := readProviderAuthentication(request.Input)
 	if err != nil {
@@ -683,6 +683,14 @@ func startProviderMCPBridge(ctx context.Context, socketPath, localToken string, 
 		if bindNativeMCPRequest(request, input, localToken) != nil {
 			http.Error(writer, "invalid managed native tool identity", http.StatusBadRequest)
 			return
+		}
+		// Только подтверждённый вызов инструмента имеет привязку nativeMCPResponse.
+		// Сроки инициализации, чтения каталога и доступа к документам остаются отдельными.
+		if _, tool := request.Context().Value(nativeMCPResponseKey{}).(nativeMCPResponse); tool && input.EnvironmentPolicy.Resources.ToolSeconds != nil {
+			limit := runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, input.EnvironmentPolicy.Resources.ToolSeconds)
+			call, cancel := context.WithTimeout(request.Context(), limit)
+			defer cancel()
+			request = request.WithContext(call)
 		}
 		if request.URL.Path == "/workspace/mcp" && runtimecontract.RuntimeWorkspaceToolsAvailable(input) &&
 			request.Method == http.MethodPost && request.URL.RawQuery == "" && subtle.ConstantTimeCompare([]byte(request.Header.Get("Authorization")), []byte("Bearer "+localToken)) == 1 {

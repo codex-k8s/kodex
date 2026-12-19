@@ -93,6 +93,7 @@ const (
 	PlatformQueryService_GetMattermostSubscription_FullMethodName                     = "/controlplane.v1.PlatformQueryService/GetMattermostSubscription"
 	PlatformQueryService_GetPersonalTelegramDestination_FullMethodName                = "/controlplane.v1.PlatformQueryService/GetPersonalTelegramDestination"
 	PlatformQueryService_ListInteractionDeliveries_FullMethodName                     = "/controlplane.v1.PlatformQueryService/ListInteractionDeliveries"
+	PlatformQueryService_ListSearchServices_FullMethodName                            = "/controlplane.v1.PlatformQueryService/ListSearchServices"
 	PlatformQueryService_GetAdministration_FullMethodName                             = "/controlplane.v1.PlatformQueryService/GetAdministration"
 	PlatformQueryService_ListAuditEvents_FullMethodName                               = "/controlplane.v1.PlatformQueryService/ListAuditEvents"
 	PlatformQueryService_GetAgentRuntimeConfiguration_FullMethodName                  = "/controlplane.v1.PlatformQueryService/GetAgentRuntimeConfiguration"
@@ -216,6 +217,7 @@ type PlatformQueryServiceClient interface {
 	GetMattermostSubscription(ctx context.Context, in *GetMattermostSubscriptionRequest, opts ...grpc.CallOption) (*GetMattermostSubscriptionResponse, error)
 	GetPersonalTelegramDestination(ctx context.Context, in *GetPersonalTelegramDestinationRequest, opts ...grpc.CallOption) (*GetPersonalTelegramDestinationResponse, error)
 	ListInteractionDeliveries(ctx context.Context, in *ListInteractionDeliveriesRequest, opts ...grpc.CallOption) (*ListInteractionDeliveriesResponse, error)
+	ListSearchServices(ctx context.Context, in *ListSearchServicesRequest, opts ...grpc.CallOption) (*ListSearchServicesResponse, error)
 	GetAdministration(ctx context.Context, in *GetAdministrationRequest, opts ...grpc.CallOption) (*GetAdministrationResponse, error)
 	ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error)
 	GetAgentRuntimeConfiguration(ctx context.Context, in *GetAgentRuntimeConfigurationRequest, opts ...grpc.CallOption) (*GetAgentRuntimeConfigurationResponse, error)
@@ -1006,6 +1008,16 @@ func (c *platformQueryServiceClient) ListInteractionDeliveries(ctx context.Conte
 	return out, nil
 }
 
+func (c *platformQueryServiceClient) ListSearchServices(ctx context.Context, in *ListSearchServicesRequest, opts ...grpc.CallOption) (*ListSearchServicesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSearchServicesResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListSearchServices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformQueryServiceClient) GetAdministration(ctx context.Context, in *GetAdministrationRequest, opts ...grpc.CallOption) (*GetAdministrationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetAdministrationResponse)
@@ -1478,6 +1490,7 @@ type PlatformQueryServiceServer interface {
 	GetMattermostSubscription(context.Context, *GetMattermostSubscriptionRequest) (*GetMattermostSubscriptionResponse, error)
 	GetPersonalTelegramDestination(context.Context, *GetPersonalTelegramDestinationRequest) (*GetPersonalTelegramDestinationResponse, error)
 	ListInteractionDeliveries(context.Context, *ListInteractionDeliveriesRequest) (*ListInteractionDeliveriesResponse, error)
+	ListSearchServices(context.Context, *ListSearchServicesRequest) (*ListSearchServicesResponse, error)
 	GetAdministration(context.Context, *GetAdministrationRequest) (*GetAdministrationResponse, error)
 	ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error)
 	GetAgentRuntimeConfiguration(context.Context, *GetAgentRuntimeConfigurationRequest) (*GetAgentRuntimeConfigurationResponse, error)
@@ -1749,6 +1762,9 @@ func (UnimplementedPlatformQueryServiceServer) GetPersonalTelegramDestination(co
 }
 func (UnimplementedPlatformQueryServiceServer) ListInteractionDeliveries(context.Context, *ListInteractionDeliveriesRequest) (*ListInteractionDeliveriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInteractionDeliveries not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListSearchServices(context.Context, *ListSearchServicesRequest) (*ListSearchServicesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSearchServices not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) GetAdministration(context.Context, *GetAdministrationRequest) (*GetAdministrationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAdministration not implemented")
@@ -3220,6 +3236,24 @@ func _PlatformQueryService_ListInteractionDeliveries_Handler(srv interface{}, ct
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformQueryService_ListSearchServices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSearchServicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListSearchServices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListSearchServices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListSearchServices(ctx, req.(*ListSearchServicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformQueryService_GetAdministration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAdministrationRequest)
 	if err := dec(in); err != nil {
@@ -4226,6 +4260,10 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListInteractionDeliveries_Handler,
 		},
 		{
+			MethodName: "ListSearchServices",
+			Handler:    _PlatformQueryService_ListSearchServices_Handler,
+		},
+		{
 			MethodName: "GetAdministration",
 			Handler:    _PlatformQueryService_GetAdministration_Handler,
 		},
@@ -4580,6 +4618,7 @@ const (
 	PlatformCommandService_CancelManagedConfigurationGitWriteBack_FullMethodName     = "/controlplane.v1.PlatformCommandService/CancelManagedConfigurationGitWriteBack"
 	PlatformCommandService_UpdateBranding_FullMethodName                             = "/controlplane.v1.PlatformCommandService/UpdateBranding"
 	PlatformCommandService_SetMaintenanceMode_FullMethodName                         = "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"
+	PlatformCommandService_SetSearchService_FullMethodName                           = "/controlplane.v1.PlatformCommandService/SetSearchService"
 	PlatformCommandService_SetArtifactScanning_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SetArtifactScanning"
 )
 
@@ -4787,6 +4826,7 @@ type PlatformCommandServiceClient interface {
 	CancelManagedConfigurationGitWriteBack(ctx context.Context, in *CancelManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error)
 	SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error)
+	SetSearchService(ctx context.Context, in *SetSearchServiceRequest, opts ...grpc.CallOption) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(ctx context.Context, in *SetArtifactScanningRequest, opts ...grpc.CallOption) (*SetArtifactScanningResponse, error)
 }
 
@@ -6755,6 +6795,16 @@ func (c *platformCommandServiceClient) SetMaintenanceMode(ctx context.Context, i
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) SetSearchService(ctx context.Context, in *SetSearchServiceRequest, opts ...grpc.CallOption) (*SetSearchServiceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetSearchServiceResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SetSearchService_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) SetArtifactScanning(ctx context.Context, in *SetArtifactScanningRequest, opts ...grpc.CallOption) (*SetArtifactScanningResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetArtifactScanningResponse)
@@ -6969,6 +7019,7 @@ type PlatformCommandServiceServer interface {
 	CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error)
 	SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error)
+	SetSearchService(context.Context, *SetSearchServiceRequest) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(context.Context, *SetArtifactScanningRequest) (*SetArtifactScanningResponse, error)
 	mustEmbedUnimplementedPlatformCommandServiceServer()
 }
@@ -7558,6 +7609,9 @@ func (UnimplementedPlatformCommandServiceServer) UpdateBranding(context.Context,
 }
 func (UnimplementedPlatformCommandServiceServer) SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetMaintenanceMode not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SetSearchService(context.Context, *SetSearchServiceRequest) (*SetSearchServiceResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSearchService not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) SetArtifactScanning(context.Context, *SetArtifactScanningRequest) (*SetArtifactScanningResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetArtifactScanning not implemented")
@@ -11011,6 +11065,24 @@ func _PlatformCommandService_SetMaintenanceMode_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_SetSearchService_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetSearchServiceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SetSearchService(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SetSearchService_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SetSearchService(ctx, req.(*SetSearchServiceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_SetArtifactScanning_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetArtifactScanningRequest)
 	if err := dec(in); err != nil {
@@ -11787,6 +11859,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetMaintenanceMode",
 			Handler:    _PlatformCommandService_SetMaintenanceMode_Handler,
+		},
+		{
+			MethodName: "SetSearchService",
+			Handler:    _PlatformCommandService_SetSearchService_Handler,
 		},
 		{
 			MethodName: "SetArtifactScanning",
@@ -14137,7 +14213,7 @@ type RuntimeWorkServiceClient interface {
 	RecordSessionDelivery(ctx context.Context, in *RecordSessionDeliveryRequest, opts ...grpc.CallOption) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(ctx context.Context, in *ReportExecutionProgressRequest, opts ...grpc.CallOption) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(ctx context.Context, in *CommitProviderCredentialRefreshRequest, opts ...grpc.CallOption) (*CommitProviderCredentialRefreshResponse, error)
-	CompleteExecution(ctx context.Context, in *CompleteExecutionRequest, opts ...grpc.CallOption) (*CompleteExecutionResponse, error)
+	CompleteExecution(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CompleteExecutionRequest, CompleteExecutionResponse], error)
 	// Сохраняет только exact writer BIND либо past quiescence fact. Terminal ACK
 	// не создаёт grant, RuntimeRevision, run transition или новую generation.
 	ObserveWorkspace(ctx context.Context, in *ObserveWorkspaceRequest, opts ...grpc.CallOption) (*ObserveWorkspaceResponse, error)
@@ -14392,15 +14468,18 @@ func (c *runtimeWorkServiceClient) CommitProviderCredentialRefresh(ctx context.C
 	return out, nil
 }
 
-func (c *runtimeWorkServiceClient) CompleteExecution(ctx context.Context, in *CompleteExecutionRequest, opts ...grpc.CallOption) (*CompleteExecutionResponse, error) {
+func (c *runtimeWorkServiceClient) CompleteExecution(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CompleteExecutionRequest, CompleteExecutionResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CompleteExecutionResponse)
-	err := c.cc.Invoke(ctx, RuntimeWorkService_CompleteExecution_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &RuntimeWorkService_ServiceDesc.Streams[1], RuntimeWorkService_CompleteExecution_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[CompleteExecutionRequest, CompleteExecutionResponse]{ClientStream: stream}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RuntimeWorkService_CompleteExecutionClient = grpc.ClientStreamingClient[CompleteExecutionRequest, CompleteExecutionResponse]
 
 func (c *runtimeWorkServiceClient) ObserveWorkspace(ctx context.Context, in *ObserveWorkspaceRequest, opts ...grpc.CallOption) (*ObserveWorkspaceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -14672,7 +14751,7 @@ type RuntimeWorkServiceServer interface {
 	RecordSessionDelivery(context.Context, *RecordSessionDeliveryRequest) (*RecordSessionDeliveryResponse, error)
 	ReportExecutionProgress(context.Context, *ReportExecutionProgressRequest) (*ReportExecutionProgressResponse, error)
 	CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error)
-	CompleteExecution(context.Context, *CompleteExecutionRequest) (*CompleteExecutionResponse, error)
+	CompleteExecution(grpc.ClientStreamingServer[CompleteExecutionRequest, CompleteExecutionResponse]) error
 	// Сохраняет только exact writer BIND либо past quiescence fact. Terminal ACK
 	// не создаёт grant, RuntimeRevision, run transition или новую generation.
 	ObserveWorkspace(context.Context, *ObserveWorkspaceRequest) (*ObserveWorkspaceResponse, error)
@@ -14778,8 +14857,8 @@ func (UnimplementedRuntimeWorkServiceServer) ReportExecutionProgress(context.Con
 func (UnimplementedRuntimeWorkServiceServer) CommitProviderCredentialRefresh(context.Context, *CommitProviderCredentialRefreshRequest) (*CommitProviderCredentialRefreshResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CommitProviderCredentialRefresh not implemented")
 }
-func (UnimplementedRuntimeWorkServiceServer) CompleteExecution(context.Context, *CompleteExecutionRequest) (*CompleteExecutionResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "method CompleteExecution not implemented")
+func (UnimplementedRuntimeWorkServiceServer) CompleteExecution(grpc.ClientStreamingServer[CompleteExecutionRequest, CompleteExecutionResponse]) error {
+	return status.Error(codes.Unimplemented, "method CompleteExecution not implemented")
 }
 func (UnimplementedRuntimeWorkServiceServer) ObserveWorkspace(context.Context, *ObserveWorkspaceRequest) (*ObserveWorkspaceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ObserveWorkspace not implemented")
@@ -15227,23 +15306,12 @@ func _RuntimeWorkService_CommitProviderCredentialRefresh_Handler(srv interface{}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _RuntimeWorkService_CompleteExecution_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CompleteExecutionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(RuntimeWorkServiceServer).CompleteExecution(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: RuntimeWorkService_CompleteExecution_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(RuntimeWorkServiceServer).CompleteExecution(ctx, req.(*CompleteExecutionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+func _RuntimeWorkService_CompleteExecution_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(RuntimeWorkServiceServer).CompleteExecution(&grpc.GenericServerStream[CompleteExecutionRequest, CompleteExecutionResponse]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RuntimeWorkService_CompleteExecutionServer = grpc.ClientStreamingServer[CompleteExecutionRequest, CompleteExecutionResponse]
 
 func _RuntimeWorkService_ObserveWorkspace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ObserveWorkspaceRequest)
@@ -15761,10 +15829,6 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RuntimeWorkService_CommitProviderCredentialRefresh_Handler,
 		},
 		{
-			MethodName: "CompleteExecution",
-			Handler:    _RuntimeWorkService_CompleteExecution_Handler,
-		},
-		{
 			MethodName: "ObserveWorkspace",
 			Handler:    _RuntimeWorkService_ObserveWorkspace_Handler,
 		},
@@ -15866,6 +15930,11 @@ var RuntimeWorkService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "StreamExecutionArtifact",
 			Handler:       _RuntimeWorkService_StreamExecutionArtifact_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "CompleteExecution",
+			Handler:       _RuntimeWorkService_CompleteExecution_Handler,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "controlplane/v1/control_plane.proto",

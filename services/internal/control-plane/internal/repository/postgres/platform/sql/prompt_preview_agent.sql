@@ -1,11 +1,13 @@
 -- name: prompt_preview_agent :one
-SELECT agent.ref, agent.name, agent.purpose, agent.version,
+SELECT agent.ref, agent.name, agent.purpose, agent.role_description, agent.version,
        COALESCE(project.ref, ''), COALESCE(project.name, ''),
        COALESCE(project.language, 'en'), instruction.ref, instruction.content || CASE
            WHEN agent.system_key = 'system-assistant' AND COALESCE(assistant.owner_instructions, '') <> ''
                THEN E'\n\n<owner-instructions>\n' || assistant.owner_instructions || E'\n</owner-instructions>'
            ELSE '' END,
-       instruction.digest, agent.capabilities, organization.name
+       instruction.digest, agent.capabilities, organization.name,
+       (SELECT file_size_limit_mib FROM control_plane.installation_file_limits WHERE singleton),
+       agent.file_size_limit_mib
 FROM control_plane.agents agent
 JOIN control_plane.organizations organization ON organization.id = agent.organization_id
 LEFT JOIN control_plane.projects project ON project.id = agent.project_id

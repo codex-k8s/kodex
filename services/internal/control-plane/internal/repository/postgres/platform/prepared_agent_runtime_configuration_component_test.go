@@ -47,7 +47,7 @@ func testPreparedAgentRuntimeConfigurationPipeline(t *testing.T, ctx context.Con
 	const prefix = "prepared-agent-runtime-"
 	create := func(projectRef, key string) entity.Agent {
 		t.Helper()
-		result, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner, Mutation: value.Mutation{IdempotencyKey: prefix + key}, Payload: command.AgentInput{ProjectRef: projectRef, Name: key, Purpose: "Synthetic runtime configuration", RoleDescription: "Synthetic employee", Instructions: "Use only explicitly configured project resources."}})
+		result, err := service.Execute(ctx, command.Command{Kind: command.CreateAgent, Principal: owner, Mutation: value.Mutation{IdempotencyKey: prefix + key}, Payload: command.AgentInput{ProjectRef: projectRef, Name: key, Purpose: "Synthetic runtime configuration", RoleDescription: "Synthetic employee", Instructions: "Use only explicitly configured project resources.\n\n{{task_message}}"}})
 		if err != nil || result.Agent == nil {
 			t.Fatalf("create ordinary fixture: %v", err)
 		}

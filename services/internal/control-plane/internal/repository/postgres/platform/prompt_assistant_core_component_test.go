@@ -59,6 +59,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 	r := newSyntheticRuntimeComponentRepository(t, ctx, pool)
 	prepareObservedWarmFixture(t, ctx, r)
 	owner := resolvedTestPrincipal(t, ctx, r, platformrepo.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002", CallerWorkload: "control-api-gateway", Operation: "platform.assistant.turns.add"}, "control-api-gateway")
+	ctx = value.WithPresentationLocale(ctx, "ru")
 	worker := resolvedTestPrincipal(t, ctx, r, platformrepo.ProofPrincipalInput{ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim"}, "runtime-controller")
 	service, err := platformservice.New(r)
 	if err != nil {
@@ -130,8 +131,11 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 				}
 			}
 			prospective := preview(agentRef)
+			if scopeKind == "PROJECT" && prospective.TemplateContent != overlay {
+				t.Fatal("project assistant overlay was rewritten")
+			}
 			assertBase(prospective, scopeKind)
-			assertPlatformInstructions(t, prospective)
+			assertEditablePrompt(t, prospective)
 			previewProjectRef := projectRef
 			if scopeKind == "SYSTEM" {
 				previewProjectRef = ""
@@ -162,9 +166,12 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 				t.Fatal(err)
 			}
 			assertBase(stored, scopeKind)
-			assertPlatformInstructions(t, stored)
+			assertEditablePrompt(t, stored)
 			if stored.ProjectRef != projectRef || stored.ContextPin.AgentRef != agentRef {
 				t.Fatal("screen context changed canonical assistant identity or lost project pins")
+			}
+			if stored.Variables["user.locale"] != "ru" || prospective.Variables["user.locale"] != "ru" || stored.Variables["installation.locale"] != "en" {
+				t.Fatal("web locale was not pinned in preview and claimed assistant turn")
 			}
 			if !reflect.DeepEqual(stored.AssistantCore, prospective.AssistantCore) || stored.TemplateRef != prospective.TemplateRef || stored.TemplateDigest != prospective.TemplateDigest {
 				t.Fatal("preview and run diverged on immutable instructions")
@@ -180,6 +187,9 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			if err != nil || len(decoded.Sections) == 0 {
 				t.Fatal("canonical runtime consumer rejected fresh helper")
 			}
+			if prospective.Variables["runtime.employee_template"] != promptservice.EmployeeTemplate("ru") || stored.Variables["runtime.employee_template"] != promptservice.EmployeeTemplate("ru") || !strings.Contains(rendered.Prompt, "workspace_download_public_file") || strings.Contains(rendered.Prompt, "{{ .runtime.employee_template }}") {
+				t.Fatal("assistant lost the editable employee template")
+			}
 			if scopeKind == "PROJECT" && len(rendered.EffectiveCapabilities) != 0 {
 				t.Fatal("PROJECT base granted SYSTEM capabilities")
 			}
@@ -189,7 +199,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(next.AssistantCore, stored.AssistantCore) || stringMap(second, "runtimeRevisionRef") == stringMap(first, "runtimeRevisionRef") {
 				t.Fatal("next turn lost fresh immutable base revision")
 			}
-			assertPlatformInstructions(t, next)
+			assertEditablePrompt(t, next)
 			old, err := r.GetPromptMaterializationSnapshot(ctx, resolved, "RUN", stringMap(first, "runRef"))
 			if err != nil || !reflect.DeepEqual(old, stored) {
 				t.Fatal("next turn rewrote historical snapshot")
@@ -200,7 +210,7 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 				t.Fatal("native assistant continuation snapshot missing")
 			}
 			assertBase(continuation, scopeKind)
-			assertPlatformInstructions(t, continuation)
+			assertEditablePrompt(t, continuation)
 			if !reflect.DeepEqual(continuation.PlatformInstructions, stored.PlatformInstructions) {
 				t.Fatal("continuation lost current platform instruction binding")
 			}
@@ -249,11 +259,12 @@ func TestAssistantCoreInheritanceComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = negative.Exec(ctx, queryPromptAssistantCoreUnknownNotice, current.organizationID)
+	_ = negative.Rollback(ctx)
 	var postgresError *pgconn.PgError
 	if !errors.As(err, &postgresError) || postgresError.Code != "23514" || postgresError.ConstraintName != "session_continuation_notices_service_template_revision_check" {
 		t.Fatal("unknown continuation service revision did not fail the closed schema guard")
 	}
-	_ = negative.Rollback(ctx)
+
 	ordinary := createLifecycleAgent(t, ctx, service, owner, firstProject, "assistant-core-ordinary", "Ordinary core boundary fixture")
 	var foreignProject string
 	if err := pool.QueryRow(ctx, queryPromptAssistantCoreForeignProject).Scan(&foreignProject); err != nil {

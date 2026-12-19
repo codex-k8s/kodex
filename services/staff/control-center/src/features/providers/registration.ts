@@ -46,6 +46,7 @@ export interface ProviderRegistrationModelDraft {
   id: string;
   contextTokens: number | string;
   outputTokens: number | string;
+  imageInput?: boolean;
   reasoningEfforts?: readonly string[];
   defaultReasoningEffort?: string;
   thinkingBudgetTokens?: number | string;
@@ -64,6 +65,7 @@ interface RegistrationModel {
   id: string;
   context_window_tokens: number;
   maximum_output_tokens: number;
+  image_input?: true;
   reasoning_effort?: {
     allowed_efforts: RegistrationReasoningEffort[];
     default_effort: RegistrationReasoningEffort;
@@ -266,6 +268,7 @@ export function buildProviderRegistration(
       context_window_tokens: contextTokens,
       maximum_output_tokens: outputTokens,
     };
+    if (model.imageInput === true) registrationModel.image_input = true;
     const selectedEfforts = model.reasoningEfforts ?? [];
     const selectedDefault = model.defaultReasoningEffort ?? "";
     if (selectedEfforts.length || selectedDefault) {

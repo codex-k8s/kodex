@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ArrowLeft } from "@lucide/vue";
@@ -60,6 +61,7 @@ function selectArtifact(ref: string): void {
       <div
         v-if="mode === 'ACTIVE'"
         class="segmented-control"
+        v-section-tabs="view"
         role="tablist"
         :aria-label="$t('files.tabs')"
       >

@@ -85,7 +85,7 @@ func TestCollectArtifactsRejectsHardlinkWithoutReadingTarget(t *testing.T) {
 	if os.WriteFile(outside, []byte("private synthetic payload"), 0o600) != nil || os.Link(outside, filepath.Join(root, ".kodex/outbox", "linked.md")) != nil {
 		t.Fatal("prepare isolated hardlink")
 	}
-	if _, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done"); err == nil || strings.Contains(err.Error(), outside) || strings.Contains(err.Error(), "payload") {
+	if _, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done"); err == nil || strings.Contains(err.Error(), outside) || strings.Contains(err.Error(), "payload") {
 		t.Fatal("collector accepted an outside hardlink or exposed its content")
 	}
 }
@@ -437,7 +437,7 @@ func TestMaterializedInstructionsRejectUnpromisedNames(t *testing.T) {
 // TestSystemAssistantCompletionDoesNotCreateProjectArtifact checks system-assistant completion yields no project artifact collection even when final text exists.
 // TestSystemAssistantCompletionDoesNotCreateProjectArtifact проверяет отсутствие сбора project artifacts для system-assistant completion даже при имеющемся final text.
 func TestSystemAssistantCompletionDoesNotCreateProjectArtifact(t *testing.T) {
-	artifacts, err := completionArtifacts(model.Input{AssistantScope: runtimecontract.AssistantScopeSystem}, "Configuration plan proposed.")
+	artifacts, err := completionArtifacts(t.Context(), model.Input{AssistantScope: runtimecontract.AssistantScopeSystem}, "Configuration plan proposed.")
 	if err != nil {
 		t.Fatalf("completionArtifacts() error = %v", err)
 	}
@@ -449,7 +449,7 @@ func TestSystemAssistantCompletionDoesNotCreateProjectArtifact(t *testing.T) {
 // TestCompletionWithoutArtifactCapabilityDoesNotCreateProjectArtifact checks a result without artifact capability cannot trigger collection or synthesize project artifacts.
 // TestCompletionWithoutArtifactCapabilityDoesNotCreateProjectArtifact проверяет запрет сбора и создания project artifacts для результата без artifact capability.
 func TestCompletionWithoutArtifactCapabilityDoesNotCreateProjectArtifact(t *testing.T) {
-	artifacts, err := completionArtifacts(model.Input{}, "Bounded result.")
+	artifacts, err := completionArtifacts(t.Context(), model.Input{}, "Bounded result.")
 	if err != nil {
 		t.Fatalf("completionArtifacts() error = %v", err)
 	}
@@ -472,7 +472,7 @@ func TestCollectArtifactsRejectsSymlinkWithoutReadingTarget(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, ".kodex/outbox/result.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := collectArtifacts(model.Input{WorkspaceRoot: root}, "done"); err == nil || strings.Contains(err.Error(), target) {
+	if _, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done"); err == nil || strings.Contains(err.Error(), target) {
 		t.Fatalf("collectArtifacts() error = %v", err)
 	}
 }
@@ -516,4 +516,24 @@ func TestReadinessCanaryReturnsOnlySafeSymlinkDenial(t *testing.T) {
 func initializationManifestFailure(err error) bool {
 	stage, reason := runtimecontract.InitializationErrorDetails(err)
 	return err != nil && stage == "INPUT_MANIFEST" && reason == "INPUT_INVALID"
+}
+
+// TestCollectRejectsInterruptedWrite requires an all-or-nothing refusal after a prior writer crash.
+// TestCollectRejectsInterruptedWrite проверяет отказ от всего набора при незавершённой записи.
+func TestCollectRejectsInterruptedWrite(t *testing.T) {
+	for _, prefix := range []string{".kodex-write-", ".kodex-folder-"} {
+		root := t.TempDir()
+		folder := filepath.Join(root, ".kodex", "outbox")
+		if err := os.MkdirAll(folder, 0o770); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"normal.md", prefix + strings.Repeat("a", 32)} {
+			if err := os.WriteFile(filepath.Join(folder, name), []byte("incomplete"), 0o640); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if files, err := collectArtifacts(t.Context(), model.Input{WorkspaceRoot: root}, "done"); err == nil || len(files) != 0 {
+			t.Fatal("interrupted write entered completion")
+		}
+	}
 }

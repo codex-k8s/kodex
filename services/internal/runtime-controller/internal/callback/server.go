@@ -26,6 +26,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -47,11 +48,6 @@ const (
 	// toolProjectionUnavailable обозначает, что безопасный результат вызова недоступен.
 	toolProjectionUnavailable = "TOOL_UNAVAILABLE"
 
-	// maximumRequestBytes is the general completion-body reader budget; field and
-	// artifact bounds are validated separately rather than implied by this number.
-	// maximumRequestBytes задаёт общий бюджет чтения completion body; ограничения
-	// полей и артефактов проверяются отдельно и не следуют из одного этого числа.
-	maximumRequestBytes = 16 << 20
 	// maximumProviderCredentialRefreshRequestBytes allows Base64 expansion of the
 	// bounded auth blob plus JSON overhead; decoded auth limits remain separate.
 	// maximumProviderCredentialRefreshRequestBytes учитывает расширение ограниченного
@@ -226,6 +222,7 @@ type Server struct {
 	logger      *slog.Logger
 	http        *http.Server
 	spool       *artifactSpool
+	completions atomic.Int32
 }
 
 // New validates required collaborators and timeout bounds, constructs the
@@ -252,7 +249,7 @@ func New(config Config, manager *workload.Manager, control *controlplaneclient.C
 	server := &Server{config: config, manager: manager, control: control, coordinator: coordinator, logger: logger, spool: spool}
 	server.http = &http.Server{Addr: config.Listen, Handler: http.HandlerFunc(server.route), TLSConfig: tlsConfig,
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 30 * time.Second,
-		WriteTimeout: max(2*config.FileTransferTimeout+10*time.Second, time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+10)*time.Second),
+		WriteTimeout: max(runtimecontract.CompletionStreamTimeout+10*time.Second, 2*config.FileTransferTimeout+10*time.Second, time.Duration(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds+10)*time.Second),
 		IdleTimeout:  60 * time.Second, MaxHeaderBytes: 16 << 10}
 	return server, nil
 }
@@ -353,9 +350,17 @@ func (server *Server) route(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	switch parts[3] {
-	case "delivery-access":
+	case "delivery-access", "delivery-artifact", "web-file":
 		if request.Method != http.MethodPost || request.URL.RawPath != "" || request.URL.ForceQuery {
 			http.NotFound(writer, request)
+			return
+		}
+		if parts[3] == "web-file" {
+			server.webFile(writer, request, parts[2])
+			return
+		}
+		if parts[3] == "delivery-artifact" {
+			server.deliveryArtifact(writer, request, parts[2])
 			return
 		}
 		server.authorizeSessionDeliveries(writer, request, parts[2])
@@ -688,65 +693,6 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 	writer.WriteHeader(http.StatusNoContent)
 }
 
-// complete validates completion provenance before a cancellation-independent
-// owner RPC. Nil or AlreadyExists permits local completion and a flushed 204,
-// then bounded resource cleanup; AlreadyExists is not a new diagnostic commit,
-// and cleanup failure is logged without undoing the accepted owner result.
-// complete проверяет provenance до owner RPC независимо от отмены request.
-// Nil либо AlreadyExists допускает локальное завершение и flush 204,
-// затем ограниченную очистку; AlreadyExists не доказывает новый diagnostic
-// commit, а ошибка cleanup логируется без отмены принятого owner result.
-func (server *Server) complete(writer http.ResponseWriter, request *http.Request, leaseRef string) {
-	input, ok := server.authorize(request, leaseRef)
-	if !ok {
-		http.NotFound(writer, request)
-		return
-	}
-	var payload runtimecontract.RunnerCompletionRequest
-	// Порядок и predicates прежнего short-circuit guard сохраняются.
-	rejectionReason := ""
-	if decode(request, &payload, maximumRequestBytes) != nil {
-		rejectionReason = completionDecodeReason
-	} else if payload.Validate() != nil {
-		rejectionReason = completionValidateReason
-	} else if payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest || payload.Attempt != input.Attempt {
-		rejectionReason = completionProvenanceReason
-	} else if payload.ProviderDiagnostic != nil && !payload.ProviderDiagnostic.Matches(input) {
-		rejectionReason = completionProviderDiagnosticReason
-	} else if input.Provider == "opencode" && payload.Success && payload.NativeSession == nil || payload.NativeSession != nil && payload.NativeSession.ValidateCompletion(input) != nil {
-		rejectionReason = completionProvenanceReason
-	}
-	if rejectionReason != "" {
-		server.logCompletionRejection(request.Context(), input, completionPayloadStage, rejectionReason, codes.InvalidArgument)
-		http.Error(writer, "invalid runtime completion", http.StatusBadRequest)
-		return
-	}
-	artifacts := make([]*controlplanev1.CompletedArtifactInput, 0, len(payload.Artifacts))
-	for _, artifact := range payload.Artifacts {
-		artifacts = append(artifacts, &controlplanev1.CompletedArtifactInput{FileName: artifact.FileName, MediaType: artifact.MediaType, SizeBytes: int64(len(artifact.Content)), Content: artifact.Content, Sha256: artifact.SHA256})
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), server.config.RequestTimeout)
-	defer cancel()
-	usage := &controlplanev1.TokenUsage{Completeness: controlplanev1.UsageCompleteness(payload.Usage.Completeness), TotalTokens: payload.Usage.TotalTokens, InputTokens: payload.Usage.InputTokens, CachedInputTokens: payload.Usage.CachedInputTokens, CacheWriteInputTokens: payload.Usage.CacheWriteInputTokens, OutputTokens: payload.Usage.OutputTokens, ReasoningOutputTokens: payload.Usage.ReasoningOutputTokens, ModelContextWindow: payload.Usage.ModelContextWindow}
-	_, err := server.control.Runtime.CompleteExecution(ctx, &controlplanev1.CompleteExecutionRequest{Mutation: &controlplanev1.MutationContext{IdempotencyKey: stableKey(input.LeaseRef, "complete")}, LeaseRef: input.LeaseRef, Fence: input.LeaseFence, Generation: input.LeaseGeneration, Success: payload.Success, ResultSummary: payload.ResultSummary, SafeErrorCode: payload.SafeErrorCode, Artifacts: artifacts, Usage: usage, NativeSession: nativeCompletionProto(payload.NativeSession)})
-	if err != nil && status.Code(err) != codes.AlreadyExists {
-		server.logCompletionRejection(ctx, input, completionOwnerRPCStage, completionRPCRejectedReason, status.Code(err))
-		writeControlError(writer, err)
-		return
-	}
-	server.logCommittedProviderDiagnostic(ctx, input, payload, err)
-	server.coordinator.Complete(input.LeaseRef)
-	writer.WriteHeader(http.StatusNoContent)
-	// Ответ о durable commit отправляется до удаления вызывающего Pod;
-	// cleanup остаётся частью handler, которого дожидается HTTP shutdown.
-	_ = http.NewResponseController(writer).Flush()
-	cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(request.Context()), 10*time.Second)
-	defer cleanupCancel()
-	if cleanupErr := server.manager.DeleteTurn(cleanup, input.LeaseRef); cleanupErr != nil {
-		server.logger.ErrorContext(cleanup, "runtime resource cleanup failed", "error_class", "kubernetes")
-	}
-}
-
 // mcpRequest stores the JSON-RPC envelope and raw ID/params for route-specific
 // handling; decoding this shape alone does not validate protocol semantics.
 // mcpRequest хранит JSON-RPC envelope и сырые ID/params для маршрутизации;
@@ -994,6 +940,12 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		server.writeMCPError(writer, rpc.ID, -32602, "Invalid params")
 		return
 	}
+	reportContext := request.Context()
+	if seconds := input.EnvironmentPolicy.Resources.ToolSeconds; seconds != nil {
+		bounded, cancel := context.WithTimeout(request.Context(), runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, seconds))
+		defer cancel()
+		request = request.WithContext(bounded)
+	}
 	if params.Name == runtimecontract.FileToolRead {
 		bounded, cancel := context.WithTimeout(request.Context(), maximumFileReadDuration)
 		defer cancel()
@@ -1069,7 +1021,7 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		err = errors.New("tool is not available")
 	}
 	invocationInputInvalid := params.Name == "invoke_integration" && status.Code(err) == codes.InvalidArgument
-	projectionErr := server.recordToolCall(request.Context(), input, params.Name, params.Arguments, result, err, rpc.ID, time.Since(startedAt))
+	projectionErr := server.recordToolCall(reportContext, input, params.Name, params.Arguments, result, err, rpc.ID, time.Since(startedAt))
 	if err != nil {
 		failureClass := controlFailureClass(err)
 		var planInputErr *assistantPlanInputError
@@ -2386,10 +2338,23 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 	if !ok {
 		return errors.New("record tool call projection")
 	}
-	structure, err := structpb.NewStruct(parameters)
-	if err != nil {
-		return errors.New("record tool call projection")
+	if tool == "invoke_integration" {
+		if grant, ok := integrationGrantForCall(input, arguments); ok {
+			bounded, _ := arguments["input"].(map[string]any)
+			summary, code := "", ""
+			if observed, ok := result.(integrationToolResult); ok && revision == 2 && toolErr == nil {
+				if observed.OK && observed.state == "SUCCEEDED" {
+					summary = observed.Result
+				} else {
+					code = observed.ErrorCode
+				}
+			}
+			if details := runtimecontract.SearchActivity(grant, bounded, summary, code); details != nil {
+				parameters["searchActivity"] = details
+			}
+		}
 	}
+	var err error
 	state := controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_SUCCEEDED
 	if toolErr != nil {
 		state = controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_FAILED
@@ -2420,6 +2385,11 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 	}
 	if revision == 1 {
 		state, safeResult = controlplanev1.RunToolCallState_RUN_TOOL_CALL_STATE_RUNNING, ""
+	}
+	attachUserActivity(input, tool, grantRef, parameters, arguments, result, toolErr, safeResult, revision)
+	structure, err := structpb.NewStruct(parameters)
+	if err != nil {
+		return errors.New("record tool call projection")
 	}
 	digest := sha256.Sum256([]byte(runtimeToolMutationKey(input, callID)))
 	callRef := "tcl_" + hex.EncodeToString(digest[:16])
@@ -2461,7 +2431,8 @@ func safeToolCallParameters(input runtimecontract.RunnerInput, tool string, argu
 	case runtimecontract.WorkspacePolicyTool:
 		return map[string]any{}, runtimecontract.ArtifactCapability, "", len(arguments) == 0 && runtimecontract.RuntimeWorkspaceToolsAvailable(input)
 	case runtimecontract.PublicWebReadTool:
-		return map[string]any{"method": http.MethodGet}, "", "", runtimecontract.RuntimeWebReaderAvailable(input)
+		raw, _ := arguments["url"].(string)
+		return runtimecontract.PublicWebParameters(raw), "", "", runtimecontract.RuntimeWebReaderAvailable(input)
 	case runtimecontract.ExecutionSnapshotTool:
 		return map[string]any{}, "", "", len(arguments) == 0 && runtimecontract.RuntimeExecutionSnapshotAvailable(input)
 	case "get_configuration_catalog":
@@ -2635,6 +2606,13 @@ func safeInvocationRef(value string) bool {
 // receipts требуют точные digest/ref и известное наблюдённое owner-состояние.
 func safeToolCallResult(tool string, result any, toolErr error) string {
 	if tool == runtimecontract.PublicWebReadTool {
+		if toolErr != nil {
+			code, _ := publicWebReadError(toolErr)["error_code"].(string)
+			return code
+		}
+		if value, ok := result.(publicWebText); ok && value.MediaType != "" {
+			return value.MediaType + " · " + strconv.Itoa(len(value.Content)) + " B"
+		}
 		return ""
 	}
 	if toolErr != nil {

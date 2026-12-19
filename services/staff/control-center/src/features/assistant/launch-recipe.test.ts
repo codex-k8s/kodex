@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  inlineLaunchRecipe,
   launchWorkflowPublication,
   readLaunchRecipeDetails,
 } from "./launch-recipe";
+
+import type {
+  AssistantPlan,
+  AssistantTurn,
+} from "@/shared/api/generated/openapi/types.gen";
 
 const api = vi.hoisted(() => ({
   getAgent: vi.fn(),
@@ -132,5 +138,99 @@ describe("Резюме рецепта запуска", () => {
     const pending = readLaunchRecipeDetails(scope, controller.signal);
     controller.abort();
     await expect(pending).rejects.toHaveProperty("name", "AbortError");
+  });
+});
+
+describe("Выбор рецепта в переписке", () => {
+  const plan: AssistantPlan = {
+    ref: "plan_fixture",
+    version: 3,
+    revision: 2,
+    state: "DRAFT",
+    projectRef: scope.projectRef,
+    conversationRef: "conversation_fixture",
+    applied: false,
+    auditSummary: "Запуск",
+    validationProblems: [],
+    nextActions: ["EDIT"],
+    contentDigest: "a".repeat(64),
+    operations: [
+      {
+        ref: "operation_fixture",
+        type: "LAUNCH_RUN",
+        action: "EXECUTE",
+        title: "Запуск",
+        summary: "Задача",
+        selected: true,
+        permitted: true,
+        validationProblems: [],
+        target: { kind: "WORKFLOW", name: "Процесс" },
+        parameters: {},
+        before: {},
+        after: {},
+      },
+    ],
+  };
+  const turn: AssistantTurn = {
+    ref: "turn_fixture",
+    sequence: 1,
+    role: "ASSISTANT",
+    source: { origin: "ORDINARY" },
+    content: "Проверьте рецепт",
+    state: "COMPLETED",
+    createdAt: "2026-12-10T00:00:00Z",
+    plan,
+  };
+  const conversation = {
+    ref: plan.conversationRef,
+    projectRef: plan.projectRef,
+    state: "ACTIVE" as const,
+    turns: [turn],
+  };
+  it("оставляет действия только у последнего предложения", () => {
+    expect(inlineLaunchRecipe(conversation)).toBe(plan);
+    expect(
+      inlineLaunchRecipe({ ...conversation, state: "ARCHIVED" }),
+    ).toBeUndefined();
+    expect(
+      inlineLaunchRecipe({ ...conversation, projectRef: "prj_foreign" }),
+    ).toBeUndefined();
+    expect(
+      inlineLaunchRecipe({ ...conversation, ref: "other_conversation" }),
+    ).toBeUndefined();
+  });
+  it.each<Partial<AssistantPlan>>([
+    { state: "REJECTED" },
+    { state: "APPLIED" },
+    { applied: true },
+    { operations: [...plan.operations, ...plan.operations] },
+    {
+      operations: plan.operations.map((operation) => ({
+        ...operation,
+        permitted: false,
+      })),
+    },
+    {
+      operations: plan.operations.map((operation) => ({
+        ...operation,
+        selected: false,
+      })),
+    },
+    {
+      operations: plan.operations.map((operation) => ({
+        ...operation,
+        type: "CREATE_AGENT",
+      })),
+    },
+  ])("не открывает прошлый рецепт вместо последнего варианта %j", (update) => {
+    const next = {
+      ...turn,
+      ref: "turn_next",
+      sequence: 2,
+      plan: { ...plan, ...update, ref: "plan_next" },
+    };
+    expect(
+      inlineLaunchRecipe({ ...conversation, turns: [turn, next] }),
+    ).toBeUndefined();
   });
 });

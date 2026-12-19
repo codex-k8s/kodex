@@ -1,0 +1,631 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { PlatformSnapshotEnvelope } from "../src/shared/api/generated/asyncapi/PlatformSnapshotEnvelope";
+import type {
+  Agent,
+  RuntimeEnvironmentSet,
+  BootstrapState,
+  Project,
+  Workflow,
+  SkillBundle,
+  AuditEvent,
+  EffectiveAccessQuery,
+  EffectiveAccessPage,
+} from "../src/shared/api/generated/openapi/types.gen";
+import {
+  installSyntheticCsrf,
+  syntheticBrowserSession,
+} from "./fixtures/browser-session";
+import {
+  syntheticCatalogRun,
+  syntheticLogicalWork,
+} from "./fixtures/catalog-run";
+import {
+  forwardSyntheticStaticRequest,
+  handleSyntheticRuntimeRequest,
+} from "./synthetic-runtime-route";
+import { installEnvironmentFixture } from "./fixtures/environment";
+import { geometry } from "./ui-acceptance-browser";
+
+const bootstrap: BootstrapState = {
+  organizationRef: "org_views",
+  initialized: true,
+  onboardingComplete: true,
+  webOnlyReady: true,
+  speechTranscription: { available: false, reason: "STT_NOT_CONFIGURED" },
+  assistant: {
+    ref: "assistant_views",
+    version: 1,
+    name: "Kodex",
+    system: true,
+    removable: false,
+    corePromptRevision: "1",
+    ownerInstructions: "",
+    runtimeState: "READY",
+    readinessSummary: "",
+    nextActions: [],
+  },
+  currentUser: {
+    ref: "user_views",
+    displayName: "Владелец синтетического рабочего пространства",
+  },
+  platformRole: "OWNER",
+  nextActions: [],
+};
+const project: Project = {
+  ref: "prj_layout_preview",
+  version: 1,
+  name: "Разработка информационной системы для региональных подразделений и контроль качества материалов",
+  purpose: "Проверка длины непрерывной строки " + "документация".repeat(12),
+  language: "ru",
+  lifecycle: "ACTIVE",
+  agentCount: 0,
+  workflowCount: 1,
+  activeRunCount: 1,
+  pendingGateCount: 0,
+  integrationState: "DEGRADED",
+  updatedAt: "2026-09-04T11:00:00Z",
+  lastActivityAt: "2026-09-04T11:00:00Z",
+  nextActions: [
+    "EDIT",
+    "DELETE",
+    "CREATE_RUN",
+    "CREATE_AGENT",
+    "CREATE_WORKFLOW",
+    "UPLOAD_ARTIFACT",
+  ],
+};
+const trash: Project = {
+  ...project,
+  ref: "prj_layout_removed",
+  lifecycle: "TRASHED",
+  deletedAt: project.updatedAt,
+  purgeAfter: "2027-01-03T11:00:00Z",
+  nextActions: ["RESTORE", "PURGE"],
+};
+const workflow: Workflow = {
+  ref: "wfl_layout_preview",
+  projectRef: project.ref,
+  version: 1,
+  state: "DRAFT",
+  name: "Комплексная проверка материалов перед выпуском и передача отчёта",
+  purpose: project.purpose,
+  updatedAt: project.updatedAt,
+  nextActions: ["EDIT"],
+  launchReadiness: {
+    allowedToSubmit: false,
+    reason: "UNPUBLISHED",
+    workflowVersion: 1,
+    contextDigest: "0".repeat(64),
+    operationalState: "BLOCKED",
+  },
+  cardSummary: {
+    stageCount: 0,
+    uniqueAgentCount: 0,
+    parallelGroupCount: 0,
+    hasHumanGate: false,
+    activeRunCount: 0,
+    pendingGateCount: 0,
+  },
+  inputFields: [],
+  steps: [],
+  validationMessages: [],
+};
+const skill: SkillBundle = {
+  ref: "skill_views",
+  projectRef: project.ref,
+  version: 1,
+  state: "ACTIVE",
+  createdAt: project.updatedAt,
+  updatedAt: project.updatedAt,
+  currentRevision: {
+    ref: "skill_revision_views",
+    revision: 1,
+    state: "PUBLISHED",
+    name: workflow.name,
+    description: project.purpose,
+    files: [],
+    diagnostics: [],
+    digest: "0".repeat(64),
+    scanState: "CLEAN",
+    provenance: {
+      actorRef: bootstrap.currentUser.ref,
+      sourceKind: "USER",
+      digest: "0".repeat(64),
+      createdAt: project.updatedAt,
+    },
+  },
+};
+const audit: AuditEvent = {
+  ref: "audit_views",
+  projectRef: project.ref,
+  initiator: bootstrap.currentUser,
+  executor: "USER",
+  source: "WEB",
+  action: "project.updated",
+  resourceType: "PROJECT",
+  resourceRef: project.ref,
+  resourceName: project.name,
+  outcome: "SUCCEEDED",
+  safeSummary: "Изменено описание проекта",
+  occurredAt: project.updatedAt,
+};
+const base = `/projects/${project.ref}`;
+const run = syntheticCatalogRun(1, project.ref);
+const empty = { items: [], total: 0, nextPageToken: "", nextActions: [] };
+
+const agent: Agent = {
+  ref: "agent_layout",
+  projectRef: project.ref,
+  version: 1,
+  name: "Главный аналитик региональных подразделений и внутренней документации",
+  purpose: project.purpose,
+  roleDescription: "Проверка материалов перед выпуском",
+  state: "READY",
+  enabled: true,
+  system: false,
+  runtimeRef: "runtime_layout",
+  runtimeName: "Основная модель обработки документации",
+  runtimeReady: true,
+  capabilities: [],
+  integrations: [],
+  knowledgeArtifactRefs: [],
+  nextActions: [],
+  updatedAt: project.updatedAt,
+};
+
+async function installViews(
+  page: Page,
+  noProjects: boolean,
+  populated = false,
+) {
+  const failures: string[] = [];
+  page.on("pageerror", () => failures.push("pageerror"));
+  page.on("console", (message) => {
+    if (message.type() === "error") failures.push("console");
+  });
+  page.on("response", (response) => {
+    if (response.status() >= 400)
+      failures.push(`HTTP ${String(response.status())}`);
+  });
+  const agents = populated ? [agent] : [];
+  const environments: RuntimeEnvironmentSet[] = [];
+  if (populated) {
+    const { environment } = await installEnvironmentFixture(page, project.ref);
+    environment.organizationRef = bootstrap.organizationRef;
+    environment.name =
+      "Рабочее окружение для автоматизированной проверки пользовательской документации";
+    environment.description = project.purpose;
+    environment.nextActions = ["UPDATE", "DISABLE", "DELETE"];
+    environments.push(environment);
+  }
+  const agentPage = { ...empty, items: agents, total: agents.length };
+  const environmentPage = {
+    ...empty,
+    items: environments,
+    total: environments.length,
+  };
+  const projects = noProjects ? [] : [project];
+  const workflows = noProjects ? [] : [workflow];
+  const runs = noProjects ? [] : [run];
+  const overview = {
+    projectCount: projects.length,
+    agentCount: 0,
+    activeRunCount: runs.length,
+    pendingGateCount: 0,
+    activeRuns: runs,
+    pendingGates: [],
+    recentArtifacts: [],
+  };
+  const reads: Record<string, unknown> = {
+    "/branding": { version: 1 },
+    "/bootstrap": bootstrap,
+    "/session": syntheticBrowserSession(),
+    "/overview": overview,
+    "/projects": { items: projects, nextActions: ["CREATE_PROJECT"] },
+    "/projects/trash": { items: [trash] },
+    [base]: project,
+    [`${base}/agents`]: agentPage,
+    [`${base}/runtime-environments`]: environmentPage,
+    "/workflows": { items: workflows, total: workflows.length },
+    [`${base}/workflows`]: { items: workflows, total: workflows.length },
+    "/runs": {
+      items: runs,
+      works: runs.map(syntheticLogicalWork),
+      total: runs.length,
+    },
+    "/system-assistant": bootstrap.assistant,
+    "/assistant-conversations": empty,
+    "/owner-gates": empty,
+    "/artifacts": empty,
+    "/project-memberships": empty,
+    "/agents": agentPage,
+    "/schedules": empty,
+    "/runtime-environments": environmentPage,
+    "/runtime-secrets": empty,
+    "/organization/role-image-recipes": empty,
+    "/organization/runtime-secrets": empty,
+    "/platform-capabilities": empty,
+    "/skill-bundles": { items: [skill], total: 1, nextPageToken: "" },
+    "/memory-records": empty,
+    "/audit-events": { items: [audit], total: 1, nextPageToken: "" },
+    [`/workflows/${workflow.ref}`]: workflow,
+    "/provider-definitions": empty,
+    "/provider-accounts": empty,
+    "/role-environments": empty,
+    "/vfs/nodes": empty,
+    "/managed-configurations": empty,
+    ...Object.fromEntries(
+      ["runtime-secrets", "schedules", "artifacts", "role-image-recipes"].map(
+        (key) => [`${base}/${key}`, empty],
+      ),
+    ),
+  };
+  await installSyntheticCsrf(page.context(), "s");
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (await handleSyntheticRuntimeRequest(route, url, failures)) return;
+    if (!url.pathname.startsWith("/api/"))
+      return forwardSyntheticStaticRequest(route);
+    const path = url.pathname.slice("/api/v1".length);
+    if (request.method() === "POST" && path === "/session/ticket")
+      return route.fulfill({
+        json: {
+          ticket: "t".repeat(43),
+          expiresAt: new Date(Date.now() + 30000).toISOString(),
+        },
+      });
+    if (
+      request.method() === "POST" &&
+      path === "/administration/access/effective-access/query"
+    ) {
+      const { target, permissionKeys } =
+        request.postDataJSON() as EffectiveAccessQuery;
+      return route.fulfill({
+        json: {
+          subject: {
+            ...bootstrap.currentUser,
+            kind: "USER",
+            active: true,
+            oidcGroupRefs: [],
+          },
+          items: permissionKeys.map((permissionKey) => ({
+            permissionKey,
+            decision: "DENIED",
+            target,
+            explanation: [],
+          })),
+          evaluatedAt: project.updatedAt,
+        } satisfies EffectiveAccessPage,
+      });
+    }
+    if (request.method() === "GET" && Object.hasOwn(reads, path))
+      return route.fulfill({ json: reads[path], headers: { ETag: '"1"' } });
+    failures.push(`${request.method()} ${path}`);
+    await route.fulfill({
+      status: 501,
+      json: { code: "UNHANDLED_SYNTHETIC_API" },
+    });
+  });
+  await page.routeWebSocket("**/*", (socket) => {
+    socket.onMessage((data) => {
+      const input = JSON.parse(String(data)) as {
+        type: string;
+        requestRef: string;
+        projectRef?: string;
+      };
+      if (input.type !== "SESSION_RESUME") return;
+      const snapshots: Array<
+        [PlatformSnapshotEnvelope["kind"], PlatformSnapshotEnvelope["snapshot"]]
+      > = [
+        [
+          "PROJECT",
+          {
+            catalog: {
+              projects,
+              trashedProjects: [trash],
+              trashPage: {},
+              page: {},
+              nextActions: ["CREATE_PROJECT"],
+            },
+            overview: { overview },
+            ...(input.projectRef ? { selectedProject: { project } } : {}),
+          },
+        ],
+        [
+          "SYSTEM_ASSISTANT",
+          {
+            assistant: { assistant: bootstrap.assistant },
+            conversations: { conversations: [], page: {} },
+          },
+        ],
+        ["RUN", { catalog: { runs, gates: [], gatesPage: {} } }],
+        ["WORKFLOW", { catalog: { workflows, page: {} } }],
+        [
+          "PROVIDER_ACCOUNT",
+          {
+            catalog: {
+              accounts: [],
+              page: {},
+              nextActions: [],
+              providerDefinitions: [],
+              providerDefinitionsPage: {},
+              runtimes: [],
+            },
+          },
+        ],
+        [
+          "MEMBERSHIP",
+          {
+            catalog: {
+              memberships: [],
+              page: {},
+              nextActions: [],
+              permissions: [],
+              accessSubjects: [],
+              accessSubjectsPage: {},
+              oidcGroups: [],
+              oidcGroupsPage: {},
+              accessRoles: [],
+              accessRolesPage: {},
+              accessBindings: [],
+              accessBindingsPage: {},
+            },
+          },
+        ],
+        ["AGENT", { catalog: { agents, page: {} } }],
+        ["SCHEDULE", { catalog: { schedules: [], page: {} } }],
+        [
+          "RUNTIME_ENVIRONMENT",
+          {
+            catalog: {
+              environments,
+              roleEnvironments: [],
+              runtimes: [],
+              page: {},
+            },
+          },
+        ],
+        [
+          "RUNTIME_SECRET",
+          {
+            catalog: {
+              secrets: [],
+              organizationSecrets: [],
+              page: {},
+              organizationSecretsPage: {},
+            },
+          },
+        ],
+        [
+          "ROLE_IMAGE_RECIPE",
+          {
+            catalog: {
+              recipes: [],
+              roleEnvironments: [],
+              organizationRecipes: [],
+              page: {},
+              organizationRecipesPage: {},
+            },
+          },
+        ],
+        ["ARTIFACT", { catalog: { artifacts: [], page: {} } }],
+      ];
+      const stream = {
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+      } as const;
+      for (const [kind, snapshot] of snapshots)
+        socket.send(
+          JSON.stringify({
+            ...stream,
+            type: "PLATFORM_SNAPSHOT",
+            mode: "BOOTSTRAP",
+            requestRef: input.requestRef,
+            projectRef: input.projectRef,
+            kind,
+            snapshot,
+          } satisfies PlatformSnapshotEnvelope),
+        );
+      socket.send(
+        JSON.stringify({
+          ...stream,
+          type: "PLATFORM_READY",
+          requestRef: input.requestRef,
+          availableKinds: snapshots.map(([kind]) => kind),
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          type: "SESSION_READY",
+          requestRef: input.requestRef,
+          streams: [stream],
+        }),
+      );
+      socket.send(
+        JSON.stringify({
+          ...stream,
+          type: "STREAM_HEARTBEAT",
+          serverTime: new Date().toISOString(),
+        }),
+      );
+    });
+  });
+  return failures;
+}
+const scenarios = [
+  ["/", ".home-project"],
+  [`/onboarding?step=model&projectRef=${project.ref}`, ".setup-sidebar"],
+  [base + "/agents", ".empty-state"],
+  [base + "/agents", ".agent-table__action", "с данными"],
+  [base + "/environments", ".environment-row-actions a", "с данными"],
+  [base + "/agents?create=1", ".modal form"],
+  [base + "/workflows/" + workflow.ref, ".workflow-layout"],
+  ["/files?view=skills", ".context-row"],
+  ["/files?view=memory", ".context-catalog__empty"],
+  [base + "/context/skills/new", ".context-form"],
+  ["/context/memory/new", ".context-form"],
+  ["/organization/role-images/new", ".image-summary"],
+  [base + "/role-images/new", ".image-summary"],
+  ["/administration/audit", ".audit-table__row"],
+  ["/administration/providers", ".providers-workspace .empty-state"],
+  ["/me/model-accounts", ".providers-workspace .empty-state"],
+  ["/administration/access", ".access-scope-switch"],
+  [base + "/members", ".access-scope-switch"],
+  [base + "/environments/new", ".environment-editor"],
+  ["/projects", ".project-list__item"],
+  ["/", ".home-project-section .workboard-section__empty", "без проектов"],
+  ["/projects?trash=1", ".project-list__table--trash .project-list__item"],
+  ["/projects?create=1", ".modal form"],
+  [base, ".project-workboard__resources"],
+  ["/runs", ".run-table__row"],
+  [base + "/runs", ".run-table__row"],
+  ["/decisions", ".empty-state"],
+  ["/agents", ".organization-catalog__empty"],
+  ["/workflows", ".organization-catalog__row"],
+  ["/members", ".organization-catalog__empty"],
+  ["/automations", ".organization-catalog__empty"],
+  ["/environments", ".organization-catalog__empty"],
+  ["/secrets", ".organization-catalog__empty"],
+  [base + "/workflows", ".organization-catalog__row"],
+  [base + "/workflows?create=1", ".modal form"],
+  [base + "/files", ".files-workspace .empty-state"],
+  [base + "/files/trash", ".files-workspace .empty-state"],
+  [base + "/automations", ".automations-workspace .empty-state"],
+  [base + "/environments", ".environment-state:not([role=status])"],
+  [base + "/secrets", ".runtime-secrets .empty-state"],
+  ["/organization/secrets", ".runtime-secrets .empty-state"],
+  [base + "/role-images", ".catalog-state:not([role=status])"],
+  ["/organization/role-images", ".catalog-state:not([role=status])"],
+  ["/files", ".vfs-browser__notice:not([role])"],
+  ["/configurations/INTEGRATION_DEFINITION", ".configuration-catalog__empty"],
+  ["/configurations/PROMPT_TEMPLATE/new", "#managed-project-required"],
+  ["/projects", ".page-frame > p:not([role])", "без проектов"],
+] as const;
+for (const [path, ready, state] of scenarios) {
+  test(`Обзор страниц ${path}${state ? " " + state : ""}`, async ({
+    page,
+  }, testInfo) => {
+    const failures = await installViews(
+      page,
+      state === "без проектов",
+      state === "с данными",
+    );
+    await page.goto(path);
+    const measurements = [];
+    await expect(page.locator(".page-header h1")).toBeVisible();
+    await expect(
+      page.locator(".connection-status.realtime-status--success"),
+    ).toBeVisible();
+    await expect(
+      page.locator(ready).first(),
+      JSON.stringify(failures),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new URL(path, page.url()).href);
+    for (const width of [390, 768, 1120, 1280, 1440, 1920, 2560, 2900]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      });
+      if (state === "с данными") {
+        await expect(page.locator(ready)).toBeVisible();
+        if (path === base + "/environments") {
+          await expect(
+            page.locator(".environment-row-actions button:visible"),
+          ).toHaveCount(2);
+        }
+      }
+      const metrics = await geometry(page);
+      const widths = await page.evaluate(() => {
+        const elements = document.querySelectorAll<HTMLElement>(
+          [
+            ".topbar,.page-frame,.page-header,.page-header__actions,.mobile-tabs",
+            ".project-workboard,.home-dashboard,.runs-controls,.setup",
+            ".agent-table-wrap,.environment-table-wrap,.environment-row-actions",
+            ".modal,.modal__header,.modal__body,.modal__footer",
+            "[data-settings-list],[data-row-actions],.vfs-toolbar",
+            ".context-toolbar,.context-form,.audit-table,.audit-table__row,.audit-filters",
+            ".image-summary,.workflow-layout,.workflow-editor,.environment-editor-layout,.configuration-editor__toolbar",
+          ].join(","),
+        );
+        const overflow = Array.from(elements)
+          .filter(
+            (el) => el.offsetWidth > 0 && el.scrollWidth > el.clientWidth + 1,
+          )
+          .map((el) => [el.classList[0], el.scrollWidth - el.clientWidth]);
+        for (const action of Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ".page-header__actions > .button,.agent-table__action,[data-row-actions] .icon-button,.modal__footer .button,.mobile-tabs a",
+          ),
+        )) {
+          const { left, right, width } = action.getBoundingClientRect();
+          if (
+            width > 0 &&
+            (left < -1 || right > document.documentElement.clientWidth + 1)
+          ) {
+            overflow.push([action.classList[0] ?? action.tagName, left, right]);
+          }
+        }
+        return overflow;
+      });
+      measurements.push({ width, ...metrics, widths });
+    }
+    await testInfo.attach("geometry", {
+      body: JSON.stringify(measurements),
+      contentType: "application/json",
+    });
+    await page.unrouteAll({ behavior: "wait" });
+    expect(failures).toEqual([]);
+    expect(
+      measurements.filter(
+        (item) =>
+          item.headings !== 1 ||
+          item.alerts ||
+          item.untranslated ||
+          item.overflow > 1 ||
+          item.widths.length,
+      ),
+    ).toEqual([]);
+  });
+}
+
+test("Мобильная навигация, действия проекта и возврат фокуса", async ({
+  page,
+}) => {
+  const failures = await installViews(page, false);
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto("/projects");
+  const menu = page.locator('button[aria-controls="primary-navigation"]');
+  await menu.click();
+  await expect(page.locator("#primary-navigation")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(page.locator("#primary-navigation")).toBeHidden();
+  const create = page.locator(".page-header__actions button.button--primary");
+  await create.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(create).toBeFocused();
+  const open = page.locator(`.project-list__actions a[href="${base}"]`);
+  await open.click();
+  await expect(page.locator(".project-workboard")).toBeVisible();
+  await page.locator(".page-header__actions > button.button").click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.locator('.mobile-tabs a[href="/projects"]').click();
+  await page
+    .locator(".page-header__actions button:not(.button--primary)")
+    .click();
+  await expect(
+    page.locator(".project-list__table--trash .project-list__actions button"),
+  ).toHaveCount(2);
+  await page.unrouteAll({ behavior: "wait" });
+  expect(failures).toEqual([]);
+});

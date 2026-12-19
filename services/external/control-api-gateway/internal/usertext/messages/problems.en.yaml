@@ -1,3 +1,23 @@
+RUNTIME_WAITING_SCHEDULER:
+  other: "Queued. The scheduler could not place the task yet. The next check is automatic."
+WORKLOAD_WAITING_SCHEDULER:
+  other: "Waiting for placement on an eligible node."
+WORKLOAD_SCHEDULED:
+  other: "Task handed to the worker"
+WORKLOAD_WAITING_REGISTRY:
+  other: "Waiting for the runtime image to download from the registry."
+WORKLOAD_PREPARING_WORKSPACE:
+  other: "The runtime is preparing the workspace."
+RUNTIME_WAITING_NODES:
+  other: "Queued until a compute node becomes available. Execution will start automatically."
+RUNTIME_WAITING_CPU:
+  other: "Queued until enough CPU is available. Execution will start automatically."
+RUNTIME_WAITING_MEMORY:
+  other: "Queued until enough memory is available. Execution will start automatically."
+RUNTIME_WAITING_DISK:
+  other: "Queued until enough temporary storage is available. Execution will start automatically."
+RUNTIME_WAITING_SLOTS:
+  other: "Queued until a slot on an eligible node is free. Execution will start automatically."
 RUNTIME_WAITING_CAPACITY:
   other: "Queued: waiting for available resources. Execution will start automatically."
 RUNTIME_REQUEST_EXCEEDS_CAPACITY:
@@ -8,8 +28,14 @@ RUNTIME_STARTUP_TIMEOUT:
   other: "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry."
 INTERNAL:
   other: Internal error
+RUNTIME_SAVING_WORKSPACE:
+  other: "Saving files from the previous task. Work will resume automatically."
+RUNTIME_RESTORING_WORKSPACE:
+  other: "Restoring the working directory. Work will resume automatically."
 RUNTIME_PREPARING_IMAGES:
   other: "Preparing images. Execution will start automatically."
+RUNTIME_RECIPE_REFRESH_FAILED:
+  other: "Could not update the environment image. The run stopped. Ask an administrator to check the build and image approval."
 RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
   other: "The image could not be pulled from the registry. Retry the run when access is restored."
 RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
@@ -140,6 +166,8 @@ STOPPING:
   other: The service is restarting; reconnect shortly
 PAYLOAD_TOO_LARGE:
   other: The uploaded data is too large
+FILE_SIZE_LIMIT_EXCEEDED:
+  other: The file exceeds the configured size limit
 CONTENT_LENGTH_REQUIRED:
   other: The uploaded data size is unavailable
 CONTENT_LENGTH_MISMATCH:
@@ -870,6 +898,8 @@ SYSTEM_ROLE_RUNTIME_POLICY:
   other: System runtime policy
 SYSTEM_ROLE_RUNTIME_SECRETS:
   other: System runtime secrets
+SET_FILE_LIMITS:
+  other: File limits updated
 ATTACHMENT_SET_DRAFT_CREATED:
   other: Attachment set draft created
 ATTACHMENT_SET_DRAFT_REVISED:
@@ -1087,7 +1117,7 @@ RUNTIME_INIT_WORKSPACE_LAYOUT_UNKNOWN:
 RUNTIME_INIT_WORKSPACE_LAYOUT_CONTEXT_CANCELLED:
   other: Workspace directory preparation failed. Initialization was cancelled.
 RUNTIME_INIT_WORKSPACE_LAYOUT_DEADLINE_EXCEEDED:
-  other: Workspace directory preparation failed. The initialization deadline expired.
+  other: Workspace preparation timed out. Ask an administrator to check storage and the control plane.
 RUNTIME_INIT_WORKSPACE_LAYOUT_READ_ONLY:
   other: Workspace directory preparation failed. The workspace is read-only.
 RUNTIME_INIT_WORKSPACE_LAYOUT_QUOTA_EXCEEDED:

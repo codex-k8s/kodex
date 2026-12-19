@@ -715,14 +715,34 @@ func (repository *Repository) resolveAccessQueryTarget(ctx context.Context, tx p
 // заданной организации. Отсутствующий ресурс и противоречивый проектный адресат отклоняются; связи
 // приходят из SQL, а не входных данных.
 func (repository *Repository) resolveAccessTarget(ctx context.Context, tx pgx.Tx, organizationID string, requested entity.AccessScope) (resolvedAccessTarget, error) {
-	if requested.ResourceKind == "" || requested.ResourceKind != "ORGANIZATION" && strings.TrimSpace(requested.ResourceRef) == "" {
-		return resolvedAccessTarget{}, errs.ErrInvalid
+	args, err := accessTargetArgs(organizationID, requested)
+	if err != nil {
+		return resolvedAccessTarget{}, err
 	}
+	return scanAccessTarget(tx.QueryRow(ctx, queryAccessResolveTarget, args), requested)
+}
+
+// accessTargetArgs validates the selector before either a single read or a catalog batch.
+// The tenant is always supplied by the resolved scope.
+// accessTargetArgs проверяет адрес ресурса перед одиночным или пакетным чтением.
+// Организация всегда берётся из подтверждённой области доступа.
+func accessTargetArgs(organizationID string, requested entity.AccessScope) (pgx.NamedArgs, error) {
+	if requested.ResourceKind == "" || requested.ResourceKind != "ORGANIZATION" && strings.TrimSpace(requested.ResourceRef) == "" {
+		return nil, errs.ErrInvalid
+	}
+	return pgx.NamedArgs{
+		"organization_id": organizationID, "resource_kind": requested.ResourceKind, "resource_ref": requested.ResourceRef,
+	}, nil
+}
+
+// scanAccessTarget binds one response to its selector, preserving the distinction between an
+// absent or out-of-project target and an unreadable authority record.
+// scanAccessTarget сопоставляет ответ с его запросом и отличает недоступную запись полномочий
+// от отсутствующего ресурса или несовпадения проекта.
+func scanAccessTarget(row pgx.Row, requested entity.AccessScope) (resolvedAccessTarget, error) {
 	var result resolvedAccessTarget
 	var related []byte
-	err := tx.QueryRow(ctx, queryAccessResolveTarget, pgx.NamedArgs{
-		"organization_id": organizationID, "resource_kind": requested.ResourceKind, "resource_ref": requested.ResourceRef,
-	}).Scan(&result.resourceID, &result.projectID, &result.scope.ProjectRef, &result.ownerSubjectRef, &related)
+	err := row.Scan(&result.resourceID, &result.projectID, &result.scope.ProjectRef, &result.ownerSubjectRef, &related)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return resolvedAccessTarget{}, errs.ErrNotFound
 	}

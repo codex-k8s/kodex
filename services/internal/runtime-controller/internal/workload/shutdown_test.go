@@ -3,6 +3,7 @@ package workload
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,37 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
 )
+
+// TestWorkspaceCleanupRetainsTicket guards against losing the writer record after a transient read error.
+// TestWorkspaceCleanupRetainsTicket проверяет сохранность сведений о записи при временном сбое чтения.
+func TestWorkspaceCleanupRetainsTicket(t *testing.T) {
+	manager, client, input, pod := workspaceStoragePodFixture(t)
+	ctx := t.Context()
+	if err := manager.ensureTicket(ctx, ticketName(input.LeaseRef), pod.Name, "turn", input, strings.Repeat("a", 64), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CoreV1().Pods(manager.config.RuntimeNamespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	client.ClearActions()
+	unavailable := true
+	client.PrependReactor("get", "secrets", func(ktesting.Action) (bool, runtime.Object, error) {
+		if unavailable {
+			return true, nil, errors.New("ticket temporarily unavailable")
+		}
+		return false, nil, nil
+	})
+	if err := manager.DeleteTurn(ctx, input.LeaseRef); err == nil || errors.Is(err, ErrWorkspaceCleanupPending) || len(client.Actions()) != 1 {
+		t.Fatal("ticket lookup failure must stop cleanup")
+	}
+	unavailable = false
+	if err := manager.DeleteTurn(ctx, input.LeaseRef); !errors.Is(err, ErrWorkspaceCleanupPending) {
+		t.Fatalf("expected deferred cleanup, got %v", err)
+	}
+	if _, err := client.CoreV1().Secrets(manager.config.RuntimeNamespace).Get(ctx, ticketName(input.LeaseRef), metav1.GetOptions{}); err != nil {
+		t.Fatal("ticket deleted before writer acknowledgement")
+	}
+}
 
 // TestStopTurnPreservesCallbackAuthorityUntilDurableCleanup checks a 150-second
 // Pod grace budget, Pod-only Stop deletion and callback-ticket resolution until

@@ -1,3 +1,4 @@
+import { createDeferred } from "../src/test-utils/create-deferred";
 import { installSyntheticCsrf } from "./fixtures/browser-session";
 import { handleSyntheticRuntimeRequest } from "./synthetic-runtime-route";
 import { createHash } from "node:crypto";
@@ -34,7 +35,11 @@ async function prepareWritebackPanel(page: Page): Promise<Locator> {
   return panel;
 }
 
-async function install(page: Page, lostPrepare: boolean) {
+async function install(
+  page: Page,
+  lostPrepare: boolean,
+  delay?: Promise<void>,
+) {
   let proposal: ConfigurationWriteBack = {
     ref: "proposal_browser",
     configurationRef: "configuration",
@@ -172,6 +177,7 @@ async function install(page: Page, lostPrepare: boolean) {
       url.pathname ===
       "/api/v1/role-image-configurations/configuration/git-write-backs"
     ) {
+      if (delay) await delay;
       prepared = true;
       if (lostPrepare) await route.abort("failed");
       else await route.fulfill({ status: 201, json: proposal });
@@ -376,9 +382,21 @@ test("synthetic: pagehide сохраняет UNKNOWN intent, отзыв влад
 test("synthetic: неизвестный Prepare переживает reload, history adoption не является approval", async ({
   page,
 }) => {
-  const fixture = await install(page, true);
+  const response = createDeferred();
+  const fixture = await install(page, true, response.promise);
   await page.goto("/e2e/fixtures/impact.html?kind=git");
   const panel = await prepareWritebackPanel(page);
+  try {
+    await expect.poll(() => fixture.writes.length).toBe(1);
+    await expect(panel).toHaveAttribute("aria-busy", "true");
+    await expect(panel).toContainText("Запрос выполняется");
+    await expect(panel).not.toContainText("Результат запроса неизвестен");
+    await expect(
+      panel.getByRole("button", { name: "Подготовить план", exact: true }),
+    ).toBeDisabled();
+  } finally {
+    response.resolve();
+  }
   await expect(panel).toContainText("Результат запроса неизвестен");
   expect(fixture.writes).toHaveLength(1);
   const stored = await page.evaluate(() =>

@@ -14,16 +14,17 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 // TestCompletionRejectionDiagnosticBoundary drives the local completion route
 // through payload, provenance and owner-RPC failures, unauthorized calls,
-// success and replay, checking exact safe log fields and no rejected cleanup.
+// success and intent conflict, checking exact safe log fields and no rejected cleanup.
 // TestCompletionRejectionDiagnosticBoundary проверяет локальный маршрут завершения
 // при отказах payload, происхождения и owner RPC, отсутствии авторизации, успехе
-// и повторе: точные безопасные поля лога и отсутствие очистки при отказе.
+// и конфликте намерений. Сверяет поля журнала и отсутствие очистки при отказе.
 func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
-	for _, scenario := range []string{"malformed", "unknown field", "invalid payload", "revision", "attempt", "provider binding", "owner unavailable", "owner permission", "unauthorized", "header mismatch", "success", "replay"} {
+	for _, scenario := range []string{"malformed", "unknown field", "invalid payload", "revision", "attempt", "provider binding", "owner unavailable", "owner incomplete", "owner permission", "unauthorized", "header mismatch", "success", "owner conflict", "folder", "invalid folder"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, kube, input, _, ticket := providerCredentialRefreshRouteFixture(t)
 			var logs bytes.Buffer
@@ -45,39 +46,49 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 				payload.Success, payload.SafeErrorCode = false, "PROVIDER_UNAVAILABLE"
 				payload.ProviderDiagnostic = completionDiagnostic(input)
 				payload.ProviderDiagnostic.InputDigest = strings.Repeat("f", 64)
-			case "owner unavailable", "owner permission":
+			case "owner unavailable", "owner incomplete", "owner permission":
 				code := codes.Unavailable
 				wantStatus = http.StatusServiceUnavailable
 				if scenario == "owner permission" {
 					code, wantStatus = codes.PermissionDenied, http.StatusNotFound
 				}
-				client.err = status.Error(code, "PRIVATE_OWNER_SENTINEL")
+				if scenario == "owner incomplete" {
+					client.incomplete = true
+				} else {
+					client.err = status.Error(code, "PRIVATE_OWNER_SENTINEL")
+				}
 				wantStage, wantCode, calls = "OWNER_RPC", code.String(), 1
 			case "unauthorized", "header mismatch":
 				wantStatus, wantStage = http.StatusNotFound, ""
-			case "success", "replay":
-				payload.Success, payload.SafeErrorCode = true, ""
-				path, _ := runtimecontract.NativeSessionExportPath("ses_synthetic", 1)
-				payload.NativeSession = &runtimecontract.NativeSessionCheckpoint{SessionID: "ses_synthetic", Version: runtimecontract.OpenCodeVersion, Generation: 1, RelativePath: path, SHA256: strings.Repeat("a", 64), SizeBytes: 800}
-				if input.WorkspaceStorage != nil {
-					payload.NativeSession.WorkspaceRef = input.WorkspaceStorage.WorkspaceRef
-					payload.NativeSession.WorkspaceGeneration = input.WorkspaceStorage.Generation
-				}
+			case "success", "owner conflict", "folder", "invalid folder":
+				payload = completionWithFiles(t, input)
 				wantStatus, wantStage, calls = http.StatusNoContent, "", 1
-				if scenario == "replay" {
+				if scenario == "folder" || scenario == "invalid folder" || scenario == "owner conflict" {
+					content := []byte{0, 255}
+					payload.Artifacts = []runtimecontract.RunnerArtifact{completionArtifact("PRIVATE_PAYLOAD_SENTINEL/Итог", "file.bin", content)}
+					if scenario == "invalid folder" {
+						payload.Artifacts[0].FolderPath += "/.."
+						wantStatus, wantStage, calls = http.StatusBadRequest, "PAYLOAD", 0
+					}
+				}
+				if scenario == "owner conflict" {
 					client.err = status.Error(codes.AlreadyExists, "PRIVATE_OWNER_SENTINEL")
+					wantStatus, wantStage, wantCode = http.StatusConflict, "OWNER_RPC", codes.AlreadyExists.String()
 				}
 			}
-			raw, _ := json.Marshal(payload)
+			raw := completionWire(t, payload)
 			if scenario == "malformed" {
-				raw = []byte(`{"private":"PRIVATE_BODY_SENTINEL"`)
+				raw = invalidCompletionHeader([]byte(`{"private":"PRIVATE_BODY_SENTINEL"`))
 			}
 			if scenario == "unknown field" {
-				raw = append(raw[:len(raw)-1], []byte(`,"private":"PRIVATE_BODY_SENTINEL"}`)...)
+				header, _ := json.Marshal(payload)
+				raw = invalidCompletionHeader(append(header[:len(header)-1], []byte(`,"private":"PRIVATE_BODY_SENTINEL"}`)...))
 			}
 			server := &Server{manager: manager, coordinator: NewCoordinator(), config: Config{RequestTimeout: time.Second}, control: &controlplaneclient.Client{Runtime: client}, logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+			done := server.coordinator.Register(input)
 			request := httptest.NewRequest(http.MethodPost, "/v1/executions/"+input.LeaseRef+"/complete", bytes.NewReader(raw))
 			request.Header.Set("Authorization", "Bearer "+ticket)
+			request.Header.Set("Content-Type", runtimecontract.CompletionMediaType)
 			bindTestExecutionHeaders(request, input, "complete")
 			if scenario == "unauthorized" {
 				request.Header.Set("Authorization", "Bearer "+strings.Repeat("0", 64))
@@ -89,6 +100,28 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 			server.route(response, request)
 			if response.Code != wantStatus || len(client.requests) != calls {
 				t.Fatalf("status=%d calls=%d", response.Code, len(client.requests))
+			}
+			select {
+			case <-done:
+				if wantStatus != http.StatusNoContent {
+					t.Fatal("rejected completion closed the coordinator")
+				}
+			default:
+				if wantStatus == http.StatusNoContent {
+					t.Fatal("accepted completion left the coordinator active")
+				}
+			}
+			if scenario == "owner conflict" && (response.Flushed || response.Body.String() != "runtime state conflict\n") {
+				t.Fatal("completion conflict did not return the fixed rejection")
+			}
+			if scenario == "folder" || scenario == "owner conflict" {
+				files := client.requests[0].GetArtifacts()
+				stream := client.streams[0]
+				if len(files) != 1 || files[0].GetFolderPath() != payload.Artifacts[0].FolderPath || files[0].GetFileName() != payload.Artifacts[0].FileName ||
+					files[0].GetSizeBytes() != 2 || files[0].GetSha256() != payload.Artifacts[0].SHA256 || !stream.committed || !stream.closed ||
+					len(stream.chunks) != 1 || !bytes.Equal(stream.chunks[0].GetData(), []byte{0, 255}) {
+					t.Fatal("completion lost original folder or bytes")
+				}
 			}
 			if wantStage == "" {
 				if logs.Len() != 0 {
@@ -111,24 +144,24 @@ func TestCompletionRejectionDiagnosticBoundary(t *testing.T) {
 				switch scenario {
 				case "malformed", "unknown field":
 					wantReason = "DECODE"
-				case "invalid payload":
+				case "invalid payload", "invalid folder":
 					wantReason = "VALIDATE"
 				case "provider binding":
 					wantReason = "PROVIDER_DIAGNOSTIC"
-				case "owner unavailable", "owner permission":
+				case "owner unavailable", "owner incomplete", "owner permission", "owner conflict":
 					wantReason = "RPC_REJECTED"
 				}
 				if record["completion_reason"] != wantReason || len(record) != 14 {
 					t.Fatal("unexpected diagnostic attributes")
 				}
 			}
-			for _, secret := range []string{"PRIVATE_PAYLOAD_SENTINEL", "PRIVATE_OWNER_SENTINEL", "PRIVATE_BODY_SENTINEL", "PRIVATE_REQUEST_SENTINEL", ticket, input.LeaseFence} {
-				if secret != "" && strings.Contains(logs.String(), secret) {
+			for _, secret := range []string{"PRIVATE_PAYLOAD_SENTINEL", "PRIVATE_SUMMARY_SENTINEL", "PRIVATE_OWNER_SENTINEL", "PRIVATE_BODY_SENTINEL", "PRIVATE_REQUEST_SENTINEL", ticket, input.LeaseFence} {
+				if secret != "" && (strings.Contains(logs.String(), secret) || strings.Contains(response.Body.String(), secret)) {
 					t.Fatal("private data disclosed")
 				}
 			}
 			for _, action := range kube.Actions() {
-				if wantStage != "" && action.GetVerb() == "delete" {
+				if wantStatus != http.StatusNoContent && action.GetVerb() == "delete" {
 					t.Fatal("rejected completion cleaned up workload")
 				}
 			}
@@ -169,4 +202,69 @@ func TestCompletionRejectionDiagnosticClosedEnums(t *testing.T) {
 		}
 	}
 	(&Server{}).logCompletionRejection(t.Context(), input, completionPayloadStage, completionDecodeReason, codes.InvalidArgument)
+}
+
+// TestCompletionReceiptAfterLostResponse drives two independently decoded deliveries through
+// the same authorized route. The synthetic owner times out first and then accepts the exact
+// request as a matching receipt. Only the second response permits local cleanup.
+// TestCompletionReceiptAfterLostResponse проводит две независимо декодированные доставки
+// через один авторизованный маршрут. Владелец сначала имитирует таймаут, затем подтверждает
+// совпавшую квитанцию для того же запроса. Только второй ответ разрешает локальную очистку.
+func TestCompletionReceiptAfterLostResponse(t *testing.T) {
+	manager, kube, input, _, ticket := providerCredentialRefreshRouteFixture(t)
+	client := &diagnosticCompletionClient{before: func() {}}
+	var logs bytes.Buffer
+	server := &Server{manager: manager, coordinator: NewCoordinator(), config: Config{RequestTimeout: time.Second},
+		control: &controlplaneclient.Client{Runtime: client}, logger: slog.New(slog.NewJSONHandler(&logs, nil))}
+	done := server.coordinator.Register(input)
+	content := []byte("PRIVATE_FILE_SENTINEL")
+	body := completionWire(t, completionWithFiles(t, input, completionArtifact("Итог", "result.txt", content)))
+	for i, want := range []int{http.StatusGatewayTimeout, http.StatusNoContent} {
+		client.err = nil
+		if i == 0 {
+			client.err = status.Error(codes.DeadlineExceeded, "PRIVATE_OWNER_SENTINEL")
+		}
+		kube.ClearActions()
+		logs.Reset()
+		request := httptest.NewRequest(http.MethodPost, "/v1/executions/"+input.LeaseRef+"/complete", bytes.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+ticket)
+		request.Header.Set("Content-Type", runtimecontract.CompletionMediaType)
+		bindTestExecutionHeaders(request, input, "complete")
+		response := httptest.NewRecorder()
+		server.route(response, request)
+		if response.Code != want || len(client.requests) != i+1 {
+			t.Fatalf("delivery %d status=%d calls=%d", i+1, response.Code, len(client.requests))
+		}
+		stream := client.streams[i]
+		if !stream.committed || !stream.closed || len(stream.chunks) != 1 || !bytes.Equal(content, stream.chunks[0].GetData()) {
+			t.Fatal("completion retry lost file bytes or receipt")
+		}
+		if strings.Contains(logs.String()+response.Body.String(), "PRIVATE_") {
+			t.Fatal("completion delivery disclosed private data")
+		}
+		deleted := 0
+		for _, action := range kube.Actions() {
+			if action.GetVerb() == "delete" {
+				if i == 0 {
+					t.Fatal("uncertain completion deleted resources")
+				}
+				if action.GetResource().Resource == "pods" {
+					deleted++
+				}
+			}
+		}
+		select {
+		case <-done:
+			if i == 0 {
+				t.Fatal("uncertain completion closed the coordinator")
+			}
+		default:
+			if i != 0 {
+				t.Fatal("receipt did not close the coordinator")
+			}
+		}
+		if i == 1 && (deleted != 1 || !response.Flushed || logs.Len() != 0 || !proto.Equal(client.requests[0], client.requests[1])) {
+			t.Fatal("receipt replay changed intent, acknowledgment or cleanup")
+		}
+	}
 }

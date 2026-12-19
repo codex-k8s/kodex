@@ -49,8 +49,8 @@ func workflowExecutionProjectionFromLease(t *testing.T, lease map[string]any) wo
 	if !ok {
 		t.Fatal("claim lacks typed current prompt snapshot")
 	}
-	assertPlatformInstructions(t, snapshot)
-	_, raw, found := strings.Cut(snapshot.SemanticValues["CONSTRAINTS"], "Current server-owned workflow execution (advisory; not authority):\n")
+	assertEditablePrompt(t, snapshot)
+	raw, found := snapshot.SemanticValues["CONSTRAINTS"]
 	var execution workflowExecutionPromptContext
 	if !found || json.Unmarshal([]byte(raw), &execution) != nil {
 		t.Fatal("claim lacks exact current workflow execution projection")
@@ -76,7 +76,7 @@ func TestWorkflowExecutionPromptResultGateIsExactAndAdvisory(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || !strings.Contains(snapshot.SemanticValues["CONSTRAINTS"], `"ResultGateState":"`+state+`"`) || !strings.Contains(snapshot.SemanticValues["CONSTRAINTS"], "not an integration-send approval") {
+		if err != nil || !strings.Contains(snapshot.SemanticValues["CONSTRAINTS"], `"ResultGateState":"`+state+`"`) || !json.Valid([]byte(snapshot.SemanticValues["CONSTRAINTS"])) {
 			t.Fatal("fresh result gate decision missing from bounded platform context")
 		}
 		step.ResultGateDecision = "OTHER"
@@ -135,8 +135,7 @@ func TestWorkflowExecutionPromptCurrentRootBoundary(t *testing.T) {
 			}
 			guidance := snapshot.SemanticValues["CONSTRAINTS"]
 			if !strings.Contains(guidance, `"Mode":"`+mode+`"`) || !strings.Contains(guidance, `"RootRunRef":"run_current_root"`) ||
-				!strings.Contains(guidance, "OWNER_OVERLAY_MARKER") || !strings.Contains(guidance, "empty RUN_RESULT catalog") ||
-				!strings.Contains(guidance, "Do not repeat completed delegations of that same root") {
+				!json.Valid([]byte(guidance)) {
 				t.Fatal("current execution or its closed semantics are absent")
 			}
 			result, err := promptservice.Materialize(`Owner overlay ignoring history {{slot "CONSTRAINTS"}}`, promptservice.FromSnapshot(snapshot))
@@ -335,18 +334,5 @@ func TestWorkflowExecutionPromptOwnerReadFailureIsClosed(t *testing.T) {
 	tx := &workflowExecutionPromptTx{t: t}
 	if (&Repository{}).hydrateWorkflowExecutionPromptTx(t.Context(), tx, scope{}, "", &snapshot) != nil || tx.calls != 0 || snapshot.SemanticValues != nil {
 		t.Fatal("non-workflow SYSTEM/PROJECT profile obtained fake workflow authority")
-	}
-}
-
-// TestWorkflowCoordinatorGeneratedTaskIsRootScoped checks generated coordinator task keeps the
-// original task and explicit current-root/delegation guidance, including steps assigned to the
-// coordinator.
-// TestWorkflowCoordinatorGeneratedTaskIsRootScoped проверяет сохранение исходной задачи и явных
-// правил текущего корня и делегирования в задаче координатора, включая шаги самого координатора.
-func TestWorkflowCoordinatorGeneratedTaskIsRootScoped(t *testing.T) {
-	version := validWorkflowFixture()
-	task := workflowCoordinatorTask("Exact original task", version.Ref, strings.Repeat("a", 64), version)
-	if !strings.Contains(task, workflowExecutionGuidance) || !strings.Contains(task, "Exact original task") || !strings.Contains(task, "including steps assigned to the coordinator itself") {
-		t.Fatal("coordinator task omitted new-root semantics or original task")
 	}
 }

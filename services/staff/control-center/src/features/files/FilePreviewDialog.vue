@@ -2,10 +2,21 @@
 import { Download, RotateCcw, Search, ShieldCheck, Trash2 } from "@lucide/vue";
 import { computed, ref, useId, watch } from "vue";
 
+import { getActivePinia } from "pinia";
+import { usePlatformStore } from "@/features/platform/store";
+import {
+  excelEncodings,
+  textEncodings,
+  type PreviewText,
+} from "@/shared/lib/preview-encoding";
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import DocumentPreview from "./DocumentPreview.vue";
-import { documentPreviewKind } from "./document-preview";
-import type { FilePreviewLabels } from "@/features/files/model";
+import OfficePdfPreview from "./OfficePdfPreview.vue";
+import { documentPreviewKind } from "@/shared/lib/document-preview";
+import {
+  canDownloadArtifact,
+  type FilePreviewLabels,
+} from "@/features/files/model";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -21,7 +32,7 @@ const props = defineProps<{
   lifecycleAvailable: boolean;
   noLifecycle?: boolean;
   loading?: boolean;
-  previewText?: string;
+  previewText?: PreviewText;
   unavailable?: boolean;
   formatBytes: (value: number) => string;
   formatDate: (value: string) => string;
@@ -32,6 +43,54 @@ const emit = defineEmits<{
   download: [];
   requestDelete: [];
 }>();
+const platform = getActivePinia() ? usePlatformStore() : undefined;
+const encoding = ref("");
+const options = computed(() =>
+  props.previewText
+    ? textEncodings
+    : props.documentBody &&
+        props.artifact.mediaType === "application/vnd.ms-excel"
+      ? [...excelEncodings.keys()]
+      : props.documentBody && props.artifact.mediaType === "application/msword"
+        ? textEncodings.filter((label) => !label.startsWith("utf-16"))
+        : [],
+);
+const preference = computed(() => {
+  const user = platform?.bootstrap?.currentUser.ref;
+  const { ref, currentRevisionRef } = props.artifact;
+  if (user && ref && currentRevisionRef)
+    return (
+      "kodex.preview.encoding." +
+      JSON.stringify([user, ref, currentRevisionRef])
+    );
+  return undefined;
+});
+watch(
+  [preference, options],
+  ([key, labels]) => {
+    encoding.value = "";
+    if (!key) return;
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved && labels.includes(saved)) encoding.value = saved;
+    } catch {
+      /* Без постоянного хранилища доступен ручной выбор. */
+    }
+  },
+  { immediate: true },
+);
+function chooseEncoding(event: Event) {
+  const label = (event.target as HTMLSelectElement).value;
+  encoding.value = options.value.includes(label) ? label : "";
+  const key = preference.value;
+  if (!key) return;
+  try {
+    if (encoding.value) localStorage.setItem(key, encoding.value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* Выбор остаётся действителен до закрытия окна. */
+  }
+}
 const find = ref("");
 const zoom = ref(100);
 const fieldPrefix = `file-preview-${useId()}`;
@@ -48,7 +107,11 @@ watch(
 );
 
 const textChunks = computed(() => {
-  const text = props.previewText ?? "";
+  const text = props.previewText
+    ? new TextDecoder(encoding.value || props.previewText.encoding).decode(
+        props.previewText.bytes,
+      )
+    : "";
   const query = find.value.trim();
   if (!query) return [{ match: false, value: text }];
   const lowerText = text.toLocaleLowerCase();
@@ -82,6 +145,24 @@ const textChunks = computed(() => {
             <ShieldCheck :size="16" aria-hidden="true" />
             {{ labels.protectedPreview }}
           </span>
+          <label v-if="options.length" class="file-preview-dialog__encoding">
+            <span>{{ $t("files.resultCard.encoding") }}</span>
+            <select
+              :value="encoding"
+              :name="fieldPrefix + '-encoding'"
+              @change="chooseEncoding"
+            >
+              <option value="">
+                {{ $t("files.resultCard.detectEncoding")
+                }}{{
+                  previewText ? " · " + previewText.encoding.toUpperCase() : ""
+                }}
+              </option>
+              <option v-for="name in options" :key="name" :value="name">
+                {{ name.toUpperCase() }}
+              </option>
+            </select>
+          </label>
           <label v-if="previewText" class="file-preview-dialog__search">
             <Search :size="15" aria-hidden="true" />
             <span class="sr-only">{{ labels.find }}</span>
@@ -117,9 +198,28 @@ const textChunks = computed(() => {
           <span v-if="loading" class="file-preview-dialog__state" role="status">
             {{ labels.loading }}
           </span>
+          <OfficePdfPreview
+            v-else-if="
+              documentBody &&
+              previewKind &&
+              previewKind !== 'spreadsheet' &&
+              previewKind !== 'odt' &&
+              previewKind !== 'pdf'
+            "
+            :key="artifact.currentRevisionRef + encoding"
+            :encoding="encoding || undefined"
+            :kind="previewKind"
+            :body="documentBody"
+          />
           <DocumentPreview
-            v-else-if="documentBody && previewKind"
-            :key="artifact.currentRevisionRef"
+            v-else-if="
+              documentBody &&
+              (previewKind === 'pdf' ||
+                previewKind === 'odt' ||
+                previewKind === 'spreadsheet')
+            "
+            :key="artifact.currentRevisionRef + encoding"
+            :encoding="encoding || undefined"
             :kind="previewKind"
             :body="documentBody"
           />
@@ -204,9 +304,9 @@ const textChunks = computed(() => {
       <button
         class="button button--primary"
         type="button"
-        :disabled="loading || !artifact.nextActions.includes('DOWNLOAD')"
+        :disabled="loading || !canDownloadArtifact(artifact)"
         :title="
-          artifact.nextActions.includes('DOWNLOAD')
+          canDownloadArtifact(artifact)
             ? labels.download
             : actionUnavailableLabel
         "
@@ -237,7 +337,19 @@ const textChunks = computed(() => {
   border-right: 1px solid var(--border);
   background: var(--canvas);
 }
+.file-preview-dialog__encoding {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.file-preview-dialog__encoding select {
+  width: auto;
+  min-width: 0;
+  max-width: 15rem;
+}
 .file-preview-dialog__toolbar {
+  flex-wrap: wrap;
   display: flex;
   flex: 0 0 auto;
   min-height: 48px;
@@ -378,13 +490,13 @@ const textChunks = computed(() => {
 }
 @media (max-width: 760px) {
   .file-preview-dialog {
-    display: block;
-    width: 100%;
-    height: auto;
-    min-height: 60vh;
+    display: flex;
+    flex-direction: column;
+    min-height: min(60vh, 23rem);
+    overflow: auto;
   }
   .file-preview-dialog__viewer {
-    min-height: 54vh;
+    flex: 1 0 19rem;
     border-right: 0;
   }
   .file-preview-dialog__details {
@@ -392,6 +504,7 @@ const textChunks = computed(() => {
   }
   .file-preview-dialog__details--with-location {
     display: block;
+    flex: none;
     padding: 0 12px;
     border-top: 1px solid var(--border);
   }
@@ -401,6 +514,7 @@ const textChunks = computed(() => {
     > div:not(.file-preview-dialog__location) {
     display: none;
   }
+  .file-preview-dialog__toolbar:not(:has(label)),
   .file-preview-dialog__safe {
     display: none;
   }

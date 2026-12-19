@@ -187,3 +187,28 @@ func TestManagedWorkspaceV2WithoutFileAuthorityRendersTextTurn(t *testing.T) {
 		t.Fatal("text turn admitted an executor without file authority")
 	}
 }
+
+// TestExpandedWorkspaceWithoutSelectionRendersExecutor checks opt-in Pod generation
+// with no selected tools and prevents implicitly running commands for other profiles.
+// TestExpandedWorkspaceWithoutSelectionRendersExecutor проверяет создание Pod с явным
+// режимом без выбранных программ и отсутствие неявного запуска для других профилей.
+func TestExpandedWorkspaceWithoutSelectionRendersExecutor(t *testing.T) {
+	manager := newTestManager(t, fake.NewSimpleClientset())
+	input, binding, err := manager.BuildTurnInput(testExecution(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input = managedWorkspaceRenderInput(input)
+	input.EnvironmentTools = nil
+	for _, policy := range []*runtimecontract.RuntimeWorkspaceCommands{nil, {Mode: "CORPORATE"}, {Mode: "YOLO"}, {Mode: "DENYLIST", DeniedCommands: []string{"git"}}} {
+		input.EnvironmentPolicy.Resources.WorkspaceCommands = policy
+		pod := manager.runtimePod(input, binding, nil, "fixture-ticket", turnPodName(input.LeaseRef), "turn")
+		if pod == nil || !managedWorkspacePodMatches(pod, input) || (len(pod.Spec.Containers) == 4) != policy.Expanded() {
+			t.Fatal("unexpected command container count", policy)
+		}
+	}
+	input.Capabilities = nil
+	if workspaceContainerCount(input) != 3 {
+		t.Fatal("missing artifact capability activated executor")
+	}
+}

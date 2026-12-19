@@ -49,26 +49,7 @@ func testRoleImageImpactLifecycle(t *testing.T, ctx context.Context, r *Reposito
 		t.Fatalf("update role impact recipe: %v", err)
 	}
 	target := seedAdmittedPromotionArtifact(t, ctx, r, resolved, updated.Recipe, *updated.Build)
-	version = int64(updated.Recipe.Version)
-	if _, err = images.Promote(ctx, roleimagerepo.PromotionRequestInput{Principal: owner, Mutation: value.Mutation{IdempotencyKey: "role-impact-promote", ExpectedVersion: &version}, RecipeRef: recipe.Ref, ArtifactRef: target.Ref, ExpectedProvenanceSHA256: target.ProvenanceSHA256}); err != nil {
-		t.Fatal(err)
-	}
-	worker := owner
-	worker.CallerWorkload = "image-promotion"
-	worker.Permission = "platform.role-images.promotion.claim"
-	claim, err := images.ClaimPromotion(ctx, worker, "role-impact-claim")
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker.Permission = "platform.role-images.promotion.authorize"
-	authorization, err := images.AuthorizePromotion(ctx, roleimagerepo.PromotionAuthorizeInput{Principal: worker, IdempotencyKey: "role-impact-authorize", ArtifactRef: target.Ref, PromotionClaim: claim.PromotionClaim, ManifestDigest: target.ManifestDigest, ExpectedVersion: claim.Artifact.Version})
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker.Permission = "platform.role-images.promotion.complete"
-	if _, err = images.CompletePromotion(ctx, roleimagerepo.PromotionCompleteInput{Principal: worker, IdempotencyKey: "role-impact-complete", ArtifactRef: target.Ref, AuthorizationToken: authorization.AuthorizationToken, PromotedReference: r.roleImages.PromotedRepository + "@" + target.ManifestDigest, ManifestDigest: target.ManifestDigest, PromotionReadbackSHA256: strings.Repeat("8", 64), ExpectedVersion: authorization.Artifact.Version}); err != nil {
-		t.Fatal(err)
-	}
+	promoteComponentImage(t, ctx, r, images, owner, updated.Recipe, target)
 	s, err := r.resolveScope(ctx, resolved)
 	if err != nil {
 		t.Fatal(err)
@@ -280,5 +261,38 @@ func testRoleImageImpactLifecycle(t *testing.T, ctx context.Context, r *Reposito
 		otherView.Environment.CurrentVersion.Image.ArtifactRef != target.Ref ||
 		!reflect.DeepEqual(otherView.Environment.CurrentVersion.Values, secondValues) {
 		t.Fatalf("same admitted image did not retain an independent agent environment: %v", err)
+	}
+}
+
+// promoteComponentImage supplies synthetic promotion evidence through the normal owner commands.
+// promoteComponentImage передаёт тестовое подтверждение публикации через штатные команды владельца.
+func promoteComponentImage(t *testing.T, ctx context.Context, r *Repository, images *roleimageservice.Service, owner value.Principal, recipe entity.RoleImageRecipe, target entity.ImageArtifact) {
+	t.Helper()
+	version := int64(recipe.Version)
+	if _, err := images.Promote(ctx, roleimagerepo.PromotionRequestInput{Principal: owner, Mutation: value.Mutation{IdempotencyKey: "role-impact-promote-" + target.Ref, ExpectedVersion: &version}, RecipeRef: recipe.Ref, ArtifactRef: target.Ref, ExpectedProvenanceSHA256: target.ProvenanceSHA256}); err != nil {
+		t.Fatal(err)
+	}
+	completeComponentPromotion(t, ctx, r, images, owner, target)
+}
+
+// completeComponentPromotion exercises worker fences after either manual or automatic submission.
+// completeComponentPromotion проверяет выдачу полномочий после ручной либо автоматической постановки.
+func completeComponentPromotion(t *testing.T, ctx context.Context, r *Repository, images *roleimageservice.Service, owner value.Principal, target entity.ImageArtifact) {
+	t.Helper()
+	worker := owner
+	worker.CallerWorkload = "image-promotion"
+	worker.Permission = "platform.role-images.promotion.claim"
+	claim, err := images.ClaimPromotion(ctx, worker, "role-impact-claim-"+target.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.Permission = "platform.role-images.promotion.authorize"
+	authorization, err := images.AuthorizePromotion(ctx, roleimagerepo.PromotionAuthorizeInput{Principal: worker, IdempotencyKey: "role-impact-authorize-" + target.Ref, ArtifactRef: target.Ref, PromotionClaim: claim.PromotionClaim, ManifestDigest: target.ManifestDigest, ExpectedVersion: claim.Artifact.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.Permission = "platform.role-images.promotion.complete"
+	if _, err = images.CompletePromotion(ctx, roleimagerepo.PromotionCompleteInput{Principal: worker, IdempotencyKey: "role-impact-complete-" + target.Ref, ArtifactRef: target.Ref, AuthorizationToken: authorization.AuthorizationToken, PromotedReference: r.roleImages.PromotedRepository + "@" + target.ManifestDigest, ManifestDigest: target.ManifestDigest, PromotionReadbackSHA256: strings.Repeat("8", 64), ExpectedVersion: authorization.Artifact.Version}); err != nil {
+		t.Fatal(err)
 	}
 }

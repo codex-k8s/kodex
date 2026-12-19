@@ -1,4 +1,5 @@
-import { documentPreviewKind } from "./document-preview";
+import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import { documentPreviewKind } from "@/shared/lib/document-preview";
 import type {
   Artifact,
   ArtifactImpact,
@@ -277,9 +278,38 @@ export function uploadProgressPercent(
   return Math.round((progress.loadedBytes / progress.totalBytes) * 100);
 }
 
+// Повторное получение тех же метаданных сохраняет позицию чтения.
+// Смена версии или разрешений закрывает уже открытые данные.
+export function artifactContentKey(artifact?: Artifact): string | undefined {
+  if (!artifact) return;
+  return JSON.stringify([
+    artifact.projectRef,
+    artifact.ref,
+    artifact.version,
+    artifact.currentRevisionRef,
+    artifact.digest,
+    artifact.lifecycleState,
+    artifact.scanState,
+    artifact.previewAvailable,
+    [...artifact.nextActions].sort(),
+  ]);
+}
+
+// Права на артефакт читаются заново, но состояние проверки относится
+// именно к выбранной версии, в том числе к вложению из истории чата.
+export function canDownloadArtifact(artifact: Artifact): boolean {
+  return (
+    artifact.lifecycleState === "ACTIVE" &&
+    artifactContentAdmitted(artifact.scanState) &&
+    artifact.nextActions.includes("DOWNLOAD")
+  );
+}
+
 export function supportsInlinePreview(artifact: Artifact): boolean {
   return (
+    artifact.lifecycleState === "ACTIVE" &&
     artifact.previewAvailable &&
+    artifactContentAdmitted(artifact.scanState) &&
     (artifact.mediaType.startsWith("text/") ||
       artifact.mediaType === "application/json" ||
       artifact.mediaType.startsWith("image/") ||

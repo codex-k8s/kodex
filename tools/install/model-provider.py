@@ -110,7 +110,8 @@ def zai_coding_plan(revision, addresses, default_model):
             'engine': 'opencode', 'engine_version': OPENCODE_ENGINE_VERSION, 'tool_mode': 'managed_mcp',
             'provider_id': 'zai-coding-plan', 'base_url': 'https://api.z.ai/api/coding/paas/v4',
             'api': 'CHAT_COMPLETIONS', 'route_kind': 'DIRECT', 'address_cidrs': addresses,
-            'models': [{'id': model, 'context_window_tokens': 1000000, 'maximum_output_tokens': 32768} for model in models],
+            'models': [{'id': model, 'context_window_tokens': 1000000, 'maximum_output_tokens': 32768,
+                        **({'image_input': True} if model == 'glm-5.3-flash' else {})} for model in models],
         }],
     })
 

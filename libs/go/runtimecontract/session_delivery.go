@@ -29,17 +29,24 @@ type SessionDeliveryIntent struct {
 	Attachments  []SessionDeliveryAttachment `json:"attachments,omitempty"`
 }
 
-// SessionDeliveryAttachment carries a verified, bounded UTF-8 revision into the private owner
-// callback. SHA256 is the raw hexadecimal digest of Content; source locations stay private.
-// SessionDeliveryAttachment передаёт ограниченную проверенную UTF-8 ревизию по закрытому
-// callback владельца. SHA256 содержит hex-дайджест Content, адрес источника остаётся закрытым.
+// SessionDeliveryArtifactBinding ties one immutable file to the active delivery and native message.
+// SessionDeliveryArtifactBinding связывает версию файла с текущей выдачей и сообщением исполнителя.
+type SessionDeliveryArtifactBinding struct {
+	DeliveryRef string                    `json:"delivery_ref"`
+	ClaimToken  string                    `json:"claim_token"`
+	NativeID    string                    `json:"native_id"`
+	Attachment  SessionDeliveryAttachment `json:"attachment"`
+}
+
+// SessionDeliveryAttachment describes the pinned revision without embedding file bytes or storage locations.
+// SessionDeliveryAttachment описывает закреплённую ревизию без передачи байтов файла и адресов хранилища.
 type SessionDeliveryAttachment struct {
 	Ref       string `json:"ref"`
 	Name      string `json:"name"`
 	MediaType string `json:"media_type"`
 	SHA256    string `json:"sha256"`
 	SizeBytes int64  `json:"size_bytes"`
-	Content   []byte `json:"content"`
+	Revision  int64  `json:"revision"`
 }
 
 // SessionDeliveryReceipt records a native observation for the same recipient intent and lease

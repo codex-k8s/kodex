@@ -138,11 +138,14 @@ export async function checkRoleImageCatalog(
     elements.map((element) => {
       const card = element.getBoundingClientRect();
       const footer = element.lastElementChild?.getBoundingClientRect();
+      // В Firefox правая граница ячейки и строки при равной ширине
+      // различается на 0,000046 CSS-пикселя. Переполнение проверяем отдельно.
+      const rounding = 0.001;
       return {
         within:
           !!footer &&
-          footer.bottom <= card.bottom &&
-          footer.right <= card.right,
+          footer.bottom <= card.bottom + rounding &&
+          footer.right <= card.right + rounding,
         overflow: element.scrollWidth > element.clientWidth,
       };
     }),

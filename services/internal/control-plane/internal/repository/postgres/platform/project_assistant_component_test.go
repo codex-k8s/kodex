@@ -79,12 +79,10 @@ var queryProjectAssistantPurgeReadback string
 //go:embed testdata/sql/project_assistant_archived_fixture.sql
 var queryProjectAssistantArchivedFixture string
 
-// assertProjectAssistantPurgeGraph reconciles the runtime-visible project closure with the
-// shipped catalog proof for schema049 or schema051. The older inverse projection remains exact on schema041.
-// Both paths use the isolated database selected by the caller and reject other migration tips.
-// assertProjectAssistantPurgeGraph сверяет видимое runtime замыкание проекта с поставляемым
-// доказательством каталога схемы049 или схемы051. На схеме041 сохраняет точную обратную проекцию.
-// Оба пути работают с изолированной БД вызывающего и отклоняют другие версии миграций.
+// assertProjectAssistantPurgeGraph checks the isolated project closure against the shipped
+// catalog for each known migration tip, including the result folder cascade. Unknown tips fail.
+// assertProjectAssistantPurgeGraph проверяет замыкание проекта в изолированной БД по каталогу
+// каждой известной версии, включая каскад папок результатов. Неизвестные версии отклоняются.
 func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
 	admin := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
@@ -99,6 +97,12 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
+	case resultPurgeFixtureVersion, agentFileLimitsFixtureVersion, sessionDeliveryLimitsFixtureVersion:
+		if nodes != 149 || nodeDigest != "eaa348324d064d4015715b65803f5ad1" ||
+			edges != 394 || edgeDigest != "ca11511fb56214a526f50d6997b6ce8d" {
+			t.Fatal("result folder project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
 	case chatDeliveryFixtureVersion, chatResumeFixtureVersion, chatPinsFixtureVersion:
 		if nodes != 146 || nodeDigest != "d75ae7c80429e4c3ba22b9beaa36e561" ||
 			edges != 389 || edgeDigest != "2777963cc9169e3a6fc3735b8db8c9c4" {

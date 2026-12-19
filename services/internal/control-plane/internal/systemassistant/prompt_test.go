@@ -19,7 +19,7 @@ import (
 // обязательные либо запрещённые фразы инструкций для project, configuration, tool и
 // подтверждённого run workflows.
 func TestCorePromptGuidesProjectSwitchAndRunConfirmation(t *testing.T) {
-	if CorePromptRevision != "system-assistant-core-v54" {
+	if CorePromptRevision != "system-assistant-core-v56" {
 		t.Fatal("unexpected system assistant prompt revision")
 	}
 	for _, required := range []string{
@@ -94,11 +94,13 @@ func TestCorePromptGuidesProjectSwitchAndRunConfirmation(t *testing.T) {
 		"предложи владельцу просмотреть его в штатной форме",
 		"Не переписывай его по памяти",
 		"полный Dockerfile в том же редакторе",
-		"серверный динамический блок интеграций",
+		"Сервер не дописывает блок интеграций",
+		"исходник из раздела подготовки CREATE_AGENT",
+		"{{ .runtime.employee_template }}",
 		"`{{\"{{\"}} range .integrations.items {{\"}}\"}}`",
 		"Разделяй шаблонные контексты",
 		"`rangeExample` и поля `itemFields`",
-		"`.automation.*` — к предпросмотру и материализации Автоматизации",
+		"`.automation.*` доступны при предпросмотре и материализации автоматизации",
 		"Для бинарного PNG, JPEG, WebP или PDF",
 		"не помещай base64 в диалог или план",
 	} {
@@ -107,6 +109,7 @@ func TestCorePromptGuidesProjectSwitchAndRunConfirmation(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
+		"Сервер сам добавляет", "добавляемый сервером список", "серверный динамический блок интеграций",
 		"scoped режим Kubernetes-доступа",
 		"Для привилегированного Kubernetes-доступа",
 		"Не назначай себе проектный образ, инструменты или Secret",
@@ -132,7 +135,7 @@ func TestCorePromptV49PreservesV48AndScopesEvidenceClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(previous)) != "96cc5233566344192f77b333cd28c03035d7b4abd8acf9dc7ebd226e9fe9036b" || !strings.HasPrefix(CorePrompt(), string(previous)+"\n") {
+	if fmt.Sprintf("%x", sha256.Sum256(previous)) != "96cc5233566344192f77b333cd28c03035d7b4abd8acf9dc7ebd226e9fe9036b" || !strings.HasPrefix(publishedCore55(t), string(previous)+"\n") {
 		t.Fatal("published core v48 bytes or guidance changed")
 	}
 	for _, required := range []string{
@@ -156,9 +159,9 @@ func TestCorePromptV49PreservesV48AndScopesEvidenceClaims(t *testing.T) {
 }
 
 // TestCorePromptPreservesImmutablePreviousRevision pins published v45 bytes and requires them as
-// an unchanged prefix of the current core prompt.
+// an unchanged prefix of the last append-only revision v55.
 // TestCorePromptPreservesImmutablePreviousRevision закрепляет опубликованные v45 bytes и требует
-// их неизменным префиксом текущего core prompt.
+// их неизменным префиксом последней дополненной редакции v55.
 func TestCorePromptPreservesImmutablePreviousRevision(t *testing.T) {
 	previous, err := os.ReadFile("prompts/system-assistant-core-v45.md")
 	if err != nil {
@@ -167,7 +170,7 @@ func TestCorePromptPreservesImmutablePreviousRevision(t *testing.T) {
 	if fmt.Sprintf("%x", sha256.Sum256(previous)) != "f4926f1b566084b89033593f9804e9ec04d04e706c659c769ccc30f070a1d962" {
 		t.Fatal("previous system assistant prompt revision was modified")
 	}
-	if !strings.HasPrefix(CorePrompt(), string(previous)+"\n") {
+	if !strings.HasPrefix(publishedCore55(t), string(previous)+"\n") {
 		t.Fatal("system assistant prompt lost previous revision guidance")
 	}
 }
@@ -518,13 +521,13 @@ func TestCorePromptV52PreservesV51AndScopesRoleEvidence(t *testing.T) {
 	t.Logf("revision=%s core_bytes=%d addendum_bytes=%d sha256=%x", CorePromptRevision, len(CorePrompt()), len(addition), sha256.Sum256([]byte(CorePrompt())))
 }
 
-// TestCorePromptV52MaterializationPreservesOwnerAndConsumerBounds uses a synthetic large composite
+// TestCorePromptCurrentMaterializationPreservesOwnerAndConsumerBounds uses a synthetic large composite
 // and adversarial owner text to verify current-core materialization, growth accounting, redaction
 // and unchanged runtime decoding.
-// TestCorePromptV52MaterializationPreservesOwnerAndConsumerBounds использует синтетический большой
+// TestCorePromptCurrentMaterializationPreservesOwnerAndConsumerBounds использует синтетический большой
 // composite и недоверенный owner text для проверки материализации текущего core, учёта роста,
 // redaction и неизменного runtime decoding.
-func TestCorePromptV52MaterializationPreservesOwnerAndConsumerBounds(t *testing.T) {
+func TestCorePromptCurrentMaterializationPreservesOwnerAndConsumerBounds(t *testing.T) {
 	previous, err := os.ReadFile("prompts/system-assistant-core-v51.md")
 	if err != nil {
 		t.Fatal(err)
@@ -548,15 +551,16 @@ func TestCorePromptV52MaterializationPreservesOwnerAndConsumerBounds(t *testing.
 	}
 	owner := ownerLiteral + strings.Repeat("x", currentCompositeBytes-len(probe.Prompt))
 	before := materialize(string(previous), owner, "ins_core_v51")
-	result := materialize(CorePrompt(), owner, "ins_core_v52")
-	encodedAddition, err := json.Marshal(CorePrompt()[len(previous):])
+	result := materialize(CorePrompt(), owner, "ins_core_v56")
+	encodedNow, err := json.Marshal(CorePrompt())
+	encodedPrevious, priorErr := json.Marshal(string(previous))
 	if err != nil || len(before.Prompt) != currentCompositeBytes || len(CorePrompt()) > 64<<10 || len(result.Prompt) > 256<<10 ||
-		len(result.Prompt)-len(before.Prompt) != len(encodedAddition)-2 {
-		t.Fatal("v52 changed consumer bounds or existing materialization")
+		priorErr != nil || len(result.Prompt)-len(before.Prompt) != len(encodedNow)-len(encodedPrevious) {
+		t.Fatal("current core changed consumer bounds or existing materialization")
 	}
 	if _, err := runtimecontract.DecodePromptService(runtimecontract.RunnerInput{Instructions: result.Prompt, Capabilities: result.EffectiveCapabilities,
 		PromptServiceTemplateRevision: result.ServiceTemplateRevision, PromptServiceTemplateDigest: result.ServiceTemplateDigest, PromptTargetKind: promptservice.TargetAgent}); err != nil {
-		t.Fatal("v52 rejected by unchanged runtime consumer")
+		t.Fatal("current core rejected by unchanged runtime consumer")
 	}
 	var ownerPreserved bool
 	for _, section := range result.FullSections {
@@ -565,7 +569,7 @@ func TestCorePromptV52MaterializationPreservesOwnerAndConsumerBounds(t *testing.
 		}
 	}
 	if !ownerPreserved || strings.Contains(result.SafePrompt, ownerLiteral) || strings.Contains(result.SafePrompt, "INTAKE/Manager получает точные") {
-		t.Fatal("v52 reinterpreted owner text or exposed private recommendation content")
+		t.Fatal("current core reinterpreted owner text or exposed private recommendation content")
 	}
 	t.Logf("before_bytes=%d materialized_bytes=%d addendum_bytes=%d", len(before.Prompt), len(result.Prompt), len(CorePrompt())-len(previous))
 }
@@ -584,7 +588,7 @@ func TestCorePromptPreservesPublishedV47AndContinuesAvailableStageWork(t *testin
 	if fmt.Sprintf("%x", sha256.Sum256(previous)) != "aa01c3ce51b7fdebe63f99fe7b2676f15181320e1cc27242cc32e457fa9e7f7a" {
 		t.Fatal("published system assistant prompt revision was modified")
 	}
-	if !strings.HasPrefix(CorePrompt(), string(previous)+"\n") {
+	if !strings.HasPrefix(publishedCore55(t), string(previous)+"\n") {
 		t.Fatal("system assistant prompt lost published revision guidance")
 	}
 	for _, required := range []string{
@@ -604,4 +608,20 @@ func TestCorePromptPreservesPublishedV47AndContinuesAvailableStageWork(t *testin
 			t.Fatalf("system assistant prompt lacks stage-work guidance %q", required)
 		}
 	}
+}
+
+// publishedCore55 checks the final append-only version and limits the v56 replacement to the two stale paragraphs.
+// publishedCore55 проверяет последнюю дополненную версию и ограничивает замену в v56 двумя устаревшими абзацами.
+func publishedCore55(t *testing.T) string {
+	t.Helper()
+	previous, err := os.ReadFile("prompts/system-assistant-core-v55.md")
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(previous)) != "29a2bed0010e2cb3d4b8708e0ada655ae710a913c9f1960523bc3838e7d6b8b9" {
+		t.Fatal("published v55 changed")
+	}
+	before, _, ok := strings.Cut(string(previous), "Инструкции нового сотрудника")
+	_, after, last := strings.Cut(string(previous), "Права на файлы, запуск и делегирование")
+	if !ok || !last || !strings.HasPrefix(CorePrompt(), before) || !strings.HasSuffix(CorePrompt(), "Права на файлы, запуск и делегирование"+after) {
+		t.Fatal("unrelated guidance changed in v56")
+	}
+	return string(previous)
 }

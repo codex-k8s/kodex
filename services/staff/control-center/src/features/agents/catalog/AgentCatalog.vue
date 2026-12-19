@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { Search, X } from "@lucide/vue";
-import {
-  computed,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  watch,
-} from "vue";
+import { computed, ref, watch } from "vue";
+import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useI18n } from "vue-i18n";
 
 import AgentTable from "@/features/agents/catalog/AgentTable.vue";
@@ -20,7 +14,7 @@ const props = defineProps<{
   projectRef: string;
   query: string;
   pageSize: number;
-  hasMore: boolean;
+  nextPageToken?: string;
   loadingMore: boolean;
 }>();
 const emit = defineEmits<{
@@ -45,36 +39,22 @@ const adaptivePageSize = useAdaptiveCursorPageSize({
   estimatedItemHeight: 64,
   estimatedColumns: 1,
 });
-let observer: IntersectionObserver | undefined;
 
 function updateQuery(event: Event): void {
   const target = event.currentTarget;
   if (target instanceof HTMLInputElement) emit("update:query", target.value);
 }
 
-function requestNextPage(): void {
-  if (props.hasMore && !props.loadingMore) emit("load-more");
-}
-
-function bindObserver(): void {
-  observer?.disconnect();
-  observer = undefined;
-  if (!props.hasMore || !sentinel.value) return;
-  observer = new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) requestNextPage();
-  });
-  observer.observe(sentinel.value);
-}
-
-onMounted(() => bindObserver());
-watch(
-  () => [props.hasMore, props.loadingMore, sentinel.value] as const,
-  () => void nextTick(bindObserver),
-);
+useCursorInfiniteScroll({
+  sentinel,
+  cursor: () => props.nextPageToken,
+  contextKey: () => JSON.stringify([props.projectRef, props.query]),
+  enabled: () => Boolean(props.nextPageToken) && !props.loadingMore,
+  loadMore: () => emit("load-more"),
+});
 watch(adaptivePageSize, (value) => {
   if (value !== props.pageSize) emit("update:pageSize", value);
 });
-onBeforeUnmount(() => observer?.disconnect());
 </script>
 
 <template>
@@ -118,7 +98,7 @@ onBeforeUnmount(() => observer?.disconnect());
     <AgentTable v-else :items="items" :project-ref="projectRef" />
 
     <div
-      v-if="hasMore || loadingMore"
+      v-if="nextPageToken || loadingMore"
       ref="sentinel"
       class="agent-catalog__pagination"
       aria-live="polite"

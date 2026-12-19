@@ -39,6 +39,12 @@ func (repository *Repository) bootstrapAgentRuntime(ctx context.Context, tx pgx.
 		return err
 	}
 	policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	if projectID != "" {
+		policy, err = projectWorkspaceDefaults()
+		if err != nil {
+			return err
+		}
+	}
 	coreDigest, environmentDigest, err := runtimeEnvironmentConfigurationDigests(nil, nil, image, nil, policy)
 	if err != nil {
 		return errors.New("compute bootstrap runtime environment digest")
@@ -122,6 +128,8 @@ func (repository *Repository) ensureBootstrapRuntimeEnvironmentImage(
 			"organization_id": organizationID, "project_id": projectID,
 			"default_image_reference": repository.roleImages.DefaultImageReference,
 			"default_image_digest":    repository.roleImages.DefaultImageDigest,
+			"contract_revision":       repository.roleImages.RoleRuntimeContractRevision,
+			"contract_sha256":         repository.roleImages.RoleRuntimeContractSHA256,
 		}))
 	if err == nil {
 		return image.id, image.image, emptyTools, nil
@@ -1155,7 +1163,7 @@ func (repository *Repository) admitRuntimeEnvironmentPolicy(
 	policy runtimecontract.RuntimeEnvironmentPolicy,
 ) (runtimecontract.RuntimeEnvironmentPolicy, error) {
 	normalized, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
-	if err != nil || normalized.KubernetesAccess.Kind != runtimecontract.RuntimeKubernetesAccessNone {
+	if err != nil || normalized.KubernetesAccess.Kind != runtimecontract.RuntimeKubernetesAccessNone || (projectRef == "" && (normalized.Resources.WorkspacePackages != nil || normalized.Resources.WorkspaceCommands != nil || normalized.Resources.WorkspacePermissions != nil)) {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
 	}
 	if normalized.Network.WebAccess.Mode != runtimecontract.RuntimeWebAccessNone {

@@ -135,28 +135,39 @@ for (const scope of ["SYSTEM", "PROJECT"] as const)
         },
       });
     });
-    await page.goto(`/e2e/fixtures/assistant-retry.html?scope=${scope}&locale=ru`);
+    await page.goto(
+      `/e2e/fixtures/assistant-retry.html?scope=${scope}&locale=ru`,
+    );
     await expect.poll(async () => (await diagnostic(page)).state).toBe("live");
     await openAssistant(page, "ru");
     await expect.poll(() => historyReads.length).toBeGreaterThan(0);
     expect(historyReads).not.toContain(true);
     expect(protectedReads).toEqual([]);
 
-    const debug = page.getByRole("checkbox", { name: "Режим отладки" });
-    await debug.check();
+    const debug = page.getByRole("button", { name: "Режим отладки" });
+    await expect(debug).toHaveAttribute("aria-pressed", "false");
+    await debug.press("Space");
+    await expect(debug).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => historyReads).toContain(true);
     await page
       .getByRole("button", { name: "Вход модели", exact: true })
       .last()
       .click();
     const inspector = page.getByRole("dialog", { name: "Вход модели" });
-    await inspector.getByRole("checkbox", { name: "Полный безопасный JSON" }).check();
-    await expect(inspector.getByText("Синтетический вход модели")).toBeVisible();
+    await inspector
+      .getByRole("checkbox", { name: "Полный безопасный JSON" })
+      .check();
+    await expect(
+      inspector.getByText("Синтетический вход модели"),
+    ).toBeVisible();
     await inspector.getByRole("button", { name: "Сформировано Kodex" }).click();
     await expect(inspector.getByText("Синтетический шаблон")).toBeVisible();
     await page.keyboard.press("Escape");
-    await debug.uncheck();
-    await expect(page.getByRole("button", { name: "Вход модели" })).toHaveCount(0);
+    await debug.click();
+    await expect(debug).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("button", { name: "Вход модели" })).toHaveCount(
+      0,
+    );
     expect(protectedReads).toEqual([
       "Синтетический вход модели",
       "Синтетический шаблон",

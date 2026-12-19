@@ -1,12 +1,15 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 	native "github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/opencode"
 )
@@ -172,6 +175,20 @@ func TestOpenCodeWorkspaceIsExplicitAndKeepsNativeToolsDenied(t *testing.T) {
 	if workspace["url"] != "http://127.0.0.1:12345/workspace/mcp" || workspace["timeout"].(map[string]any)["execution"] != float64(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*1000) {
 		t.Fatal("local catalog or timeout lost")
 	}
+	toolLimit := int64(7)
+	input.EnvironmentPolicy.Resources.ToolSeconds = &toolLimit
+	limited, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+	var bound map[string]any
+	if err != nil || json.Unmarshal(limited, &bound) != nil {
+		t.Fatal("invalid limited config", err)
+	}
+	for _, name := range []string{"workspace", "kodex"} {
+		server := bound["mcp"].(map[string]any)["servers"].(map[string]any)[name].(map[string]any)
+		if server["timeout"].(map[string]any)["execution"] != float64(7000) {
+			t.Fatal("MCP deadline not applied", name)
+		}
+	}
+	input.EnvironmentPolicy.Resources.ToolSeconds = nil
 	permission := nativeTestPermissions(config)
 	if permission["*"] != "deny" || permission["workspace_*"] != nil || permission["bash"] != nil {
 		t.Fatal("native/wildcard local authority enabled")
@@ -380,4 +397,92 @@ func nativeTestPermissions(config map[string]any) map[string]any {
 		permissions[rule["action"].(string)] = rule["effect"]
 	}
 	return permissions
+}
+
+// TestWorkingCopiesRequireBoundExecution checks loss of the executor, workspace and turn grant.
+// TestWorkingCopiesRequireBoundExecution проверяет потерю исполнителя, рабочей области и допуска.
+func TestWorkingCopiesRequireBoundExecution(t *testing.T) {
+	input := managedOutboxInputFixture()
+	binding, _, _ := persistentWorkingFixture(t)
+	input.ProjectRef, input.AgentRef, input.SessionRef, input.OrganizationRef = binding.ProjectRef, binding.AgentRef, binding.SessionRef, binding.OrganizationRef
+	input.RoleRuntimeContractRevision = binding.RoleRuntimeContractRevision
+	input.WorkspaceStorage = binding.WorkspaceStorage
+	if !filetransfer.UseWorkingCopies(input) {
+		t.Fatal("corporate profile lost its working copies")
+	}
+	input.EnvironmentPolicy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
+	if !filetransfer.UseWorkingCopies(input) {
+		t.Fatal("managed workspace forced conversion")
+	}
+	input.WorkMessagePump = true
+	if filetransfer.UseWorkingCopies(input) {
+		t.Fatal("inbox delivery assumed a materialized copy")
+	}
+	input.WorkMessagePump = false
+	input.AgentRef = "other"
+	if filetransfer.UseWorkingCopies(input) {
+		t.Fatal("foreign workspace accepted")
+	}
+}
+
+// TestCheckpointBudgetAfterCancellation ensures the optional limit shortens the offline writer deadline.
+// TestCheckpointBudgetAfterCancellation проверяет сокращение срока локальной записи после остановки.
+func TestCheckpointBudgetAfterCancellation(t *testing.T) {
+	parent, stop := context.WithCancel(t.Context())
+	stop()
+	short := int64(3)
+	for _, limit := range []*int64{nil, &short} {
+		input := openCodeInputFixture()
+		input.EnvironmentPolicy.Resources.CheckpointSeconds = limit
+		want := 20 * time.Second
+		if limit != nil {
+			want = 3 * time.Second
+		}
+		before := time.Now()
+		ctx, cancel := nativeCheckpointContext(parent, input)
+		deadline, ok := ctx.Deadline()
+		if !ok || ctx.Err() != nil || deadline.Before(before.Add(want)) || deadline.After(time.Now().Add(want)) {
+			cancel()
+			t.Fatal("unexpected checkpoint budget")
+		}
+		cancel()
+	}
+}
+
+// TestOpenCodeModelRequestDeadline keeps the provider header and stream clocks in milliseconds
+// while preserving the independent tool ceiling and the defaults for an absent request limit.
+// TestOpenCodeModelRequestDeadline проверяет сроки заголовков и потока в миллисекундах,
+// независимый предел инструментов и прежнее поведение без срока запроса.
+func TestOpenCodeModelRequestDeadline(t *testing.T) {
+	input := openCodeInputFixture()
+	toolSeconds := int64(9)
+	input.EnvironmentPolicy.Resources.ToolSeconds = &toolSeconds
+	for _, seconds := range []int64{0, 5, 14401, 604800, 604801} {
+		if seconds != 0 {
+			input.EnvironmentPolicy.Resources.ModelRequestSeconds = &seconds
+		}
+		raw, err := OpenCodeConfiguration(input, "http://127.0.0.1:12345/mcp")
+		if seconds > 604800 {
+			if err == nil {
+				t.Fatal("excessive model request limit was accepted")
+			}
+			continue
+		}
+		var config map[string]any
+		if err != nil || json.Unmarshal(raw, &config) != nil {
+			t.Fatalf("cannot configure model request duration %d: %v", seconds, err)
+		}
+		settings := config["providers"].(map[string]any)[input.ModelProvider.ProviderID].(map[string]any)["settings"].(map[string]any)
+		for _, key := range []string{"headerTimeout", "chunkTimeout"} {
+			got, found := settings[key]
+			if seconds == 0 && found || seconds > 0 && got != float64(seconds*1000) {
+				t.Fatalf("unexpected %s for %d seconds", key, seconds)
+			}
+		}
+		servers := config["mcp"].(map[string]any)["servers"].(map[string]any)
+		timeout := servers["kodex"].(map[string]any)["timeout"].(map[string]any)
+		if timeout["execution"] != float64(toolSeconds*1000) {
+			t.Fatal("model request deadline changed tool execution limit")
+		}
+	}
 }

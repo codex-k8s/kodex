@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import {
+  readPreviewText,
+  type PreviewText,
+} from "@/shared/lib/preview-encoding";
+import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import {
   Download,
@@ -12,6 +17,7 @@ import {
 } from "@lucide/vue";
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
@@ -20,6 +26,11 @@ import {
   watch,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
+import {
+  artifactProblemKey,
+  maximumUploadBytes,
+} from "@/shared/api/artifact-upload";
 import { RouterLink } from "vue-router";
 
 import {
@@ -39,7 +50,7 @@ import FilePreviewDialog from "@/features/files/FilePreviewDialog.vue";
 import {
   documentPreviewKind,
   maximumDocumentPreviewBytes,
-} from "./document-preview";
+} from "@/shared/lib/document-preview";
 import FileTypeIcon from "@/features/files/FileTypeIcon.vue";
 import ArtifactBindingTargets from "@/features/files/ArtifactBindingTargets.vue";
 import KubernetesCaptureOrigin from "@/features/files/KubernetesCaptureOrigin.vue";
@@ -47,6 +58,8 @@ import ArtifactRevisionHistory from "@/features/files/ArtifactRevisionHistory.vu
 import { bindingTargetEditable } from "@/features/files/binding-targets";
 import TrashBulkDialog from "@/features/files/TrashBulkDialog.vue";
 import {
+  artifactContentKey,
+  canDownloadArtifact,
   artifactLifecycleState,
   artifactLifecycleAnnounced,
   artifactSourceKinds,
@@ -86,13 +99,15 @@ const props = defineProps<{
   projectRef: string;
   mode: FileCollectionMode;
   initialArtifactRef?: string;
+  initialTab?: Exclude<FileTab, "TRASH">;
+  embedded?: boolean;
 }>();
 const emit = defineEmits<{ selection: [ref: string] }>();
-const maximumUploadBytes = 512 << 20;
 const maximumTextPreviewBytes = 256 << 10;
 const platform = usePlatformStore();
 const fieldId = useId();
 const { locale, t } = useI18n();
+const problemMessage = useProblemMessage();
 const fileInput = ref<HTMLInputElement>();
 const scrollRoot = ref<HTMLElement>();
 const sentinel = ref<HTMLElement>();
@@ -105,7 +120,7 @@ const pageSize = useAdaptiveCursorPageSize({
   minimum: 8,
   maximum: 100,
 });
-const activeTab = ref<Exclude<FileTab, "TRASH">>("FILES");
+const activeTab = ref<Exclude<FileTab, "TRASH">>(props.initialTab ?? "FILES");
 const kind = ref<FileKind>("ALL");
 const scanState = ref<"ALL" | Artifact["scanState"]>("ALL");
 const source = ref<FileSource>("ALL");
@@ -127,11 +142,12 @@ const contentBusy = ref(false);
 const operationProblem = ref<AppProblem>();
 const validationMessage = ref("");
 const previewOpen = ref(false);
-const previewText = ref<string>();
+const previewText = ref<PreviewText>();
 const previewImage = ref("");
 const previewDocument = shallowRef<Blob>();
 const previewArtifact = shallowRef<Artifact>();
 let previewRequest: AbortController | undefined;
+let downloadRequest: AbortController | undefined;
 const previewUnavailable = ref(false);
 const lifecycleDialog = ref<{
   action: ArtifactLifecycleAction;
@@ -305,6 +321,42 @@ watch(
   },
   { immediate: true },
 );
+// Переход из структуры проекта должен приводить к карточке даже за длинным
+// списком. Обновления из realtime не перехватывают фокус повторно.
+const fileDetails = ref<HTMLElement>();
+let initialDetails = props.embedded ? props.initialArtifactRef : undefined;
+function showDetails(element: HTMLElement) {
+  element.focus({ preventScroll: true });
+  element.scrollIntoView({ block: "nearest" });
+}
+watch(
+  fileDetails,
+  (element) => {
+    if (!element || !initialDetails) return;
+    const target = initialDetails;
+    initialDetails = undefined;
+    if (
+      selectedRef.value !== target ||
+      element.ownerDocument.activeElement?.closest(
+        "input,textarea,select,[contenteditable=true]",
+      )
+    )
+      return;
+    showDetails(element);
+  },
+  { flush: "post" },
+);
+async function selectRow(reference: string) {
+  initialDetails = undefined;
+  selectedRef.value = reference;
+  await nextTick();
+  if (
+    fileDetails.value &&
+    selectedRef.value === reference &&
+    window.matchMedia("(max-width: 760px)").matches
+  )
+    showDetails(fileDetails.value);
+}
 const selectedArtifacts = computed(() => {
   const refs = new Set(selectedRefs.value);
   return loadedArtifacts.value.filter((artifact) => refs.has(artifact.ref));
@@ -414,7 +466,6 @@ const custom = computed(() =>
         sequentialHint:
           "Files are processed one by one. A failure does not roll back successful operations and is reported separately.",
         uploadMore: "Upload",
-        uploadTooLarge: "The file must not exceed 512 MB.",
         uploading: "Uploading",
         uploadQueue: "Upload queue",
         viewFilter: "Collection",
@@ -530,7 +581,6 @@ const custom = computed(() =>
         sequentialHint:
           "Файлы обрабатываются последовательно. Ошибка одного файла не отменяет успешные операции и показывается отдельно.",
         uploadMore: "Загрузить",
-        uploadTooLarge: "Размер файла не должен превышать 512 МБ.",
         uploading: "Загружается",
         uploadQueue: "Очередь загрузки",
         viewFilter: "Раздел",
@@ -628,9 +678,14 @@ const infiniteScrollContext = computed(() =>
   ]),
 );
 useCursorInfiniteScroll({
+  cursor: collection.nextCursor,
   root: scrollRoot,
   sentinel,
-  enabled: hasMore,
+  enabled: () =>
+    hasMore.value &&
+    !initialLoading.value &&
+    !loadingMore.value &&
+    !listProblem.value,
   contextKey: infiniteScrollContext,
   loadMore,
 });
@@ -705,7 +760,7 @@ function enqueueFiles(files: readonly File[]): void {
     item.file.size > maximumUploadBytes
       ? {
           ...item,
-          problem: custom.value.uploadTooLarge,
+          problem: t("serverMessages.FILE_SIZE_LIMIT_EXCEEDED"),
           state: "FAILED" as const,
         }
       : item,
@@ -753,8 +808,11 @@ async function uploadQueueItem(item: UploadQueueItem): Promise<void> {
       uploadQueue.value.some((candidate) => candidate.id === item.id)
     ) {
       const problem = asProblem(error);
+      const fileError = artifactProblemKey(problem);
       updateUploadQueueItem(item.id, {
-        problem: problem.detail || problem.title || custom.value.failed,
+        problem: fileError
+          ? t(fileError)
+          : problemMessage(problem.code, "attachments.uploadFailed"),
         progress: undefined,
         state: "FAILED",
       });
@@ -1088,7 +1146,31 @@ async function changeBinding(
   }
 }
 
+watch(
+  () => {
+    const file = previewArtifact.value;
+    if (!file) return;
+    return JSON.stringify([
+      props.projectRef,
+      props.mode,
+      artifactContentKey(file),
+      artifactContentKey(platform.artifacts[file.ref]),
+      artifactContentKey(
+        loadedArtifacts.value.find((item) => item.ref === file.ref),
+      ),
+    ]);
+  },
+  (current, previous) => {
+    if (previous && current) closePreview();
+  },
+  { flush: "sync" },
+);
+
 function clearPreview(): void {
+  previewArtifact.value = undefined;
+  downloadRequest?.abort();
+  downloadRequest = undefined;
+  contentBusy.value = false;
   previewRequest?.abort();
   previewRequest = undefined;
   previewText.value = undefined;
@@ -1120,7 +1202,7 @@ async function openPreview(artifact: Artifact): Promise<void> {
     ) {
       if (body.size > maximumTextPreviewBytes) previewUnavailable.value = true;
       else {
-        const text = await body.text();
+        const text = await readPreviewText(body);
         request.signal.throwIfAborted();
         previewText.value = text;
       }
@@ -1142,26 +1224,39 @@ async function openPreview(artifact: Artifact): Promise<void> {
 }
 
 async function download(artifact: Artifact): Promise<void> {
+  if (contentBusy.value || !canDownloadArtifact(artifact)) return;
+  const request = new AbortController();
+  downloadRequest = request;
   contentBusy.value = true;
   operationProblem.value = undefined;
   try {
-    const body = await platform.downloadArtifactContent(
-      artifact.ref,
+    const body = await downloadRevisionContent(
+      {
+        ...artifact,
+        artifactRef: artifact.ref,
+        ref: artifact.currentRevisionRef,
+      },
       "DOWNLOAD",
+      request.signal,
     );
+    request.signal.throwIfAborted();
     downloadBlob(body, artifact.fileName);
   } catch (error) {
-    operationProblem.value = asProblem(error);
+    if (request.signal.aborted) return;
+    const failure = asProblem(error);
+    if ([401, 403, 404].includes(failure.status)) closePreview();
+    operationProblem.value = failure;
   } finally {
-    contentBusy.value = false;
+    if (downloadRequest === request) {
+      downloadRequest = undefined;
+      contentBusy.value = false;
+    }
   }
 }
 
 function closePreview(): void {
   previewOpen.value = false;
   clearPreview();
-  previewArtifact.value = undefined;
-  contentBusy.value = false;
 }
 
 onMounted(() => {
@@ -1193,7 +1288,7 @@ onBeforeUnmount(() => {
       type="file"
       multiple
       :disabled="!canUpload || trashMode"
-      accept=".txt,.md,.markdown,.csv,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.xls,.xlsx,.pptx"
+      accept=".txt,.md,.markdown,.csv,.json,.pdf,.png,.jpg,.jpeg,.gif,.webp,.doc,.docx,.odt,.xls,.xlsx,.ods,.ppt,.pptx"
       :aria-label="$t('common.upload')"
       @change="upload"
     />
@@ -1236,6 +1331,7 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <RouterLink
+        v-if="!embedded"
         class="button button--small"
         :to="trashMode ? filesPath : trashPath"
       >
@@ -1488,11 +1584,7 @@ onBeforeUnmount(() => {
             }}
           </span>
           <small v-if="receipt.problem">
-            {{
-              receipt.problem.detail ||
-              receipt.problem.title ||
-              custom.bulkFailed
-            }}
+            {{ problemMessage(receipt.problem.code) }}
           </small>
         </li>
       </ul>
@@ -1526,6 +1618,7 @@ onBeforeUnmount(() => {
         class="files-workspace__layout"
         :class="{
           'files-workspace__layout--details': Boolean(selectedArtifact),
+          'files-workspace__layout--embedded': embedded,
         }"
       >
         <div ref="scrollRoot" class="files-workspace__scroll">
@@ -1544,7 +1637,7 @@ onBeforeUnmount(() => {
           <div v-else class="files-list" role="list">
             <div class="files-list__head desktop-only" aria-hidden="true">
               <span>{{ $t("files.file") }}</span>
-              <span>{{ $t("files.usedBy") }}</span>
+              <span class="files-list__binding">{{ $t("files.usedBy") }}</span>
               <span>{{ $t("files.revision") }}</span>
               <span>{{ $t("common.status") }}</span>
               <span>{{ $t("files.addedAt") }}</span>
@@ -1589,7 +1682,7 @@ onBeforeUnmount(() => {
                   'file-list-row--selected': selectedRef === artifact.ref,
                 }"
                 type="button"
-                @click="selectedRef = artifact.ref"
+                @click="selectRow(artifact.ref)"
                 @dblclick="openPreview(artifact)"
               >
                 <span class="file-list-row__identity">
@@ -1622,6 +1715,10 @@ onBeforeUnmount(() => {
                 >
               </button>
               <div class="file-collection-item__actions">
+                <StatusBadge
+                  class="file-collection-item__mobile-status"
+                  :state="artifact.scanState"
+                />
                 <button
                   class="icon-button"
                   type="button"
@@ -1713,6 +1810,8 @@ onBeforeUnmount(() => {
 
         <aside
           v-if="selectedArtifact"
+          ref="fileDetails"
+          :tabindex="embedded ? 0 : -1"
           class="file-details"
           :aria-label="$t('files.details')"
         >
@@ -2116,6 +2215,7 @@ onBeforeUnmount(() => {
   color: var(--danger, #b42318);
 }
 .files-workspace__scroll {
+  container: file-list / inline-size;
   min-width: 0;
   max-height: 68vh;
   overflow: auto;
@@ -2139,6 +2239,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.file-collection-item__mobile-status {
+  display: none;
 }
 .file-collection-item__actions .icon-button {
   border: 1px solid var(--border);
@@ -2167,7 +2270,7 @@ onBeforeUnmount(() => {
   color: var(--danger, #b42318);
 }
 .files-list {
-  min-width: 720px;
+  min-width: 0;
   background: var(--surface);
 }
 .files-list__head,
@@ -2378,10 +2481,6 @@ onBeforeUnmount(() => {
     min-height: 44px;
     margin-left: auto;
   }
-  .upload-queue,
-  .trash-toolbar {
-    margin: 0 -16px;
-  }
   .trash-toolbar {
     align-items: stretch;
     flex-direction: column;
@@ -2394,29 +2493,13 @@ onBeforeUnmount(() => {
     max-height: none;
     overflow: visible;
   }
-  .files-list {
-    min-width: 0;
+  .files-workspace__layout--embedded {
+    display: flex;
+    flex-direction: column;
   }
-  .files-list__head {
-    display: none;
-  }
-  .file-list-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    min-height: 76px;
-    gap: 6px 10px;
-    padding: 10px 8px 10px 48px;
-  }
-  .file-list-row__identity {
-    grid-row: 1 / 3;
-  }
-  .file-list-row__binding,
-  .file-list-row__date,
-  .file-list-row > .mono {
-    display: none;
-  }
-  .file-list-row .status-badge {
-    grid-column: 2;
+  .files-workspace__layout--embedded .file-details {
+    order: -1;
+    border-bottom: 1px solid var(--border);
   }
   .file-details {
     max-height: none;
@@ -2424,10 +2507,49 @@ onBeforeUnmount(() => {
     border-top: 1px solid var(--border);
     border-left: 0;
   }
+}
+/* Ширина списка меняется и без изменения окна при открытии сведений. */
+@container file-list (width < 720px) {
+  .files-list__head,
+  .file-list-row {
+    grid-template-columns: minmax(0, 1fr) 48px 100px 110px;
+  }
+  .files-list__binding,
+  .file-list-row__binding {
+    display: none;
+  }
+}
+@container file-list (width < 640px) {
+  .files-list__head {
+    display: none;
+  }
+  .file-list-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 64px;
+    padding: 10px 8px 6px 48px;
+    border-bottom: 0;
+  }
+  .files-list .file-collection-item {
+    border-bottom: 1px solid var(--hairline);
+  }
+  .files-list .file-collection-item__mobile-status {
+    display: inline-flex;
+    margin-right: auto;
+  }
+  .file-list-row__date,
+  .file-list-row > .mono {
+    display: none;
+  }
+  .file-list-row .status-badge {
+    display: none;
+  }
   .files-list .file-collection-item__actions {
     position: static;
     justify-content: flex-end;
-    padding: 0 8px 8px 48px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 0 8px 8px;
     transform: none;
   }
   .file-list-row__identity strong {

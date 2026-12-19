@@ -4,8 +4,8 @@ title: control-api-gateway
 type: service
 status: approved
 owner: developer
-version: 2.1.0
-updated: 2026-09-04
+version: 2.1.1
+updated: 2026-12-18
 ---
 
 # control-api-gateway
@@ -43,6 +43,30 @@ Actor/organization/project/lineage не принимаются из browser payl
 - `POST /api/v1/projects/{projectRef}/speech/transcriptions` принимает одну
   multipart `audio` part до 25 MiB и возвращает текст с безопасным receipt без
   actor, tenant, credential и provider account metadata.
+
+Для загрузки файлов через `POST /api/v1/artifacts` и
+`POST /api/v1/projects/{projectRef}/artifacts` нужен `Content-Length`.
+Шлюз передаёт тело в Control Plane частями до 64 КиБ и проверяет заявленный
+объём. Для непустого файла до 512 МиБ включительно передача, проверка и
+сохранение занимают до пяти минут в пределах срока сессии, токена и
+входящего запроса. Для каждого чтения сохраняется ограничение простоя
+`CONTROL_API_GATEWAY_REQUEST_TIMEOUT` (по умолчанию 15 секунд).
+При превышении транспортного предела шлюз возвращает HTTP 413
+`PAYLOAD_TOO_LARGE`. При превышении настроенного в Control Plane предела
+на один файл он возвращает HTTP 413 `FILE_SIZE_LIMIT_EXCEEDED` без
+автоматического повтора.
+
+Администратор установки задаёт через `PUT /api/v1/administration/file-limits`
+единый предел размера файла `fileSizeLimitMib` (1–512 МиБ). По умолчанию
+допускается 512 МиБ. Настройка распространяется на новые задания и последующие
+сообщения. Пустое поле у сотрудника означает наследование. Размер одного
+файла ограничен меньшим из системного и индивидуального значений.
+Control Plane проверяет права администратора и версию перед изменением
+`installation_file_limits` в PostgreSQL. Повтор с тем же ключом и прежней
+версией возвращает сохранённую квитанцию при совпадении пользователя и запроса.
+Изменение не создаёт события. Сохранённые значения доступны в
+`GET /api/v1/administration`. Настройки доступны независимо от зеркал ClamAV.
+При изменении лимитов нельзя менять настройки сканера той же командой.
 
 STT transport проверяет multipart/media type/declared size до открытия
 защищённого RPC, отправляет chunks не более 64 KiB последовательно и наследует

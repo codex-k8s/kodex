@@ -103,10 +103,15 @@ let historyController: AbortController | undefined;
 let runsController: AbortController | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 useCursorInfiniteScroll({
+  cursor: nextPageToken,
+  contextKey: () => JSON.stringify([props.projectRef, search.value]),
   root: listRoot,
   sentinel: listSentinel,
   enabled: () =>
-    Boolean(nextPageToken.value) && !listLoading.value && !moreLoading.value,
+    !listProblem.value &&
+    Boolean(nextPageToken.value) &&
+    !listLoading.value &&
+    !moreLoading.value,
   loadMore: () => loadList(false),
 });
 
@@ -117,7 +122,7 @@ const canCreate = computed(() =>
 const schedules = computed(() =>
   scheduleRefs.value.flatMap((ref) => {
     const schedule = platform.schedules[ref];
-    return schedule ? [schedule] : [];
+    return schedule?.projectRef === props.projectRef ? [schedule] : [];
   }),
 );
 const filteredSchedules = computed(() =>
@@ -151,15 +156,23 @@ const runPageSize = useAdaptiveCursorPageSize({
   maximum: maximumRunPageSize,
 });
 useCursorInfiniteScroll({
+  cursor: revisionsToken,
+  contextKey: selectedRef,
   root: revisionRoot,
   sentinel: revisionSentinel,
-  enabled: () => Boolean(revisionsToken.value) && !revisionsLoading.value,
+  enabled: () =>
+    !revisionsProblem.value &&
+    Boolean(revisionsToken.value) &&
+    !revisionsLoading.value,
   loadMore: () => loadRevisions(false),
 });
 useCursorInfiniteScroll({
+  cursor: runsToken,
+  contextKey: selectedRef,
   root: runRoot,
   sentinel: runSentinel,
-  enabled: () => Boolean(runsToken.value) && !runsLoading.value,
+  enabled: () =>
+    !runsProblem.value && Boolean(runsToken.value) && !runsLoading.value,
   loadMore: () => loadRuns(false),
 });
 const selectedSchedule = computed(() => scopedSchedule(selectedRef.value));
@@ -349,32 +362,40 @@ const realtimeVersion = computed(() => {
 function applyRealtimeList(): boolean {
   if (search.value.trim()) return false;
   const snapshot = platform.realtimeSnapshot("SCHEDULE", props.projectRef);
+  listController?.abort();
+  listController = undefined;
+  nextPageToken.value = undefined;
+  moreLoading.value = false;
   if (!snapshot) {
+    scheduleRefs.value = [];
     listLoading.value = true;
     return true;
   }
-  listController?.abort();
   scheduleRefs.value = Object.values(platform.schedules)
     .filter((schedule) => schedule.projectRef === props.projectRef)
     .map((schedule) => schedule.ref);
   nextPageToken.value = snapshot.nextPageToken;
   listProblem.value = undefined;
   listLoading.value = false;
-  moreLoading.value = false;
   return true;
 }
 
+// Запись загруженной HTTP-страницы в общий кэш меняет и наблюдаемую
+// версию. Её собственный курсор нельзя заменять курсором первой страницы.
+let appendedVersion: string | undefined;
 async function loadList(reset = false): Promise<void> {
   if (!reset && moreLoading.value) return;
   if (!reset && !nextPageToken.value) return;
   if (reset) {
     listController?.abort();
-    listController = new AbortController();
+    listController = undefined;
+    nextPageToken.value = undefined;
+    moreLoading.value = false;
     listLoading.value = true;
     listProblem.value = undefined;
   } else moreLoading.value = true;
   if (reset && applyRealtimeList()) return;
-  const controller = listController ?? new AbortController();
+  const controller = (listController ??= new AbortController());
   const requestedProject = props.projectRef;
   try {
     const page = await loadSchedulePage(
@@ -392,21 +413,32 @@ async function loadList(reset = false): Promise<void> {
       : [...new Set([...scheduleRefs.value, ...pageRefs])];
     nextPageToken.value = page.nextPageToken || undefined;
     for (const schedule of page.items) replaceSchedule(schedule);
+    appendedVersion = realtimeVersion.value;
   } catch (error) {
     if (!controller.signal.aborted) listProblem.value = asProblem(error);
   } finally {
-    if (reset) listLoading.value = false;
-    else moreLoading.value = false;
+    if (listController === controller) {
+      listLoading.value = false;
+      moreLoading.value = false;
+      listController = undefined;
+    }
   }
 }
 
-watch(search, () => {
+watch([search, () => props.projectRef], () => {
   listController?.abort();
+  listController = undefined;
+  nextPageToken.value = undefined;
+  moreLoading.value = false;
   if (searchTimer) clearTimeout(searchTimer);
   searchTimer = setTimeout(() => void loadList(true), 500);
 });
 
-watch(realtimeVersion, applyRealtimeList);
+watch(realtimeVersion, (version) => {
+  const local = version === appendedVersion;
+  appendedVersion = undefined;
+  if (!local) applyRealtimeList();
+});
 
 watch(
   [schedules, filteredSchedules],
@@ -466,9 +498,10 @@ async function loadRevisions(reset = false): Promise<void> {
     historyController?.abort();
     historyController = new AbortController();
     revisions.value = [];
-    revisionsProblem.value = undefined;
+    revisionsToken.value = undefined;
   }
   revisionsLoading.value = true;
+  revisionsProblem.value = undefined;
   const controller = historyController ?? new AbortController();
   try {
     const page = await loadScheduleRevisionPage(
@@ -485,7 +518,7 @@ async function loadRevisions(reset = false): Promise<void> {
   } catch (error) {
     if (!controller.signal.aborted) revisionsProblem.value = asProblem(error);
   } finally {
-    revisionsLoading.value = false;
+    if (!controller.signal.aborted) revisionsLoading.value = false;
   }
 }
 
@@ -985,6 +1018,7 @@ onBeforeUnmount(() => {
             <ProblemNotice
               v-if="revisionsProblem"
               :problem="revisionsProblem"
+              @retry="loadRevisions(!revisionsToken)"
               compact
             />
             <div
@@ -1046,7 +1080,12 @@ onBeforeUnmount(() => {
               <History :size="18" aria-hidden="true" />
               <h3>{{ $t("automations.runHistory") }}</h3>
             </div>
-            <ProblemNotice v-if="runsProblem" :problem="runsProblem" compact />
+            <ProblemNotice
+              v-if="runsProblem"
+              :problem="runsProblem"
+              @retry="loadRuns(!runsToken)"
+              compact
+            />
             <div
               v-if="runsLoading && runOccurrences.length === 0"
               class="automation-details__loading"

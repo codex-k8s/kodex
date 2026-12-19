@@ -142,8 +142,59 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 		"ephemeralStorageRequestMib": resources.EphemeralStorageRequestMiB,
 		"ephemeralStorageLimitMib":   resources.EphemeralStorageLimitMiB,
 	}
+	for key, seconds := range map[string]*int64{"imagePreparationSeconds": resources.ImagePreparationSeconds, "podStartupSeconds": resources.PodStartupSeconds, "turnSeconds": resources.TurnSeconds,
+		"imagePullSeconds":      resources.ImagePullSeconds,
+		"workspaceInitSeconds":  resources.WorkspaceInitSeconds,
+		"modelRequestSeconds":   resources.ModelRequestSeconds,
+		"toolSeconds":           resources.ToolSeconds,
+		"commandSeconds":        resources.CommandSeconds,
+		"stopSeconds":           resources.StopSeconds,
+		"checkpointSeconds":     resources.CheckpointSeconds,
+		"resultTransferSeconds": resources.ResultTransferSeconds,
+		"terminalReportSeconds": resources.TerminalReportSeconds} {
+		if seconds != nil {
+			resourceInput[key] = *seconds
+		}
+	}
+	if p := resources.WorkspacePackages; p != nil {
+		settings := map[string]any{"mode": p.Mode}
+		if p.PythonIndexURL != "" {
+			settings["pythonIndexUrl"] = p.PythonIndexURL
+		}
+		if p.NodeRegistryURL != "" {
+			settings["nodeRegistryUrl"] = p.NodeRegistryURL
+		}
+		if len(p.ArtifactDomains) > 0 {
+			settings["artifactDomains"] = append([]string(nil), p.ArtifactDomains...)
+		}
+		resourceInput["workspacePackages"] = settings
+	}
+	if p := resources.WorkspacePermissions; p != nil {
+		resourceInput["workspacePermissions"] = map[string]any{"read": p.Read, "create": p.Create, "update": p.Update, "remove": p.Remove, "publishFiles": p.PublishFiles, "publishFolders": p.PublishFolders}
+	}
+	if commands := resources.WorkspaceCommands; commands != nil {
+		policyInput := map[string]any{"mode": commands.Mode}
+		if len(commands.DeniedCommands) > 0 {
+			policyInput["deniedCommands"] = append([]string(nil), commands.DeniedCommands...)
+		}
+		resourceInput["workspaceCommands"] = policyInput
+	}
 	if resources.WorkspaceLimits != nil {
-		resourceInput["workspaceLimits"] = map[string]any{"maxBytes": resources.WorkspaceLimits.MaxBytes, "maxFiles": resources.WorkspaceLimits.MaxFiles}
+		l := resources.WorkspaceLimits
+		out := map[string]any{"maxBytes": l.MaxBytes, "maxFiles": l.MaxFiles}
+		if l.ResultCount != 0 {
+			out["resultCount"] = l.ResultCount
+		}
+		if l.ResultFileBytes != 0 {
+			out["resultFileBytes"] = l.ResultFileBytes
+		}
+		if l.ResultTotalBytes != 0 {
+			out["resultTotalBytes"] = l.ResultTotalBytes
+		}
+		if l.ResultExtensions != "" {
+			out["resultExtensions"] = l.ResultExtensions
+		}
+		resourceInput["workspaceLimits"] = out
 	}
 	volumes := make([]map[string]any, 0, len(policy.Volumes))
 	for _, volume := range policy.Volumes {
@@ -159,15 +210,14 @@ func assistantEnvironmentPolicyInput(policy runtimecontract.RuntimeEnvironmentPo
 			"httpMethods":   append([]string(nil), rule.HTTPMethods...),
 		})
 	}
-	if webRules == nil {
-		webRules = []map[string]any{}
+	webAccess := map[string]any{"mode": policy.Network.WebAccess.Mode, "rules": webRules}
+	if len(policy.Network.WebAccess.ExcludedDomains) > 0 {
+		webAccess["excludedDomains"] = append([]string(nil), policy.Network.WebAccess.ExcludedDomains...)
 	}
 	result := map[string]any{
 		"resources": resourceInput,
 		"volumes":   volumes, "networkDestinations": destinations,
-		"webAccess": map[string]any{
-			"mode": policy.Network.WebAccess.Mode, "rules": webRules,
-		},
+		"webAccess":        webAccess,
 		"kubernetesAccess": policy.KubernetesAccess.Kind,
 	}
 	if policy.ManagedWorkspace {

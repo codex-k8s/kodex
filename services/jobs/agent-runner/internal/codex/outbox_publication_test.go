@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -80,9 +79,6 @@ func TestProviderOutboxPublicationRejectsUnsafeEntries(t *testing.T) {
 			if kind == "empty" {
 				body = nil
 			}
-			if kind == "oversized" {
-				body = bytes.Repeat([]byte("x"), maximumPublishedArtifactBytes+1)
-			}
 			if kind == "reserved provenance" {
 				path = filepath.Join(root, "workspace-write-result.json")
 			}
@@ -117,6 +113,10 @@ func TestProviderOutboxPublicationRejectsUnsafeEntries(t *testing.T) {
 				t.Fatal("write isolated artifact")
 			}
 			switch kind {
+			case "oversized":
+				if err := os.Truncate(path, maximumPublishedArtifactBytes+1); err != nil {
+					t.Fatal(err)
+				}
 			case "foreign owner":
 				providerUID++
 			case "directory owner":

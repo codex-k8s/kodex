@@ -10,9 +10,76 @@ import {
   runtimeEnvironmentCollectionLimit,
   runtimeResourceProblems,
   validateEnvironmentInput,
+  validWorkspaceCommands,
+  validWorkspaceLimits,
 } from "@/features/runtime/environment-form";
 
 describe("runtime environment form", () => {
+  it("проверяет независимые квоты результатов, не меняя лимиты рабочих файлов", () => {
+    const base = { maxBytes: 4096, maxFiles: 22 };
+    expect(validWorkspaceLimits(base)).toBe(true);
+    expect(
+      validWorkspaceLimits({
+        ...base,
+        resultCount: 22,
+        resultFileBytes: 3000000,
+        resultTotalBytes: 5000000,
+        resultExtensions: "pdf,xlsx",
+      }),
+    ).toBe(true);
+    for (const bad of [
+      { resultExtensions: "pdf," },
+      { resultExtensions: "*.pdf" },
+      { resultCount: 0 },
+      { resultFileBytes: 1.5 },
+      { resultTotalBytes: -3 },
+      { unknown: 3 },
+    ]) {
+      expect(validWorkspaceLimits({ ...base, ...bad })).toBe(false);
+    }
+  });
+
+  it("свободный режим задаётся явно и требует разрешённую рабочую область", () => {
+    const policy = defaultRuntimeEnvironmentPolicy();
+    expect(policy.resources.workspaceCommands).toBeUndefined();
+    policy.resources.workspaceCommands = { mode: "YOLO" };
+    const form = {
+      name: "Проверка",
+      description: "",
+      imageArtifactRef: "img_fixture",
+      values: [],
+      tools: [],
+      secretBindings: [],
+      policy,
+    };
+    expect(validateEnvironmentInput(form)).toContainEqual({
+      field: "policy.resources.workspaceCommands",
+      message: "runtime.errors.workspaceCommands",
+    });
+    policy.managedWorkspace = true;
+    expect(validateEnvironmentInput(form)).toEqual([]);
+    expect(
+      normalizeRuntimeEnvironmentInput(form).policy.resources.workspaceCommands,
+    ).toEqual({ mode: "YOLO" });
+  });
+  it("отклоняет неизвестные режимы, повторы и пути в списке запретов", () => {
+    for (const value of [
+      { mode: "unknown" },
+      { mode: "YOLO", extra: true },
+      { mode: "CORPORATE", deniedCommands: ["git"] },
+      { mode: "DENYLIST" },
+      { mode: "DENYLIST", deniedCommands: [""] },
+      { mode: "DENYLIST", deniedCommands: ["../bin/bash"] },
+      { mode: "DENYLIST", deniedCommands: ["git", "git"] },
+    ])
+      expect(validWorkspaceCommands(value)).toBe(false);
+    expect(
+      validWorkspaceCommands({
+        mode: "DENYLIST",
+        deniedCommands: ["git", "bash"],
+      }),
+    ).toBe(true);
+  });
   it("показывает эффективные ресурсы, сохраняя пропуск и отклоняя явный ноль", () => {
     expect(
       effectiveRuntimeResources({
@@ -36,6 +103,29 @@ describe("runtime environment form", () => {
       field: "policy.resources.memoryLimitMib",
       message: "runtime.errors.memoryLimitBelowRequest",
     });
+  });
+
+  it("различает пустое значение и ноль в сроках исполнения и проверяет границы", () => {
+    expect(
+      runtimeResourceProblems({
+        imagePreparationSeconds: 1800,
+        podStartupSeconds: 10,
+        turnSeconds: 14400,
+      }),
+    ).toEqual([]);
+    expect(
+      runtimeResourceProblems({
+        imagePreparationSeconds: 604801,
+        podStartupSeconds: 0,
+        turnSeconds: 59,
+      }),
+    ).toHaveLength(3);
+    expect(
+      effectiveRuntimeResources({ imagePreparationSeconds: 1200 }),
+    ).toMatchObject({ imagePreparationSeconds: 1200 });
+    expect(effectiveRuntimeResources({})).not.toHaveProperty(
+      "imagePreparationSeconds",
+    );
   });
 
   it("сохраняет явный режим рабочей копии при нормализации и редактировании", () => {
@@ -302,6 +392,37 @@ describe("runtime environment form", () => {
     );
   });
 
+  it("проверяет независимые исключения для обоих публичных режимов", () => {
+    const input = {
+      name: "Окружение",
+      description: "",
+      imageArtifactRef: "imgart_main",
+      tools: [],
+      values: [],
+      secretBindings: [],
+      policy: defaultRuntimeEnvironmentPolicy(),
+    };
+    for (const mode of ["PUBLIC_READ_ONLY", "FULL_PUBLIC"] as const) {
+      input.policy.webAccess = {
+        mode,
+        rules: [],
+        excludedDomains: ["**.example.org", "blocked.example.net"],
+      };
+      expect(validateEnvironmentInput(input)).toEqual([]);
+      for (const domains of [
+        ["*"],
+        ["192.168.1.1"],
+        ["docs.example.com", "DOCS.EXAMPLE.COM"],
+        ["example.org:443"],
+      ]) {
+        input.policy.webAccess.excludedDomains = domains;
+        expect(validateEnvironmentInput(input)).toContainEqual({
+          field: "policy.webAccess.excludedDomains",
+          message: "runtime.invalidExclusions",
+        });
+      }
+    }
+  });
   it("разрешает только доменные allowlist-шаблоны и отклоняет wildcard и IP", () => {
     const input = {
       name: "Окружение",

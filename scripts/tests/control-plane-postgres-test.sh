@@ -19,7 +19,7 @@ kubernetes_plan_consumer_required=false
 ssh_gateway_consumer_directory=""
 ssh_gateway_consumer_required=false
 ssh_current_schema_required=false
-test_pattern=${1:-${KODEX_CONTROL_PLANE_TEST_FILTER:-'^(TestSentryObservabilityPersonalProfilesComponent|TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent|TestInstructionCommandProjectionComponent|TestIntegrationAutonomousGitHubInvocationComponent|TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitHubBackupSchemaProofComponent|TestBootstrapComponent|TestConcurrentBootstrapComponent|TestWorkerGrantInstancesComponent|TestTrustedWorkloadGenerationComponent|TestServiceCredentialColdStartComponent|TestNativeSessionOwnerComponent|TestWorkspace(PreMain)?WriterOwnerComponent|TestWorkspaceSnapshotAdmissionComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestModelDiscoveryEligibilityComponent|TestModelProviderBootstrapComponent|TestProviderRegistrationAccountComponent|TestProviderRouteRegistrationComponent|TestModelProviderCatalogComponent|TestProviderModelProbeComponent|TestProviderModelCatalogRetainsLegacyObservationComponent|TestPersonalModelAccountLaunchComponent|TestModelCatalogBootstrapMethodComponent|TestAssistantCredentialScopesComponent|TestAssistantParallelLifecycleComponent|TestProjectAssistantProfilesComponent|TestProjectAssistantMemoryNoteComponent|TestOrganizationRoleImagesComponent|TestOrganizationRuntimeEnvironmentComponent|TestOrganizationRuntimeSecretComponent|TestAssistantSystemRunProjectScopeComponent|TestArtifactOptionalRuntimeComponent|TestRuntimeWebReadAuthorityComponent|TestRuntimeResourceQueueComponent|TestRuntimeImagePreparationComponent|TestRuntimePreparedWriterAdmissionComponent|TestRuntimeTerminalStorageComponent|TestRuntimeSecretDraftReadinessComponent|TestRuntimeOverloadCompletionComponent|TestIntegrationGateFeedbackComponent|TestWorkflowMetadataDraftComponent|TestDeletedEnvironmentSecretRetentionComponent|TestHistoricalEnvironmentSecretAdmissionComponent|TestHistoricalSecretRecoveryConcurrencyComponent|TestWorkflowGateDecisionsComponent|TestCompletionReceiptComponent|TestNativeCompletionCapabilityRevokeComponent|TestUsageCompletenessComponent|TestRepositoryBundlePublicationComponent|TestPersonalGitHubScopedPolicyComponent|TestRepositoryBundlePersonalCredentialComponent|TestCommitAckArtifactComponent|TestOwnerGateExpiryComponent|TestOwnerGateServerCompletionComponent|TestOwnerGateExpiryMigrationProofComponent|TestProjectPurgeAuthorityComponent|TestProjectPurgeAuthorityMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestOverviewEligibilityComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestRootRunCursorComponent|TestRuntimeActivityMessagesAndToolLifecycleComponent|TestWorkMessageResumeComponent|TestCoordinatorWorkMessageResumeComponent|TestWorkflowConfluencePersonalGateComponent)$'}}
+test_pattern=${1:-${KODEX_CONTROL_PLANE_TEST_FILTER:-'^(TestSentryObservabilityPersonalProfilesComponent|TestAuthorityProofCounterOwnerConcurrencyComponent|TestRoleImageOwnerTransactionRetryComponent|TestRoleImageOwnerTransactionRetryBoundsComponent|TestInstructionCommandProjectionComponent|TestIntegrationAutonomousGitHubInvocationComponent|TestIntegrationGitHubHistoricalAdmissionComponent|TestIntegrationGitHubBackupSchemaProofComponent|TestInstallationFileLimitsComponent|TestBootstrapComponent|TestConcurrentBootstrapComponent|TestWorkerGrantInstancesComponent|TestTrustedWorkloadGenerationComponent|TestServiceCredentialColdStartComponent|TestNativeSessionOwnerComponent|TestWorkspace(PreMain)?WriterOwnerComponent|TestWorkspaceWriterRecoveryComponent|TestWorkspaceSnapshotAdmissionComponent|TestWorkspaceUnboundStopOwnerComponent|TestWorkflowWorkspaceOwnerComponent|TestModelDiscoveryEligibilityComponent|TestModelProviderBootstrapComponent|TestProviderRegistrationAccountComponent|TestProviderRouteRegistrationComponent|TestModelProviderCatalogComponent|TestProviderModelProbeComponent|TestProviderModelCatalogRetainsLegacyObservationComponent|TestPersonalModelAccountLaunchComponent|TestModelCatalogBootstrapMethodComponent|TestAssistantCredentialScopesComponent|TestAssistantParallelLifecycleComponent|TestProjectAssistantProfilesComponent|TestProjectAssistantMemoryNoteComponent|TestOrganizationRoleImagesComponent|TestOrganizationRuntimeEnvironmentComponent|TestOrganizationRuntimeSecretComponent|TestAssistantSystemRunProjectScopeComponent|TestArtifactOptionalRuntimeComponent|TestRuntimeWebReadAuthorityComponent|TestRuntimeResourceQueueComponent|TestRuntimeImagePreparationComponent|TestRuntimePreparedWriterAdmissionComponent|TestRuntimeTerminalStorageComponent|TestRuntimeSecretDraftReadinessComponent|TestRuntimeOverloadCompletionComponent|TestIntegrationGateFeedbackComponent|TestWorkflowMetadataDraftComponent|TestDeletedEnvironmentSecretRetentionComponent|TestHistoricalEnvironmentSecretAdmissionComponent|TestHistoricalSecretRecoveryConcurrencyComponent|TestWorkflowGateDecisionsComponent|TestCompletionReceiptComponent|TestNativeCompletionCapabilityRevokeComponent|TestUsageCompletenessComponent|TestRepositoryBundlePublicationComponent|TestPersonalGitHubScopedPolicyComponent|TestRepositoryBundlePersonalCredentialComponent|TestCommitAckArtifactComponent|TestOwnerGateExpiryComponent|TestOwnerGateServerCompletionComponent|TestOwnerGateExpiryMigrationProofComponent|TestProjectPurgeAuthorityComponent|TestProjectPurgeAuthorityMigrationProofComponent|TestServerWorkflowMigrationProofComponent|TestOverviewEligibilityComponent|TestWorkflowExceptionContextComponent|TestWorkflowExceptionContextMigrationProofComponent|TestRootRunCursorComponent|TestRuntimeActivityMessagesAndToolLifecycleComponent|TestWorkMessageResumeComponent|TestCoordinatorWorkMessageResumeComponent|TestWorkflowConfluencePersonalGateComponent)$'}}
 
 # Оба закрытых upgrade-сценария используют одну и ту же отдельную пустую БД.
 upgrade_timeout=180s
@@ -111,6 +111,14 @@ if [[ "$test_pattern" == --workflow-queued-initial-step-upgrade ]]; then
   upgrade_test='^TestWorkflowQueuedInitialStepUpgrade$'
   test_pattern=--review-qa-upgrade
 fi
+if [[ "$test_pattern" == --vfs-result-folder-upgrade ]]; then
+  upgrade_test='^TestVFSResultFolderUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
+if [[ "$test_pattern" == --runtime-capacity-pause-upgrade ]]; then
+  upgrade_test='^TestRuntimeCapacityPauseUpgrade$'
+  test_pattern=--review-qa-upgrade
+fi
 if [[ "$test_pattern" == --workspace-snapshot-failed-upgrade ]]; then
   upgrade_test='^TestWorkspaceSnapshotFailedUpgrade$'
   test_pattern=--review-qa-upgrade
@@ -186,8 +194,9 @@ if [[ "$test_pattern" == --workflow-file-provenance-backup ]]; then
   test_pattern=--review-qa-upgrade
 fi
 if [[ "$test_pattern" == --managed-kubernetes-owner-regression || "$test_pattern" == --managed-kubernetes-setup-ledger || "$test_pattern" == --managed-kubernetes-health || "$test_pattern" == --managed-kubernetes-invocation || "$test_pattern" == --managed-kubernetes-output || "$test_pattern" == --managed-kubernetes-port-forward || "$test_pattern" == --managed-kubernetes-file || "$test_pattern" == --managed-kubernetes-capture || "$test_pattern" == --managed-kubernetes-effect-acl || "$test_pattern" == --integration-pending-root-owner-regression ]]; then
-  # Owner Bootstrap обрабатывает все поставляемые определения. SSH_TARGET
-  # допускается с 048, общие health-запросы используют 049.
+  # Сначала доказываем неизменный переход на 049. Затем запускаем нынешние
+  # команды владельца на текущей схеме, включая квоты и конфигурацию окружения.
+  personal_owner_current_schema=true
   volume_owner=true
   upgrade_test='^TestPersonalEmailOwnerDevelopmentSeed$'
   owner_test='^(TestPersonalIntegrationCredentialsComponent|TestKubernetesOperatorRegistryComponent|TestKubernetesIdentitySetupLedgerComponent|TestKubernetesIdentityAcknowledgementOwnerComponent|TestKubernetesIdentityAcknowledgementConflictOwnerComponent)$'
@@ -646,7 +655,7 @@ fi
     fail 'current SSH owner profile requires schema 051'
   fi
   case "$schema_version" in
-    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100)
+    20261124000100|20261125000100|20261125000200|20261125000300|20261201000100|20261202000100|20261202000200|20261202000300|20261202000400|20261202000500|20261202000600|20261202000700|20261202000800|20261203000100|20261204000100|20261204000200|20261204000300|20261205000100|20261205000200|20261205000300|20261205000400|20261206000100|20261209000100|20261209000300|20261209000400|20261209000500|20261209000600|20261209000700|20261209001000|20261209001100|20261209001200|20261209001300|20261209001400|20261210000100|20261210000200|20261214000100|20261217000100|20261217000300|20261217000400|20261218000100|20261218000200)
       schema_proof=workflow-file-provenance-migration-postcondition.sql
       schema_verifier=validateCurrentMigrationFixture
       expected_history=$(printf '0\n'; find "$repository_root/services/internal/control-plane/cmd/cli/migrations" -maxdepth 1 -name '*.sql' -printf '%f\n' | cut -d_ -f1 | sort)
@@ -730,7 +739,7 @@ fi
         20261205000300: "a4f9d3c88f4e6352c8156fde941744de3967a14a2e5ecd54f8db108ce02e11fe",
         20261205000400: "e64f6090d9f79f74d821fb01038786d220ef6c3600f1efabdf7d227f987799b6",
       };
-      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700, 20261209001000, 20261209001100, 20261209001200, 20261209001300, 20261209001400, 20261210000100, 20261210000200, 20261214000100].entries()) {
+      for (const [offset, version] of [20261206000100, 20261209000100, 20261209000300, 20261209000400, 20261209000500, 20261209000600, 20261209000700, 20261209001000, 20261209001100, 20261209001200, 20261209001300, 20261209001400, 20261210000100, 20261210000200, 20261214000100, 20261217000100, 20261217000300, 20261217000400, 20261218000100, 20261218000200].entries()) {
         const file = process.argv[offset + 4];
         const pin = JSON.parse(readFileSync(file, "utf8"));
         if (pin.version !== version || !/^[a-f0-9]{64}$/.test(pin.catalogDigest)) {
@@ -762,8 +771,13 @@ fi
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/workflow_callback_file_pin_catalog.json" \
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/workflow_queued_initial_step_catalog.json" \
       "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/workspace_snapshot_failed_catalog.json" \
-      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/provider_route_registration_catalog.json"
-  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 || "$schema_version" == 20261209001000 || "$schema_version" == 20261209001100 || "$schema_version" == 20261209001200 || "$schema_version" == 20261209001300 || "$schema_version" == 20261209001400 || "$schema_version" == 20261210000100 || "$schema_version" == 20261210000200 || "$schema_version" == 20261214000100 ]]; then
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/provider_route_registration_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/runtime_capacity_pause_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/vfs_result_files_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/vfs_result_purge_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/agent_file_limits_catalog.json" \
+      "$repository_root/services/internal/control-plane/internal/repository/postgres/platform/testdata/session_delivery_limits_catalog.json"
+  if [[ "$schema_version" == 20261209000600 || "$schema_version" == 20261209000700 || "$schema_version" == 20261209001000 || "$schema_version" == 20261209001100 || "$schema_version" == 20261209001200 || "$schema_version" == 20261209001300 || "$schema_version" == 20261209001400 || "$schema_version" == 20261210000100 || "$schema_version" == 20261210000200 || "$schema_version" == 20261214000100 || "$schema_version" == 20261217000100 || "$schema_version" == 20261217000300 || "$schema_version" == 20261217000400 || "$schema_version" == 20261218000100 || "$schema_version" == 20261218000200 ]]; then
     psql "postgresql://postgres@127.0.0.1:${port}/control_plane?sslmode=disable" \
       --no-password -X -qAt -v ON_ERROR_STOP=1 --file "$repository_root/tools/release/chat-pins-migration-postcondition.sql" | \
       jq -e --argjson version "$schema_version" '

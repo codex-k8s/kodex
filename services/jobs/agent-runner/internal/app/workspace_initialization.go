@@ -16,9 +16,9 @@ import (
 const initializationTerminationPath = "/dev/termination-log"
 
 // materializeBoundWorkingDirectory finishes ordinary V2 initialization after the original bytes
-// and context have been verified. A delivery pump uses native parts separately from mounted inputs.
+// and context have been verified. A delivery pump installs its files after a bound claim.
 // materializeBoundWorkingDirectory завершает инициализацию обычного V2-хода после проверки
-// оригиналов и контекста. Ход доставки сообщений использует native parts отдельно от mounts.
+// оригиналов и контекста. Досылка размещает свои файлы после проверки прав точного адресата.
 func materializeBoundWorkingDirectory(ctx context.Context, input runtimecontract.RunnerInput) error {
 	if input.WorkspaceStorage == nil || input.WorkMessagePump || !runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
 		return nil

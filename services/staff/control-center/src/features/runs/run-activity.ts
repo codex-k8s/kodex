@@ -1,6 +1,8 @@
+import { preparationProgressKey } from "./runtime-text";
 import { validModelMeasurement } from "@/shared/api/model-measurement";
 import type {
   Artifact,
+  AttachmentSetPurpose,
   AssistantConversation,
   AssistantTurn,
   Run,
@@ -20,12 +22,14 @@ export type PresentedRunEvent = RunEvent & {
 };
 
 export interface RunActivityItem {
+  graphFailure?: { runRef: string; version: number; code?: string };
   modelMeasurement?: RunEvent["modelMeasurement"];
   modelCostEstimate?: RunEvent["modelCostEstimate"];
   id: string;
   kind: "initiator" | "agent" | "tool" | "system";
   actor: string;
   avatarAgentRef?: string;
+  avatarKind?: "kodex" | "agent";
   summary?: string;
   progress?: string;
   nodeRef?: string;
@@ -44,24 +48,67 @@ export interface RunActivityItem {
   revision?: number;
   historical: boolean;
   eventType?: RunEvent["type"];
+  preparationKey?: string;
   serviceProgressCode?:
     | "WORKLOAD_SCHEDULED"
     | "MODEL_REQUEST_RUNNING"
     | "MODEL_CONTEXT_COMPACTING"
     | "NATIVE_SESSION_RECOVERING";
   serviceCancellationCode?: RunEvent["serviceCode"];
+  serviceFailureCode?: string;
   serviceCompletionCode?: "ROOT_PROCESS_COMPLETED";
   executionNodeType?: RunNode["type"];
   executionSafeErrorCode?: RunNode["safeErrorCode"];
   integrationInvocationRef?: string;
   genericIntegrationFailure?: boolean;
   workMessage?: WorkMessage;
+  inputSessionRef?: string;
+  inputFiles?: {
+    attachmentSetRef: string;
+    purpose: AttachmentSetPurpose | readonly AttachmentSetPurpose[];
+    sessionRef?: string;
+  };
+}
+
+export interface TranscriptBookmark {
+  id: string;
+  top: number;
+  details: boolean;
 }
 
 export interface RunChatReadingPosition {
   offset: number;
   limit: number;
   following: boolean;
+  bookmark?: TranscriptBookmark;
+  historyStartRef?: string;
+}
+
+// Сохранённая позиция никогда не определяет адрес запроса. Для чтения
+// предыдущей части используем только актуальный состав работы с сервера.
+export function missingReadingRoot(
+  position: RunChatReadingPosition,
+  roots: readonly string[],
+  loaded: number,
+): string | undefined {
+  const ref = position.historyStartRef;
+  if (!ref || position.following || !position.bookmark) return;
+  const index = roots.indexOf(ref);
+  if (index >= 0 && index < roots.length - loaded) return ref;
+}
+
+function decodeBookmark(value: unknown): TranscriptBookmark | undefined {
+  if (!value || typeof value !== "object") return;
+  const { id, top, details } = value as Partial<TranscriptBookmark>;
+  if (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 2048 &&
+    typeof top === "number" &&
+    Number.isFinite(top) &&
+    typeof details === "boolean"
+  )
+    return { id, top, details };
 }
 
 export function decodeRunChatReadingPosition(
@@ -80,12 +127,23 @@ export function decodeRunChatReadingPosition(
     Number.isSafeInteger(value.limit) &&
     value.limit >= 50 &&
     typeof value.following === "boolean"
-  )
+  ) {
+    const bookmark =
+      !value.following && "bookmark" in value && decodeBookmark(value.bookmark);
+    const historyStartRef =
+      bookmark &&
+      "historyStartRef" in value &&
+      typeof value.historyStartRef === "string" &&
+      value.historyStartRef.length <= 256 &&
+      value.historyStartRef;
     return {
       offset: value.offset,
       limit: value.limit,
       following: value.following,
+      ...(bookmark ? { bookmark } : {}),
+      ...(historyStartRef ? { historyStartRef } : {}),
     };
+  }
   return { offset: 0, limit: 50, following: true };
 }
 
@@ -96,6 +154,113 @@ const chatServiceTools = new Set([
   "get_workspace_policy",
 ]);
 
+export interface RunChatNotice {
+  runRef: string;
+  text: string;
+  imageFailure?: Pick<Run, "version" | "attempt"> & { code: ImageFailureCode };
+}
+
+const imageFailureCodes = [
+  "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  "RUNTIME_RECIPE_REFRESH_FAILED",
+] as const;
+type ImageFailureCode = (typeof imageFailureCodes)[number];
+
+export function isImageFailureCode(code?: string): code is ImageFailureCode {
+  return imageFailureCodes.some((candidate) => candidate === code);
+}
+
+// HTTP уже может содержать перевод шлюза, тогда как поток передаёт ключ.
+// Меняем только точную служебную сводку. Текст сотрудника остаётся авторским.
+const imageFailureSummaries = new Map<string, ImageFailureCode>([
+  [
+    "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
+    "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  ],
+  [
+    "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+    "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  ],
+]);
+for (const code of imageFailureCodes) {
+  imageFailureSummaries.set(code, code);
+  imageFailureSummaries.set(`i18n:${code}`, code);
+  for (const text of serverTokenTranslations[code])
+    imageFailureSummaries.set(text, code);
+}
+
+export function chatImageFailureCode(
+  item: RunActivityItem,
+): ImageFailureCode | undefined {
+  const failure = item.graphFailure;
+  if (!failure || !item.summary) return;
+  const code = imageFailureSummaries.get(item.summary);
+  if (
+    (failure.code === undefined || failure.code === code) &&
+    (item.executionSafeErrorCode === undefined ||
+      item.executionSafeErrorCode === code)
+  )
+    return code;
+}
+
+// Один отказ до начала исполнения закрывает узел, корень и запуск.
+// Приоритет у карточки сотрудника. До её загрузки сохраняем сводку корня.
+export function distinctChatFailures<T extends RunActivityItem>(
+  entries: T[],
+): T[] {
+  const items = entries.map((item) => {
+    const code = chatImageFailureCode(item);
+    return code ? { ...item, summary: `i18n:${code}` } : item;
+  });
+  const runs = new Set<string>();
+  const attempts = new Set<string>();
+  const runKey = (item: T) =>
+    JSON.stringify([
+      item.graphFailure?.runRef,
+      item.graphFailure?.version,
+      item.graphFailure?.code,
+      item.summary,
+    ]);
+  const attemptKey = (item: T) =>
+    JSON.stringify([
+      runKey(item),
+      item.execution?.sessionRef,
+      item.execution?.turnRef,
+      item.execution?.attempt,
+      item.executionSafeErrorCode,
+    ]);
+  for (const item of items) {
+    if (
+      !item.graphFailure ||
+      !item.summary ||
+      !item.execution ||
+      item.execution.runRef !== item.graphFailure.runRef
+    )
+      continue;
+    const imageFailure =
+      isImageFailureCode(item.executionSafeErrorCode) &&
+      item.summary === `i18n:${item.executionSafeErrorCode}`;
+    if (
+      item.executionNodeType === "AGENT_EXECUTION" &&
+      (item.executionSafeErrorCode === "RUNTIME_INPUT_INVALID" || imageFailure)
+    ) {
+      runs.add(runKey(item));
+      attempts.add(attemptKey(item));
+    } else if (item.executionNodeType === "ROOT_PROCESS" && imageFailure)
+      runs.add(runKey(item));
+  }
+  if (!runs.size) return items;
+  return items.filter((item) => {
+    if (!item.graphFailure) return true;
+    if (item.eventType === "RUN_STATE_CHANGED") return !runs.has(runKey(item));
+    return (
+      item.executionNodeType !== "ROOT_PROCESS" ||
+      item.execution?.runRef !== item.graphFailure.runRef ||
+      !attempts.has(attemptKey(item))
+    );
+  });
+}
+
 export function ordinaryChatItem(item: RunActivityItem): boolean {
   if (item.modelMeasurement) return false;
   if (
@@ -104,6 +269,8 @@ export function ordinaryChatItem(item: RunActivityItem): boolean {
     (item.eventType === "TOOL_CALL_RECORDED" &&
       !item.phase &&
       item.toolCall?.state === "SUCCEEDED" &&
+      !item.toolCall.safeParameters.userActivity &&
+      item.toolCall.safeParameters.activityRefreshing !== true &&
       chatServiceTools.has(item.toolCall.tool))
   )
     return false;
@@ -387,6 +554,10 @@ export function buildRunTranscriptItems(
       scope &&
       !event.message &&
       event.messageKind === "FINAL_MESSAGE" &&
+      // После ответа модели сервер ещё может отклонить публикацию или отменить ход.
+      ![event.nodeState, event.runState].some(
+        (state) => state === "FAILED" || state === "CANCELLED",
+      ) &&
       finalScopes.has(scope)
     )
       continue;
@@ -429,6 +600,7 @@ export function buildRunTranscriptItems(
     const previous =
       previousPosition !== undefined ? items[previousPosition] : undefined;
     const presented = event as Partial<PresentedRunEvent>;
+    const state = event.nodeState ?? event.runState;
     // Привязка повторного подтверждения не выводится из текста или aggregateRef.
     const graphExecutionNodes = context.nodes?.filter(
       (node) => node.ref === event.execution?.nodeRef,
@@ -462,6 +634,8 @@ export function buildRunTranscriptItems(
     const item: RunActivityItem = {
       id: previous?.id ?? key ?? event.ref,
       kind,
+      avatarKind:
+        event.actor?.kind === "SYSTEM_ASSISTANT" ? "kodex" : undefined,
       avatarAgentRef:
         event.actor?.kind === "AGENT" ||
         event.actor?.kind === "SYSTEM_ASSISTANT"
@@ -493,7 +667,7 @@ export function buildRunTranscriptItems(
           : undefined,
       occurredAt: previous?.occurredAt ?? event.occurredAt,
       sequence: previous?.sequence ?? event.sequence,
-      state: event.nodeState ?? event.runState,
+      state,
       messageKind: callback ? "INTERMEDIATE_MESSAGE" : event.messageKind,
       toolCall: tool,
       fileReadSource:
@@ -520,12 +694,54 @@ export function buildRunTranscriptItems(
       revision,
       historical: !scope,
       eventType: event.type,
+      graphFailure:
+        event.runState === "FAILED" &&
+        event.messageKind === "STATE" &&
+        event.run.ref === event.runRef &&
+        Number.isSafeInteger(event.run.version) &&
+        event.run.version >= 1 &&
+        !event.message &&
+        !event.toolCall &&
+        !event.gateRef &&
+        !event.artifactRef &&
+        !event.artifact &&
+        !event.gate &&
+        !event.progress &&
+        ((event.type === "RUN_STATE_CHANGED" &&
+          !event.nodeRef &&
+          !event.execution) ||
+          (event.type === "NODE_STATE_CHANGED" &&
+            event.nodeState === "FAILED" &&
+            executionNodeBound))
+          ? {
+              runRef: event.runRef,
+              version: event.run.version,
+              code: event.run.safeErrorCode,
+            }
+          : undefined,
+      preparationKey:
+        !event.message &&
+        !tool &&
+        !event.artifact &&
+        serviceProgressEvents.has(event.type)
+          ? (preparationProgressKey(event.summary) ??
+            preparationProgressKey(event.progress))
+          : undefined,
       serviceProgressCode:
         transcriptServiceProgressCode(event.summary) ??
         transcriptServiceProgressCode(event.progress),
       serviceCancellationCode: transcriptServiceCancellationCode(
         event.serviceCode,
       ),
+      // В displaySummary код уже может быть обёрнут как Markdown или заменён
+      // названием состояния. Берём точный код только из служебного итога.
+      serviceFailureCode:
+        !event.message &&
+        !event.toolCall &&
+        serviceTerminalEvents.has(event.type) &&
+        (event.messageKind === "STATE" || event.messageKind === "FINAL_MESSAGE")
+          ? failureSummaryCode(event.summary, state)
+          : undefined,
       executionNodeType: executionNodeBound ? executionNode?.type : undefined,
       executionSafeErrorCode: executionNodeBound
         ? executionNode?.safeErrorCode
@@ -651,13 +867,22 @@ const serviceProgressCodes = new Set([
   "MODEL_CONTEXT_COMPACTING",
   "NATIVE_SESSION_RECOVERING",
 ]);
-export function assistantFailureMessageKey(
+function failureSummaryCode(
   value: string | undefined,
   state: string | undefined,
 ): string | undefined {
   if (state !== "FAILED") return undefined;
   const code = value?.trim().replace(/^i18n:/, "");
   if (!code || !/^[A-Z][A-Z0-9_]*$/.test(code)) return undefined;
+  return code;
+}
+
+export function assistantFailureMessageKey(
+  value: string | undefined,
+  state: string | undefined,
+): string | undefined {
+  const code = failureSummaryCode(value, state);
+  if (!code) return undefined;
   return serverMessageKey(`i18n:${code}`) ?? "workboard.runFailedSummary";
 }
 
@@ -1437,6 +1662,28 @@ export function assistantTurnHasAuthoritativeActivity(
   });
 }
 
+// При продолжении в той же сессии новое исполнение получает набор SESSION_TURN.
+// Назначение исходного набора известно из цели, номер хода не определяет его.
+const inputPurposes = {
+  AGENT: ["RUN_INPUT", "SESSION_TURN"],
+  WORKFLOW: ["WORKFLOW_INPUT", "SESSION_TURN"],
+} as const;
+
+function runInputFiles(run: Run): RunActivityItem["inputFiles"] {
+  if (
+    !run.inputAttachmentSetRef ||
+    !run.projectRef ||
+    run.ref !== run.rootRunRef ||
+    run.source !== "CONTROL_CENTER"
+  )
+    return;
+  return {
+    attachmentSetRef: run.inputAttachmentSetRef,
+    purpose: inputPurposes[run.target.type],
+    sessionRef: run.sessionRef,
+  };
+}
+
 export function buildRunActivityItems(
   run: Run,
   nodes: RunNode[],
@@ -1450,15 +1697,59 @@ export function buildRunActivityItems(
     platform: run.title,
     graphRootRunRef: run.rootRunRef,
   });
-  if (
-    initiatorSummary?.trim() &&
-    !items.some((item) => item.phase === "USER")
-  ) {
+  const inputFiles = runInputFiles(run);
+  const directInput =
+    run.source === "CONTROL_CENTER" && run.ref === run.rootRunRef;
+  if (directInput) {
+    // Только исходный ход этого исполнения. В общем потоке могут быть задания
+    // дочерних запусков и следующие ходы той же сессии после согласования.
+    const turnRef = nodes.find(
+      (node) => node.runRef === run.ref && node.type === "ROOT_PROCESS",
+    )?.turnRef;
+    const input =
+      turnRef &&
+      items.find(
+        (item) =>
+          item.kind === "initiator" &&
+          item.phase === "USER" &&
+          item.messageOrigin === "ORDINARY" &&
+          item.messageKind === "USER_MESSAGE" &&
+          item.execution?.runRef === run.ref &&
+          item.execution.sessionRef === run.sessionRef &&
+          item.execution.turnRef === turnRef &&
+          events.some(
+            (event) =>
+              event.sequence === item.sequence &&
+              event.runRef === run.ref &&
+              event.run.ref === run.ref &&
+              event.message?.ref === turnRef,
+          ),
+      );
+    if (input) {
+      // Событие исходного хода может прийти лишь после очереди и запуска Pod.
+      // В чате сохраняем серверное время приёма задания, в журнале — время события.
+      input.occurredAt = run.createdAt;
+      if (inputFiles) input.inputFiles = inputFiles;
+    }
+  }
+  // До первого события хода уже есть принятое сервером задание. У технической
+  // доставки оно пустое, а у делегирования относится к другому автору.
+  const accepted = (
+    initiatorSummary ?? (directInput ? run.inputSummary : undefined)
+  )?.trim();
+  if (accepted && !items.some((item) => item.phase === "USER")) {
     items.unshift({
       id: `initiator-${run.ref}`,
       kind: "initiator",
       actor: run.initiator.displayName,
-      summary: initiatorSummary.trim(),
+      summary: accepted,
+      ...(directInput
+        ? {
+            inputSessionRef: run.sessionRef,
+            messageKind: "USER_MESSAGE" as const,
+          }
+        : {}),
+      inputFiles,
       occurredAt: run.createdAt,
       historical: true,
     });

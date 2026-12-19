@@ -72,7 +72,7 @@ func testInstructionBindingLifecycle(t *testing.T, ctx context.Context, r *Repos
 		t.Fatal("publication did not move exact binding")
 	}
 	published := agent.InstructionBinding.RevisionRef
-	run(command.CreateInstructions, "instruction-binding-unselected-draft", "Published history must not activate an unselected consumer.")
+	run(command.CreateInstructions, "instruction-binding-unselected-draft", "Published history must not activate an unselected consumer.\n\n{{task_message}}")
 	run(command.ValidateInstructions, "instruction-binding-unselected-validate", "")
 	prepared, err := service.Execute(ctx, command.Command{Kind: command.PrepareInstructionsImpact, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "instruction-binding-unselected-plan", ExpectedVersion: &agent.Version}, Payload: command.AgentInput{Ref: agentRef}})
 	if err != nil || prepared.RevisionImpactPlan == nil {

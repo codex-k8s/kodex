@@ -420,8 +420,9 @@ describe("AssistantPlanEditor layout", () => {
     expect(source).toContain("assistant.planEditor.roleImageCreateNextSteps");
     expect(source).toContain("assistant.planEditor.roleImageUpdateNextSteps");
     expect(source).toContain("<RoleImageDockerfileEditor");
-    expect(source).toContain(
-      "validateDockerfile(fieldValue(operation, 'dockerfile'))",
+    expect(source).toContain("<RoleImageSourceLayers");
+    expect(source).toMatch(
+      /validateDockerfile\(\s*fieldValue\(operation,\s*'dockerfile'\),?\s*\)/,
     );
     expect(source).toContain("roleImageReady(operation)");
     expect(source).toContain(

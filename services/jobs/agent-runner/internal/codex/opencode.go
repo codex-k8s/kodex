@@ -76,7 +76,7 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		{"action": "tool.use", "resource": "kodex_*:*", "effect": "allow"},
 		{"action": "experimental.server.pair", "resource": "*", "effect": "deny"},
 	}
-	serverTimeout := runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds * 1000
+	serverTimeout := int(runtimecontract.ShorterTimeout(runtimecontract.MaximumSynchronousMCPToolTimeoutSeconds*time.Second, input.EnvironmentPolicy.Resources.ToolSeconds) / time.Millisecond)
 	mcpServers := map[string]any{
 		"kodex": map[string]any{"type": "remote", "url": bridgeURL, "oauth": false, "protocol": "legacy", "codemode": false,
 			"timeout": map[string]int{"execution": serverTimeout}, "headers": map[string]string{"Authorization": "Bearer {env:KODEX_MCP_PROXY_TOKEN}"}},
@@ -95,6 +95,21 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 	if effectiveCache.Mechanism == "ANTHROPIC_EPHEMERAL" {
 		modelSettings["cacheControl"] = map[string]string{"type": "ephemeral"}
 	}
+	modelConfig := map[string]any{"name": input.Model, "settings": modelSettings, "limit": map[string]int{"context": contextPolicy.WindowTokens, "output": selected.MaximumOutputTokens}}
+	if selected.ImageInput {
+		modelConfig["capabilities"] = map[string]any{"input": []string{"text", "image"}}
+	}
+	providerSettings := map[string]any{"baseURL": provider.BaseURL, "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"}
+	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
+		if !input.EnvironmentPolicy.Resources.ValidTimeouts() {
+			return nil, ErrRuntimeProfile
+		}
+		// OpenCode ограничивает ожидание заголовков и паузу в потоке независимо от
+		// общего срока, который применяет measuredModelRequest на каждом запросе.
+		milliseconds := *seconds * 1000
+		providerSettings["headerTimeout"] = milliseconds
+		providerSettings["chunkTimeout"] = milliseconds
+	}
 	configuration := map[string]any{
 		"$schema": "https://opencode.ai/config.json", "model": modelRef,
 		"update": "disable", "share": "disabled", "snapshots": false, "automations": false, "default_agent": "build",
@@ -102,9 +117,8 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		"compaction": map[string]bool{"auto": contextPolicy.AutoCompaction, "background": false},
 		"providers": map[string]any{provider.ProviderID: map[string]any{
 			"package": provider.AdapterPackage(), "name": "Kodex managed model gateway",
-			"settings": map[string]any{"baseURL": provider.BaseURL, "apiKey": "{env:" + openCodeAPIKeyEnvironment + "}"},
-			"models": map[string]any{input.Model: map[string]any{"name": input.Model, "settings": modelSettings,
-				"limit": map[string]int{"context": contextPolicy.WindowTokens, "output": selected.MaximumOutputTokens}}},
+			"settings": providerSettings,
+			"models":   map[string]any{input.Model: modelConfig},
 		}},
 		"mcp": map[string]any{"servers": mcpServers},
 	}
@@ -122,8 +136,8 @@ func OpenCodeConfiguration(input model.Input, bridgeURL string) ([]byte, error) 
 		permissions = append(permissions, map[string]string{"action": "read_skill_file", "resource": "*", "effect": "allow"})
 		policies = append(policies, map[string]string{"action": "tool.use", "resource": "read_skill_file:*", "effect": "allow"})
 	}
-	if runtimecontract.RuntimeWorkspaceToolsAvailable(input) {
-		for _, name := range runtimecontract.RuntimeWorkspaceToolNames(input) {
+	if names := runtimecontract.RuntimeWorkspaceToolNames(input); len(names) > 0 {
+		for _, name := range names {
 			action := "workspace_" + name
 			permissions = append(permissions, map[string]string{"action": action, "resource": "*", "effect": "allow"})
 			policies = append(policies, map[string]string{"action": "tool.use", "resource": action + ":*", "effect": "allow"})
@@ -184,7 +198,11 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 			return Result{}, errOpenCodeProvider
 		}
 	}
-	currentInstructions, err := native.InstallCurrentInstructions(home, input.Instructions)
+	systemText, err := currentSystemText(input)
+	if err != nil {
+		return Result{}, err
+	}
+	currentInstructions, err := native.InstallCurrentInstructions(home, systemText)
 	if err != nil {
 		return Result{}, err
 	}
@@ -263,6 +281,9 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	measurementURL, _ := url.Parse(bridgeURL)
 	measurementURL.Path = "/model-measurements"
 	environment = append(environment, "KODEX_MODEL_MEASUREMENT_URL="+measurementURL.String())
+	if seconds := input.EnvironmentPolicy.Resources.ModelRequestSeconds; seconds != nil {
+		environment = append(environment, "KODEX_MODEL_REQUEST_SECONDS="+strconv.FormatInt(*seconds, 10))
+	}
 	accessURL := *measurementURL
 	accessURL.Path = "/v1/executions/" + input.LeaseRef + "/delivery-access"
 	environment = append(environment, "KODEX_MODEL_FILE_ACCESS_URL="+accessURL.String())
@@ -312,7 +333,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 			}
 			return
 		}
-		checkpointContext, stop := context.WithTimeout(context.WithoutCancel(ctx), nativeCheckpointTimeout)
+		checkpointContext, stop := nativeCheckpointContext(ctx, input)
 		defer stop()
 		proof, captureErr := captureNativeCheckpoint(checkpointContext, input, server, sessionID, generation, string(key), mcpToken, namespace)
 		if captureErr != nil {
@@ -381,12 +402,11 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 				return Result{}, errWorkMessagePumpUnavailable
 			}
 		}
-		files, attachmentErr := readNativeAttachments(ctx, input, bridgeURL, mcpToken)
-		if attachmentErr != nil {
+		if verifyWorkspaceInputs(ctx, input, bridgeURL, mcpToken) != nil {
 			return Result{Outcome: "FAILED", FailureCode: "RUNTIME_ARTIFACT_INVALID", FinalMessage: "i18n:RUNTIME_ARTIFACT_INVALID"}, nil
 		}
 		turn, err = server.Client.ExecuteV2Turn(ctx, sessionID, location, native.Input{
-			ID: "msg_" + identity, Text: string(prompt), Files: files, Delivery: native.DeliverySteer,
+			ID: "msg_" + identity, Text: string(prompt), Delivery: native.DeliverySteer,
 		}, func() (func(), func()) {
 			return runBrokerDeliverySession(ctx, server.Client, sessionID, commands, receipt, fileAccess)
 		})
@@ -494,4 +514,33 @@ func allowedOpenCodeTool(input model.Input, name string) bool {
 		}
 	}
 	return false
+}
+
+// currentSystemText preserves the position of PURPOSE but keeps the actual task in its user role.
+// Stage objectives and continuation pins differing from the task remain intact.
+// currentSystemText сохраняет позицию PURPOSE, оставляя само задание в пользовательской роли.
+// Цели этапов и привязки продолжений, отличные от задания, остаются без изменений.
+func currentSystemText(input model.Input) (string, error) {
+	if input.PromptServiceTemplateRevision == "" {
+		return input.Instructions, nil
+	}
+	envelope, err := runtimecontract.DecodePromptService(input)
+	if err != nil {
+		return "", err
+	}
+	_, projected := model.FirstMessage(input, envelope)
+	kept := envelope.Sections[:0]
+	for _, section := range envelope.Sections {
+		if projected && section.Source == "USER_TEMPLATE" && section.UserKind == "" {
+			continue
+		}
+		if input.Task != "" && section.Content == input.Task &&
+			(section.Source == "PLATFORM" && section.Slot == "PURPOSE" || section.UserKind == "AUTOMATION_TASK") {
+			continue
+		}
+		kept = append(kept, section)
+	}
+	envelope.Sections = kept
+	encoded, err := json.Marshal(envelope)
+	return string(encoded), err
 }

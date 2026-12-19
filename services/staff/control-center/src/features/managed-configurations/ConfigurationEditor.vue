@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { instructionSize, taskPosition } from "./task-message";
+import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import {
   CheckCheck,
   Archive,
@@ -13,6 +15,7 @@ import {
 } from "@lucide/vue";
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import { usePlatformStore } from "@/features/platform/store";
 import type {
   ManagedConfiguration,
@@ -50,6 +53,7 @@ import { loadRoleImageSourceCreateAccess } from "@/features/role-images/api";
 import ConfigurationFields from "./ConfigurationFields.vue";
 import SttActivationPanel from "./SttActivationPanel.vue";
 import GitSourcePanel from "./GitSourcePanel.vue";
+import PackageFileImport from "./PackageFileImport.vue";
 import GitWriteBackPanel from "./writeback/GitWriteBackPanel.vue";
 import PromptScopeFields from "./PromptScopeFields.vue";
 import { promptScopeInput } from "./prompt-scope";
@@ -100,6 +104,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ created: [configuration: ManagedConfiguration] }>();
 const i18n = useI18n();
+const problemMessage = useProblemMessage();
 const { t } = i18n;
 const platform = usePlatformStore();
 const fieldPrefix = `configuration-editor-${useId()}`;
@@ -135,6 +140,12 @@ const content = ref("");
 const initialSttDocument = ref<string>();
 const promptScope = ref<PromptTemplateScopeInput>();
 const promptScopeValid = ref(true);
+const taskValid = computed(
+  () =>
+    props.kind !== "PROMPT_TEMPLATE" ||
+    promptScope.value?.templateKind !== "INSTRUCTIONS" ||
+    taskPosition(content.value).valid,
+);
 const format = ref<ManagedConfigurationRevision["contentFormat"]>(
   props.kind === "PROMPT_TEMPLATE" ? "TEXT" : "JSON",
 );
@@ -308,6 +319,32 @@ const projectRequired = computed(
     api.configurationRequiresProject(props.kind) &&
     !api.configurationProjectScopeValid(props.kind, props.projectRef),
 );
+const newIntegration = computed(
+  () =>
+    props.kind === "INTEGRATION_DEFINITION" &&
+    !props.configurationRef &&
+    !configuration.value &&
+    !revision.value &&
+    sourceVisible.value &&
+    sourceEditable.value &&
+    !projectRequired.value,
+);
+const packageOccupied = computed(
+  () => !!content.value || format.value !== "JSON",
+);
+function applyPackage(packageName: string, document: string): void {
+  if (
+    disposed ||
+    !newIntegration.value ||
+    busy.value ||
+    sourceBusy.value ||
+    packageOccupied.value
+  )
+    return;
+  if (!name.value.trim()) name.value = packageName;
+  content.value = document;
+  editorMode.value = "SOURCE";
+}
 const dirty = computed(() => {
   if (props.kind === "ROLE_IMAGE" && !sourceVisible.value) return false;
   return (
@@ -361,6 +398,9 @@ const canSave = computed(
     sourceEditable.value &&
     !sourceBusy.value &&
     promptScopeValid.value &&
+    (props.kind !== "PROMPT_TEMPLATE" ||
+      promptScope.value?.templateKind !== "INSTRUCTIONS" ||
+      instructionSize(content.value, "template").valid) &&
     !projectRequired.value &&
     dirty.value &&
     !gitOwned.value &&
@@ -533,9 +573,11 @@ async function load(more = false): Promise<void> {
   });
 }
 useCursorInfiniteScroll({
+  cursor: pageToken,
   root: historyList,
   sentinel: historySentinel,
   enabled: () =>
+    !problem.value &&
     historyOpen.value &&
     Boolean(pageToken.value) &&
     !busy.value &&
@@ -543,9 +585,11 @@ useCursorInfiniteScroll({
   loadMore: () => load(true),
 });
 useCursorInfiniteScroll({
+  cursor: pageToken,
   root: diffList,
   sentinel: diffSentinel,
   enabled: () =>
+    !problem.value &&
     diffOpen.value &&
     Boolean(pageToken.value) &&
     !busy.value &&
@@ -553,9 +597,11 @@ useCursorInfiniteScroll({
   loadMore: () => load(true),
 });
 useCursorInfiniteScroll({
+  cursor: () => impactValue.value?.nextPageToken,
   root: impactList,
   sentinel: impactSentinel,
   enabled: () =>
+    !impactProblem.value &&
     impactOpen.value &&
     Boolean(impactValue.value?.nextPageToken) &&
     !impactLoading.value &&
@@ -664,9 +710,10 @@ async function transition(action: "validate" | "publish"): Promise<void> {
     !current ||
     !target ||
     dirty.value ||
+    !promptScopeValid.value ||
     !(action === "validate"
       ? canValidate(current, target)
-      : canPublish(current, target))
+      : taskValid.value && canPublish(current, target))
   )
     return;
   if (action === "publish" && current.kind === "PROMPT_TEMPLATE") {
@@ -1513,6 +1560,12 @@ watch(
         {{ configuration.sourceRevision }}
       </dd>
     </dl>
+    <PackageFileImport
+      v-if="newIntegration"
+      :disabled="busy || sourceBusy"
+      :occupied="packageOccupied"
+      @apply="applyPackage"
+    />
     <GitSourcePanel
       v-if="
         configuration &&
@@ -1576,7 +1629,19 @@ watch(
       :disabled="busy || sourceBusy || gitOwned"
       @valid="promptScopeValid = $event"
     >
-      <template #editor>
+      <template #editor="{ target }">
+        <TaskMessageHelp
+          v-if="sourceVisible && promptScope?.templateKind === 'INSTRUCTIONS'"
+          :source="content"
+          :target="target"
+          :published-source="
+            revision?.state === 'PUBLISHED' &&
+            revision.ref === configuration?.currentRevision?.ref &&
+            revision.content === content
+          "
+          :disabled="gitOwned || !sourceEditable || busy || sourceBusy"
+          @insert="content = $event"
+        />
         <CodeEditor
           v-if="sourceVisible"
           v-model="content"
@@ -1650,7 +1715,13 @@ watch(
         v-for="(diagnostic, index) in revision.validationDiagnostics"
         :key="index"
       >
-        {{ diagnostic }}
+        {{
+          problemMessage(
+            diagnostic.split(":", 1)[0] ?? "",
+            "errors.validation",
+            "templateAvailability",
+          )
+        }}
       </li>
     </ul>
     <footer class="configuration-editor__toolbar">
@@ -1693,7 +1764,11 @@ watch(
         v-if="configuration && revision"
         class="button"
         :disabled="
-          busy || sourceBusy || dirty || !canValidate(configuration, revision)
+          busy ||
+          sourceBusy ||
+          dirty ||
+          !promptScopeValid ||
+          !canValidate(configuration, revision)
         "
         @click="transition('validate')"
       >
@@ -1703,7 +1778,12 @@ watch(
         v-if="configuration && revision"
         class="button button--primary"
         :disabled="
-          busy || sourceBusy || dirty || !canPublish(configuration, revision)
+          busy ||
+          sourceBusy ||
+          dirty ||
+          !promptScopeValid ||
+          !taskValid ||
+          !canPublish(configuration, revision)
         "
         @click="transition('publish')"
       >
@@ -1718,7 +1798,11 @@ watch(
         "
         class="button"
         :disabled="
-          busy || sourceBusy || dirty || !canPublish(configuration, revision)
+          busy ||
+          sourceBusy ||
+          dirty ||
+          !taskValid ||
+          !canPublish(configuration, revision)
         "
         @click="
           requestAssistantIntegrationPublication({

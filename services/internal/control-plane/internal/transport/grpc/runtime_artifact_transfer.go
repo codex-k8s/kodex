@@ -13,6 +13,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -37,6 +38,26 @@ func (server *Server) StreamExecutionArtifact(request *cp.StreamExecutionArtifac
 	p, err := principal(ctx, cp.RuntimeWorkService_StreamExecutionArtifact_FullMethodName)
 	if err != nil {
 		return err
+	}
+	if delivery := request.GetDelivery(); delivery != nil {
+		file := delivery.GetAttachment()
+		binding := runtimecontract.SessionDeliveryArtifactBinding{
+			DeliveryRef: delivery.GetDeliveryRef(), ClaimToken: delivery.GetClaimToken(), NativeID: delivery.GetNativeId(),
+			Attachment: runtimecontract.SessionDeliveryAttachment{
+				Ref: file.GetRef(), Name: file.GetName(), MediaType: file.GetMediaType(), SHA256: file.GetSha256(),
+				SizeBytes: file.GetSizeBytes(), Revision: file.GetRevision(),
+			},
+		}
+		if request.GetArtifactRef() != binding.Attachment.Ref || !binding.Valid() {
+			return transportError(errs.ErrInvalid)
+		}
+		transfer, err := server.service.OpenSessionDeliveryArtifact(ctx, p, command.LeaseInput{
+			LeaseRef: request.GetLeaseRef(), Fence: request.GetFence(), Generation: request.GetGeneration(),
+		}, binding)
+		if err != nil {
+			return transportError(err)
+		}
+		return sendExecutionArtifact(ctx, transfer.ArtifactDownload, stream.Send, func() error { return transfer.Confirm(ctx) })
 	}
 	download, err := server.service.OpenExecutionArtifactTransfer(ctx, p, request.GetLeaseRef(), request.GetFence(), request.GetGeneration(), request.GetArtifactRef())
 	if err != nil {

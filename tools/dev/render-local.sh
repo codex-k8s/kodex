@@ -414,6 +414,9 @@ yq -i '
 ' "$render"
 
 runner_digest=${runner_image#*@}
+runner_source=$(python3 -B "$source_root/tools/release/role-base-source.py" \
+  --source-root "$source_root" --image-digest "$runner_digest" \
+  --local-pin "$(dirname -- "$cache_root")/agent-runner-source.json")
 session_archive_digest=${session_archive_image#*@}
 runtime_session_archive_image="$promoted_pull_host/kodex/session-archive@$session_archive_digest"
 role_image_builder_digest=${role_image_builder_image#*@}
@@ -430,7 +433,7 @@ AUTHORITY_IMAGE="$authority_image" \
 ADMISSION_TOOLS_DIGEST="$admission_tools_digest" \
 ADMISSION_TOOLS_SHA256="$admission_tools_sha256" \
 PROMOTED_PULL_HOST="$promoted_pull_host" \
-RUNNER_DIGEST="$runner_digest" \
+RUNNER_DIGEST="$runner_digest" RUNNER_SOURCE="$runner_source" \
 SOURCE_REVISION="$source_revision" SOURCE_DIGEST="$source_digest" \
 RUNTIME_CONTRACT_DIGEST="$runtime_contract_digest" \
 FRONTEND_SHA256="$frontend_sha256" \
@@ -552,6 +555,7 @@ PROVIDER_APPARMOR_PROFILE="$provider_apparmor_profile" yq -i '
       .context.contextSha256 = strenv(ROLE_INPUT_PAYLOAD_SHA256) |
       .context.contextRef = ("oci://kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/role-image-inputs@" + strenv(ROLE_INPUT_MANIFEST_DIGEST)) |
       (.environments[] | select(.key == "standard") | .baseImageDigest) = strenv(RUNNER_DIGEST) |
+      (.environments[] | select(.key == "standard")) += (strenv(RUNNER_SOURCE) | from_json) |
       (.environments[] | select(.key == "documents") | .available) = false |
       (.environments[] | select(.key == "documents") | .unavailableMessageKey) =
         "role-environments.documents.local-unavailable" |

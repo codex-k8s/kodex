@@ -106,6 +106,46 @@ describe("providers store", () => {
     expect(store.busyRefs).toEqual([]);
   });
 
+  it("открывает пустую выдачу без соединения и не включает допуск по снимку", async () => {
+    api.loadProviderAccounts.mockResolvedValueOnce({
+      items: [],
+      nextPageToken: "",
+      nextActions: ["CREATE_CONNECTION"],
+    });
+    const store = useProvidersStore();
+    await store.openCatalog(32, 7);
+    expect(api.loadProviderAccounts).toHaveBeenCalledOnce();
+    expect(api.loadProviderAccounts.mock.calls[0]?.[5]).toBe(32);
+    expect(api.loadProviderDefinitions.mock.calls[0]?.[3]).toBe(7);
+    expect(store.loading).toBe(false);
+    expect(store.problem).toBeUndefined();
+    expect(store.snapshotReady).toBe(false);
+    expect(store.accounts).toEqual([]);
+  });
+
+  it("снимок, пришедший во время чтения, отменяет запоздалый ответ", async () => {
+    const read = deferred<ProviderAccountPage>();
+    api.loadProviderAccounts.mockReturnValueOnce(read.promise);
+    const store = useProvidersStore();
+    const pending = store.openCatalog(15, 8);
+    expect(store.loading).toBe(true);
+    store.applySnapshot([account({ version: 3 })], "", [], []);
+    read.resolve({ items: [account()], nextPageToken: "", nextActions: [] });
+    await pending;
+    await store.openCatalog(15, 8);
+    expect(api.loadProviderAccounts).toHaveBeenCalledOnce();
+    expect(store.accounts[0]?.version).toBe(3);
+    expect(store.snapshotReady).toBe(true);
+  });
+
+  it("не повторяет чтение явно недоступного каталога", async () => {
+    const store = useProvidersStore();
+    store.applyUnavailableCatalog();
+    await store.openCatalog(15, 8);
+    expect(api.loadProviderAccounts).not.toHaveBeenCalled();
+    expect(store.catalogUnavailable).toBe(true);
+  });
+
   it("не позволяет устаревшему поиску перезаписать новый", async () => {
     const first = deferred<ProviderAccountPage>();
     const second = deferred<ProviderAccountPage>();
@@ -131,6 +171,66 @@ describe("providers store", () => {
 
     expect(store.accounts.map((item) => item.name)).toEqual(["NEW"]);
     expect(store.pageNextActions).toEqual(["CREATE_CONNECTION"]);
+  });
+
+  it("сохраняет обе страницы при ошибке курсора и запрашивает повтор только после команды", async () => {
+    const store = useProvidersStore();
+    store.applySnapshot([account()], "a", [], [], "d");
+    api.loadProviderAccounts.mockResolvedValueOnce({
+      items: [],
+      nextPageToken: "a",
+      nextActions: [],
+    });
+    api.loadProviderDefinitions.mockResolvedValueOnce({
+      items: [],
+      nextPageToken: "d",
+    });
+    await Promise.all([store.loadMore(), store.loadMoreDefinitions()]);
+    expect(store.accountsPageFailed).toBe(true);
+    expect(store.definitionsPageFailed).toBe(true);
+    expect(store.accounts).toEqual([account()]);
+    expect(store.accountsNextPageToken).toBe("a");
+    expect(store.definitionsNextPageToken).toBe("d");
+    api.loadProviderAccounts.mockResolvedValueOnce({
+      items: [account({ ref: "pacc_other" })],
+      nextPageToken: "",
+      nextActions: [],
+    });
+    await Promise.all([
+      store.loadMore(),
+      store.loadMore(),
+      store.loadMoreDefinitions(),
+      store.loadMoreDefinitions(),
+    ]);
+    expect(store.accountsPageFailed).toBe(false);
+    expect(store.definitionsPageFailed).toBe(false);
+    expect(store.accounts).toHaveLength(2);
+    expect(api.loadProviderAccounts).toHaveBeenCalledTimes(2);
+    expect(api.loadProviderDefinitions).toHaveBeenCalledTimes(2);
+  });
+  it("обновлённый снимок не принимает старую страницу даже с тем же курсором", async () => {
+    const store = useProvidersStore();
+    store.applySnapshot([account()], "a", [], [], "d");
+    const accounts = deferred<ProviderAccountPage>();
+    const definitions = deferred<{ items: never[]; nextPageToken: string }>();
+    api.loadProviderAccounts.mockReturnValueOnce(accounts.promise);
+    api.loadProviderDefinitions.mockReturnValueOnce(definitions.promise);
+    const pending = Promise.all([
+      store.loadMore(),
+      store.loadMoreDefinitions(),
+    ]);
+    store.applySnapshot([account({ version: 2 })], "a", [], [], "d");
+    accounts.resolve({
+      items: [account({ ref: "pacc_old" })],
+      nextPageToken: "",
+      nextActions: [],
+    });
+    definitions.resolve({ items: [], nextPageToken: "" });
+    await pending;
+    expect(store.accounts).toEqual([account({ version: 2 })]);
+    expect(store.accountsNextPageToken).toBe("a");
+    expect(store.definitionsNextPageToken).toBe("d");
+    expect(store.loadingMore || store.definitionsLoadingMore).toBe(false);
   });
 
   it("добавляет cursor-страницу без дублей", async () => {

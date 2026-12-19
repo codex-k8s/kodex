@@ -59,6 +59,19 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	claim := func(key string, memory int64) []map[string]any {
 		return execute(command.ClaimExecution, worker, key, nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: capacity(memory)}).RuntimeItems
 	}
+	verifyReason := func(reason string) {
+		t.Helper()
+		_, graph, err := service.GetRunGraph(ctx, owner, bigRun.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, node := range graph.Nodes {
+			if node.Type == "AGENT_EXECUTION" && node.State == "QUEUED" && node.ProgressSummary == reason {
+				return
+			}
+		}
+		t.Fatalf("missing queue reason %s", reason)
+	}
 	empty := capacity(0)
 	empty.Nodes = nil
 	if len(execute(command.ClaimExecution, worker, "no-eligible-nodes", nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: empty}).RuntimeItems) != 0 {
@@ -68,6 +81,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err != nil || noNodes.QueueReason != "WAITING_RESOURCES" {
 		t.Fatal("temporary lack of eligible nodes misclassified as oversized request")
 	}
+	verifyReason("i18n:RUNTIME_WAITING_NODES")
 	if len(claim("first-wait", 1<<30)) != 0 {
 		t.Fatal("large demand admitted without headroom")
 	}
@@ -75,6 +89,7 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	if err != nil || read.QueueReason != "WAITING_RESOURCES" || read.State != "QUEUED" || read.StartedAt != nil {
 		t.Fatal("authoritative queue reason missing")
 	}
+	verifyReason("i18n:RUNTIME_WAITING_MEMORY")
 	peer, err := service.GetRun(ctx, owner, waitingPeer.Ref)
 	if err != nil || peer.State != "QUEUED" || peer.QueueReason != "WAITING_RESOURCES" {
 		t.Fatal("later blocked run was left falsely running")
@@ -84,14 +99,16 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 		name  string
 		limit func(*command.RuntimeNodeCapacity)
 	}{
-		{"cpu", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
-		{"temporary-disk", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
+		{"i18n:RUNTIME_WAITING_SLOTS", func(node *command.RuntimeNodeCapacity) { node.Pods = 0 }},
+		{"i18n:RUNTIME_WAITING_CPU", func(node *command.RuntimeNodeCapacity) { node.CPU = 100 }},
+		{"i18n:RUNTIME_WAITING_DISK", func(node *command.RuntimeNodeCapacity) { node.Ephemeral = 256 << 20 }},
 	} {
 		blocked := capacity(8 << 30)
 		shortage.limit(&blocked.Nodes[0])
 		if pending := execute(command.ClaimExecution, worker, "wait-"+shortage.name, nil, command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1, SchedulingCapacity: blocked}); len(pending.RuntimeItems) != 0 {
 			t.Fatalf("temporary shortage of %s admitted the run", shortage.name)
 		}
+		verifyReason(shortage.name)
 		queued, err := service.GetRun(ctx, owner, bigRun.Ref)
 		if err != nil || queued.State != "QUEUED" || queued.QueueReason != "WAITING_RESOURCES" || queued.StartedAt != nil {
 			t.Fatalf("temporary shortage of %s lost the queue projection", shortage.name)
@@ -109,6 +126,14 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	}
 	if !foundQueued {
 		t.Fatal("owner queue reason absent from durable realtime delta")
+	}
+	if len(claim("return-to-memory", 1<<30)) != 0 {
+		t.Fatal("waiting demand claimed")
+	}
+	verifyReason("i18n:RUNTIME_WAITING_MEMORY")
+	read, err = service.GetRun(ctx, owner, bigRun.Ref)
+	if err != nil {
+		t.Fatal(err)
 	}
 	firstSequence := read.EventSequence
 	if len(claim("same-wait", 1<<30)) != 0 {
@@ -175,5 +200,32 @@ func TestRuntimeResourceQueueComponent(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, queryRuntimeClaimFixtureGraphCounts, cancelled.Ref).Scan(&leases, &turns, &revisions); err != nil || leases != 0 || revisions != 0 {
 		t.Fatal("cancelled wait minted execution authority")
+	}
+
+	// После освобождения места помощник не обгоняет более раннее независимое
+	// задание. Без снимка ресурсов прежний клиент сохраняет приоритет помощника.
+	for _, mode := range []string{"capacity", "legacy"} {
+		earlier := launch(small, mode+"-earlier")
+		conversation := execute(command.CreateAssistantConversation, owner, mode+"-conversation", nil, command.AssistantConversationInput{AssistantScope: "SYSTEM"}).Conversation
+		assistant := execute(command.AddAssistantTurn, owner, mode+"-assistant", nil, command.AssistantTurnInput{ConversationRef: conversation.Ref, Content: "Synthetic queue test", DeliveryMode: "QUEUE"}).Conversation
+		if assistant == nil || len(assistant.Turns) != 1 || assistant.Turns[0].RunRef == "" {
+			t.Fatal("assistant turn missing from the queue fixture")
+		}
+		order := []string{earlier.Ref, assistant.Turns[0].RunRef}
+		if mode == "legacy" {
+			order[0], order[1] = order[1], order[0]
+		}
+		for _, expected := range order {
+			request := command.LeaseInput{WorkloadInstance: "synthetic-resource-worker", Limit: 1}
+			if mode == "capacity" {
+				request.SchedulingCapacity = capacity(8 << 30)
+			}
+			admitted := execute(command.ClaimExecution, worker, mode+"-claim-"+expected, nil, request).RuntimeItems
+			if len(admitted) != 1 || stringMap(admitted[0], "runRef") != expected {
+				t.Fatalf("unexpected order of independent project and assistant turns in %s mode", mode)
+			}
+			item := admitted[0]
+			execute(command.CompleteExecution, worker, mode+"-complete-"+expected, nil, command.CompleteExecutionInput{LeaseRef: stringMap(item, "leaseRef"), Fence: stringMap(item, "fence"), Generation: runtimeRevisionMapInt64(item, "generation"), Success: false, SafeErrorCode: "RUNTIME_UNAVAILABLE", ResultSummary: "Synthetic execution completed"})
+		}
 	}
 }

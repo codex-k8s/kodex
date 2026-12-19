@@ -139,3 +139,37 @@ func TestEnvironmentDraftRejectsInvalidPolicyAsInvalidArgument(t *testing.T) {
 		t.Fatalf("invalid saved policy returned %v", status.Code(err))
 	}
 }
+
+// TestStageTimeoutsDraftRoundTrip verifies typed and sparse policy inputs preserve all deadlines and reject contradictory overrides.
+// TestStageTimeoutsDraftRoundTrip проверяет сохранение всех сроков для полного и неполного набора ресурсов и отказ при расхождении полей.
+func TestStageTimeoutsDraftRoundTrip(t *testing.T) {
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicyWithoutDigests()
+	values := [...]int64{25, 22, 360, 57, 38, 4, 19, 114, 118}
+	policy.Resources.ImagePullSeconds = &values[0]
+	policy.Resources.WorkspaceInitSeconds = &values[1]
+	policy.Resources.ModelRequestSeconds = &values[2]
+	policy.Resources.ToolSeconds = &values[3]
+	policy.Resources.CommandSeconds = &values[4]
+	policy.Resources.StopSeconds = &values[5]
+	policy.Resources.CheckpointSeconds = &values[6]
+	policy.Resources.ResultTransferSeconds = &values[7]
+	policy.Resources.TerminalReportSeconds = &values[8]
+
+	want, err := runtimecontract.NormalizeRuntimeEnvironmentPolicy(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, defaults := range [][]string{nil, {"cpuLimitMilli"}} {
+		draft := castEnvironmentDraft(&entity.RuntimeEnvironmentDraft{Specification: entity.RuntimeEnvironmentDraftSpecification{Policy: want, DefaultedResources: defaults}})
+		spec, err := domainEnvironmentDraftSpecification(draft.GetSpecification())
+		if err != nil || !reflect.DeepEqual(spec.Policy, want) {
+			t.Fatalf("stage deadlines changed on readback: %v", err)
+		}
+		if overrides := draft.Specification.Policy.ResourceOverrides; overrides != nil {
+			overrides.ModelRequestSeconds = overrides.ToolSeconds
+			if _, err := domainEnvironmentDraftSpecification(draft.Specification); err == nil {
+				t.Fatal("contradictory timeouts accepted")
+			}
+		}
+	}
+}

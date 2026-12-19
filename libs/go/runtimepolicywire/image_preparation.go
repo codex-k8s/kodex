@@ -11,7 +11,7 @@ import (
 // ImagePreparationToProto передаёт только точные привязки подготовки. Барьер отчёта выдаётся отдельно.
 func ImagePreparationToProto(work runtimecontract.RuntimeImagePreparationWork) *cp.RuntimeImagePreparation {
 	return &cp.RuntimeImagePreparation{
-		Profile: work.Profile, TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, ExecutionAttempt: work.ExecutionAttempt,
+		ActiveBudgetSeconds: work.ActiveBudgetSeconds, ImagePreparationSeconds: work.ImagePreparationSeconds, Profile: work.Profile, TaskRef: work.TaskRef, TaskAttempt: work.TaskAttempt, ExecutionAttempt: work.ExecutionAttempt,
 		OrganizationRef: work.Scope.OrganizationRef, ProjectRef: work.Scope.ProjectRef, SessionRef: work.Scope.SessionRef, AgentRef: work.Scope.AgentRef,
 		RootRunRef: work.RootRunRef, RunRef: work.RunRef, NodeRef: work.NodeRef, TurnRef: work.TurnRef,
 		CandidateDigest: work.CandidateDigest, DeadlineUnix: work.DeadlineUnix, WorkspacePvcUid: work.WorkspacePVCUID,
@@ -29,7 +29,7 @@ func ImagePreparationFromProto(message *cp.RuntimeImagePreparation) (runtimecont
 		return runtimecontract.RuntimeImagePreparationWork{}, false
 	}
 	work := runtimecontract.RuntimeImagePreparationWork{
-		Profile: message.GetProfile(), TaskRef: message.GetTaskRef(), TaskAttempt: message.GetTaskAttempt(), ExecutionAttempt: message.GetExecutionAttempt(),
+		ActiveBudgetSeconds: message.GetActiveBudgetSeconds(), ImagePreparationSeconds: message.GetImagePreparationSeconds(), Profile: message.GetProfile(), TaskRef: message.GetTaskRef(), TaskAttempt: message.GetTaskAttempt(), ExecutionAttempt: message.GetExecutionAttempt(),
 		Scope: runtimecontract.WorkspaceStorageScope{OrganizationRef: message.GetOrganizationRef(), ProjectRef: message.GetProjectRef(),
 			SessionRef: message.GetSessionRef(), AgentRef: message.GetAgentRef()},
 		RootRunRef: message.GetRootRunRef(), RunRef: message.GetRunRef(), NodeRef: message.GetNodeRef(), TurnRef: message.GetTurnRef(),

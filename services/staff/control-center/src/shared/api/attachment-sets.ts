@@ -1,4 +1,9 @@
+import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { artifactContentAdmitted } from "@/shared/api/artifact-admission";
+import {
+  artifactUploadProblem,
+  artifactUploadTimeoutMs,
+} from "@/shared/api/artifact-upload";
 import { versionedMutationHeaders } from "@/shared/api/versioned-mutation-headers";
 import { requestSignal } from "@/shared/api/client";
 import {
@@ -120,6 +125,7 @@ export async function uploadCleanAttachmentArtifact(
   request: AttachmentUploadRequest,
 ): Promise<Artifact> {
   assertAttachmentScope(projectRef, purpose);
+  const signal = requestSignal(request.signal, artifactUploadTimeoutMs);
   const uploaded = (
     await mutate(
       (headers) =>
@@ -130,22 +136,26 @@ export async function uploadCleanAttachmentArtifact(
               headers: {
                 "Idempotency-Key": headers["Idempotency-Key"],
                 "X-CSRF-Token": headers["X-CSRF-Token"],
-                "X-File-Name": file.name,
+                "X-File-Name": utf8HeaderValue(file.name),
+                "Content-Type": file.type || "application/octet-stream",
               },
-              signal: requestSignal(request.signal),
+              signal,
             })
           : uploadOrganizationArtifact({
               body: file,
               headers: {
                 "Idempotency-Key": headers["Idempotency-Key"],
                 "X-CSRF-Token": headers["X-CSRF-Token"],
-                "X-File-Name": file.name,
+                "X-File-Name": utf8HeaderValue(file.name),
+                "Content-Type": file.type || "application/octet-stream",
               },
-              signal: requestSignal(request.signal),
+              signal,
             }),
       undefined,
       request.idempotencyKey,
-    )
+    ).catch((error: unknown) => {
+      throw artifactUploadProblem(error, signal);
+    })
   ).data;
   request.onProgress({ loadedBytes: file.size, totalBytes: file.size });
   if (!artifactContentAdmitted(uploaded.scanState)) request.onScanning();
@@ -201,15 +211,71 @@ export async function readAttachmentSet(
   attachmentSetRef: string,
   signal?: AbortSignal,
 ): Promise<AttachmentSet> {
-  return (
-    await unwrap(
+  // Все страницы относятся к одному владельцу, сроку чтения и точной ревизии.
+  const scope = requestSignal(signal);
+  const seen = new Set<string>();
+  const references = new Set<string>();
+  const items: AttachmentSet["items"] = [];
+  let first: AttachmentSet | undefined;
+  let pageToken: string | undefined;
+  do {
+    scope.throwIfAborted();
+    const { data } = await unwrap(
       getAttachmentSet({
         path: { attachmentSetRef },
-        query: { pageSize: attachmentMutationBatchSize },
-        signal: requestSignal(signal),
+        query: {
+          pageSize: attachmentMutationBatchSize,
+          ...(pageToken ? { pageToken } : {}),
+        },
+        signal: scope,
       }),
+    );
+    scope.throwIfAborted();
+    const page = data.attachmentSet;
+    first ??= page;
+    if (
+      page.ref !== attachmentSetRef ||
+      page.familyRef !== first.familyRef ||
+      page.projectRef !== first.projectRef ||
+      page.purpose !== first.purpose ||
+      page.source !== first.source ||
+      page.state !== first.state ||
+      page.version !== first.version ||
+      page.revision !== first.revision ||
+      page.manifestDigest !== first.manifestDigest ||
+      page.superseded !== first.superseded ||
+      page.totalSizeBytes !== first.totalSizeBytes ||
+      page.itemCount !== first.itemCount ||
+      !Number.isSafeInteger(page.itemCount) ||
+      page.itemCount < 0 ||
+      page.items.length > attachmentMutationBatchSize ||
+      items.length + page.items.length > page.itemCount
     )
-  ).data.attachmentSet;
+      throw new Error("Attachment set page mismatch");
+    for (const item of page.items) {
+      if (
+        item.position !== items.length + 1 ||
+        !item.artifactRef ||
+        references.has(item.artifactRef)
+      )
+        throw new Error("Attachment set item mismatch");
+      references.add(item.artifactRef);
+      items.push(item);
+    }
+    pageToken = data.nextPageToken;
+    if (pageToken) {
+      if (
+        !page.items.length ||
+        items.length === first.itemCount ||
+        seen.has(pageToken)
+      )
+        throw new Error("Attachment set cursor mismatch");
+      seen.add(pageToken);
+    }
+  } while (pageToken);
+  if (items.length !== first.itemCount)
+    throw new Error("Incomplete attachment set");
+  return { ...first, items };
 }
 
 export async function addAttachmentItems(

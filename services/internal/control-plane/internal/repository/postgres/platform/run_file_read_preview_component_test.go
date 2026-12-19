@@ -115,7 +115,24 @@ func testRunFileReadPreview(t *testing.T, ctx context.Context, repository *Repos
 	if counts() != before {
 		t.Fatal("denied reads committed grants or audit records")
 	}
-	bind("download", "artifact.download")
+	download := bind("download", "artifact.download")
+	read(reader, exact.Ref, fragment)
+	// Видимость запуска и метаданных сохранена. Старое событие больше
+	// не даёт прочитать содержимое после отзыва скачивания.
+	_, err = service.Execute(ctx, command.Command{
+		Kind: command.RevokeAccessBinding, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "excerpt-revoke-download", ExpectedVersion: &download.Version},
+		Payload:  command.AccessBindingInput{BindingRef: download.Ref},
+	})
+	if err != nil {
+		t.Fatalf("revoke exact file download: %v", err)
+	}
+	before = counts()
+	denied(reader, runRef, exact.Ref, errs.ErrNotFound)
+	if counts() != before {
+		t.Fatal("revoked file read committed a grant or audit record")
+	}
+	bind("restored", "artifact.download")
 	read(reader, exact.Ref, fragment)
 	_, err = service.Execute(ctx, command.Command{
 		Kind: command.RevokeAccessBinding, Principal: owner,

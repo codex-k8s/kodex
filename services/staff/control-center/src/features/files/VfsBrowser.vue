@@ -28,6 +28,8 @@ import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { loadVfsPage, vfsEntityRoute } from "./vfs";
 import {
   parseVfsTrail,
+  resultFolderLabel,
+  type EmbeddedVfsLocation,
   vfsKinds as availableKinds,
   vfsLifecycleStates as availableStates,
 } from "./vfs-location";
@@ -45,18 +47,26 @@ import {
 const { locale, t } = useI18n();
 const serverMessage = useServerMessage();
 const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
-const props = defineProps<{ projectRef?: string }>();
+const props = defineProps<{
+  projectRef?: string;
+  embeddedLocation?: EmbeddedVfsLocation;
+}>();
+const emit = defineEmits<{
+  openArtifact: [ref: string];
+  "update:embeddedLocation": [location: EmbeddedVfsLocation];
+}>();
 const route = useRoute();
 const router = useRouter();
 const fieldId = useId();
+const initialQuery = props.embeddedLocation ?? route.query;
 const lifecycleState = ref<
   NonNullable<SearchVfsData["query"]["lifecycleState"]>
->(availableStates.find((state) => state === route.query.vfsState) ?? "ACTIVE");
+>(availableStates.find((state) => state === initialQuery.vfsState) ?? "ACTIVE");
 const kinds = ref<VfsKind[]>(
   availableKinds.filter(
     (kind) =>
-      typeof route.query.vfsKinds === "string" &&
-      route.query.vfsKinds.split(",").includes(kind),
+      typeof initialQuery.vfsKinds === "string" &&
+      initialQuery.vfsKinds.split(",").includes(kind),
   ),
 );
 const checked = ref<VfsNode[]>([]);
@@ -183,11 +193,32 @@ async function download(node: VfsNode): Promise<void> {
     if (actionController === request) actionBusy.value = false;
   }
 }
-const folders = ref(parseVfsTrail(route.query.vfsTrail));
+const folders = ref(
+  props.embeddedLocation
+    ? [...props.embeddedLocation.trail]
+    : parseVfsTrail(route.query.vfsTrail),
+);
 const path = computed(() => folders.value.at(-1)?.path ?? "/projects");
+const trail = ref<HTMLElement>();
+watch(
+  [trail, path],
+  ([nav], _, cleanup) => {
+    if (!nav) return;
+    const showCurrent = () => {
+      if (!nav.contains(document.activeElement))
+        nav.scrollLeft = nav.scrollWidth;
+    };
+    showCurrent();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(showCurrent);
+    observer.observe(nav);
+    cleanup(() => observer.disconnect());
+  },
+  { flush: "post" },
+);
 const query = ref(
-  typeof route.query.vfsQuery === "string"
-    ? route.query.vfsQuery.slice(0, 200)
+  typeof initialQuery.vfsQuery === "string"
+    ? initialQuery.vfsQuery.slice(0, 200)
     : "",
 );
 const queryNeedsMoreCharacters = computed(
@@ -384,14 +415,28 @@ function open(node: VfsNode): void {
   query.value = "";
 }
 useCursorInfiniteScroll({
+  cursor: nextPageToken,
   root: scrollRoot,
   sentinel,
-  enabled: () => Boolean(nextPageToken.value) && !loading.value,
+  enabled: () =>
+    !problem.value && Boolean(nextPageToken.value) && !loading.value,
   loadMore: () => load(true),
 });
 watch(
   [folders, query, lifecycleState, kinds, selected],
   () => {
+    const filters = {
+      vfsQuery: query.value || undefined,
+      vfsState: lifecycleState.value,
+      vfsKinds: kinds.value.join(",") || undefined,
+    };
+    if (props.embeddedLocation) {
+      emit("update:embeddedLocation", {
+        trail: [...folders.value],
+        ...filters,
+      });
+      return;
+    }
     void router.replace({
       query: {
         ...route.query,
@@ -403,9 +448,7 @@ watch(
         vfsTrail: folders.value.length
           ? JSON.stringify(folders.value)
           : undefined,
-        vfsQuery: query.value || undefined,
-        vfsState: lifecycleState.value,
-        vfsKinds: kinds.value.join(",") || undefined,
+        ...filters,
       },
     });
   },
@@ -474,7 +517,7 @@ onBeforeUnmount(() => {
       >
         <ArrowLeft :size="18" />
       </button>
-      <nav :aria-label="$t('vfs.folders')">
+      <nav ref="trail" :aria-label="$t('vfs.folders')">
         <button
           class="button button--ghost"
           @click="
@@ -488,6 +531,13 @@ onBeforeUnmount(() => {
           <span class="vfs-breadcrumb-separator" aria-hidden="true">&gt;</span>
           <button
             class="button button--ghost"
+            :title="
+              folderLabel(
+                folder.path,
+                folder.name,
+                props.projectRef ?? folder.path.split('/')[2] ?? '',
+              )
+            "
             :aria-current="
               index === folders.length - 1 ? 'location' : undefined
             "
@@ -692,6 +742,15 @@ onBeforeUnmount(() => {
             <span
               ><strong>{{ nodeLabel(node) }}</strong
               ><small>{{ $t(`vfs.kind.${node.kind}`) }}</small>
+              <small
+                v-if="
+                  query.trim() &&
+                  node.kind === 'RESULT' &&
+                  resultFolderLabel(node.parentPath)
+                "
+              >
+                {{ resultFolderLabel(node.parentPath) }}
+              </small>
               <small v-if="!node.selectable && !node.directory">{{
                 $t(`vfs.selectionReason.${node.selectionReason}`)
               }}</small></span
@@ -751,8 +810,21 @@ onBeforeUnmount(() => {
         >
           <Folder :size="18" />{{ $t("common.open") }}
         </button>
+        <button
+          v-if="
+            embeddedLocation &&
+            selected.resourceKind === 'ARTIFACT' &&
+            selected.lifecycleState === 'ACTIVE' &&
+            selected.projectRef === projectRef
+          "
+          class="button button--secondary"
+          type="button"
+          @click="emit('openArtifact', selected.entityRef)"
+        >
+          {{ $t("vfs.entity") }}
+        </button>
         <RouterLink
-          v-if="entityRoute"
+          v-else-if="!embeddedLocation && entityRoute"
           class="button button--secondary"
           :to="entityLocation ?? entityRoute"
           ><ExternalLink :size="18" />{{ $t("vfs.entity") }}</RouterLink
@@ -784,6 +856,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .vfs-browser {
+  container: vfs / inline-size;
   display: grid;
   min-width: 0;
   padding: 0;
@@ -803,7 +876,8 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .vfs-kind-filter fieldset {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  overflow-wrap: anywhere;
 }
 .vfs-kind-filter label {
   display: flex;
@@ -863,13 +937,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  scroll-padding-inline: 8px;
+  padding-block: 3px;
 }
 .vfs-breadcrumb-separator {
   flex: none;
   color: var(--muted);
 }
 .vfs-toolbar nav button {
+  display: block;
+  flex: none;
+  max-width: min(16rem, 100%);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -910,7 +989,8 @@ onBeforeUnmount(() => {
   position: absolute;
   z-index: 5;
   right: 0;
-  width: min(440px, 85vw);
+  width: min(440px, 100cqi - 28px);
+  min-width: 0;
   margin: 5px 0 0;
   padding: 12px;
   border: 1px solid var(--border);
@@ -981,9 +1061,9 @@ onBeforeUnmount(() => {
 .vfs-inspector dt {
   color: var(--muted);
 }
-@media (max-width: 760px) {
+@container vfs (width < 900px) {
   .vfs-toolbar {
-    grid-template-columns: 36px minmax(0, 1fr) 36px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
   }
   .vfs-search,
   .vfs-filter,
@@ -992,9 +1072,6 @@ onBeforeUnmount(() => {
   }
   .vfs-content--selected {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .vfs-search {
-    flex: 1 1 100%;
   }
   .vfs-size {
     display: none;

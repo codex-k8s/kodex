@@ -18,7 +18,7 @@ const props = defineProps<{
   bindingsUnavailable?: boolean;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
 }>();
 const emit = defineEmits<{
   search: [query: string, pageSize: number];
@@ -36,7 +36,9 @@ const pageSize = useAccessCursorList({
   itemSelector: ".group-table__row",
   itemCount: () => props.groups.length,
   estimatedItemHeight: 62,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: (size) => emit("more", query.value.trim(), size),
 });
 const searchScheduler = createSearchScheduler((value) =>
@@ -123,9 +125,15 @@ watch(
             :aria-selected="group.ref === selectedRef"
           >
             <strong>{{ group.displayName }}</strong>
-            <span>{{ group.memberCount }}</span>
-            <span>{{ new Date(group.syncedAt).toLocaleString() }}</span>
-            <span>{{ group.bindingCount }}</span>
+            <span :data-label="$t('access.groups.members')">{{
+              group.memberCount
+            }}</span>
+            <span :data-label="$t('access.groups.syncedAt')">{{
+              new Date(group.syncedAt).toLocaleString()
+            }}</span>
+            <span :data-label="$t('access.groups.bindings')">{{
+              group.bindingCount
+            }}</span>
             <StatusBadge :state="group.state" />
             <button
               class="button"
@@ -209,12 +217,18 @@ watch(
           </template>
         </aside>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>
 
 <style scoped>
+.groups-workspace {
+  container: access-panel / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .oidc-note {
   margin-bottom: 12px;
   padding: 10px 14px;
@@ -291,7 +305,7 @@ dt {
 .group-detail {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 320px);
+  max-height: max(360px, calc(100dvh - 320px));
 }
 .group-detail__head,
 .group-detail__body,
@@ -349,15 +363,29 @@ dt {
 .unavailable {
   color: var(--warning);
 }
-@media (max-width: 1000px) {
+@container access-panel (width < 1170px) {
   .groups-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .group-table__head,
+}
+@container access-panel (width < 815px) {
+  .section-toolbar,
+  .group-detail__head {
+    flex-wrap: wrap;
+  }
+  .group-table__head {
+    display: none;
+  }
   .group-table__row {
-    grid-template-columns:
-      minmax(130px, 1fr) 75px minmax(130px, 1fr)
-      70px 100px 100px;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .group-table__row strong,
+  .group-table__row [data-label] {
+    grid-column: 1 / -1;
+  }
+  .group-table__row [data-label]::before {
+    content: attr(data-label) " · ";
+    color: var(--muted);
   }
 }
 </style>

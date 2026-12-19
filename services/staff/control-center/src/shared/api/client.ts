@@ -53,8 +53,11 @@ export function configureApiClient(): void {
   projectInterceptorConfigured = true;
 }
 
-export function requestSignal(parent?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(runtimeConfig().requestTimeoutMs);
+export function requestSignal(
+  parent?: AbortSignal,
+  timeoutMs = runtimeConfig().requestTimeoutMs,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
   return AbortSignal.any([
     ownerRequestSignal(),
     timeout,

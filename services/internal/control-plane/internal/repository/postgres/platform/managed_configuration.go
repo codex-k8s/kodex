@@ -301,7 +301,7 @@ func (repository *Repository) changeManagedConfiguration(ctx context.Context, tx
 		}
 	case "REBIND":
 		if kind == revisionservice.KindRoleImage {
-			return repository.applyRoleImageImpact(ctx, tx, current, configuration, input)
+			return repository.applyRoleImageImpact(ctx, tx, current, configuration, input, false)
 		}
 		locked, lockErr := repository.lockManagedRevision(ctx, tx, current, configuration, payload.RevisionRef)
 		if lockErr != nil || locked.State != "PUBLISHED" {

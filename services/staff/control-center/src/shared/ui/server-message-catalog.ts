@@ -6,6 +6,42 @@ import {
 
 // Закрытый реестр безопасных сообщений владельца состояния: ru, en.
 export const serverTokenTranslations = {
+  RUNTIME_WAITING_SCHEDULER: [
+    "В очереди. Планировщик пока не смог разместить задачу. Следующая проверка пройдёт автоматически.",
+    "Queued. The scheduler could not place the task yet. The next check is automatic.",
+  ],
+  WORKLOAD_WAITING_SCHEDULER: [
+    "Исполнитель ожидает места на подходящем узле.",
+    "Waiting for placement on an eligible node.",
+  ],
+  WORKLOAD_WAITING_REGISTRY: [
+    "Исполнитель ожидает загрузки образа из реестра.",
+    "Waiting for the runtime image to download from the registry.",
+  ],
+  WORKLOAD_PREPARING_WORKSPACE: [
+    "Исполнитель готовит рабочую область.",
+    "The runtime is preparing the workspace.",
+  ],
+  RUNTIME_WAITING_NODES: [
+    "В очереди пока нет доступных вычислительных узлов. Запуск начнётся автоматически.",
+    "Queued until a compute node becomes available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_CPU: [
+    "В очереди. Не хватает свободных процессорных ресурсов. Запуск начнётся автоматически.",
+    "Queued until enough CPU is available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_MEMORY: [
+    "В очереди. Не хватает свободной оперативной памяти. Запуск начнётся автоматически.",
+    "Queued until enough memory is available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_DISK: [
+    "В очереди. Не хватает места для временных файлов. Запуск начнётся автоматически.",
+    "Queued until enough temporary storage is available. Execution will start automatically.",
+  ],
+  RUNTIME_WAITING_SLOTS: [
+    "В очереди. Все места для запуска на подходящих узлах заняты. Запуск начнётся автоматически.",
+    "Queued until a slot on an eligible node is free. Execution will start automatically.",
+  ],
   RUNTIME_WAITING_CAPACITY: [
     "В очереди: ожидает свободных ресурсов. Запуск начнётся автоматически.",
     "Queued: waiting for available resources. Execution will start automatically.",
@@ -14,21 +50,53 @@ export const serverTokenTranslations = {
     "В очереди: запрос ресурсов превышает ёмкость любого доступного узла. Измените окружение или добавьте ресурсы.",
     "Queued: the resource request exceeds every eligible node. Adjust the environment or add capacity.",
   ],
+  ROLE_RUNTIME_CONTRACT_STALE: [
+    "История сохранена. Для продолжения попросите администратора обновить образ в окружении сотрудника. После обновления вернитесь в этот чат.",
+    "History is saved. To continue, ask an administrator to update the image in the agent’s environment, then return to this chat.",
+  ],
+  DEFAULT_ROLE_IMAGE_STALE: [
+    "Запуск остановлен до старта исполнителя. После обновления стандартного образа можно повторить запрос.",
+    "The run stopped before execution. You can retry after the default image is updated.",
+  ],
+  RUNTIME_CHECKPOINT_MISSING: [
+    "Исполнитель остановился до сохранения первого хода. Запуск завершён, запрос автоматически не повторялся.",
+    "The runtime stopped before saving the first turn. The run ended without automatically repeating the request.",
+  ],
+  WORKSPACE_WRITER_UNCONFIRMED: [
+    "Не удалось подтвердить, что рабочая область снова доступна для записи. История сохранена.",
+    "The workspace could not be confirmed safe for writing. The history is preserved.",
+  ],
+  SESSION_EFFECT_PENDING: [
+    "Результат внешнего действия ещё не подтверждён. Дождитесь сверки перед повтором.",
+    "The external action is still unconfirmed. Wait for reconciliation before retrying.",
+  ],
   RUNTIME_STARTUP_TIMEOUT: [
     "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
     "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry.",
   ],
+  RUNTIME_SAVING_WORKSPACE: [
+    "Сохраняем файлы после предыдущего задания. Работа продолжится автоматически.",
+    "Saving files from the previous task. Work will resume automatically.",
+  ],
+  RUNTIME_RESTORING_WORKSPACE: [
+    "Восстанавливаем рабочую папку. Работа продолжится автоматически.",
+    "Restoring the working directory. Work will resume automatically.",
+  ],
   RUNTIME_PREPARING_IMAGES: [
     "Подготовка образов. Исполнение начнётся автоматически.",
     "Preparing images. Execution will start automatically.",
+  ],
+  RUNTIME_RECIPE_REFRESH_FAILED: [
+    "Не удалось обновить образ окружения. Запуск остановлен. Попросите администратора проверить сборку и допуск образа.",
+    "Could not update the environment image. The run stopped. Ask an administrator to check the build and image approval.",
   ],
   RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE: [
     "Не удалось загрузить образ из реестра. Повторите запуск после восстановления доступа.",
     "The image could not be pulled from the registry. Retry the run when access is restored.",
   ],
   RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED: [
-    "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
-    "The image failed its pre-execution check. Check the image admission status in the environment settings.",
+    "Образ рабочего окружения не прошёл проверку. Повторите запуск. Если ошибка повторится, обратитесь к администратору.",
+    "The workspace image failed its checks. Try running again. If the problem persists, contact your administrator.",
   ],
   RUNTIME_IMAGE_PREPARATION_NODE_CHANGED: [
     "Нода для запуска стала недоступна во время подготовки образа.",
@@ -41,6 +109,10 @@ export const serverTokenTranslations = {
   RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE: [
     "Не удалось подтвердить, где размещена рабочая папка для запуска.",
     "The placement of the run's workspace could not be verified.",
+  ],
+  WORKLOAD_SCHEDULED: [
+    "Задание передано исполнителю",
+    "Task handed to the worker",
   ],
   WORKLOAD_STARTING: ["Подготовка исполнителя", "Preparing execution runtime"],
   INTEGRATION_APPROVAL_REVOKED: [
@@ -328,9 +400,25 @@ export const serverTokenTranslations = {
     "Входные данные превышают допустимый размер",
     "Runtime input exceeds the size limit",
   ],
+  FILE_SIZE_LIMIT_EXCEEDED: [
+    "Файл слишком большой. Отправьте файл меньшего размера или попросите администратора увеличить лимит.",
+    "The file is too large. Send a smaller file or ask an administrator to raise the limit.",
+  ],
+  RESULT_ARCHIVE_FILE_LIMIT: [
+    "Результаты не опубликованы. В архиве слишком много файлов для антивирусной проверки. Попросите сотрудника разбить архив на части или обратитесь к администратору.",
+    "Results were not published. The archive contains too many files for the antivirus scan. Ask the employee to split it into smaller archives or contact an administrator.",
+  ],
+  RESULT_PUBLICATION_BLOCKED: [
+    "Результаты не опубликованы. Файл не прошёл проверку безопасности. Проверьте формат и содержимое файлов или обратитесь к администратору.",
+    "Results were not published. A file failed a security check. Review the file formats and contents or contact an administrator.",
+  ],
   RUNTIME_ARTIFACT_INVALID: [
     "Не удалось проверить или сохранить файлы рабочего каталога",
     "Could not validate or save workspace files",
+  ],
+  ROLE_IMAGE_REVIEW_REQUIRED: [
+    "Запуск не создан. Попросите администратора проверить сборку и допуск образа.",
+    "No run was created. Ask an administrator to check the build and image approval.",
   ],
   WORKSPACE_SNAPSHOT_FAILED: [
     "Не удалось сохранить снимок рабочей области. История доступна. Для продолжения откройте новый чат.",
@@ -389,8 +477,8 @@ export const serverTokenTranslations = {
     "Workspace directory preparation failed. Initialization was cancelled.",
   ],
   RUNTIME_INIT_WORKSPACE_LAYOUT_DEADLINE_EXCEEDED: [
-    "Не удалось подготовить рабочие каталоги. Истёк срок подготовки.",
-    "Workspace directory preparation failed. The initialization deadline expired.",
+    "Истекло время подготовки рабочей области. Попросите администратора проверить хранилище и службу управления.",
+    "Workspace preparation timed out. Ask an administrator to check storage and the control plane.",
   ],
   RUNTIME_INIT_WORKSPACE_LAYOUT_READ_ONLY: [
     "Не удалось подготовить рабочие каталоги. Рабочая область доступна только для чтения.",
@@ -714,6 +802,7 @@ export const serverTokenTranslations = {
     "Ход помощника остановлен",
     "Assistant turn stopped",
   ],
+  SET_FILE_LIMITS: ["Изменены лимиты файлов", "File limits updated"],
   ATTACHMENT_SET_DRAFT_CREATED: [
     "Черновик вложений создан",
     "Attachment draft created",

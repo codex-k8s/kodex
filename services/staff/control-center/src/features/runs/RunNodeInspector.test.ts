@@ -58,7 +58,8 @@ describe("контекст исторического узла без сводк
       ],
     });
     expect(html).toContain("Обязательные результаты не приняты");
-    expect(html).toContain("MISSING_RESULT");
+    expect(html).toContain("отсутствует обязательный результат");
+    expect(html).not.toContain("MISSING_RESULT");
     expect(html).not.toContain("Обязательные результаты приняты");
   });
   it("сохраняет exact evidence и не подменяет неподтверждённую проверку состояния успехом", async () => {

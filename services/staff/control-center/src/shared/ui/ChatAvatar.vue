@@ -1,18 +1,32 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import {
   avatarInitials,
   avatarTone,
   chatAvatarPath,
+  resourceIconPath,
 } from "@/shared/lib/avatar";
+import { defaultAvatar, type AvatarKind } from "@/shared/lib/avatar-presets";
 
 const props = defineProps<{
+  kind?: AvatarKind;
+  entityRef?: string;
   name: string;
   imageUrl?: string | null;
 }>();
-const image = computed(() => chatAvatarPath(props.imageUrl));
+const image = computed(() =>
+  props.kind === "project" || props.kind === "workflow"
+    ? resourceIconPath(props.imageUrl ?? undefined)
+    : chatAvatarPath(props.imageUrl),
+);
+const fallback = computed(() =>
+  defaultAvatar(props.kind ?? "user", props.entityRef || props.name),
+);
 const failedImage = ref<string>();
+watch(image, () => {
+  failedImage.value = undefined;
+});
 function rememberImageFailure(event: Event): void {
   if (event.currentTarget instanceof HTMLImageElement)
     failedImage.value = event.currentTarget.getAttribute("src") ?? undefined;
@@ -29,6 +43,12 @@ function rememberImageFailure(event: Event): void {
       loading="lazy"
       referrerpolicy="no-referrer"
       @error="rememberImageFailure"
+    />
+    <img
+      v-else-if="fallback"
+      :src="fallback"
+      alt=""
+      class="chat-avatar__default"
     />
     <span v-else>{{ avatarInitials(name) }}</span>
   </span>

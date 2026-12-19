@@ -103,8 +103,8 @@ func (repository *Repository) stageAssistantPlanProposal(ctx context.Context, cu
 		if body == nil {
 			return errs.ErrInvalid
 		}
-		verdict := artifactpolicy.Inspect(fileName, mediaType, body)
-		if verdict.ScanState != artifactpolicy.ScanClean {
+		verdict, inspectionErr := artifactpolicy.InspectUserFileReader(fileName, mediaType, bytes.NewReader(body), int64(len(body)))
+		if inspectionErr != nil || verdict.ScanState != artifactpolicy.ScanClean {
 			return errs.ErrInvalid
 		}
 		files = append(files, fileStage{operation: operation, request: preparedContentRequest{Binding: binding, FileName: fileName,
@@ -278,8 +278,8 @@ func (repository *Repository) stageAssistantPlanDraft(ctx context.Context, curre
 		default:
 			return errs.ErrInvalid
 		}
-		verdict := artifactpolicy.Inspect(fileName, mediaType, body)
-		if verdict.ScanState != artifactpolicy.ScanClean {
+		verdict, inspectionErr := artifactpolicy.InspectUserFileReader(fileName, mediaType, bytes.NewReader(body), int64(len(body)))
+		if inspectionErr != nil || verdict.ScanState != artifactpolicy.ScanClean {
 			return errs.ErrInvalid
 		}
 		binding.IntentOperation, binding.IdempotencyKey, binding.IntentDigest = input.Mutation.Operation, input.Mutation.IdempotencyKey, input.Mutation.IntentDigest

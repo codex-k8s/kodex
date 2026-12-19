@@ -15,6 +15,7 @@ import (
 	"text/template/parse"
 	"unicode/utf8"
 
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 )
 
@@ -54,6 +55,20 @@ type Diagnostic struct {
 	Severity, Code, Message string
 	Line, Column            int32
 }
+
+// InstructionError keeps a positional diagnostic from the author's own template without retaining rendered data.
+// InstructionError хранит позицию ошибки в шаблоне автора без подставленных данных.
+type InstructionError struct {
+	Diagnostic Diagnostic
+}
+
+// Error keeps the template and variable names out of ordinary logs.
+// Error исключает шаблон и названия переменных из обычных журналов.
+func (*InstructionError) Error() string { return "invalid employee instructions" }
+
+// Unwrap preserves command rejection and transaction rollback for all consumers.
+// Unwrap сохраняет отказ команды и откат транзакции для всех потребителей.
+func (*InstructionError) Unwrap() error { return errs.ErrInvalid }
 
 // Snapshot contains one immutable owner revision with verified context, templates, values and
 // applicable capability layers; callers must preserve its referenced maps and slices.
@@ -399,6 +414,14 @@ func Catalog() map[string]string {
 		"project.files_dir": "", "project.manifest_path": "", "runtime.environment.ref": "",
 		"runtime.environment.image.reference": "", "runtime.environment.image.digest": "",
 		"runtime.environment.tools": "",
+		"agent.purpose":             "",
+		"agent.description":         "",
+		"user.locale":               "",
+		"installation.locale":       "",
+		"project.locale":            "",
+		"runtime.delegator":         "",
+		"runtime.policy":            "",
+		"runtime.employee_template": "",
 	}
 }
 
@@ -407,7 +430,7 @@ func Catalog() map[string]string {
 // parseTemplate разбирает именованный Go-шаблон с ошибками отсутствующих ключей и валидирующей
 // функцией slot; допустимое подмножество языка ограничивают отдельные проверки AST.
 func parseTemplate(templateText string) (*template.Template, error) {
-	return template.New("prompt").Option("missingkey=error").Funcs(template.FuncMap{"slot": validateSlot}).Parse(templateText)
+	return template.New("prompt").Option("missingkey=error").Funcs(template.FuncMap{"slot": validateSlot, "task_message": func() string { return "" }}).Parse(templateText)
 }
 
 // templateLineColumn converts a one-based parser byte position into one-based line and Unicode
@@ -490,7 +513,7 @@ func executionDiagnosticBranchField(branch *parse.BranchNode, executionErr error
 // print/printf и slot языка prompt.
 func allowedTemplateFunction(name string) bool {
 	switch name {
-	case "and", "or", "not", "eq", "ne", "lt", "le", "gt", "ge", "len", "print", "printf", "slot":
+	case "and", "or", "not", "eq", "ne", "lt", "le", "gt", "ge", "len", "print", "printf", "slot", "task_message":
 		return true
 	default:
 		return false
@@ -503,7 +526,7 @@ func allowedTemplateFunction(name string) bool {
 // инструментов, доступные в итерации шаблона.
 func allowedTemplateItemField(name string) bool {
 	switch name {
-	case "artifact_ref", "revision_ref", "name", "media_type", "size", "sha256", "path", "source", "version", "purpose", "description", "ref", "capability":
+	case "artifact_ref", "revision_ref", "name", "media_type", "size", "sha256", "path", "source", "version", "purpose", "description", "command", "ref", "capability":
 		return true
 	default:
 		return false
@@ -566,8 +589,11 @@ func validationTemplateData() map[string]any {
 		"path": "/workspace/input/set_example/files/0001-example.txt", "source": "INPUT",
 		"version": int64(1), "purpose": "PROMPT_INPUT",
 	}
-	tool := map[string]any{"name": "example", "description": "Example tool"}
+	tool := map[string]any{"name": "example", "description": "Example tool", "command": "example"}
 	data := canonicalTemplateData(nil)
+	for _, name := range []string{"agent.purpose", "agent.description", "user.locale", "installation.locale", "project.locale", "runtime.delegator", "runtime.policy", "runtime.employee_template"} {
+		setNestedTemplateValue(data, name, "")
+	}
 	for _, name := range []string{"input", "session", "run", "workflow", "gate", "project"} {
 		scope := data[name].(map[string]any)
 		scope["files"] = []any{file}

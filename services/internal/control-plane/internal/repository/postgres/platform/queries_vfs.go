@@ -13,3 +13,9 @@ import _ "embed"
 //
 //go:embed sql/vfs_list_nodes.sql
 var queryVFSListNodes string
+
+// queryVFSResultFileCreate binds a server-created artifact to its relative folder in the completion transaction.
+// queryVFSResultFileCreate привязывает созданный сервером документ к относительному пути в транзакции завершения.
+//
+//go:embed sql/vfs_result_file_create.sql
+var queryVFSResultFileCreate string

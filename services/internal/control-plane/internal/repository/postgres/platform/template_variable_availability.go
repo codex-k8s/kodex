@@ -111,6 +111,7 @@ func (repository *Repository) templateAvailability(ctx context.Context, principa
 			return nil, false, errs.ErrNotFound
 		}
 		available["agent.ref"], available["agent.name"] = true, true
+		available["agent.purpose"], available["agent.description"] = agent.Purpose != "", agent.RoleDescription != ""
 		available["project.ref"], available["project.name"] = agent.ProjectRef != "", agent.ProjectRef != ""
 		view, err := repository.GetAgentRuntimeConfiguration(ctx, principal, context.AgentRef)
 		if err != nil {

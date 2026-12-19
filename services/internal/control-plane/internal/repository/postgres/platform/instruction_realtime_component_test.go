@@ -50,7 +50,7 @@ func assertInstructionRealtimeEvent(t *testing.T, ctx context.Context, repositor
 // идемпотентном воспроизведении.
 func testAssistantInstructionRealtime(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner, worker value.Principal, lease map[string]any, agentRef, key string) entity.Agent {
 	t.Helper()
-	const instructions = "Prepare intake from Issue, scope, acceptance and available base SHA. Inspect PR and diff when they exist."
+	const instructions = "Prepare intake from Issue, scope, acceptance and available base SHA. Inspect PR and diff when they exist.\n\n{{task_message}}"
 	proposed := executeWorkerAssistantPlan(t, ctx, service, worker, lease, key, entity.AssistantPlanOperation{
 		Key: "instructions", Type: "CREATE_INSTRUCTION_DRAFT", Title: "Prepare intake instructions", Summary: "Prepare a native draft for owner publication",
 		Parameters: map[string]any{"agentRef": agentRef, "instructions": instructions},

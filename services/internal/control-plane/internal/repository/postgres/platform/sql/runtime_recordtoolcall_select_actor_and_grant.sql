@@ -53,7 +53,10 @@ SELECT agent.ref,agent.name,COALESCE(agent.system_key='system-assistant',false),
            @grant_ref='' AND @capability_ref='' AND agent.system_key IS NULL
            AND revision.safe_snapshot->>'assistantScope'='NONE'
            AND revision.safe_snapshot->>'runtimeProvider'='opencode'
-           AND revision.safe_snapshot#>>'{environmentPolicy,network,web_access,mode}'='ALLOWLIST_READ_ONLY',false)
+           AND agent.enabled AND agent.state IN ('READY','RUNNING')
+           AND (revision.safe_snapshot#>>'{environmentPolicy,network,web_access,mode}' IN ('FULL_PUBLIC','PUBLIC_READ_ONLY')
+                OR (revision.safe_snapshot#>>'{environmentPolicy,network,web_access,mode}' IN ('ALLOWLIST_READ_ONLY','ALLOWLIST_FULL')
+                    AND revision.safe_snapshot#>'{environmentPolicy,network,web_access,rules}' @> '[{"http_methods":["GET"]}]'::jsonb)),false)
          WHEN @grant_ref='' THEN true
          WHEN @capability_ref='' AND @tool IN ('search_files','get_file_metadata','preview_file','get_file_manifest','read_file') THEN EXISTS (
            SELECT 1 FROM control_plane.runtime_file_catalogs catalog
@@ -69,6 +72,11 @@ SELECT agent.ref,agent.name,COALESCE(agent.system_key='system-assistant',false),
            SELECT 1
            FROM jsonb_array_elements(COALESCE(revision.safe_snapshot->'integrationGrants','[]'::jsonb)) integration_grant(value)
            WHERE integration_grant.value->>'ref'=@grant_ref AND integration_grant.value->>'capabilityKey'=@capability_ref
+             AND (@activity_grant_version::text='' OR (
+               integration_grant.value->>'grantVersion'=@activity_grant_version
+               AND integration_grant.value->>'connectionVersion'=@activity_connection_version
+               AND integration_grant.value->>'connectionRef'=@activity_connection_ref
+             ))
          )
        END
 FROM control_plane.runtime_revisions revision

@@ -33,9 +33,7 @@ func TestContinuationLargeRussianTaskRemainsWhole(t *testing.T) {
 	task := strings.Repeat("Точная инструкция роли без усечения.\n", 1200)
 	prompt.Variables["task"] = task
 	previous, _ := json.Marshal(map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}})
-	if bindPlatformInstructions(&prompt) != nil {
-		t.Fatal("fresh bind")
-	}
+	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
 	current := map[string]any{"promptSnapshot": prompt, "task": task, "runtimeRevisionRef": "rrev_current", "runRef": prompt.RunRef, "nodeRef": "nod_current", "sessionRef": prompt.SessionRef, "turnRef": "trn_current", "attempt": int32(8), "agentRef": "agt_current",
 		"promptServiceTemplateRevision": promptservice.ServiceTemplateRevision, "capabilities": []string{"platform.run.delegate"}, "sessionContext": []map[string]string{{"role": "USER", "content": "Полный исходный ввод"}}}
 	before, _ := json.Marshal(current["sessionContext"])
@@ -44,10 +42,10 @@ func TestContinuationLargeRussianTaskRemainsWhole(t *testing.T) {
 	if err != nil || notice == nil {
 		t.Fatalf("large exact task rejected before provider: %s", runtimeEligibilityReason(err))
 	}
-	assertPlatformInstructions(t, notice.Snapshot)
+	assertEditablePrompt(t, notice.Snapshot)
 	if len(notice.Materialization.Prompt) > runtimecontract.MaximumContinuationNoticeBytes || current["task"] != task || notice.Snapshot.Variables["task"] != task ||
 		!strings.Contains(notice.Snapshot.SemanticValues["PURPOSE"], continuationTaskProjectionRevision) ||
-		!strings.Contains(notice.Snapshot.SemanticValues["PURPOSE"], "A queued task can execute after a newer interrupt message") {
+		!json.Valid([]byte(notice.Snapshot.SemanticValues["PURPOSE"])) {
 		t.Fatal("notice lost exact task or exceeded unchanged bound")
 	}
 	messages := current["sessionContext"].([]map[string]string)
@@ -73,9 +71,7 @@ func continuationTaskOracleFixture(t *testing.T) runtimecontract.RunnerInput {
 	prompt.Variables["node.ref"], prompt.Variables["turn.ref"] = "nod_current", "trn_current"
 	prompt.Variables["task"] = strings.Repeat("Exact full task: кириллица {{not a template}}.\n", 30)
 	prior, _ := json.Marshal(map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}})
-	if bindPlatformInstructions(&prompt) != nil {
-		t.Fatal("fresh binding")
-	}
+	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
 	base, err := promptservice.Materialize("Owner instructions", promptservice.FromSnapshot(prompt))
 	if err != nil {
 		t.Fatal(err)
@@ -102,8 +98,8 @@ func continuationTaskOracleFixture(t *testing.T) runtimecontract.RunnerInput {
 // execution live runner.
 func TestContinuationTaskProducerMatchesRunnerOracle(t *testing.T) {
 	actual := continuationTaskOracleFixture(t)
-	if !strings.Contains(actual.Instructions, "Revision: platform-source-conformity-v5") {
-		t.Fatal("fresh continuation omitted v5 instructions")
+	if strings.Contains(actual.Instructions, "Revision: platform-source-conformity-v5") {
+		t.Fatal("fresh continuation copied legacy instructions")
 	}
 	freshRaw, err := json.Marshal(actual)
 	var fresh runtimecontract.RunnerInput

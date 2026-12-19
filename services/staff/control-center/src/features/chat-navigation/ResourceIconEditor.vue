@@ -9,12 +9,10 @@ import type {
   Workflow,
 } from "@/shared/api/generated/openapi/types.gen";
 import { AppProblem, asProblem } from "@/shared/api/problem";
+import AvatarLibrary from "@/shared/ui/AvatarLibrary.vue";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
-import {
-  resourceIconPath,
-  saveProjectIcon,
-  saveWorkflowIcon,
-} from "./entity-icon-api";
+import { saveProjectIcon, saveWorkflowIcon } from "./entity-icon-api";
 
 const props = defineProps<{ target: Project | Workflow }>();
 const platform = usePlatformStore();
@@ -23,9 +21,8 @@ const cropFile = shallowRef<File>();
 const problem = shallowRef<AppProblem>();
 const invalidImage = ref(false);
 const busy = ref(false);
-const imageFailed = ref(false);
-const currentIcon = computed(() =>
-  resourceIconPath(props.target.iconContentPath),
+const kind = computed(() =>
+  "projectRef" in props.target ? "workflow" : "project",
 );
 const project = computed(() =>
   "projectRef" in props.target
@@ -39,9 +36,6 @@ const canUpload = computed(
 );
 let request: AbortController | undefined;
 
-watch(currentIcon, () => {
-  imageFailed.value = false;
-});
 watch(
   () => props.target.ref,
   () => {
@@ -71,6 +65,7 @@ async function save(file?: File): Promise<void> {
   request = new AbortController();
   const { signal } = request;
   const active = () => !signal.aborted && props.target.ref === target.ref;
+  invalidImage.value = false;
   problem.value = undefined;
   busy.value = true;
   try {
@@ -117,14 +112,22 @@ async function save(file?: File): Promise<void> {
 
 <template>
   <div class="resource-icon">
-    <img
-      v-if="currentIcon && !imageFailed"
-      :src="currentIcon"
-      alt=""
-      @error="imageFailed = true"
+    <ChatAvatar
+      :kind="kind"
+      :name="target.name"
+      :entity-ref="target.ref"
+      :image-url="target.iconContentPath"
     />
     <template v-if="manageable">
+      <AvatarLibrary
+        v-if="canUpload"
+        :key="target.ref"
+        :kind="kind"
+        :disabled="busy"
+        @apply="save"
+      />
       <input
+        v-if="canUpload"
         ref="fileInput"
         hidden
         type="file"
@@ -181,12 +184,6 @@ async function save(file?: File): Promise<void> {
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-}
-.resource-icon > img {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  object-fit: cover;
 }
 .resource-icon__error {
   width: 100%;

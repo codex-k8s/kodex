@@ -5,15 +5,24 @@ import {
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { i18n } from "@/app/i18n";
 
 import RunActivityDrawer from "@/features/runs/RunActivityDrawer.vue";
-import type { PresentedRunEvent } from "@/features/runs/run-activity";
+import { presentRuntimeText } from "@/features/runs/runtime-text";
+import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
+import {
+  buildRunActivityItems,
+  type PresentedRunEvent,
+} from "@/features/runs/run-activity";
 import type {
   Artifact,
   Run,
   RunNode,
+  WorkMessage,
 } from "@/shared/api/generated/openapi/types.gen";
+
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 
 const run = runActivityFixture({
   activitySummary: "Аналитик собирает данные для отчёта",
@@ -90,6 +99,12 @@ async function render(
   initiatorSummary = run.inputSummary ?? "",
   currentRun: Run = run,
   activityRuns: Run[] = [],
+  otherExecutions: {
+    run: Run;
+    nodes: RunNode[];
+    events: PresentedRunEvent[];
+  }[] = [],
+  workMessages: WorkMessage[] = [],
 ): Promise<string> {
   const app = createSSRApp({
     render: () =>
@@ -97,6 +112,8 @@ async function render(
         open: true,
         run: currentRun,
         activityRuns,
+        otherExecutions,
+        workMessages,
         nodes,
         events,
         artifacts,
@@ -119,6 +136,11 @@ async function render(
             noData: "Нет данных",
           },
           runs: {
+            inputFiles: "Входные файлы",
+            delivery: {
+              recipients: "Получателей: {count}",
+              states: { DELIVERED: "Доставлено" },
+            },
             activity: "Ход работы",
             context: "Контекст узла",
             sessionFilter: "Сессия",
@@ -126,6 +148,7 @@ async function render(
             activityItemCount: "Записей: {count}",
             noNodeActivity: "Сообщений пока нет",
             toolParameters: "Безопасные параметры",
+            toolDetails: "Подробности",
             toolResult: "Безопасный результат",
             artifactUnavailable: "Описание файла недоступно",
             toolDuration: "Длительность: {duration} мс",
@@ -145,6 +168,430 @@ async function render(
 
 describe("RunActivityDrawer", () => {
   const pinnedNode = { ...node, turnRef: "trn_example" };
+  const root: RunNode = {
+    ...pinnedNode,
+    ref: "nod_root",
+    type: "ROOT_PROCESS",
+  };
+  it.each([
+    ["ru", "RUNTIME_ARTIFACT_INVALID"],
+    ["en", "RUNTIME_ARTIFACT_INVALID"],
+    ["ru", "RESULT_ARCHIVE_FILE_LIMIT"],
+    ["en", "RESULT_ARCHIVE_FILE_LIMIT"],
+    ["ru", "RESULT_PUBLICATION_BLOCKED"],
+    ["en", "RESULT_PUBLICATION_BLOCKED"],
+  ] as const)(
+    "показывает причину отказа из итоговой сводки в %s и код %s только в отладке",
+    async (locale, code) => {
+      const text = serverTokenTranslations[code][locale === "ru" ? 0 : 1];
+      const failure = { state: "FAILED", safeErrorCode: code } as const;
+      const agent = { ...pinnedNode, ...failure };
+      const outcome: PresentedRunEvent = {
+        ...event,
+        type: "TURN_COMPLETED",
+        messageKind: "FINAL_MESSAGE",
+        message: undefined,
+        run: { ...event.run, ...failure },
+        node: agent,
+        runState: "FAILED",
+        nodeState: "FAILED",
+        summary: code.startsWith("RESULT_") ? `i18n:${code}` : code,
+        displaySummary: required(
+          presentRuntimeText(code, (value) => value, "FINAL_MESSAGE"),
+        ),
+      };
+      async function chat(entry: PresentedRunEvent, debug = false) {
+        const app = createSSRApp({
+          render: () =>
+            h(RunActivityDrawer, {
+              open: true,
+              debug,
+              run: { ...run, ...failure },
+              nodes: [agent],
+              events: [entry],
+              artifacts: [],
+            }),
+        });
+        return renderToString(app.use(i18n));
+      }
+      const previous = i18n.global.locale.value;
+      i18n.global.locale.value = locale;
+      try {
+        const html = await chat(outcome);
+        expect(html).toContain(text);
+        expect(html).not.toContain(code);
+        const debug = await chat(outcome, true);
+        expect(debug).toContain(text);
+        expect(debug).toContain(code);
+        const comment = await chat({
+          ...event,
+          summary: code,
+          message: { ...required(event.message), text: code },
+        });
+        expect(comment).toContain(code);
+        expect(comment).not.toContain(text);
+      } finally {
+        i18n.global.locale.value = previous;
+      }
+    },
+  );
+  it.each([
+    ["PREPARING_IMAGES", "RUNTIME_PREPARING_IMAGES"],
+    ["SAVING_WORKSPACE", "RUNTIME_SAVING_WORKSPACE"],
+    ["RESTORING_WORKSPACE", "RUNTIME_RESTORING_WORKSPACE"],
+    ["WAITING_RESOURCES", "RUNTIME_WAITING_CAPACITY"],
+  ] as const)(
+    "показывает %s только для выбранного запуска",
+    async (queueReason, code) => {
+      const text = serverTokenTranslations[code][0];
+      const queued = {
+        ...run,
+        state: "QUEUED",
+        queueReason,
+      } as const;
+      async function renderQueue(runRef: string) {
+        const app = createSSRApp({
+          render: () =>
+            h(RunActivityDrawer, {
+              run: queued,
+              nodes: [{ ...pinnedNode, state: "QUEUED" }],
+              initialNodeRef: pinnedNode.ref,
+              events: [],
+              open: true,
+              artifacts: [],
+              launchNotice: { runRef, text },
+            }),
+        });
+        return renderToString(app.use(i18n));
+      }
+      expect(await renderQueue(run.ref)).toContain(text);
+      expect(await renderQueue("run_other")).not.toContain(text);
+    },
+  );
+  it.each([
+    "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+    "RUNTIME_RECIPE_REFRESH_FAILED",
+  ] as const)("в чате один отказ %s, в отладке три события", async (code) => {
+    const text = serverTokenTranslations[code][0];
+    const fromGateway =
+      code === "RUNTIME_RECIPE_REFRESH_FAILED"
+        ? serverTokenTranslations[code][1]
+        : "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.";
+    const failure = {
+      state: "FAILED",
+      safeErrorCode: code,
+    } as const;
+    const failedRun = {
+      ...run,
+      ...failure,
+      version: 4,
+      lastEventSequence: 3,
+    };
+    const failedRoot = { ...root, ...failure };
+    const failedAgent = { ...pinnedNode, ...failure };
+    function receipt(sequence: number, entry?: RunNode): PresentedRunEvent {
+      return {
+        ...event,
+        ref: `evt_failed_${String(sequence)}`,
+        sequence,
+        run: { ...event.run, ...failure, version: 4, lastEventSequence: 3 },
+        runState: "FAILED",
+        messageKind: "STATE",
+        message: undefined,
+        type: entry ? "NODE_STATE_CHANGED" : "RUN_STATE_CHANGED",
+        nodeState: entry?.state,
+        nodeRef: entry?.ref,
+        node: entry,
+        execution: entry
+          ? {
+              ...required(event.execution),
+              nodeRef: entry.ref,
+              attempt: entry.attempt,
+            }
+          : undefined,
+        summary: fromGateway,
+        displaySummary: fromGateway,
+      };
+    }
+    const agent = receipt(2, failedAgent);
+    const outcome = receipt(3);
+    const items = [receipt(1, failedRoot), agent, outcome];
+    async function chat(
+      events: PresentedRunEvent[],
+      hideHistory = false,
+      debug = false,
+    ) {
+      const app = createSSRApp({
+        render: () =>
+          h(RunActivityDrawer, {
+            run: failedRun,
+            open: true,
+            events,
+            hideHistory,
+            debug,
+            nodes: [failedRoot, failedAgent],
+            artifacts: [],
+            launchNotice: debug
+              ? undefined
+              : {
+                  runRef: run.ref,
+                  imageFailure: { code, version: 4, attempt: 1 },
+                  text,
+                },
+          }),
+      });
+      return renderToString(app.use(i18n));
+    }
+    if (code === "RUNTIME_RECIPE_REFRESH_FAILED") {
+      expect(text).toContain("Запуск остановлен");
+      expect(text).toContain("проверить сборку и допуск образа");
+      expect(text).not.toContain("Повторите запуск");
+    } else {
+      expect(text).toContain("Повторите запуск");
+      expect(text).toContain("обратитесь к администратору");
+    }
+    expect((await chat(items, true)).split(text)).toHaveLength(2);
+    expect((await chat([])).split(text)).toHaveLength(2);
+    expect(
+      (await chat([receipt(1, failedRoot), outcome])).split(text),
+    ).toHaveLength(2);
+    expect(
+      (
+        await chat([agent, { ...outcome, displaySummary: `i18n:${code}` }])
+      ).split(text),
+    ).toHaveLength(2);
+    const html = await chat(items);
+    expect(html.split(text)).toHaveLength(2);
+    expect(html).toContain(failedAgent.displayName);
+    expect(html).not.toContain("run-transcript__launch-notice");
+    expect(html).not.toContain(fromGateway);
+    const debug = await chat(items, false, true);
+    expect(
+      debug.split("</article>").filter((block) => block.includes(fromGateway)),
+    ).toHaveLength(3);
+    expect(
+      (await chat([agent, receipt(4, { ...failedRoot, attempt: 2 })])).split(
+        text,
+      ),
+    ).toHaveLength(3);
+    expect(
+      await chat([
+        agent,
+        {
+          ...outcome,
+          summary: "Другая ошибка",
+          displaySummary: "Другая ошибка",
+        },
+      ]),
+    ).toContain("Другая ошибка");
+    expect(
+      await chat([{ ...agent, run: { ...agent.run, version: 3 } }]),
+    ).toContain("run-transcript__launch-notice");
+    const otherFailure = receipt(4, {
+      ...failedRoot,
+      safeErrorCode: "RUNTIME_INPUT_INVALID",
+    });
+    expect(await chat([agent, otherFailure])).toContain(fromGateway);
+  });
+  const request: PresentedRunEvent = {
+    ...event,
+    type: "TURN_STARTED",
+    messageKind: "USER_MESSAGE",
+    actor: {
+      kind: "USER",
+      ref: run.initiator.ref,
+      name: run.initiator.displayName,
+    },
+    message: {
+      ...required(event.message),
+      ref: required(root.turnRef),
+      phase: "USER",
+      text: "Сверь три документа",
+    },
+  };
+  const attached: Run = { ...run, inputAttachmentSetRef: "aset_files" };
+  it.each([run, attached])(
+    "не сдвигает время отправки на момент старта исполнителя после очереди",
+    (source) => {
+      const queued = { ...source, createdAt: "2026-08-28T07:59:16Z" };
+      const started = { ...request, occurredAt: "2026-08-28T08:00:00Z" };
+      for (const events of [[], [started]]) {
+        const [item] = buildRunActivityItems(queued, [root], events);
+        expect(item?.occurredAt).toBe(queued.createdAt);
+      }
+      const other = {
+        ...started,
+        execution: { ...required(started.execution), turnRef: "trn_review" },
+        message: { ...required(started.message), ref: "trn_review" },
+      };
+      expect(
+        buildRunActivityItems(queued, [root], [other])[0]?.occurredAt,
+      ).toBe(started.occurredAt);
+    },
+  );
+
+  it("закрепляет файлы за исходным ходом и не повторяет их после согласования или в дочерней сессии", () => {
+    const execution = required(request.execution);
+    const message = required(request.message);
+    const variants: PresentedRunEvent[] = [
+      {
+        ...request,
+        execution: { ...execution, turnRef: "trn_review", turnNumber: 2 },
+        message: { ...message, ref: "trn_review" },
+      },
+      { ...request, execution: { ...execution, runRef: "run_child" } },
+      { ...request, execution: { ...execution, sessionRef: "ses_child" } },
+      { ...request, message: { ...message, ref: "msg_unknown" } },
+      {
+        ...request,
+        actor: { kind: "AGENT", ref: "agt_other", name: "Сотрудник" },
+      },
+    ];
+    for (const variant of variants) {
+      expect(
+        buildRunActivityItems(attached, [root], [variant])[0]?.inputFiles,
+      ).toBeUndefined();
+    }
+    const items = buildRunActivityItems(
+      attached,
+      [root, pinnedNode],
+      [
+        request,
+        {
+          ...request,
+          ref: "evt_revision",
+          sequence: 2,
+          message: { ...message, revision: 2 },
+        },
+        { ...required(variants[0]), ref: "evt_review", sequence: 3 },
+      ],
+      run.inputSummary,
+    );
+    expect(items.filter((item) => item.inputFiles)).toMatchObject([
+      {
+        revision: 2,
+        inputFiles: {
+          attachmentSetRef: "aset_files",
+          purpose: ["RUN_INPUT", "SESSION_TURN"],
+        },
+      },
+    ]);
+    expect(
+      buildRunActivityItems(run, [root], [request])[0]?.inputFiles,
+    ).toBeUndefined();
+    expect(
+      buildRunActivityItems(attached, [root], [], run.inputSummary)[0]
+        ?.inputFiles?.attachmentSetRef,
+    ).toBe("aset_files");
+  });
+
+  it("показывает принятое продолжение без вложений до старта исполнителя и заменяет его событием хода", () => {
+    const accepted = {
+      ...run,
+      inputSummary: "Сравни две суммы",
+      target: { ...run.target, type: "AGENT" as const },
+      state: "QUEUED" as const,
+    };
+    const pending = buildRunActivityItems(accepted, [root], []);
+    expect(pending).toMatchObject([
+      {
+        kind: "initiator",
+        summary: "Сравни две суммы",
+        inputSessionRef: run.sessionRef,
+      },
+    ]);
+    expect(pending[0]?.inputFiles).toBeUndefined();
+    const started = buildRunActivityItems(
+      { ...accepted, state: "RUNNING" },
+      [root],
+      [request],
+    );
+    expect(started.filter((item) => item.kind === "initiator")).toMatchObject([
+      { summary: "Сверь три документа" },
+    ]);
+    expect(
+      buildRunActivityItems(
+        { ...accepted, source: "AGENT_DELEGATION" },
+        [root],
+        [],
+      ),
+    ).toEqual([]);
+    expect(
+      buildRunActivityItems(
+        { ...accepted, rootRunRef: "run_another" },
+        [root],
+        [],
+      ),
+    ).toEqual([]);
+    expect(
+      buildRunActivityItems({ ...accepted, inputSummary: "" }, [root], []),
+    ).toEqual([]);
+  });
+
+  it("открывает файлы запуска и сообщения без текста и не наследует их в продолжении", async () => {
+    const followup = {
+      ...run,
+      ref: "run_followup",
+      rootRunRef: "run_followup",
+    };
+    const followupRoot = {
+      ...root,
+      runRef: followup.ref,
+      turnRef: "trn_followup",
+    };
+    const continuation: PresentedRunEvent = {
+      ...request,
+      ref: "evt_followup",
+      runRef: followup.ref,
+      run: { ...event.run, ref: followup.ref },
+      execution: {
+        ...required(event.execution),
+        runRef: followup.ref,
+        turnRef: followupRoot.turnRef,
+        turnNumber: 2,
+      },
+      message: {
+        ...required(request.message),
+        ref: followupRoot.turnRef,
+        text: "Продолжай",
+      },
+    };
+    const workMessage: WorkMessage = {
+      ref: "msg_files",
+      rootRunRef: run.ref,
+      sequence: 1,
+      version: 1,
+      mine: true,
+      mode: "STEER",
+      authorName: run.initiator.displayName,
+      createdAt: run.createdAt,
+      recipients: [
+        { sessionRef: run.sessionRef, title: run.title, state: "DELIVERED" },
+      ],
+      attachmentSetRef: "aset_work",
+    };
+    const html = await render(
+      [root, pinnedNode],
+      [request],
+      [],
+      undefined,
+      run.inputSummary,
+      attached,
+      [],
+      [{ run: followup, nodes: [followupRoot], events: [continuation] }],
+      [workMessage, workMessage],
+    );
+    expect(html.match(/class="work-message-files" open/g)).toHaveLength(2);
+    expect(html).toContain("Продолжай");
+    expect(
+      buildRunActivityItems(
+        { ...followup, inputAttachmentSetRef: "aset_next" },
+        [followupRoot],
+        [continuation],
+      )[0]?.inputFiles?.attachmentSetRef,
+    ).toBe("aset_next");
+  });
+
   const completedTool: PresentedRunEvent = {
     ...event,
     ref: "evt_tool_completed",
@@ -368,6 +815,31 @@ describe("RunActivityDrawer", () => {
         snapshots,
       );
       expect(html).not.toContain('class="run-transcript__work"');
+    },
+  );
+
+  it.each([1, 2, 3, 4, 5])(
+    "сохраняет один индикатор при %i вызовах и появлении сводки",
+    async (count) => {
+      const calls = Array.from({ length: count }, (_, index) => ({
+        ...completedTool,
+        ref: "evt_call_" + String(index),
+        sequence: 2 + index,
+        toolCall: {
+          ...required(completedTool.toolCall),
+          ref: "call_" + String(index),
+          ...(index === count - 1
+            ? { state: "RUNNING" as const, revision: 1 }
+            : {}),
+        },
+      }));
+      const html = await render([pinnedNode], [event, ...calls]);
+      expect(html.match(/class="run-transcript__work"/g)).toHaveLength(1);
+      const summary = html.match(
+        /<summary[^>]*>[^<]*Вызовы инструментов[\s\S]*?<\/summary>/,
+      )?.[0];
+      if (count < 4) expect(summary).toBeUndefined();
+      else expect(summary).toContain('class="run-transcript__work"');
     },
   );
 
@@ -858,5 +1330,26 @@ describe("RunActivityDrawer", () => {
     expect(html).toContain("result-file__open");
     expect(html).toContain("2 кБ");
     expect(html).toContain("Скачать");
+    // Уведомление о выдаче приходит раньше полного чтения с путём VFS.
+    const delta = { ...artifactEvent, artifact };
+    const exact = { ...artifact, folderPath: "Источники/Поиск" };
+    const directory = await render([node], [delta], [exact]);
+    expect(directory).toContain("Источники");
+    expect(directory).not.toContain("report.md");
+    for (const mismatch of [
+      { digest: "sha256:other" },
+      { runRef: "run_other" },
+      { projectRef: "prj_other" },
+      { currentRevisionRef: "arv_other", scanState: "NOT_SCANNED" as const },
+      { scanState: "QUARANTINED" as const, nextActions: [] },
+    ]) {
+      const updated = await render(
+        [node],
+        [delta],
+        [{ ...exact, ...mismatch }],
+      );
+      expect(updated).not.toContain("Источники");
+      expect(updated).toContain("report.md");
+    }
   });
 });

@@ -72,53 +72,60 @@ export function createAttachmentSetDraftStore(options: {
         throw new Error("AttachmentSet purpose requires a Project context");
       return;
     }
-    if (!attachmentSet && desiredReferences.length)
-      attachmentSet = await createAttachmentDraft(
-        projectRef,
-        purpose,
-        controller.signal,
-      );
-    if (generationAtStart !== generation || !attachmentSet) return;
+    // Пока сервер принимает одну ревизию, следующая загрузка может уже завершиться.
+    const target = desiredReferences;
     if (
-      attachmentSet.state === "FINALIZED" &&
-      (references.length !== desiredReferences.length ||
-        references.some(
-          (reference, index) => reference !== desiredReferences[index],
-        ))
+      target.length &&
+      (!attachmentSet ||
+        (attachmentSet.state === "FINALIZED" &&
+          (references.length !== target.length ||
+            references.some((ref, i) => ref !== target[i]))))
     ) {
-      attachmentSet = await createAttachmentDraft(
+      const draft = await createAttachmentDraft(
         projectRef,
         purpose,
         controller.signal,
       );
+      if (generationAtStart !== generation) return;
+      attachmentSet = draft;
       references = [];
     }
+    if (!attachmentSet || attachmentSet.state === "FINALIZED") {
+      if (!target.length) {
+        attachmentSet = undefined;
+        references = [];
+      }
+      return;
+    }
 
-    const desired = new Set(desiredReferences);
-    const removals = references.filter((reference) => !desired.has(reference));
+    // Сохраняем самый длинный префикс выбранных файлов в их исходном порядке.
+    // Файл, загруженный раньше соседа, может оказаться в середине этого списка.
+    let prefix = 0;
+    const removals: string[] = [];
+    for (const reference of references) {
+      if (reference === target[prefix]) prefix++;
+      else removals.push(reference);
+    }
     for (const batch of attachmentMutationBatches(removals)) {
-      attachmentSet = await removeAttachmentItems(
+      const updated = await removeAttachmentItems(
         attachmentSet,
         batch,
         controller.signal,
       );
-      references = references.filter((reference) => !batch.includes(reference));
       if (generationAtStart !== generation) return;
+      attachmentSet = updated;
+      references = references.filter((reference) => !batch.includes(reference));
     }
-
-    const current = new Set(references);
-    const additions = desiredReferences.filter(
-      (reference) => !current.has(reference),
-    );
-    for (const batch of attachmentMutationBatches(additions)) {
-      attachmentSet = await addAttachmentItems(
+    for (const batch of attachmentMutationBatches(target.slice(prefix))) {
+      const updated = await addAttachmentItems(
         attachmentSet,
         batch,
         references.length,
         controller.signal,
       );
-      references.push(...batch);
       if (generationAtStart !== generation) return;
+      attachmentSet = updated;
+      references.push(...batch);
     }
   }
 
@@ -153,7 +160,10 @@ export function createAttachmentSetDraftStore(options: {
   }
 
   async function finalize(): Promise<string | undefined> {
+    const generationAtStart = generation;
+    const signal = controller.signal;
     await schedule();
+    signal.throwIfAborted();
     if (error) throw operationError(error);
     if (!desiredReferences.length) return undefined;
     if (
@@ -169,18 +179,19 @@ export function createAttachmentSetDraftStore(options: {
     busy = true;
     changed();
     try {
-      attachmentSet = await finalizeAttachmentDraft(
-        attachmentSet,
-        controller.signal,
-      );
+      const finalized = await finalizeAttachmentDraft(attachmentSet, signal);
+      signal.throwIfAborted();
+      attachmentSet = finalized;
       return attachmentSet.ref;
     } catch (cause) {
-      error = cause;
+      if (generationAtStart === generation) error = cause;
       throw cause;
     } finally {
-      pending = Math.max(0, pending - 1);
-      busy = pending > 0;
-      changed();
+      if (generationAtStart === generation) {
+        pending = Math.max(0, pending - 1);
+        busy = pending > 0;
+        changed();
+      }
     }
   }
 

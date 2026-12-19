@@ -92,6 +92,10 @@ func testRetryTargetKindAuthority(t *testing.T, ctx context.Context, repository 
 	stale.Mutation.ExpectedVersion = &oldVersion
 	denied(stale)
 	launchBinding := bind("retry-launch", permission, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: kind, ResourceRef: target.Ref, ProjectRef: project.Ref})
+	available, err := service.GetRun(ctx, reader, run.Ref)
+	if err != nil || !contains(available.NextActions, "RETRY") {
+		t.Fatal("current target launch permission did not expose a safe retry", err)
+	}
 	accepted, err := service.Execute(ctx, retry)
 	if err != nil || accepted.Run == nil {
 		t.Fatalf("authorized retry: %v", err)

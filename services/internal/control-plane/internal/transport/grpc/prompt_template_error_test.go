@@ -1,13 +1,41 @@
 package grpc
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	promptservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/prompt"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// TestInitialInstructionError keeps author diagnostics separate from ordinary failures and cancellation.
+// TestInitialInstructionError отделяет ошибки шаблона автора от прочих отказов и отмены.
+func TestInitialInstructionError(t *testing.T) {
+	diagnostics := promptservice.Validate("QA\n{{.missing_in_qa193}}\n{{task_message}}", promptservice.Catalog())
+	if len(diagnostics) != 1 {
+		t.Fatal("expected one unknown variable")
+	}
+	rejected := &promptservice.InstructionError{Diagnostic: diagnostics[0]}
+	if !errors.Is(rejected, errs.ErrInvalid) || strings.Contains(rejected.Error(), "missing_in_qa193") {
+		t.Fatal("unexpected public command error")
+	}
+	mapped := status.Convert(initialInstructionError(rejected))
+	if mapped.Code() != codes.InvalidArgument || len(mapped.Details()) != 1 {
+		t.Fatal("expected one typed detail")
+	}
+	item := mapped.Details()[0].(*controlplanev1.PromptTemplateErrorDetail).GetDiagnostics()[0]
+	if item.GetLine() != 2 || item.GetVariableName() != "missing_in_qa193" || item.GetCode() != "PROMPT_TEMPLATE_VARIABLE_UNKNOWN" {
+		t.Fatalf("unexpected position or code: %v", item)
+	}
+	if status.Code(initialInstructionError(errors.Join(context.Canceled, rejected))) != codes.Canceled || len(status.Convert(initialInstructionError(errs.ErrInvalid)).Details()) != 0 {
+		t.Fatal("non-template failure must retain original mapping")
+	}
+}
 
 // TestPromptTemplateErrorCarriesOnlyTypedDiagnostics checks invalid templates retain the fixed
 // InvalidArgument message and one typed detail with exact diagnostic code, variable and source

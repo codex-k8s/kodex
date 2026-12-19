@@ -59,6 +59,8 @@ const target = computed<PromptTarget | undefined>(() => {
   if (
     !scope ||
     !item ||
+    scope.targetKind !== kind.value ||
+    item.projectRef !== props.projectRef ||
     item.ref !== scope.targetRef ||
     (scope.targetKind === "WORKFLOW_STAGE" && !stage.value)
   )
@@ -80,7 +82,7 @@ const target = computed<PromptTarget | undefined>(() => {
 watch(
   () => [props.modelValue, target.value],
   () => emit("valid", !props.modelValue || !!target.value),
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 watch(
   () =>
@@ -170,6 +172,7 @@ function selectStage(event: Event): void {
   if (
     props.disabled ||
     !props.modelValue ||
+    props.modelValue.targetKind !== kind.value ||
     !(event.target instanceof HTMLSelectElement)
   )
     return;
@@ -188,6 +191,7 @@ function selectTemplateKind(event: Event): void {
   if (
     props.disabled ||
     !props.modelValue ||
+    props.modelValue.targetKind !== kind.value ||
     !(event.target instanceof HTMLSelectElement)
   )
     return;
@@ -235,7 +239,12 @@ function selectTemplateKind(event: Event): void {
         :trigger-label="t('promptContext.scope')"
         @update:model-value="selectTarget"
       />
-      <label v-if="workflow && modelValue?.targetKind === 'WORKFLOW_STAGE'"
+      <label
+        v-if="
+          kind === 'WORKFLOW_STAGE' &&
+          workflow &&
+          modelValue?.targetKind === kind
+        "
         >{{ t("promptContext.stage")
         }}<select
           :id="`${fieldPrefix}-stage`"
@@ -250,7 +259,7 @@ function selectTemplateKind(event: Event): void {
           </option>
         </select></label
       >
-      <label v-if="modelValue"
+      <label v-if="modelValue?.targetKind === kind"
         >{{ t("promptContext.kind")
         }}<select
           :id="`${fieldPrefix}-template-kind`"
@@ -268,7 +277,12 @@ function selectTemplateKind(event: Event): void {
         </select></label
       >
       <ProblemNotice v-if="problem" :problem="problem" />
-      <p v-if="modelValue?.templateKind === 'CONTINUATION'">
+      <p
+        v-if="
+          modelValue?.targetKind === kind &&
+          modelValue.templateKind === 'CONTINUATION'
+        "
+      >
         {{ t("promptContext.continuationHint") }}
       </p>
     </template>
@@ -280,13 +294,14 @@ function selectTemplateKind(event: Event): void {
       }"
     >
       <div class="prompt-scope-fields__editor">
-        <slot name="editor" />
+        <slot name="editor" :target="target" />
       </div>
       <aside
         v-if="target && modelValue?.templateKind !== 'CONTINUATION'"
         class="prompt-scope-fields__variables"
       >
         <PromptTargetPreview
+          instruction-template
           :target="target"
           :template="template"
           :disabled="busy"

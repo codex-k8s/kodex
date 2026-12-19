@@ -2,12 +2,14 @@
 import { Check, Copy } from "@lucide/vue";
 import { onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import type { PromptTemplatePreview } from "@/shared/api/generated/openapi/types.gen";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 const props = defineProps<{ preview: PromptTemplatePreview }>();
 const { t } = useI18n();
+const problemMessage = useProblemMessage();
 const copiedSectionIndex = ref<number | null>(null);
 const copyingSectionIndex = ref<number | null>(null);
 const copyProblem = ref<AppProblem>();
@@ -52,7 +54,16 @@ async function copySection(index: number): Promise<void> {
   <div class="prompt-context-details">
     <ul v-if="preview.diagnostics.length" role="status">
       <li v-for="(diagnostic, index) in preview.diagnostics" :key="index">
-        <code>{{ diagnostic.code }}</code> {{ diagnostic.message }}
+        {{
+          problemMessage(
+            diagnostic.code,
+            "errors.PROMPT_TEMPLATE_INVALID",
+            "templateAvailability",
+          )
+        }}
+        <code v-if="diagnostic.variableName">{{
+          diagnostic.variableName
+        }}</code>
         <span v-if="diagnostic.line > 0"
           >({{ diagnostic.line }}:{{ diagnostic.column }})</span
         >
@@ -125,7 +136,7 @@ async function copySection(index: number): Promise<void> {
             >
               <code>{{ section.content }}</code>
             </button>
-            <SafeMarkdown v-else :content="section.content" />
+            <SafeMarkdown v-else :content="section.content" literal preview />
           </div>
         </li>
       </ol>

@@ -2,6 +2,9 @@ package grpc
 
 import (
 	"context"
+	"reflect"
+
+	"google.golang.org/protobuf/proto"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
@@ -102,7 +105,8 @@ func (server *Server) ListTemplateVariables(ctx context.Context, request *contro
 			filter.TemplateContext = &query.TemplateVariableContext{AgentRef: request.GetAgentRef(), RuntimeRevisionRef: request.GetRuntimeRevisionRef(),
 				TargetKind: request.GetTargetKind(), TargetRef: request.GetTargetRef(), ExpectedContextDigest: request.GetExpectedContextDigest(), Preview: castPromptPreviewContext(request.GetContext())}
 		}
-		result, err := server.service.ListPromptContextVariables(ctx, p, filter)
+		localized := value.WithPresentationLocale(ctx, requestLocale(ctx, p.CallerWorkload))
+		result, err := server.service.ListPromptContextVariables(localized, p, filter)
 		if err != nil {
 			return nil, err
 		}
@@ -244,14 +248,38 @@ func (server *Server) PublishRuntimeEnvironmentVersion(ctx context.Context, requ
 func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPolicyInput) (runtimecontract.RuntimeEnvironmentPolicy, error) {
 	resources := input.GetResources()
 	if overrides := input.GetResourceOverrides(); overrides != nil {
+		if resources != nil && (!proto.Equal(resources.GetWorkspacePackages(), overrides.GetWorkspacePackages()) ||
+			!proto.Equal(resources.GetWorkspacePermissions(), overrides.GetWorkspacePermissions()) ||
+			!proto.Equal(resources.GetWorkspaceCommands(), overrides.GetWorkspaceCommands()) ||
+			!reflect.DeepEqual(resources.ImagePreparationSeconds, overrides.ImagePreparationSeconds) ||
+			!reflect.DeepEqual(resources.PodStartupSeconds, overrides.PodStartupSeconds) || !reflect.DeepEqual(resources.TurnSeconds, overrides.TurnSeconds) ||
+			!reflect.DeepEqual(resources.ImagePullSeconds, overrides.ImagePullSeconds) ||
+			!reflect.DeepEqual(resources.WorkspaceInitSeconds, overrides.WorkspaceInitSeconds) ||
+			!reflect.DeepEqual(resources.ModelRequestSeconds, overrides.ModelRequestSeconds) ||
+			!reflect.DeepEqual(resources.ToolSeconds, overrides.ToolSeconds) ||
+			!reflect.DeepEqual(resources.CommandSeconds, overrides.CommandSeconds) ||
+			!reflect.DeepEqual(resources.StopSeconds, overrides.StopSeconds) ||
+			!reflect.DeepEqual(resources.CheckpointSeconds, overrides.CheckpointSeconds) ||
+			!reflect.DeepEqual(resources.ResultTransferSeconds, overrides.ResultTransferSeconds) ||
+			!reflect.DeepEqual(resources.TerminalReportSeconds, overrides.TerminalReportSeconds)) {
+			return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
+		}
 		resources, _ = resolveEnvironmentResourceOverrides(overrides)
 	}
 	if resources == nil {
 		return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
 	}
+	workspacePermissions, validPermissions := runtimepolicywire.WorkspacePermissionsFromProto(resources.GetWorkspacePermissions())
+	if !validPermissions {
+		return runtimecontract.RuntimeEnvironmentPolicy{}, errs.ErrInvalid
+	}
+	var workspaceCommands *runtimecontract.RuntimeWorkspaceCommands
+	if commands := resources.GetWorkspaceCommands(); commands != nil {
+		workspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: commands.GetMode(), DeniedCommands: append([]string(nil), commands.GetDeniedCommands()...)}
+	}
 	var workspaceLimits *runtimecontract.RuntimeWorkspaceLimits
 	if limits := resources.GetWorkspaceLimits(); limits != nil {
-		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles()}
+		workspaceLimits = &runtimecontract.RuntimeWorkspaceLimits{MaxBytes: limits.GetMaxBytes(), MaxFiles: limits.GetMaxFiles(), ResultCount: limits.GetResultCount(), ResultFileBytes: limits.GetResultFileBytes(), ResultTotalBytes: limits.GetResultTotalBytes(), ResultExtensions: limits.GetResultExtensions()}
 	}
 	volumes := make([]runtimecontract.RuntimeVolume, 0, len(input.GetVolumes()))
 	for _, volume := range input.GetVolumes() {
@@ -261,7 +289,7 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	for _, destination := range input.GetNetworkDestinations() {
 		destinations = append(destinations, runtimepolicywire.NetworkDestinationFromProto(destination))
 	}
-	webAccess := runtimecontract.RuntimeWebAccess{Mode: domainRuntimeWebAccessMode(input.GetWebAccess().GetMode())}
+	webAccess := runtimecontract.RuntimeWebAccess{ExcludedDomains: append([]string(nil), input.GetWebAccess().GetExcludedDomains()...), Mode: domainRuntimeWebAccessMode(input.GetWebAccess().GetMode())}
 	for _, rule := range input.GetWebAccess().GetRules() {
 		webAccess.Rules = append(webAccess.Rules, runtimecontract.RuntimeWebAccessRule{
 			DomainPattern: rule.GetDomainPattern(), Protocol: rule.GetProtocol(), Port: rule.GetPort(), HTTPMethods: append([]string(nil), rule.GetHttpMethods()...),
@@ -270,7 +298,19 @@ func domainRuntimeEnvironmentPolicy(input *controlplanev1.RuntimeEnvironmentPoli
 	return runtimecontract.RuntimeEnvironmentPolicyFromInput(runtimecontract.RuntimeEnvironmentPolicyInput{
 		ManagedWorkspace: input.GetManagedWorkspace(),
 		Resources: runtimecontract.RuntimeResourcePolicy{
-			WorkspaceLimits: workspaceLimits,
+			ImagePreparationSeconds: resources.ImagePreparationSeconds, PodStartupSeconds: resources.PodStartupSeconds, TurnSeconds: resources.TurnSeconds,
+			ImagePullSeconds:      resources.ImagePullSeconds,
+			WorkspaceInitSeconds:  resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:   resources.ModelRequestSeconds,
+			ToolSeconds:           resources.ToolSeconds,
+			CommandSeconds:        resources.CommandSeconds,
+			StopSeconds:           resources.StopSeconds,
+			CheckpointSeconds:     resources.CheckpointSeconds,
+			ResultTransferSeconds: resources.ResultTransferSeconds,
+			TerminalReportSeconds: resources.TerminalReportSeconds,
+			WorkspacePackages:     runtimepolicywire.WorkspacePackagesFromProto(resources.GetWorkspacePackages()),
+			WorkspacePermissions:  workspacePermissions,
+			WorkspaceLimits:       workspaceLimits, WorkspaceCommands: workspaceCommands,
 			CPURequestMilli: resources.GetCpuRequestMilli(), CPULimitMilli: resources.GetCpuLimitMilli(),
 			MemoryRequestMiB: resources.GetMemoryRequestMib(), MemoryLimitMiB: resources.GetMemoryLimitMib(),
 			EphemeralStorageRequestMiB: resources.GetEphemeralStorageRequestMib(),
@@ -295,6 +335,16 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 		return fallback
 	}
 	resources := &controlplanev1.RuntimeResourcePolicy{
+		ImagePreparationSeconds: input.ImagePreparationSeconds, PodStartupSeconds: input.PodStartupSeconds, TurnSeconds: input.TurnSeconds,
+		ImagePullSeconds:           input.ImagePullSeconds,
+		WorkspaceInitSeconds:       input.WorkspaceInitSeconds,
+		ModelRequestSeconds:        input.ModelRequestSeconds,
+		ToolSeconds:                input.ToolSeconds,
+		CommandSeconds:             input.CommandSeconds,
+		StopSeconds:                input.StopSeconds,
+		CheckpointSeconds:          input.CheckpointSeconds,
+		ResultTransferSeconds:      input.ResultTransferSeconds,
+		TerminalReportSeconds:      input.TerminalReportSeconds,
 		CpuRequestMilli:            resolve("cpuRequestMilli", input.CpuRequestMilli, defaults.CPURequestMilli),
 		CpuLimitMilli:              resolve("cpuLimitMilli", input.CpuLimitMilli, defaults.CPULimitMilli),
 		MemoryRequestMib:           resolve("memoryRequestMib", input.MemoryRequestMib, defaults.MemoryRequestMiB),
@@ -302,6 +352,9 @@ func resolveEnvironmentResourceOverrides(input *controlplanev1.RuntimeResourcePo
 		EphemeralStorageRequestMib: resolve("ephemeralStorageRequestMib", input.EphemeralStorageRequestMib, defaults.EphemeralStorageRequestMiB),
 		EphemeralStorageLimitMib:   resolve("ephemeralStorageLimitMib", input.EphemeralStorageLimitMib, defaults.EphemeralStorageLimitMiB),
 		WorkspaceLimits:            input.WorkspaceLimits,
+		WorkspacePackages:          input.WorkspacePackages,
+		WorkspacePermissions:       input.WorkspacePermissions,
+		WorkspaceCommands:          input.WorkspaceCommands,
 	}
 	return resources, defaulted
 }
@@ -320,6 +373,8 @@ func domainRuntimeWebAccessMode(value controlplanev1.RuntimeWebAccessMode) strin
 		return runtimecontract.RuntimeWebAccessAllowlistFull
 	case controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC:
 		return runtimecontract.RuntimeWebAccessFullPublic
+	case controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY:
+		return runtimecontract.RuntimeWebAccessPublicReadOnly
 	default:
 		return ""
 	}

@@ -89,3 +89,27 @@ func TestPersonalProbeFiniteAdmissionKeepsOriginalAndFreshMinimum(t *testing.T) 
 		}
 	}
 }
+
+// TestPersonalOperationExpiryBeforeTimer checks the exact lease boundary without waiting
+// for the scheduler to publish cancellation through the derived context.
+// TestPersonalOperationExpiryBeforeTimer проверяет точную границу аренды до того, как
+// планировщик доставит отмену во вложенный контекст.
+func TestPersonalOperationExpiryBeforeTimer(t *testing.T) {
+	deadline := time.Now().Add(time.Minute)
+	parent, stop := context.WithDeadline(t.Context(), deadline)
+	defer stop()
+	operation, cancel := context.WithDeadline(parent, deadline.Add(time.Minute))
+	defer cancel()
+	if err := personalOperationError(operation, deadline.Add(-time.Nanosecond)); err != nil {
+		t.Fatal("live lease rejected", err)
+	}
+	for _, now := range []time.Time{deadline, deadline.Add(time.Nanosecond)} {
+		if operation.Err() != nil || personalOperationError(operation, now) != context.DeadlineExceeded {
+			t.Fatal("expired parent lease accepted before timer cancellation")
+		}
+	}
+	cancel()
+	if personalOperationError(operation, deadline.Add(-time.Second)) != context.Canceled {
+		t.Fatal("explicit cancellation ignored")
+	}
+}

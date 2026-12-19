@@ -8,6 +8,7 @@ import (
 	"net/url"
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/managedworkspace"
 )
 
@@ -48,4 +49,15 @@ func (proxy *MCPProxy) QuiesceWorkspace(ctx context.Context) error {
 		return nil
 	}
 	return proxy.workspace.Close(ctx)
+}
+
+// PrepareSessionDelivery publishes files only through the already initialized local tool handler.
+// A missing workspace cannot acknowledge an attachment by merely recording its path.
+// PrepareSessionDelivery использует действующий обработчик инструментов рабочего каталога.
+// В отсутствие каталога одна запись пути не позволяет подтвердить доставку файла.
+func (proxy *MCPProxy) PrepareSessionDelivery(ctx context.Context, intent runtimecontract.SessionDeliveryIntent) (string, error) {
+	if proxy.workspace == nil || proxy.files == nil {
+		return "ATTACHMENT_UNAVAILABLE", nil
+	}
+	return proxy.workspace.PrepareSessionDelivery(ctx, intent, proxy.files.AuthorizeSessionDelivery, proxy.files.OpenDeliveryArtifact)
 }

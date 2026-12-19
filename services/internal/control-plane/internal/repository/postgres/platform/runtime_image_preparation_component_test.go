@@ -30,6 +30,12 @@ var expireImagePreparationFixtureClaim string
 //go:embed testdata/sql/runtime_image_preparation_expire_budget.sql
 var expireImagePreparationFixtureBudget string
 
+// pauseImagePreparationFixtureTime places a suspended fixture in the past with a known active time remaining.
+// pauseImagePreparationFixtureTime переносит остановленную тестовую подготовку в прошлое с известным остатком времени.
+//
+//go:embed testdata/sql/runtime_image_preparation_pause_time.sql
+var pauseImagePreparationFixtureTime string
+
 // queryImagePreparationPurgeReadback compares the state and digest of an exact preparation in an isolated database.
 // queryImagePreparationPurgeReadback сверяет состояние и отпечаток точной подготовки в одноразовой базе.
 //
@@ -161,13 +167,22 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	project := execute(command.CreateProject, owner, "project", nil,
 		command.ProjectInput{Name: "Synthetic image preparation", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "image-preparation-agent", "Synthetic employee")
+	configuration, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := int64(1200)
+	policy := runtimecontract.DefaultRuntimeEnvironmentPolicy()
+	policy.Resources.ImagePreparationSeconds = &budget
+	environment := execute(command.CreateRuntimeEnvironment, owner, "long-preparation", nil, command.RuntimeEnvironmentInput{ProjectRef: project.Ref, Name: "Synthetic long preparation", ImageArtifactRef: configuration.Environment.CurrentVersion.Image.ArtifactRef, Policy: policy}).RuntimeEnvironment
+	execute(command.BindAgentRuntimeEnvironment, owner, "long-bind", &agent.Version, command.RuntimeEnvironmentBindingInput{AgentRef: agent.Ref, EnvironmentRef: environment.Ref, VersionRef: environment.CurrentVersion.Ref})
 	launch := func(key string) entity.Run {
 		return *execute(command.LaunchRun, owner, key, nil, command.LaunchRunInput{ProjectRef: project.Ref,
 			Task: "Synthetic image preparation test", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 	}
 	claim := func(key, instance, fence string, observation *runtimecontract.RuntimeImagePreparationObservation) command.Result {
 		payload := command.LeaseInput{WorkloadInstance: instance, Limit: 1,
-			ImagePreparationSupported: true, ImagePreparation: observation, ImagePreparationFence: fence}
+			ImagePreparationSupported: true, ImagePreparationScheduling: true, ImagePreparation: observation, ImagePreparationFence: fence}
 		if observation != nil {
 			payload.PreviousImagePreparationRef = observation.TaskRef
 		}
@@ -179,6 +194,9 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if first.ImagePreparation == nil || first.ImagePreparation.Validate() != nil || len(first.RuntimeItems) != 0 ||
 		first.ImagePreparationFence == "" || !first.ImagePreparationExpiresAt.After(time.Now()) {
 		t.Fatal("expected only an exact preparation with a short report fence")
+	}
+	if first.ImagePreparation.ImagePreparationSeconds != budget || first.ImagePreparation.DeadlineUnix < time.Now().Unix()+budget-10 {
+		t.Fatal("custom preparation budget was ignored")
 	}
 	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, run.Ref)
 	sibling := claim("other-controller", successor, "", nil)
@@ -211,17 +229,19 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if _, err := pool.Exec(ctx, expireImagePreparationFixtureClaim, replaced.TaskRef); err != nil {
 		t.Fatal(err)
 	}
-	recovered := claim("controller-restart", successor, "", nil)
-	if recovered.ImagePreparation == nil || *recovered.ImagePreparation != replaced ||
-		recovered.ImagePreparationFence == replacement.ImagePreparationFence {
-		t.Fatal("restart did not resume the exact physical work with a new reporter")
-	}
+	// После остановки существуют две претендующие реплики и старый отчёт.
+	// Обе используют общий транзакционный путь владельца, без общей памяти контроллера.
+	recovered, winner := racePreparationRecovery(t, ctx, service, worker, replaced, replacement.ImagePreparationFence)
 	ready := runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
 		TaskRef: replaced.TaskRef, TaskAttempt: replaced.TaskAttempt, InputDigest: replaced.InputDigest, ObservedAtUnix: time.Now().Unix(),
 		PodUID: "30000000-0000-4000-8000-000000000001", NodeUID: "30000000-0000-4000-8000-000000000002",
 		NodeName: "replacement.fixture.invalid", RoleImage: replaced.RoleImage, RelayImage: replaced.RelayImage,
 	}}
-	accepted := claim("handoff", successor, recovered.ImagePreparationFence, &ready)
+	if stale := claim("retired-controller", primary, replacement.ImagePreparationFence, &ready); stale.ImagePreparation != nil || len(stale.RuntimeItems) != 0 {
+		t.Fatal("former leader recovered authority with an obsolete fence")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, run.Ref)
+	accepted := claim("handoff", winner, recovered.ImagePreparationFence, &ready)
 	if accepted.ImagePreparation != nil || len(accepted.RuntimeItems) != 1 || stringMap(accepted.RuntimeItems[0], "runRef") != run.Ref ||
 		accepted.RuntimeItems[0]["preparedImages"] != ready {
 		t.Fatal("exact positive observation did not hand off one execution")
@@ -279,10 +299,62 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	}
 	waiting := execute(command.ClaimExecution, worker, "wait-without-capacity", nil, noCapacity)
 	read, err = service.GetRun(ctx, owner, blockedRun.Ref)
-	if err != nil || read.State != "QUEUED" || read.StartedAt != nil || waiting.PreviousImagePreparationRetired {
-		t.Fatal("temporary node pressure retired a preparation before its deadline")
+	if err != nil || read.State != "QUEUED" || read.QueueReason != "WAITING_RESOURCES" || read.StartedAt != nil ||
+		!waiting.PreviousImagePreparationRetired || waiting.ImagePreparation != nil || len(waiting.RuntimeItems) != 0 {
+		t.Fatal("capacity loss did not suspend the exact preparation without granting execution")
 	}
-	expiredWork := *inProgress.ImagePreparation
+	administrator := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
+	paused := *inProgress.ImagePreparation
+	paused.DeadlineUnix = time.Now().Add(-15 * time.Minute).Unix()
+	paused.InputDigest, err = paused.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := json.Marshal(paused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := administrator.Exec(ctx, pauseImagePreparationFixtureTime, paused.TaskRef, paused.DeadlineUnix, string(snapshot)); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("could not advance suspended fixture time", err)
+	}
+	noCapacity.SchedulingCapacity.ObservedAt = time.Now()
+	repeated := execute(command.ClaimExecution, worker, "pressure-remains", nil, noCapacity)
+	queued, err := service.GetRun(ctx, owner, blockedRun.Ref)
+	if err != nil || queued.Version != read.Version || queued.EventSequence != read.EventSequence || !repeated.PreviousImagePreparationRetired {
+		t.Fatal("unchanged resource pressure expired the run or repeated the queue transition", err)
+	}
+	legacy = execute(command.ClaimExecution, worker, "legacy-while-paused", nil, command.LeaseInput{WorkloadInstance: primary, Limit: 1})
+	if len(legacy.RuntimeItems) != 0 {
+		t.Fatal("legacy controller bypassed the suspended preparation")
+	}
+	stale := ready
+	stale.TaskRef, stale.TaskAttempt, stale.InputDigest = paused.TaskRef, paused.TaskAttempt, paused.InputDigest
+	stale.RoleImage, stale.RelayImage = paused.RoleImage, paused.RelayImage
+	stale.ObservedAtUnix = time.Now().Unix()
+	resumed := claim("resumed-successor", successor, inProgress.ImagePreparationFence, &stale)
+	if resumed.ImagePreparation == nil || !resumed.PreviousImagePreparationRetired || len(resumed.RuntimeItems) != 0 ||
+		resumed.ImagePreparation.TaskAttempt != paused.TaskAttempt || resumed.ImagePreparation.TaskRef == paused.TaskRef ||
+		resumed.ImagePreparation.InputDigest == paused.InputDigest || resumed.ImagePreparationFence == inProgress.ImagePreparationFence ||
+		resumed.ImagePreparation.DeadlineUnix < time.Now().Unix()+55 || resumed.ImagePreparation.DeadlineUnix > time.Now().Unix()+65 {
+		t.Fatal("resumption did not preserve the active budget under a new task identity and fence")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, blockedRun.Ref)
+	// Повторное исчезновение ёмкости не расходует попытки смены ноды.
+	for retry := 0; retry < 4; retry++ {
+		noCapacity.PreviousImagePreparationRef = resumed.ImagePreparation.TaskRef
+		noCapacity.SchedulingCapacity.ObservedAt = time.Now()
+		pause := execute(command.ClaimExecution, worker, "suspend-again-"+strconv.Itoa(retry), nil, noCapacity)
+		if !pause.PreviousImagePreparationRetired || len(pause.RuntimeItems) != 0 {
+			t.Fatal("suspended task retained its reporting authority")
+		}
+		resumed = claim("restart-again-"+strconv.Itoa(retry), successor, "", nil)
+		if resumed.ImagePreparation == nil || resumed.ImagePreparation.TaskAttempt != paused.TaskAttempt ||
+			resumed.ImagePreparation.TaskRef == noCapacity.PreviousImagePreparationRef || len(resumed.RuntimeItems) != 0 {
+			t.Fatal("repeated capacity loss consumed a node replacement or admitted a task")
+		}
+	}
+	noCapacity.PreviousImagePreparationRef = resumed.ImagePreparation.TaskRef
+	expiredWork := *resumed.ImagePreparation
 	expiredWork.DeadlineUnix = time.Now().Add(-time.Second).Unix()
 	expiredWork.InputDigest, err = expiredWork.Digest()
 	if err != nil {
@@ -292,7 +364,6 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	administrator := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
 	changed, err := administrator.Exec(ctx, expireImagePreparationFixtureBudget, expiredWork.TaskRef, expiredWork.DeadlineUnix, string(rawWork))
 	if err != nil {
 		t.Fatal(err)
@@ -317,11 +388,101 @@ func TestRuntimeImagePreparationComponent(t *testing.T) {
 	late.TaskRef, late.TaskAttempt, late.InputDigest = expiredWork.TaskRef, expiredWork.TaskAttempt, expiredWork.InputDigest
 	late.ObservedAtUnix = time.Now().Unix()
 	late.RoleImage, late.RelayImage = expiredWork.RoleImage, expiredWork.RelayImage
-	replayed := claim("late-after-expiry", primary, inProgress.ImagePreparationFence, &late)
+	replayed := claim("late-after-expiry", successor, resumed.ImagePreparationFence, &late)
 	unchanged, err := service.GetRun(ctx, owner, blockedRun.Ref)
 	if err != nil || unchanged.Version != read.Version || !replayed.PreviousImagePreparationRetired || len(replayed.RuntimeItems) != 0 {
 		t.Fatal("late image receipt changed the terminal run or created execution authority")
 	}
+
+	schedulerRun := launch("scheduler-blocked")
+	schedulerOffer := claim("scheduler-offer", primary, "", nil)
+	if schedulerOffer.ImagePreparation == nil || schedulerOffer.ImagePreparation.ActiveBudgetSeconds != budget {
+		t.Fatal("missing scheduler-aware offer")
+	}
+	// Проверка заняла последнее место. Без права выдачи аренды её можно довести до квитанции.
+	lastSlot := command.LeaseInput{WorkloadInstance: primary, Limit: 1, ImagePreparationSupported: true, ImagePreparationScheduling: true,
+		PreviousImagePreparationRef: schedulerOffer.ImagePreparation.TaskRef, SchedulingCapacity: &command.RuntimeSchedulingCapacity{
+			ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{CPU: 50, Memory: 128 << 20, Pods: 1}, Nodes: []command.RuntimeNodeCapacity{
+				{CPU: 8000, Memory: 8 << 30, Ephemeral: 20 << 30, Pods: 0, TotalCPU: 8000, TotalMemory: 8 << 30, TotalEphemeral: 20 << 30, TotalPods: 1},
+			}}}
+	continued := execute(command.ClaimExecution, worker, "probe-only-slot", nil, lastSlot)
+	if continued.ImagePreparation == nil || *continued.ImagePreparation != *schedulerOffer.ImagePreparation || len(continued.RuntimeItems) != 0 {
+		t.Fatal("the preparation occupied its own last slot")
+	}
+	unscheduled := runtimecontract.RuntimeImagePreparationObservation{RuntimeImagePreparationReceipt: runtimecontract.RuntimeImagePreparationReceipt{
+		TaskRef: continued.ImagePreparation.TaskRef, TaskAttempt: continued.ImagePreparation.TaskAttempt, InputDigest: continued.ImagePreparation.InputDigest, ObservedAtUnix: time.Now().Unix(),
+	}, Failure: runtimecontract.RuntimeImagePreparationSchedulingBlocked}
+	denied := claim("scheduler-stale", primary, schedulerOffer.ImagePreparationFence, &unscheduled)
+	if denied.ImagePreparation == nil || denied.PreviousImagePreparationRetired {
+		t.Fatal("previous fence suspended the preparation")
+	}
+	// В одном опросе совпадают отказ квоты и потеря свободного места.
+	// Только свежая точная квитанция сохраняет весь бюджет и отсрочку.
+	refusal := lastSlot
+	refusal.ImagePreparationFence, refusal.ImagePreparation = denied.ImagePreparationFence, &unscheduled
+	refusal.SchedulingCapacity = &command.RuntimeSchedulingCapacity{ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{Pods: 1}}
+	waiting = execute(command.ClaimExecution, worker, "scheduler-refused", nil, refusal)
+	read, err = service.GetRun(ctx, owner, schedulerRun.Ref)
+	if err != nil || read.State != "QUEUED" || read.QueueReason != "WAITING_RESOURCES" || !waiting.PreviousImagePreparationRetired || len(waiting.RuntimeItems) != 0 {
+		t.Fatal("scheduler refusal was not suspended")
+	}
+	events, _, _, timingErr := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: schedulerRun.Ref, Limit: 100})
+	if timingErr != nil || len(events) == 0 {
+		t.Fatal("scheduler events unavailable", timingErr)
+	}
+	last := events[len(events)-1].Delta.StageTiming
+	if last == nil || last.PausedSeconds == nil || int64(*last.PausedSeconds) != budget || last.DeadlineAt != nil {
+		t.Fatal("scheduler pause did not retain the active preparation budget")
+	}
+	if immediate := claim("scheduler-backoff", successor, "", nil); immediate.ImagePreparation != nil || len(immediate.RuntimeItems) != 0 {
+		t.Fatal("scheduler retry ignored backoff")
+	}
+	delayed := *continued.ImagePreparation
+	delayed.DeadlineUnix = time.Now().Add(-15 * time.Minute).Unix()
+	delayed.InputDigest, err = delayed.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = json.Marshal(delayed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := administrator.Exec(ctx, pauseImagePreparationFixtureTime, delayed.TaskRef, delayed.DeadlineUnix, string(snapshot)); err != nil || tag.RowsAffected() != 1 {
+		t.Fatal("failed to advance scheduler fixture")
+	}
+
+	// После задержки планировщика квитанции уже нет. Новый опрос без
+	// свободного места не должен подменять остановленные часы дедлайном.
+	pressure := lastSlot
+	pressure.WorkloadInstance = successor
+	pressure.SchedulingCapacity.ObservedAt = time.Now()
+	pressure.SchedulingCapacity.Nodes[0].Pods = 1
+	pressure.SchedulingCapacity.Nodes[0].Memory = 0
+	pausedAgain := execute(command.ClaimExecution, worker, "pressure-after-scheduler-refusal", nil, pressure)
+	if pausedAgain.ImagePreparation != nil || len(pausedAgain.RuntimeItems) != 0 || !pausedAgain.PreviousImagePreparationRetired {
+		t.Fatal("fresh pressure revived a suspended preparation")
+	}
+	afterPressure, err := service.GetRun(ctx, owner, schedulerRun.Ref)
+	if err != nil || afterPressure.EventSequence != read.EventSequence || afterPressure.QueueReason != "WAITING_RESOURCES" {
+		t.Fatal("capacity observation replaced a suspended scheduling budget")
+	}
+	next := claim("scheduler-recovered", successor, "", nil)
+	if next.ImagePreparation == nil || next.ImagePreparation.TaskRef == delayed.TaskRef || next.ImagePreparation.TaskAttempt != delayed.TaskAttempt || next.ImagePreparation.ActiveBudgetSeconds != budget || len(next.RuntimeItems) != 0 {
+		t.Fatal("scheduler wait consumed the active preparation budget")
+	}
+	verifyPreparationHasNoAuthority(t, ctx, service, owner, pool, schedulerRun.Ref)
+	// Отдельный отказ планировщика при достаточной ёмкости также сохраняет бюджет.
+	unscheduled.TaskRef, unscheduled.InputDigest = next.ImagePreparation.TaskRef, next.ImagePreparation.InputDigest
+	unscheduled.ObservedAtUnix = time.Now().Unix()
+	blocked := claim("scheduler-refused-alone", successor, next.ImagePreparationFence, &unscheduled)
+	if !blocked.PreviousImagePreparationRetired || blocked.ImagePreparation != nil || len(blocked.RuntimeItems) != 0 {
+		t.Fatal("a scheduling refusal without capacity pressure was ignored")
+	}
+	read, err = service.GetRun(ctx, owner, schedulerRun.Ref)
+	if err != nil || read.State != "QUEUED" || read.QueueReason != "WAITING_RESOURCES" || read.StartedAt != nil {
+		t.Fatal("scheduler refusal did not pause the resumed run", err)
+	}
+	execute(command.CancelRun, owner, "cancel-scheduler-fixture", &read.Version, command.RunCommandInput{RunRef: schedulerRun.Ref})
 
 	t.Run("project purge removes its preparation and preserves another project", func(t *testing.T) {
 		prepareProject := func(key, instance string) (*entity.Project, runtimecontract.RuntimeImagePreparationWork) {
@@ -410,8 +571,62 @@ func verifyPreparationHasNoAuthority(t *testing.T, ctx context.Context, service 
 	}
 	for _, event := range events {
 		if event.Delta.Run != nil && event.Delta.Run.QueueReason == "PREPARING_IMAGES" {
+			timing := event.Delta.StageTiming
+			if timing == nil || timing.Stage != "IMAGE_PREPARATION" || timing.DeadlineAt == nil || timing.PausedSeconds != nil {
+				t.Fatal("active preparation deadline missing from durable event")
+			}
 			return
 		}
 	}
 	t.Fatal("preparation not present in the durable realtime delta")
+}
+
+// racePreparationRecovery sends simultaneous machine commands after the former reporting claim
+// expires. Exactly one replica may receive the original immutable preparation with a fresh fence.
+// racePreparationRecovery одновременно отправляет машинные команды после истечения права отчёта.
+// Только одна реплика может получить исходную неизменяемую подготовку с новым барьером.
+func racePreparationRecovery(t *testing.T, ctx context.Context, service *serviceplatform.Service, worker value.Principal,
+	work runtimecontract.RuntimeImagePreparationWork, oldFence string) (command.Result, string) {
+	t.Helper()
+	// attempt carries one independent result without calling testing.Fatal from a worker goroutine.
+	// attempt передаёт независимый результат без вызова testing.Fatal из фонового обработчика.
+	type attempt struct {
+		instance string
+		result   command.Result
+		err      error
+	}
+	start := make(chan struct{})
+	out := make(chan attempt, 2)
+	for _, instance := range []string{"recovery-replica-a", "recovery-replica-b"} {
+		go func() {
+			<-start
+			payload := command.LeaseInput{WorkloadInstance: instance, Limit: 1, ImagePreparationSupported: true,
+				ImagePreparationScheduling: true, SchedulingCapacity: &command.RuntimeSchedulingCapacity{
+					ObservedAt: time.Now(), Overhead: command.RuntimeNodeCapacity{CPU: 50, Memory: 128 << 20, Pods: 1},
+					Nodes: []command.RuntimeNodeCapacity{{CPU: 8000, Memory: 8 << 30, Ephemeral: 20 << 30, Pods: 1,
+						TotalCPU: 8000, TotalMemory: 8 << 30, TotalEphemeral: 20 << 30, TotalPods: 1}}}}
+			result, err := service.Execute(ctx, command.Command{Kind: command.ClaimExecution, Principal: worker,
+				Mutation: value.Mutation{IdempotencyKey: "image-preparation-" + instance}, Payload: payload})
+			out <- attempt{instance, result, err}
+		}()
+	}
+	close(start)
+	var winner attempt
+	for _, reply := range []attempt{<-out, <-out} {
+		if reply.err != nil || len(reply.result.RuntimeItems) != 0 {
+			t.Fatal("concurrent recovery returned a lease or failed", reply.err)
+		}
+		if reply.result.ImagePreparation == nil {
+			continue
+		}
+		if winner.instance != "" || *reply.result.ImagePreparation != work || reply.result.ImagePreparationFence == "" ||
+			reply.result.ImagePreparationFence == oldFence {
+			t.Fatal("reporting authority was duplicated or reused")
+		}
+		winner = reply
+	}
+	if winner.instance == "" {
+		t.Fatal("no replica recovered the pending preparation")
+	}
+	return winner.result, winner.instance
 }

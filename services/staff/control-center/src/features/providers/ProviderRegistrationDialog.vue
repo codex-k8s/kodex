@@ -32,7 +32,7 @@ const emit = defineEmits<{
   export: [registration: ProviderRegistration];
   submit: [registration: ProviderRegistration];
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const formId = useId();
 const issueId = useId();
 const formElement = ref<HTMLFormElement>();
@@ -44,6 +44,7 @@ function emptyModel(initial?: ProviderRegistrationModelDraft) {
     id: initial?.id ?? "",
     contextTokens: initial?.contextTokens ?? "",
     outputTokens: initial?.outputTokens ?? "",
+    imageInput: false,
     reasoningEfforts: [] as string[],
     defaultReasoningEffort: "",
     thinkingBudgetTokens: "" as number | string,
@@ -314,6 +315,11 @@ async function complete(action: "submit" | "export"): Promise<void> {
             />
           </label>
         </div>
+        <label
+          ><input v-model="model.imageInput" type="checkbox" />{{
+            locale.startsWith("ru") ? "Принимает изображения" : "Accepts images"
+          }}</label
+        >
         <fieldset
           v-if="availableEfforts.length"
           class="provider-registration__reasoning"

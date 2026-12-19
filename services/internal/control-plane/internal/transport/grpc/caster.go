@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -369,19 +370,34 @@ func castRuntimeEnvironmentPolicy(value runtimecontract.RuntimeEnvironmentPolicy
 	result := &controlplanev1.RuntimeEnvironmentPolicy{
 		ManagedWorkspace: value.ManagedWorkspace,
 		Resources: &controlplanev1.RuntimeResourcePolicy{
-			CpuRequestMilli: value.Resources.CPURequestMilli, CpuLimitMilli: value.Resources.CPULimitMilli,
+			ImagePreparationSeconds: value.Resources.ImagePreparationSeconds, PodStartupSeconds: value.Resources.PodStartupSeconds, TurnSeconds: value.Resources.TurnSeconds,
+			ImagePullSeconds:      value.Resources.ImagePullSeconds,
+			WorkspaceInitSeconds:  value.Resources.WorkspaceInitSeconds,
+			ModelRequestSeconds:   value.Resources.ModelRequestSeconds,
+			ToolSeconds:           value.Resources.ToolSeconds,
+			CommandSeconds:        value.Resources.CommandSeconds,
+			StopSeconds:           value.Resources.StopSeconds,
+			CheckpointSeconds:     value.Resources.CheckpointSeconds,
+			ResultTransferSeconds: value.Resources.ResultTransferSeconds,
+			TerminalReportSeconds: value.Resources.TerminalReportSeconds,
+			CpuRequestMilli:       value.Resources.CPURequestMilli, CpuLimitMilli: value.Resources.CPULimitMilli,
 			MemoryRequestMib: value.Resources.MemoryRequestMiB, MemoryLimitMib: value.Resources.MemoryLimitMiB,
 			EphemeralStorageRequestMib: value.Resources.EphemeralStorageRequestMiB,
 			EphemeralStorageLimitMib:   value.Resources.EphemeralStorageLimitMiB,
 		}, Network: &controlplanev1.RuntimeNetworkPolicy{DenyByDefault: value.Network.DenyByDefault,
-			WebAccess: &controlplanev1.RuntimeWebAccess{Mode: castRuntimeWebAccessMode(value.Network.WebAccess.Mode)}},
+			WebAccess: &controlplanev1.RuntimeWebAccess{Mode: castRuntimeWebAccessMode(value.Network.WebAccess.Mode), ExcludedDomains: append([]string(nil), value.Network.WebAccess.ExcludedDomains...)}},
 		KubernetesAccess: &controlplanev1.RuntimeKubernetesAccessProfile{
 			Kind: castRuntimeKubernetesAccessKind(value.KubernetesAccess.Kind), Namespace: value.KubernetesAccess.Namespace,
 		}, ResourcesDigest: value.ResourcesDigest, VolumesDigest: value.VolumesDigest,
 		NetworkDigest: value.NetworkDigest, RbacDigest: value.RBACDigest,
 	}
+	result.Resources.WorkspacePackages = runtimepolicywire.WorkspacePackagesToProto(value.Resources.WorkspacePackages)
+	result.Resources.WorkspacePermissions = runtimepolicywire.WorkspacePermissionsToProto(value.Resources.WorkspacePermissions)
+	if commands := value.Resources.WorkspaceCommands; commands != nil {
+		result.Resources.WorkspaceCommands = &controlplanev1.RuntimeWorkspaceCommands{Mode: commands.Mode, DeniedCommands: append([]string(nil), commands.DeniedCommands...)}
+	}
 	if limits := value.Resources.WorkspaceLimits; limits != nil {
-		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles}
+		result.Resources.WorkspaceLimits = &controlplanev1.RuntimeWorkspaceLimits{MaxBytes: limits.MaxBytes, MaxFiles: limits.MaxFiles, ResultCount: limits.ResultCount, ResultFileBytes: limits.ResultFileBytes, ResultTotalBytes: limits.ResultTotalBytes, ResultExtensions: limits.ResultExtensions}
 	}
 	for _, volume := range value.Volumes {
 		result.Volumes = append(result.Volumes, &controlplanev1.RuntimeVolume{
@@ -413,6 +429,8 @@ func castRuntimeWebAccessMode(value string) controlplanev1.RuntimeWebAccessMode 
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_ALLOWLIST_FULL
 	case runtimecontract.RuntimeWebAccessFullPublic:
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_FULL_PUBLIC
+	case runtimecontract.RuntimeWebAccessPublicReadOnly:
+		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_PUBLIC_READ_ONLY
 	default:
 		return controlplanev1.RuntimeWebAccessMode_RUNTIME_WEB_ACCESS_MODE_UNSPECIFIED
 	}
@@ -612,7 +630,7 @@ func castAgent(value entity.Agent) *controlplanev1.Agent {
 		avatar.ArtifactRevision = value.Avatar.ArtifactRevision
 		avatar.ContentPath = value.Avatar.ContentPath
 	}
-	return &controlplanev1.Agent{InstructionBinding: castInstructionBinding(value.InstructionBinding), Ref: value.Ref, Version: value.Version, ProjectRef: value.ProjectRef, RoleDefinitionRef: value.RoleDefinitionRef, RoleDefinitionName: value.RoleDefinitionName, Name: value.Name, Purpose: value.Purpose, RoleDescription: value.RoleDescription, AvatarUrl: value.AvatarURL, Avatar: avatar, State: agentState(value.State), Enabled: value.Enabled, System: value.System, Runtime: &controlplanev1.RuntimeSelection{Ref: value.RuntimeKey, Name: value.RuntimeName, Revision: value.RuntimeRevision, Ready: value.State == "READY", Provider: value.Provider, Model: value.Model}, PublishedInstructions: castInstruction(value.PublishedInstructions), DraftInstructions: castInstruction(value.DraftInstructions), Capabilities: capabilities, IntegrationGrantRefs: value.IntegrationGrantRefs, KnowledgeArtifactRefs: value.KnowledgeArtifactRefs, UpdatedAt: timestamp(value.UpdatedAt), NextActions: nextActions(value.NextActions), CurrentRunRef: value.CurrentRunRef}
+	return &controlplanev1.Agent{FileSizeLimitMib: value.FileSizeLimitMib, InstructionBinding: castInstructionBinding(value.InstructionBinding), Ref: value.Ref, Version: value.Version, ProjectRef: value.ProjectRef, RoleDefinitionRef: value.RoleDefinitionRef, RoleDefinitionName: value.RoleDefinitionName, Name: value.Name, Purpose: value.Purpose, RoleDescription: value.RoleDescription, AvatarUrl: value.AvatarURL, Avatar: avatar, State: agentState(value.State), Enabled: value.Enabled, System: value.System, Runtime: &controlplanev1.RuntimeSelection{Ref: value.RuntimeKey, Name: value.RuntimeName, Revision: value.RuntimeRevision, Ready: value.State == "READY", Provider: value.Provider, Model: value.Model}, PublishedInstructions: castInstruction(value.PublishedInstructions), DraftInstructions: castInstruction(value.DraftInstructions), Capabilities: capabilities, IntegrationGrantRefs: value.IntegrationGrantRefs, KnowledgeArtifactRefs: value.KnowledgeArtifactRefs, UpdatedAt: timestamp(value.UpdatedAt), NextActions: nextActions(value.NextActions), CurrentRunRef: value.CurrentRunRef}
 }
 
 // castWorkflowVersion preserves nil version presence, copies input options and capability lists, derives missing step positions from order and zero step timeouts from workflow timeout, without validating execution readiness.
@@ -744,6 +762,12 @@ func castRunDelta(value *entity.RunDelta) *controlplanev1.RunDelta {
 func castEvent(value entity.RunEvent) *controlplanev1.RunEvent {
 	event := &controlplanev1.RunEvent{Ref: value.Ref, RunRef: value.RunRef, Sequence: value.Sequence, Type: eventType(value.Type), NodeRef: value.NodeRef, EdgeRef: value.EdgeRef, GateRef: value.GateRef, ArtifactRef: value.ArtifactRef, Summary: value.Summary, Progress: value.Progress, RunState: runState(value.RunState), NodeState: nodeState(value.NodeState), OccurredAt: timestamp(value.OccurredAt), GraphRevision: value.GraphRevision, Run: castRunDelta(value.Delta.Run), Actor: &controlplanev1.RunEventActor{Kind: controlplanev1.RunEventActorKind(controlplanev1.RunEventActorKind_value["RUN_EVENT_ACTOR_KIND_"+value.Actor.Kind]), Ref: value.Actor.Ref, Name: value.Actor.Name}, MessageKind: controlplanev1.RunEventMessageKind(controlplanev1.RunEventMessageKind_value["RUN_EVENT_MESSAGE_KIND_"+value.MessageKind])}
 	event.ModelMeasurement = modelmeasurementwire.ToProto(value.Delta.ModelMeasurement)
+	if timing := value.Delta.StageTiming; timing != nil && value.Delta.Execution != nil {
+		event.StageTiming = &controlplanev1.RunStageTiming{Stage: timing.Stage, PausedSeconds: timing.PausedSeconds}
+		if timing.DeadlineAt != nil {
+			event.StageTiming.DeadlineAt = timestamp(*timing.DeadlineAt)
+		}
+	}
 	if cost := value.Delta.ModelCostEstimate; cost != nil {
 		event.ModelCostEstimate = &controlplanev1.ModelCostEstimate{State: cost.State, MeasurementRef: cost.MeasurementRef, Amount: cost.Amount, Currency: cost.Currency}
 	}
@@ -823,7 +847,7 @@ func castGate(value entity.OwnerGate) *controlplanev1.OwnerGate {
 // castArtifact projects authorized artifact lifecycle/scan/source/revision metadata and derives preview availability only from AVAILABLE; it returns no content and performs no new scan.
 // castArtifact отображает авторизованные метаданные жизненного цикла, проверки, источника и ревизии файла, выводя доступность предпросмотра только из AVAILABLE; содержимое не возвращает и новую проверку не выполняет.
 func castArtifact(value entity.Artifact) *controlplanev1.Artifact {
-	return &controlplanev1.Artifact{Ref: value.Ref, Version: value.Version, ProjectRef: value.ProjectRef, RunRef: value.RunRef, SessionRef: value.SessionRef, FileName: value.FileName, MediaType: value.MediaType, SizeBytes: value.SizeBytes, ScanState: scanState(value.ScanState), Source: artifactSource(value.Source), Revision: int32(value.Revision), AgentBindings: value.Bindings, PreviewAvailable: value.PreviewState == "AVAILABLE", CreatedAt: timestamp(value.CreatedAt), NextActions: nextActions(value.NextActions), Digest: value.Digest, LifecycleState: artifactLifecycleState(value.LifecycleState), DeletedAt: optionalTimestamp(value.DeletedAt), PurgeAfter: optionalTimestamp(value.PurgeAfter), CurrentRevisionRef: value.CurrentRevisionRef, CaptureOrigin: kubernetesArtifactCaptureToProto(value.CaptureOrigin)}
+	return &controlplanev1.Artifact{FolderPath: value.FolderPath, Ref: value.Ref, Version: value.Version, ProjectRef: value.ProjectRef, RunRef: value.RunRef, SessionRef: value.SessionRef, FileName: value.FileName, MediaType: value.MediaType, SizeBytes: value.SizeBytes, ScanState: scanState(value.ScanState), Source: artifactSource(value.Source), Revision: int32(value.Revision), AgentBindings: value.Bindings, PreviewAvailable: value.PreviewState == "AVAILABLE", CreatedAt: timestamp(value.CreatedAt), NextActions: nextActions(value.NextActions), Digest: value.Digest, LifecycleState: artifactLifecycleState(value.LifecycleState), DeletedAt: optionalTimestamp(value.DeletedAt), PurgeAfter: optionalTimestamp(value.PurgeAfter), CurrentRevisionRef: value.CurrentRevisionRef, CaptureOrigin: kubernetesArtifactCaptureToProto(value.CaptureOrigin)}
 }
 
 // castArtifactRevision projects one exact historical artifact revision and supplied scan/source/preview metadata, without replacing it with the current artifact or reading content.
@@ -1234,6 +1258,9 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	if update := value.ReleaseUpdate; update != nil {
 		result.ReleaseUpdate = castReleaseUpdate(*update)
 	}
+	if value.FileLimits != nil {
+		result.FileLimits = castFileLimits(*value.FileLimits)
+	}
 	if value.ArtifactScanning != nil {
 		result.ArtifactScanning = castArtifactScanning(*value.ArtifactScanning)
 	}
@@ -1255,16 +1282,17 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	return result
 }
 
-// castRuntimeQueueReason exposes only closed owner reasons while the run is actually queued.
-// Nil preserves optional-field absence in ordinary, running, terminal and historical projections.
-// castRuntimeQueueReason выдаёт только закрытые причины владельца для настоящего QUEUED запуска.
-// nil сохраняет отсутствие optional поля в обычных, running, terminal и исторических проекциях.
+// castRuntimeQueueReason also admits a pending workspace for a queued execution in an active root.
+// castRuntimeQueueReason учитывает ожидание папки исполнителем в уже активном корневом запуске.
 func castRuntimeQueueReason(state, reason string) *string {
+	if state == "RUNNING" && (reason == "SAVING_WORKSPACE" || reason == "RESTORING_WORKSPACE") {
+		return &reason
+	}
 	if state != "QUEUED" {
 		return nil
 	}
 	switch reason {
-	case "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY", "PREPARING_IMAGES":
+	case "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY", "PREPARING_IMAGES", "SAVING_WORKSPACE", "RESTORING_WORKSPACE":
 		return &reason
 	default:
 		return nil

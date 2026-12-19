@@ -11,7 +11,8 @@
 .tab-count {
   display: inline-grid;
   place-items: center;
-  min-width: 20px;
+  /* Счётчик может сменить 0 на 30+ после загрузки без сдвига соседей. */
+  min-width: calc(3ch + 10px);
   height: 20px;
   padding: 0 5px;
   border-radius: 999px;

@@ -1,7 +1,9 @@
 package roleimage
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -181,6 +183,43 @@ func TestCatalogResolveSelectsPinnedEntries(t *testing.T) {
 	} {
 		if _, err := catalog.Resolve(invalid); !errors.Is(err, errs.ErrInvalid) {
 			t.Fatal("unknown selection reached recipe output")
+		}
+	}
+}
+
+// TestBaseDockerfileProjection ensures the preview is bound to the exact manifest, target and
+// source bytes, remains immutable to clients and cannot replace a pinned user stage.
+// TestBaseDockerfileProjection проверяет привязку к манифесту, цели и байтам исходника,
+// неизменность для клиента и невозможность подмены закреплённой пользовательской стадии.
+func TestBaseDockerfileProjection(t *testing.T) {
+	t.Parallel()
+	environment := validEnvironmentWithKey("standard", true, true)
+	source := "FROM scratch AS local-runtime\n"
+	base := BaseDockerfile{ImageDigest: environment.Input.BaseImageDigest, SourceRevision: strings.Repeat("c", 40), DockerfileSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Target: "local-runtime", Dockerfile: source}
+	environment.BaseDockerfile = &base
+	catalog, err := NewCatalog([]Environment{environment})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected := catalog.List()[0]
+	projected.BaseDockerfile.Dockerfile = "altered"
+	if catalog.List()[0].BaseDockerfile.Dockerfile != source || strings.Contains(projected.DockerfileTemplate, "scratch") {
+		t.Fatal("base snapshot altered catalog input")
+	}
+	if _, err := catalog.Resolve(entity.RoleEnvironmentSelection{EnvironmentKey: environment.Key, Dockerfile: source}); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatal("base text accepted as user stage")
+	}
+	for _, mutate := range []func(*BaseDockerfile){
+		func(b *BaseDockerfile) { b.ImageDigest = "sha256:" + strings.Repeat("b", 64) },
+		func(b *BaseDockerfile) { b.SourceRevision = "HEAD" },
+		func(b *BaseDockerfile) { b.Dockerfile += "RUN true\n" },
+		func(b *BaseDockerfile) { b.Target = "full-runtime" },
+	} {
+		altered := base
+		mutate(&altered)
+		environment.BaseDockerfile = &altered
+		if _, err := NewCatalog([]Environment{environment}); err == nil {
+			t.Fatal("accepted mismatched base snapshot")
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,9 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 	var upstreamRequests atomic.Int32
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		upstreamRequests.Add(1)
+		if request.UserAgent() != "KodexBot/0.1 (+https://github.com/codex-k8s/kodex)" {
+			t.Error("public reader must identify the project to the publisher")
+		}
 		if request.Method != http.MethodGet || request.Host != "example.com" || request.RequestURI != requestURI ||
 			request.Header.Get("Authorization") != "" || request.Header.Get("Proxy-Authorization") != "" || request.Header.Get("Cookie") != "" {
 			t.Error("exact GET was changed or exposed credentials")
@@ -39,8 +43,16 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 	upstream.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{upstreamCertificate}}
 	upstream.StartTLS()
 	defer upstream.Close()
+	plainOrigin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamRequests.Add(1)
+		if r.TLS != nil || r.Host != "example.com" || r.Method != http.MethodGet || r.RequestURI != requestURI || r.Header.Get("X-Synthetic") != "" || r.Header.Get("Proxy-Authorization") != "" || r.Header.Get("Accept-Encoding") != "identity" {
+			t.Error("wrong plaintext request")
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer plainOrigin.Close()
 	resolver := &webRedirectResolver{}
-	dialer := discoveryHTTP2Dialer{address: upstream.Listener.Addr().String()}
+	dialer := webOriginDialer{plain: plainOrigin.Listener.Addr().String(), secure: upstream.Listener.Addr().String()}
 	server, err := NewPublicWebReadServer(t.Context(), "127.0.0.1:0", active, resolver, dialer, readyStub(true), newTestMetrics(t), proxyCA)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +81,8 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 		dns, upstream                   int32
 		plain, wrongIdentity, untrusted bool
 	}{
+		{name: "explicit_http", grantURL: "http://example.com" + requestURI, requestURL: signedURL, status: http.StatusOK, dns: 1, upstream: 1},
+		{name: "private_http", grantURL: "http://private.example.org/", requestURL: "https://private.example.org/", status: http.StatusBadGateway, dns: 1},
 		{name: "unauthorized_redirect", grantURL: signedURL, requestURL: signedURL, status: http.StatusForbidden, dns: 1, upstream: 1},
 		{name: "wrong_host", grantURL: signedURL, requestURL: "https://example.org" + requestURI},
 		{name: "expired_connect", grantURL: signedURL, requestURL: signedURL, age: time.Minute},
@@ -112,6 +126,8 @@ func TestRuntimeExactWebReadUsesOneTarget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			request.Header.Set("X-Synthetic", "not-forwarded")
+			request.Header.Set("Accept-Encoding", "identity")
 			response, err := client.Do(request)
 			if response != nil {
 				_ = response.Body.Close()
@@ -187,5 +203,25 @@ func TestExactWebReadRequestChecksInnerEnvelope(t *testing.T) {
 				t.Fatal("inner request disagreed with the signed scope")
 			}
 		})
+	}
+}
+
+// webOriginDialer distinguishes the signed port while keeping all traffic on local fixtures.
+// webOriginDialer различает подписанный порт и оставляет весь трафик на локальных стендах.
+type webOriginDialer struct{ plain, secure string }
+
+// DialContext rejects every address except the synthetic public DNS answer and the two web ports.
+// DialContext отклоняет все адреса кроме тестового публичного ответа DNS и двух веб-портов.
+func (dialer webOriginDialer) DialContext(ctx context.Context, target netip.AddrPort) (net.Conn, error) {
+	if target.Addr().String() != "93.184.216.34" {
+		return nil, net.ErrClosed
+	}
+	switch target.Port() {
+	case 80:
+		return (&net.Dialer{}).DialContext(ctx, "tcp", dialer.plain)
+	case 443:
+		return (&net.Dialer{}).DialContext(ctx, "tcp", dialer.secure)
+	default:
+		return nil, net.ErrClosed
 	}
 }

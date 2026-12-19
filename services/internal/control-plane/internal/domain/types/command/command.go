@@ -7,6 +7,7 @@
 package command
 
 import (
+	"io"
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
@@ -1153,6 +1154,7 @@ type MembershipInput struct {
 // optional выбор плана влияния. Ссылки и SelectedItemRefs остаются вводом для разрешения владельцем,
 // не подтверждениями или grants.
 type AgentInput struct {
+	FileSizeLimitMib                                                                                        *int32
 	PlanRef                                                                                                 string
 	SelectedItemRefs                                                                                        []string
 	InitialCapabilities                                                                                     []string
@@ -1656,11 +1658,13 @@ type AssistantInstructionsInput struct{ Instructions string }
 // необязательные наблюдения о ходе и финансах. Эти наблюдения не дают права захватить работу,
 // согласовать расходы или обойти истёкшую аренду.
 type LeaseInput struct {
+	StageDeadlineAt                   *time.Time `json:",omitempty"`
 	ModelMeasurement                  *runtimecontract.ModelMeasurement
 	ModelInput                        *runtimecontract.ModelInputChunk
 	SchedulingCapacity                *RuntimeSchedulingCapacity
 	ImagePreparation                  *runtimecontract.RuntimeImagePreparationObservation
 	ImagePreparationSupported         bool
+	ImagePreparationScheduling        bool
 	ImagePreparationFence             string
 	PreviousImagePreparationRef       string
 	Financial                         *entity.ProviderFinancialSummary
@@ -1683,6 +1687,19 @@ type ProviderCredentialRefreshInput struct {
 	Generation                                                            int64
 }
 
+// CompletionStream receives files in manifest order and validates the terminal frame and EOF.
+// It belongs to one call and must never be serialized into intent, storage or replay receipts.
+// CompletionStream получает файлы по порядку манифеста и проверяет завершающий кадр и EOF.
+// Поток принадлежит одному вызову и не сериализуется в намерение, хранилище или квитанцию повтора.
+type CompletionStream interface {
+	// WriteArtifact verifies the indexed file while forwarding its bytes to the supplied writer.
+	// WriteArtifact сверяет файл по индексу при передаче байтов в указанный приёмник.
+	WriteArtifact(index int, dst io.Writer) error
+	// Finish accepts only a complete stream with an explicit commit followed by EOF.
+	// Finish принимает только полный поток с явным подтверждением перед EOF.
+	Finish() error
+}
+
 // CompleteExecutionInput reports a fenced execution outcome, usage, archive metadata, and produced
 // artifacts. Worker-reported success and a relative archive path do not establish a terminal
 // transition or host filesystem authority; the owner validates and commits the outcome.
@@ -1697,6 +1714,10 @@ type CompleteExecutionInput struct {
 	Usage                                         entity.TokenUsage
 	Artifacts                                     []CompletedArtifact
 	NativeSession                                 *runtimecontract.NativeSessionCheckpoint
+	Stream                                        CompletionStream `json:"-"`
+	// PublicationRefusal is set only by the owner after verifying the whole stream.
+	// PublicationRefusal назначает только владелец после проверки всего потока.
+	PublicationRefusal string `json:"-"`
 }
 
 // WorkspaceObservationInput carries trusted controller observations, never model-selected storage scope.
@@ -1711,17 +1732,15 @@ type WorkspaceObservationInput struct {
 	Quiescence, UnboundStop                                        []byte
 }
 
-// CompletedArtifact describes bytes or a prepared receipt produced by an execution. The owner must
-// bind the artifact to the execution and verify its preparation and scan evidence before treating it
-// as admitted content.
-// CompletedArtifact описывает содержимое или подготовленную квитанцию материала, созданного
-// исполнением. Владелец связывает материал с исполнением и проверяет подготовку и свидетельства
-// сканирования, прежде чем считать содержимое допущенным.
+// CompletedArtifact binds a streamed file to the ordered manifest. Only the owner can populate
+// Prepared after checking its bytes, scan and exact storage version.
+// CompletedArtifact связывает потоковый файл с упорядоченным манифестом. Только владелец назначает
+// Prepared после проверки содержимого, сканирования и точной версии объекта.
 type CompletedArtifact struct {
+	FolderPath                  string `json:",omitempty"`
 	FileName, MediaType, SHA256 string
 	SizeBytes                   int64
-	Content                     []byte
-	Prepared                    *PreparedArtifact
+	Prepared                    *PreparedArtifact `json:"-"`
 }
 
 // PreparedArtifact records an internal storage object version, content digest, size, and scan and

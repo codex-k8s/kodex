@@ -28,19 +28,22 @@ type roleEnvironmentCatalog struct {
 // roleEnvironmentRecord принимает поля представления и настройки каталога и задаёт точные пары ссылки и дайджеста базы.
 // Флаги доступности и рекомендации разбираются, но не фильтруют список разрешённых баз.
 type roleEnvironmentRecord struct {
-	Key                       string            `json:"key"`
-	NameMessageKey            string            `json:"nameMessageKey"`
-	DescriptionMessageKey     string            `json:"descriptionMessageKey"`
-	UnavailableMessageKey     string            `json:"unavailableMessageKey"`
-	SoftwareMessageKeys       []string          `json:"softwareMessageKeys"`
-	Recommended               bool              `json:"recommended"`
-	Available                 bool              `json:"available"`
-	CustomInstallationAllowed bool              `json:"customInstallationAllowed"`
-	BaseImageReference        string            `json:"baseImageReference"`
-	BaseImageDigest           string            `json:"baseImageDigest"`
-	Platforms                 []json.RawMessage `json:"platforms"`
-	Packages                  []json.RawMessage `json:"packages"`
-	Tools                     []json.RawMessage `json:"tools"`
+	Key                       string   `json:"key"`
+	NameMessageKey            string   `json:"nameMessageKey"`
+	DescriptionMessageKey     string   `json:"descriptionMessageKey"`
+	UnavailableMessageKey     string   `json:"unavailableMessageKey"`
+	SoftwareMessageKeys       []string `json:"softwareMessageKeys"`
+	Recommended               bool     `json:"recommended"`
+	Available                 bool     `json:"available"`
+	CustomInstallationAllowed bool     `json:"customInstallationAllowed"`
+	BaseImageReference        string   `json:"baseImageReference"`
+	BaseImageDigest           string   `json:"baseImageDigest"`
+	// BaseDockerfile is display-only, like the package metadata. No file content authorizes a base.
+	// BaseDockerfile служит только для просмотра, как и сведения о пакетах. Содержимое не разрешает базу.
+	BaseDockerfile json.RawMessage   `json:"baseDockerfile,omitempty"`
+	Platforms      []json.RawMessage `json:"platforms"`
+	Packages       []json.RawMessage `json:"packages"`
+	Tools          []json.RawMessage `json:"tools"`
 }
 
 // baseAllowlist indexes exact repository@digest pairs loaded from the local role-environment catalog.

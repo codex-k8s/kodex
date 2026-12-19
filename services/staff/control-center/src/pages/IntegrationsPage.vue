@@ -20,12 +20,16 @@ import {
   prepareConnectionConfiguration,
   type PendingCredentialSetup,
 } from "@/features/integrations/connection-setup";
-import { readCredentialDelivery } from "@/features/integrations/credential-delivery";
+import {
+  connectionIdentityHint,
+  readCredentialDelivery,
+} from "@/features/integrations/credential-delivery";
 import {
   loadExactIntegrationDefinition,
   loadShippedIntegrationDefinitions,
 } from "@/features/integrations/definition-lookup";
 import IntegrationCatalogPanel from "@/features/integrations/ui/IntegrationCatalogPanel.vue";
+import SearchServicesDialog from "@/features/integrations/ui/SearchServicesDialog.vue";
 import { useIntegrationPackageDescriptions } from "@/features/integrations/ui/package-description";
 import {
   gitLabScopeForm,
@@ -44,10 +48,8 @@ import SSHIdentitySetupPanel from "@/features/integrations/ui/SSHIdentitySetupPa
 import IntegrationCredentialField from "@/features/integrations/ui/IntegrationCredentialField.vue";
 import { usesMultilineSSHCredential } from "@/features/integrations/credential-input";
 import { githubSetupText } from "@/features/integrations/github-setup-text";
-import {
-  githubConfiguredScope,
-  isScopedGitHubConnection,
-} from "@/features/integrations/github-repository-scope";
+import { githubConfiguredScope } from "@/shared/api/github-configured-scope";
+import { isScopedGitHubConnection } from "@/features/integrations/github-repository-scope";
 import GitHubRepositoryScopeSelector from "@/features/integrations/ui/GitHubRepositoryScopeSelector.vue";
 import PersonalApprovalConsentsPanel from "@/features/integrations/ui/PersonalApprovalConsentsPanel.vue";
 import { configurableApprovalOperations } from "@/features/integrations/operation-approval";
@@ -80,7 +82,7 @@ import {
   type IntegrationsSection,
 } from "@/features/integrations/ui/model";
 import { usePlatformStore } from "@/features/platform/store";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { asProblem, unwrap, AppProblem } from "@/shared/api/problem";
 import {
   changeIntegrationGrant,
   getAgent,
@@ -91,6 +93,8 @@ import {
   queryEffectiveAccess,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
+import { requestConfirmation } from "@/shared/ui/confirmation";
 import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { selectedProjectRef } from "@/shared/project-context";
 import type {
@@ -330,9 +334,40 @@ function loadPersonalDirectory(more = false): void {
   void mailboxes.load(more);
 }
 
+const directoryCursor = computed(() => {
+  const tokens = [
+    connectionFilter.value !== "MINE" && connectionCursor.value,
+    connectionFilter.value !== "SHARED" &&
+      personal.query.value === connectionSearch.value.trim() &&
+      personal.nextPageToken.value,
+    connectionFilter.value !== "SHARED" &&
+      mailboxes.query.value === connectionSearch.value.trim() &&
+      mailboxes.nextPageToken.value,
+  ];
+  return tokens.some(Boolean) ? JSON.stringify(tokens) : undefined;
+});
+const directoryFailure = computed(
+  () =>
+    !!(
+      (connectionFilter.value !== "MINE" &&
+        connectionProblem.value &&
+        connectionCursor.value) ||
+      (connectionFilter.value !== "SHARED" &&
+        ((personal.problem.value && personal.nextPageToken.value) ||
+          (mailboxes.problem.value && mailboxes.nextPageToken.value)))
+    ),
+);
 function loadDirectoryPage(): void {
-  if (connectionFilter.value !== "MINE") void loadConnections(true);
-  if (connectionFilter.value !== "SHARED") loadPersonalDirectory(true);
+  const retry = directoryFailure.value;
+  if (connectionFilter.value !== "MINE" && (!retry || connectionProblem.value))
+    void loadConnections(true);
+  if (
+    connectionFilter.value === "SHARED" ||
+    personal.query.value !== connectionSearch.value.trim()
+  )
+    return;
+  if (!retry || personal.problem.value) void personal.load(true);
+  if (!retry || mailboxes.problem.value) void mailboxes.load(true);
 }
 function refreshConnectionDirectory(): void {
   if (connectionFilter.value !== "MINE") void loadConnections();
@@ -416,13 +451,7 @@ function applyCatalogSnapshot(): boolean {
   return true;
 }
 async function loadCatalogPage(more = false): Promise<void> {
-  if (
-    more &&
-    (!catalogNextPageToken.value ||
-      catalogLoading.value ||
-      catalogProblem.value)
-  )
-    return;
+  if (more && (!catalogNextPageToken.value || catalogLoading.value)) return;
   catalogController?.abort();
   const request = new AbortController();
   catalogController = request;
@@ -451,7 +480,10 @@ async function loadCatalogPage(more = false): Promise<void> {
       : page.items;
     if (
       new Set(items.map((item) => item.key)).size !== items.length ||
-      (more && page.nextPageToken && catalogCursors.has(page.nextPageToken))
+      (more &&
+        page.nextPageToken &&
+        (page.nextPageToken === catalogNextPageToken.value ||
+          catalogCursors.has(page.nextPageToken)))
     )
       throw new Error("Invalid integration catalog page");
     if (!more) {
@@ -800,6 +832,11 @@ const pendingCredential = ref<PendingCredentialSetup>();
 const commandRef = ref("");
 const commandAction = ref<"TEST" | "ENABLE" | "DISABLE">();
 const operationSuccess = ref("");
+const feedbackRef = ref("");
+const commandFeedbackInDetails = computed(
+  () =>
+    !!feedbackRef.value && detailsConnection.value?.ref === feedbackRef.value,
+);
 const pendingTest = ref<{ ref: string; version: number }>();
 function refreshTestFeedback(connection?: IntegrationConnection): void {
   const details = detailsConnection.value;
@@ -829,6 +866,9 @@ watch(
   refreshTestFeedback,
 );
 const grantConnectionRef = ref("");
+const grantFilterLoading = ref(false);
+const grantFilterProblem = ref<AppProblem>();
+let grantFilterGeneration = 0;
 const wizardConnectionRef = ref("");
 const wizardConnectionLoading = ref(false);
 const wizardConnectionProblem = ref<AppProblem>();
@@ -944,6 +984,24 @@ const visiblePackages = computed(() =>
   ),
 );
 const allGrants = computed(() => flattenIntegrationGrants(connections.value));
+const directoryPending = computed(
+  () =>
+    connectionLoading.value ||
+    (!connectionSearch.value.trim() &&
+      !integrationsLoaded.value &&
+      !platform.problems.integrations &&
+      !connectionProblem.value),
+);
+const grantsLoading = computed(() =>
+  grantConnectionRef.value ? grantFilterLoading.value : directoryPending.value,
+);
+const grantCount = computed(() =>
+  directoryPending.value ||
+  connectionProblem.value ||
+  platform.problems.integrations
+    ? undefined
+    : allGrants.value.length,
+);
 const visibleGrants = computed(() =>
   grantConnectionRef.value
     ? grantFilterConnection.value
@@ -1085,6 +1143,17 @@ function changeGitHubMode(
 }
 const requiresCredential = computed(() =>
   definitionRequiresCredential(selectedDefinition.value),
+);
+const connectionIdentityHintKey = computed(() =>
+  dialogMode.value === "EDIT"
+    ? connectionIdentityHint(
+        editingConnection.value?.credentialDelivery,
+        editingConnection.value?.credentialPolicy,
+      )
+    : connectionIdentityHint(
+        selectedDefinition.value?.credentialDelivery,
+        "CREATE",
+      ),
 );
 const showsCredentialInput = computed(
   () =>
@@ -1537,7 +1606,9 @@ async function submit(): Promise<void> {
         publicConfiguration,
       });
       selectSection("CONNECTIONS");
-      operationSuccess.value = `Подключение «${updated.name}» изменено.`;
+      operationSuccess.value = t("integrationsRedesign.connectionUpdated", {
+        name: updated.name,
+      });
       closeConnectionDialog(true);
       return;
     }
@@ -1595,7 +1666,9 @@ async function submit(): Promise<void> {
       outcome.connection.credentialPolicy !== selectedGitHubMode
     )
       throw new Error("GitHub setup credential mode changed");
-    operationSuccess.value = `Подключение «${outcome.connection.name}» сохранено.`;
+    operationSuccess.value = t("integrationsRedesign.connectionSaved", {
+      name: outcome.connection.name,
+    });
     closeConnectionDialog(true);
     loadPersonalDirectory();
     if (isPersonalGitHubScope(definition)) {
@@ -1642,7 +1715,9 @@ async function confirmDelete(): Promise<void> {
   problem.value = undefined;
   try {
     const deleted = await platform.deleteConnection(current);
-    operationSuccess.value = `Подключение «${deleted.name}» удалено.`;
+    operationSuccess.value = t("integrationsRedesign.connectionDeleted", {
+      name: deleted.name,
+    });
     closeDeleteDialog(true);
   } catch (error) {
     problem.value = asProblem(error);
@@ -1655,7 +1730,56 @@ async function command(
   connection: IntegrationConnection,
   action: "TEST" | "ENABLE" | "DISABLE",
 ): Promise<void> {
-  if (!connection.nextActions.includes(action)) return;
+  if (!connection.nextActions.includes(action) || commandRef.value) return;
+  if (action === "DISABLE") {
+    const owner = ownerRequestSignal();
+    const { ref: connectionRef, version } = connection;
+    const path = route.fullPath;
+    const confirmed = await requestConfirmation({
+      tone: "danger",
+      title: t("integrationsRedesign.disableTitle"),
+      message: t("integrationsRedesign.disableWarning", {
+        name: connection.name,
+        count: connection.grants.filter((grant) => grant.enabled).length,
+      }),
+      confirmLabel: t("common.disable"),
+    });
+    if (
+      !confirmed ||
+      !connectionActive ||
+      owner.aborted ||
+      path !== route.fullPath
+    )
+      return;
+    const newer = [
+      platform.connections[connectionRef],
+      detailsConnection.value,
+      connectionEntries.value.find((row) => row.ref === connectionRef),
+    ]
+      .filter(
+        (row): row is IntegrationConnection =>
+          row?.ref === connectionRef && row.version > version,
+      )
+      .sort((a, b) => b.version - a.version)[0];
+    if (
+      newer ||
+      connection.version !== version ||
+      !connection.nextActions.includes(action)
+    ) {
+      if (newer && detailsConnection.value?.ref === connectionRef)
+        detailsConnection.value = newer;
+      operationSuccess.value = "";
+      feedbackRef.value = connectionRef;
+      problem.value = new AppProblem({
+        status: 412,
+        code: "VERSION_MISMATCH",
+        kind: "conflict",
+        retryable: false,
+      });
+      return;
+    }
+  }
+  feedbackRef.value = connection.ref;
   commandRef.value = connection.ref;
   commandAction.value = action;
   problem.value = undefined;
@@ -1676,8 +1800,10 @@ async function command(
               outcome: serverMessage(updated.lastTestOutcome ?? updated.state),
             })
         : action === "ENABLE"
-          ? `Подключение «${updated.name}» включено.`
-          : `Подключение «${updated.name}» отключено.`;
+          ? t("integrationsRedesign.connectionEnabled", { name: updated.name })
+          : t("integrationsRedesign.connectionDisabled", {
+              name: updated.name,
+            });
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -1751,19 +1877,24 @@ async function loadGrantFilterConnections(
 }
 
 async function selectGrantFilter(connectionRef: string): Promise<void> {
+  const generation = ++grantFilterGeneration;
   grantConnectionRef.value = connectionRef;
+  grantFilterProblem.value = undefined;
+  grantFilterLoading.value = !!connectionRef;
   if (!connectionRef) return;
   connectionSearch.value = "";
   try {
     await platform.readConnection(connectionRef);
   } catch (error) {
-    if (grantConnectionRef.value === connectionRef)
-      problem.value = asProblem(error);
+    if (generation === grantFilterGeneration)
+      grantFilterProblem.value = asProblem(error);
+  } finally {
+    if (generation === grantFilterGeneration) grantFilterLoading.value = false;
   }
 }
 
 function searchGrantList(query: string): void {
-  grantConnectionRef.value = "";
+  void selectGrantFilter("");
   connectionSearch.value = query;
 }
 
@@ -1939,17 +2070,20 @@ onBeforeUnmount(() => {
           :connection-count="directoryCount"
           :connections-has-more="!!connectionCursor || personalHasMore"
           :package-count="packages.length"
-          :grant-count="allGrants.length"
+          :grant-count="grantCount"
+          :grants-have-more="!!connectionCursor"
           @select="selectSection"
         />
 
         <ProblemNotice
-          v-if="problem && !dialog && !deleteCandidate"
+          v-if="
+            problem && !dialog && !deleteCandidate && !commandFeedbackInDetails
+          "
           :problem="problem"
           compact
         />
         <div
-          v-if="operationSuccess && !dialog"
+          v-if="operationSuccess && !dialog && !commandFeedbackInDetails"
           class="operation-success"
           role="status"
         >
@@ -1977,11 +2111,23 @@ onBeforeUnmount(() => {
           <ProblemNotice
             v-if="
               connectionProblem &&
-              activeSection === 'CONNECTIONS' &&
-              connectionFilter !== 'MINE'
+              ((activeSection === 'CONNECTIONS' &&
+                connectionFilter !== 'MINE') ||
+                (activeSection === 'GRANTS' && !grantConnectionRef))
             "
             :problem="connectionProblem"
-            @retry="reloadIntegrationWorkspace"
+            :on-retry="
+              connectionCursor
+                ? undefined
+                : connectionSearch.trim()
+                  ? () => loadConnections()
+                  : reloadIntegrationWorkspace
+            "
+          />
+          <ProblemNotice
+            v-if="activeSection === 'GRANTS' && grantFilterProblem"
+            :problem="grantFilterProblem"
+            :on-retry="() => selectGrantFilter(grantConnectionRef)"
           />
           <IntegrationKubernetesOperations
             v-if="activeSection === 'CONNECTIONS' && kubernetesOperation"
@@ -2002,12 +2148,18 @@ onBeforeUnmount(() => {
             <ProblemNotice
               v-if="connectionFilter !== 'SHARED' && personal.problem.value"
               :problem="personal.problem.value"
-              @retry="loadPersonalDirectory()"
+              :on-retry="
+                personal.nextPageToken.value ? undefined : () => personal.load()
+              "
             />
             <ProblemNotice
               v-if="connectionFilter !== 'SHARED' && mailboxes.problem.value"
               :problem="mailboxes.problem.value"
-              @retry="loadPersonalDirectory()"
+              :on-retry="
+                mailboxes.nextPageToken.value
+                  ? undefined
+                  : () => mailboxes.load()
+              "
             />
             <IntegrationConnectionsPanel
               :connections="connections"
@@ -2021,13 +2173,11 @@ onBeforeUnmount(() => {
               :mailboxes="mailboxes.items.value"
               :loading="
                 (connectionFilter !== 'MINE' &&
-                  (connectionLoading || platform.loading.integrations)) ||
+                  (directoryPending || platform.loading.integrations)) ||
                 (connectionFilter !== 'SHARED' && personalLoading)
               "
-              :has-more="
-                (connectionFilter !== 'MINE' && !!connectionCursor) ||
-                (connectionFilter !== 'SHARED' && personalHasMore)
-              "
+              :cursor="directoryCursor"
+              :page-failed="directoryFailure"
               @update:search="connectionSearch = $event"
               @update:filter="selectConnectionFilter"
               @more="loadDirectoryPage"
@@ -2073,7 +2223,7 @@ onBeforeUnmount(() => {
               :search="catalogSearch"
               :category="catalogCategory"
               :loading="catalogLoading"
-              :has-more="!!catalogNextPageToken"
+              :cursor="catalogNextPageToken"
               :problem="catalogProblem"
               @more="loadCatalogPage(true)"
               @retry="loadCatalogPage()"
@@ -2092,6 +2242,10 @@ onBeforeUnmount(() => {
               "
             >
               <template #actions>
+                <SearchServicesDialog
+                  v-if="canManageDefinitions"
+                  :key="platform.bootstrap?.organizationRef"
+                />
                 <RouterLink
                   v-if="canManageDefinitions"
                   class="button"
@@ -2137,8 +2291,11 @@ onBeforeUnmount(() => {
             :capability-key="grant.capabilityKey"
             :busy="busy"
             :search="connectionSearch"
-            :loading="connectionLoading"
-            :has-more="!grantConnectionRef && !!connectionCursor"
+            :loading="grantsLoading"
+            :cursor="grantConnectionRef ? undefined : connectionCursor"
+            :page-failed="
+              grantConnectionRef ? !!grantFilterProblem : !!connectionProblem
+            "
             @open-wizard="beginGrantWizard"
             @close-wizard="closeGrantWizard"
             @filter-connection="selectGrantFilter"
@@ -2250,6 +2407,18 @@ onBeforeUnmount(() => {
           :problem="detailsProblem"
           compact
         />
+        <ProblemNotice
+          v-else-if="commandFeedbackInDetails && problem"
+          :problem="problem"
+          compact
+        />
+        <p
+          v-else-if="commandFeedbackInDetails && operationSuccess"
+          class="operation-success"
+          role="status"
+        >
+          {{ operationSuccess }}
+        </p>
         <p>
           {{
             $t("identity.connectionVersion", {
@@ -2767,15 +2936,6 @@ onBeforeUnmount(() => {
             "
           />
           <section
-            v-else-if="dialogMode === 'EDIT'"
-            class="field field--wide card credential-boundary"
-          >
-            <strong>{{ $t("integrations.credentials") }}</strong>
-            <p>
-              {{ $t("integrations.editCredentialHelp") }}
-            </p>
-          </section>
-          <section
             v-else-if="githubCreate"
             class="field field--wide card credential-boundary"
           >
@@ -2784,7 +2944,17 @@ onBeforeUnmount(() => {
           </section>
           <section v-else class="field field--wide card credential-boundary">
             <strong>{{ $t("integrations.credentials") }}</strong>
-            <p>{{ $t("integrations.credentialsNotRequired") }}</p>
+            <p>{{ $t(connectionIdentityHintKey) }}</p>
+            <p
+              v-if="
+                connectionIdentityHintKey ===
+                  'kubernetesIdentitySetup.sharedHint' ||
+                connectionIdentityHintKey ===
+                  'kubernetesIdentitySetup.personalHint'
+              "
+            >
+              {{ $t("kubernetesIdentitySetup.identityRequirement") }}
+            </p>
           </section>
           <section
             v-if="credentialStepFailed && problem"
@@ -2838,20 +3008,20 @@ onBeforeUnmount(() => {
 
       <ModalDialog
         v-if="deleteCandidate"
-        title="Удалить подключение"
+        :title="$t('integrationsRedesign.deleteTitle')"
         :busy="busy"
         size="md"
         @close="closeDeleteDialog"
       >
         <div class="delete-confirmation">
           <p>
-            Подключение <strong>«{{ deleteCandidate.name }}»</strong> будет
-            отключено и переведено в терминальное состояние.
+            {{
+              $t("integrationsRedesign.deleteWarning", {
+                name: deleteCandidate.name,
+              })
+            }}
           </p>
-          <p>
-            Все разрешения подключения будут отозваны. Это действие не удаляет
-            обязательный аудит.
-          </p>
+          <p>{{ $t("integrationsRedesign.deleteConsequences") }}</p>
           <ProblemNotice v-if="problem" :problem="problem" compact />
         </div>
         <template #actions>
@@ -2869,7 +3039,9 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="confirmDelete"
           >
-            {{ busy ? "Удаляем…" : $t("common.delete") }}
+            {{
+              busy ? $t("integrationsRedesign.deleting") : $t("common.delete")
+            }}
           </button>
         </template>
       </ModalDialog>

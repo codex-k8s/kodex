@@ -8619,31 +8619,31 @@ func (e RepositoryBundlePublicationContinuationState) Valid() bool {
 
 // Defines values for RepositoryBundlePublicationFailureCode.
 const (
-	AUTHORITYCHANGED   RepositoryBundlePublicationFailureCode = "AUTHORITY_CHANGED"
-	BASEINVALID        RepositoryBundlePublicationFailureCode = "BASE_INVALID"
-	BRANCHCONFLICT     RepositoryBundlePublicationFailureCode = "BRANCH_CONFLICT"
-	CONTENTINVALID     RepositoryBundlePublicationFailureCode = "CONTENT_INVALID"
-	DEADLINEEXCEEDED   RepositoryBundlePublicationFailureCode = "DEADLINE_EXCEEDED"
-	OUTCOMEUNCONFIRMED RepositoryBundlePublicationFailureCode = "OUTCOME_UNCONFIRMED"
-	UNAVAILABLE        RepositoryBundlePublicationFailureCode = "UNAVAILABLE"
+	RepositoryBundlePublicationFailureCodeAUTHORITYCHANGED   RepositoryBundlePublicationFailureCode = "AUTHORITY_CHANGED"
+	RepositoryBundlePublicationFailureCodeBASEINVALID        RepositoryBundlePublicationFailureCode = "BASE_INVALID"
+	RepositoryBundlePublicationFailureCodeBRANCHCONFLICT     RepositoryBundlePublicationFailureCode = "BRANCH_CONFLICT"
+	RepositoryBundlePublicationFailureCodeCONTENTINVALID     RepositoryBundlePublicationFailureCode = "CONTENT_INVALID"
+	RepositoryBundlePublicationFailureCodeDEADLINEEXCEEDED   RepositoryBundlePublicationFailureCode = "DEADLINE_EXCEEDED"
+	RepositoryBundlePublicationFailureCodeOUTCOMEUNCONFIRMED RepositoryBundlePublicationFailureCode = "OUTCOME_UNCONFIRMED"
+	RepositoryBundlePublicationFailureCodeUNAVAILABLE        RepositoryBundlePublicationFailureCode = "UNAVAILABLE"
 )
 
 // Valid indicates whether the value is a known member of the RepositoryBundlePublicationFailureCode enum.
 func (e RepositoryBundlePublicationFailureCode) Valid() bool {
 	switch e {
-	case AUTHORITYCHANGED:
+	case RepositoryBundlePublicationFailureCodeAUTHORITYCHANGED:
 		return true
-	case BASEINVALID:
+	case RepositoryBundlePublicationFailureCodeBASEINVALID:
 		return true
-	case BRANCHCONFLICT:
+	case RepositoryBundlePublicationFailureCodeBRANCHCONFLICT:
 		return true
-	case CONTENTINVALID:
+	case RepositoryBundlePublicationFailureCodeCONTENTINVALID:
 		return true
-	case DEADLINEEXCEEDED:
+	case RepositoryBundlePublicationFailureCodeDEADLINEEXCEEDED:
 		return true
-	case OUTCOMEUNCONFIRMED:
+	case RepositoryBundlePublicationFailureCodeOUTCOMEUNCONFIRMED:
 		return true
-	case UNAVAILABLE:
+	case RepositoryBundlePublicationFailureCodeUNAVAILABLE:
 		return true
 	default:
 		return false
@@ -8779,6 +8779,27 @@ func (e RevisionImpactPlanState) Valid() bool {
 	case RevisionImpactPlanStateEXPIRED:
 		return true
 	case RevisionImpactPlanStatePREPARED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RoleBaseDockerfileTarget.
+const (
+	DefaultRuntime RoleBaseDockerfileTarget = "default-runtime"
+	FullRuntime    RoleBaseDockerfileTarget = "full-runtime"
+	LocalRuntime   RoleBaseDockerfileTarget = "local-runtime"
+)
+
+// Valid indicates whether the value is a known member of the RoleBaseDockerfileTarget enum.
+func (e RoleBaseDockerfileTarget) Valid() bool {
+	switch e {
+	case DefaultRuntime:
+		return true
+	case FullRuntime:
+		return true
+	case LocalRuntime:
 		return true
 	default:
 		return false
@@ -9134,6 +9155,8 @@ func (e RoleImageRecipeCommandAction) Valid() bool {
 const (
 	RunQueueReasonPREPARINGIMAGES        RunQueueReason = "PREPARING_IMAGES"
 	RunQueueReasonREQUESTEXCEEDSCAPACITY RunQueueReason = "REQUEST_EXCEEDS_CAPACITY"
+	RunQueueReasonRESTORINGWORKSPACE     RunQueueReason = "RESTORING_WORKSPACE"
+	RunQueueReasonSAVINGWORKSPACE        RunQueueReason = "SAVING_WORKSPACE"
 	RunQueueReasonWAITINGRESOURCES       RunQueueReason = "WAITING_RESOURCES"
 )
 
@@ -9143,6 +9166,10 @@ func (e RunQueueReason) Valid() bool {
 	case RunQueueReasonPREPARINGIMAGES:
 		return true
 	case RunQueueReasonREQUESTEXCEEDSCAPACITY:
+		return true
+	case RunQueueReasonRESTORINGWORKSPACE:
+		return true
+	case RunQueueReasonSAVINGWORKSPACE:
 		return true
 	case RunQueueReasonWAITINGRESOURCES:
 		return true
@@ -9332,6 +9359,8 @@ func (e RunCommandAction) Valid() bool {
 const (
 	RunDeltaQueueReasonPREPARINGIMAGES        RunDeltaQueueReason = "PREPARING_IMAGES"
 	RunDeltaQueueReasonREQUESTEXCEEDSCAPACITY RunDeltaQueueReason = "REQUEST_EXCEEDS_CAPACITY"
+	RunDeltaQueueReasonRESTORINGWORKSPACE     RunDeltaQueueReason = "RESTORING_WORKSPACE"
+	RunDeltaQueueReasonSAVINGWORKSPACE        RunDeltaQueueReason = "SAVING_WORKSPACE"
 	RunDeltaQueueReasonWAITINGRESOURCES       RunDeltaQueueReason = "WAITING_RESOURCES"
 )
 
@@ -9341,6 +9370,10 @@ func (e RunDeltaQueueReason) Valid() bool {
 	case RunDeltaQueueReasonPREPARINGIMAGES:
 		return true
 	case RunDeltaQueueReasonREQUESTEXCEEDSCAPACITY:
+		return true
+	case RunDeltaQueueReasonRESTORINGWORKSPACE:
+		return true
+	case RunDeltaQueueReasonSAVINGWORKSPACE:
 		return true
 	case RunDeltaQueueReasonWAITINGRESOURCES:
 		return true
@@ -9861,13 +9894,16 @@ func (e RunSessionArchiveTaskState) Valid() bool {
 
 // Defines values for RunSessionReadinessReason.
 const (
-	DEFAULTROLEIMAGESTALE     RunSessionReadinessReason = "DEFAULT_ROLE_IMAGE_STALE"
-	EARLIEREXECUTION          RunSessionReadinessReason = "EARLIER_EXECUTION"
-	NOSESSIONBLOCKER          RunSessionReadinessReason = "NO_SESSION_BLOCKER"
-	SESSIONACCOUNTUNAVAILABLE RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
-	STORAGENOTLIVE            RunSessionReadinessReason = "STORAGE_NOT_LIVE"
-	UNSUPPORTEDNATIVEVERSION  RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
-	WORKSPACESNAPSHOTFAILED   RunSessionReadinessReason = "WORKSPACE_SNAPSHOT_FAILED"
+	DEFAULTROLEIMAGESTALE      RunSessionReadinessReason = "DEFAULT_ROLE_IMAGE_STALE"
+	EARLIEREXECUTION           RunSessionReadinessReason = "EARLIER_EXECUTION"
+	NOSESSIONBLOCKER           RunSessionReadinessReason = "NO_SESSION_BLOCKER"
+	ROLERUNTIMECONTRACTSTALE   RunSessionReadinessReason = "ROLE_RUNTIME_CONTRACT_STALE"
+	SESSIONACCOUNTUNAVAILABLE  RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
+	SESSIONEFFECTPENDING       RunSessionReadinessReason = "SESSION_EFFECT_PENDING"
+	STORAGENOTLIVE             RunSessionReadinessReason = "STORAGE_NOT_LIVE"
+	UNSUPPORTEDNATIVEVERSION   RunSessionReadinessReason = "UNSUPPORTED_NATIVE_VERSION"
+	WORKSPACESNAPSHOTFAILED    RunSessionReadinessReason = "WORKSPACE_SNAPSHOT_FAILED"
+	WORKSPACEWRITERUNCONFIRMED RunSessionReadinessReason = "WORKSPACE_WRITER_UNCONFIRMED"
 )
 
 // Valid indicates whether the value is a known member of the RunSessionReadinessReason enum.
@@ -9879,13 +9915,19 @@ func (e RunSessionReadinessReason) Valid() bool {
 		return true
 	case NOSESSIONBLOCKER:
 		return true
+	case ROLERUNTIMECONTRACTSTALE:
+		return true
 	case SESSIONACCOUNTUNAVAILABLE:
+		return true
+	case SESSIONEFFECTPENDING:
 		return true
 	case STORAGENOTLIVE:
 		return true
 	case UNSUPPORTEDNATIVEVERSION:
 		return true
 	case WORKSPACESNAPSHOTFAILED:
+		return true
+	case WORKSPACEWRITERUNCONFIRMED:
 		return true
 	default:
 		return false
@@ -9931,6 +9973,27 @@ func (e RunSessionReadinessStorageState) Valid() bool {
 	case RunSessionReadinessStorageStateSNAPSHOTTING:
 		return true
 	case RunSessionReadinessStorageStateUNTRACKED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunStage.
+const (
+	IMAGEPREPARATION RunStage = "IMAGE_PREPARATION"
+	PODSTARTUP       RunStage = "POD_STARTUP"
+	TURN             RunStage = "TURN"
+)
+
+// Valid indicates whether the value is a known member of the RunStage enum.
+func (e RunStage) Valid() bool {
+	switch e {
+	case IMAGEPREPARATION:
+		return true
+	case PODSTARTUP:
+		return true
+	case TURN:
 		return true
 	default:
 		return false
@@ -10345,6 +10408,7 @@ const (
 	RuntimeWebAccessModeALLOWLISTREADONLY RuntimeWebAccessMode = "ALLOWLIST_READ_ONLY"
 	RuntimeWebAccessModeFULLPUBLIC        RuntimeWebAccessMode = "FULL_PUBLIC"
 	RuntimeWebAccessModeNONE              RuntimeWebAccessMode = "NONE"
+	RuntimeWebAccessModePUBLICREADONLY    RuntimeWebAccessMode = "PUBLIC_READ_ONLY"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeWebAccessMode enum.
@@ -10357,6 +10421,8 @@ func (e RuntimeWebAccessMode) Valid() bool {
 	case RuntimeWebAccessModeFULLPUBLIC:
 		return true
 	case RuntimeWebAccessModeNONE:
+		return true
+	case RuntimeWebAccessModePUBLICREADONLY:
 		return true
 	default:
 		return false
@@ -10420,6 +10486,48 @@ const (
 func (e RuntimeWebAccessRuleProtocol) Valid() bool {
 	switch e {
 	case HTTPS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeWorkspaceCommandsMode.
+const (
+	CORPORATE RuntimeWorkspaceCommandsMode = "CORPORATE"
+	DENYLIST  RuntimeWorkspaceCommandsMode = "DENYLIST"
+	YOLO      RuntimeWorkspaceCommandsMode = "YOLO"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeWorkspaceCommandsMode enum.
+func (e RuntimeWorkspaceCommandsMode) Valid() bool {
+	switch e {
+	case CORPORATE:
+		return true
+	case DENYLIST:
+		return true
+	case YOLO:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RuntimeWorkspacePackagesMode.
+const (
+	RuntimeWorkspacePackagesModeMIRRORS RuntimeWorkspacePackagesMode = "MIRRORS"
+	RuntimeWorkspacePackagesModeNONE    RuntimeWorkspacePackagesMode = "NONE"
+	RuntimeWorkspacePackagesModePUBLIC  RuntimeWorkspacePackagesMode = "PUBLIC"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeWorkspacePackagesMode enum.
+func (e RuntimeWorkspacePackagesMode) Valid() bool {
+	switch e {
+	case RuntimeWorkspacePackagesModeMIRRORS:
+		return true
+	case RuntimeWorkspacePackagesModeNONE:
+		return true
+	case RuntimeWorkspacePackagesModePUBLIC:
 		return true
 	default:
 		return false
@@ -11362,6 +11470,57 @@ func (e SearchResultKind) Valid() bool {
 	}
 }
 
+// Defines values for SearchServiceStatusService.
+const (
+	SearchServiceStatusServiceCrawl4ai SearchServiceStatusService = "crawl4ai"
+	SearchServiceStatusServiceSearxng  SearchServiceStatusService = "searxng"
+)
+
+// Valid indicates whether the value is a known member of the SearchServiceStatusService enum.
+func (e SearchServiceStatusService) Valid() bool {
+	switch e {
+	case SearchServiceStatusServiceCrawl4ai:
+		return true
+	case SearchServiceStatusServiceSearxng:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SearchServiceStatusState.
+const (
+	SearchServiceStatusStateFAILED      SearchServiceStatusState = "FAILED"
+	SearchServiceStatusStateREADY       SearchServiceStatusState = "READY"
+	SearchServiceStatusStateSTARTING    SearchServiceStatusState = "STARTING"
+	SearchServiceStatusStateSTOPPED     SearchServiceStatusState = "STOPPED"
+	SearchServiceStatusStateSTOPPING    SearchServiceStatusState = "STOPPING"
+	SearchServiceStatusStateUNAVAILABLE SearchServiceStatusState = "UNAVAILABLE"
+	SearchServiceStatusStateUNMANAGED   SearchServiceStatusState = "UNMANAGED"
+)
+
+// Valid indicates whether the value is a known member of the SearchServiceStatusState enum.
+func (e SearchServiceStatusState) Valid() bool {
+	switch e {
+	case SearchServiceStatusStateFAILED:
+		return true
+	case SearchServiceStatusStateREADY:
+		return true
+	case SearchServiceStatusStateSTARTING:
+		return true
+	case SearchServiceStatusStateSTOPPED:
+		return true
+	case SearchServiceStatusStateSTOPPING:
+		return true
+	case SearchServiceStatusStateUNAVAILABLE:
+		return true
+	case SearchServiceStatusStateUNMANAGED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetArtifactScanningRequestArtifactMode.
 const (
 	SetArtifactScanningRequestArtifactModeDisabled SetArtifactScanningRequestArtifactMode = "disabled"
@@ -11374,6 +11533,24 @@ func (e SetArtifactScanningRequestArtifactMode) Valid() bool {
 	case SetArtifactScanningRequestArtifactModeDisabled:
 		return true
 	case SetArtifactScanningRequestArtifactModeRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SetSearchServiceRequestService.
+const (
+	SetSearchServiceRequestServiceCrawl4ai SetSearchServiceRequestService = "crawl4ai"
+	SetSearchServiceRequestServiceSearxng  SetSearchServiceRequestService = "searxng"
+)
+
+// Valid indicates whether the value is a known member of the SetSearchServiceRequestService enum.
+func (e SetSearchServiceRequestService) Valid() bool {
+	switch e {
+	case SetSearchServiceRequestServiceCrawl4ai:
+		return true
+	case SetSearchServiceRequestServiceSearxng:
 		return true
 	default:
 		return false
@@ -13614,25 +13791,25 @@ func (e ListModelDiscoveryParamsReasoning) Valid() bool {
 
 // Defines values for ListModelDiscoveryParamsCache.
 const (
-	BOTH     ListModelDiscoveryParamsCache = "BOTH"
-	EXPLICIT ListModelDiscoveryParamsCache = "EXPLICIT"
-	IMPLICIT ListModelDiscoveryParamsCache = "IMPLICIT"
-	NONE     ListModelDiscoveryParamsCache = "NONE"
-	UNKNOWN  ListModelDiscoveryParamsCache = "UNKNOWN"
+	ListModelDiscoveryParamsCacheBOTH     ListModelDiscoveryParamsCache = "BOTH"
+	ListModelDiscoveryParamsCacheEXPLICIT ListModelDiscoveryParamsCache = "EXPLICIT"
+	ListModelDiscoveryParamsCacheIMPLICIT ListModelDiscoveryParamsCache = "IMPLICIT"
+	ListModelDiscoveryParamsCacheNONE     ListModelDiscoveryParamsCache = "NONE"
+	ListModelDiscoveryParamsCacheUNKNOWN  ListModelDiscoveryParamsCache = "UNKNOWN"
 )
 
 // Valid indicates whether the value is a known member of the ListModelDiscoveryParamsCache enum.
 func (e ListModelDiscoveryParamsCache) Valid() bool {
 	switch e {
-	case BOTH:
+	case ListModelDiscoveryParamsCacheBOTH:
 		return true
-	case EXPLICIT:
+	case ListModelDiscoveryParamsCacheEXPLICIT:
 		return true
-	case IMPLICIT:
+	case ListModelDiscoveryParamsCacheIMPLICIT:
 		return true
-	case NONE:
+	case ListModelDiscoveryParamsCacheNONE:
 		return true
-	case UNKNOWN:
+	case ListModelDiscoveryParamsCacheUNKNOWN:
 		return true
 	default:
 		return false
@@ -14425,6 +14602,7 @@ type AdministrationState struct {
 	Assistant        SystemAssistant            `json:"assistant"`
 	CoreReady        bool                       `json:"coreReady"`
 	CoreSummary      string                     `json:"coreSummary"`
+	FileLimits       *FileLimits                `json:"fileLimits,omitempty"`
 	Incidents        []Incident                 `json:"incidents"`
 	Maintenance      *MaintenanceState          `json:"maintenance,omitempty"`
 	ObservedAt       Timestamp                  `json:"observedAt"`
@@ -14447,6 +14625,7 @@ type Agent struct {
 	CurrentRunRef         *OpaqueRef                `json:"currentRunRef,omitempty"`
 	DraftInstructions     *InstructionVersion       `json:"draftInstructions,omitempty"`
 	Enabled               bool                      `json:"enabled"`
+	FileSizeLimitMib      *int32                    `json:"fileSizeLimitMib,omitempty"`
 	InstructionBinding    *AgentInstructionsBinding `json:"instructionBinding,omitempty"`
 	Integrations          []string                  `json:"integrations"`
 	KnowledgeArtifactRefs []OpaqueRef               `json:"knowledgeArtifactRefs"`
@@ -14561,6 +14740,7 @@ type AgentEffectiveCapabilityPage struct {
 
 // AgentInput defines model for AgentInput.
 type AgentInput struct {
+	FileSizeLimitMib    *int32  `json:"fileSizeLimitMib,omitempty"`
 	InitialInstructions *string `json:"initialInstructions,omitempty"`
 	Name                string  `json:"name"`
 	Purpose             string  `json:"purpose"`
@@ -14652,20 +14832,23 @@ type Artifact struct {
 	DeletedAt          *Timestamp                       `json:"deletedAt,omitempty"`
 	Digest             string                           `json:"digest"`
 	FileName           string                           `json:"fileName"`
-	LifecycleState     ArtifactLifecycleState           `json:"lifecycleState"`
-	MediaType          string                           `json:"mediaType"`
-	NextActions        []NextAction                     `json:"nextActions"`
-	PreviewAvailable   bool                             `json:"previewAvailable"`
-	ProjectRef         *OpaqueRef                       `json:"projectRef,omitempty"`
-	PurgeAfter         *Timestamp                       `json:"purgeAfter,omitempty"`
-	Ref                OpaqueRef                        `json:"ref"`
-	Revision           int                              `json:"revision"`
-	RunRef             *OpaqueRef                       `json:"runRef,omitempty"`
-	ScanState          ArtifactScanState                `json:"scanState"`
-	SessionRef         *OpaqueRef                       `json:"sessionRef,omitempty"`
-	SizeBytes          int64                            `json:"sizeBytes"`
-	Source             ArtifactSource                   `json:"source"`
-	Version            int64                            `json:"version"`
+
+	// FolderPath Относительный путь папки результата от workspace/results с разделителем /. У одиночных файлов отсутствует.
+	FolderPath       *string                `json:"folderPath,omitempty"`
+	LifecycleState   ArtifactLifecycleState `json:"lifecycleState"`
+	MediaType        string                 `json:"mediaType"`
+	NextActions      []NextAction           `json:"nextActions"`
+	PreviewAvailable bool                   `json:"previewAvailable"`
+	ProjectRef       *OpaqueRef             `json:"projectRef,omitempty"`
+	PurgeAfter       *Timestamp             `json:"purgeAfter,omitempty"`
+	Ref              OpaqueRef              `json:"ref"`
+	Revision         int                    `json:"revision"`
+	RunRef           *OpaqueRef             `json:"runRef,omitempty"`
+	ScanState        ArtifactScanState      `json:"scanState"`
+	SessionRef       *OpaqueRef             `json:"sessionRef,omitempty"`
+	SizeBytes        int64                  `json:"sizeBytes"`
+	Source           ArtifactSource         `json:"source"`
+	Version          int64                  `json:"version"`
 }
 
 // ArtifactLifecycleState defines model for Artifact.LifecycleState.
@@ -15659,6 +15842,12 @@ type ExplainAccessResult struct {
 	EvaluatedAt Timestamp               `json:"evaluatedAt"`
 	Result      EffectiveAccessDecision `json:"result"`
 	Subject     AccessSubject           `json:"subject"`
+}
+
+// FileLimits defines model for FileLimits.
+type FileLimits struct {
+	FileSizeLimitMib int32 `json:"fileSizeLimitMib"`
+	Version          int64 `json:"version"`
 }
 
 // GateResolution defines model for GateResolution.
@@ -17421,6 +17610,10 @@ type KubernetesToolViewState string
 
 // LogicalWork defines model for LogicalWork.
 type LogicalWork struct {
+	// EarliestActiveRootRef Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
+	EarliestActiveRootRef *OpaqueRef `json:"earliestActiveRootRef,omitempty"`
+
+	// ExecutionRootRefs Доступные исполнения от первого к последнему в порядке создания и идентификатора.
 	ExecutionRootRefs []OpaqueRef          `json:"executionRootRefs"`
 	InitiatorName     string               `json:"initiatorName"`
 	LastUsedAt        time.Time            `json:"lastUsedAt"`
@@ -19589,18 +19782,34 @@ type RevisionImpactPublicationInput struct {
 	SelectedItemRefs []OpaqueRef `json:"selectedItemRefs"`
 }
 
+// RoleBaseDockerfile defines model for RoleBaseDockerfile.
+type RoleBaseDockerfile struct {
+	Dockerfile       string                   `json:"dockerfile"`
+	DockerfileSha256 string                   `json:"dockerfileSha256"`
+	ImageDigest      string                   `json:"imageDigest"`
+	SourceRevision   string                   `json:"sourceRevision"`
+	Target           RoleBaseDockerfileTarget `json:"target"`
+}
+
+// RoleBaseDockerfileTarget defines model for RoleBaseDockerfile.Target.
+type RoleBaseDockerfileTarget string
+
 // RoleEnvironment defines model for RoleEnvironment.
 type RoleEnvironment struct {
-	Available                 bool                      `json:"available"`
-	CustomInstallationAllowed bool                      `json:"customInstallationAllowed"`
-	DescriptionMessageKey     string                    `json:"descriptionMessageKey"`
-	DockerfileTemplate        string                    `json:"dockerfileTemplate"`
-	Key                       string                    `json:"key"`
-	NameMessageKey            string                    `json:"nameMessageKey"`
-	Platforms                 []RoleEnvironmentPlatform `json:"platforms"`
-	Recommended               bool                      `json:"recommended"`
-	SoftwareMessageKeys       []string                  `json:"softwareMessageKeys"`
-	UnavailableMessageKey     *string                   `json:"unavailableMessageKey,omitempty"`
+	Available                 bool                `json:"available"`
+	BaseDockerfile            *RoleBaseDockerfile `json:"baseDockerfile,omitempty"`
+	CustomInstallationAllowed bool                `json:"customInstallationAllowed"`
+	DescriptionMessageKey     string              `json:"descriptionMessageKey"`
+	DockerfileTemplate        string              `json:"dockerfileTemplate"`
+	Key                       string              `json:"key"`
+	NameMessageKey            string              `json:"nameMessageKey"`
+
+	// PlatformDockerfileTemplate Защитные этапы платформы с обозначениями ещё не вычисленных параметров
+	PlatformDockerfileTemplate *string                   `json:"platformDockerfileTemplate,omitempty"`
+	Platforms                  []RoleEnvironmentPlatform `json:"platforms"`
+	Recommended                bool                      `json:"recommended"`
+	SoftwareMessageKeys        []string                  `json:"softwareMessageKeys"`
+	UnavailableMessageKey      *string                   `json:"unavailableMessageKey,omitempty"`
 }
 
 // RoleEnvironmentPage defines model for RoleEnvironmentPage.
@@ -20002,7 +20211,7 @@ type Run struct {
 	ParentRunRef          *OpaqueRef       `json:"parentRunRef,omitempty"`
 	ProjectRef            *OpaqueRef       `json:"projectRef,omitempty"`
 
-	// QueueReason Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+	// QueueReason Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
 	QueueReason      *RunQueueReason `json:"queueReason,omitempty"`
 	Ref              OpaqueRef       `json:"ref"`
 	ResultSummary    *string         `json:"resultSummary,omitempty"`
@@ -20011,7 +20220,7 @@ type Run struct {
 	SafeErrorCode    *string         `json:"safeErrorCode,omitempty"`
 	SafeErrorMessage *string         `json:"safeErrorMessage,omitempty"`
 
-	// SessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+	// SessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 	SessionReadiness *RunSessionReadiness `json:"sessionReadiness,omitempty"`
 	SessionRef       OpaqueRef            `json:"sessionRef"`
 	Source           RunSource            `json:"source"`
@@ -20025,7 +20234,7 @@ type Run struct {
 	union            json.RawMessage
 }
 
-// RunQueueReason Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+// RunQueueReason Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
 type RunQueueReason string
 
 // RunSource defines model for Run.Source.
@@ -20164,9 +20373,12 @@ type RunEvent struct {
 
 	// ServiceCode Необязательный закрытый код служебного события до локализации; не полномочие и не привязка выполнения.
 	ServiceCode *RunEventServiceCode `json:"serviceCode,omitempty"`
-	Summary     string               `json:"summary"`
-	ToolCall    *RunToolCall         `json:"toolCall,omitempty"`
-	Type        RunEventType         `json:"type"`
+
+	// StageTiming Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+	StageTiming *RunStageTiming `json:"stageTiming,omitempty"`
+	Summary     string          `json:"summary"`
+	ToolCall    *RunToolCall    `json:"toolCall,omitempty"`
+	Type        RunEventType    `json:"type"`
 }
 
 // RunEventMessageKind defines model for RunEvent.MessageKind.
@@ -20342,7 +20554,7 @@ type RunSessionArchiveTaskSafeErrorCode string
 // RunSessionArchiveTaskState defines model for RunSessionArchiveTask.State.
 type RunSessionArchiveTaskState string
 
-// RunSessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
+// RunSessionReadiness Текущие ограничения сессии из одного защищённого снимка. WORKSPACE_SNAPSHOT_FAILED относится к снимку текущей рабочей области. WORKSPACE_WRITER_UNCONFIRMED означает, что безопасный допуск к записи не подтверждён. SESSION_EFFECT_PENDING означает ожидание исхода внешнего действия. Состояние хранения истории прежнее. NO_SESSION_BLOCKER отражает только ограничения сессии.
 type RunSessionReadiness struct {
 	// LatestArchiveTask Последняя задача изменения storage этой exact session, без cleanup DELETE_OBJECT и содержимого архива.
 	LatestArchiveTask *RunSessionArchiveTask          `json:"latestArchiveTask,omitempty"`
@@ -20356,6 +20568,16 @@ type RunSessionReadinessReason string
 
 // RunSessionReadinessStorageState defines model for RunSessionReadiness.StorageState.
 type RunSessionReadinessStorageState string
+
+// RunStage defines model for RunStage.
+type RunStage string
+
+// RunStageTiming Срок стадии исполнения. При активной стадии указан deadlineAt, при приостановленной подготовке только pausedSeconds. Не даёт права на выполнение.
+type RunStageTiming struct {
+	DeadlineAt    *Timestamp `json:"deadlineAt,omitempty"`
+	PausedSeconds *int32     `json:"pausedSeconds,omitempty"`
+	Stage         RunStage   `json:"stage"`
+}
 
 // RunTarget defines model for RunTarget.
 type RunTarget struct {
@@ -20536,13 +20758,18 @@ type RuntimeEnvironmentPublicationResult struct {
 
 // RuntimeEnvironmentReadiness defines model for RuntimeEnvironmentReadiness.
 type RuntimeEnvironmentReadiness struct {
-	Blockers               []string  `json:"blockers"`
-	EnvironmentRef         OpaqueRef `json:"environmentRef"`
-	EnvironmentVersion     int64     `json:"environmentVersion"`
-	ObservedAt             Timestamp `json:"observedAt"`
-	PublishedVersionDigest string    `json:"publishedVersionDigest"`
-	PublishedVersionRef    OpaqueRef `json:"publishedVersionRef"`
-	Ready                  bool      `json:"ready"`
+	Blockers                       []string  `json:"blockers"`
+	DefaultImagePreparationSeconds *int64    `json:"defaultImagePreparationSeconds,omitempty"`
+	EnvironmentRef                 OpaqueRef `json:"environmentRef"`
+	EnvironmentVersion             int64     `json:"environmentVersion"`
+	ImageAdmissionLeaseSeconds     *int64    `json:"imageAdmissionLeaseSeconds,omitempty"`
+	ImageBuildLeaseSeconds         *int64    `json:"imageBuildLeaseSeconds,omitempty"`
+	ImagePromotionLeaseSeconds     *int64    `json:"imagePromotionLeaseSeconds,omitempty"`
+	ImageReportLeaseSeconds        *int64    `json:"imageReportLeaseSeconds,omitempty"`
+	ObservedAt                     Timestamp `json:"observedAt"`
+	PublishedVersionDigest         string    `json:"publishedVersionDigest"`
+	PublishedVersionRef            OpaqueRef `json:"publishedVersionRef"`
+	Ready                          bool      `json:"ready"`
 }
 
 // RuntimeEnvironmentRebindInput defines model for RuntimeEnvironmentRebindInput.
@@ -20651,24 +20878,66 @@ type RuntimeNetworkProtocol string
 
 // RuntimeResourcePolicy defines model for RuntimeResourcePolicy.
 type RuntimeResourcePolicy struct {
-	CpuLimitMilli              int64                   `json:"cpuLimitMilli"`
-	CpuRequestMilli            int64                   `json:"cpuRequestMilli"`
-	EphemeralStorageLimitMib   int64                   `json:"ephemeralStorageLimitMib"`
-	EphemeralStorageRequestMib int64                   `json:"ephemeralStorageRequestMib"`
-	MemoryLimitMib             int64                   `json:"memoryLimitMib"`
-	MemoryRequestMib           int64                   `json:"memoryRequestMib"`
-	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
+	CheckpointSeconds          *int64 `json:"checkpointSeconds,omitempty"`
+	CommandSeconds             *int64 `json:"commandSeconds,omitempty"`
+	CpuLimitMilli              int64  `json:"cpuLimitMilli"`
+	CpuRequestMilli            int64  `json:"cpuRequestMilli"`
+	EphemeralStorageLimitMib   int64  `json:"ephemeralStorageLimitMib"`
+	EphemeralStorageRequestMib int64  `json:"ephemeralStorageRequestMib"`
+	ImagePreparationSeconds    *int64 `json:"imagePreparationSeconds,omitempty"`
+	ImagePullSeconds           *int64 `json:"imagePullSeconds,omitempty"`
+	MemoryLimitMib             int64  `json:"memoryLimitMib"`
+	MemoryRequestMib           int64  `json:"memoryRequestMib"`
+	ModelRequestSeconds        *int64 `json:"modelRequestSeconds,omitempty"`
+	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
+	ResultTransferSeconds      *int64 `json:"resultTransferSeconds,omitempty"`
+	StopSeconds                *int64 `json:"stopSeconds,omitempty"`
+	TerminalReportSeconds      *int64 `json:"terminalReportSeconds,omitempty"`
+	ToolSeconds                *int64 `json:"toolSeconds,omitempty"`
+	TurnSeconds                *int64 `json:"turnSeconds,omitempty"`
+
+	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
+	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
+	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+
+	// WorkspacePackages Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+	WorkspacePackages *RuntimeWorkspacePackages `json:"workspacePackages,omitempty"`
+
+	// WorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+	WorkspacePermissions *RuntimeWorkspacePermissions `json:"workspacePermissions,omitempty"`
 }
 
 // RuntimeResourcePolicyInput Пустое поле получает значение по умолчанию. Опубликованная политика содержит эффективные requests и limits для Pod.
 type RuntimeResourcePolicyInput struct {
-	CpuLimitMilli              *int64                  `json:"cpuLimitMilli,omitempty"`
-	CpuRequestMilli            *int64                  `json:"cpuRequestMilli,omitempty"`
-	EphemeralStorageLimitMib   *int64                  `json:"ephemeralStorageLimitMib,omitempty"`
-	EphemeralStorageRequestMib *int64                  `json:"ephemeralStorageRequestMib,omitempty"`
-	MemoryLimitMib             *int64                  `json:"memoryLimitMib,omitempty"`
-	MemoryRequestMib           *int64                  `json:"memoryRequestMib,omitempty"`
-	WorkspaceLimits            *RuntimeWorkspaceLimits `json:"workspaceLimits,omitempty"`
+	CheckpointSeconds          *int64 `json:"checkpointSeconds,omitempty"`
+	CommandSeconds             *int64 `json:"commandSeconds,omitempty"`
+	CpuLimitMilli              *int64 `json:"cpuLimitMilli,omitempty"`
+	CpuRequestMilli            *int64 `json:"cpuRequestMilli,omitempty"`
+	EphemeralStorageLimitMib   *int64 `json:"ephemeralStorageLimitMib,omitempty"`
+	EphemeralStorageRequestMib *int64 `json:"ephemeralStorageRequestMib,omitempty"`
+	ImagePreparationSeconds    *int64 `json:"imagePreparationSeconds,omitempty"`
+	ImagePullSeconds           *int64 `json:"imagePullSeconds,omitempty"`
+	MemoryLimitMib             *int64 `json:"memoryLimitMib,omitempty"`
+	MemoryRequestMib           *int64 `json:"memoryRequestMib,omitempty"`
+	ModelRequestSeconds        *int64 `json:"modelRequestSeconds,omitempty"`
+	PodStartupSeconds          *int64 `json:"podStartupSeconds,omitempty"`
+	ResultTransferSeconds      *int64 `json:"resultTransferSeconds,omitempty"`
+	StopSeconds                *int64 `json:"stopSeconds,omitempty"`
+	TerminalReportSeconds      *int64 `json:"terminalReportSeconds,omitempty"`
+	ToolSeconds                *int64 `json:"toolSeconds,omitempty"`
+	TurnSeconds                *int64 `json:"turnSeconds,omitempty"`
+
+	// WorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+	WorkspaceCommands    *RuntimeWorkspaceCommands `json:"workspaceCommands,omitempty"`
+	WorkspaceInitSeconds *int64                    `json:"workspaceInitSeconds,omitempty"`
+	WorkspaceLimits      *RuntimeWorkspaceLimits   `json:"workspaceLimits,omitempty"`
+
+	// WorkspacePackages Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+	WorkspacePackages *RuntimeWorkspacePackages `json:"workspacePackages,omitempty"`
+
+	// WorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+	WorkspacePermissions *RuntimeWorkspacePermissions `json:"workspacePermissions,omitempty"`
 }
 
 // RuntimeResourceScopeKind defines model for RuntimeResourceScopeKind.
@@ -20956,8 +21225,9 @@ type RuntimeVolumeKind string
 
 // RuntimeWebAccess defines model for RuntimeWebAccess.
 type RuntimeWebAccess struct {
-	Mode  RuntimeWebAccessMode   `json:"mode"`
-	Rules []RuntimeWebAccessRule `json:"rules"`
+	ExcludedDomains *[]string              `json:"excludedDomains,omitempty"`
+	Mode            RuntimeWebAccessMode   `json:"mode"`
+	Rules           []RuntimeWebAccessRule `json:"rules"`
 }
 
 // RuntimeWebAccessMode defines model for RuntimeWebAccessMode.
@@ -20980,10 +21250,45 @@ type RuntimeWebAccessRulePort int32
 // RuntimeWebAccessRuleProtocol defines model for RuntimeWebAccessRule.Protocol.
 type RuntimeWebAccessRuleProtocol string
 
+// RuntimeWorkspaceCommands В проектной рабочей области OpenCode отсутствие настройки сохраняет список выбранных программ. Ограничения относятся только к прямому запуску.
+type RuntimeWorkspaceCommands struct {
+	// DeniedCommands Непустой список запрещённых имён для DENYLIST. Для остальных режимов список пуст или отсутствует.
+	DeniedCommands *[]string                    `json:"deniedCommands,omitempty"`
+	Mode           RuntimeWorkspaceCommandsMode `json:"mode"`
+}
+
+// RuntimeWorkspaceCommandsMode defines model for RuntimeWorkspaceCommands.Mode.
+type RuntimeWorkspaceCommandsMode string
+
 // RuntimeWorkspaceLimits defines model for RuntimeWorkspaceLimits.
 type RuntimeWorkspaceLimits struct {
-	MaxBytes int64 `json:"maxBytes"`
-	MaxFiles int64 `json:"maxFiles"`
+	MaxBytes         int64   `json:"maxBytes"`
+	MaxFiles         int64   `json:"maxFiles"`
+	ResultCount      *int64  `json:"resultCount,omitempty"`
+	ResultExtensions *string `json:"resultExtensions,omitempty"`
+	ResultFileBytes  *int64  `json:"resultFileBytes,omitempty"`
+	ResultTotalBytes *int64  `json:"resultTotalBytes,omitempty"`
+}
+
+// RuntimeWorkspacePackages Установка в рабочую папку через выданные программы и разрешённые HTTPS-адреса. При отсутствии объекта установщик выключен.
+type RuntimeWorkspacePackages struct {
+	ArtifactDomains *[]string                    `json:"artifactDomains,omitempty"`
+	Mode            RuntimeWorkspacePackagesMode `json:"mode"`
+	NodeRegistryUrl *string                      `json:"nodeRegistryUrl,omitempty"`
+	PythonIndexUrl  *string                      `json:"pythonIndexUrl,omitempty"`
+}
+
+// RuntimeWorkspacePackagesMode defines model for RuntimeWorkspacePackages.Mode.
+type RuntimeWorkspacePackagesMode string
+
+// RuntimeWorkspacePermissions Права управляемой рабочей папки. При отсутствии объекта сохраняется прежняя политика. Установка прав на рабочую копию не даёт прав публикации.
+type RuntimeWorkspacePermissions struct {
+	Create         bool `json:"create"`
+	PublishFiles   bool `json:"publishFiles"`
+	PublishFolders bool `json:"publishFolders"`
+	Read           bool `json:"read"`
+	Remove         bool `json:"remove"`
+	Update         bool `json:"update"`
 }
 
 // SSHComposeResourceValues defines model for SSHComposeResourceValues.
@@ -21397,6 +21702,20 @@ type SearchResultPage struct {
 	Total         int64          `json:"total"`
 }
 
+// SearchServiceStatus defines model for SearchServiceStatus.
+type SearchServiceStatus struct {
+	Revision *string                    `json:"revision,omitempty"`
+	Service  SearchServiceStatusService `json:"service"`
+	State    SearchServiceStatusState   `json:"state"`
+	Version  *int64                     `json:"version,omitempty"`
+}
+
+// SearchServiceStatusService defines model for SearchServiceStatus.Service.
+type SearchServiceStatusService string
+
+// SearchServiceStatusState defines model for SearchServiceStatus.State.
+type SearchServiceStatusState string
+
 // SetArtifactScanningRequest defines model for SetArtifactScanningRequest.
 type SetArtifactScanningRequest struct {
 	ArtifactMode       SetArtifactScanningRequestArtifactMode `json:"artifactMode"`
@@ -21407,10 +21726,25 @@ type SetArtifactScanningRequest struct {
 // SetArtifactScanningRequestArtifactMode defines model for SetArtifactScanningRequest.ArtifactMode.
 type SetArtifactScanningRequestArtifactMode string
 
+// SetFileLimitsRequest defines model for SetFileLimitsRequest.
+type SetFileLimitsRequest struct {
+	FileSizeLimitMib int32 `json:"fileSizeLimitMib"`
+}
+
 // SetMaintenanceModeRequest defines model for SetMaintenanceModeRequest.
 type SetMaintenanceModeRequest struct {
 	Enabled *bool `json:"enabled"`
 }
+
+// SetSearchServiceRequest defines model for SetSearchServiceRequest.
+type SetSearchServiceRequest struct {
+	Enabled  *bool                          `json:"enabled"`
+	Revision string                         `json:"revision"`
+	Service  SetSearchServiceRequestService `json:"service"`
+}
+
+// SetSearchServiceRequestService defines model for SetSearchServiceRequest.Service.
+type SetSearchServiceRequestService string
 
 // ShippedIntegrationDefinitionCopySource defines model for ShippedIntegrationDefinitionCopySource.
 type ShippedIntegrationDefinitionCopySource struct {
@@ -22690,6 +23024,13 @@ type SetArtifactScanningParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 }
 
+// SetFileLimitsParams defines parameters for SetFileLimits.
+type SetFileLimitsParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+}
+
 // SetMaintenanceModeParams defines parameters for SetMaintenanceMode.
 type SetMaintenanceModeParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
@@ -22728,6 +23069,13 @@ type ListPlatformMembershipCandidatesParams struct {
 	Query     *Query     `form:"query,omitempty" json:"query,omitempty"`
 	PageSize  *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 	PageToken *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+}
+
+// SetSearchServiceParams defines parameters for SetSearchService.
+type SetSearchServiceParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
 }
 
 // ListOrganizationAgentsParams defines parameters for ListOrganizationAgents.
@@ -25514,6 +25862,9 @@ type CreateAccessRoleVersionJSONRequestBody = AccessRoleInput
 // SetArtifactScanningJSONRequestBody defines body for SetArtifactScanning for application/json ContentType.
 type SetArtifactScanningJSONRequestBody = SetArtifactScanningRequest
 
+// SetFileLimitsJSONRequestBody defines body for SetFileLimits for application/json ContentType.
+type SetFileLimitsJSONRequestBody = SetFileLimitsRequest
+
 // SetMaintenanceModeJSONRequestBody defines body for SetMaintenanceMode for application/json ContentType.
 type SetMaintenanceModeJSONRequestBody = SetMaintenanceModeRequest
 
@@ -25522,6 +25873,9 @@ type AddPlatformMembershipJSONRequestBody = PlatformMembershipCreateInput
 
 // ChangePlatformMembershipJSONRequestBody defines body for ChangePlatformMembership for application/json ContentType.
 type ChangePlatformMembershipJSONRequestBody = PlatformMembershipChangeInput
+
+// SetSearchServiceJSONRequestBody defines body for SetSearchService for application/json ContentType.
+type SetSearchServiceJSONRequestBody = SetSearchServiceRequest
 
 // UpdateAgentJSONRequestBody defines body for UpdateAgent for application/json ContentType.
 type UpdateAgentJSONRequestBody = AgentInput
@@ -27633,6 +27987,9 @@ type ServerInterface interface {
 	// (PUT /api/v1/administration/artifact-scanning)
 	SetArtifactScanning(w http.ResponseWriter, r *http.Request, params SetArtifactScanningParams)
 
+	// (PUT /api/v1/administration/file-limits)
+	SetFileLimits(w http.ResponseWriter, r *http.Request, params SetFileLimitsParams)
+
 	// (PUT /api/v1/administration/maintenance)
 	SetMaintenanceMode(w http.ResponseWriter, r *http.Request, params SetMaintenanceModeParams)
 
@@ -27650,6 +28007,12 @@ type ServerInterface interface {
 
 	// (GET /api/v1/administration/membership-candidates)
 	ListPlatformMembershipCandidates(w http.ResponseWriter, r *http.Request, params ListPlatformMembershipCandidatesParams)
+
+	// (GET /api/v1/administration/search-services)
+	ListSearchServices(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/administration/search-services)
+	SetSearchService(w http.ResponseWriter, r *http.Request, params SetSearchServiceParams)
 
 	// (GET /api/v1/agents)
 	ListOrganizationAgents(w http.ResponseWriter, r *http.Request, params ListOrganizationAgentsParams)
@@ -30012,6 +30375,103 @@ func (siw *ServerInterfaceWrapper) SetArtifactScanning(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// SetFileLimits operation middleware
+func (siw *ServerInterfaceWrapper) SetFileLimits(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetFileLimitsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetFileLimits(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetMaintenanceMode operation middleware
 func (siw *ServerInterfaceWrapper) SetMaintenanceMode(w http.ResponseWriter, r *http.Request) {
 
@@ -30503,6 +30963,123 @@ func (siw *ServerInterfaceWrapper) ListPlatformMembershipCandidates(w http.Respo
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListPlatformMembershipCandidates(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSearchServices operation middleware
+func (siw *ServerInterfaceWrapper) ListSearchServices(w http.ResponseWriter, r *http.Request) {
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSearchServices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetSearchService operation middleware
+func (siw *ServerInterfaceWrapper) SetSearchService(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetSearchServiceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetSearchService(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -64934,12 +65511,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.CreateAccessRoleVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/subjects", wrapper.ListAccessSubjects)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/artifact-scanning", wrapper.SetArtifactScanning)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/file-limits", wrapper.SetFileLimits)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/maintenance", wrapper.SetMaintenanceMode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/members", wrapper.ListPlatformMemberships)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/members", wrapper.AddPlatformMembership)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/administration/members/{membershipRef}", wrapper.RemovePlatformMembership)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/administration/members/{membershipRef}", wrapper.ChangePlatformMembership)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/membership-candidates", wrapper.ListPlatformMembershipCandidates)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/search-services", wrapper.ListSearchServices)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/search-services", wrapper.SetSearchService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agents", wrapper.ListOrganizationAgents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/agents/{agentRef}", wrapper.GetAgent)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/agents/{agentRef}", wrapper.UpdateAgent)

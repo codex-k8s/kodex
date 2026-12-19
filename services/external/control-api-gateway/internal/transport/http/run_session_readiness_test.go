@@ -57,6 +57,15 @@ func TestRunSessionReadinessWireClosed(t *testing.T) {
 	if read["sessionRef"] != runFixture.SessionRef || read["reason"] != "DEFAULT_ROLE_IMAGE_STALE" {
 		t.Fatal("run diagnostic lost its session binding")
 	}
+	runFixture.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_ROLE_RUNTIME_CONTRACT_STALE
+	value, err = messageMap(&cp.GetRunResponse{Run: runFixture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
+	if read["sessionRef"] != runFixture.SessionRef || read["reason"] != "ROLE_RUNTIME_CONTRACT_STALE" {
+		t.Fatal("custom image diagnostic lost its session binding")
+	}
 	// Отказ снимка рабочей области сохраняет LIVE для истории, даже когда последний
 	// общий таск архива отсутствует в проекции.
 	runFixture.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED
@@ -67,6 +76,20 @@ func TestRunSessionReadinessWireClosed(t *testing.T) {
 	read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
 	if read["storageState"] != "LIVE" || read["reason"] != workspaceSnapshotFailedReason {
 		t.Fatal("workspace snapshot failure incorrectly changed native storage readiness")
+	}
+	for reason, want := range map[cp.RunSessionReadinessReason]string{
+		cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_WRITER_UNCONFIRMED: "WORKSPACE_WRITER_UNCONFIRMED",
+		cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_SESSION_EFFECT_PENDING:       "SESSION_EFFECT_PENDING",
+	} {
+		runFixture.SessionReadiness.Reason = reason
+		value, err = messageMap(&cp.GetRunResponse{Run: runFixture})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
+		if read["storageState"] != "LIVE" || read["reason"] != want || read["sessionRef"] != runFixture.SessionRef {
+			t.Fatal("recovery blocker lost its storage or session binding")
+		}
 	}
 }
 
@@ -146,7 +169,7 @@ func TestRunSessionReadinessEnumsPinned(t *testing.T) {
 		actual int
 	}{
 		{12, cp.RunSessionStorageState(0).Descriptor().Values().Len()},
-		{8, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
+		{11, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
 		{6, cp.RunSessionArchiveTaskState(0).Descriptor().Values().Len()},
 		{5, cp.SessionArchiveTaskKind(0).Descriptor().Values().Len()},
 	} {

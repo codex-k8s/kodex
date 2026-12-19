@@ -13,7 +13,10 @@ const page = readFileSync(
 
 describe("Таблица проектов и корзины", () => {
   it("ставит название с иконкой первым и оставляет действия для обоих состояний", () => {
-    expect(list).toContain('<EntityIcon kind="PROJECT" />');
+    expect(list).toContain("<ChatAvatar");
+    expect(list).toContain('kind="project"');
+    expect(list).toContain(':entity-ref="project.ref"');
+    expect(list).toContain("trashed ? undefined : project.iconContentPath");
     expect(list).toContain('<th scope="col">{{ $t("common.name") }}</th>');
     expect(list).toContain("project-list__table--trash");
     expect(list).toContain("emit('trash', project)");

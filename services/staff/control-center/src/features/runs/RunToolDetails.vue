@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
 import type { RunNode } from "@/shared/api/generated/openapi/types.gen";
+import { useProblemMessage } from "@/shared/ui/problem-message";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
@@ -12,6 +13,7 @@ const props = withDefaults(defineProps<{ node?: RunNode }>(), {
 });
 defineEmits<{ back: [] }>();
 const { locale } = useI18n();
+const problemMessage = useProblemMessage();
 
 const source = computed(
   () => props.node?.integrationNames?.join(", ") || props.node?.role,
@@ -75,13 +77,17 @@ const duration = computed(() => {
       <div>
         <dt>{{ $t("common.result") }}</dt>
         <dd>
+          <template v-if="node?.safeErrorCode || node?.safeErrorMessage">
+            {{
+              problemMessage(
+                node.safeErrorCode || node.safeErrorMessage || "",
+                "errors.runFailed",
+              )
+            }}
+          </template>
           <SafeMarkdown
-            v-if="node?.progressSummary || node?.safeErrorMessage"
-            :content="
-              node.progressSummary ||
-              node.safeErrorMessage ||
-              $t('common.noData')
-            "
+            v-else-if="node?.progressSummary"
+            :content="node.progressSummary"
           />
           <template v-else>{{ $t("common.noData") }}</template>
         </dd>

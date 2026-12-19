@@ -20,7 +20,7 @@ const props = defineProps<{
   agentsByProject: Record<string, Agent[]>;
   loading?: boolean;
   problem?: AppProblem;
-  hasMore?: boolean;
+  nextPageToken?: string;
 }>();
 const { t } = useI18n();
 const emit = defineEmits<{
@@ -52,7 +52,9 @@ const pageSize = useAdaptiveCursorPageSize({
 useCursorInfiniteScroll({
   root: listRoot,
   sentinel,
-  enabled: () => props.hasMore && !props.loading,
+  cursor: () => props.nextPageToken,
+  enabled: () =>
+    Boolean(props.nextPageToken) && !props.loading && !props.problem,
   loadMore: () =>
     emit(
       "more",
@@ -113,7 +115,7 @@ function isDirect(binding: AccessBinding): boolean {
 </script>
 
 <template>
-  <section>
+  <section class="bindings-workspace">
     <header class="bindings-header">
       <div>
         <h2>{{ $t("access.bindingsWorkspace.title") }}</h2>
@@ -286,12 +288,18 @@ function isDirect(binding: AccessBinding): boolean {
           </div>
         </article>
       </div>
-      <div v-if="hasMore" ref="sentinel" class="cursor-sentinel" />
+      <div v-if="nextPageToken" ref="sentinel" class="cursor-sentinel" />
     </AsyncState>
   </section>
 </template>
 
 <style scoped>
+.bindings-workspace {
+  container: access-panel / inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .bindings-header,
 .bindings-actions {
   display: flex;
@@ -323,7 +331,7 @@ function isDirect(binding: AccessBinding): boolean {
 }
 .binding-table {
   min-width: 0;
-  max-height: min(720px, calc(100dvh - 330px));
+  max-height: clamp(240px, calc(100dvh - 330px), 720px);
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -408,11 +416,28 @@ function isDirect(binding: AccessBinding): boolean {
   height: 24px;
   color: var(--muted);
 }
-@media (max-width: 650px) {
+@container access-panel (width < 820px) {
   .bindings-header,
   .bindings-actions {
     align-items: stretch;
     flex-direction: column;
+  }
+  .bindings-search {
+    width: 100%;
+  }
+  .binding-table__head {
+    display: none;
+  }
+  .binding-row {
+    min-inline-size: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+  .binding-cell {
+    grid-column: 1 / -1;
+  }
+  .binding-cell strong {
+    white-space: normal;
   }
 }
 </style>

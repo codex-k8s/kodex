@@ -12,6 +12,7 @@ import { computed } from "vue";
 import {
   runDefaultTaskTitleKey,
   runExecutor,
+  runListSummary,
 } from "@/features/workboard/model";
 import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { runPath } from "@/shared/routes";
@@ -64,7 +65,7 @@ const sourceIcon = computed(() => {
         {{ titleKey ? $t(titleKey) : run.title }}
       </h3>
       <SafeSummary
-        :content="queueMessage ?? run.currentActivity ?? run.resultSummary"
+        :content="queueMessage ?? runListSummary(run)"
         :fallback="run.target.displayName"
       />
       <dl class="run-work-item__actors">

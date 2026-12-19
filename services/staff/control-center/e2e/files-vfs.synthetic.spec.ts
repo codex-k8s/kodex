@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { zipSync, strToU8 } from "fflate";
 import { CFB, utils, write } from "xlsx";
@@ -10,16 +11,20 @@ import type {
 } from "../src/shared/api/generated/openapi/types.gen";
 
 function pdf(): Buffer {
-  const first = "BT /F1 22 Tf 55 720 Td (First fixture page) Tj ET";
-  const second = "BT /F1 22 Tf 55 650 Td (Second fixture page) Tj ET";
+  const texts = Array.from(
+    { length: 8 },
+    (_, index) =>
+      `BT /F1 22 Tf 55 720 Td (${index === 0 ? "First" : String(index + 1)} fixture page) Tj ET`,
+  );
+  const children = texts.map((_, index) => `${String(4 + index * 2)} 0 R`);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 4 0 R >>",
-    `<< /Length ${String(first.length)} >>\nstream\n${first}\nendstream`,
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 7 0 R >> >> /Contents 6 0 R >>",
-    `<< /Length ${String(second.length)} >>\nstream\n${second}\nendstream`,
+    `<< /Type /Pages /Kids [${children.join(" ")}] /Count ${String(texts.length)} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ...texts.flatMap((text, index) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${String(5 + index * 2)} 0 R >>`,
+      `<< /Length ${String(text.length)} >>\nstream\n${text}\nendstream`,
+    ]),
   ];
   let body = "%PDF-1.4\n";
   const offsets = ["0000000000 65535 f \n"];
@@ -93,13 +98,16 @@ function docx(): Buffer {
       "[Content_Types].xml": strToU8(
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
       ),
+      "_rels/.rels": strToU8(
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rel1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+      ),
       "word/document.xml": strToU8(
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First fixture page</w:t><w:br w:type="page"/><w:t>Second fixture page</w:t></w:r></w:p></w:body></w:document>',
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>First fixture page</w:t><w:br w:type="page"/><w:t>Second fixture page</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Сумма</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>42</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>',
       ),
     }),
   );
 }
-function workbook(type: "xls" | "xlsx"): Buffer {
+function workbook(type: "xls" | "xlsx" | "ods"): Buffer {
   const book = utils.book_new();
   utils.book_append_sheet(
     book,
@@ -115,7 +123,7 @@ function workbook(type: "xls" | "xlsx"): Buffer {
   utils.book_append_sheet(book, utils.aoa_to_sheet(data), "Два");
   return write(book, {
     type: "buffer",
-    bookType: type === "xls" ? "biff8" : "xlsx",
+    bookType: type === "xls" ? "biff8" : type,
   }) as Buffer;
 }
 async function mount(
@@ -127,6 +135,8 @@ async function mount(
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     expect(url.origin).toBe("https://kodex.test");
+    // WebKit читает локальный Blob при разборе File. Его не обслуживает Vite.
+    if (url.protocol === "blob:") return route.continue();
     if (url.pathname === "/config/runtime-config.json")
       return route.fulfill({
         json: {
@@ -180,39 +190,87 @@ for (const [type, bytes] of Object.entries(documents)) {
         }),
       ).toBeGreaterThan(300);
     } else if (type === "pdf" || type === "doc" || type === "docx") {
-      const totalPages = type === "doc" ? "3" : "2";
+      if (type !== "pdf") {
+        await expect(
+          dialog.getByRole("button", { name: "PDF", exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await expect(
+          dialog.getByRole("img", { name: "Страница 1", exact: true }),
+        ).toHaveAttribute("aria-busy", "false", { timeout: 25_000 });
+        await expect(dialog.getByRole("searchbox")).toBeVisible();
+        await dialog
+          .getByRole("button", { name: "Текст", exact: true })
+          .click();
+      }
+      const totalPages = type === "pdf" ? "8" : type === "doc" ? "3" : "2";
       await expect(
         dialog.getByText(`Страница 1 из ${totalPages}`),
       ).toBeVisible();
-      const canvas = dialog.locator("canvas");
-      const firstPixels =
-        type === "pdf"
-          ? await canvas.evaluate((element: HTMLCanvasElement) =>
-              element.toDataURL(),
-            )
-          : undefined;
-      await dialog.getByRole("button", { name: "Далее" }).click();
-      await expect(
-        dialog.getByText(`Страница 2 из ${totalPages}`),
-      ).toBeVisible();
+      const scroll = dialog.locator(".document-preview__scroll");
       if (type === "pdf") {
-        await expect(canvas).toBeVisible();
-        expect(
-          await canvas.evaluate((element: HTMLCanvasElement) =>
-            element.toDataURL(),
-          ),
-        ).not.toBe(firstPixels);
+        const first = dialog.getByRole("img", {
+          name: "Страница 1",
+          exact: true,
+        });
+        const last = dialog.getByRole("img", {
+          name: "Страница 8",
+          exact: true,
+        });
+        await expect(first).toHaveAttribute("aria-busy", "false");
+        await expect(last).toHaveCount(0);
+        const pixels = (element: HTMLCanvasElement) => element.toDataURL();
+        const firstPixels = await first.evaluate(pixels);
+        await scroll.evaluate((node) => {
+          node.scrollTop = node.scrollHeight;
+        });
+        await expect(last).toHaveAttribute("aria-busy", "false");
+        await expect(last).toBeInViewport();
+        await expect(first).toHaveCount(0);
+        expect(await last.evaluate(pixels)).not.toBe(firstPixels);
+        await expect(dialog.getByText("Страница 8 из 8")).toBeVisible();
+        const width = (await last.boundingBox())?.width ?? 0;
+        await dialog.getByLabel("Масштаб").selectOption("150");
+        await expect
+          .poll(async () => (await last.boundingBox())?.width ?? 0)
+          .toBeGreaterThan(width);
+        await dialog.getByRole("searchbox").fill("FIRST fixture");
+        await dialog.getByRole("searchbox").press("Enter");
+        await expect(dialog.getByText("Страница 1 из 8")).toBeVisible();
+        await expect(first).toBeInViewport();
+        await dialog.getByRole("searchbox").fill("absent-123");
+        await dialog.getByRole("searchbox").press("Enter");
+        await expect(dialog.getByText("Совпадений нет")).toBeVisible();
       } else {
-        await expect(dialog.getByText("Second fixture page")).toBeVisible();
-      }
-      if (type === "doc") {
-        await expect(dialog.getByText("Третья страница")).toHaveCount(0);
-        await dialog.getByRole("button", { name: "Далее" }).click();
-        await expect(dialog.getByText("Страница 3 из 3")).toBeVisible();
-        await expect(dialog.getByText("Третья страница")).toBeVisible();
+        await expect(scroll.locator(".document-preview__page")).toHaveCount(
+          Number(totalPages),
+        );
+        await scroll
+          .locator(".document-preview__page")
+          .nth(1)
+          .evaluate((node) => node.scrollIntoView({ block: "start" }));
+        await expect(
+          dialog.getByText(`Страница 2 из ${totalPages}`),
+        ).toBeVisible();
+        await expect(dialog.getByText("Second fixture page")).toBeInViewport();
+        if (type === "docx") {
+          await expect(
+            dialog.getByRole("cell", { name: "Сумма" }).locator("span"),
+          ).toHaveCSS("font-weight", "700");
+          await expect(dialog.getByRole("cell", { name: "42" })).toBeVisible();
+        }
+        if (type === "doc") {
+          await scroll
+            .locator(".document-preview__page")
+            .last()
+            .evaluate((node) => {
+              node.scrollIntoView({ block: "start" });
+            });
+          await expect(dialog.getByText("Страница 3 из 3")).toBeVisible();
+          await expect(dialog.getByText("Третья страница")).toBeInViewport();
+        }
       }
     } else {
-      await dialog.getByLabel("Лист").selectOption("Два");
+      await dialog.getByRole("button", { name: "Два", exact: true }).click();
       await expect(
         dialog.getByText("Ячейка 1.1", { exact: true }),
       ).toBeVisible();
@@ -224,12 +282,23 @@ for (const [type, bytes] of Object.entries(documents)) {
       });
       expect(size[0]).toBeGreaterThan(400);
       expect(size[1]).toBeGreaterThan(300);
-      await expect(dialog.getByText("Часть 1 из 4")).toBeVisible();
-      await dialog.getByRole("button", { name: "Далее" }).click();
-      await expect(dialog.getByText("Часть 2 из 4")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Далее" })).toHaveCount(
+        0,
+      );
+      await scroll.evaluate((element) =>
+        element.scrollTo(element.scrollWidth, 0),
+      );
       await expect(
         dialog.getByText("Ячейка 1.41", { exact: true }),
       ).toBeVisible();
+      await dialog.getByRole("button", { name: "Разметка страниц" }).click();
+      await expect(dialog.getByText("Страница 1 из 24")).toBeVisible();
+      await expect(
+        dialog.getByText("Ячейка 1.1", { exact: true }),
+      ).toBeVisible();
+      await expect(dialog.getByText("Ячейка 1.7", { exact: true })).toHaveCount(
+        0,
+      );
     }
     await expect(
       dialog.getByRole("button", { name: "Скачать" }),
@@ -514,3 +583,319 @@ for (const kind of ["AGENT", "ENVIRONMENT"] as const) {
     ).toBeVisible();
   });
 }
+
+test.describe("Передача оригиналов вложений", () => {
+  const selector = 'input[name="attachments"]';
+  function storedPdf() {
+    const content = pdf();
+    const metadata = {
+      ref: "art_fixture123456",
+      version: 1,
+      revision: 1,
+      projectRef: "prj_fixture123456",
+      currentRevisionRef: "arev_fixture123456",
+      mediaType: "application/pdf",
+      fileName: "Синтетический файл.pdf",
+      nextActions: ["DOWNLOAD"],
+      sizeBytes: content.length,
+      createdAt: "2026-10-04T00:00:00Z",
+      scanState: "CLEAN",
+      lifecycleState: "ACTIVE",
+      source: "CONTROL_CENTER",
+      previewAvailable: true,
+      digest: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+    };
+    return { metadata, added: [] as unknown[] };
+  }
+  async function setup(
+    page: Page,
+    active = true,
+    mode = "",
+    stored = storedPdf(),
+  ) {
+    await installSyntheticCsrf(page.context(), "f");
+    const assistant = mode.includes("assistant=1");
+    const scope = assistant ? "/api/v1" : "/api/v1/projects/prj_fixture123456";
+    const uploads: { name: string; bytes: Buffer; type: string }[] = [];
+    // В WebKit перехваченный POST с File не содержит postDataBuffer.
+    // Снимаем копию тела реального Request на границе fetch и связываем
+    // её с запросом из route. Байты вложения из тестовых данных не подставляем.
+    const pending: Buffer[] = [];
+    const webkit = page.context().browser()?.browserType().name() === "webkit";
+    if (webkit) {
+      await page.exposeFunction("captureUpload", (bytes: number[]) => {
+        pending.push(Buffer.from(bytes));
+      });
+      await page.addInitScript((path) => {
+        const original = window.fetch.bind(window);
+        window.fetch = async (input, init) => {
+          if (
+            input instanceof Request &&
+            input.method === "POST" &&
+            new URL(input.url).pathname === path
+          ) {
+            const body = await input.clone().arrayBuffer();
+            const capture = window as unknown as {
+              captureUpload(bytes: number[]): Promise<void>;
+            };
+            await capture.captureUpload(Array.from(new Uint8Array(body)));
+          }
+          return original(input, init);
+        };
+      }, scope + "/artifacts");
+    }
+    await mount(
+      page,
+      `import=1&type=pdf&${active ? "active=1" : ""}&${mode}&size=${String(stored.metadata.sizeBytes)}&digest=${stored.metadata.digest}`,
+      async (route, url) => {
+        const request = route.request();
+        if (request.method() === "GET") {
+          const path = "/api/v1/artifacts/art_fixture123456";
+          if (url.pathname === `${scope}/artifacts`)
+            return route.fulfill({
+              json: mode.includes("two=1")
+                ? {
+                    items: [
+                      stored.metadata,
+                      {
+                        ...stored.metadata,
+                        ref: "art_second123456",
+                        fileName: "Большая таблица.pdf",
+                        sizeBytes: 9 * 1024 * 1024,
+                      },
+                    ],
+                    total: 2,
+                  }
+                : { items: [stored.metadata], total: 1 },
+            });
+          if (url.pathname === path)
+            return route.fulfill({ json: stored.metadata });
+        }
+        if (
+          url.pathname ===
+          "/api/v1/administration/access/effective-access/query"
+        ) {
+          const target = assistant
+            ? { kind: "ORGANIZATION" }
+            : { kind: "PROJECT", projectRef: stored.metadata.projectRef };
+          expect(request.postDataJSON()).toEqual({
+            target,
+            permissionKeys: ["artifact.upload"],
+          });
+          return route.fulfill({
+            json: {
+              items: [
+                {
+                  target,
+                  permissionKey: "artifact.upload",
+                  decision: mode.includes("denied=1") ? "DENIED" : "ALLOWED",
+                },
+              ],
+            },
+          });
+        }
+        if (url.pathname.endsWith("/items/additions"))
+          stored.added.push(request.postDataJSON());
+        if (
+          url.pathname === `${scope}/artifacts` &&
+          request.method() === "POST"
+        ) {
+          const intercepted = request.postDataBuffer();
+          const bytes = webkit ? pending.shift() : intercepted;
+          if (!bytes?.length) throw new Error("Missing upload bytes");
+          if (webkit && intercepted?.length) expect(bytes).toEqual(intercepted);
+          const name = request.headers()["x-file-name"] ?? "";
+          const type = request.headers()["content-type"] ?? "";
+          uploads.push({ name, bytes, type });
+          return route.fulfill({
+            json: {
+              ref: `art_original_${String(uploads.length)}`,
+              revision: 1,
+              version: 1,
+              projectRef: assistant ? undefined : "prj_fixture123456",
+              fileName: name,
+              sizeBytes: bytes.length,
+              mediaType: type,
+              scanState: "CLEAN",
+              lifecycleState: "ACTIVE",
+            },
+          });
+        }
+        if (
+          url.pathname === `${scope}/attachment-sets` ||
+          url.pathname ===
+            "/api/v1/attachment-sets/ats_fixture123456/items/additions" ||
+          url.pathname ===
+            "/api/v1/attachment-sets/ats_fixture123456/items/removals"
+        )
+          return route.fulfill({
+            json: {
+              ref: "ats_fixture123456",
+              version: 1,
+              state: "DRAFT",
+              projectRef: assistant ? undefined : "prj_fixture123456",
+              purpose: assistant ? "ASSISTANT_MESSAGE" : "SESSION_TURN",
+            },
+          });
+        throw new Error("Unexpected attachment request");
+      },
+    );
+    return uploads;
+  }
+
+  for (const [mode, active, label] of [
+    ["", false, "Продолжение чата"],
+    ["professional=1", false, "Профессиональный режим"],
+    ["assistant=1", false, "Помощник без проекта"],
+    ["", true, "Сообщение во время работы"],
+  ] as const) {
+    test(`${label} отправляет оригиналы PDF и DOCX с точными именами, MIME и байтами`, async ({
+      page,
+    }) => {
+      const uploads = await setup(page, active, mode);
+      const files = [
+        { name: "invoice.pdf", mimeType: "application/pdf", buffer: pdf() },
+        {
+          name: "project.docx",
+          mimeType:
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          buffer: docx(),
+        },
+      ];
+      for (const [index, file] of files.entries()) {
+        await page.locator(selector).setInputFiles(file);
+        await expect.poll(() => uploads.length).toBe(index + 1);
+        await expect(
+          page.getByRole("button", { name: "Отправить" }),
+        ).toBeEnabled();
+        expect(uploads[index]).toEqual({
+          name: file.name,
+          type: file.mimeType,
+          bytes: file.buffer,
+        });
+      }
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+  }
+
+  test("Нет права загрузки — исходный файл остаётся на устройстве", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, false, "denied=1");
+    await page.locator(selector).setInputFiles({
+      name: "file.pdf",
+      mimeType: "application/pdf",
+      buffer: pdf(),
+    });
+    await expect(
+      page.getByText("Не удалось подтвердить право на загрузку файлов."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Отправить" }),
+    ).toBeDisabled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Выбор из хранилища и восстановление черновика используют ссылку на оригинал без скачивания", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    const uploads = await setup(page, false, "", source);
+    await page.getByRole("button", { name: "Выбрать загруженные" }).click();
+    await page.getByRole("option", { name: /Синтетический файл/ }).click();
+    await expect.poll(() => source.added.length).toBe(1);
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
+    await page.reload();
+    await expect.poll(() => source.added.length).toBe(2);
+    for (const request of source.added)
+      expect(request).toMatchObject({ artifactRefs: [source.metadata.ref] });
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Внешний выбор нового запуска привязывает оригинал, без его перезагрузки", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    const uploads = await setup(page, false, "external=1", source);
+    await expect.poll(() => source.added.length).toBe(1);
+    expect(source.added[0]).toMatchObject({
+      artifactRefs: [source.metadata.ref],
+    });
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Для продолжения существующие и локальные файлы вместе не превышают 512 МиБ", async ({
+    page,
+  }) => {
+    const source = storedPdf();
+    source.metadata.sizeBytes = 512 * 1024 * 1024;
+    const uploads = await setup(page, false, "external=1", source);
+    await expect.poll(() => source.added.length).toBe(1);
+    await page.locator(selector).setInputFiles({
+      name: "file.pdf",
+      mimeType: "application/pdf",
+      buffer: pdf(),
+    });
+    await expect(page.getByRole("alert")).toHaveText(/512 МиБ.*администратора/);
+    await expect(
+      page.getByRole("button", { name: "Отправить" }),
+    ).toBeDisabled();
+    expect(uploads).toHaveLength(0);
+    await page
+      .getByRole("button", { name: /Убрать файл «Синтетический/ })
+      .click();
+    await expect.poll(() => uploads.length).toBe(1);
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
+  });
+
+  test("Досылка отклоняет больше 8 МиБ или восьми файлов с пояснением", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    const input = page.locator(selector);
+    await input.setInputFiles({
+      name: "large.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.alloc(8 * 1024 * 1024 + 1),
+    });
+    const alert = page.getByRole("alert");
+    await expect(alert).toHaveText(/8 МиБ.*администратора/);
+    await page
+      .getByRole("button", { name: /Убрать загруженный файл «large/ })
+      .click();
+    await input.setInputFiles(
+      Array.from({ length: 9 }, (_, i) => ({
+        name: `notes-${String(i)}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from("note"),
+      })),
+    );
+    await expect(alert).toHaveText(/до 8 файлов/);
+    await expect(
+      page.getByRole("button", { name: "Отправить" }),
+    ).toBeDisabled();
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Неподдерживаемый тип не загружается из перетаскивания", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    await page.locator(".attachment-composer").evaluate((el) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(
+        new File(["content"], "archive.zip", { type: "application/zip" }),
+      );
+      el.dispatchEvent(
+        new DragEvent("drop", { dataTransfer: transfer, bubbles: true }),
+      );
+    });
+    await expect(page.getByRole("alert")).toHaveText(/archive.zip/);
+    await expect(
+      page.getByRole("button", { name: "Отправить" }),
+    ).toBeDisabled();
+    expect(uploads).toHaveLength(0);
+  });
+});

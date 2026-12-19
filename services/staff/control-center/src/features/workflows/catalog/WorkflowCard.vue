@@ -4,6 +4,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { Workflow } from "@/shared/api/generated/openapi/types.gen";
 import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
+import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 const props = defineProps<{ workflow: Workflow }>();
@@ -33,6 +34,12 @@ const counts = [
 <template>
   <article class="workflow-card">
     <header>
+      <ChatAvatar
+        kind="workflow"
+        :name="workflow.name"
+        :entity-ref="workflow.ref"
+        :image-url="workflow.iconContentPath"
+      />
       <RouterLink
         :to="path"
         class="workflow-card__name"

@@ -11,11 +11,11 @@ import (
 )
 
 // queryRuntimeClaimTerminalStorage embeds bounded SKIP LOCKED queued execution candidates whose
-// session storage is ERROR or PURGED, independent of full credential/configuration eligibility.
+// session storage is ERROR, PURGED or missing the first checkpoint after a confirmed release, independent of full credential/configuration eligibility.
 // Exact tenant/run/root/session/agent linkage prevents missing dependencies from hiding a terminal
 // storage blocker.
 // queryRuntimeClaimTerminalStorage встраивает ограниченный SKIP LOCKED выбор queued execution
-// кандидатов со storage ERROR либо PURGED независимо от полной credential/configuration
+// кандидатов с ошибкой хранения, очисткой или потерей первого снимка после освобождения записи независимо от полной credential/configuration
 // допустимости. Точные tenant/run/root/session/agent связи не позволяют отсутствующим зависимостям
 // скрыть конечный storage blocker.
 //
@@ -38,14 +38,17 @@ func (repository *Repository) reconcileTerminalSessionStorage(ctx context.Contex
 		return nil, errs.ErrUnavailable
 	}
 	var candidates []claimableExecution
+	missingCheckpoint := make(map[string]bool)
 	for rows.Next() {
 		var candidate claimableExecution
+		var interrupted bool
 		if err := rows.Scan(&candidate.nodeID, &candidate.nodeRef, &candidate.runID, &candidate.runRef,
 			&candidate.rootRunID, &candidate.projectID, &candidate.projectRef, &candidate.sessionID,
-			&candidate.sessionRef, &candidate.stableKey); err != nil {
+			&candidate.sessionRef, &candidate.stableKey, &interrupted); err != nil {
 			rows.Close()
 			return nil, errs.ErrUnavailable
 		}
+		missingCheckpoint[candidate.nodeID] = interrupted
 		candidates = append(candidates, candidate)
 	}
 	err = rows.Err()
@@ -60,7 +63,11 @@ func (repository *Repository) reconcileTerminalSessionStorage(ctx context.Contex
 			continue
 		}
 		logTerminalSessionStorageFailure(ctx, candidate)
-		if err := repository.failRuntimeCandidateGraph(ctx, tx, current, input, candidate); err != nil {
+		code, summary := runtimeInputInvalidCode, runtimeClaimEligibilityChanged
+		if missingCheckpoint[candidate.nodeID] {
+			code, summary = runtimeCheckpointMissing, "i18n:"+runtimeCheckpointMissing
+		}
+		if err := repository.failRuntimeGraph(ctx, tx, current, input, candidate, code, summary); err != nil {
 			return nil, err
 		}
 		seen[candidate.rootRunID] = true
