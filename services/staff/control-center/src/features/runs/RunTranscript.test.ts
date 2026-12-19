@@ -2556,6 +2556,23 @@ it.each(["READY", "UNKNOWN_OUTCOME"])(
   },
 );
 
+it.each(["read_public_web", "list_files", "get_integration_catalog"])(
+  "%s отличает ожидание результата от отсутствия записи в истории",
+  async (tool) => {
+    for (const [locale, pending, missing] of [
+      ["ru", "Ожидаем ответ инструмента.", "Ответ инструмента не сохранён."],
+      ["en", "Waiting for the tool response.", "No tool response was saved."],
+    ] as const) {
+      const active = await render(tool, {}, locale, "", "RUNNING", true);
+      expect(active).not.toContain(missing);
+      expect(active).toContain(pending);
+      const completed = await render(tool, {}, locale);
+      expect(completed).not.toContain(pending);
+      expect(completed).toContain(missing);
+    }
+  },
+);
+
 it("показывает веб-адрес, отдельный поиск, формат и размер без раскрытия технических полей", async () => {
   const html = await render(
     "read_public_web",

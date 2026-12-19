@@ -374,6 +374,18 @@ function visibleState(state: string | undefined, working: boolean): boolean {
 function toolState(tool: NonNullable<RunActivityItem["toolCall"]>): string {
   return integrationToolPresentationState(tool) ?? tool.state;
 }
+function missingToolResult(
+  tool: NonNullable<RunActivityItem["toolCall"]>,
+): string {
+  const state = toolState(tool);
+  if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION")
+    return t(`states.${state}`);
+  return t(
+    state === "RUNNING"
+      ? "runs.toolResultPending"
+      : "runs.toolResultUnavailable",
+  );
+}
 // Завершение web-обёртки не подтверждает успешное получение содержимого страницы.
 function completedWebTool(
   tool: NonNullable<RunActivityItem["toolCall"]>,
@@ -1442,13 +1454,13 @@ function time(value: string): string {
                                 !item.toolResult.details?.output
                               "
                             >
-                              {{ $t("runs.toolResultUnavailable") }}
+                              {{ missingToolResult(item.toolCall) }}
                             </p>
                           </template>
                           <p v-else-if="item.toolResult?.web">
                             {{
                               item.toolResult.web.output ??
-                              $t("runs.toolResultUnavailable")
+                              missingToolResult(item.toolCall)
                             }}
                           </p>
                           <template v-else-if="item.toolResult?.fileRead">
@@ -1558,7 +1570,7 @@ function time(value: string): string {
                               !item.toolResult?.details?.output
                             "
                           >
-                            {{ $t("runs.toolResultUnavailable") }}
+                            {{ missingToolResult(item.toolCall) }}
                           </p>
                           <small v-if="item.toolResult?.details?.masked">{{
                             $t("runs.toolValueMasked")
