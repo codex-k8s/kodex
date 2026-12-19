@@ -8,6 +8,8 @@ import (
 // MaterializeEditorPreview renders only the supplied draft with public agent metadata and fixed
 // examples. The regular materializer supplies validation, limits and template semantics. Private
 // values, extra templates, files and capabilities from the owner snapshot are outside this projection.
+// MaterializeEditorPreview обрабатывает черновик с открытыми сведениями и примерами.
+// Штатный рендер проверяет синтаксис и размер без подстановки закрытых данных, файлов и прав.
 func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, error) {
 	preview := Snapshot{
 		TargetKind: owner.TargetKind, TargetRef: owner.TargetRef, ProjectRef: owner.ProjectRef,
@@ -32,15 +34,16 @@ func MaterializeEditorPreview(text string, owner Snapshot) (Materialization, err
 		}
 	}
 
+	language := editorLanguage(preview.Variables["user.locale"], owner.Locale)
 	task, automation, message := "Example task", "Example automation", "Example input"
-	if strings.HasPrefix(owner.Locale, "ru") {
+	if strings.HasPrefix(language, "ru") {
 		task, automation, message = "Пример задачи", "Пример автоматизации", "Пример входных данных"
 	}
 	examples := map[string]string{
 		"runtime.policy":          `{"managed_workspace":false,"resources":{"cpu_limit_milli":500,"memory_limit_mib":1024},"web_access":{"mode":"NONE"}}`,
 		"runtime.environment.ref": "environment_example", "runtime.environment.image.reference": "image.example/worker",
 		"runtime.delegator": "", "workflow.ref": "", "workflow.name": "", "workflow.purpose": "", "step.key": "", "step.name": "",
-		"runtime.employee_template": EmployeeTemplateForActor(owner.Variables["user.locale"], owner.Locale),
+		"runtime.employee_template": EmployeeTemplate(language),
 		"task":                      task, "turn.ref": "trn_example", "node.ref": "nod_example",
 		"automation.ref": "sch_example", "automation.name": automation, "automation.task": task,
 		"automation.scheduled_at": "2030-01-15T10:00:00Z", "automation.timezone": "UTC", "automation.revision": "schrev_example",

@@ -31,8 +31,14 @@ func EmployeeTemplate(locale string) string {
 // EmployeeTemplateForActor выбирает тот же исходник, что и редактор при известном языке инициатора.
 // Фоновый запуск либо старый клиент использует язык проекта без записи новой настройки.
 func EmployeeTemplateForActor(locale, projectLocale string) string {
-	if locale != "ru" && locale != "en" {
-		locale = projectLocale
+	return EmployeeTemplate(editorLanguage(locale, projectLocale))
+}
+
+// editorLanguage selects one language for both the editable source and its sample data.
+// editorLanguage выбирает общий язык для исходника в редакторе и демонстрационных данных.
+func editorLanguage(locale, projectLocale string) string {
+	if locale == "ru" || locale == "en" {
+		return locale
 	}
-	return EmployeeTemplate(locale)
+	return projectLocale
 }
