@@ -28,6 +28,26 @@ export function readCredentialDelivery(
     return { kind: "BROKER_IDENTITY", brokerPurpose: record.brokerPurpose };
 }
 
+// В режиме создания начальную политику определяет changeConnection.
+// При редактировании используем только политику и способ доставки самой связи.
+export function connectionIdentityHint(
+  delivery: unknown,
+  policy: "CREATE" | "INITIATOR_REQUIRED" | "PROJECT_SHARED" | undefined,
+) {
+  const parsed = readCredentialDelivery(delivery);
+  if (!parsed || !policy) return "integrations.credentialMetadataUnavailable";
+  if (parsed.kind === "NONE") return "integrations.credentialsNotRequired";
+  if (parsed.kind === "TOKEN") return "integrations.editCredentialHelp";
+  if (parsed.brokerPurpose === "KUBERNETES_TARGET") {
+    return policy === "INITIATOR_REQUIRED"
+      ? "kubernetesIdentitySetup.personalHint"
+      : "kubernetesIdentitySetup.sharedHint";
+  }
+  return policy === "PROJECT_SHARED"
+    ? "integrations.sharedSSHIdentityHint"
+    : "integrations.personalSSHIdentityHint";
+}
+
 // Нужен свежий известный вид Connection и, при наличии binding, тот же вид
 // binding. Metadata старого receipt без kind не превращаются в TOKEN/NONE;
 // пользователь обновляет авторитетное представление до следующего setup/test.

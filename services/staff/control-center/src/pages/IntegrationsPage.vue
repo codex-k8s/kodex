@@ -20,7 +20,10 @@ import {
   prepareConnectionConfiguration,
   type PendingCredentialSetup,
 } from "@/features/integrations/connection-setup";
-import { readCredentialDelivery } from "@/features/integrations/credential-delivery";
+import {
+  connectionIdentityHint,
+  readCredentialDelivery,
+} from "@/features/integrations/credential-delivery";
 import {
   loadExactIntegrationDefinition,
   loadShippedIntegrationDefinitions,
@@ -1112,6 +1115,17 @@ function changeGitHubMode(
 }
 const requiresCredential = computed(() =>
   definitionRequiresCredential(selectedDefinition.value),
+);
+const connectionIdentityHintKey = computed(() =>
+  dialogMode.value === "EDIT"
+    ? connectionIdentityHint(
+        editingConnection.value?.credentialDelivery,
+        editingConnection.value?.credentialPolicy,
+      )
+    : connectionIdentityHint(
+        selectedDefinition.value?.credentialDelivery,
+        "CREATE",
+      ),
 );
 const showsCredentialInput = computed(
   () =>
@@ -2805,15 +2819,6 @@ onBeforeUnmount(() => {
             "
           />
           <section
-            v-else-if="dialogMode === 'EDIT'"
-            class="field field--wide card credential-boundary"
-          >
-            <strong>{{ $t("integrations.credentials") }}</strong>
-            <p>
-              {{ $t("integrations.editCredentialHelp") }}
-            </p>
-          </section>
-          <section
             v-else-if="githubCreate"
             class="field field--wide card credential-boundary"
           >
@@ -2822,7 +2827,17 @@ onBeforeUnmount(() => {
           </section>
           <section v-else class="field field--wide card credential-boundary">
             <strong>{{ $t("integrations.credentials") }}</strong>
-            <p>{{ $t("integrations.credentialsNotRequired") }}</p>
+            <p>{{ $t(connectionIdentityHintKey) }}</p>
+            <p
+              v-if="
+                connectionIdentityHintKey ===
+                  'kubernetesIdentitySetup.sharedHint' ||
+                connectionIdentityHintKey ===
+                  'kubernetesIdentitySetup.personalHint'
+              "
+            >
+              {{ $t("kubernetesIdentitySetup.identityRequirement") }}
+            </p>
           </section>
           <section
             v-if="credentialStepFailed && problem"

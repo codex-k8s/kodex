@@ -2,8 +2,12 @@ export const kubernetesIdentitySetupMessages = {
   ru: {
     title: "Личное подключение Kubernetes",
     sharedTitle: "Сервисное подключение Kubernetes",
+    sharedHint:
+      "Для общего подключения укажите идентификатор кластера, заданный оператором, и идентификатор активной служебной учётной записи. После сохранения откройте сервисное подключение Kubernetes и настройте доступ. Не вставляйте сюда kubeconfig, адрес API или токен.",
+    personalHint:
+      "Укажите идентификатор кластера, заданный оператором. Оставьте служебную учётную запись пустой. Каждый пользователь настраивает свой доступ в разделе «Мои подключения».",
     identityRequirement:
-      "В текущем профиле выбранной identity требуется право get Namespace kube-system для проверки кластера. Identity health не подтверждает права CRUD, exec либо доступ ко всему кластеру.",
+      "Для проверки кластера учётной записи нужно право get на пространство имён kube-system. Права на чтение и изменение ресурсов и выполнение команд проверяются отдельно.",
     description:
       "Kubeconfig остаётся на вашем компьютере. В браузер передаются только его размер и SHA256; файл загружает локальный CLI напрямую в защищённый broker.",
     export:
@@ -56,6 +60,10 @@ export const kubernetesIdentitySetupMessages = {
   en: {
     title: "Personal Kubernetes connection",
     sharedTitle: "Service Kubernetes connection",
+    sharedHint:
+      "For shared access, enter the operator’s cluster target ID and an active service identity ID. After saving, open the service Kubernetes connection to configure access. Do not paste a kubeconfig, API URL or token here.",
+    personalHint:
+      "Enter the operator’s cluster target ID and leave the service identity blank. Each user sets up access under My connections.",
     identityRequirement:
       "The current profile requires the selected identity to get Namespace kube-system for cluster verification. Identity health does not confirm CRUD, exec or whole-cluster permissions.",
     description:

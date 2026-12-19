@@ -3622,6 +3622,12 @@ const ru = {
       QUARANTINED: "Ключ изолирован из-за противоречивых подтверждений.",
     },
     credentialRequired: "Введите учётные данные для продолжения.",
+    credentialMetadataUnavailable:
+      "Не удалось определить способ авторизации. Обновите сведения о подключении.",
+    personalSSHIdentityHint:
+      "Укажите идентификатор сервера, заданный оператором. Оставьте служебную учётную запись пустой. Каждый пользователь настраивает доступ SSH в разделе «Мои подключения».",
+    sharedSSHIdentityHint:
+      "Для общего доступа SSH укажите идентификаторы сервера и активной служебной учётной записи. Закрытый ключ передаётся отдельно через защищённую настройку.",
     credentialsNotRequired:
       "Для этого подключения защищённые учётные данные не требуются.",
     credentialsConfigured: "Учётные данные настроены",
@@ -9855,6 +9861,12 @@ const en = {
         "The key is quarantined because of contradictory acknowledgements.",
     },
     credentialRequired: "Enter credentials to continue.",
+    credentialMetadataUnavailable:
+      "Unable to determine the authentication method. Refresh the connection details.",
+    personalSSHIdentityHint:
+      "Enter the operator’s server target ID and leave the service identity blank. Each user sets up SSH access under My connections.",
+    sharedSSHIdentityHint:
+      "For shared SSH access, enter the server target ID and an active service identity ID. Supply the private key separately through secure setup.",
     credentialsNotRequired:
       "This connection does not require protected credentials.",
     credentialsConfigured: "Credentials configured",
