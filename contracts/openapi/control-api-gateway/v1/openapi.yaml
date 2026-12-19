@@ -11605,6 +11605,7 @@ components:
           CREATE_WORKFLOW,
           CREATE_RUN,
           CREATE_SCHEDULE,
+          CREATE_SECRET,
           MANAGE_INTEGRATIONS,
           MANAGE_MEMBERS,
           UPLOAD_ARTIFACT,

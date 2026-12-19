@@ -6451,6 +6451,7 @@ const (
 	NextActionCREATEPROJECTASSISTANT NextAction = "CREATE_PROJECT_ASSISTANT"
 	NextActionCREATERUN              NextAction = "CREATE_RUN"
 	NextActionCREATESCHEDULE         NextAction = "CREATE_SCHEDULE"
+	NextActionCREATESECRET           NextAction = "CREATE_SECRET"
 	NextActionCREATEWORKFLOW         NextAction = "CREATE_WORKFLOW"
 	NextActionDELETE                 NextAction = "DELETE"
 	NextActionDISABLE                NextAction = "DISABLE"
@@ -6517,6 +6518,8 @@ func (e NextAction) Valid() bool {
 	case NextActionCREATERUN:
 		return true
 	case NextActionCREATESCHEDULE:
+		return true
+	case NextActionCREATESECRET:
 		return true
 	case NextActionCREATEWORKFLOW:
 		return true

@@ -64,5 +64,7 @@ SELECT p.ref,
        control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'access.manage',
            'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp()),
        control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'artifact.upload',
+           'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp()),
+       control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'secret.create',
            'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp())
 FROM requested p;

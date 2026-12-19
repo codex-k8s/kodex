@@ -130,13 +130,13 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 		if reviewer {
 			rights = append(rights, "gate.resolve")
 		} else {
-			rights = append(rights, "workflow.launch", "artifact.upload")
+			rights = append(rights, "workflow.launch", "artifact.upload", "secret.create")
 		}
 		actor, _ := previewAuthorityActor(t, ctx, r, service, owner, fmt.Sprintf("overview-reviewer-%t", reviewer), rights, entity.AccessScope{Kind: "PROJECT", ProjectRef: b.Ref})
 		project, err := service.GetProject(ctx, actor, b.Ref)
 		if err != nil || project.AgentCount != 0 || project.WorkflowCount != 1 || project.PendingGateCount != 1 ||
 			contains(project.NextActions, "CREATE_RUN") == reviewer || contains(project.NextActions, "UPLOAD_ARTIFACT") == reviewer ||
-			contains(project.NextActions, "EDIT") {
+			contains(project.NextActions, "CREATE_SECRET") == reviewer || contains(project.NextActions, "EDIT") {
 			t.Fatalf("unexpected project actions for reviewer=%t: %v, %v", reviewer, project.NextActions, err)
 		}
 		page, count, _, err := service.ListOwnerGates(ctx, actor, query.Filter{State: "OPEN", Page: query.Page{Size: 20}})

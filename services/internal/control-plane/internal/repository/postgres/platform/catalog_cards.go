@@ -83,8 +83,8 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 	for rows.Next() {
 		var ref string
 		var card entity.Project
-		var canCreateAssistant, manage, launch, members, upload bool
-		if err := rows.Scan(&ref, &card.AgentCount, &card.WorkflowCount, &card.ActiveRunCount, &card.PendingGateCount, &card.LastActivityAt, &card.IntegrationState, &canCreateAssistant, &manage, &launch, &members, &upload); err != nil {
+		var canCreateAssistant, manage, launch, members, upload, createSecret bool
+		if err := rows.Scan(&ref, &card.AgentCount, &card.WorkflowCount, &card.ActiveRunCount, &card.PendingGateCount, &card.LastActivityAt, &card.IntegrationState, &canCreateAssistant, &manage, &launch, &members, &upload, &createSecret); err != nil {
 			return errs.ErrUnavailable
 		}
 		item, ok := byRef[ref]
@@ -109,6 +109,9 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 		}
 		if members {
 			item.NextActions = append(item.NextActions, "MANAGE_MEMBERS")
+		}
+		if createSecret {
+			item.NextActions = append(item.NextActions, "CREATE_SECRET")
 		}
 		if upload {
 			item.NextActions = append(item.NextActions, "UPLOAD_ARTIFACT")

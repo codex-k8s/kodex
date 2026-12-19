@@ -259,6 +259,7 @@ const (
 	NextAction_NEXT_ACTION_CANCEL_BUILD             NextAction = 42
 	NextAction_NEXT_ACTION_CREATE_PROJECT_ASSISTANT NextAction = 43
 	NextAction_NEXT_ACTION_RESOLVE_PURGE            NextAction = 44
+	NextAction_NEXT_ACTION_CREATE_SECRET            NextAction = 45
 )
 
 // Enum value maps for NextAction.
@@ -309,6 +310,7 @@ var (
 		42: "NEXT_ACTION_CANCEL_BUILD",
 		43: "NEXT_ACTION_CREATE_PROJECT_ASSISTANT",
 		44: "NEXT_ACTION_RESOLVE_PURGE",
+		45: "NEXT_ACTION_CREATE_SECRET",
 	}
 	NextAction_value = map[string]int32{
 		"NEXT_ACTION_UNSPECIFIED":              0,
@@ -356,6 +358,7 @@ var (
 		"NEXT_ACTION_CANCEL_BUILD":             42,
 		"NEXT_ACTION_CREATE_PROJECT_ASSISTANT": 43,
 		"NEXT_ACTION_RESOLVE_PURGE":            44,
+		"NEXT_ACTION_CREATE_SECRET":            45,
 	}
 )
 
@@ -110439,7 +110442,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"#PROJECT_PERMISSION_MANAGE_SCHEDULES\x10\n" +
 	"\x12*\n" +
 	"&PROJECT_PERMISSION_MANAGE_INTEGRATIONS\x10\v\x12!\n" +
-	"\x1dPROJECT_PERMISSION_VIEW_AUDIT\x10\f*\x86\n" +
+	"\x1dPROJECT_PERMISSION_VIEW_AUDIT\x10\f*\xa5\n" +
 	"\n" +
 	"\n" +
 	"NextAction\x12\x1b\n" +
@@ -110488,7 +110491,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x11NEXT_ACTION_PURGE\x10)\x12\x1c\n" +
 	"\x18NEXT_ACTION_CANCEL_BUILD\x10*\x12(\n" +
 	"$NEXT_ACTION_CREATE_PROJECT_ASSISTANT\x10+\x12\x1d\n" +
-	"\x19NEXT_ACTION_RESOLVE_PURGE\x10,*\xcd\x01\n" +
+	"\x19NEXT_ACTION_RESOLVE_PURGE\x10,\x12\x1d\n" +
+	"\x19NEXT_ACTION_CREATE_SECRET\x10-*\xcd\x01\n" +
 	"\x0fEntityLifecycle\x12 \n" +
 	"\x1cENTITY_LIFECYCLE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16ENTITY_LIFECYCLE_DRAFT\x10\x01\x12\x1b\n" +
