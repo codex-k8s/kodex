@@ -2030,7 +2030,12 @@ function visibleArtifactRefs(snapshot: Run, snapshotGraph: RunGraph) {
     history.work.projectRef === snapshot.projectRef &&
     history.work.executionRootRefs.includes(snapshot.rootRunRef)
   )
-    return runArtifactReferences(first.run, first.graph, history.executions);
+    return runArtifactReferences(
+      first.run,
+      first.graph,
+      history.executions,
+      chatDebug.value,
+    );
   return runArtifactReferences(snapshot, snapshotGraph);
 }
 

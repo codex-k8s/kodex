@@ -103,6 +103,7 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 	type eligibleArtifact struct {
 		version int64
 		actions []string
+		folder  string
 	}
 	visible := make(map[string]eligibleArtifact, len(refs))
 	// Размер одного запроса ограничен независимо от числа ссылок в истории Run.
@@ -119,7 +120,7 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 			var ref, lifecycle, scan string
 			var item eligibleArtifact
 			var permissions []string
-			if err := rows.Scan(&ref, &item.version, &lifecycle, &scan, &permissions); err != nil {
+			if err := rows.Scan(&ref, &item.version, &lifecycle, &scan, &permissions, &item.folder); err != nil {
 				rows.Close()
 				return errs.ErrUnavailable
 			}
@@ -156,8 +157,16 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 			continue
 		}
 		(*artifact).NextActions = []string{}
+		// Never carry an old result path across a revision change or loss of run access.
+		// При смене версии или отзыве доступа к запуску прежний путь результата не выдаём.
+		if (*artifact).RunRef != "" {
+			(*artifact).FolderPath = ""
+		}
 		if (*artifact).Version == item.version {
 			(*artifact).NextActions = slices.Clone(item.actions)
+			if (*artifact).RunRef != "" {
+				(*artifact).FolderPath = item.folder
+			}
 		}
 		if err := projectArtifactRevisionEligibility(ctx, runner, current, *artifact); err != nil {
 			return err

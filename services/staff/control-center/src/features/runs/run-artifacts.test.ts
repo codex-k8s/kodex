@@ -4,6 +4,63 @@ import type { Run, RunGraph } from "@/shared/api/generated/openapi/types.gen";
 import { hydrateRunArtifacts, runArtifactReferences } from "./run-artifacts";
 
 describe("точные файлы снимка запуска", () => {
+  it("использует проверенный служебный отчёт из журнала, но уточняет пользовательские и спорные файлы", () => {
+    const ref = "run_result";
+    const report = "art_report";
+    const run = {
+      ref,
+      rootRunRef: ref,
+      projectRef: "prj_test",
+      state: "SUCCEEDED",
+      artifactRefs: [report],
+    } as Run;
+    const graph = { runRef: ref, nodes: [] } as unknown as RunGraph;
+    const artifact = {
+      ref: report,
+      fileName: "result.md",
+      mediaType: "text/markdown",
+      source: "AGENT_RESULT",
+      projectRef: run.projectRef,
+      runRef: ref,
+      sessionRef: "ses_one",
+      lifecycleState: "ACTIVE",
+      scanState: "CLEAN",
+      nextActions: ["DOWNLOAD"],
+    };
+    const event = {
+      type: "ARTIFACT_AVAILABLE",
+      messageKind: "ARTIFACT",
+      artifactRef: report,
+      artifact,
+      execution: {
+        runRef: ref,
+        sessionRef: "ses_one",
+        nodeRef: "nod_first",
+        turnRef: "trn_first",
+        turnNumber: 1,
+        attempt: 1,
+      },
+    };
+    function refs(overrides: object, debug = false) {
+      const events = [
+        { ...event, artifact: { ...artifact, ...overrides } },
+      ] as unknown as import("./logical-chat").ChatExecutionHistory["events"];
+      return runArtifactReferences(run, graph, [{ run, graph, events }], debug);
+    }
+    expect(refs({})).toEqual([]);
+    expect(refs({}, true)).toEqual([report]);
+    for (const change of [
+      { folderPath: "Отчёты" },
+      { fileName: "report.md" },
+      { sessionRef: "ses_other" },
+      { scanState: "QUARANTINED" },
+      { nextActions: [] },
+    ]) {
+      expect(refs(change)).toEqual([report]);
+    }
+    run.state = "RUNNING";
+    expect(refs({})).toEqual([report]);
+  });
   it("дожидается Retry-After и повторяет только чтение недоступного файла", async () => {
     vi.useFakeTimers();
     try {

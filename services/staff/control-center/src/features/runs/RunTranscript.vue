@@ -21,7 +21,7 @@ import {
   configurationCatalogActivity,
   configurationCatalogKinds,
 } from "./configuration-catalog-activity";
-import { isRunnerServiceArtifact } from "@/shared/api/artifact-admission";
+import { isServiceArtifact } from "./run-artifacts";
 
 import {
   ArrowDown,
@@ -175,7 +175,8 @@ const displayItems = computed(() => {
     (item) =>
       !props.conversation ||
       props.debug ||
-      ((ordinaryChatItem(item) || item.working) && !isServiceArtifact(item)),
+      ((ordinaryChatItem(item) || item.working) &&
+        !isServiceArtifact(item, props.artifactProjectRef)),
   );
   const entries =
     props.conversation && !props.debug
@@ -319,31 +320,10 @@ function isStandaloneIntegrationSuccess(
   );
 }
 
-// Исполнитель резервирует оба имени только для собственных итоговых файлов.
-// При неполной привязке, ошибке или карантине оставляем карточку в чате.
-function isServiceArtifact(item: RunActivityItem): boolean {
-  const artifact = item.artifact;
-  return Boolean(
-    item.eventType === "ARTIFACT_AVAILABLE" &&
-    item.messageKind === "ARTIFACT" &&
-    item.state !== "FAILED" &&
-    item.state !== "CANCELLED" &&
-    artifact &&
-    isRunnerServiceArtifact(artifact) &&
-    item.artifactRef &&
-    item.artifactRef === artifact.ref &&
-    executionKey(item.execution) &&
-    artifact.runRef === item.execution?.runRef &&
-    artifact.sessionRef === item.execution?.sessionRef &&
-    (!props.artifactProjectRef ||
-      artifact.projectRef === props.artifactProjectRef),
-  );
-}
-
 function isWorkspaceReceipt(item: RunActivityItem): boolean {
   return (
     item.artifact?.fileName === "workspace-write-result.json" &&
-    isServiceArtifact(item)
+    isServiceArtifact(item, props.artifactProjectRef)
   );
 }
 

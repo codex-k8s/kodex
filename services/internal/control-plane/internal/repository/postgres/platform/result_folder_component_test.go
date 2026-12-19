@@ -144,9 +144,36 @@ func checkResultFolderVisibility(t *testing.T, ctx context.Context, repository *
 	if err != nil || restricted.FolderPath != "" {
 		t.Fatal("run folder disclosed without run permission", err)
 	}
+	current, tx, err := repository.beginScopedSnapshotRead(ctx, resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed := first
+	replay := &command.Result{Event: &entity.RunEvent{Delta: entity.RunEventDelta{Artifact: &replayed}}}
+	err = projectArtifactResults(ctx, tx, current, replay)
+	_ = tx.Rollback(ctx)
+	if err != nil || replay.Event.Delta.Artifact == nil || replay.Event.Delta.Artifact.FolderPath != "" {
+		t.Fatal("event replay disclosed result folder without run access", err)
+	}
 	runGrant := previewAuthorityGrant(t, ctx, service, owner, "folder-run-reader", resolved.ActorID, []string{"run.view"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "RUN", ResourceRef: first.RunRef, ProjectRef: tree.ProjectRef})
 	check(reader, 1)
 	download(reader, true)
+	events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: first.RunRef, Limit: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range events {
+		if item := event.Delta.Artifact; item != nil && item.Ref == first.Ref {
+			found = true
+			if first.FolderPath == "" || item.FolderPath != first.FolderPath {
+				t.Fatal("event and authorized result folder disagree")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing nested result event")
+	}
 	for _, grant := range []*entity.AccessBinding{runGrant, artifactGrant} {
 		if _, err := service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "folder-revoke-" + grant.Ref, ExpectedVersion: &grant.Version}, Payload: command.AccessBindingInput{BindingRef: grant.Ref}}); err != nil {
 			t.Fatal(err)
