@@ -262,6 +262,48 @@ export function distinctChatFailures<T extends RunActivityItem>(
   });
 }
 
+export function workflowResultReceipt(item: RunActivityItem): boolean {
+  if (
+    item.kind !== "agent" ||
+    item.phase !== "FINAL" ||
+    item.messageKind !== "FINAL_MESSAGE" ||
+    !item.summary?.trimStart().startsWith("{") ||
+    item.artifact ||
+    item.artifactRef ||
+    item.toolCall ||
+    item.state === "FAILED" ||
+    item.state === "CANCELLED"
+  )
+    return false;
+  try {
+    const value: unknown = JSON.parse(item.summary);
+    return (
+      !!value &&
+      typeof value === "object" &&
+      Object.keys(value).length === 2 &&
+      "schema" in value &&
+      value.schema === "kodex.workflow-result.v1" &&
+      "results" in value &&
+      Array.isArray(value.results) &&
+      value.results.length > 0 &&
+      value.results.every(
+        (entry: unknown) =>
+          !!entry &&
+          typeof entry === "object" &&
+          "key" in entry &&
+          typeof entry.key === "string" &&
+          "source" in entry &&
+          !!entry.source &&
+          typeof entry.source === "object" &&
+          "kind" in entry.source &&
+          typeof entry.source.kind === "string",
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function ordinaryChatItem(item: RunActivityItem): boolean {
   if (item.modelMeasurement || item.childInstruction) return false;
   if (
