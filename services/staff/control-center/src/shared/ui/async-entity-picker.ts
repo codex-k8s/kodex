@@ -406,11 +406,15 @@ function cursorScrollRoot(
   sentinel: Element,
   root?: Element | null,
 ): Element | null {
-  if (!root?.contains(sentinel)) return null;
+  // Без явной привязки начинаем от маркера. У корня viewport отступ
+  // подгрузки не охватывает область, обрезанную вложенной прокруткой.
+  if (root && !root.contains(sentinel)) return null;
+  const start = root ?? sentinel.parentElement;
+  if (!start) return null;
   const view = sentinel.ownerDocument.defaultView;
-  if (!view) return root;
+  if (!view) return root ?? null;
   for (
-    let node: Element | null = root;
+    let node: Element | null = start;
     node && node !== sentinel.ownerDocument.body;
     node = node.parentElement
   ) {
@@ -472,7 +476,7 @@ export function useCursorInfiniteScroll(
     )
       return;
     const observerRoot = cursorScrollRoot(sentinel, options.root?.value);
-    if (options.root?.value) {
+    if (options.root?.value || sentinel.parentElement) {
       observedView = sentinel.ownerDocument.defaultView;
       observedView?.addEventListener("resize", onResize);
     }
