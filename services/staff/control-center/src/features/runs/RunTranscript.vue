@@ -11,7 +11,10 @@ import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
-import { useTranscriptScroll } from "./transcript-scroll";
+import {
+  restoreTranscriptBookmark,
+  useTranscriptScroll,
+} from "./transcript-scroll";
 import ToolActivityText from "./ToolActivityText.vue";
 import RunFileReadPreview from "./RunFileReadPreview.vue";
 import {
@@ -88,6 +91,7 @@ const props = withDefaults(
     conversation?: boolean;
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
+    initialReadingId?: string;
     commandBusy?: boolean;
     recipientScope?: string;
     labelRecipient?: (
@@ -806,6 +810,10 @@ function messageBodyId(section: number, group: number, item: number): string {
 const following = ref(props.readingPosition?.following ?? true);
 const historicalLimit = ref(props.readingPosition?.limit ?? 50);
 let restoreOffset = following.value ? undefined : props.readingPosition?.offset;
+const initialBookmark = following.value
+  ? undefined
+  : props.readingPosition?.bookmark;
+const initialReadingId = props.initialReadingId ?? initialBookmark?.id;
 
 const sections = computed(() =>
   (props.chronological ? [false] : [false, true]).map((historical) => {
@@ -838,6 +846,14 @@ const sections = computed(() =>
       historical || props.chronological
         ? Math.max(0, entries.length - historicalLimit.value)
         : 0;
+    if (initialReadingId && remaining) {
+      const index = entries.findIndex(
+        (item) =>
+          item.id === initialReadingId ||
+          "group:" + item.id === initialReadingId,
+      );
+      if (index >= 0) remaining = Math.min(remaining, index);
+    }
     let hidden = 0;
     const visibleGroups = groups.flatMap((group) => {
       if (remaining >= group.items.length) {
@@ -922,18 +938,37 @@ function saveReadingPosition(): void {
     offset: element.scrollTop,
     limit: historicalLimit.value,
     following: following.value,
+    bookmark: following.value ? undefined : scroll.bookmark(),
   };
   if (
     next.offset === previous.offset &&
     next.limit === previous.limit &&
-    next.following === previous.following
+    next.following === previous.following &&
+    next.bookmark?.id === previous.bookmark?.id &&
+    next.bookmark?.top === previous.bookmark?.top &&
+    next.bookmark?.details === previous.bookmark?.details
   )
     return;
   emit("readingPosition", next);
 }
+function onDisclosure(event: Event) {
+  if (
+    props.embedded ||
+    following.value ||
+    !(event.target instanceof HTMLDetailsElement)
+  )
+    return;
+  if (event.target.querySelector(":scope > summary") !== document.activeElement)
+    return;
+  scroll.remember();
+  saveReadingPosition();
+}
 function onScroll(): void {
   const element = log.value;
   if (!element) return;
+  // Событие после программной прокрутки может опередить ResizeObserver.
+  // Пока смещение не менял читатель, учитываем новый размер строк сверху.
+  if (!following.value && !props.embedded) scroll.reconcileScroll(element);
   following.value = isTranscriptNearBottom(element);
   scroll.remember();
   saveReadingPosition();
@@ -952,7 +987,8 @@ function restoreReadingPosition(): boolean {
     displayItems.value.length === 0
   )
     return false;
-  element.scrollTop = restoreOffset;
+  if (!initialBookmark || !restoreTranscriptBookmark(element, initialBookmark))
+    element.scrollTop = restoreOffset;
   restoreOffset = undefined;
   return true;
 }
@@ -1051,6 +1087,7 @@ function time(value: string): string {
     :aria-live="embedded ? undefined : 'polite'"
     tabindex="-1"
     @scroll.passive="onScroll"
+    @toggle.capture="onDisclosure"
     @click.capture="scroll.inspect"
   >
     <div
@@ -1099,7 +1136,10 @@ function time(value: string): string {
               "
             >
               <details v-tool-group="group.summarized">
-                <summary v-if="group.summarized">
+                <summary
+                  v-if="group.summarized"
+                  :data-reading-id="'group:' + group.id"
+                >
                   {{ group.items[0]?.actor || $t("runs.platformActor") }} ·
                   {{ $t("runs.toolGroup", { count: group.items.length }) }}
                   <span
@@ -1135,6 +1175,7 @@ function time(value: string): string {
                 <summary v-else hidden></summary>
                 <RunTranscript
                   :items="group.items"
+                  :initial-reading-id="initialReadingId"
                   embedded
                   :group-tools="false"
                   chronological
@@ -1151,6 +1192,7 @@ function time(value: string): string {
                 v-for="(item, itemIndex) in group.items"
                 :key="item.id"
                 class="run-activity-item"
+                :data-reading-id="item.id"
                 :class="[
                   `run-activity-item--${item.kind}`,
                   {

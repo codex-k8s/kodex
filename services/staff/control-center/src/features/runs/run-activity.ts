@@ -70,10 +70,31 @@ export interface RunActivityItem {
   };
 }
 
+export interface TranscriptBookmark {
+  id: string;
+  top: number;
+  details: boolean;
+}
+
 export interface RunChatReadingPosition {
   offset: number;
   limit: number;
   following: boolean;
+  bookmark?: TranscriptBookmark;
+}
+
+function decodeBookmark(value: unknown): TranscriptBookmark | undefined {
+  if (!value || typeof value !== "object") return;
+  const { id, top, details } = value as Partial<TranscriptBookmark>;
+  if (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 2048 &&
+    typeof top === "number" &&
+    Number.isFinite(top) &&
+    typeof details === "boolean"
+  )
+    return { id, top, details };
 }
 
 export function decodeRunChatReadingPosition(
@@ -92,12 +113,16 @@ export function decodeRunChatReadingPosition(
     Number.isSafeInteger(value.limit) &&
     value.limit >= 50 &&
     typeof value.following === "boolean"
-  )
+  ) {
+    const bookmark =
+      !value.following && "bookmark" in value && decodeBookmark(value.bookmark);
     return {
       offset: value.offset,
       limit: value.limit,
       following: value.following,
+      ...(bookmark ? { bookmark } : {}),
     };
+  }
   return { offset: 0, limit: 50, following: true };
 }
 

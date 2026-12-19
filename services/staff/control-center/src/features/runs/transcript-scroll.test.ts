@@ -1,5 +1,63 @@
 import { expect, it } from "vitest";
-import { readingAnchor, restoreAnchor } from "./transcript-scroll";
+import {
+  readingAnchor,
+  restoreAnchor,
+  restoreTranscriptBookmark,
+} from "./transcript-scroll";
+import { decodeRunChatReadingPosition } from "./run-activity";
+
+it("после обновления возвращает строку внутри группы и раскрывает только её подробности", () => {
+  const group = { open: false };
+  const details = { open: false };
+  const item = {
+    dataset: { readingId: 'tool"17' },
+    closest: () => group,
+    querySelector: () => details,
+    getBoundingClientRect: () => ({
+      top: 690,
+      height: group.open && details.open ? 400 : 0,
+    }),
+  };
+  const log = {
+    scrollTop: 10,
+    querySelectorAll: () => [item],
+    getBoundingClientRect: () => ({ top: 100 }),
+  } as unknown as HTMLElement;
+  const bookmark = { id: 'tool"17', top: -54, details: true };
+  expect(restoreTranscriptBookmark(log, { ...bookmark, id: "missing" })).toBe(
+    false,
+  );
+  expect(group.open).toBe(false);
+  expect(restoreTranscriptBookmark(log, bookmark)).toBe(true);
+  expect(log.scrollTop).toBe(654);
+});
+
+it("ограничивает смещение высотой строки и отбрасывает посторонние данные вкладки", () => {
+  const base = { offset: 3080, limit: 108, following: false };
+  const bookmark = { id: "call", top: -700, details: false };
+  const decode = (value: unknown) =>
+    decodeRunChatReadingPosition({ ...base, bookmark: value });
+  expect(decode({ ...bookmark, text: "private" })).toEqual({
+    ...base,
+    bookmark,
+  });
+  expect(decode({ ...bookmark, top: Infinity })).toEqual(base);
+  expect(decode({ ...bookmark, id: "X".repeat(4096) })).toEqual(base);
+  expect(decode({ ...bookmark, details: "yes" })).toEqual(base);
+  const log = {
+    scrollTop: 0,
+    querySelectorAll: () => [
+      {
+        dataset: { readingId: "call" },
+        closest: () => null,
+        getBoundingClientRect: () => ({ top: 500, height: 100 }),
+      },
+    ],
+    getBoundingClientRect: () => ({ top: 100 }),
+  } as unknown as HTMLElement;
+  expect(restoreTranscriptBookmark(log, bookmark)).toBe(true);
+  expect(log.scrollTop).toBe(400);
+});
 
 function fixture() {
   let top = 70;

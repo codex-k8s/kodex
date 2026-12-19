@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onMounted, onUpdated, type Ref } from "vue";
+import type { TranscriptBookmark } from "./run-activity";
 
 interface ReadingAnchor {
   item: HTMLElement;
@@ -18,6 +19,50 @@ export function readingAnchor(log: HTMLElement): ReadingAnchor | undefined {
     if (rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom)
       return { item, top: rect.top - box.top, scrollTop: log.scrollTop };
   }
+}
+
+// Вкладка хранит только ключ и положение строки. Содержимое и доступ к нему
+// каждый раз определяет заново загруженная лента.
+export function transcriptBookmark(
+  anchor?: ReadingAnchor,
+): TranscriptBookmark | undefined {
+  const id = anchor?.item.dataset.readingId;
+  if (!anchor || !id) return;
+  return {
+    id,
+    top: anchor.top,
+    details:
+      anchor.item.tagName === "SUMMARY"
+        ? Boolean(anchor.item.closest("details")?.open)
+        : Boolean(anchor.item.querySelector(".run-tool-event__details[open]")),
+  };
+}
+
+export function restoreTranscriptBookmark(
+  log: HTMLElement,
+  bookmark: TranscriptBookmark,
+) {
+  const item = Array.from(
+    log.querySelectorAll<HTMLElement>("[data-reading-id]"),
+  ).find((row) => row.dataset.readingId === bookmark.id);
+  if (!item) return false;
+  const group = item.closest<HTMLDetailsElement>(
+    ".run-transcript__tool-group > details",
+  );
+  if (group && (item.tagName !== "SUMMARY" || bookmark.details))
+    group.open = true;
+  if (bookmark.details) {
+    const details = item.querySelector<HTMLDetailsElement>(
+      ".run-tool-event__details",
+    );
+    if (details) details.open = true;
+  }
+  const rect = item.getBoundingClientRect();
+  if (!rect.height) return false;
+  // После смены ширины строка может стать короче прежнего смещения.
+  const offset = bookmark.top <= -rect.height ? 0 : bookmark.top;
+  log.scrollTop += rect.top - log.getBoundingClientRect().top - offset;
+  return true;
 }
 
 export function restoreAnchor(log: HTMLElement, anchor?: ReadingAnchor) {
@@ -89,5 +134,11 @@ export function useTranscriptScroll(
   onMounted(observe);
   onUpdated(observe);
   onBeforeUnmount(() => observer?.disconnect());
-  return { remember, adjust, inspect };
+  return {
+    remember,
+    adjust,
+    inspect,
+    reconcileScroll: (log: HTMLElement) => restoreAnchor(log, anchor),
+    bookmark: () => transcriptBookmark(anchor),
+  };
 }
