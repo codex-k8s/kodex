@@ -2627,7 +2627,7 @@ it("скрывает недопустимые параметры и произв
     "FAILED",
   );
   expect(html).toContain("Access policy denied this request.");
-  for (const locale of ["ru", "en"]) {
+  for (const locale of ["ru", "en"] as const) {
     const code = "PUBLIC_WEB_TEXT_TOO_LARGE";
     const oversized = await render(
       "read_public_web",

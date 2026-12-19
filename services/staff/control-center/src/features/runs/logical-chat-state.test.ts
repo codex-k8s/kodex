@@ -36,10 +36,12 @@ vi.mock("@/features/realtime/store", () => ({
 }));
 
 function openedChat(debug = false, queued = false, historical = false) {
-  const anchor = runActivityFixture({
-    activitySummary: "Ход работы",
-    lastEventSequence: 0,
-  });
+  const anchor = {
+    ...runActivityFixture({
+      activitySummary: "Ход работы",
+      lastEventSequence: 0,
+    }),
+  };
   if (queued) anchor.state = "QUEUED";
   const node = runActivityNodeFixture(anchor.ref);
   const graph: RunGraph = {

@@ -37,7 +37,8 @@ export function connectionIdentityHint(
   const parsed = readCredentialDelivery(delivery);
   if (!parsed || !policy) return "integrations.credentialMetadataUnavailable";
   if (parsed.kind === "NONE") return "integrations.credentialsNotRequired";
-  if (parsed.kind === "TOKEN") return "integrations.editCredentialHelp";
+  if (parsed.kind !== "BROKER_IDENTITY")
+    return "integrations.editCredentialHelp";
   if (parsed.brokerPurpose === "KUBERNETES_TARGET") {
     return policy === "INITIATOR_REQUIRED"
       ? "kubernetesIdentitySetup.personalHint"
