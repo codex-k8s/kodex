@@ -51,6 +51,29 @@ func TestActivityMixedStreams(t *testing.T) {
 	}
 }
 
+// TestActivityMultilineArchive preserves individual command switches and the useful lines around a digest.
+// TestActivityMultilineArchive сохраняет параметры команд и полезные строки рядом с контрольной суммой.
+func TestActivityMultilineArchive(t *testing.T) {
+	const command = "set -euo pipefail\nmkdir -p proba221\nfind . -type f -name 'Пример221' -printf '%p %s\\n'\nmkdir -p proba221/Сверка"
+	raw := ActivityJSON(map[string]any{"command": "bash", "arguments": []string{"-c", command}})
+	if !strings.Contains(raw, "mkdir -p proba221") || !strings.Contains(raw, "-printf") || activityText(raw) != raw {
+		t.Error("archive commands were masked")
+	}
+	fields := map[string]any{}
+	const digest = "dc575a2be363041a8b0bcc6b84ea38b80963a5455b48ad5f7d9809e70139c9a0"
+	AddUserActivity(fields, map[string]any{"stdout": "size=17828707\n" + digest + "  proba221/Пример221\nDone"}, 3072)
+	detail := fields[UserActivityKey].(map[string]any)
+	if detail["stdout"] != "size=17828707\n•••  proba221/Пример221\nDone" || !ValidUserActivity(detail, false, true, false) {
+		t.Error("the checksum hid unrelated output")
+	}
+	for _, line := range []string{"client -p NEVER", "find ./test -name foo && client -printf NEVER", "find . -name 'a; curl -u NEVER' -printf name", "mkdir -p dir\nclient -u NEVER", "mkdir -p dir -H NEVER", "mkdir -p dir\necho token=NEVER", "client mkdir -p NEVER", "client \\\nmkdir -p NEVER"} {
+		raw := ActivityJSON(map[string]any{"command": "bash", "arguments": []string{"-c", command + "\n" + line}})
+		if strings.Contains(raw, "NEVER") {
+			t.Error("unsafe argument disclosed")
+		}
+	}
+}
+
 // TestActivityFileDiscovery keeps read-only file discovery arguments and independent output rows.
 // TestActivityFileDiscovery сохраняет параметры поиска файлов и независимые строки результата.
 func TestActivityFileDiscovery(t *testing.T) {

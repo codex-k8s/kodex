@@ -30,13 +30,17 @@ var activityLongValue = regexp.MustCompile(`[a-zA-Z0-9_+/=-]{48,}`)
 // activityInputPath распознаёт сгенерированные каталоги и номер вложения в рабочей папке.
 var activityInputPath = regexp.MustCompile(`(^|[^a-zA-Z0-9_+/=-])(/workspace/)?(work/)?input/(aset_[a-zA-Z0-9_-]{24})/files(/([0-9]{4,}-)?)?\b`)
 
-// activityMkdirParents identifies the leading directory flag in a shell script and its serialized receipt.
-// activityMkdirParents различает начальный флаг создания каталогов в сценарии и в его квитанции.
-var activityMkdirParents = regexp.MustCompile(`^(\{"arguments":\["-l?c",")?mkdir[ \t]+-p[ \t]+[[:alnum:]_./\p{L}]`)
+// activityCommandStart matches a new command in a script or its JSON receipt, excluding line continuations.
+// activityCommandStart выделяет начало команды в скрипте или квитанции JSON, исключая продолжения строк.
+const activityCommandStart = `(^|^\{"arguments":\["-l?c","|[^\\]\n|[^\\]\\n)([ \t]*)`
 
-// activityFindFormat recognizes the format option after an ordinary find selector, never a password switch.
-// activityFindFormat распознаёт параметр формата после обычного селектора find, исключая ключ пароля.
-var activityFindFormat = regexp.MustCompile(`^(\{"arguments":\["-l?c",")?find[ \t]+[[:alnum:]_./-]+[ \t]+(-type[ \t]+[df][ \t]+)?-printf[ \t]`)
+// activityMkdirParents identifies the directory flag without allowing arbitrary -p options.
+// activityMkdirParents распознаёт флаг создания каталогов, не разрешая произвольные параметры -p.
+var activityMkdirParents = regexp.MustCompile(activityCommandStart + `(mkdir[ \t]+)-p([ \t]+[[:alnum:]_./\p{L}])`)
+
+// activityFindFormat accepts only plain selectors before the format switch.
+// activityFindFormat допускает только простые селекторы перед ключом формата.
+var activityFindFormat = regexp.MustCompile(activityCommandStart + `(find[ \t]+[[:alnum:]_./-]+[ \t]+(?:-type[ \t]+[df][ \t]+)?(?:-name[ \t]+(?:'[[:alnum:]_.*?\p{L}-]+'|[[:alnum:]_.\p{L}-]+)[ \t]+)?)-printf[ \t]`)
 
 // activitySensitive always checks the original for named secrets. Only the opaque-value heuristic
 // treats the input directory components separately, retaining the entire untrusted file name.
@@ -45,10 +49,9 @@ var activityFindFormat = regexp.MustCompile(`^(\{"arguments":\["-l?c",")?find[ \
 func activitySensitive(value string) bool {
 	// У mkdir флаг -p не принимает пароль. Заменяем только этот флаг для проверки,
 	// оставляя все пути, остальные параметры и последующие команды под фильтром.
-	if activityMkdirParents.MatchString(value) {
-		value = strings.Replace(value, "-p", "--parents", 1)
-	} else if activityFindFormat.MatchString(value) {
-		value = strings.Replace(value, "-printf", "printf", 1)
+	if strings.Contains(value, "-p") {
+		value = activityMkdirParents.ReplaceAllString(value, "${1}${2}${3}--parents${4}")
+		value = activityFindFormat.ReplaceAllString(value, "${1}${2}${3}printf ")
 	}
 	if activitySecret.MatchString(value) {
 		return true
@@ -161,6 +164,10 @@ func activityFields(value any, depth int) any {
 // activityCell находит отдельную непрозрачную ячейку в кавычках в табличном выводе программы.
 var activityCell = regexp.MustCompile(`'[a-zA-Z0-9_+/=-]{48,}'|"[a-zA-Z0-9_+/=-]{48,}"`)
 
+// activityChecksumField isolates an opaque sha256sum field so the file path still undergoes all checks.
+// activityChecksumField отделяет непрозрачное поле sha256sum, сохраняя все проверки пути файла.
+var activityChecksumField = regexp.MustCompile(`(?m)^[a-fA-F0-9]{64}( [ *])`)
+
 // AddUserActivity stores a bounded projection alongside the legacy receipt. Each stream gets space
 // even when a large request or response would otherwise consume the entire transport budget.
 // AddUserActivity записывает ограниченную проекцию рядом с квитанцией. Каждому потоку остаётся место
@@ -175,7 +182,8 @@ func AddUserActivity(parameters map[string]any, fields map[string]any, budget in
 		if text, ok := v.(string); ok {
 			safe := text
 			if (key == "stdout" || key == "stderr") && !activitySecret.MatchString(text) {
-				safe = activityCell.ReplaceAllStringFunc(text, func(cell string) string {
+				safe = activityChecksumField.ReplaceAllString(text, activityMask+"${1}")
+				safe = activityCell.ReplaceAllStringFunc(safe, func(cell string) string {
 					return cell[:1] + activityMask + cell[len(cell)-1:]
 				})
 			}
