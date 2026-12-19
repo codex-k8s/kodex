@@ -29,6 +29,36 @@ func TestOwnReadHistory(t *testing.T) {
 	}
 }
 
+// TestIntegrationCatalogActivity exposes the returned operation keys without connection identities.
+// TestIntegrationCatalogActivity проверяет состав ответа без имён подключений и закрытых ссылок.
+func TestIntegrationCatalogActivity(t *testing.T) {
+	params := make(map[string]any)
+	page := map[string]any{"next_offset": 2, "grants": []map[string]any{
+		{"capability_key": "web.search", "operation": "search", "risk": "READ", "connection_ref": "NEVER", "connection_name": "NEVER"},
+		{"capability_key": "web.crawl", "operation": "crawl", "input_schema": "NEVER", "grant_ref": "NEVER"},
+	}}
+	attachUserActivity(runtimecontract.RunnerInput{}, "get_integration_catalog", "", params,
+		map[string]any{"query": "web", "offset": 0}, page, nil, "", 2)
+	detail, _ := params[runtimecontract.UserActivityKey].(map[string]any)
+	response, _ := detail["response"].(string)
+	request, _ := detail["request"].(string)
+	if !runtimecontract.ValidUserActivity(detail, false, false, false) || !strings.Contains(request, "web") || strings.Contains(response, "NEVER") {
+		t.Fatal("invalid catalog activity projection")
+	}
+	for _, field := range []string{"web.search", "web.crawl", "next_offset", "operations"} {
+		if !strings.Contains(response, field) {
+			t.Errorf("missing catalog result %s", field)
+		}
+	}
+	attachUserActivity(runtimecontract.RunnerInput{}, "get_integration_catalog", "", params,
+		map[string]any{"capability_key": "web.search", "connection_ref": "NEVER"}, nil, nil, "", 1)
+	detail, _ = params[runtimecontract.UserActivityKey].(map[string]any)
+	request, _ = detail["request"].(string)
+	if !strings.Contains(request, "web.search") || strings.Contains(request, "NEVER") {
+		t.Fatal("invalid catalog selection")
+	}
+}
+
 // TestPublicWebHistory checks visible document text and links without scripts or credentials.
 // TestPublicWebHistory проверяет текст и ссылки документа без скриптов и реквизитов.
 func TestPublicWebHistory(t *testing.T) {

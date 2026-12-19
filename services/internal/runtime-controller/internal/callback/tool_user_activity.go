@@ -127,10 +127,23 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 		if arguments["outcomes_read"] != nil {
 			return
 		}
-		detail["request"] = runtimecontract.ActivityJSON(activitySelection(arguments, "query", "offset", "capability_key"))
+		request := activitySelection(arguments, "query", "offset")
+		if capability, ok := arguments["capability_key"].(string); ok {
+			request["capability"] = capability
+		}
+		detail["request"] = runtimecontract.ActivityJSON(request)
 		if items, ok := data["grants"].([]map[string]any); ok && success {
 			response := activitySelection(data, "next_offset")
 			response["operations"] = len(items)
+			// Keep the order of the page, excluding credentials, connection names and access pins.
+			// Сохраняем порядок страницы без реквизитов, имён подключений и ссылок на допуски.
+			entries := make([]map[string]any, 0, len(items))
+			for _, item := range items {
+				entry := activitySelection(item, "operation", "risk")
+				entry["capability"] = item["capability_key"]
+				entries = append(entries, entry)
+			}
+			response["items"] = entries
 			detail["response"] = runtimecontract.ActivityJSON(response)
 		}
 	case "read_task_session":
