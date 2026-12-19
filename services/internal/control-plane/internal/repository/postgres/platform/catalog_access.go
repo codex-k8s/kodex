@@ -127,22 +127,23 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 		if err != nil {
 			return nil, 0, "", err
 		}
-		for _, item := range batch {
-			actionScope := target(item)
+		scopes := make([]entity.AccessScope, len(batch))
+		for i, item := range batch {
+			scopes[i] = target(item)
+		}
+		resolvedTargets, err := resolveCatalogTargets(ctx, tx, current.organizationID, kind, scopes)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		for i, item := range batch {
+			actionScope := scopes[i]
 			cursor = actionScope.ResourceRef
 			if len(position) != 0 {
 				cursor = position[0](item)
 			}
-			scope := actionScope
-			if kind == "RUNTIME_ENVIRONMENT" || kind == "MEMBERSHIP" {
-				scope = entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROJECT", ResourceRef: scope.ProjectRef, ProjectRef: scope.ProjectRef}
-			}
-			resolved, err := repository.resolveAccessTarget(ctx, tx, current.organizationID, scope)
-			if errors.Is(err, errs.ErrNotFound) {
+			resolved := resolvedTargets[i]
+			if resolved.scope.Kind == "" {
 				continue
-			}
-			if err != nil {
-				return nil, 0, "", err
 			}
 			if current.authorityProjectID != "" && current.authorityProjectID != resolved.projectID {
 				continue
@@ -194,4 +195,48 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 		return nil, 0, "", errs.ErrUnavailable
 	}
 	return items, total, next, nil
+}
+
+// resolveCatalogTargets pipelines a single candidate page in its read-only transaction.
+// Missing targets keep their positions with an empty kind. Drain the batch before any
+// decoration query, discarding the entire page on a malformed row or a close error.
+// resolveCatalogTargets отправляет запросы страницы одним пакетом в её транзакции чтения.
+// Пропуски сохраняют позиции с пустым видом. До дополнения карточек пакет закрывается,
+// при ошибке данных или закрытия вся страница отклоняется.
+func resolveCatalogTargets(ctx context.Context, tx pgx.Tx, organizationID, kind string, scopes []entity.AccessScope) ([]resolvedAccessTarget, error) {
+	if len(scopes) == 0 {
+		return nil, nil
+	}
+	visibility := scopes
+	if kind == "RUNTIME_ENVIRONMENT" || kind == "MEMBERSHIP" {
+		visibility = make([]entity.AccessScope, len(scopes))
+		for i, item := range scopes {
+			visibility[i] = entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "PROJECT", ResourceRef: item.ProjectRef, ProjectRef: item.ProjectRef}
+		}
+	}
+	var batch pgx.Batch
+	for _, requested := range visibility {
+		args, err := accessTargetArgs(organizationID, requested)
+		if err != nil {
+			return nil, err
+		}
+		batch.Queue(queryAccessResolveTarget, args)
+	}
+	results := tx.SendBatch(ctx, &batch)
+	resolved := make([]resolvedAccessTarget, len(visibility))
+	for i, requested := range visibility {
+		target, err := scanAccessTarget(results.QueryRow(), requested)
+		if errors.Is(err, errs.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			_ = results.Close()
+			return nil, err
+		}
+		resolved[i] = target
+	}
+	if err := results.Close(); err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	return resolved, nil
 }

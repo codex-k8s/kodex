@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -44,6 +45,48 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 	b := execute(command.CreateProject, "project-b", nil, command.ProjectInput{Name: "Overview hidden", Language: "en"}).Project
 	agentA := createLifecycleAgent(t, ctx, service, owner, a.Ref, "overview-agent-a", "Visible analyst")
 	agentB := createLifecycleAgent(t, ctx, service, owner, b.Ref, "overview-agent-b", "Hidden analyst")
+	t.Run("ordered-catalog-visibility", func(t *testing.T) {
+		actor, err := r.ResolvePrincipal(ctx, owner)
+		if err != nil {
+			t.Fatal("resolve catalog test owner")
+		}
+		current, tx, err := r.beginScopedSnapshotRead(ctx, actor)
+		if err != nil {
+			t.Fatal("start catalog snapshot")
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		first := entity.AccessScope{ResourceKind: "AGENT", ResourceRef: agentA.Ref, ProjectRef: a.Ref}
+		second := entity.AccessScope{ResourceKind: "AGENT", ResourceRef: agentB.Ref, ProjectRef: b.Ref}
+		missing, mismatch := first, second
+		missing.ResourceRef = "agt_missing"
+		mismatch.ProjectRef = a.Ref
+		batch := []entity.AccessScope{first, missing, second, mismatch, first}
+		got, err := resolveCatalogTargets(ctx, tx, current.organizationID, "AGENT", batch)
+		if err != nil || len(got) != len(batch) {
+			t.Fatal("catalog batch lost a position")
+		}
+		for i, scope := range batch {
+			want, err := r.resolveAccessTarget(ctx, tx, current.organizationID, scope)
+			if i == 1 || i == 3 {
+				if !errors.Is(err, errs.ErrNotFound) || got[i].scope.Kind != "" {
+					t.Fatalf("unexpected catalog target at %d", i)
+				}
+			} else if err != nil || !reflect.DeepEqual(got[i], want) {
+				t.Fatalf("catalog target differs from individual read at %d", i)
+			}
+		}
+		for _, kind := range []string{"RUNTIME_ENVIRONMENT", "MEMBERSHIP"} {
+			got, err = resolveCatalogTargets(ctx, tx, current.organizationID, kind, batch)
+			if err != nil || len(got) != len(batch) {
+				t.Fatal("cannot read project visibility")
+			}
+			for i, item := range got {
+				if item.scope.ResourceKind != "PROJECT" || item.scope.ResourceRef != batch[i].ProjectRef {
+					t.Fatalf("wrong visibility project at %d", i)
+				}
+			}
+		}
+	})
 
 	// Штатный legacy workflow создаёт настоящий OPEN Gate до появления других QUEUED запусков.
 	agentB = *execute(command.ChangeAgentCapability, "delegate", &agentB.Version, command.AgentBindingInput{AgentRef: agentB.Ref, BindingRef: "platform.run.delegate", Enabled: true}).Agent
