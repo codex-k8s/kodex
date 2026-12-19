@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/objectstorage/objectstoragetest"
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -33,7 +34,8 @@ func TestProviderOptionalBootstrapComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.ConfigureRoleImages(syntheticRoleImageComponentConfig()); err != nil {
+	configureComponentModelProvider(t, repository)
+	if err := repository.ConfigureRoleImages(namespacedRoleImageComponentConfig()); err != nil {
 		t.Fatal(err)
 	}
 	for attempt := range 2 {
@@ -66,8 +68,9 @@ func TestProviderOptionalBootstrapComponent(t *testing.T) {
 		t.Fatalf("unconfigured assistant read: state=%q err=%v", assistant.RuntimeState, err)
 	}
 	configuration, err := service.GetAgentRuntimeConfiguration(ctx, owner, assistant.Ref)
-	if err != nil || len(configuration.Configuration.ProviderPolicy.AccountCandidates) != 0 {
-		t.Fatalf("unconfigured assistant policy: configuration=%#v err=%v", configuration, err)
+	if err != nil || len(configuration.Configuration.ProviderPolicy.AccountCandidates) != 0 ||
+		configuration.OverlaySchema.Digest != runtimecontract.OverlaySchema(nil, "").Digest {
+		t.Fatalf("unconfigured assistant policy or editor schema: %v", err)
 	}
 	updated, err := service.Execute(ctx, command.Command{
 		Kind: command.UpdateAssistantInstructions, Principal: owner,
@@ -115,35 +118,23 @@ func TestProviderOptionalBootstrapComponent(t *testing.T) {
 	created, err := service.Execute(ctx, command.Command{
 		Kind: command.CreateProviderAccount, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "first-run-provider-create"},
-		Payload:  command.ProviderAccountInput{DefinitionKey: "openai-codex", Name: "First-run provider"},
+		Payload:  command.ProviderAccountInput{DefinitionKey: repository.defaultProviderDefinitionKey(), Name: "First-run provider"},
 	})
 	if err != nil || created.ProviderAccount == nil {
 		t.Fatalf("create first provider account: %v", err)
 	}
-	expires := time.Now().Add(5 * time.Minute)
 	authorization := command.ProviderAccountInput{
 		AccountRef: created.ProviderAccount.Ref, AuthorizationRef: "pauth_first_run",
-		AuthorizationMethod: "DEVICE_CODE", AuthorizationState: "PENDING",
-		MaterializerAttemptRef: "pmat_first_run", VerificationURI: "https://provider.invalid/device",
-		UserCode: "TEST", AuthorizationExpiresAt: &expires,
+		AuthorizationMethod: "API_KEY", AuthorizationState: "AUTHORIZED",
 	}
-	pending, err := service.Execute(ctx, command.Command{
-		Kind: command.StartProviderDeviceAuth, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "first-run-provider-start", ExpectedVersion: &created.ProviderAccount.Version},
-		Payload:  authorization,
-	})
-	if err != nil || pending.ProviderAccount == nil {
-		t.Fatalf("start first provider authorization: %v", err)
-	}
-	authorization.AuthorizationState = "AUTHORIZED"
 	authorization.ExternalAccountMasked = "First-run provider"
 	authorization.Credential = &entity.ProviderCredentialDescriptor{
 		SecretName: "runtime-provider-first-run", SecretUID: "63000000-0000-4000-8000-000000000010",
 		SecretResourceVersion: "1", ContentSHA256: strings.Repeat("6", 64),
 	}
 	authorized, err := service.Execute(ctx, command.Command{
-		Kind: command.RefreshProviderAuthorization, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "first-run-provider-authorize", ExpectedVersion: &pending.ProviderAccount.Version},
+		Kind: command.AuthorizeProviderAPIKey, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "first-run-provider-authorize", ExpectedVersion: &created.ProviderAccount.Version},
 		Payload:  authorization,
 	})
 	if err != nil || authorized.ProviderAccount == nil || authorized.ProviderAccount.State != "AUTHORIZED" {

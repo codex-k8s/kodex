@@ -96,11 +96,19 @@ func runtimeOverlaySchema(ctx context.Context, tx pgx.Tx, current scope, config 
 // query/scan/decode дают Unavailable, итоговый rows.Err передаётся выше; не требует наличия всех
 // metadata rows и не откатывает прежние изменения в памяти.
 func populateRuntimeOverlaySchema(ctx context.Context, tx pgx.Tx, current scope, view *entity.AgentRuntimeConfigurationView) error {
-	schema, err := runtimeOverlaySchema(ctx, tx, current, view.Configuration)
-	if err != nil {
-		return err
+	config := view.Configuration
+	if config.Version == 1 && config.ProviderPolicy.Mode == "LEAST_USED" && len(config.ProviderPolicy.AccountCandidates) == 0 {
+		// До подключения первого аккаунта модель из настроек установки может отсутствовать
+		// в каталоге. В редакторе нет подтверждённых параметров модели. При публикации
+		// и откате changeConfigOverlay независимо проверяет каталог и его версию.
+		view.OverlaySchema = runtimecontract.OverlaySchema(nil, "")
+	} else {
+		schema, err := runtimeOverlaySchema(ctx, tx, current, config)
+		if err != nil {
+			return err
+		}
+		view.OverlaySchema = schema
 	}
-	view.OverlaySchema = schema
 	refs := []string{view.PublishedOverlay.Ref}
 	if view.DraftOverlay != nil {
 		refs = append(refs, view.DraftOverlay.Ref)
