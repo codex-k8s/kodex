@@ -36,21 +36,31 @@ var queryWorkflowEvidencePlanSet string
 // планы запросов, не eligibility или решения авторизации. Ошибки передаются
 // обязательному rollback вызывающего, включая уже прерванную транзакцию.
 func withWorkflowEvidenceGenericPlan(ctx context.Context, tx pgx.Tx, read func() error) error {
+	return withWorkflowReadPlan(ctx, tx, queryWorkflowEvidencePlanRead, queryWorkflowEvidencePlanSet, "force_generic_plan", read)
+}
+
+// withWorkflowReadPlan scopes one planner option to a read within the caller's
+// transaction. Statements come from fixed embedded queries. A failed operation
+// must roll back, and a successful one restores the caller's setting.
+// withWorkflowReadPlan меняет один параметр планировщика на время чтения
+// в транзакции вызывающего. Запросы заданы при сборке. Ошибка требует
+// отката, при успехе восстанавливается исходное значение параметра.
+func withWorkflowReadPlan(ctx context.Context, tx pgx.Tx, readSetting, setSetting, mode string, read func() error) error {
 	var previous, active string
-	if err := tx.QueryRow(ctx, queryWorkflowEvidencePlanRead).Scan(&previous); err != nil {
+	if err := tx.QueryRow(ctx, readSetting).Scan(&previous); err != nil {
 		return err
 	}
-	if err := tx.QueryRow(ctx, queryWorkflowEvidencePlanSet, pgx.StrictNamedArgs{"mode": "force_generic_plan"}).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, setSetting, pgx.StrictNamedArgs{"mode": mode}).Scan(&active); err != nil {
 		return err
 	}
-	if active != "force_generic_plan" {
+	if active != mode {
 		return errs.ErrUnavailable
 	}
 	readErr := read()
 	if readErr != nil && !errors.Is(readErr, pgx.ErrNoRows) {
 		return readErr
 	}
-	if err := tx.QueryRow(ctx, queryWorkflowEvidencePlanSet, pgx.StrictNamedArgs{"mode": previous}).Scan(&active); err != nil {
+	if err := tx.QueryRow(ctx, setSetting, pgx.StrictNamedArgs{"mode": previous}).Scan(&active); err != nil {
 		return err
 	}
 	if active != previous {

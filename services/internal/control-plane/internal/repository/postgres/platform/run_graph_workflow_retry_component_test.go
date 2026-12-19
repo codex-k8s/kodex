@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -96,6 +97,28 @@ func TestServerWorkflowRetrySnapshotComponent(t *testing.T) {
 	recovery := f.recoveryGate(f.read())
 	f.execute(command.ResolveOwnerGate, "snapshot-recover", &recovery.Version, command.GateResolutionInput{GateRef: recovery.Ref, Decision: "APPROVE", Comment: "Создать свежую вторую попытку."})
 	graph := assertWorkflowRetryOwnerSnapshot(t, ctx, service, owner, root.Ref, 1)
+	resolved, err := repository.ResolvePrincipal(ctx, owner)
+	if err != nil {
+		t.Fatal("resolve graph owner")
+	}
+	currentScope, tx, err := repository.beginScopedSnapshotRead(ctx, resolved)
+	if err != nil {
+		t.Fatal("begin isolated graph read")
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var mode string
+	if err := tx.QueryRow(ctx, queryWorkflowSnapshotJoinSet, pgx.StrictNamedArgs{"mode": "5"}).Scan(&mode); err != nil || mode != "5" {
+		t.Fatal("set non-default planner option for graph read")
+	}
+	if err := attachWorkflowRetryProofs(ctx, tx, currentScope, &graph); err != nil {
+		t.Fatal("retry proof read failed")
+	}
+	if err := tx.QueryRow(ctx, queryWorkflowSnapshotJoinRead).Scan(&mode); err != nil || mode != "5" {
+		t.Fatal("retry proof read changed planning for later statements")
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal("commit isolated graph read")
+	}
 	accepted := false
 	for _, node := range graph.Nodes {
 		for _, receipt := range node.WorkflowResults {
