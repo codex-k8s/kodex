@@ -8,6 +8,20 @@ import {
 } from "./runtime-queue";
 
 describe("серверная ресурсная очередь", () => {
+  it.each(["SAVING_WORKSPACE", "RESTORING_WORKSPACE"] as const)(
+    "показывает %s для узла в очереди до завершения работы",
+    (queueReason) => {
+      expect(runtimeQueueMessage({ state: "QUEUED", queueReason })).toBe(
+        "i18n:RUNTIME_" + queueReason,
+      );
+      expect(runtimeQueueMessage({ state: "RUNNING", queueReason })).toBe(
+        "i18n:RUNTIME_" + queueReason,
+      );
+      expect(
+        runtimeQueueMessage({ state: "SUCCEEDED", queueReason }),
+      ).toBeUndefined();
+    },
+  );
   it("показывает ожидание и слишком большой запрос по отдельной причине владельца", () => {
     expect(
       runtimeQueueMessage({

@@ -7,6 +7,7 @@ import type { ChatExecutionHistory } from "./logical-chat";
 export function workCatalogKey(
   projectRef: string | undefined,
   runs: Run[],
+  options?: { trackQueue: boolean },
 ): string {
   return JSON.stringify(
     runs
@@ -16,6 +17,7 @@ export function workCatalogKey(
         run.rootRunRef,
         run.sessionRef,
         run.state,
+        options?.trackQueue ? run.queueReason : null,
         run.title,
         run.target.ref,
         run.target.version,

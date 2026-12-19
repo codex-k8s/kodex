@@ -1282,16 +1282,17 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	return result
 }
 
-// castRuntimeQueueReason exposes only closed owner reasons while the run is actually queued.
-// Nil preserves optional-field absence in ordinary, running, terminal and historical projections.
-// castRuntimeQueueReason выдаёт только закрытые причины владельца для настоящего QUEUED запуска.
-// nil сохраняет отсутствие optional поля в обычных, running, terminal и исторических проекциях.
+// castRuntimeQueueReason also admits a pending workspace for a queued execution in an active root.
+// castRuntimeQueueReason учитывает ожидание папки исполнителем в уже активном корневом запуске.
 func castRuntimeQueueReason(state, reason string) *string {
+	if state == "RUNNING" && (reason == "SAVING_WORKSPACE" || reason == "RESTORING_WORKSPACE") {
+		return &reason
+	}
 	if state != "QUEUED" {
 		return nil
 	}
 	switch reason {
-	case "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY", "PREPARING_IMAGES":
+	case "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY", "PREPARING_IMAGES", "SAVING_WORKSPACE", "RESTORING_WORKSPACE":
 		return &reason
 	default:
 		return nil

@@ -1379,6 +1379,24 @@ func scanRun(row rowScanner, actorScoped bool) (entity.Run, error) {
 	return scanRunWithPrefix(row, actorScoped)
 }
 
+// currentQueueReason fills a missing scheduler hint from the same session's workspace snapshot.
+// Storage progress changes independently of the run version and must never be persisted as a hint.
+// currentQueueReason дополняет пустую причину планировщика по состоянию каталога той же сессии.
+// Состояние меняется независимо от версии запуска, поэтому подсказку вычисляем только при чтении.
+func currentQueueReason(state, reason string, workspace *string) string {
+	if (state != "QUEUED" && state != "RUNNING") || reason != "" || workspace == nil {
+		return reason
+	}
+	switch *workspace {
+	case "QUIESCING", "CHECKPOINT_PENDING":
+		return "SAVING_WORKSPACE"
+	case "RESTORE_READY", "RESTORING":
+		return "RESTORING_WORKSPACE"
+	default:
+		return ""
+	}
+}
+
 // scanRunWithPrefix prepends caller destinations to the complete run projection, optionally reads
 // actor cancel/launch flags, decodes input/usage and derives initial actions. Internal mode
 // defaults flags true without authorizing a command; scan/JSON failures discard the run, though
@@ -1389,9 +1407,10 @@ func scanRun(row rowScanner, actorScoped bool) (entity.Run, error) {
 // но начальные destinations уже могут быть заполнены.
 func scanRunWithPrefix(row rowScanner, actorScoped bool, prefix ...any) (entity.Run, error) {
 	var item entity.Run
+	var workspaceState *string
 	var input, usage []byte
 	var canCancel, canLaunch bool
-	destinations := append(prefix, &item.Ref, &item.ProjectRef, &item.SessionRef, &item.RootRunRef, &item.ParentRunRef, &item.RetryOfRunRef, &item.Title, &item.TitleSource, &item.ActivitySummary, &item.QueueReason, &item.Task, &item.State, &item.Source, &item.ResultSummary, &item.SafeErrorCode, &item.SafeErrorMessage, &item.InitiatorName, &item.Target.Type, &item.Target.Ref, &item.Target.Name, &item.Target.Version, &item.Attempt, &item.GraphRevision, &item.EventSequence, &item.Version, &input, &item.InputAttachmentSetRef, &item.ArtifactRefs, &item.GateRefs, &usage, &item.CreatedAt, &item.StartedAt, &item.FinishedAt)
+	destinations := append(prefix, &item.Ref, &item.ProjectRef, &item.SessionRef, &item.RootRunRef, &item.ParentRunRef, &item.RetryOfRunRef, &item.Title, &item.TitleSource, &item.ActivitySummary, &item.QueueReason, &workspaceState, &item.Task, &item.State, &item.Source, &item.ResultSummary, &item.SafeErrorCode, &item.SafeErrorMessage, &item.InitiatorName, &item.Target.Type, &item.Target.Ref, &item.Target.Name, &item.Target.Version, &item.Attempt, &item.GraphRevision, &item.EventSequence, &item.Version, &input, &item.InputAttachmentSetRef, &item.ArtifactRefs, &item.GateRefs, &usage, &item.CreatedAt, &item.StartedAt, &item.FinishedAt)
 	if actorScoped {
 		destinations = append(destinations, &canCancel, &canLaunch)
 	} else {
@@ -1403,6 +1422,7 @@ func scanRunWithPrefix(row rowScanner, actorScoped bool, prefix ...any) (entity.
 		}
 		return entity.Run{}, errs.ErrUnavailable
 	}
+	item.QueueReason = currentQueueReason(item.State, item.QueueReason, workspaceState)
 	if json.Unmarshal(input, &item.Input) != nil {
 		return entity.Run{}, errs.ErrUnavailable
 	}

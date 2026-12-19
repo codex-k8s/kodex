@@ -45,6 +45,8 @@ const preparationCodes = [
   "RUNTIME_WAITING_CAPACITY",
   "RUNTIME_REQUEST_EXCEEDS_CAPACITY",
   "RUNTIME_PREPARING_IMAGES",
+  "RUNTIME_SAVING_WORKSPACE",
+  "RUNTIME_RESTORING_WORKSPACE",
   "WORKLOAD_STARTING",
 ] as const satisfies readonly (keyof typeof serverTokenTranslations)[];
 

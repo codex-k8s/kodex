@@ -187,10 +187,16 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       const active = context.value;
       if (!active) return "";
       const project = active.anchor.projectRef;
-      return workCatalogKey(project, [
-        ...platform.realtimeRuns(),
-        ...(project ? platform.realtimeRuns(project) : []),
-      ]);
+      // Подготовка папки меняет причину ожидания между событиями графа.
+      // Дереву чатов для этого обновления перечитывать каталог не требуется.
+      return workCatalogKey(
+        project,
+        [
+          ...platform.realtimeRuns(),
+          ...(project ? platform.realtimeRuns(project) : []),
+        ],
+        { trackQueue: true },
+      );
     },
     (next, previous) => {
       if (previous && next && snapshot.value) scheduleRefresh();

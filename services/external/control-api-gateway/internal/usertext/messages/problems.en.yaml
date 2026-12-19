@@ -28,6 +28,10 @@ RUNTIME_STARTUP_TIMEOUT:
   other: "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry."
 INTERNAL:
   other: Internal error
+RUNTIME_SAVING_WORKSPACE:
+  other: "Saving files from the previous task. Work will resume automatically."
+RUNTIME_RESTORING_WORKSPACE:
+  other: "Restoring the working directory. Work will resume automatically."
 RUNTIME_PREPARING_IMAGES:
   other: "Preparing images. Execution will start automatically."
 RUNTIME_RECIPE_REFRESH_FAILED:

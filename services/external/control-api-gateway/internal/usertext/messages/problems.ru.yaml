@@ -26,6 +26,10 @@ WORKLOAD_STARTING:
   other: "Подготовка исполнителя"
 RUNTIME_STARTUP_TIMEOUT:
   other: "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора."
+RUNTIME_SAVING_WORKSPACE:
+  other: "Сохраняем файлы после предыдущего задания. Работа продолжится автоматически."
+RUNTIME_RESTORING_WORKSPACE:
+  other: "Восстанавливаем рабочую папку. Работа продолжится автоматически."
 RUNTIME_PREPARING_IMAGES:
   other: "Подготовка образов. Исполнение начнётся автоматически."
 RUNTIME_RECIPE_REFRESH_FAILED:

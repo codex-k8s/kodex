@@ -34,6 +34,9 @@ it.each([
   "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
   "RUNTIME_RECIPE_REFRESH_FAILED",
   "RUNTIME_PREPARING_IMAGES",
+  "RUNTIME_SAVING_WORKSPACE",
+  "RUNTIME_RESTORING_WORKSPACE",
+  "RUNTIME_WAITING_CAPACITY",
 ] as const)("показывает %s в чате до загрузки истории", async (code) => {
   const pinia = createPinia();
   const run = runActivityFixture({
@@ -41,10 +44,19 @@ it.each([
     lastEventSequence: 3,
   });
   const platform = usePlatformStore(pinia);
-  platform.runs[run.ref] =
-    code === "RUNTIME_PREPARING_IMAGES"
-      ? { ...run, state: "QUEUED", queueReason: "PREPARING_IMAGES" }
-      : { ...run, state: "FAILED", safeErrorCode: code };
+  const queueReasons = {
+    RUNTIME_PREPARING_IMAGES: "PREPARING_IMAGES",
+    RUNTIME_SAVING_WORKSPACE: "SAVING_WORKSPACE",
+    RUNTIME_RESTORING_WORKSPACE: "RESTORING_WORKSPACE",
+    RUNTIME_WAITING_CAPACITY: "WAITING_RESOURCES",
+  } as const;
+  platform.runs[run.ref] = Object.hasOwn(queueReasons, code)
+    ? {
+        ...run,
+        state: "QUEUED",
+        queueReason: queueReasons[code as keyof typeof queueReasons],
+      }
+    : { ...run, state: "FAILED", safeErrorCode: code };
   platform.graphs[run.ref] = {
     runRef: run.ref,
     revision: run.graphRevision,
@@ -119,6 +131,12 @@ function messages() {
     assistant: { open: "Открыть Kodex" },
     errors: problemMessages.ru,
     serverMessages: {
+      RUNTIME_SAVING_WORKSPACE:
+        serverTokenTranslations.RUNTIME_SAVING_WORKSPACE[0],
+      RUNTIME_RESTORING_WORKSPACE:
+        serverTokenTranslations.RUNTIME_RESTORING_WORKSPACE[0],
+      RUNTIME_WAITING_CAPACITY:
+        serverTokenTranslations.RUNTIME_WAITING_CAPACITY[0],
       RUNTIME_RECIPE_REFRESH_FAILED:
         serverTokenTranslations.RUNTIME_RECIPE_REFRESH_FAILED[0],
       RUNTIME_PREPARING_IMAGES:

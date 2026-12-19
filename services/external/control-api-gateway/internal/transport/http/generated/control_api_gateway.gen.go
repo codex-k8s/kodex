@@ -9155,6 +9155,8 @@ func (e RoleImageRecipeCommandAction) Valid() bool {
 const (
 	RunQueueReasonPREPARINGIMAGES        RunQueueReason = "PREPARING_IMAGES"
 	RunQueueReasonREQUESTEXCEEDSCAPACITY RunQueueReason = "REQUEST_EXCEEDS_CAPACITY"
+	RunQueueReasonRESTORINGWORKSPACE     RunQueueReason = "RESTORING_WORKSPACE"
+	RunQueueReasonSAVINGWORKSPACE        RunQueueReason = "SAVING_WORKSPACE"
 	RunQueueReasonWAITINGRESOURCES       RunQueueReason = "WAITING_RESOURCES"
 )
 
@@ -9164,6 +9166,10 @@ func (e RunQueueReason) Valid() bool {
 	case RunQueueReasonPREPARINGIMAGES:
 		return true
 	case RunQueueReasonREQUESTEXCEEDSCAPACITY:
+		return true
+	case RunQueueReasonRESTORINGWORKSPACE:
+		return true
+	case RunQueueReasonSAVINGWORKSPACE:
 		return true
 	case RunQueueReasonWAITINGRESOURCES:
 		return true
@@ -9353,6 +9359,8 @@ func (e RunCommandAction) Valid() bool {
 const (
 	RunDeltaQueueReasonPREPARINGIMAGES        RunDeltaQueueReason = "PREPARING_IMAGES"
 	RunDeltaQueueReasonREQUESTEXCEEDSCAPACITY RunDeltaQueueReason = "REQUEST_EXCEEDS_CAPACITY"
+	RunDeltaQueueReasonRESTORINGWORKSPACE     RunDeltaQueueReason = "RESTORING_WORKSPACE"
+	RunDeltaQueueReasonSAVINGWORKSPACE        RunDeltaQueueReason = "SAVING_WORKSPACE"
 	RunDeltaQueueReasonWAITINGRESOURCES       RunDeltaQueueReason = "WAITING_RESOURCES"
 )
 
@@ -9362,6 +9370,10 @@ func (e RunDeltaQueueReason) Valid() bool {
 	case RunDeltaQueueReasonPREPARINGIMAGES:
 		return true
 	case RunDeltaQueueReasonREQUESTEXCEEDSCAPACITY:
+		return true
+	case RunDeltaQueueReasonRESTORINGWORKSPACE:
+		return true
+	case RunDeltaQueueReasonSAVINGWORKSPACE:
 		return true
 	case RunDeltaQueueReasonWAITINGRESOURCES:
 		return true
@@ -20192,7 +20204,7 @@ type Run struct {
 	ParentRunRef          *OpaqueRef       `json:"parentRunRef,omitempty"`
 	ProjectRef            *OpaqueRef       `json:"projectRef,omitempty"`
 
-	// QueueReason Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+	// QueueReason Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
 	QueueReason      *RunQueueReason `json:"queueReason,omitempty"`
 	Ref              OpaqueRef       `json:"ref"`
 	ResultSummary    *string         `json:"resultSummary,omitempty"`
@@ -20215,7 +20227,7 @@ type Run struct {
 	union            json.RawMessage
 }
 
-// RunQueueReason Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+// RunQueueReason Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
 type RunQueueReason string
 
 // RunSource defines model for Run.Source.

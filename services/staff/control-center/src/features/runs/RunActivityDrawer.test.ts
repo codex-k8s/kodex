@@ -235,31 +235,39 @@ describe("RunActivityDrawer", () => {
       }
     },
   );
-  it("показывает подготовку образа только для выбранного запуска", async () => {
-    const text = serverTokenTranslations.RUNTIME_PREPARING_IMAGES[0];
-    const queued = {
-      ...run,
-      state: "QUEUED",
-      queueReason: "PREPARING_IMAGES",
-    } as const;
-    async function renderQueue(runRef: string) {
-      const app = createSSRApp({
-        render: () =>
-          h(RunActivityDrawer, {
-            run: queued,
-            nodes: [{ ...pinnedNode, state: "QUEUED" }],
-            initialNodeRef: pinnedNode.ref,
-            events: [],
-            open: true,
-            artifacts: [],
-            launchNotice: { runRef, text },
-          }),
-      });
-      return renderToString(app.use(i18n));
-    }
-    expect(await renderQueue(run.ref)).toContain(text);
-    expect(await renderQueue("run_other")).not.toContain(text);
-  });
+  it.each([
+    ["PREPARING_IMAGES", "RUNTIME_PREPARING_IMAGES"],
+    ["SAVING_WORKSPACE", "RUNTIME_SAVING_WORKSPACE"],
+    ["RESTORING_WORKSPACE", "RUNTIME_RESTORING_WORKSPACE"],
+    ["WAITING_RESOURCES", "RUNTIME_WAITING_CAPACITY"],
+  ] as const)(
+    "показывает %s только для выбранного запуска",
+    async (queueReason, code) => {
+      const text = serverTokenTranslations[code][0];
+      const queued = {
+        ...run,
+        state: "QUEUED",
+        queueReason,
+      } as const;
+      async function renderQueue(runRef: string) {
+        const app = createSSRApp({
+          render: () =>
+            h(RunActivityDrawer, {
+              run: queued,
+              nodes: [{ ...pinnedNode, state: "QUEUED" }],
+              initialNodeRef: pinnedNode.ref,
+              events: [],
+              open: true,
+              artifacts: [],
+              launchNotice: { runRef, text },
+            }),
+        });
+        return renderToString(app.use(i18n));
+      }
+      expect(await renderQueue(run.ref)).toContain(text);
+      expect(await renderQueue("run_other")).not.toContain(text);
+    },
+  );
   it.each([
     "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
     "RUNTIME_RECIPE_REFRESH_FAILED",

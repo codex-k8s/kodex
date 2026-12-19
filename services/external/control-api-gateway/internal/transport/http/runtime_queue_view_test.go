@@ -14,7 +14,7 @@ import (
 // TestRuntimeQueueHTTPProjection проверяет enum/presence через ту же нормализацию, что чтение и stream Run.
 // Серверное поле остаётся структурированными метаданными, не локализованным текстом либо пустым enum.
 func TestRuntimeQueueHTTPProjection(t *testing.T) {
-	for _, reason := range []string{"", "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY"} {
+	for _, reason := range []string{"", "WAITING_RESOURCES", "REQUEST_EXCEEDS_CAPACITY", "PREPARING_IMAGES", "SAVING_WORKSPACE", "RESTORING_WORKSPACE"} {
 		run := systemRunIdentityFixture()
 		run.State = cp.RunState_RUN_STATE_QUEUED
 		if reason != "" {

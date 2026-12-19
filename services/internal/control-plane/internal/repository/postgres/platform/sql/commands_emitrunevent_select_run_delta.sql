@@ -21,7 +21,17 @@ SELECT root.ref,
        ), '{}'::text[]),
        root.started_at,
        root.finished_at,
-       CASE WHEN root.state = 'QUEUED' THEN COALESCE(root.presentation_metadata->>'runtimeQueueReason', '') ELSE '' END
+       CASE WHEN root.state = 'QUEUED' THEN COALESCE(root.presentation_metadata->>'runtimeQueueReason', '') ELSE '' END,
+       CASE WHEN root.state IN ('QUEUED','RUNNING') THEN (
+           SELECT workspace.state FROM control_plane.session_workspace_storage workspace
+           WHERE workspace.organization_id=root.organization_id AND workspace.session_id=root.session_id
+             AND workspace.project_id=root.project_id
+             AND workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+             AND EXISTS (SELECT 1 FROM control_plane.run_nodes pending
+                         WHERE pending.organization_id=root.organization_id AND pending.run_id=root.id
+                           AND pending.agent_id=workspace.agent_id AND pending.type='AGENT_EXECUTION'
+                           AND pending.state='QUEUED')
+       ) END
 FROM control_plane.runs root
 WHERE root.organization_id = $1::uuid
   AND root.id = $2::uuid

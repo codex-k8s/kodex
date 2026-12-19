@@ -33,6 +33,13 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 	if run == nil || run.SessionRef != previous.Scope.SessionRef {
 		t.Fatal("restore request did not retain exact session")
 	}
+	checkHint := func(want string) {
+		t.Helper()
+		view, err := service.GetRun(ctx, owner, run.Ref)
+		if err != nil || view.QueueReason != want {
+			t.Fatalf("restore queue hint: want %q, got %q in %s, error %v", want, view.QueueReason, view.State, err)
+		}
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		pending := execute(command.ClaimExecution, worker, fmt.Sprintf("restore-pending-%d", attempt),
 			command.LeaseInput{WorkloadInstance: "workspace-restore-controller", Limit: 1})
@@ -49,10 +56,12 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 		t.Fatalf("restore intent mismatch: state=%s generation=%d count=%d error=%v", state, generation, count, err)
 	}
 	claimer := sessionArchivePrincipal(t, ctx, repository, "platform.session-archive.tasks.claim")
+	checkHint("RESTORING_WORKSPACE")
 	items, err := service.ClaimSessionArchiveTasks(ctx, claimer, "workspace-restore-fixture", 1)
 	if err != nil || len(items) != 1 {
 		t.Fatal("restore owner did not issue exactly one storage claim", err)
 	}
+	checkHint("RESTORING_WORKSPACE")
 	work, ok := items[0]["workspaceWork"].(runtimecontract.WorkspaceArchiveWork)
 	if !ok || work.Validate() != nil || work.Kind != "RESTORE" || work.Attempt != 1 || work.Workspace.ReconcileOnly ||
 		work.Workspace.Target.Generation != generation || work.Workspace.Target.VolumeReady == nil ||
@@ -96,6 +105,7 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 	if _, err := service.RenewSessionArchiveTask(ctx, renewer, lease); err == nil {
 		t.Fatal("completed restore lease retained authority")
 	}
+	checkHint("")
 	claimed := execute(command.ClaimExecution, worker, "restore-model-claim", command.LeaseInput{WorkloadInstance: "workspace-restore-controller", Limit: 1})
 	if len(claimed.RuntimeItems) != 1 || stringMap(claimed.RuntimeItems[0], "leaseRef") == oldBind.LeaseRef ||
 		stringMap(claimed.RuntimeItems[0], "revisionDigest") == oldBind.RuntimeRevisionDigest {

@@ -3774,9 +3774,9 @@ export type Run = ({
     assistantPin?: AssistantRunPin;
     sessionReadiness?: RunSessionReadiness;
     /**
-     * Серверная причина ожидания до claim; отсутствует после допуска и в terminal.
+     * Причина ожидания до допуска исполнителя. Возможна подготовка папки для исполнителя в очереди уже активного запуска.
      */
-    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES';
+    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES' | 'SAVING_WORKSPACE' | 'RESTORING_WORKSPACE';
     sessionRef: OpaqueRef;
     rootRunRef: OpaqueRef;
     parentRunRef?: OpaqueRef;
@@ -3913,7 +3913,7 @@ export type RunDelta = {
     /**
      * Полный серверный снимок причины ожидания; отсутствие очищает прежнее значение.
      */
-    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES';
+    readonly queueReason?: 'WAITING_RESOURCES' | 'REQUEST_EXCEEDS_CAPACITY' | 'PREPARING_IMAGES' | 'SAVING_WORKSPACE' | 'RESTORING_WORKSPACE';
     graphRevision: number;
     lastEventSequence: number;
     resultSummary?: string;

@@ -1,5 +1,15 @@
 -- name: queries_getrun_select_runs_organization_id_ref_project_id :one
 SELECT r.ref,COALESCE(p.ref,''),s.ref,root.ref,COALESCE(parent.ref,''),COALESCE(retry.ref,''),r.title,r.title_source,COALESCE(r.presentation_metadata->>'activitySummary',''),CASE WHEN r.state IN ('QUEUED','RUNNING') THEN COALESCE(r.presentation_metadata->>'runtimeQueueReason','') ELSE '' END,
+       CASE WHEN r.state IN ('QUEUED','RUNNING') THEN (
+           SELECT workspace.state FROM control_plane.session_workspace_storage workspace
+           WHERE workspace.organization_id=r.organization_id AND workspace.session_id=r.session_id
+             AND workspace.project_id=r.project_id
+             AND workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+             AND EXISTS (SELECT 1 FROM control_plane.run_nodes pending
+                         WHERE pending.organization_id=r.organization_id AND pending.run_id=r.id
+                           AND pending.agent_id=workspace.agent_id AND pending.type='AGENT_EXECUTION'
+                           AND pending.state='QUEUED')
+       ) END,
        CASE WHEN r.work_message_pump THEN '' ELSE r.task END,
        r.state,r.source,r.result_summary,r.safe_error_code,r.safe_error_message,sub.display_name,r.target_type,r.target_ref,COALESCE(a.name,w.name,sa.name,r.target_ref),COALESCE(a.version,w.version,sa.version,0),r.attempt,r.graph_revision,r.event_sequence,r.version,r.input,COALESCE(input_attachment_set.ref,''),
        COALESCE((SELECT array_agg(artifact.ref ORDER BY artifact.created_at) FROM control_plane.artifacts artifact JOIN control_plane.runs artifact_run ON artifact_run.id=artifact.run_id WHERE artifact_run.root_run_id=r.root_run_id),'{}'::text[]),

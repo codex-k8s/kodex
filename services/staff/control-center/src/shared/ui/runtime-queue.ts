@@ -64,7 +64,14 @@ export function runtimeQueueMessage(
   run?: Pick<Run, "state" | "queueReason">,
   nodes?: readonly PhaseNode[],
 ): string | undefined {
-  if (!run || run.state !== "QUEUED") return undefined;
+  // При прямом запуске корень уже активен, пока исполнитель ждёт папку.
+  if (!run || (run.state !== "QUEUED" && run.state !== "RUNNING"))
+    return undefined;
+  if (run.queueReason === "SAVING_WORKSPACE")
+    return "i18n:RUNTIME_SAVING_WORKSPACE";
+  if (run.queueReason === "RESTORING_WORKSPACE")
+    return "i18n:RUNTIME_RESTORING_WORKSPACE";
+  if (run.state !== "QUEUED") return undefined;
   switch (run.queueReason) {
     case "WAITING_RESOURCES":
       return (

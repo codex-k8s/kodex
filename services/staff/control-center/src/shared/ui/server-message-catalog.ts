@@ -70,6 +70,14 @@ export const serverTokenTranslations = {
     "Исполнитель не успел подготовиться. Запуск остановлен без автоматического повтора.",
     "The runtime did not become ready before its startup deadline. The run stopped without an automatic retry.",
   ],
+  RUNTIME_SAVING_WORKSPACE: [
+    "Сохраняем файлы после предыдущего задания. Работа продолжится автоматически.",
+    "Saving files from the previous task. Work will resume automatically.",
+  ],
+  RUNTIME_RESTORING_WORKSPACE: [
+    "Восстанавливаем рабочую папку. Работа продолжится автоматически.",
+    "Restoring the working directory. Work will resume automatically.",
+  ],
   RUNTIME_PREPARING_IMAGES: [
     "Подготовка образов. Исполнение начнётся автоматически.",
     "Preparing images. Execution will start automatically.",

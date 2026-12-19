@@ -2718,13 +2718,15 @@ func runEventPresentation(scope scope, eventType string, delta entity.RunEventDe
 func (repository *Repository) readRunEventDelta(ctx context.Context, tx pgx.Tx, organizationID, rootRunID, nodeRef, edgeRef, gateRef, artifactRef string) (entity.RunEventDelta, error) {
 	var run entity.RunDelta
 	var usage []byte
+	var workspaceState *string
 	if err := tx.QueryRow(ctx, queryCommandsEmitruneventSelectRunDelta, organizationID, rootRunID).Scan(
 		&run.Ref, &run.State, &run.ResultSummary, &run.SafeErrorCode, &run.SafeErrorMessage,
 		&run.GraphRevision, &run.EventSequence, &run.Version, &usage, &run.ArtifactRefs, &run.GateRefs,
-		&run.StartedAt, &run.FinishedAt, &run.QueueReason,
+		&run.StartedAt, &run.FinishedAt, &run.QueueReason, &workspaceState,
 	); err != nil {
 		return entity.RunEventDelta{}, fmt.Errorf("read run event delta: %w", errs.ErrUnavailable)
 	}
+	run.QueueReason = currentQueueReason(run.State, run.QueueReason, workspaceState)
 	var usageErr error
 	run.Usage, usageErr = decodeRunUsage(usage)
 	if usageErr != nil {

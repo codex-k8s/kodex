@@ -736,7 +736,7 @@ const launchNotice = computed(() => {
       logicalChatProblem.value ||
       selectedChatSessionRef.value ||
       graphChatNodeRef.value ||
-      anchor.queueReason !== "PREPARING_IMAGES"
+      !queueMessage.value
     )
       return;
     const text = safeRuntimeText(queueMessage.value);

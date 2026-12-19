@@ -35,11 +35,12 @@ vi.mock("@/features/realtime/store", () => ({
   useRealtimeStore: stores.realtime,
 }));
 
-function openedChat(debug = false) {
+function openedChat(debug = false, queued = false) {
   const anchor = runActivityFixture({
     activitySummary: "Ход работы",
     lastEventSequence: 0,
   });
+  if (queued) anchor.state = "QUEUED";
   const node = runActivityNodeFixture(anchor.ref);
   const graph: RunGraph = {
     runRef: anchor.ref,
@@ -181,6 +182,28 @@ afterEach(() => {
 });
 
 describe("Сверка истории активного чата", () => {
+  it("обновляет этап рабочей папки без изменения версии запуска и курсора графа", async () => {
+    const { anchor, chat, scope, page } = openedChat(false, true);
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      for (const reason of [
+        "SAVING_WORKSPACE",
+        "RESTORING_WORKSPACE",
+        undefined,
+      ] as const) {
+        anchor.queueReason = reason;
+        page.value = [{ ...anchor }];
+        await vi.advanceTimersByTimeAsync(800);
+        expect(chat.snapshot.value?.executions[0]?.run.queueReason).toBe(
+          reason,
+        );
+      }
+      expect(api.getRunGraph).toHaveBeenCalledTimes(4);
+    } finally {
+      scope.stop();
+    }
+  });
+
   it("доставляет 25 пар событий инструмента и хода без перечитывания работы и графа", async () => {
     const { scope, chat, append, stream } = openedChat();
     try {

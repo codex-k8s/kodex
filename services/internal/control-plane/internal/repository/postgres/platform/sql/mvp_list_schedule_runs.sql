@@ -2,7 +2,17 @@
 SELECT schedule.ref, revision.ref, revision.revision,
        run.ref, COALESCE(project.ref, ''), session.ref, root.ref, COALESCE(parent.ref, ''),
        COALESCE(retry.ref, ''), run.title, run.title_source,
-       COALESCE(run.presentation_metadata->>'activitySummary', ''), CASE WHEN run.state IN ('QUEUED','RUNNING') THEN COALESCE(run.presentation_metadata->>'runtimeQueueReason','') ELSE '' END, run.task, run.state, run.source,
+       COALESCE(run.presentation_metadata->>'activitySummary', ''), CASE WHEN run.state IN ('QUEUED','RUNNING') THEN COALESCE(run.presentation_metadata->>'runtimeQueueReason','') ELSE '' END,
+       CASE WHEN run.state IN ('QUEUED','RUNNING') THEN (
+           SELECT workspace.state FROM control_plane.session_workspace_storage workspace
+           WHERE workspace.organization_id=run.organization_id AND workspace.session_id=run.session_id
+             AND workspace.project_id=run.project_id
+             AND workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+             AND EXISTS (SELECT 1 FROM control_plane.run_nodes pending
+                         WHERE pending.organization_id=run.organization_id AND pending.run_id=run.id
+                           AND pending.agent_id=workspace.agent_id AND pending.type='AGENT_EXECUTION'
+                           AND pending.state='QUEUED')
+       ) END, run.task, run.state, run.source,
        run.result_summary, run.safe_error_code, run.safe_error_message, subject.display_name,
        run.target_type, run.target_ref, COALESCE(agent.name, workflow.name, assistant.name, run.target_ref),
        COALESCE(agent.version, workflow.version, assistant.version, 0),

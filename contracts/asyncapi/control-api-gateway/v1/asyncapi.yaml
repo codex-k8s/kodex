@@ -1260,8 +1260,8 @@ components:
         state: { $ref: "#/components/schemas/RunState" }
         queueReason:
           type: string
-          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES]
-          description: Причина указана только для запуска в очереди.
+          enum: [WAITING_RESOURCES, REQUEST_EXCEEDS_CAPACITY, PREPARING_IMAGES, SAVING_WORKSPACE, RESTORING_WORKSPACE]
+          description: Причина ожидания запуска или подготовки папки для исполнителя в очереди уже активного запуска.
         graphRevision: { type: integer, format: int64, minimum: 1 }
         lastEventSequence: { type: integer, format: int64, minimum: 1 }
         resultSummary: { type: string, maxLength: 4000 }

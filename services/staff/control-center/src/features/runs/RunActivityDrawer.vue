@@ -20,6 +20,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import RunChatSessions from "@/features/runs/RunChatSessions.vue";
 import { currentStageTiming } from "@/features/runs/run-stage-timing";
+import { runtimeQueueMessage } from "@/shared/ui/runtime-queue";
 import RunStageTimer from "@/features/runs/RunStageTimer.vue";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 
@@ -348,8 +349,8 @@ watch(
     <p v-else-if="notStarted" class="run-activity-drawer__empty" role="status">
       {{
         launchNotice?.imageFailure ||
-        (activeRun?.state === "QUEUED" &&
-          activeRun.queueReason === "PREPARING_IMAGES" &&
+        (activeRun &&
+          runtimeQueueMessage(activeRun) &&
           launchNotice?.runRef === activeRun.ref)
           ? launchNotice.text
           : $t("runs.activityNotStarted")
