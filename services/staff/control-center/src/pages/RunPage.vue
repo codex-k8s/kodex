@@ -1796,9 +1796,31 @@ watch(
   },
 );
 watch(
-  () => realtime.platformState.state,
-  (state) => {
-    if (state === "live") void workMessages.refresh();
+  [() => realtime.platformState.state, runRef],
+  ([state, ref], previous, onCleanup) => {
+    if (state !== "live" || ref !== previous[1]) return;
+    void workMessages.refresh();
+    // Поток может восстановиться после исчерпания попыток чтения решений.
+    // Проверяем только неудавшееся чтение и сохраняем паузу сервера.
+    const failure = platform.problems.gates;
+    if (!failure?.retryable || !run.value || !runTabOwner()) return;
+    const ownerScope = ownerRequestSignal();
+    const timer = window.setTimeout(
+      () => {
+        const current = run.value;
+        if (
+          ownerScope.aborted ||
+          runRef.value !== ref ||
+          !current ||
+          platform.problems.gates !== failure ||
+          platform.loading.gates
+        )
+          return;
+        void platform.loadGates(current.projectRef, current.rootRunRef);
+      },
+      (failure.retryAfterSeconds ?? 0) * 1000,
+    );
+    onCleanup(() => window.clearTimeout(timer));
   },
 );
 const targetReadProblem = ref<AppProblem>();

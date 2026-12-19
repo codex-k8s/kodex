@@ -61,6 +61,7 @@ interface ActiveRun {
 }
 
 interface SessionConnection {
+  waitingForTicketLimit?: boolean;
   ticketController?: AbortController;
   socket?: WebSocket;
   handshakeTimer?: number;
@@ -331,7 +332,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
   }
 
-  function scheduleReconnect(transientOutage = false): void {
+  function scheduleReconnect(
+    transientOutage = false,
+    retryAfterSeconds = 0,
+  ): void {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
     const exhausted = session.attempt >= fastReconnectLimit;
@@ -345,10 +349,15 @@ export const useRealtimeStore = defineStore("realtime", () => {
     const delay = exhausted
       ? gatewayRecoveryIntervalMs
       : Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
-    session.timer = window.setTimeout(() => {
-      session.timer = undefined;
-      void connect();
-    }, delay);
+    session.waitingForTicketLimit = retryAfterSeconds > 0;
+    session.timer = window.setTimeout(
+      () => {
+        session.timer = undefined;
+        session.waitingForTicketLimit = false;
+        void connect();
+      },
+      Math.max(delay, retryAfterSeconds * 1000),
+    );
   }
 
   function send(value: unknown): boolean {
@@ -1146,7 +1155,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   async function connect(): Promise<void> {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
-    if (session.ticketController) return;
+    if (session.ticketController || session.waitingForTicketLimit) return;
     if (
       session.socket &&
       (session.socket.readyState === WebSocket.CONNECTING ||
@@ -1186,6 +1195,9 @@ export const useRealtimeStore = defineStore("realtime", () => {
         markOffline();
         if (problem.status === 401 || problem.status === 403)
           notifyAuthoritativeUnauthorized();
+      } else if (problem.status === 429 && problem.code === "RATE_LIMITED") {
+        // Подписка на следующий запуск не должна сокращать паузу выдачи билета.
+        scheduleReconnect(true, problem.retryAfterSeconds ?? 1);
       } else scheduleReconnect([0, 502, 503, 504].includes(problem.status));
       return;
     } finally {
@@ -1385,6 +1397,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function disconnect(reason: string): void {
+    session.waitingForTicketLimit = false;
     clearRunRecoveries();
     session.ticketController?.abort();
     session.ticketController = undefined;
@@ -1451,6 +1464,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function handleOnline(): void {
+    if (session.waitingForTicketLimit) return;
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
     void connect();

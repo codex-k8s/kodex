@@ -347,6 +347,45 @@ it("после потери первого снимка показывает п�
   expect(sendWorkMessage).not.toHaveBeenCalled();
 });
 
+it("после подключения повторяет чтение решений с Retry-After, без повторной отправки команды", async () => {
+  vi.useFakeTimers();
+  try {
+    const { platform, realtime, send } = await page("SUCCEEDED", {
+      fullChat: true,
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    const gates = vi.mocked(platform.loadGates);
+    gates.mockClear();
+    platform.problems.gates = new AppProblem({
+      kind: "unavailable",
+      status: 429,
+      code: "RATE_LIMITED",
+      retryable: true,
+      retryAfterSeconds: 3,
+    });
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(gates).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gates).toHaveBeenCalledExactlyOnceWith("project_one", "run_one");
+    realtime.platformState.state = "recovering";
+    await vi.advanceTimersByTimeAsync(1);
+    platform.problems.gates = new AppProblem({
+      kind: "forbidden",
+      status: 403,
+      code: "FORBIDDEN",
+      retryable: false,
+    });
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(gates).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendWorkMessage).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("обновляет авторитетные nextActions при открытии хода работы", async () => {
   const { state, loadRun } = await page();
 

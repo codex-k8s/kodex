@@ -982,6 +982,37 @@ describe("browser-session realtime multiplexer", () => {
     },
   );
 
+  it("выдерживает Retry-After билета при подписке и восстанавливается после серии ограничений", async () => {
+    const store = useRealtimeStore();
+    const limited = new AppProblem({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 7,
+    });
+    ticketApi.requestRealtimeTicket.mockRejectedValue(limited);
+    store.openPlatform();
+    await flushProcessing();
+    store.openRun("run_realtime01");
+    windowEvents.get("online")?.();
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    for (const delay of [7000, 7000, 7000, 8000, 10000, 10000]) {
+      runScheduled(delay);
+      await flushProcessing();
+    }
+    ticketApi.requestRealtimeTicket.mockResolvedValue("t".repeat(43));
+    runScheduled(gatewayRecoveryIntervalMs);
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const restored = socketAt(0);
+    restored.open();
+    expect(resumeRequest(restored)).toMatchObject({ type: "SESSION_RESUME" });
+    store.closeAll();
+    expect(scheduled.size).toBe(0);
+  });
+
   it("возвращается после долгого отсутствия сети по событию online", async () => {
     vi.stubGlobal("navigator", { onLine: false });
     const store = useRealtimeStore();
