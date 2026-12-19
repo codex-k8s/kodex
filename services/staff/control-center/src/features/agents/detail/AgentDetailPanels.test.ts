@@ -76,17 +76,30 @@ async function render(component: Parameters<typeof h>[0], props: object) {
 }
 
 describe("agent detail panels", () => {
-  it("явно показывает API readback и границу применения", async () => {
+  it("показывает подтверждённую версию и границу применения на языке пользователя", async () => {
     const html = await render(AgentApplyState, {
       state: "APPLIED",
       scope: "Runtime",
       boundary: "next-turn",
+      readback: "Версия 4",
     });
 
     expect(html).toContain('aria-live="polite"');
-    expect(html).toContain("Подтверждено ответом API");
-    expect(html).toContain("следующем ходе через RuntimeRevision");
+    expect(html).toContain("Версия 4");
+    expect(html).toContain("со следующего сообщения");
+    expect(html).not.toContain("RuntimeRevision");
+    expect(html).not.toContain("API");
     expect(html).toContain("Применён");
+  });
+
+  it("не обещает применение несохранённых настроек", async () => {
+    const html = await render(AgentApplyState, {
+      state: "FAILED",
+      scope: "Окружение",
+      boundary: "next-turn",
+    });
+    expect(html).toContain("Изменения не применены");
+    expect(html).not.toContain("со следующего сообщения");
   });
 
   it("рендерит CodeMirror boundary без textarea-overlay", async () => {

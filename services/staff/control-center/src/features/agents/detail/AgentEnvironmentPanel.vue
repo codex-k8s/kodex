@@ -170,7 +170,7 @@ const webReadStatus = computed(() => {
 });
 
 function notify(state: "APPLIED" | "DRAFT" | "RUNNING" | "FAILED"): void {
-  emit("apply-state", state, copy.value.environment.catalog, "next-turn");
+  emit("apply-state", state, t("roleEnvironments.title"), "next-turn");
 }
 
 function environmentOption(

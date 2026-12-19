@@ -1,7 +1,8 @@
 export interface AgentDetailCopy {
   apply: {
-    title: string;
-    apiReadback: string;
+    version: string;
+    draft: string;
+    published: string;
     localDraft: string;
     saving: string;
     failed: string;
@@ -113,15 +114,16 @@ export interface AgentDetailCopy {
 
 const ru: AgentDetailCopy = {
   apply: {
-    title: "Применение изменений",
-    apiReadback: "Подтверждено ответом API",
-    localDraft: "Локальные изменения ещё не отправлены",
-    saving: "Ожидается авторитетный ответ API",
+    version: "Версия",
+    draft: "Черновик",
+    published: "Опубликованная версия",
+    localDraft: "Есть несохранённые изменения",
+    saving: "Сохраняем изменения…",
     failed: "Изменения не применены",
     boundaries: {
-      "next-run": "Будет использовано в следующем запуске",
-      "next-turn": "Будет использовано в следующем ходе через RuntimeRevision",
-      published: "Runtime получает только опубликованную версию",
+      "next-run": "Действует со следующего запуска",
+      "next-turn": "Действует со следующего сообщения",
+      published: "Сотрудник использует опубликованную версию",
     },
   },
   avatar: {
@@ -240,15 +242,16 @@ const ru: AgentDetailCopy = {
 
 const en: AgentDetailCopy = {
   apply: {
-    title: "Applying changes",
-    apiReadback: "Confirmed by the API response",
-    localDraft: "Local changes have not been submitted",
-    saving: "Waiting for the authoritative API response",
+    version: "Version",
+    draft: "Draft",
+    published: "Published version",
+    localDraft: "Unsaved changes",
+    saving: "Saving changes…",
     failed: "Changes were not applied",
     boundaries: {
-      "next-run": "Will be used by the next run",
-      "next-turn": "Will be used by the next turn via RuntimeRevision",
-      published: "Runtime only receives a published version",
+      "next-run": "Takes effect on the next run",
+      "next-turn": "Takes effect on the next message",
+      published: "The employee uses the published version",
     },
   },
   avatar: {

@@ -214,12 +214,15 @@ onBeforeRouteUpdate(
 const applyReadback = computed(() => {
   const value = agent.value;
   if (!value) return undefined;
+  const labels = agentDetailCopy(locale.value).apply;
   if (activeTab.value === "instructions") {
     const draft = value.draftInstructions?.revision;
     const published = value.publishedInstructions?.revision;
     return [
-      draft !== undefined ? `draft r${String(draft)}` : undefined,
-      published !== undefined ? `published r${String(published)}` : undefined,
+      draft !== undefined ? `${labels.draft} ${String(draft)}` : undefined,
+      published !== undefined
+        ? `${labels.published} ${String(published)}`
+        : undefined,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -228,7 +231,7 @@ const applyReadback = computed(() => {
     return [value.runtimeName, value.runtimeRevision]
       .filter(Boolean)
       .join(" · ");
-  return `Agent v${String(value.version)}`;
+  return `${labels.version} ${String(value.version)}`;
 });
 
 const tabs = computed<Array<{ id: AgentDetailTab; label: string }>>(() => [

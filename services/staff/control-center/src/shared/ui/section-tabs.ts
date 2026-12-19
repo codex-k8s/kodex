@@ -59,10 +59,23 @@ export function moveTabFocus(event: KeyboardEvent) {
   revealTab(group, destination);
 }
 
+const groupObservers = new WeakMap<HTMLElement, ResizeObserver>();
+
 export const vSectionTabs: ObjectDirective<HTMLElement> = {
   mounted(group) {
     group.addEventListener("keydown", moveTabFocus);
     revealActiveTab(group);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      // При обходе стрелками фокус может отличаться от выбранного раздела.
+      const focused = tabs(group).find(
+        (tab) => tab === group.ownerDocument.activeElement,
+      );
+      if (focused) revealTab(group, focused);
+      else revealActiveTab(group);
+    });
+    observer.observe(group);
+    groupObservers.set(group, observer);
   },
   updated(group, { value, oldValue }) {
     if (
@@ -75,5 +88,7 @@ export const vSectionTabs: ObjectDirective<HTMLElement> = {
   },
   unmounted(group) {
     group.removeEventListener("keydown", moveTabFocus);
+    groupObservers.get(group)?.disconnect();
+    groupObservers.delete(group);
   },
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { moveTabFocus, revealActiveTab } from "./section-tabs";
+import { moveTabFocus, revealActiveTab, vSectionTabs } from "./section-tabs";
 
 describe("Управление вкладками", () => {
   function fixture() {
@@ -58,5 +58,43 @@ describe("Управление вкладками", () => {
     group.scrollLeft = 100;
     key(1, "End");
     expect(group.scrollLeft).toBe(330);
+  });
+  it("оставляет видимой выбранную вкладку при сужении окна и освобождает наблюдатель", () => {
+    const { group, tabs } = fixture();
+    const disconnect = vi.fn();
+    let update: (() => void) | undefined;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          update = callback;
+        }
+        observe = vi.fn();
+        disconnect = disconnect;
+      },
+    );
+    Object.assign(group, {
+      ownerDocument: { activeElement: null },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      clientWidth: 450,
+    });
+    const mount = vSectionTabs.mounted as (el: HTMLElement) => void;
+    const unmount = vSectionTabs.unmounted as (el: HTMLElement) => void;
+    try {
+      mount(group);
+      expect(group.scrollLeft).toBe(0);
+      Object.assign(group, { clientWidth: 220 });
+      update?.();
+      expect(group.scrollLeft).toBe(80);
+      group.scrollLeft = 0;
+      Object.assign(group.ownerDocument, { activeElement: tabs[2] });
+      update?.();
+      expect(group.scrollLeft).toBe(230);
+      unmount(group);
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
