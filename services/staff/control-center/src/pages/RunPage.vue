@@ -2535,7 +2535,15 @@ onBeforeUnmount(() => {
 <template>
   <PageFrame
     class="run-page"
-    :class="{ 'run-page--chat': fullChat }"
+    :class="{
+      'run-page--chat': fullChat,
+      'run-page--single':
+        fullChat &&
+        chatTarget &&
+        chatState &&
+        participants.length <= 1 &&
+        !selectedChatSessionRef,
+    }"
     :title="runDisplayTitle"
     :subtitle="fullChat ? undefined : runSubtitle"
   >
@@ -3629,6 +3637,40 @@ onBeforeUnmount(() => {
   height: min(86dvh, 820px);
 }
 @container run-chat-page (max-width: 680px) {
+  /* В личном чате заголовок и состояние делят высоту иконок.
+     Для нескольких участников сохраняем отдельное место под выбор сессии. */
+  .run-page--chat.run-page--single :deep(.page-header) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-auto-flow: column;
+    grid-auto-columns: max-content;
+    gap: 0 6px;
+  }
+  .run-page--chat.run-page--single :deep(.page-header > .chat-avatar) {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+  .run-page--chat.run-page--single :deep(.page-header .page-header__copy) {
+    grid-area: 1 / 2 / 2 / 3;
+    align-self: end;
+  }
+  .run-page--chat.run-page--single :deep(.page-header h1) {
+    -webkit-line-clamp: 1;
+  }
+  .run-page--chat.run-page--single :deep(.page-header__actions) {
+    display: contents;
+  }
+  .run-page--chat.run-page--single
+    :deep(.page-header__actions > .status-badge) {
+    grid-area: 2 / 2 / 3 / 3;
+    place-self: start;
+    max-width: 100%;
+    background: transparent;
+    padding: 0;
+  }
+  .run-page--chat.run-page--single :deep(.page-header__actions > .icon-button) {
+    grid-row: 1 / 3;
+  }
   .run-page--chat :deep(.page-header) {
     flex-wrap: wrap;
     gap: 5px 8px;
