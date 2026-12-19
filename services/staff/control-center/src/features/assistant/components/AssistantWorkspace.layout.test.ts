@@ -609,6 +609,11 @@ describe("AssistantWorkspace layout", () => {
     );
     expect(composer).toContain('v-if="projectRef"');
     expect(composer).toContain('@click="openPlainSecretForm"');
+    expect(composer).toContain(`:aria-label="$t('assistant.openSecretForm')"`);
+    expect(composer).toContain(`:title="$t('assistant.openSecretForm')"`);
+    expect(styles).toMatch(
+      /@container \(max-width: 560px\)[\s\S]*?\.assistant-composer__protected-link span\s*\{\s*display: none/,
+    );
     expect(source).toMatch(
       /function openPlainSecretForm\(\): void \{[\s\S]*?secretDialogOpen\.value = true/,
     );

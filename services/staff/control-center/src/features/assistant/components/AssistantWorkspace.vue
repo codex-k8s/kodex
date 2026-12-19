@@ -3531,10 +3531,12 @@ onBeforeUnmount(() => {
                     v-if="projectRef"
                     class="assistant-composer__protected-link"
                     type="button"
+                    :aria-label="$t('assistant.openSecretForm')"
+                    :title="$t('assistant.openSecretForm')"
                     @click="openPlainSecretForm"
                   >
-                    <KeyRound :size="15" aria-hidden="true" />
-                    {{ $t("assistant.openSecretForm") }}
+                    <KeyRound :size="17" aria-hidden="true" />
+                    <span>{{ $t("assistant.newSecret") }}</span>
                   </button>
                   <small v-if="!routeScope">{{ $t("assistant.audit") }}</small>
                   <ChatDebugButton v-if="canDebug" v-model="debugMode" />
@@ -4726,6 +4728,7 @@ onBeforeUnmount(() => {
   justify-self: start;
 }
 .assistant-composer {
+  container-type: inline-size;
   position: sticky;
   z-index: 2;
   bottom: 0;
@@ -4811,6 +4814,34 @@ onBeforeUnmount(() => {
 .assistant-composer__protected-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+@container (max-width: 900px) {
+  .assistant-composer :deep(.chat-composer__meta) {
+    display: contents;
+  }
+  .assistant-composer__protected-link {
+    margin-inline-start: auto;
+  }
+  .assistant-composer :deep(.chat-composer__meta > small) {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .assistant-composer
+    :deep(.chat-composer__meta > .chat-debug-button:only-of-type) {
+    margin-inline-start: auto;
+  }
+}
+@container (max-width: 560px) {
+  .assistant-composer__protected-link {
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-color: transparent;
+    color: var(--muted);
+  }
+  .assistant-composer__protected-link span {
+    display: none;
+  }
 }
 @media (max-width: 900px) {
   .assistant-fab:not(.assistant-fab--toolbar) {

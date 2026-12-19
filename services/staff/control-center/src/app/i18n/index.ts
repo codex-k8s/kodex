@@ -5403,7 +5403,8 @@ const ru = {
       "Заменить текущий неотправленный текст запросом на разбор сбойного запуска?",
     publishIntegrationRequest:
       "Предложи план публикации проверенного определения интеграции: конфигурация {configurationRef}, ревизия {revisionRef}. Не включай содержимое OpenAPI в план; используй только эти ссылки. Я проверю план перед применением.",
-    openSecretForm: "Открыть защищённую форму нового секрета",
+    openSecretForm: "Новый секрет. Открыть защищённую форму",
+    newSecret: "Новый секрет",
     projectMove: {
       title: "Продолжить этот диалог в Проекте?",
       description:
@@ -11602,7 +11603,8 @@ const en = {
       "Replace the unsent draft with a failed-run debugging request?",
     publishIntegrationRequest:
       "Propose a plan to publish the validated integration definition: configuration {configurationRef}, revision {revisionRef}. Do not include OpenAPI content in the plan; use only these references. I will review the plan before applying it.",
-    openSecretForm: "Open the protected new-secret form",
+    openSecretForm: "New secret. Open the protected form",
+    newSecret: "New secret",
     projectMove: {
       title: "Continue this conversation in the project?",
       description:
