@@ -35,7 +35,7 @@ vi.mock("@/features/realtime/store", () => ({
   useRealtimeStore: stores.realtime,
 }));
 
-function openedChat(debug = false, queued = false) {
+function openedChat(debug = false, queued = false, historical = false) {
   const anchor = runActivityFixture({
     activitySummary: "Ход работы",
     lastEventSequence: 0,
@@ -59,6 +59,7 @@ function openedChat(debug = false, queued = false) {
   const cursor = reactive({ ...graph });
   const integrationRevision = ref(0);
   stores.platform.mockReturnValue({
+    runs: {},
     get integrationRealtimeRevision() {
       return integrationRevision.value;
     },
@@ -78,7 +79,9 @@ function openedChat(debug = false, queued = false) {
         {
           rootRunRef: anchor.ref,
           latestRunRef: anchor.ref,
-          executionRootRefs: [anchor.ref],
+          executionRootRefs: historical
+            ? ["run_historical", anchor.ref]
+            : [anchor.ref],
           projectRef: anchor.projectRef,
           sessions: [],
           state: anchor.state,
@@ -86,11 +89,24 @@ function openedChat(debug = false, queued = false) {
       ],
     }),
   );
-  api.getRunGraph.mockImplementation(() =>
-    response({
-      run: { ...anchor, lastEventSequence: cursor.sequence },
-      graph: { ...cursor },
-    }),
+  api.getRunGraph.mockImplementation(({ path }: { path: { runRef: string } }) =>
+    response(
+      path.runRef === anchor.ref
+        ? {
+            run: { ...anchor, lastEventSequence: cursor.sequence },
+            graph: { ...cursor },
+          }
+        : {
+            run: {
+              ...anchor,
+              ref: path.runRef,
+              rootRunRef: path.runRef,
+              state: "SUCCEEDED",
+              lastEventSequence: 0,
+            },
+            graph: { ...graph, runRef: path.runRef, nodes: [] },
+          },
+    ),
   );
   api.listRunEvents.mockImplementation(
     ({ query }: { query: { afterSequence: number } }) =>
@@ -182,6 +198,36 @@ afterEach(() => {
 });
 
 describe("Сверка истории активного чата", () => {
+  it("при смене этапа перечитывает текущий граф, при возврате, завершении и ручном обновлении — все графы", async () => {
+    const { anchor, chat, scope, page } = openedChat(true, true, true);
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(2);
+      api.getRunGraph.mockClear();
+      anchor.queueReason = "RESTORING_WORKSPACE";
+      page.value = [{ ...anchor }];
+      await vi.advanceTimersByTimeAsync(800);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      expect(api.getRunGraph).toHaveBeenCalledWith(
+        expect.objectContaining({ path: { runRef: anchor.ref } }),
+      );
+      expect(chat.snapshot.value?.executions.map((e) => e.run.ref)).toEqual([
+        "run_historical",
+        anchor.ref,
+      ]);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(800);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(3);
+      await chat.refresh();
+      expect(api.getRunGraph).toHaveBeenCalledTimes(5);
+      anchor.state = "SUCCEEDED";
+      page.value = [{ ...anchor }];
+      await vi.advanceTimersByTimeAsync(800);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(7);
+    } finally {
+      scope.stop();
+    }
+  });
   it("обновляет этап рабочей папки без изменения версии запуска и курсора графа", async () => {
     const { anchor, chat, scope, page } = openedChat(false, true);
     try {

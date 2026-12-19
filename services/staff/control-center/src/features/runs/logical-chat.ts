@@ -76,6 +76,7 @@ export async function readLogicalChat(
   debug: boolean,
   signal: AbortSignal,
   previous?: LogicalChatSnapshot,
+  unchanged?: (entry: ChatExecutionHistory) => boolean,
 ): Promise<LogicalChatSnapshot> {
   assertRunOwner(anchor, organizationRef);
   const { data } = await readWithRetry(
@@ -113,23 +114,44 @@ export async function readLogicalChat(
     ).map((execution) => [execution.run.ref, execution]),
   );
   const executions: ChatExecutionHistory[] = [];
+  // Пока работа идёт, изменения очереди и текущего хода не затрагивают
+  // историю уже завершённых исполнений. Состав работы всегда берём с сервера.
+  const active = ["QUEUED", "CANCELLING", "WAITING_HUMAN", "RUNNING"].includes(
+    work.state,
+  );
+  const sessionRuns = new Set(work.sessions.map((session) => session.runRef));
+  const readExecution = (ref: string) => {
+    const entry = cached.get(ref);
+    if (
+      active &&
+      entry &&
+      unchanged &&
+      ref !== work.latestRunRef &&
+      !sessionRuns.has(ref) &&
+      entry.run.projectRef === work.projectRef &&
+      entry.run.rootRunRef === ref &&
+      entry.graph.runRef === ref &&
+      ["SUCCEEDED", "FAILED", "CANCELLED"].includes(entry.run.state) &&
+      (entry.events.at(-1)?.sequence ?? 0) === entry.graph.sequence &&
+      entry.run.lastEventSequence === entry.graph.sequence &&
+      unchanged(entry)
+    ) {
+      assertRunOwner(entry.run, organizationRef);
+      return Promise.resolve(entry);
+    }
+    return readChatExecutionHistory(
+      ref,
+      work.projectRef,
+      organizationRef,
+      debug,
+      signal,
+      entry,
+    );
+  };
   // Запрашиваем ограниченное число физических корней одновременно.
   for (let offset = 0; offset < work.executionRootRefs.length; offset += 4) {
     const rootRefs = work.executionRootRefs.slice(offset, offset + 4);
-    executions.push(
-      ...(await Promise.all(
-        rootRefs.map((ref) =>
-          readChatExecutionHistory(
-            ref,
-            work.projectRef,
-            organizationRef,
-            debug,
-            signal,
-            cached.get(ref),
-          ),
-        ),
-      )),
-    );
+    executions.push(...(await Promise.all(rootRefs.map(readExecution))));
   }
   return { work, executions };
 }

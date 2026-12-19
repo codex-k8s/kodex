@@ -41,12 +41,16 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshPending = false;
   let fullRead = false;
+  let recheckGraphs = false;
   let permissionsChanged = false;
   let disposed = false;
   const readers = new Map<string, () => void>();
 
   async function refresh(onlyScheduled = false): Promise<void> {
-    if (!onlyScheduled) fullRead = true;
+    if (!onlyScheduled) {
+      fullRead = true;
+      recheckGraphs = true;
+    }
     const active = context.value;
     const expectedKey = key.value;
     if (disposed || !active || !expectedKey) return;
@@ -60,6 +64,8 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     const renew = permissionsChanged;
     permissionsChanged = false;
     const eventsOnly = !fullRead && previous && !renew;
+    const incremental = !recheckGraphs && !renew;
+    recheckGraphs = false;
     fullRead = false;
     const controller = new AbortController();
     request = controller;
@@ -108,6 +114,19 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         active.debug,
         signal,
         renew ? undefined : previous,
+        incremental
+          ? ({ run, graph }) => {
+              const known = platform.runs[run.ref];
+              return (
+                (platform.graphs[run.ref]?.sequence ?? 0) <= graph.sequence &&
+                (!known ||
+                  (known.version <= run.version &&
+                    known.graphRevision <= graph.revision &&
+                    known.lastEventSequence <= graph.sequence &&
+                    known.state === run.state))
+              );
+            }
+          : undefined,
       );
       if (current()) snapshot.value = readback;
     } catch (error) {
@@ -158,10 +177,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         })),
       };
     }
+    recheckGraphs = true;
     scheduleRefresh();
   }
 
   function cancelReads(): void {
+    recheckGraphs = false;
     permissionsChanged = false;
     fullRead = false;
     request?.abort();
