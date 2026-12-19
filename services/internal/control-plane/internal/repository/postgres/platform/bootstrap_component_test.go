@@ -6238,6 +6238,16 @@ func testNestedDelegation(t *testing.T, ctx context.Context, repository *Reposit
 		t.Fatalf("claim coordinator continuation: claims=%#v err=%v", continuationClaim.RuntimeItems, err)
 	}
 	continuationLease := continuationClaim.RuntimeItems[0]
+	// Все четыре назначения независимы, включая повторный вход координатора
+	// в исходную сессию после завершения двух дочерних шагов.
+	revisions := make(map[string]bool)
+	for _, execution := range []map[string]any{coordinatorLease, regularChildLease, gatedChildLease, continuationLease} {
+		revision := stringMap(execution, "runtimeRevisionRef")
+		if revision == "" || revisions[revision] {
+			t.Fatal("delegation reused a runtime revision or omitted its reference")
+		}
+		revisions[revision] = true
+	}
 	if stringMap(continuationLease, "sessionRef") != stringMap(coordinatorLease, "sessionRef") {
 		t.Fatalf("callback continuation left the parent session: continuation=%q parent=%q", stringMap(continuationLease, "sessionRef"), stringMap(coordinatorLease, "sessionRef"))
 	}
