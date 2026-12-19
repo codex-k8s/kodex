@@ -102,14 +102,16 @@ watch(
 const initialSnapshot = () =>
   opening.value && realtime.platformState.state === "recovering";
 const canRead = ref(
-  firstConnectionSettled() ||
-    typeof document === "undefined" ||
-    document.hidden ||
-    (typeof navigator !== "undefined" && !navigator.onLine) ||
-    typeof WebSocket === "undefined",
+  typeof document === "undefined" ||
+    (!document.hidden &&
+      (firstConnectionSettled() ||
+        (typeof navigator !== "undefined" && !navigator.onLine) ||
+        typeof WebSocket === "undefined")),
 );
 if (!canRead.value) {
   const start = () => {
+    // Таймер и первый снимок realtime не должны запускать дерево в фоне.
+    if (document.hidden) return;
     dispose();
     canRead.value = true;
   };

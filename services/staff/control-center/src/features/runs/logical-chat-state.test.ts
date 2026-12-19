@@ -200,6 +200,24 @@ afterEach(() => {
 });
 
 describe("Сверка истории активного чата", () => {
+  it("при восстановлении окна не загружает историю фоновой вкладки до показа", async () => {
+    Object.assign(document, { visibilityState: "hidden" });
+    const { chat, scope } = openedChat(true, true, true);
+    try {
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(api.listRuns).not.toHaveBeenCalled();
+      expect(api.getRunGraph).not.toHaveBeenCalled();
+      expect(chat.snapshot.value).toBeUndefined();
+      Object.assign(document, { visibilityState: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+      expect(chat.snapshot.value?.executions).toHaveLength(2);
+    } finally {
+      scope.stop();
+    }
+  });
   it("скрывает отозванные данные сразу, а пропуски скрытой вкладки сверяет один раз при возврате", async () => {
     const { scope, chat, append, integrationRevision, anchor, page } =
       openedChat();

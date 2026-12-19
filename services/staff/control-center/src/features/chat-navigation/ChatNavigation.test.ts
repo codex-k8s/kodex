@@ -276,12 +276,25 @@ it("читает дерево двух раскрытых проектов од�
   expect(reads.listProjects).toHaveBeenCalledTimes(2);
 });
 
-it.each(["отказ", "таймер", "скрыта", "свёрнута"])(
+it("после восстановления окна не запрашивает дерево скрытой вкладки до её показа", async () => {
+  const { realtime } = await navigation(true);
+  realtime.platformState.state = "live";
+  await vi.advanceTimersByTimeAsync(500);
+  expect(reads.listChatPins).not.toHaveBeenCalled();
+  expect(reads.listProjects).not.toHaveBeenCalled();
+  Object.assign(document, { hidden: false });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(reads.listChatPins).toHaveBeenCalledTimes(1);
+  expect(reads.listProjects).toHaveBeenCalledTimes(1);
+});
+
+it.each(["отказ", "таймер", "возврат"])(
   "загружает дерево без готовности потока — %s",
   async (mode) => {
-    const { realtime } = await navigation(mode === "скрыта");
+    const { realtime } = await navigation();
     if (mode === "отказ") realtime.platformState.attempt++;
-    if (mode === "свёрнута")
+    if (mode === "возврат")
       document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(mode === "таймер" ? 400 : 1);
     expect(reads.listChatPins).toHaveBeenCalledTimes(1);

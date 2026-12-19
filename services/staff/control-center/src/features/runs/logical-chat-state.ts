@@ -70,6 +70,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     const active = context.value;
     const expectedKey = key.value;
     if (disposed || !active || !expectedKey) return;
+    // Восстановление окна может открыть сразу несколько длинных чатов.
+    // Первый снимок читаем при показе вкладки вместе со сверкой полномочий.
+    if (!snapshot.value && hidden()) {
+      loading.value = true;
+      return;
+    }
     clearTimeout(refreshTimer);
     refreshTimer = undefined;
     if (request) {
