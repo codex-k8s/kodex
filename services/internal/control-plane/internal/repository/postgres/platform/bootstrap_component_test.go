@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -6165,6 +6166,34 @@ func testNestedDelegation(t *testing.T, ctx context.Context, repository *Reposit
 	if !regularOK || !gatedOK || regularPrompt.HumanGateCapabilities != nil ||
 		gatedPrompt.HumanGateCapabilities == nil || len(gatedPrompt.HumanGateCapabilities) != 0 {
 		t.Fatalf("claim did not preserve exact Human Gate authority layers: regular=%#v gated=%#v", regularPrompt, gatedPrompt)
+	}
+	parentPrompt, ok := coordinatorLease["promptSnapshot"].(entity.PromptMaterializationSnapshot)
+	if !ok || parentPrompt.Variables["runtime.delegator"] != "" || parentPrompt.Variables["user.ref"] == "" {
+		t.Fatal("coordinator prompt lost the initiator or invented a delegator")
+	}
+	for _, child := range []struct {
+		agent  entity.Agent
+		prompt entity.PromptMaterializationSnapshot
+	}{{firstChild, regularPrompt}, {secondChild, gatedPrompt}} {
+		vars := child.prompt.Variables
+		if child.prompt.ProjectRef != project.Project.Ref {
+			t.Fatal("delegated prompt did not preserve the authoritative project reference")
+		}
+		var delegator map[string]string
+		if err := json.Unmarshal([]byte(vars["runtime.delegator"]), &delegator); err != nil ||
+			delegator["ref"] != coordinator.Ref || delegator["name"] != coordinator.Name {
+			t.Fatal("delegated prompt did not identify its direct coordinator")
+		}
+		for key, expected := range map[string]string{
+			"workflow.ref": publishedWorkflow.Workflow.Ref,
+			"agent.ref":    child.agent.Ref, "agent.name": child.agent.Name, "agent.purpose": child.agent.Purpose,
+			"agent.description": child.agent.RoleDescription, "step.key": stepByAgent[child.agent.Ref],
+			"user.ref": parentPrompt.Variables["user.ref"], "user.name": parentPrompt.Variables["user.name"],
+		} {
+			if expected == "" || vars[key] != expected {
+				t.Errorf("delegated prompt did not preserve %s", key)
+			}
+		}
 	}
 	coordinatorCompleted := completeClaimedExecution(t, ctx, service, worker, coordinatorLease, "delegation-coordinator", false)
 	if coordinatorCompleted.Run == nil || coordinatorCompleted.Run.State != "RUNNING" || coordinatorCompleted.Graph == nil {
