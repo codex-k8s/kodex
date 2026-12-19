@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -224,7 +225,7 @@ func TestWorkspacePackageInstall(t *testing.T) {
 // TestWorkspacePackageDenials проверяет запрет реестра, зеркала, подмены программы и пути,
 // а также отказ при ошибке контрольной суммы без появления установленного каталога.
 func TestWorkspacePackageDenials(t *testing.T) {
-	for _, condition := range []string{"disabled", "mirror", "argument", "command", "path", "web", "digest", "revoked", "quota"} {
+	for _, condition := range []string{"disabled", "mirror", "argument", "command", "path", "web", "digest", "revoked", "quota", "unknown", "missing"} {
 		t.Run(condition, func(t *testing.T) {
 			h := installerFixture(t, runtimecontract.PackagePython)
 			args := packageArguments{Ecosystem: runtimecontract.PackagePython, Name: "fixturemain", Version: "1.0.0", Path: "work/modules"}
@@ -234,6 +235,12 @@ func TestWorkspacePackageDenials(t *testing.T) {
 				*p = runtimecontract.RuntimeWorkspacePackages{Mode: runtimecontract.WorkspacePackagesNone}
 			case "mirror":
 				p.ArtifactDomains = nil
+			case "unknown":
+				h.execute = func(context.Context, ExecutorRequest) (CommandResult, error) {
+					return CommandResult{Status: "UNKNOWN", ExitCode: -1}, nil
+				}
+			case "missing":
+				args.Version = "9.0.0"
 			case "argument":
 				args.Name = "--index-url=https://evil.example.org/"
 			case "command":
@@ -261,8 +268,13 @@ func TestWorkspacePackageDenials(t *testing.T) {
 				}
 			}
 			raw, _ := json.Marshal(args)
-			if _, err := h.call(t.Context(), "package-denied", runtimecontract.WorkspaceToolInstall, raw); err == nil {
+			_, err := h.call(t.Context(), "package-denied", runtimecontract.WorkspaceToolInstall, raw)
+			if err == nil {
 				t.Fatal("forbidden installation succeeded")
+			}
+			want := map[string]error{"mirror": errPackageArchiveDenied, "missing": errPackageInstall, "unknown": errExecutor}[condition]
+			if want != nil && !errors.Is(err, want) {
+				t.Fatalf("got %v, want %v", err, want)
 			}
 			files, err := os.ReadDir(filepath.Join(h.store.root, "work"))
 			if err != nil || len(files) != 0 {

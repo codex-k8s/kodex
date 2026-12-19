@@ -25,6 +25,17 @@ func TestExecutionSnapshotProjectionHasNoCapabilityOrForeignSelector(t *testing.
 	if !validToolCallProjection(input) {
 		t.Fatal("closed own read projection rejected")
 	}
+	terminal := input
+	terminal.State, terminal.Revision, terminal.SafeResult = "SUCCEEDED", 2, runtimecontract.ExecutionSnapshotTool+":completed"
+	detail := map[string]any{"request": "{}", "response": `{"model":"demo"}`}
+	terminal.SafeParameters = map[string]any{runtimecontract.UserActivityKey: detail}
+	if !validToolCallProjection(terminal) {
+		t.Fatal("own read result rejected")
+	}
+	detail["request"] = `{"session_ref":"ses_foreign123"}`
+	if validToolCallProjection(terminal) {
+		t.Fatal("foreign selector accepted in protected history")
+	}
 	for _, change := range []func(*command.RunToolCallInput){
 		func(v *command.RunToolCallInput) { v.SafeParameters = map[string]any{"session_ref": "ses_foreign123"} },
 		func(v *command.RunToolCallInput) { v.CapabilityRef = "platform.configuration.read" },

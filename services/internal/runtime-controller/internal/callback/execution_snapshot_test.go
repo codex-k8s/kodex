@@ -40,8 +40,15 @@ type executionSnapshotClient struct {
 // configured phase,иначе выдаёт synthetic event ref без выдачи доступа.
 func (client *executionSnapshotClient) RecordRunToolCall(_ context.Context, request *cp.RecordRunToolCallRequest, _ ...grpc.CallOption) (*cp.RecordRunToolCallResponse, error) {
 	client.requests = append(client.requests, request)
+	params := request.SafeParameters.AsMap()
+	if request.Revision == 2 {
+		if !runtimecontract.ValidUserActivity(params[runtimecontract.UserActivityKey], false, false, false) {
+			return nil, status.Error(codes.PermissionDenied, "invalid own snapshot history")
+		}
+		delete(params, runtimecontract.UserActivityKey)
+	}
 	if request.LeaseRef != client.input.LeaseRef || request.Fence != client.input.LeaseFence || request.Generation != client.input.LeaseGeneration ||
-		request.Tool != runtimecontract.ExecutionSnapshotTool || request.CapabilityRef != "" || request.GrantRef != "" || len(request.SafeParameters.GetFields()) != 0 {
+		request.Tool != runtimecontract.ExecutionSnapshotTool || request.CapabilityRef != "" || request.GrantRef != "" || len(params) != 0 {
 		return nil, status.Error(codes.PermissionDenied, "PRIVATE_OWNER_SENTINEL")
 	}
 	if request.Revision == client.rejectRevision {

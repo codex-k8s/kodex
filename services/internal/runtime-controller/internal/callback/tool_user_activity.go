@@ -23,6 +23,21 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 		detail["error"] = controlFailureClass(toolErr)
 	}
 	switch tool {
+	case runtimecontract.WorkspacePolicyTool, runtimecontract.ExecutionSnapshotTool:
+		if !terminal {
+			return
+		}
+		detail["request"] = "{}"
+		if success && data != nil {
+			fields := activitySelection(data, "profile", "tools", "commands", "permissions", "command_policy", "maximum_bytes", "maximum_files")
+			if tool == runtimecontract.ExecutionSnapshotTool {
+				fields = activitySelection(data, "attempt", "runtime_revision_version", "model", "reasoning_effort")
+				if process, ok := data["provider_process"].(map[string]any); ok {
+					fields["provider_process"] = activitySelection(process, "status", "version", "observation_source")
+				}
+			}
+			detail["response"] = runtimecontract.ActivityJSON(fields)
+		}
 	case runtimecontract.PublicWebReadTool:
 		if page, ok := result.(publicWebText); success && ok {
 			switch page.MediaType {
@@ -133,7 +148,6 @@ func attachUserActivity(input runtimecontract.RunnerInput, tool, grantRef string
 		}
 	default:
 		// Каталоги конфигурации и процессов уже используют проверенные видовые квитанции.
-		// Служебные проверки рабочей папки и снимка исполнения остаются служебными.
 		return
 	}
 	runtimecontract.AddUserActivity(parameters, detail, 4096)

@@ -428,6 +428,20 @@ function activityError(
       ? "Команда недоступна. Проверьте образ и режим команд окружения."
       : "Command unavailable. Check the image and command policy.";
   if (
+    code ===
+    "Installation failed. Some archive URLs were blocked. Check the additional archive domains and web permissions."
+  )
+    return ru
+      ? "Пакет не установлен. Часть адресов архивов заблокирована. В окружении проверьте дополнительные домены архивов и правила доступа в интернет."
+      : code;
+  if (
+    code ===
+    "Installation failed. Check the package version, registry access and dependencies."
+  )
+    return ru
+      ? "Пакет не установлен. Проверьте версию пакета, доступ к реестру и зависимости."
+      : code;
+  if (
     code === "The public download was denied. Check the environment web policy."
   )
     return ru

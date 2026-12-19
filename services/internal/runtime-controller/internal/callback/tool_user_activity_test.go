@@ -7,6 +7,28 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
+// TestOwnReadHistory retains useful policy and process fields only from the actual response.
+// TestOwnReadHistory оставляет сведения о политике и процессе только из фактического ответа.
+func TestOwnReadHistory(t *testing.T) {
+	for tool, marker := range map[string]string{runtimecontract.WorkspacePolicyTool: "YOLO", runtimecontract.ExecutionSnapshotTool: "OBSERVED"} {
+		params := map[string]any{}
+		result := map[string]any{
+			"command_policy": map[string]any{"mode": "YOLO"}, "maximum_bytes": 1000, "input_digest": "NEVER",
+			"image_reference": "NEVER", "provider_process": map[string]any{"status": "OBSERVED", "other": "NEVER"},
+		}
+		attachUserActivity(runtimecontract.RunnerInput{}, tool, "", params, nil, result, nil, "", 1)
+		if len(params) != 0 {
+			t.Fatal("premature result")
+		}
+		attachUserActivity(runtimecontract.RunnerInput{}, tool, "", params, nil, result, nil, "", 2)
+		detail, _ := params[runtimecontract.UserActivityKey].(map[string]any)
+		response, _ := detail["response"].(string)
+		if !runtimecontract.ValidUserActivity(detail, false, false, false) || detail["request"] != "{}" || !strings.Contains(response, marker) || strings.Contains(response, "NEVER") {
+			t.Fatalf("invalid own read history for %s", tool)
+		}
+	}
+}
+
 // TestPublicWebHistory checks visible document text and links without scripts or credentials.
 // TestPublicWebHistory проверяет текст и ссылки документа без скриптов и реквизитов.
 func TestPublicWebHistory(t *testing.T) {

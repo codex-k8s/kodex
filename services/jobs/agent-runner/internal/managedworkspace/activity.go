@@ -48,6 +48,10 @@ func workspaceActivity(name string, count int, arguments json.RawMessage, value 
 			detail["error"] = filetransfer.ErrDownloadContent.Error()
 		case errors.Is(err, errExecutor):
 			detail["error"] = errExecutor.Error()
+		case errors.Is(err, errPackageArchiveDenied):
+			detail["error"] = errPackageArchiveDenied.Error()
+		case errors.Is(err, errPackageInstall):
+			detail["error"] = errPackageInstall.Error()
 		default:
 			detail["error"] = errFiles.Error()
 		}

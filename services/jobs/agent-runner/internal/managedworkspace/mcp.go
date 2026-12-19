@@ -277,6 +277,10 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				message = filetransfer.ErrDownloadContent.Error()
 			} else if errors.Is(callErr, errReadRange) {
 				message = errReadRange.Error()
+			} else if errors.Is(callErr, errPackageArchiveDenied) {
+				message = errPackageArchiveDenied.Error()
+			} else if errors.Is(callErr, errPackageInstall) {
+				message = errPackageInstall.Error()
 			}
 			result = map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": message}}}
 		} else {

@@ -16,6 +16,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// errPackageArchiveDenied reports filtered links without attributing them to a particular release.
+// errPackageArchiveDenied сообщает об отфильтрованных ссылках без привязки к конкретной версии.
+var errPackageArchiveDenied = errors.New("Installation failed. Some archive URLs were blocked. Check the additional archive domains and web permissions.")
+
+// errPackageInstall reports a known installer failure without disclosing raw installer output.
+// errPackageInstall сообщает о подтверждённом сбое установки без раскрытия вывода установщика.
+var errPackageInstall = errors.New("Installation failed. Check the package version, registry access and dependencies.")
+
 // packageArguments contains one exact registry package, never arbitrary installer options.
 // packageArguments содержит один конкретный пакет реестра без произвольных параметров установки.
 type packageArguments struct {
@@ -117,9 +125,8 @@ func (handler *Handler) install(ctx context.Context, id string, raw json.RawMess
 			return nil, errFiles
 		}
 	}
-	result, err := handler.runWithRegistry(ctx, args, staging)
-	if err != nil || result.Status != "SUCCEEDED" || result.ExitCode != 0 {
-		return nil, errExecutor
+	if err := handler.runWithRegistry(ctx, args, staging); err != nil {
+		return nil, err
 	}
 	source := staging + "/modules"
 	if args.Ecosystem == runtimecontract.PackageNode {

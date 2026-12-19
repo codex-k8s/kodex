@@ -41,6 +41,7 @@ type packageRegistry struct {
 	fetch                     WebFileCall
 	mu                        sync.Mutex
 	archives                  map[string]string
+	archiveDenied             bool
 	remaining                 int64
 	requests                  int
 	slots                     chan struct{}
@@ -50,15 +51,15 @@ type packageRegistry struct {
 // All request contexts descend from the current tool call and are cancelled on execution completion.
 // runWithRegistry открывает новый локальный порт и завершает сервер до снятия блокировки записи.
 // Контексты запросов принадлежат текущему вызову и отменяются при завершении исполнения.
-func (handler *Handler) runWithRegistry(ctx context.Context, args packageArguments, staging string) (CommandResult, error) {
+func (handler *Handler) runWithRegistry(ctx context.Context, args packageArguments, staging string) error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return CommandResult{}, errFiles
+		return errFiles
 	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
 		listener.Close()
-		return CommandResult{}, errFiles
+		return errFiles
 	}
 	input := handler.store.input
 	port := listener.Addr().(*net.TCPAddr).Port
@@ -77,11 +78,22 @@ func (handler *Handler) runWithRegistry(ctx context.Context, args packageArgumen
 		handler.closed.Store(true)
 		runErr = errFiles
 	}
-	if <-done != http.ErrServerClosed || runErr != nil || result.Status == "UNKNOWN" {
+	if <-done != http.ErrServerClosed || runErr != nil || (result.Status != "SUCCEEDED" && result.Status != "FAILED") {
 		handler.closed.Store(true)
-		return CommandResult{}, errExecutor
+		return errExecutor
 	}
-	return result, nil
+	if result.Status == "SUCCEEDED" && result.ExitCode == 0 {
+		return nil
+	}
+	if result.ExitCode == 127 {
+		return errExecutor
+	}
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if reg.archiveDenied {
+		return errPackageArchiveDenied
+	}
+	return errPackageInstall
 }
 
 // ServeHTTP admits bounded origin-form GETs with no forwarding of headers or caller credentials.
@@ -207,7 +219,13 @@ func (reg *packageRegistry) archiveURL(base *url.URL, raw, name string) string {
 	}
 	ref.Fragment = ""
 	target, err := runtimecontract.ParseRuntimeWebReadURL(base.ResolveReference(ref).String())
-	if err != nil || !runtimecontract.RuntimeWorkspacePackageAllowed(reg.input, reg.ecosystem, target) {
+	if err != nil {
+		return ""
+	}
+	if !runtimecontract.RuntimeWorkspacePackageAllowed(reg.input, reg.ecosystem, target) {
+		reg.mu.Lock()
+		reg.archiveDenied = true
+		reg.mu.Unlock()
 		return ""
 	}
 	digest := sha256.Sum256([]byte(target.String()))

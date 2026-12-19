@@ -2743,11 +2743,25 @@ describe("Проверенные действия сотрудника в обы
       activity("tcl_shell", "CODEX_DYNAMIC_TOOL", {
         userActivity: { error: "managed workspace command is unavailable" },
       }),
+      activity("tcl_archive", "CODEX_DYNAMIC_TOOL", {
+        userActivity: {
+          error:
+            "Installation failed. Some archive URLs were blocked. Check the additional archive domains and web permissions.",
+        },
+      }),
+      activity("tcl_package", "CODEX_DYNAMIC_TOOL", {
+        userActivity: {
+          error:
+            "Installation failed. Check the package version, registry access and dependencies.",
+        },
+      }),
     ]);
     expect(html).toContain("Интеграция вернула некорректный ответ");
     expect(html).toContain("Команда недоступна");
+    expect(html).toContain("дополнительные домены архивов");
+    expect(html).toContain("версию пакета, доступ к реестру");
     expect(html).not.toMatch(
-      /INTEGRATION_RESPONSE_INVALID|managed workspace command/,
+      /INTEGRATION_RESPONSE_INVALID|managed workspace command|Installation failed/,
     );
   });
   it("показывает вывод, ошибки и полученный текст как текст без отладки", async () => {
