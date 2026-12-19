@@ -123,6 +123,17 @@ func testVFSEligibility(t *testing.T, ctx context.Context, repository *Repositor
 		if visible {
 			expected = []string{files[0].Ref}
 		}
+		page := []*command.Result{
+			{Run: &entity.Run{ArtifactRefs: slices.Clone(refs)}},
+			{Run: &entity.Run{ArtifactRefs: []string{files[1].Ref}}},
+			{Run: &entity.Run{ArtifactRefs: []string{files[0].Ref}}},
+		}
+		if err := projectArtifactResults(ctx, tx, current, page...); err != nil {
+			t.Fatalf("run page projection: %v", err)
+		}
+		if !slices.Equal(page[0].Run.ArtifactRefs, expected) || len(page[1].Run.ArtifactRefs) != 0 || !slices.Equal(page[2].Run.ArtifactRefs, expected) {
+			t.Fatal("batched run references did not preserve individual visibility")
+		}
 		for _, actual := range [][]string{response.Run.ArtifactRefs, response.Graph.Nodes[0].ArtifactRefs, response.Event.Delta.Run.ArtifactRefs, response.Event.Delta.Node.ArtifactRefs} {
 			if !slices.Equal(actual, expected) {
 				t.Fatal("read or receipt projection retained hidden artifact references")

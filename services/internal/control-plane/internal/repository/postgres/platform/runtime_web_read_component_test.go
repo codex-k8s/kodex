@@ -164,6 +164,15 @@ func checkWebReadMode(t *testing.T, mode string) {
 		}
 	}
 	workspacePolicy("allowed", nil)
+	if managed {
+		policy := command.RunToolCallInput{
+			LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_workspace_policy_allowed",
+			Tool: runtimecontract.WorkspacePolicyTool, State: "SUCCEEDED", Revision: 2, SafeParameters: map[string]any{},
+			SafeResult: runtimecontract.WorkspacePolicyTool + ":completed", CapabilityRef: runtimecontract.ArtifactCapability,
+		}
+		runtimecontract.AddUserActivity(policy.SafeParameters, map[string]any{"request": "{}", "response": `{"maximum_files":100}`}, 4096)
+		execute(command.RecordRunToolCall, auditor, "workspace-policy-complete", nil, policy)
+	}
 	call := command.RunToolCallInput{
 		LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation, CallRef: "tcl_public_web_component",
 		Tool: runtimecontract.PublicWebReadTool, State: "RUNNING", Revision: 1, SafeParameters: runtimecontract.PublicWebParameters("https://search.example.org/search?q=example&token=private"),

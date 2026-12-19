@@ -1315,7 +1315,18 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 			if err := rows.Err(); err != nil {
 				return nil, err
 			}
-			return items, page.read(ctx, tx, scope, sessions, refs)
+			if err := page.read(ctx, tx, scope, sessions, refs); err != nil {
+				return nil, err
+			}
+			// Check artifact visibility once per page in the same snapshot, including repeated root runs.
+			// Проверяем видимость файлов всей страницы в одном снимке, включая общие корни запусков.
+			results := make([]*command.Result, 0, len(items))
+			for i := range items {
+				if len(items[i].ArtifactRefs) != 0 {
+					results = append(results, &command.Result{Run: &items[i]})
+				}
+			}
+			return items, projectArtifactResults(ctx, tx, scope, results...)
 		}, func(item entity.Run) entity.AccessScope {
 			return entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "RUN", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
 		}, func(tx pgx.Tx, item *entity.Run, allowed func(string) bool) error {
@@ -1323,10 +1334,7 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 				return err
 			}
 			item.NextActions = runActions(item.State, allowed("run.cancel") || allowed("run.cancel.own"), false)
-			if err := repository.projectContinuationAction(ctx, tx, scope, item, &page); err != nil {
-				return err
-			}
-			return projectArtifactResults(ctx, tx, scope, &command.Result{Run: item})
+			return repository.projectContinuationAction(ctx, tx, scope, item, &page)
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 			var total int64
 			err := tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID, filter.Query, filter.States, scope.authorityProjectID).Scan(&total)

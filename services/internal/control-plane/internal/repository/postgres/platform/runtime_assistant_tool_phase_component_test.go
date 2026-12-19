@@ -189,6 +189,7 @@ func TestRuntimeAssistantRecordToolCallPhaseComponent(t *testing.T) {
 		t.Fatal("own read invented a capability or changed actor")
 	}
 	own.State, own.Revision, own.SafeResult = "SUCCEEDED", 2, runtimecontract.ExecutionSnapshotTool+":completed"
+	runtimecontract.AddUserActivity(own.SafeParameters, map[string]any{"request": "{}", "response": `{"model":"demo"}`}, 4096)
 	execute(command.RecordRunToolCall, toolActor, "own-read-finish", nil, own)
 	for name, change := range map[string]func(*command.RunToolCallInput){
 		"stale-fence":      func(v *command.RunToolCallInput) { v.Fence = "stale-fixture" },
@@ -270,6 +271,7 @@ func TestRuntimeAssistantRecordToolCallPhaseComponent(t *testing.T) {
 		err = tx.QueryRow(ctx, queryRuntimeRecordtoolcallSelectActorAndGrant, pgx.StrictNamedArgs{
 			"organization_id": organization, "node_id": nodeID, "generation": generation,
 			"grant_ref": "", "capability_ref": "platform.configuration.read", "tool": "get_configuration_catalog", "purpose": "",
+			"activity_grant_version": "", "activity_connection_version": "", "activity_connection_ref": "",
 		}).Scan(&actorRef, &actorName, &system, &eligible, &grant)
 		if organization != organizationID && errors.Is(err, pgx.ErrNoRows) {
 			return

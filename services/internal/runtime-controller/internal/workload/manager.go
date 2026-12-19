@@ -1746,6 +1746,12 @@ func (manager *Manager) StopTurn(ctx context.Context, leaseRef string) error {
 	if err != nil && !apierrors.IsNotFound(err) {
 		return errors.New("read runtime ticket before stopping pod")
 	}
+	return manager.stopTurnWithTicket(ctx, leaseRef, secret)
+}
+
+// stopTurnWithTicket uses the same ticket that determined whether durable writer evidence is needed.
+// stopTurnWithTicket использует тот же билет, по которому определена необходимость подтверждения остановки.
+func (manager *Manager) stopTurnWithTicket(ctx context.Context, leaseRef string, secret *corev1.Secret) error {
 	podName := runtimecontract.RuntimeTurnPodName(leaseRef)
 	if secret != nil {
 		if boundName := secret.Annotations[podAnnotation]; boundName != "" {
@@ -1767,21 +1773,28 @@ func (manager *Manager) StopTurn(ctx context.Context, leaseRef string) error {
 	return nil
 }
 
-// DeleteTurn uses a best-effort ticket lookup to retain the shared warm Pod, otherwise requests stop, then attempts ticket/projection/policy cleanup and joins failures; it neither deletes session PVCs nor commits owner terminal state.
-// DeleteTurn использует необязательное чтение билета для сохранения общего warm Pod, иначе запрашивает остановку, затем пытается очистить билет, проекцию и политики, объединяя ошибки; PVC сессий не удаляет и terminal-состояние владельца не фиксирует.
+// ErrWorkspaceCleanupPending leaves the ticket intact until the owner acknowledges writer quiescence.
+// ErrWorkspaceCleanupPending сохраняет билет до подтверждения владельцем остановки записи.
+var ErrWorkspaceCleanupPending = errors.New("runtime workspace cleanup awaits owner quiescence acknowledgement")
+
+// DeleteTurn stops private Pods and preserves writer evidence on unreadable tickets or pending cleanup.
+// DeleteTurn останавливает отдельные Pod и сохраняет подтверждения записи при ошибке чтения билета или ожидании очистки.
 func (manager *Manager) DeleteTurn(ctx context.Context, leaseRef string) error {
 	secretName := ticketName(leaseRef)
-	secret, _ := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Get(ctx, secretName, metav1.GetOptions{})
+	secret, err := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Get(ctx, secretName, metav1.GetOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		return errors.New("read runtime ticket before cleanup")
+	}
 	if secret != nil && secret.Annotations[workspaceStorageProfileAnnotation] == runtimecontract.WorkspaceStorageProfile {
-		if err := manager.StopTurn(ctx, leaseRef); err != nil {
+		if err := manager.stopTurnWithTicket(ctx, leaseRef, secret); err != nil {
 			return err
 		}
-		return errors.New("runtime workspace cleanup awaits owner quiescence acknowledgement")
+		return ErrWorkspaceCleanupPending
 	}
 	var result error
 	// Успешный warm turn сохраняет общий Pod; остановка timeout выполняется StopTurn.
 	if secret == nil || secret.Annotations[podAnnotation] != "system-assistant-warm" {
-		result = manager.StopTurn(ctx, leaseRef)
+		result = manager.stopTurnWithTicket(ctx, leaseRef, secret)
 	}
 	if err := manager.client.CoreV1().Secrets(manager.config.RuntimeNamespace).Delete(ctx, secretName, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		result = errors.Join(result, errors.New("delete completed runtime ticket"))

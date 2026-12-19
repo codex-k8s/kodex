@@ -51,7 +51,9 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 		if result == nil {
 			continue
 		}
-		artifacts = append(artifacts, &result.Artifact)
+		if result.Artifact != nil {
+			artifacts = append(artifacts, &result.Artifact)
+		}
 		if result.Run != nil {
 			references = append(references, &result.Run.ArtifactRefs)
 		}
@@ -62,7 +64,9 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 		}
 		if result.Event != nil {
 			singles = append(singles, &result.Event.ArtifactRef)
-			artifacts = append(artifacts, &result.Event.Delta.Artifact)
+			if result.Event.Delta.Artifact != nil {
+				artifacts = append(artifacts, &result.Event.Delta.Artifact)
+			}
 			if result.Event.Delta.Run != nil {
 				references = append(references, &result.Event.Delta.Run.ArtifactRefs)
 			}
@@ -105,7 +109,8 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 	for start := 0; start < len(refs); start += 256 {
 		rows, err := runner.Query(ctx, queryArtifactEffectiveReferences, pgx.StrictNamedArgs{
 			"organization_id": current.organizationID, "actor_id": current.actorID, "authority_project": current.authorityProjectID,
-			"artifact_refs": refs[start:min(start+256, len(refs))],
+			"artifact_refs":   refs[start:min(start+256, len(refs))],
+			"include_actions": len(artifacts) != 0,
 		})
 		if err != nil {
 			return errs.ErrUnavailable

@@ -953,7 +953,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)
 	defer cancel()
-	if err := runtime.turns.DeleteTurn(cleanup, input.LeaseRef); err != nil {
+	if err := runtime.turns.DeleteTurn(cleanup, input.LeaseRef); err != nil && !errors.Is(err, workload.ErrWorkspaceCleanupPending) {
 		runtime.logger.ErrorContext(cleanup, "failed runtime resource cleanup failed", "error_class", "kubernetes", "diagnostic_code", diagnosticCode)
 	}
 	runtime.coordinator.Complete(input.LeaseRef)
