@@ -8,6 +8,23 @@ import {
 } from "./runtime-queue";
 
 describe("серверная ресурсная очередь", () => {
+  it("не обещает возобновление после окончательного отказа снимка той же сессии", () => {
+    const run = {
+      state: "RUNNING",
+      queueReason: "SAVING_WORKSPACE",
+      sessionRef: "ses_current",
+      sessionReadiness: {
+        sessionRef: "ses_current",
+        reason: "WORKSPACE_SNAPSHOT_FAILED",
+        storageState: "LIVE",
+      },
+    } as const;
+    expect(runtimeQueueMessage(run)).toBeUndefined();
+    expect(runtimeQueueMessage({ ...run, sessionRef: "ses_other" })).toBe(
+      "i18n:RUNTIME_SAVING_WORKSPACE",
+    );
+  });
+
   it.each(["SAVING_WORKSPACE", "RESTORING_WORKSPACE"] as const)(
     "показывает %s для узла в очереди до завершения работы",
     (queueReason) => {

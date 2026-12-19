@@ -59,16 +59,21 @@ export function runtimeStartupMessage(
     : undefined;
 }
 
-// Только server-owned queueReason управляет сообщением, текст модели не меняет статус.
+// После исчерпания попыток прежняя причина ожидания может ещё находиться в кэше.
+// Проверяем состояние именно этой сессии, текст модели не меняет статус.
 export function runtimeQueueMessage(
-  run?: Pick<Run, "state" | "queueReason">,
+  run?: Pick<Run, "state" | "queueReason"> &
+    Partial<Pick<Run, "sessionRef" | "sessionReadiness">>,
   nodes?: readonly PhaseNode[],
 ): string | undefined {
   // При прямом запуске корень уже активен, пока исполнитель ждёт папку.
   if (!run || (run.state !== "QUEUED" && run.state !== "RUNNING"))
     return undefined;
   if (run.queueReason === "SAVING_WORKSPACE")
-    return "i18n:RUNTIME_SAVING_WORKSPACE";
+    return run.sessionReadiness?.reason === "WORKSPACE_SNAPSHOT_FAILED" &&
+      run.sessionReadiness.sessionRef === run.sessionRef
+      ? undefined
+      : "i18n:RUNTIME_SAVING_WORKSPACE";
   if (run.queueReason === "RESTORING_WORKSPACE")
     return "i18n:RUNTIME_RESTORING_WORKSPACE";
   if (run.state !== "QUEUED") return undefined;

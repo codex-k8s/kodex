@@ -687,7 +687,17 @@ const retryBlocked = computed(
   () =>
     retryStorageUnavailable.value || runSessionRecoveryBlocked(actionRun.value),
 );
+const chatSnapshotFailure = computed(() => {
+  const current = actionRun.value;
+  return (
+    current &&
+    (current.state === "RUNNING" || current.state === "QUEUED") &&
+    (runWorkspaceSnapshotFailed(current, platform.bootstrap?.organizationRef) ||
+      workspaceReadinessFailures.value.has(current.sessionRef))
+  );
+});
 const chatState = computed(() => {
+  if (chatSnapshotFailure.value) return "OUTCOME_NEEDS_ATTENTION";
   const state = chatHeader.value?.state;
   const current = actionRun.value;
   return state === "SUCCEEDED" &&
@@ -702,7 +712,9 @@ const actionNodes = computed(() =>
     : graph.value?.nodes,
 );
 const chatQueueMessage = computed(() =>
-  safeRuntimeText(runtimeQueueMessage(actionRun.value, actionNodes.value)),
+  chatSnapshotFailure.value
+    ? undefined
+    : safeRuntimeText(runtimeQueueMessage(actionRun.value, actionNodes.value)),
 );
 const imageFailureNotice = computed<RunChatNotice | undefined>(() => {
   const current = run.value;

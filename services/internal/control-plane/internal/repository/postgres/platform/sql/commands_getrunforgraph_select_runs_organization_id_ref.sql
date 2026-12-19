@@ -5,6 +5,8 @@ SELECT r.ref,COALESCE(p.ref,''),s.ref,root.ref,COALESCE(parent.ref,''),COALESCE(
            WHERE workspace.organization_id=r.organization_id AND workspace.session_id=r.session_id
              AND workspace.project_id=r.project_id
              AND workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+             AND (workspace.state <> 'CHECKPOINT_PENDING' OR NOT control_plane.session_workspace_snapshot_failed(
+                      workspace.organization_id, workspace.project_id, workspace.session_id))
              AND EXISTS (SELECT 1 FROM control_plane.run_nodes pending
                          WHERE pending.organization_id=r.organization_id AND pending.run_id=r.id
                            AND pending.agent_id=workspace.agent_id AND pending.type='AGENT_EXECUTION'
