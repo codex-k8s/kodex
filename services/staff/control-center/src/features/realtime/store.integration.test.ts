@@ -32,7 +32,7 @@ import {
   sessionResumeTimeoutMs,
 } from "@/features/realtime/store";
 
-type SocketListener = (event: { data?: string }) => void;
+type SocketListener = (event: { data?: string; code?: number }) => void;
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -79,7 +79,8 @@ class FakeWebSocket {
     this.closeCode = code;
     this.closeReason = reason;
     this.readyState = FakeWebSocket.CLOSED;
-    this.emit("close");
+    for (const listener of this.listeners.get("close") ?? [])
+      listener({ code });
   }
 
   emit(type: string, data?: string): void {
@@ -949,6 +950,59 @@ describe("browser-session realtime multiplexer", () => {
     },
   );
 
+  it.each([1006, 1011, 1012, 1013])(
+    "переходит на редкое восстановление после разрыва %i без повторной отправки действий",
+    async (code) => {
+      const store = useRealtimeStore();
+      store.openPlatform();
+      await flushProcessing();
+      for (let index = 0; index <= 6; index++) {
+        const socket = socketAt(index);
+        socket.open();
+        socket.receiveClose(code, "CONNECTION_LOST");
+        if (index < 6) {
+          runScheduled(Math.min(10_000, 1000 * 2 ** index));
+          await flushProcessing();
+        }
+      }
+      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+        gatewayRecoveryIntervalMs,
+      ]);
+      runScheduled(gatewayRecoveryIntervalMs);
+      await flushProcessing();
+      const recovered = socketAt(7);
+      recovered.open();
+      expect(recovered.sent).toHaveLength(1);
+      expect(resumeRequest(recovered)).toMatchObject({
+        type: "SESSION_RESUME",
+        platformSnapshotRequired: true,
+      });
+      store.closeAll();
+      expect(scheduled.size).toBe(0);
+    },
+  );
+
+  it("возвращается после долгого отсутствия сети по событию online", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    for (let i = 0; i < 7 && scheduled.size; i++) {
+      runScheduled();
+      await flushProcessing();
+    }
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    vi.stubGlobal("navigator", { onLine: true });
+    windowEvents.get("online")?.();
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const restored = socketAt(0);
+    restored.open();
+    expect(resumeRequest(restored)).toMatchObject({ type: "SESSION_RESUME" });
+    store.closeAll();
+    expect(scheduled.size).toBe(0);
+  });
+
   it.each(["socket-open", "platform-only", "session-only", "invalid-session"])(
     "не сбрасывает шесть последовательных retry при неполном resume: %s",
     async (partial) => {
@@ -1588,7 +1642,9 @@ describe("browser-session realtime multiplexer", () => {
       });
       if (outcome === "ready") {
         socket.message(runSnapshot(socket, ref, 1));
-        socket.message(runEnvelope(socket, ref, { type: "RUN_READY", cursor: 1 }));
+        socket.message(
+          runEnvelope(socket, ref, { type: "RUN_READY", cursor: 1 }),
+        );
       } else {
         socket.message(
           runEnvelope(socket, ref, {

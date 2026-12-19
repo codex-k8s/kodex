@@ -331,14 +331,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
   }
 
-  function scheduleReconnect(gatewayUnavailable = false): void {
+  function scheduleReconnect(transientOutage = false): void {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
     const exhausted = session.attempt >= fastReconnectLimit;
     markOffline();
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
-    if (exhausted && !gatewayUnavailable) {
+    if (exhausted && !transientOutage) {
       session.stopped = true;
       return;
     }
@@ -1154,7 +1154,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
     )
       return;
     if (!navigator.onLine) {
-      scheduleReconnect();
+      // Долгая потеря сети не должна блокировать следующее событие online.
+      scheduleReconnect(true);
       return;
     }
     if (platformWanted)
@@ -1185,7 +1186,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
         markOffline();
         if (problem.status === 401 || problem.status === 403)
           notifyAuthoritativeUnauthorized();
-      } else scheduleReconnect([502, 503, 504].includes(problem.status));
+      } else scheduleReconnect([0, 502, 503, 504].includes(problem.status));
       return;
     } finally {
       if (session.ticketController === controller)
@@ -1277,7 +1278,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
             socket.close(clientReconnectCloseCode, "REALTIME_REDUCER_FAILED");
         });
     });
-    socket.addEventListener("close", () => {
+    socket.addEventListener("close", (event) => {
       if (session.socket !== socket) return;
       releaseUpdateDisconnected(socket);
       clearRunRecoveries();
@@ -1287,7 +1288,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
       session.requestRef = undefined;
       session.resumeRunRefs = undefined;
       session.resumeReady = false;
-      if (!session.stopped && hasConsumers()) scheduleReconnect();
+      // После потери транспорта или перезапуска шлюза сохраняем редкие
+      // попытки. Для нарушений протокола остаётся ограниченная серия.
+      if (!session.stopped && hasConsumers())
+        scheduleReconnect([1006, 1011, 1012, 1013].includes(event.code));
     });
     socket.addEventListener("error", () => {
       if (activeSocket(socket)) socket.close();
@@ -1299,7 +1303,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       clearRunRecoveries();
       session.socket = undefined;
       retireWebSocket(socket, "HANDSHAKE_TIMEOUT");
-      scheduleReconnect();
+      scheduleReconnect(true);
     }, webSocketHandshakeTimeoutMs);
   }
 
