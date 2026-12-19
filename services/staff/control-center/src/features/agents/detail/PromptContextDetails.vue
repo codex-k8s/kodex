@@ -136,7 +136,7 @@ async function copySection(index: number): Promise<void> {
             >
               <code>{{ section.content }}</code>
             </button>
-            <SafeMarkdown v-else :content="section.content" />
+            <SafeMarkdown v-else :content="section.content" literal preview />
           </div>
         </li>
       </ol>

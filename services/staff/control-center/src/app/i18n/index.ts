@@ -1847,7 +1847,7 @@ const ru = {
     instructionTemplates: "Шаблоны инструкций",
     liveInstructionPreview: "Предпросмотр подстановки",
     liveInstructionUpdating: "Обновляем предпросмотр…",
-    liveInstructionExamples: "Синтетические примеры",
+    liveInstructionExamples: "Переменные с демонстрационными значениями",
     liveInstructionEmpty: "Результат подстановки появится здесь.",
     liveInstructionUnknownVariable:
       "Неизвестная переменная или выражение. Проверьте имя в каталоге.",
@@ -8214,7 +8214,7 @@ const en = {
     instructionTemplates: "Instruction templates",
     liveInstructionPreview: "Rendered instructions",
     liveInstructionUpdating: "Updating preview…",
-    liveInstructionExamples: "Synthetic examples",
+    liveInstructionExamples: "Variables with sample values",
     liveInstructionEmpty: "The rendered instructions will appear here.",
     liveInstructionUnknownVariable:
       "Unknown variable or expression. Check its name in the catalog.",

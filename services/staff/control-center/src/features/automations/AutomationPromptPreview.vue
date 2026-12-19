@@ -191,6 +191,8 @@ async function refresh() {
         </li>
       </ol>
       <SafeMarkdown
+        literal
+        preview
         v-if="
           preview.materializedPrompt.fullMaterializedPrompt !== undefined ||
           !preview.materializedPrompt.sections.length
@@ -222,6 +224,8 @@ async function refresh() {
           </template>
         </dl>
         <SafeMarkdown
+          literal
+          preview
           v-if="
             preview.materializedPrompt.fullMaterializedPrompt === undefined &&
             preview.materializedPrompt.sections.length

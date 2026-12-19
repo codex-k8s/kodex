@@ -301,17 +301,24 @@ onBeforeUnmount(stopPreview);
             {{ $t("agents.liveInstructionUpdating") }}
           </span>
         </div>
-        <p
+        <details
           v-if="materializedPreview?.exampleVariables?.length"
           class="instructions-panel__examples"
         >
-          {{ $t("agents.liveInstructionExamples") }}
-          <code
-            v-for="name in materializedPreview.exampleVariables"
-            :key="name"
-            >{{ name }}</code
-          >
-        </p>
+          <summary>
+            {{ $t("agents.liveInstructionExamples") }} ({{
+              materializedPreview.exampleVariables.length
+            }})
+          </summary>
+          <ul>
+            <li
+              v-for="name in materializedPreview.exampleVariables"
+              :key="name"
+            >
+              <code>{{ name }}</code>
+            </li>
+          </ul>
+        </details>
         <details
           v-if="materializedPreview?.editorPreview"
           class="instructions-panel__examples"
@@ -327,6 +334,8 @@ onBeforeUnmount(stopPreview);
         </details>
         <SafeMarkdown
           v-if="materializedPreview?.editorPreview"
+          literal
+          preview
           :content="materializedPreview.editorPreview"
         />
         <p
@@ -535,8 +544,14 @@ onBeforeUnmount(stopPreview);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.instructions-panel__examples summary {
+  cursor: pointer;
+}
+.instructions-panel__examples ul {
+  margin: 0.5rem 0 0;
+  padding-inline-start: 1.25rem;
+}
 .instructions-panel__examples code {
-  margin-inline-start: 0.55em;
   overflow-wrap: anywhere;
 }
 .instructions-panel__footer {

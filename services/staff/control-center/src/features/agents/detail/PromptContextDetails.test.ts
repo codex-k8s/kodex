@@ -119,6 +119,20 @@ afterEach(async () => {
 });
 
 describe("PromptContextDetails", () => {
+  it("оставляет выданные в примере идентификаторы и не активирует ссылки из инструкций", async () => {
+    const example = preview();
+    example.sections = [
+      {
+        source: "USER_TEMPLATE",
+        content:
+          "Проект prj_12345678, сотрудник agt_98765432. [Ссылка](https://example.org)",
+      },
+    ];
+    const html = visible(await render(example));
+    expect(html).toContain("Проект prj_12345678, сотрудник agt_98765432");
+    expect(html).not.toContain('href="https://example.org');
+  });
+
   it("сразу показывает безопасные секции в авторитетном порядке", async () => {
     const html = visible(await render());
     expect(html).toContain("[WORKFLOW]");

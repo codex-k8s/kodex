@@ -55,7 +55,7 @@ const complete: CodeEditorCompletionProvider = async (query, signal) => {
     />
     <details>
       <summary>{{ $t("promptDetails.markdownPreview") }}</summary>
-      <SafeMarkdown :content="modelValue" />
+      <SafeMarkdown :content="modelValue" literal preview />
     </details>
   </div>
 </template>
