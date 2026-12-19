@@ -226,11 +226,30 @@ func runWorkspaceWriterOwnerComponent(t *testing.T, workflowMode bool, preMain s
 		}
 		quiescent := payload
 		quiescent.Phase, quiescent.Quiescence = runtimecontract.WorkspaceObserveQuiescent, joined
-		execute(command.ObserveWorkspace, observer, "documents-joined", quiescent)
+		earlyContinuation := preMain == "restored-documents"
+		if !earlyContinuation {
+			execute(command.ObserveWorkspace, observer, "documents-joined", quiescent)
+		}
 		done := execute(command.CompleteExecution, worker, "documents-complete", command.CompleteExecutionInput{LeaseRef: payload.LeaseRef,
 			Fence: payload.Fence, Generation: payload.Generation, Success: true, ResultSummary: "Read the documents.", Usage: turnUsageFixture(), NativeSession: native})
 		if done.Run == nil || done.Run.State != "SUCCEEDED" {
 			t.Fatal("failed to complete first request with two documents")
+		}
+		if earlyContinuation {
+			next := launchWorkspaceContinuation(execute, owner, binding, target)
+			if next == nil || next.Ref == run.Ref {
+				t.Fatal("expected a separate continuation")
+			}
+			checkSaving := func() {
+				t.Helper()
+				view, err := service.GetRun(ctx, owner, next.Ref)
+				if err != nil || view.QueueReason != "SAVING_WORKSPACE" {
+					t.Fatalf("continuation waiting for volume release: state=%s hint=%q error=%v", view.State, view.QueueReason, err)
+				}
+			}
+			checkSaving()
+			execute(command.ObserveWorkspace, observer, "documents-joined", quiescent)
+			checkSaving()
 		}
 		released := payload
 		released.Phase, released.PodUID, released.PVCUID = runtimecontract.WorkspaceObserveReleased, "", ""

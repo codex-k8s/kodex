@@ -1834,7 +1834,9 @@ watch(
       )
       .join("\n"),
   (next) => {
-    if (next) void refreshLogicalChat();
+    // В первой странице могут быть квитанции остановки из старых ходов.
+    // Перечитываем адресатов и текущие графы как после обычной досылки.
+    if (next) void refreshAfterContinuation();
   },
 );
 watch(

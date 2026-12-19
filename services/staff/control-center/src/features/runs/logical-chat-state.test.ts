@@ -302,6 +302,10 @@ describe("Сверка истории активного чата", () => {
       await vi.advanceTimersByTimeAsync(800);
       expect(api.getRunGraph).toHaveBeenCalledTimes(2);
       api.getRunGraph.mockClear();
+      // При открытии чата пришла прежняя квитанция команды остановки.
+      await chat.refreshAfterContinuation();
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      api.getRunGraph.mockClear();
       page.value = [
         { ...anchor },
         { ...anchor, ref: "run_other", rootRunRef: "run_other" },

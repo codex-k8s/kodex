@@ -18,6 +18,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// launchWorkspaceContinuation reuses the owner's exact key across the shutdown and restore boundary.
+// launchWorkspaceContinuation сохраняет ключ владельца на границе остановки и восстановления.
+func launchWorkspaceContinuation(execute func(command.Kind, value.Principal, string, any) command.Result,
+	owner value.Principal, previous *runtimecontract.WorkspaceStorageBinding, target entity.RunTarget,
+) *entity.Run {
+	return execute(command.LaunchRun, owner, "restore-launch", command.LaunchRunInput{
+		ProjectRef: previous.Scope.ProjectRef, SessionRef: previous.Scope.SessionRef, Title: "Продолжить работу с файлами",
+		Task: "Проверить сохранённый сервис", Target: target}).Run
+}
+
 // testWorkspaceRestoreOwner runs a new same-session model request through the exact accepted source checkpoint.
 // Worker observations are explicit disposable fixtures; this proves owner transitions, not physical PVC/S3 effects.
 // testWorkspaceRestoreOwner проводит новый model request той же сессии через exact accepted source checkpoint.
@@ -27,9 +37,7 @@ func testWorkspaceRestoreOwner(t *testing.T, ctx context.Context, repository *Re
 	execute func(command.Kind, value.Principal, string, any) command.Result, scenario string,
 ) {
 	t.Helper()
-	run := execute(command.LaunchRun, owner, "restore-launch", command.LaunchRunInput{
-		ProjectRef: previous.Scope.ProjectRef, SessionRef: previous.Scope.SessionRef, Title: "Продолжить работу с файлами",
-		Task: "Проверить сохранённый сервис", Target: target}).Run
+	run := launchWorkspaceContinuation(execute, owner, previous, target)
 	if run == nil || run.SessionRef != previous.Scope.SessionRef {
 		t.Fatal("restore request did not retain exact session")
 	}

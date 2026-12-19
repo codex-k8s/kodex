@@ -2,10 +2,15 @@
 SELECT s.id::text, r.work_message_pump,
        r.ref,COALESCE(p.ref,''),s.ref,root.ref,COALESCE(parent.ref,''),COALESCE(retry.ref,''),r.title,r.title_source,COALESCE(r.presentation_metadata->>'activitySummary',''),CASE WHEN r.state IN ('QUEUED','RUNNING') THEN COALESCE(r.presentation_metadata->>'runtimeQueueReason','') ELSE '' END,
        CASE WHEN r.state IN ('QUEUED','RUNNING') THEN (
-           SELECT workspace.state FROM control_plane.session_workspace_storage workspace
+           SELECT CASE WHEN workspace.state='WRITING' THEN 'QUIESCING' ELSE workspace.state END
+           FROM control_plane.session_workspace_storage workspace
            WHERE workspace.organization_id=r.organization_id AND workspace.session_id=r.session_id
              AND workspace.project_id=r.project_id
-             AND workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+             AND (workspace.state IN ('QUIESCING','CHECKPOINT_PENDING','RESTORE_READY','RESTORING')
+                  OR (workspace.state='WRITING' AND NOT workspace.writer_released AND EXISTS (
+                      SELECT 1 FROM control_plane.runtime_leases writer
+                      WHERE writer.organization_id=workspace.organization_id AND writer.id=workspace.writer_lease_id
+                        AND writer.state IN ('COMPLETED','CANCELLED','EXPIRED'))))
              AND (workspace.state <> 'CHECKPOINT_PENDING' OR NOT control_plane.session_workspace_snapshot_failed(
                       workspace.organization_id, workspace.project_id, workspace.session_id))
              AND EXISTS (SELECT 1 FROM control_plane.run_nodes pending
