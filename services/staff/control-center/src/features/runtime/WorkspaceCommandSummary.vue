@@ -14,6 +14,7 @@ const props = defineProps<{
 }>();
 const policy = computed(() => props.version.policy);
 const permissions = computed(() => policy.value.resources.workspacePermissions);
+const packages = computed(() => policy.value.resources.workspacePackages);
 const blocked = computed(() => commandsBlockedByFiles(permissions.value));
 const noPrograms = computed(
   () =>
@@ -42,12 +43,32 @@ const noPrograms = computed(
       </p>
       <template v-else>
         <p>
-          {{
-            $t(
-              `runtime.packages.mode.${policy.resources.workspacePackages?.mode ?? "NONE"}`,
-            )
-          }}
+          {{ $t(`runtime.packages.mode.${packages?.mode ?? "NONE"}`) }}
         </p>
+        <ul v-if="packages && packages.mode !== 'NONE'" class="rights">
+          <li>
+            {{ $t("runtime.installPackages.python") }} ·
+            {{
+              packages.pythonIndexUrl ||
+              (packages.mode === "PUBLIC"
+                ? "PyPI"
+                : $t("runtime.installPackages.NONE"))
+            }}
+          </li>
+          <li>
+            {{ $t("runtime.installPackages.node") }} ·
+            {{
+              packages.nodeRegistryUrl ||
+              (packages.mode === "PUBLIC"
+                ? "npm"
+                : $t("runtime.installPackages.NONE"))
+            }}
+          </li>
+          <li v-if="packages.artifactDomains?.length">
+            {{ $t("runtime.packages.domains") }} ·
+            {{ packages.artifactDomains.join(", ") }}
+          </li>
+        </ul>
         <WorkspacePackageHelp />
       </template>
     </dd>

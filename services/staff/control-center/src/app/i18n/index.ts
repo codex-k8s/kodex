@@ -2250,6 +2250,7 @@ const ru = {
     resourcesHelp:
       "Укажите целые значения. Процессор измеряется в mCPU, память и временный диск в MiB.",
     packages: {
+      domains: "Дополнительные домены архивов",
       mode: {
         NONE: "Установка пакетов во время работы отключена.",
         MIRRORS:
@@ -8614,6 +8615,7 @@ const en = {
     resourcesHelp:
       "Values use integer millicores and MiB within the platform admission policy.",
     packages: {
+      domains: "Additional package download domains",
       mode: {
         NONE: "Package installation at runtime is disabled.",
         MIRRORS: "Packages from approved mirrors require network access.",

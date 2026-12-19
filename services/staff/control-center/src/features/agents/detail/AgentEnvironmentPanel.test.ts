@@ -455,6 +455,50 @@ describe("Режим команд и сроки закреплённой и вы
     expect(html).toContain("Публиковать папки");
     expect(html).not.toContain("Установка пакетов из публичных реестров");
   });
+  it("различает сетевые правила и реестры закреплённой и предлагаемой версии до привязки", async () => {
+    const pinned = environment("env_pinned", [], 1);
+    const candidate = environment("env_pinned", ["OPEN"], 2);
+    const render = async (item: RuntimeEnvironmentSet) => {
+      const app = createSSRApp(AgentEnvironmentSettings, { environment: item });
+      app.use(i18n);
+      return renderToString(app);
+    };
+    pinned.currentVersion.policy.network.webAccess = {
+      mode: "PUBLIC_READ_ONLY",
+      rules: [],
+      excludedDomains: ["private.example.org"],
+    };
+    const policy = candidate.currentVersion.policy;
+    policy.managedWorkspace = true;
+    policy.network.webAccess = {
+      mode: "ALLOWLIST_FULL",
+      rules: [
+        {
+          domainPattern: "mirror.example.org",
+          protocol: "HTTPS",
+          port: 443,
+          httpMethods: ["GET", "POST"],
+        },
+      ],
+    };
+    policy.resources.workspaceCommands = { mode: "YOLO" };
+    policy.resources.workspacePackages = {
+      mode: "MIRRORS",
+      pythonIndexUrl: "https://mirror.example.org/simple/",
+      nodeRegistryUrl: "https://mirror.example.org/npm/",
+    };
+    const current = await render(pinned);
+    const next = await render(candidate);
+    expect(current).toContain("private.example.org");
+    expect(current).not.toContain("mirror.example.org");
+    expect(next).not.toContain("private.example.org");
+    expect(next).toContain("mirror.example.org");
+    expect(next).toContain("HTTPS 443");
+    expect(next).toContain("GET, POST");
+    expect(next).toContain("https://mirror.example.org/simple/");
+    expect(next).toContain("https://mirror.example.org/npm/");
+  });
+
   it("различает режимы, квоты и источники значений до привязки", async () => {
     const earlier = environment("env_pinned", [], 1);
     earlier.currentVersion.policy.managedWorkspace = true;

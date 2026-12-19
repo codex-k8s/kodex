@@ -14,6 +14,7 @@ const copy = computed(() => agentDetailCopy(locale.value).environment);
 // Для закреплённой версии не используем сегодняшние настройки каталога.
 const policy = computed(() => props.environment.currentVersion.policy);
 const limits = computed(() => policy.value.resources.workspaceLimits);
+const web = computed(() => policy.value.network.webAccess);
 </script>
 
 <template>
@@ -36,9 +37,25 @@ const limits = computed(() => policy.value.resources.workspaceLimits);
       <div>
         <dt>{{ $t("runtime.webAccessMode") }}</dt>
         <dd>
-          {{
-            $t(`runtime.webAccessModeLabel.${policy.network.webAccess.mode}`)
-          }}
+          {{ $t(`runtime.webAccessModeLabel.${web.mode}`) }}
+        </dd>
+      </div>
+      <div v-if="web.excludedDomains?.length">
+        <dt>{{ $t("runtime.exclusions") }}</dt>
+        <dd>{{ web.excludedDomains.join(", ") }}</dd>
+      </div>
+      <div v-if="web.rules.length">
+        <dt>{{ $t("capabilityAuthority.webRules") }}</dt>
+        <dd>
+          <ul>
+            <li v-for="rule in web.rules" :key="rule.domainPattern">
+              <strong>{{ rule.domainPattern }}</strong>
+              <code
+                >{{ rule.protocol }} {{ rule.port }} ·
+                {{ rule.httpMethods.join(", ") }}</code
+              >
+            </li>
+          </ul>
         </dd>
       </div>
     </dl>
@@ -84,6 +101,17 @@ const limits = computed(() => policy.value.resources.workspaceLimits);
 }
 .agent-settings :deep(dd) {
   margin: 0;
+}
+.agent-settings ul {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.agent-settings code {
+  display: block;
+  font-size: 0.85em;
 }
 .agent-settings p {
   margin: 0;

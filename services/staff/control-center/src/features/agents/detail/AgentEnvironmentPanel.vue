@@ -510,42 +510,6 @@ onBeforeUnmount(() => {
             />
           </div>
           <p>{{ $t(`runtime.managedWebRead.${webReadStatus.reason}`) }}</p>
-          <p
-            v-if="
-              view.environment.currentVersion.policy.network.webAccess
-                .excludedDomains?.length
-            "
-          >
-            {{ $t("runtime.exclusions") }} ·
-            {{
-              view.environment.currentVersion.policy.network.webAccess.excludedDomains.join(
-                ", ",
-              )
-            }}
-          </p>
-        </section>
-        <section
-          v-if="
-            view.environment.currentVersion.policy.network.webAccess.rules
-              .length
-          "
-          class="environment-tools"
-        >
-          <div class="environment-tools__head">
-            <h3>{{ $t("capabilityAuthority.webRules") }}</h3>
-          </div>
-          <ul>
-            <li
-              v-for="rule in view.environment.currentVersion.policy.network
-                .webAccess.rules"
-              :key="rule.domainPattern"
-            >
-              <div>
-                <strong>{{ rule.domainPattern }}</strong>
-                <code>{{ rule.httpMethods.join(", ") }}</code>
-              </div>
-            </li>
-          </ul>
         </section>
         <section class="environment-tools">
           <div class="environment-tools__head">
