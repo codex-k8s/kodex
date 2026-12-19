@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { usePlatformStore } from "@/features/platform/store";
 import type {
   AgentEffectiveCapability,
   AgentEffectiveCapabilityPage,
@@ -11,6 +12,7 @@ import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import {
   canChangePlatformCapability,
+  capabilitySettings,
   effectiveCapabilityIdentity,
   loadEffectiveCapabilities,
 } from "./effective-capabilities";
@@ -46,6 +48,12 @@ const pageSize = useAdaptiveCursorPageSize({
   maximum: 100,
 });
 const page = ref<AgentEffectiveCapabilityPage>();
+const platform = usePlatformStore();
+const settings = computed(() =>
+  page.value
+    ? capabilitySettings(page.value, props.mode, platform.bootstrap)
+    : [],
+);
 const query = ref("");
 const loading = ref(false);
 const problem = ref<AppProblem>();
@@ -164,6 +172,9 @@ useCursorInfiniteScroll({
 
 <template>
   <div class="effective-capabilities" :aria-busy="loading">
+    <strong v-if="mode === 'REQUIREMENTS'">
+      {{ $t("capabilityAuthority.draftStep") }}
+    </strong>
     <label class="effective-capabilities__search">
       <span>{{ $t("common.search") }}</span>
       <input
@@ -183,6 +194,15 @@ useCursorInfiniteScroll({
     <p v-if="mode === 'REQUIREMENTS'" class="secondary-copy">
       {{ $t("capabilityAuthority.draftIntent") }}
     </p>
+    <nav
+      v-if="settings.length"
+      class="effective-capabilities__settings"
+      :aria-label="$t('capabilityAuthority.title')"
+    >
+      <RouterLink v-for="link in settings" :key="link.label" :to="link.to">
+        {{ $t(link.label) }}
+      </RouterLink>
+    </nav>
     <div
       v-if="mode === 'REQUIREMENTS' && selectedKeys?.length"
       class="effective-capabilities__states"
@@ -268,9 +288,6 @@ useCursorInfiniteScroll({
             "
           >
             {{ $t("capabilityAuthority.workspaceAccess") }}
-            <RouterLink :to="{ query: { tab: 'environment' } }">{{
-              $t("capabilityAuthority.environmentPolicy")
-            }}</RouterLink>
           </small>
         </span>
       </label>
@@ -291,10 +308,23 @@ useCursorInfiniteScroll({
   display: grid;
   gap: 10px;
   min-width: 0;
+  width: 100%;
 }
 .effective-capabilities__search {
   display: grid;
   gap: 5px;
+}
+.effective-capabilities__settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.effective-capabilities__settings a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .effective-capabilities__rows {
   max-height: 520px;

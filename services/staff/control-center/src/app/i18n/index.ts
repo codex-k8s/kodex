@@ -206,11 +206,16 @@ const ru = {
     currentScope:
       "Доступность рассчитана по текущим настройкам, вашим правам и состоянию среды исполнения.",
     publishedStep: "Возможности опубликованного этапа",
+    draftStep: "Требования черновика этапа",
     publishedStepChanged:
       "Опубликованная редакция процесса изменилась. Обновите карточку, чтобы увидеть актуальные возможности.",
     workspaceAccess:
       "Для записи в локальную копию в запуске требуется управляемая рабочая область.",
     environmentPolicy: "Настройки окружения",
+    agentAccess: "Права сотрудника",
+    runtimeSettings: "Модель и исполнение",
+    projectPermissions: "Мои права в проекте",
+    platformPermissions: "Мои права на платформе",
     webRules: "Разрешённые домены и HTTP-методы",
     total: "Всего возможностей",
     requested: "Назначено",
@@ -222,7 +227,7 @@ const ru = {
     draftIntent:
       "Выбираются требования черновика. Доступность показана для текущего сотрудника; опубликованный этап проверяется отдельно.",
     reasons: {
-      AVAILABLE: "Текущие полномочия и runtime позволяют действие.",
+      AVAILABLE: "Права и окружение позволяют выполнить действие.",
       ACTOR_PERMISSION_REQUIRED: "У вас нет полномочий на это действие.",
       AGENT_CAPABILITY_REQUIRED: "Возможность не назначена сотруднику.",
       RUNTIME_NOT_READY: "Среда исполнения ещё не готова.",
@@ -6461,11 +6466,16 @@ const en = {
     currentScope:
       "Availability reflects the current settings, your permissions, and runtime readiness.",
     publishedStep: "Published step capabilities",
+    draftStep: "Draft step requirements",
     publishedStepChanged:
       "The published workflow revision changed. Refresh the workflow to see the current capabilities.",
     workspaceAccess:
       "Writing to a local copy during a run requires a managed workspace.",
     environmentPolicy: "Environment settings",
+    agentAccess: "Agent permissions",
+    runtimeSettings: "Model and runtime",
+    projectPermissions: "My project permissions",
+    platformPermissions: "My platform permissions",
     webRules: "Allowed domains and HTTP methods",
     total: "Total capabilities",
     requested: "Assigned",

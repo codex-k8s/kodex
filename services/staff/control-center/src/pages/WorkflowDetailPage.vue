@@ -1005,10 +1005,15 @@ onBeforeUnmount(() => {
                             workflow.publishedRevisionRef &&
                             publishedStep(step.position)?.agentRef
                           "
+                          class="published-capabilities"
                         >
                           <button
                             type="button"
                             class="button button--secondary"
+                            :aria-expanded="
+                              publishedCapabilitiesStep ===
+                              publishedStep(step.position)!.ref
+                            "
                             @click="
                               publishedCapabilitiesStep =
                                 publishedCapabilitiesStep ===
@@ -1185,6 +1190,17 @@ onBeforeUnmount(() => {
 .choice-field legend {
   padding: 0 6px;
   color: var(--text-secondary);
+}
+.published-capabilities {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
+}
+.published-capabilities:has(> button[aria-expanded="true"]) {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
 }
 .launch-panel {
   display: grid;

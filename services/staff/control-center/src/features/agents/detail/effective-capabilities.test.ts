@@ -14,6 +14,7 @@ vi.mock("@/shared/api/problem", async (original) => ({
 }));
 import {
   canChangePlatformCapability,
+  capabilitySettings,
   effectiveCapabilityIdentity,
   loadEffectiveCapabilities,
 } from "./effective-capabilities";
@@ -55,6 +56,53 @@ beforeEach(() => {
   api.getAgentEffectiveCapabilities.mockResolvedValue({ data: page() });
 });
 describe("авторитетные возможности сотрудника", () => {
+  it("связывает шаг с настройками именно его сотрудника и правами текущего пользователя", () => {
+    const user = { ref: "me", displayName: "Я" };
+    const snapshot = { ...page(), runtimeReady: false, workflowRef: "w" };
+    const links = capabilitySettings(snapshot, "READ", {
+      platformRole: "MEMBER",
+      currentUser: user,
+    });
+    expect(links.map((link) => link.to)).toEqual([
+      ...["access", "environment", "runtime"].map((tab) => ({
+        name: "agent",
+        params: { projectRef: "project-one", agentRef: "agent-one" },
+        query: { tab },
+      })),
+      { name: "integrations", query: { section: "grants" } },
+      {
+        name: "project-access",
+        params: { projectRef: "project-one" },
+        query: { subjectRef: "me", section: "effective" },
+      },
+    ]);
+    const draft = capabilitySettings(
+      { ...page(), agentRef: "other" },
+      "REQUIREMENTS",
+    );
+    expect(draft[0]?.to).toMatchObject({ params: { agentRef: "other" } });
+    expect(draft).toHaveLength(3);
+  });
+
+  it("не выдаёт помощника за сотрудника и учитывает область проекта", () => {
+    const assistant = { ...page(), projectRef: undefined };
+    expect(capabilitySettings(assistant, "READ")).toEqual([]);
+    expect(
+      capabilitySettings(assistant, "READ", {
+        platformRole: "OWNER",
+        currentUser: { ref: "owner", displayName: "Владелец" },
+      }).map((link) => link.to),
+    ).toEqual([
+      {
+        name: "access",
+        params: { section: "effective" },
+        query: { subjectRef: "owner" },
+      },
+    ]);
+    expect(capabilitySettings(page(), "READ")).toEqual([]);
+    expect(capabilitySettings(page(), "GRANTS")).toHaveLength(1);
+  });
+
   it("передаёт server query/cursor и сохраняет distinct connection grants", async () => {
     const first: AgentEffectiveCapability = {
       ...capability,
