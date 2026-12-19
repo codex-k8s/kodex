@@ -41,7 +41,8 @@ async function copy() {
 }
 </script>
 <template>
-  <div class="tool-activity-text">
+  <p v-if="value === '•••'">{{ $t("runs.toolContentHidden") }}</p>
+  <div v-else class="tool-activity-text">
     <div class="tool-activity-text__actions">
       <button
         v-if="formatted"

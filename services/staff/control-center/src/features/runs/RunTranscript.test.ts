@@ -2814,6 +2814,27 @@ describe("Проверенные действия сотрудника в обы
     expect(html).toContain("Часть данных скрыта");
     expect(html).not.toMatch(/<script>|NEVER|userActivity/);
   });
+  it("отличает скрытое при сохранении значение от пустого и не предлагает копировать одну маску", async () => {
+    const masked = await chat([
+      activity("tcl_read", "read_public_web", {
+        method: "GET",
+        url: "https://example.org/news",
+        userActivity: { response: "•••", originalBytes: 3500 },
+      }),
+    ]);
+    expect(masked).toContain("Содержимое скрыто при сохранении истории");
+    expect(masked).not.toContain("Копировать");
+    expect(masked).not.toContain("Ответ инструмента не сохранён");
+    const mixed = await chat([
+      activity("tcl_cmd", "CODEX_DYNAMIC_TOOL", {
+        userActivity: { stdout: "start\n•••\nend", stderr: "" },
+      }),
+    ]);
+    expect(mixed).toContain("Часть данных скрыта");
+    expect(mixed).toContain("start\n•••\nend");
+    expect(mixed).toContain("Копировать");
+    expect(mixed).toContain("stderr\nПусто");
+  });
   it("оставляет действия и параметры внутри раскрытия даже при группировке", async () => {
     const html = await chat([
       search("op.4561657f86a58366", {

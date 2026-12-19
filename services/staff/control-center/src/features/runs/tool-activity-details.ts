@@ -377,6 +377,7 @@ export function userToolDetails(
       if (typeof value === "string") masked = true;
       return;
     }
+    if (value !== "•••" && value.includes("•••")) masked = true;
     return value;
   }
   const lines: string[] = [];
@@ -386,8 +387,10 @@ export function userToolDetails(
       lines.push(response || (ru ? "Пустой ответ" : "Empty response"));
     for (const stream of ["stdout", "stderr"]) {
       const content = text(fields[stream]);
-      if (content !== undefined)
+      if (content !== undefined) {
+        if (content === "•••") masked = true;
         lines.push(stream + "\n" + (content || (ru ? "Пусто" : "Empty")));
+      }
     }
     const error = text(fields.error);
     if (error)

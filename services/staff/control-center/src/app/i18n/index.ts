@@ -3037,6 +3037,8 @@ const ru = {
     toolDetailsRestricted: "Нет доступа к подробностям вызова.",
     checkingToolDetails: "Подробности скрыты до подтверждения доступа.",
     toolValueMasked: "Часть данных скрыта, чтобы не раскрыть секреты.",
+    toolContentHidden:
+      "Содержимое скрыто при сохранении истории. В нём могли быть данные для доступа.",
     toolResultPending: "Ожидаем ответ инструмента.",
     toolResultUnavailable: "Ответ инструмента не сохранён.",
     toolResultTruncated: "Показана только часть ответа.",
@@ -9272,6 +9274,8 @@ const en = {
     toolSummaryOnly:
       "Only a summary is available in history. Full output was not saved.",
     toolDetailsRestricted: "Tool details are restricted.",
+    toolContentHidden:
+      "The content was hidden when the history was saved because it might contain credentials.",
     checkingToolDetails: "Details are hidden until access is verified.",
     toolValueMasked: "Some content was masked to protect secrets.",
     toolResultPending: "Waiting for the tool response.",

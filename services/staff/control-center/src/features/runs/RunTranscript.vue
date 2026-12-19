@@ -1499,11 +1499,8 @@ function time(value: string): string {
                               {{ missingToolResult(item.toolCall) }}
                             </p>
                           </template>
-                          <p v-else-if="item.toolResult?.web">
-                            {{
-                              item.toolResult.web.output ??
-                              missingToolResult(item.toolCall)
-                            }}
+                          <p v-else-if="item.toolResult?.web?.output">
+                            {{ item.toolResult.web.output }}
                           </p>
                           <template v-else-if="item.toolResult?.fileRead">
                             <p v-if="item.toolResult.fileRead.size === 0">
@@ -2347,6 +2344,11 @@ small {
   border-radius: 6px;
   background: var(--panel);
   color: var(--text);
+}
+.run-tool-event__body > section > small {
+  display: block;
+  margin-block: 4px;
+  color: var(--muted);
 }
 .run-native-tool__fields {
   display: grid;
