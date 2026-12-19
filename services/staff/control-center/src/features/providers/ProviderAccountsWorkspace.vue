@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import "@/shared/ui/settings-table.css";
 import {
@@ -1646,6 +1647,7 @@ onBeforeUnmount(() => {
         <div class="authorization-dialog">
           <div
             class="authorization-methods"
+            v-section-tabs="authorizationMethod"
             role="tablist"
             :aria-label="$t('providers.authorizationMethod')"
           >

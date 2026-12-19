@@ -202,7 +202,9 @@ function toggle(ref: string, value: boolean): void {
       :ready="ready"
       :problem="problem"
       :empty="items.length === 0"
-      :empty-text="$t('workboard.noRuns')"
+      :empty-text="
+        $t(debouncedQuery ? 'workboard.noMatchingRuns' : 'workboard.noRuns')
+      "
       @retry="nextPageToken ? loadMore() : reload()"
     >
       <RunsBoard

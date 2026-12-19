@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import { MessagesSquare, PackageOpen, PlugZap, ShieldCheck } from "@lucide/vue";
 import { useI18n } from "vue-i18n";
 
@@ -33,6 +34,7 @@ const tabs: Array<{
 <template>
   <nav
     class="integration-tabs"
+    v-section-tabs="active"
     role="tablist"
     :aria-label="t('integrationsRedesign.tabsLabel')"
   >

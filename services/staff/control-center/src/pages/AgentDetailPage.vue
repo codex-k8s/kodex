@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import { Play, Power, PowerOff } from "@lucide/vue";
@@ -959,7 +960,12 @@ onBeforeUnmount(() => {
             :readback="applyReadback"
           />
 
-          <div class="agent-tabs" role="tablist" :aria-label="$t('nav.agent')">
+          <div
+            v-section-tabs="activeTab"
+            class="agent-tabs"
+            role="tablist"
+            :aria-label="$t('nav.agent')"
+          >
             <button
               v-for="tab in tabs"
               :id="`agent-tab-${tab.id}`"

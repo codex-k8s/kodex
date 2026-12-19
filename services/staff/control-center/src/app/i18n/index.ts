@@ -1828,6 +1828,8 @@ const ru = {
     kanban: "Kanban",
     list: "Список",
     noRuns: "Запусков с выбранным состоянием нет.",
+    noMatchingRuns:
+      "По этому запросу запусков не найдено. Измените запрос или фильтры.",
     noRunsInLane: "В этой колонке запусков нет.",
     filters: {
       ALL: "Все",
@@ -8188,6 +8190,8 @@ const en = {
     kanban: "Kanban",
     list: "List",
     noRuns: "No runs match the selected state.",
+    noMatchingRuns:
+      "No runs match this search. Change the search terms or filters.",
     noRunsInLane: "This column has no runs.",
     filters: {
       ALL: "All",

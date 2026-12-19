@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vSectionTabs } from "@/shared/ui/section-tabs";
 import VfsBrowser from "@/features/files/VfsBrowser.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import { computed } from "vue";
@@ -22,6 +23,7 @@ function choose(value: string): void {
     ><template #actions
       ><div
         class="segmented-control"
+        v-section-tabs="view"
         role="tablist"
         :aria-label="$t('files.tabs')"
       >
