@@ -129,6 +129,27 @@ func startupPostgresConfigFixture(t *testing.T) (Config, *x509.CertPool) {
 	return config, roots
 }
 
+// TestPostgresGraphQueryDefaults avoids compiling small interactive graph requests on every refresh.
+// TestPostgresGraphQueryDefaults исключает компиляцию небольших запросов графа при каждом обновлении.
+func TestPostgresGraphQueryDefaults(t *testing.T) {
+	for _, mode := range []string{"", "on", "off"} {
+		config, _ := startupPostgresConfigFixture(t)
+		dsn := "postgres://fixture:synthetic@127.0.0.1:65432/fixture?application_name=fixture"
+		want := "off"
+		if mode != "" {
+			dsn += "&jit=" + mode
+			want = mode
+		}
+		if err := os.WriteFile(config.PostgresDSNFile, []byte(dsn), 0600); err != nil {
+			t.Fatal("write synthetic PostgreSQL config")
+		}
+		parsed, err := loadPostgresPoolConfig(config)
+		if err != nil || parsed.ConnConfig.RuntimeParams["jit"] != want || parsed.ConnConfig.RuntimeParams["application_name"] != "fixture" {
+			t.Fatalf("unexpected pool defaults for JIT setting %q", mode)
+		}
+	}
+}
+
 // TestPostgresStartupConfigurationPreservesTrustAndWipe verifies the unchanged TLS13/SNI/root/pool pins,
 // typed parse rejection and DSN-buffer clearing on success/failure without constructing a network pool.
 // TestPostgresStartupConfigurationPreservesTrustAndWipe проверяет прежние TLS13/SNI/root/pool привязки,
