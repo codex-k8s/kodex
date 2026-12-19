@@ -36,7 +36,10 @@ import type {
   WorkflowResultRequirement,
 } from "@/shared/api/generated/openapi/types.gen";
 import { usePlatformStore } from "@/features/platform/store";
-import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
+import {
+  showWorkflowLaunch,
+  workflowLaunchReadiness,
+} from "@/features/platform/workflow-launch";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
@@ -582,7 +585,7 @@ onBeforeUnmount(() => {
           :to="launchRoute()"
           ><Play :size="16" />{{ $t("common.launch") }}</RouterLink
         ><button
-          v-else-if="workflow"
+          v-else-if="showWorkflowLaunch(workflow)"
           class="button button--primary"
           type="button"
           disabled
@@ -612,7 +615,11 @@ onBeforeUnmount(() => {
           <Upload :size="16" />{{ $t("workflows.publish") }}
         </button></template
       >
-      <p v-if="workflow" id="workflow-launch-explanation" role="status">
+      <p
+        v-if="workflow && launchReadiness?.reason !== 'PERMISSION_REQUIRED'"
+        id="workflow-launch-explanation"
+        role="status"
+      >
         {{ launchExplanation }}
       </p>
       <AsyncState

@@ -357,6 +357,13 @@ func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, pro
 			catalog["page"] = map[string]any{}
 		}
 		permissions, readErr := server.access.ListPermissionRegistry(ctx, &controlplanev1.ListPermissionRegistryRequest{})
+		// Control Plane hides the registry from subjects without access.view. Omit the whole
+		// combined catalog without suppressing failures of other dependencies.
+		// Control Plane скрывает реестр без access.view. Пропускаем объединённый
+		// каталог целиком, сохраняя ошибки остальных зависимостей.
+		if status.Code(readErr) == codes.NotFound {
+			return nil, status.Error(codes.PermissionDenied, "permission registry unavailable to caller")
+		}
 		if readErr != nil {
 			return nil, readErr
 		}

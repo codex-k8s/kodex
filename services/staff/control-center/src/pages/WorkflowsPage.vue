@@ -68,17 +68,21 @@ function clearCoordinator(): void {
   selectedCoordinator.value = undefined;
 }
 async function submit() {
-  if (!canCreate.value) return;
+  if (!canCreate.value || !canSubmit.value) return;
+  const scope = projectRef.value;
+  const current = () =>
+    scope === projectRef.value && canCreate.value && dialog.value;
   busy.value = true;
   problem.value = undefined;
   try {
-    const workflow = await platform.saveWorkflow(projectRef.value, form);
+    const workflow = await platform.saveWorkflow(scope, { ...form });
+    if (!current()) return;
     dialog.value = false;
     await router.push(
       `/projects/${projectRef.value}/workflows/${workflow.ref}`,
     );
   } catch (error) {
-    problem.value = asProblem(error);
+    if (current()) problem.value = asProblem(error);
   } finally {
     busy.value = false;
   }
@@ -88,14 +92,17 @@ function openRequestedDialog(): void {
 }
 
 watch(
-  projectRef,
+  [projectRef, canCreate],
   () => {
     dialog.value = false;
+    problem.value = undefined;
+    form.name = "";
+    form.purpose = "";
+    clearCoordinator();
     openRequestedDialog();
   },
   { immediate: true },
 );
-watch(canCreate, openRequestedDialog);
 </script>
 <template>
   <PageFrame :title="$t('workflows.title')" :subtitle="$t('workflows.subtitle')"
@@ -110,7 +117,7 @@ watch(canCreate, openRequestedDialog);
       </button></template
     ><OrganizationCatalog kind="workflows" :project-ref="projectRef" />
     <ModalDialog
-      v-if="dialog"
+      v-if="dialog && canCreate"
       :title="$t('workflows.new')"
       :busy="busy"
       @close="dialog = false"

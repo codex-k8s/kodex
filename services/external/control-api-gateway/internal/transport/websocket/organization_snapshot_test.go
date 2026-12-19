@@ -21,11 +21,12 @@ import (
 // organizationSnapshotRecorder запоминает копии generated-запросов и имитирует отдельные проектные и организационные списки рецептов и секретов с настраиваемыми ошибками; это не сервис авторизации и не устойчивое хранилище секретов.
 type organizationSnapshotRecorder struct {
 	grpc.ClientConnInterface
-	calls    []string
-	requests []proto.Message
-	secrets  *cp.ListOrganizationRuntimeSecretsResponse
-	recipes  *cp.ListOrganizationRoleImageRecipesResponse
-	failure  error
+	calls           []string
+	requests        []proto.Message
+	secrets         *cp.ListOrganizationRuntimeSecretsResponse
+	recipes         *cp.ListOrganizationRoleImageRecipesResponse
+	failure         error
+	registryFailure error
 }
 
 // organizationSnapshotSecret builds synthetic active secret metadata in organization or project scope with fixed versions/timestamps and no secret value.
@@ -55,6 +56,9 @@ func organizationSnapshotRecipe(project bool) *cp.RoleImageRecipe {
 func (c *organizationSnapshotRecorder) Invoke(_ context.Context, method string, request, response any, _ ...grpc.CallOption) error {
 	c.calls = append(c.calls, method)
 	c.requests = append(c.requests, proto.Clone(request.(proto.Message)))
+	if _, ok := response.(*cp.ListPermissionRegistryResponse); ok && c.registryFailure != nil {
+		return c.registryFailure
+	}
 	switch out := response.(type) {
 	case *cp.ListOrganizationRuntimeSecretsResponse:
 		if c.failure != nil {
@@ -234,5 +238,37 @@ func TestOrganizationSnapshotBootstrapWithoutProjectIncludesBothScopedCatalogs(t
 		if envelope.Kind == "ROLE_IMAGE_RECIPE" && len(envelope.Snapshot.Catalog.OrganizationRecipes) != 1 || envelope.Kind == "RUNTIME_SECRET" && (len(envelope.Snapshot.Catalog.OrganizationSecrets) != 1 || len(envelope.Snapshot.Catalog.Secrets) != 1) {
 			t.Fatal("all-projects bootstrap lost organization/project readbacks")
 		}
+	}
+}
+
+// TestBootstrapPermissionRegistryIsolation checks that a hidden registry omits its catalog
+// while an unavailable dependency still prevents an incomplete stream from becoming ready.
+// TestBootstrapPermissionRegistryIsolation проверяет пропуск скрытого каталога и отказ
+// в готовности неполного потока при недоступности зависимости.
+func TestBootstrapPermissionRegistryIsolation(t *testing.T) {
+	for _, code := range []codes.Code{codes.NotFound, codes.Unavailable} {
+		t.Run(code.String(), func(t *testing.T) {
+			recorder := &organizationSnapshotRecorder{registryFailure: status.Error(code, "registry failure")}
+			m := &sessionMultiplexer{
+				server: organizationSnapshotServer(recorder), ctx: t.Context(), localize: func(v string) string { return v },
+				outbound: make(chan outboundFrame, len(platformBootstrapKinds)), platformAvailable: true,
+				platformRequestRef: "req_fixture01", platformCursor: 3,
+			}
+			kinds, err := m.sendPlatformBootstrap()
+			if code == codes.Unavailable {
+				if status.Code(err) != code || m.platformAvailable {
+					t.Fatalf("dependency failure ignored: kinds=%v err=%v", kinds, err)
+				}
+				return
+			}
+			if err != nil || !m.platformAvailable || len(kinds) != 2 || len(m.outbound) != 2 {
+				t.Fatalf("unexpected bootstrap after hidden registry: kinds=%v err=%v", kinds, err)
+			}
+			for _, kind := range kinds {
+				if kind == generated.PlatformResourceKindMembership {
+					t.Fatal("unauthorized membership catalog advertised")
+				}
+			}
+		})
 	}
 }

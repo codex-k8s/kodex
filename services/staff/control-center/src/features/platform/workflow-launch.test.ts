@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { renderToString } from "@vue/server-renderer";
+import { createSSRApp } from "vue";
+import { describe, expect, it, vi } from "vitest";
 import type { Workflow } from "@/shared/api/generated/openapi/types.gen";
-import { workflowLaunchReadiness } from "./workflow-launch";
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
+import { i18n } from "@/app/i18n";
+import WorkflowCard from "@/features/workflows/catalog/WorkflowCard.vue";
+import { workflowLaunchReadiness, showWorkflowLaunch } from "./workflow-launch";
 const workflow: Workflow = {
   ref: "workflow",
   version: 4,
@@ -66,4 +71,42 @@ describe("Workflow launch admission", () => {
       workflowLaunchReadiness({ ...workflow, state: "DRAFT" }),
     ).toBeUndefined();
   });
+});
+
+it.each([
+  "PERMISSION_REQUIRED",
+  "UNPUBLISHED",
+  "DEPENDENCY_UNAVAILABLE",
+  "READY",
+] as const)("видимость запуска в карточке при %s", async (reason) => {
+  const item = {
+    ...workflow,
+    launchReadiness: {
+      ...workflow.launchReadiness,
+      reason,
+      allowedToSubmit: reason === "READY",
+    },
+  };
+  const app = createSSRApp(WorkflowCard, { workflow: item }).use(i18n);
+  app.component("RouterLink", { template: "<a><slot /></a>" });
+  const html = await renderToString(app);
+  const label = i18n.global.t("common.launch");
+  expect(html.includes('aria-label="' + label + '"')).toBe(
+    reason !== "PERMISSION_REQUIRED",
+  );
+  expect(html.includes("disabled")).toBe(
+    reason === "UNPUBLISHED" || reason === "DEPENDENCY_UNAVAILABLE",
+  );
+});
+it("не показывает запуск по противоречивой или устаревшей проверке", () => {
+  expect(showWorkflowLaunch({ ...workflow, version: 5 })).toBe(false);
+  expect(
+    showWorkflowLaunch({
+      ...workflow,
+      launchReadiness: {
+        ...workflow.launchReadiness,
+        reason: "PERMISSION_REQUIRED",
+      },
+    }),
+  ).toBe(false);
 });

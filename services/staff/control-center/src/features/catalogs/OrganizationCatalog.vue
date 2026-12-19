@@ -23,7 +23,10 @@ import {
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import AgentAvatar from "@/features/agents/catalog/AgentAvatar.vue";
 import { toAgentCatalogItem } from "@/features/agents/catalog/model";
-import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
+import {
+  showWorkflowLaunch,
+  workflowLaunchReadiness,
+} from "@/features/platform/workflow-launch";
 import type { Workflow } from "@/shared/api/generated/openapi/types.gen";
 import SafeSummary from "@/shared/ui/SafeSummary.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
@@ -138,7 +141,12 @@ const realtimeVersion = computed(() => {
     snapshot?.total,
     values
       .filter((value) => !scope || value.projectRef === scope)
-      .map((value) => [value.ref, value.version]),
+      .map((value) => [
+        value.ref,
+        value.version,
+        "nextActions" in value ? value.nextActions : undefined,
+        "launchReadiness" in value ? value.launchReadiness : undefined,
+      ]),
   ]);
 });
 function workflowLaunch(workflow: Workflow) {
@@ -212,6 +220,7 @@ function applyRealtime(): boolean {
   if (!kind) return false;
   const snapshot = platform.realtimeSnapshot(kind, props.projectRef);
   if (!snapshot) {
+    invalidate();
     loading.value = true;
     return true;
   }
@@ -259,7 +268,19 @@ watch(
   { immediate: true, flush: "sync" },
 );
 watch(realtimeVersion, () => {
-  if (!query.value.trim()) applyRealtime();
+  if (!query.value.trim()) {
+    applyRealtime();
+    return;
+  }
+  // Выдача поиска тоже принадлежит прежнему набору прав.
+  invalidate();
+  loading.value = true;
+  if (
+    realtimeKind.value &&
+    !platform.realtimeSnapshot(realtimeKind.value, props.projectRef)
+  )
+    return;
+  timer = setTimeout(() => void load(), 500);
 });
 onBeforeUnmount(() => {
   controller?.abort();
@@ -516,7 +537,7 @@ onBeforeUnmount(() => {
                     ><Play :size="18" aria-hidden="true"
                   /></RouterLink>
                   <button
-                    v-else
+                    v-else-if="showWorkflowLaunch(entry.workflow)"
                     class="icon-button"
                     type="button"
                     disabled
