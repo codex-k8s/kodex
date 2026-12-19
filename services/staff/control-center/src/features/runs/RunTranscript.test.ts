@@ -2835,6 +2835,34 @@ describe("Проверенные действия сотрудника в обы
     expect(mixed).toContain("Копировать");
     expect(mixed).toContain("stderr\nПусто");
   });
+  it("показывает доступные источники до обрезанного JSON и позволяет скопировать их отдельно", async () => {
+    const item = search("op.4561657f86a58366", {
+      search: "Протокол HTTP",
+      resultCount: 2,
+      sources: [{ url: "https://example.org/article", engine: "yandex" }],
+    });
+    if (!item.toolCall) throw new Error("Missing synthetic call");
+    item.toolCall.safeParameters.userActivity = {
+      request: '{"q":"HTTP"}',
+      response: '[{"title":"fragment',
+      truncated: true,
+      originalBytes: 5080,
+    };
+    const html = await chat([item]);
+    expect(html).toContain("Доступно ссылок: 1 из 2");
+    expect(html).toContain("Скопировать сводку поиска");
+    expect(html).toContain("Сохранённый фрагмент ответа");
+    expect(html).toContain("fragment");
+    expect(html.indexOf("https://example.org/article")).toBeLessThan(
+      html.indexOf("fragment"),
+    );
+    expect(html).not.toContain('href="https://example.org');
+    item.toolCall.safeParameters.activityRestricted = true;
+    const restricted = await chat([item]);
+    expect(restricted).not.toMatch(
+      /fragment|example\.org|Протокол HTTP|Скопировать сводку поиска/,
+    );
+  });
   it("оставляет действия и параметры внутри раскрытия даже при группировке", async () => {
     const html = await chat([
       search("op.4561657f86a58366", {

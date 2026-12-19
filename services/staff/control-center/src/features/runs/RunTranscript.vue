@@ -205,6 +205,9 @@ const displayItems = computed(() => {
       const toolResult = item.toolCall
         ? {
             web,
+            searchSummary:
+              integrationOperation(item.toolCall) === "search" &&
+              !!activity?.output,
             details: userToolDetails(
               item.toolCall,
               locale.value,
@@ -1467,7 +1470,30 @@ function time(value: string): string {
                             {{ nativeResultLabel(item.toolCall) }}
                           </p>
                           <ToolActivityText
-                            v-if="item.toolResult?.details?.output"
+                            v-if="
+                              item.toolResult?.searchSummary &&
+                              item.toolResult.activity?.output
+                            "
+                            :value="item.toolResult.activity.output"
+                            :copy-label="$t('runs.copySearchSummary')"
+                          />
+                          <details
+                            v-if="
+                              item.toolResult?.searchSummary &&
+                              item.toolResult.details?.truncated &&
+                              item.toolResult.details.output
+                            "
+                            class="run-native-tool__diagnostics"
+                          >
+                            <summary>
+                              {{ $t("runs.toolResultFragment") }}
+                            </summary>
+                            <ToolActivityText
+                              :value="item.toolResult.details.output"
+                            />
+                          </details>
+                          <ToolActivityText
+                            v-else-if="item.toolResult?.details?.output"
                             :value="item.toolResult.details.output"
                           />
                           <small v-if="item.toolResult?.details?.size">{{
@@ -1486,12 +1512,16 @@ function time(value: string): string {
                           </p>
                           <template v-else-if="item.toolResult?.activity">
                             <pre
-                              v-if="item.toolResult.activity.output"
+                              v-if="
+                                item.toolResult.activity.output &&
+                                !item.toolResult.searchSummary
+                              "
                               class="run-tool-code"
                               tabindex="0"
                             ><code>{{ item.toolResult.activity.output }}</code></pre>
                             <p
                               v-else-if="
+                                !item.toolResult.activity.output &&
                                 !nativeResultLabel(item.toolCall) &&
                                 !item.toolResult.details?.output
                               "

@@ -144,6 +144,8 @@ export function toolActivityDetails(
 ) {
   const ru = locale.startsWith("ru");
   const params = call.safeParameters;
+  if (params.activityRestricted === true || params.activityRefreshing === true)
+    return;
   const input: string[] = [];
   const output: string[] = [];
   let label: string;
@@ -363,7 +365,12 @@ export function userToolDetails(
   serverMessage: (value: string) => string,
 ) {
   const fields = call.safeParameters.userActivity;
-  if (!isRecord(fields)) return;
+  if (
+    !isRecord(fields) ||
+    call.safeParameters.activityRestricted === true ||
+    call.safeParameters.activityRefreshing === true
+  )
+    return;
   const ru = locale.startsWith("ru");
   let masked = false;
   function text(value: unknown) {

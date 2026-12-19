@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
-const props = defineProps<{ value: string }>();
+const props = defineProps<{ value: string; copyLabel?: string }>();
 const { locale } = useI18n();
 const ru = computed(() => locale.value.startsWith("ru"));
 const copied = ref<boolean>();
@@ -53,7 +53,12 @@ async function copy() {
       >
         {{ structured ? (ru ? "Текст" : "Text") : "JSON" }}
       </button>
-      <button type="button" class="button button--small" @click="copy">
+      <button
+        type="button"
+        class="button button--small"
+        :aria-label="copyLabel"
+        @click="copy"
+      >
         {{ ru ? "Копировать" : "Copy" }}
       </button>
       <small role="status" v-if="copied !== undefined">{{
