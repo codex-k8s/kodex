@@ -167,7 +167,7 @@ func (repository *Repository) runtimeCapabilityAuthority(ctx context.Context, tx
 	}
 	platform := []string{}
 	for _, key := range requested {
-		if authority.platformAllowed(key) {
+		if authority.runtimeAllowed(key) {
 			platform = append(platform, key)
 		}
 	}

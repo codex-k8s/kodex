@@ -180,7 +180,7 @@ func (repository *Repository) requireRuntimeArtifactWrite(ctx context.Context, t
 		if err != nil {
 			return err
 		}
-		if !authority.platformAllowed(runtimecontract.ArtifactCapability) {
+		if !authority.runtimeAllowed(runtimecontract.ArtifactCapability) {
 			return errs.ErrForbidden
 		}
 	}

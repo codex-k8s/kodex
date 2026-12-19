@@ -16,6 +16,13 @@ SELECT w.ref,w.version,COALESCE(w.revision_ref,''),COALESCE(w.published_spec->>'
  CASE WHEN NOT control_plane.catalog_resource_visible(w.organization_id,@actor_id::uuid,'workflow.launch','WORKFLOW',
       w.id,w.project_id,w.created_by,jsonb_build_object('PROJECT',w.project_id::text),transaction_timestamp()) THEN 'PERMISSION_REQUIRED'
  WHEN w.state<>'PUBLISHED' OR w.revision_ref IS NULL THEN 'UNPUBLISHED'
+ WHEN w.published_spec->>'ExecutionMode'='SERVER_DAG_V1' AND EXISTS (
+      SELECT 1 FROM jsonb_array_elements(w.published_spec->'Steps') AS step
+      JOIN control_plane.catalog_access_targets target ON target.organization_id=w.organization_id
+         AND target.kind='AGENT' AND target.project_id=w.project_id AND target.ref=step->>'AgentRef'
+      WHERE NOT control_plane.catalog_resource_visible(w.organization_id,@actor_id::uuid,'agent.launch','AGENT',
+          target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp(),false)
+ ) THEN 'PERMISSION_REQUIRED'
  WHEN NOT control_plane.agent_runtime_contract_ready(w.organization_id,w.project_id,w.agent_refs,
       @contract_revision,@contract_digest,@default_image_digest) THEN 'DEPENDENCY_UNAVAILABLE'
  ELSE 'READY' END,

@@ -100,6 +100,11 @@ func TestWorkflowStageTaskSeparatesFinalAndCaptureShapes(t *testing.T) {
 			}
 		}
 	}
+	if _, final, found := strings.Cut(task, "Формат и пример ответа:\n"); !found || !strings.Contains(task, "только один JSON-объект") || !strings.HasSuffix(final, "}") {
+		t.Fatal("stage does not end with the final declaration contract")
+	} else if _, err := workflowservice.DecodeDeclaration(final[strings.LastIndex(final, "\n")+1:], step.ResultRequirements); err != nil {
+		t.Fatal("last example is not a final declaration")
+	}
 	if finalCount != 1 || captureCount != 1 {
 		t.Fatal("final and capture examples must be distinct and complete")
 	}

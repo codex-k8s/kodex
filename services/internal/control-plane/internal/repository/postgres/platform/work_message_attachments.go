@@ -140,7 +140,7 @@ func (repository *Repository) resolveWorkMessageAttachmentRecipient(ctx context.
 		if err != nil {
 			return "", "", err
 		}
-		if !authority.platformAllowed(runtimecontract.ArtifactCapability) {
+		if !authority.runtimeAllowed(runtimecontract.ArtifactCapability) {
 			return "", workMessageAttachmentAccessDenied, nil
 		}
 		return coordinator.agentID, "", nil
