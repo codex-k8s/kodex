@@ -1156,9 +1156,31 @@ const terminalFollowUpRecipient = computed(() => {
 });
 const attachmentPreflightProblem = ref<AppProblem>();
 const retryAttachmentAccess = ref(0);
+// Отказ на текст относится к конкретным адресатам. Отказ только на файл
+// сохраняет переписку, а остановка требует независимого права отмены.
+const deliveryAccessRevoked = computed(() => {
+  const preview = attachmentAccess.value;
+  return Boolean(
+    preview &&
+    addressedRecipients.value.length &&
+    addressedRecipients.value.every(({ sessionRef }) =>
+      preview.recipients.some(
+        (recipient) =>
+          recipient.sessionRef === sessionRef &&
+          recipient.reason === "ACCESS_REVOKED",
+      ),
+    ),
+  );
+});
+const canStopDelivery = computed(() =>
+  Boolean(
+    (activityTarget.value ?? actionRun.value)?.nextActions.includes("CANCEL"),
+  ),
+);
 const canDeliverWorkMessage = computed(
   () =>
     !workspaceSendBlocked.value &&
+    !deliveryAccessRevoked.value &&
     (canDeliverWithoutTerminalPreflight.value ||
       Boolean(
         terminalFollowUpRecipient.value &&
@@ -1231,6 +1253,11 @@ const continuationNotice = computed<
         ? "runs.chatGraphSessionUnavailable"
         : "runs.chatSessionUnavailable",
       action: participants.value.length ? "SESSIONS" : "REFRESH",
+    };
+  if (deliveryAccessRevoked.value)
+    return {
+      message: "runs.delivery.reasons.ACCESS_REVOKED",
+      action: "REFRESH",
     };
   if (workspaceSendBlocked.value)
     return { message: workspaceSnapshotMessage, action: "START_NEW" };
@@ -1325,9 +1352,11 @@ const continuationNotice = computed<
     : { message: "runs.chatNoContinuation", action: "START_NEW" };
 });
 const stoppableRecipients = computed(() =>
-  addressedRecipients.value.filter(
-    (session) => !session.paused && activeDeliveryState(session.state),
-  ),
+  !canStopDelivery.value
+    ? []
+    : addressedRecipients.value.filter(
+        (session) => !session.paused && activeDeliveryState(session.state),
+      ),
 );
 const workMessages = useWorkMessages(
   () => {
@@ -1595,6 +1624,18 @@ const canChooseRecipients = computed(
 );
 // Оставляем историю и действия заголовка, если сессия заведомо закрыта.
 // Черновик, файлы и выбор другого исполнителя должны остаться доступны.
+const awaitingInitialAccess = computed(
+  () =>
+    !turn.value &&
+    !turnAttachmentState.value.count &&
+    ((!logicalChat.value && logicalChatLoading.value) ||
+      (!activityTarget.value &&
+        (targetReadLoading.value || graphTargetLoading.value)) ||
+      (resolvingDefaultRecipients.value && !defaultRecipientProblem.value) ||
+      (attachmentTargetKey.value &&
+        !attachmentAccess.value &&
+        !attachmentPreflightProblem.value)),
+);
 const historyOnly = computed(() => {
   const reason = continuationNotice.value?.message;
   if (
@@ -1770,6 +1811,9 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
     unresolvedGraphTarget.value ||
     unresolvedSession.value
   )
+    return;
+  if (mode !== "STOP" && deliveryAccessRevoked.value) return;
+  if ((mode === "STOP" || mode === "INTERRUPT") && !canStopDelivery.value)
     return;
   const retrying = retryWorkMode.value === mode;
   if (
@@ -2027,10 +2071,10 @@ async function refreshContinuationTarget(): Promise<void> {
   const chat = logicalChatKey.value;
   const target = targetedChatScope.value;
   const node = graphChatNodeRef.value;
-  const terminalKey = terminalFollowUpTarget.value && attachmentTargetKey.value;
+  const accessKey = attachmentTargetKey.value;
   await refreshLogicalChat();
   if (!chat || logicalChatKey.value !== chat) return;
-  if (terminalKey && attachmentTargetKey.value === terminalKey)
+  if (accessKey && attachmentTargetKey.value === accessKey)
     retryAttachmentAccess.value++;
   if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
   else if (
@@ -3234,7 +3278,7 @@ onBeforeUnmount(() => {
                 />
               </div>
               <form
-                v-if="!historyOnly"
+                v-if="!historyOnly && !awaitingInitialAccess"
                 class="run-continuation"
                 @submit.prevent="submitChat()"
               >
@@ -3280,7 +3324,8 @@ onBeforeUnmount(() => {
                     checkingAttachments ||
                     logicalChatLoading ||
                     unresolvedGraphTarget ||
-                    unresolvedSession
+                    unresolvedSession ||
+                    deliveryAccessRevoked
                   "
                 >
                   <template v-if="canChooseRecipients" #context>
@@ -3382,6 +3427,9 @@ onBeforeUnmount(() => {
                     <button
                       v-if="
                         retryWorkMode &&
+                        (retryWorkMode === 'STOP' || !deliveryAccessRevoked) &&
+                        (!['STOP', 'INTERRUPT'].includes(retryWorkMode) ||
+                          canStopDelivery) &&
                         workMessages.problem.value &&
                         (!workspaceSendBlocked || retryWorkMode === 'STOP')
                       "
@@ -3393,7 +3441,11 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.retry") }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
+                      v-if="
+                        hasActiveDeliveryTarget &&
+                        !workspaceSendBlocked &&
+                        !deliveryAccessRevoked
+                      "
                       type="button"
                       class="button"
                       :disabled="
@@ -3415,7 +3467,12 @@ onBeforeUnmount(() => {
                       }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
+                      v-if="
+                        hasActiveDeliveryTarget &&
+                        !workspaceSendBlocked &&
+                        !deliveryAccessRevoked &&
+                        canStopDelivery
+                      "
                       type="button"
                       class="button"
                       :disabled="
@@ -3448,7 +3505,7 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.stop") }}
                     </button>
                     <button
-                      v-if="pausedRecipients.length"
+                      v-if="pausedRecipients.length && !deliveryAccessRevoked"
                       type="button"
                       class="button"
                       :disabled="

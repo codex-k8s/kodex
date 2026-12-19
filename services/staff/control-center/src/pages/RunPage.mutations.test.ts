@@ -408,6 +408,8 @@ it.each([
   ["FAILED", "WORKFLOW", "ATTACHMENT_ACCESS_DENIED", true],
   ["CANCELLED", "AGENT", "ATTACHMENT_SESSION_UNAVAILABLE", true],
   ["FAILED", "WORKFLOW", "ACCESS_REVOKED", false],
+  ["RUNNING", "WORKFLOW", "ACCESS_REVOKED", false],
+  ["QUEUED", "AGENT", "ACCESS_REVOKED", false],
   ["FAILED", "WORKFLOW", "WORKSPACE_SNAPSHOT_FAILED", false],
 ] as const)(
   "проверяет точное текстовое продолжение %s/%s при отказе %s",
@@ -494,6 +496,48 @@ it.each([
     }
   },
 );
+
+it("проверяет право отмены отдельно от отправки текста и очереди", async () => {
+  const { state } = await page("RUNNING", { fullChat: true });
+  await vi.waitFor(() => expect(state.canDeliverWorkMessage.value).toBe(true));
+  state.turn.value = "Дополнение";
+  await state.submitChat("INTERRUPT");
+  await state.submitChat("STOP");
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+  await state.submitChat("QUEUE");
+  expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+    "QUEUE",
+    "Дополнение",
+    ["session_one"],
+    expect.any(String),
+    undefined,
+  );
+});
+
+it("при возврате доступа повторно проверяет активную сессию без отправки черновика", async () => {
+  const { state } = await page("RUNNING", {
+    fullChat: true,
+    prepare(run) {
+      run.nextActions = ["OPEN"];
+      const target = { sessionRef: run.sessionRef, title: "Исполнитель" };
+      preflightWorkMessages
+        .mockResolvedValueOnce({
+          recipients: [
+            { ...target, state: "FAILED", reason: "ACCESS_REVOKED" },
+          ],
+        })
+        .mockResolvedValue({ recipients: [{ ...target, state: "ACCEPTED" }] });
+    },
+  });
+  await vi.waitFor(() => expect(state.historyOnly.value).toBe(true));
+  state.turn.value = "Непереданный текст";
+  await state.submitChat("QUEUE");
+  await state.refreshContinuationTarget();
+  await vi.waitFor(() => expect(state.canDeliverWorkMessage.value).toBe(true));
+  expect(state.historyOnly.value).toBe(false);
+  expect(state.turn.value).toBe("Непереданный текст");
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+});
 
 it("фиксирует по одному адресату на сотрудника и сохраняет явную старую сессию", async () => {
   const { state, router } = await page("RUNNING");
@@ -712,7 +756,12 @@ it.each([
 it.each([true, false])(
   "сохраняет черновик и закрывает продолжение при точном отказе снимка, полный чат: %s",
   async (fullChat) => {
-    const { state, platform, send } = await page("RUNNING", { fullChat });
+    const { state, platform, send } = await page("RUNNING", {
+      fullChat,
+      prepare(run) {
+        run.nextActions.push("CANCEL");
+      },
+    });
     if (!fullChat) state.openActivity();
     await vi.waitFor(() =>
       expect(state.canDeliverWorkMessage.value).toBe(true),
