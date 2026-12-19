@@ -95,8 +95,10 @@ export function useLogicalWorks(
   const ready = ref(false);
   let currentRequest: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let deferred = false;
 
   function clear(): void {
+    deferred = false;
     currentRequest?.abort();
     clearTimeout(refreshTimer);
     items.value = [];
@@ -191,15 +193,29 @@ export function useLogicalWorks(
   );
   function invalidate(): void {
     clearTimeout(refreshTimer);
+    deferred = hidden();
+    if (deferred) return;
     refreshTimer = setTimeout(() => {
-      if (loading.value || loadingMore.value) {
+      if (loading.value || loadingMore.value || hidden()) {
         invalidate();
         return;
       }
       void load(false, true);
     }, 400);
   }
+  function hidden(): boolean {
+    return (
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+    );
+  }
+  function resume(): void {
+    if (deferred) invalidate();
+  }
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", resume);
   onScopeDispose(() => {
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", resume);
     currentRequest?.abort();
     clearTimeout(refreshTimer);
   });

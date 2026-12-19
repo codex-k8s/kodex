@@ -38,6 +38,52 @@ function fixture(ref: string, projectRef = "project_fixture"): LogicalWork {
 }
 
 describe("каталог логических работ", () => {
+  it("объединяет обновления скрытой вкладки и не переносит их на нового владельца", async () => {
+    vi.useFakeTimers();
+    const tab = Object.assign(new EventTarget(), {
+      visibilityState: "visible",
+    });
+    vi.stubGlobal("document", tab);
+    const scope = effectScope();
+    const owner = ref("owner");
+    const read = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const catalog = scope.run(() =>
+      useLogicalWorks(
+        () => owner.value,
+        () => ({}),
+        () => 10,
+        read,
+      ),
+    );
+    try {
+      if (!catalog) throw new Error("Missing catalog scope");
+      await nextTick();
+      catalog.invalidate();
+      tab.visibilityState = "hidden";
+      tab.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1000);
+      catalog.invalidate();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(1);
+      tab.visibilityState = "visible";
+      tab.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(2);
+      tab.visibilityState = "hidden";
+      catalog.invalidate();
+      owner.value = "other";
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(3);
+      tab.visibilityState = "visible";
+      tab.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
   it("оставляет устойчивые ссылки на работу и сессию после продолжения", () => {
     const work = fixture("run_first");
     expect(logicalWorkPath(work)).toBe(

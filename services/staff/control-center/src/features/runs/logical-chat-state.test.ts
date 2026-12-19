@@ -198,6 +198,50 @@ afterEach(() => {
 });
 
 describe("Сверка истории активного чата", () => {
+  it("скрывает отозванные данные сразу, а пропуски скрытой вкладки сверяет один раз при возврате", async () => {
+    const { scope, chat, append, integrationRevision, anchor, page } =
+      openedChat();
+    const details = () =>
+      chat.snapshot.value?.executions[0]?.events[0]?.toolCall?.safeParameters
+        .searchActivity;
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      append("TOOL_CALL_RECORDED", false, {
+        ref: "tcl_synthetic",
+        state: "SUCCEEDED",
+        durationMs: 12,
+        safeResult: "",
+        tool: "invoke_integration",
+        safeParameters: { searchActivity: { search: "synthetic" } },
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(details()).toEqual({ search: "synthetic" });
+      api.listRuns.mockClear();
+      api.listRunEvents.mockClear();
+      anchor.queueReason = "SAVING_WORKSPACE";
+      page.value = [{ ...anchor }];
+      await vi.advanceTimersByTimeAsync(100);
+      Object.assign(document, { visibilityState: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRuns).not.toHaveBeenCalled();
+      integrationRevision.value++;
+      expect(details()).toBeUndefined();
+      append("TURN_PROGRESS", true);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(api.listRunEvents).not.toHaveBeenCalled();
+      expect(api.listRuns).not.toHaveBeenCalled();
+      Object.assign(document, { visibilityState: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+      expect(api.listRunEvents).toHaveBeenCalledTimes(1);
+      expect(chat.snapshot.value?.executions[0]?.events).toHaveLength(2);
+    } finally {
+      scope.stop();
+    }
+  });
   it("при смене этапа перечитывает текущий граф, при возврате, завершении и ручном обновлении — все графы", async () => {
     const { anchor, chat, scope, page } = openedChat(true, true, true);
     try {

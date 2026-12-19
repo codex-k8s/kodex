@@ -149,11 +149,19 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
 
   function scheduleRefresh(full = true): void {
     fullRead ||= full;
-    if (disposed || !key.value || refreshTimer) return;
+    // Поток и отзыв прав продолжают работать. При возврате вкладка уже
+    // сверяет все графы, поэтому в фоне не запрашиваем их для каждого этапа.
+    if (disposed || !key.value || refreshTimer || hidden()) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined;
-      void refresh(true);
+      if (!hidden()) void refresh(true);
     }, 600);
+  }
+
+  function hidden(): boolean {
+    return (
+      typeof document !== "undefined" && document.visibilityState === "hidden"
+    );
   }
 
   function revalidate(): void {
@@ -311,11 +319,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   );
 
   const returned = () => {
-    if (
-      typeof document === "undefined" ||
-      document.visibilityState !== "hidden"
-    )
-      revalidate();
+    if (!hidden()) revalidate();
   };
   if (typeof window !== "undefined") window.addEventListener("focus", returned);
   if (typeof document !== "undefined")
