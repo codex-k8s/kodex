@@ -3583,7 +3583,7 @@ func (repository *Repository) resolveGate(ctx context.Context, tx pgx.Tx, scope 
 		return commandOutcome{}, err
 	}
 	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId,
-		scope.organizationID, payload.GateRef, scope.role, scope.actorID), true)
+		scope.organizationID, payload.GateRef, scope.role, scope.actorID, scope.authorityProjectID), true)
 	if err != nil {
 		return commandOutcome{}, err
 	}

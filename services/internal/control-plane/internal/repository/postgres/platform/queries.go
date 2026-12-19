@@ -490,17 +490,8 @@ func (repository *Repository) ListProjects(ctx context.Context, principal value.
 	var result []entity.Project
 	for rows.Next() {
 		var item entity.Project
-		var projectID string
-		var permissions []string
-		if err := rows.Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt, &permissions, &item.AgentCount, &item.WorkflowCount, &item.ActiveRunCount, &item.PendingGateCount); err != nil {
+		if err := rows.Scan(&item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, "", nil, errs.ErrUnavailable
-		}
-		if scope.role == "OWNER" || scope.role == "ADMINISTRATOR" {
-			permissions = allPermissions()
-		}
-		item.NextActions = projectActions(permissions)
-		if scope.role == "OWNER" || scope.role == "ADMINISTRATOR" {
-			item.NextActions = append(item.NextActions, "DELETE")
 		}
 		result = append(result, item)
 	}
@@ -528,12 +519,8 @@ func (repository *Repository) ListProjects(ctx context.Context, principal value.
 	return result, next, actions, nil
 }
 
-// GetProject reads one eligible organization project in a read-only RepeatableRead transaction,
-// loads membership presentation permissions for nonprivileged actors and projects the current
-// card. Missing rows become NotFound; query/commit failures become Unavailable.
-// GetProject читает доступный проект организации в read-only RepeatableRead транзакции, загружает
-// presentation permissions membership для обычного субъекта и проецирует текущую карточку.
-// Отсутствие строки даёт NotFound; ошибки запроса/commit дают Unavailable.
+// GetProject reads one visible project, its counters and actions in the same snapshot as the catalog.
+// GetProject читает доступный проект, его счётчики и действия по правилам каталога в одном снимке.
 func (repository *Repository) GetProject(ctx context.Context, principal value.Principal, ref string) (entity.Project, error) {
 	scope, tx, err := repository.beginScopedSnapshotRead(ctx, principal)
 	if err != nil {
@@ -541,24 +528,13 @@ func (repository *Repository) GetProject(ctx context.Context, principal value.Pr
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var item entity.Project
-	var projectID string
 	err = tx.QueryRow(ctx, queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId,
-		scope.organizationID, ref, scope.actorID, scope.authorityProjectID).Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.AgentCount, &item.WorkflowCount, &item.ActiveRunCount, &item.PendingGateCount)
+		scope.organizationID, ref, scope.actorID, scope.authorityProjectID).Scan(&item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.Project{}, errs.ErrNotFound
 	}
 	if err != nil {
 		return entity.Project{}, errs.ErrUnavailable
-	}
-	permissions := allPermissions()
-	if scope.role != "OWNER" && scope.role != "ADMINISTRATOR" {
-		if err := tx.QueryRow(ctx, queryListProjectPermissions, scope.organizationID, projectID, scope.actorID).Scan(&permissions); err != nil {
-			return entity.Project{}, errs.ErrUnavailable
-		}
-	}
-	item.NextActions = projectActions(permissions)
-	if scope.role == "OWNER" || scope.role == "ADMINISTRATOR" {
-		item.NextActions = append(item.NextActions, "DELETE")
 	}
 	if err := projectProjectCards(ctx, tx, scope, []*entity.Project{&item}); err != nil {
 		return entity.Project{}, err
@@ -567,32 +543,6 @@ func (repository *Repository) GetProject(ctx context.Context, principal value.Pr
 		return entity.Project{}, errs.ErrUnavailable
 	}
 	return item, nil
-}
-
-// projectActions starts with OPEN and maps the supplied presentation permissions to
-// edit/create/manage/upload hints in stable order; it neither checks resource eligibility nor adds
-// the privileged DELETE hint owned by callers.
-// projectActions начинает с OPEN и в стабильном порядке преобразует переданные presentation
-// permissions в подсказки edit/create/manage/upload; не проверяет доступ к ресурсу и не добавляет
-// привилегированную DELETE, принадлежащую вызывающим.
-func projectActions(permissions []string) []string {
-	actions := []string{"OPEN"}
-	mappings := []struct{ permission, action string }{
-		{"MANAGE", "EDIT"},
-		{"MANAGE_AGENTS", "CREATE_AGENT"},
-		{"MANAGE_WORKFLOWS", "CREATE_WORKFLOW"},
-		{"LAUNCH_RUNS", "CREATE_RUN"},
-		{"MANAGE_SCHEDULES", "CREATE_SCHEDULE"},
-		{"MANAGE_INTEGRATIONS", "MANAGE_INTEGRATIONS"},
-		{"MANAGE_MEMBERS", "MANAGE_MEMBERS"},
-		{"MANAGE_ARTIFACTS", "UPLOAD_ARTIFACT"},
-	}
-	for _, mapping := range mappings {
-		if contains(permissions, mapping.permission) {
-			actions = append(actions, mapping.action)
-		}
-	}
-	return actions
 }
 
 // resolvePlatformMembershipReadScope resolves the supplied principal once and permits only
@@ -2247,7 +2197,7 @@ func (repository *Repository) GetOwnerGate(ctx context.Context, principal value.
 		return entity.OwnerGate{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, scope.organizationID, ref, scope.role, scope.actorID), true)
+	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, scope.organizationID, ref, scope.role, scope.actorID, scope.authorityProjectID), true)
 	if err != nil {
 		return entity.OwnerGate{}, err
 	}

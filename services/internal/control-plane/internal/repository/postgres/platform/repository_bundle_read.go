@@ -37,7 +37,7 @@ func (repository *Repository) GetRepositoryBundle(ctx context.Context, principal
 	} else if err != nil {
 		return entity.RepositoryBundlePublicationView{}, errs.ErrUnavailable
 	}
-	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, gateRef, current.role, current.actorID), true)
+	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, gateRef, current.role, current.actorID, current.authorityProjectID), true)
 	if err != nil {
 		return entity.RepositoryBundlePublicationView{}, err
 	}

@@ -99,7 +99,7 @@ func (repository *Repository) ListOwnerGates(ctx context.Context, principal valu
 	result := make([]entity.OwnerGate, 0, len(refs))
 	for _, ref := range refs {
 		item, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId,
-			current.organizationID, ref, current.role, current.actorID), true)
+			current.organizationID, ref, current.role, current.actorID, current.authorityProjectID), true)
 		if err != nil {
 			return nil, 0, "", err
 		}

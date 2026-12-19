@@ -24,9 +24,12 @@ WITH visible AS MATERIALIZED (
            strpos(lower(p.name),lower($9))>0 OR
            strpos(lower(root.title),lower($9))>0 OR
            strpos(lower(COALESCE(requester_agent.name,initiator.display_name)),lower($9))>0)
-      AND ($4 IN ('OWNER','ADMINISTRATOR') OR EXISTS(
-        SELECT 1 FROM control_plane.memberships m
-        WHERE m.project_id=g.project_id AND m.subject_id=$5::uuid AND m.active AND 'VIEW'=ANY(m.permissions)
+      AND (g.scope_kind='ORGANIZATION' OR EXISTS (
+          SELECT 1 FROM control_plane.catalog_access_targets target
+          WHERE target.organization_id=g.organization_id AND target.kind='RUN' AND target.id=g.root_run_id
+            AND target.project_id=g.project_id
+            AND control_plane.catalog_resource_visible(target.organization_id,$5::uuid,'run.view',target.kind,
+                target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp())
       ))
 ), page AS (
     SELECT ref,created_at FROM visible

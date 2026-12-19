@@ -123,6 +123,32 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 		t.Fatal("overview native owner gate missing")
 	}
 
+	// Пользовательские роли без прямой записи membership. Набор действий сверяем
+	// одновременно на карточке проекта, в очереди и в точечном чтении решения.
+	for _, reviewer := range []bool{false, true} {
+		rights := []string{"project.view", "workflow.view", "run.view"}
+		if reviewer {
+			rights = append(rights, "gate.resolve")
+		} else {
+			rights = append(rights, "workflow.launch", "artifact.upload")
+		}
+		actor, _ := previewAuthorityActor(t, ctx, r, service, owner, fmt.Sprintf("overview-reviewer-%t", reviewer), rights, entity.AccessScope{Kind: "PROJECT", ProjectRef: b.Ref})
+		project, err := service.GetProject(ctx, actor, b.Ref)
+		if err != nil || project.AgentCount != 0 || project.WorkflowCount != 1 || project.PendingGateCount != 1 ||
+			contains(project.NextActions, "CREATE_RUN") == reviewer || contains(project.NextActions, "UPLOAD_ARTIFACT") == reviewer ||
+			contains(project.NextActions, "EDIT") {
+			t.Fatalf("unexpected project actions for reviewer=%t: %v, %v", reviewer, project.NextActions, err)
+		}
+		page, count, _, err := service.ListOwnerGates(ctx, actor, query.Filter{State: "OPEN", Page: query.Page{Size: 20}})
+		if err != nil || count != 1 || len(page) != 1 || page[0].Ref != gates[0].Ref || contains(page[0].NextActions, "RESOLVE_GATE") != reviewer {
+			t.Fatalf("unexpected gate page for reviewer=%t: count=%d, %v", reviewer, count, err)
+		}
+		detail, err := service.GetOwnerGate(ctx, actor, gates[0].Ref)
+		if err != nil || !reflect.DeepEqual(detail.NextActions, page[0].NextActions) {
+			t.Fatalf("gate detail differs from page for reviewer=%t: %v", reviewer, err)
+		}
+	}
+
 	// OIDC onboarding и членство проходят штатные команды без SQL-записей готовых прав.
 	identity := platformrepo.ProofPrincipalInput{ExternalActorID: uuid.NewString(), ExternalTenantID: "20000000-0000-4000-8000-000000000002", ExternalDisplayName: "Overview limited reader", CallerWorkload: "control-api-gateway", Operation: "platform.query.overview.get"}
 	if _, err := r.ResolveProofAuthority(ctx, identity); !errors.Is(err, errs.ErrForbidden) {
@@ -193,6 +219,9 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 		}
 	}
 	scoped := principal(a.Ref)
+	if _, err := service.GetOwnerGate(ctx, scoped, gates[0].Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("foreign gate visible through direct read")
+	}
 	if result := assertCatalogParity(scoped, ""); result.ProjectCount != 1 || result.AgentCount != 1 || result.PendingGateCount != 0 {
 		t.Fatal("signed project overview escaped authority")
 	}
