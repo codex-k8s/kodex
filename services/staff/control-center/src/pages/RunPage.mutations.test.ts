@@ -118,6 +118,15 @@ async function page(
     state: runState,
     nextActions: ["ADD_TURN"],
   } as Run;
+  platform.projects.project_one = {
+    ref: "project_one",
+    nextActions: ["OPEN", "CREATE_RUN"],
+  } as (typeof platform.projects)[string];
+  platform.agents.agent_one = {
+    ref: "agent_one",
+    projectRef: "project_one",
+    nextActions: ["OPEN", "LAUNCH"],
+  } as (typeof platform.agents)[string];
   platform.runs[run.ref] = run;
   readLogicalChat.mockReset().mockResolvedValue({
     work: {
@@ -464,12 +473,12 @@ it.each([
       );
       expect(state.canDeliverWorkMessage.value).toBe(allowed);
       expect(state.historyOnly.value).toBe(
-        reason === "WORKSPACE_SNAPSHOT_FAILED",
+        reason === "WORKSPACE_SNAPSHOT_FAILED" || reason === "ACCESS_REVOKED",
       );
     });
     expect(state.canAttachDuringWork.value).toBe(false);
     state.turn.value = "Продолжи эту сессию";
-    expect(state.historyOnly.value).toBe(false);
+    expect(state.historyOnly.value).toBe(reason === "ACCESS_REVOKED");
     await state.submitChat();
     expect(send).not.toHaveBeenCalled();
     if (allowed) {
@@ -678,6 +687,8 @@ it.each([
     await vi.waitFor(() =>
       expect(state.continuationNotice.value).toEqual({ message, action }),
     );
+    if (message === "runs.chatNoContinuation")
+      expect(state.historyOnly.value).toBe(true);
     if (action === "START_NEW") {
       expect(state.startAgain.value).toEqual({
         path: {
@@ -1251,4 +1262,18 @@ it("отзыв роли немедленно снимает режим отла�
   expect(state.chatDebug.value).toBe(false);
   bootstrap.platformRole = "ADMINISTRATOR";
   expect(state.chatDebug.value).toBe(false);
+});
+
+it("не предлагает новый запуск при просмотре без права запуска точной цели", async () => {
+  const { state, platform } = await page("SUCCEEDED", { fullChat: true });
+  await vi.waitFor(() => expect(state.startAgain.value).toBeDefined());
+  const agent = platform.agents.agent_one;
+  const project = platform.projects.project_one;
+  if (!agent || !project) throw new Error("Missing synthetic target");
+  agent.nextActions = ["OPEN"];
+  expect(state.startAgain.value).toBeUndefined();
+  agent.nextActions = ["OPEN", "LAUNCH"];
+  expect(state.startAgain.value).toBeDefined();
+  project.nextActions = ["OPEN"];
+  expect(state.startAgain.value).toBeUndefined();
 });

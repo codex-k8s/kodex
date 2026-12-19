@@ -914,6 +914,17 @@ function freshChat(target?: Run) {
   }
   if (!target.projectRef || !["AGENT", "WORKFLOW"].includes(target.target.type))
     return undefined;
+  const project = platform.projects[target.projectRef];
+  const entity =
+    target.target.type === "AGENT"
+      ? platform.agents[target.target.ref]
+      : platform.workflows[target.target.ref];
+  if (
+    !project?.nextActions.includes("CREATE_RUN") ||
+    entity?.projectRef !== target.projectRef ||
+    !entity.nextActions.includes("LAUNCH")
+  )
+    return undefined;
   return {
     path: {
       name: "new-run",
@@ -1585,6 +1596,14 @@ const canChooseRecipients = computed(
 // Оставляем историю и действия заголовка, если сессия заведомо закрыта.
 // Черновик, файлы и выбор другого исполнителя должны остаться доступны.
 const historyOnly = computed(() => {
+  const reason = continuationNotice.value?.message;
+  if (
+    !canChooseRecipients.value &&
+    (reason === "runs.chatNoContinuation" ||
+      reason === "runs.delivery.reasons.ACCESS_REVOKED" ||
+      reason === "serverMessages.RUNTIME_DELIVERY_ACCESS_DENIED")
+  )
+    return true;
   const state = activityTarget.value?.state;
   return (
     fullChat.value &&
