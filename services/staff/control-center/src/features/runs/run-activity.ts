@@ -48,6 +48,7 @@ export interface RunActivityItem {
   revision?: number;
   historical: boolean;
   eventType?: RunEvent["type"];
+  childInstruction?: boolean;
   preparationKey?: string;
   serviceProgressCode?:
     | "WORKLOAD_SCHEDULED"
@@ -262,7 +263,7 @@ export function distinctChatFailures<T extends RunActivityItem>(
 }
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
-  if (item.modelMeasurement) return false;
+  if (item.modelMeasurement || item.childInstruction) return false;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
       item.messageKind === "USER_MESSAGE") ||
@@ -694,6 +695,12 @@ export function buildRunTranscriptItems(
       revision,
       historical: !scope,
       eventType: event.type,
+      childInstruction:
+        event.actor?.kind === "AGENT" &&
+        event.messageKind === "USER_MESSAGE" &&
+        message?.phase === "USER" &&
+        !!event.execution &&
+        event.execution.runRef !== event.runRef,
       graphFailure:
         event.runState === "FAILED" &&
         event.messageKind === "STATE" &&
@@ -1737,7 +1744,17 @@ export function buildRunActivityItems(
   const accepted = (
     initiatorSummary ?? (directInput ? run.inputSummary : undefined)
   )?.trim();
-  if (accepted && !items.some((item) => item.phase === "USER")) {
+  // Дочернее задание, в том числе запрос восстановления, содержит служебный
+  // контекст. В общем чате оно не заменяет сообщение с исходными файлами.
+  if (
+    (accepted || inputFiles) &&
+    !items.some(
+      (item) =>
+        item.phase === "USER" &&
+        !item.childInstruction &&
+        item.eventType !== "DELEGATION_CREATED",
+    )
+  ) {
     items.unshift({
       id: `initiator-${run.ref}`,
       kind: "initiator",

@@ -13,6 +13,7 @@ import { presentRuntimeText } from "@/features/runs/runtime-text";
 import { serverTokenTranslations } from "@/shared/ui/server-message-catalog";
 import {
   buildRunActivityItems,
+  ordinaryChatItem,
   type PresentedRunEvent,
 } from "@/features/runs/run-activity";
 import type {
@@ -410,6 +411,37 @@ describe("RunActivityDrawer", () => {
     },
   };
   const attached: Run = { ...run, inputAttachmentSetRef: "aset_files" };
+  it.each(["DELEGATION_CREATED", "TURN_QUEUED"] as const)(
+    "оставляет входную таблицу на обращении, если пришло дочернее задание %s",
+    (type) => {
+      const job: PresentedRunEvent = {
+        ...request,
+        type,
+        actor: { kind: "AGENT", ref: "agt_worker", name: "Сотрудник" },
+        execution: { ...required(request.execution), runRef: "run_child" },
+        message: { ...required(request.message), text: "Служебное задание" },
+      };
+      const workflow: Run = {
+        ...attached,
+        target: { ...attached.target, type: "WORKFLOW" },
+      };
+      const all = buildRunActivityItems(workflow, [root], [job]);
+      expect(all.some((item) => item.summary === "Служебное задание")).toBe(
+        true,
+      );
+      expect(all.filter(ordinaryChatItem)).toMatchObject([
+        {
+          kind: "initiator",
+          summary: run.inputSummary,
+          inputFiles: {
+            attachmentSetRef: "aset_files",
+            purpose: ["WORKFLOW_INPUT", "SESSION_TURN"],
+          },
+        },
+      ]);
+    },
+  );
+
   it.each([run, attached])(
     "не сдвигает время отправки на момент старта исполнителя после очереди",
     (source) => {

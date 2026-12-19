@@ -1,5 +1,8 @@
 import { validKubernetesChildGate } from "./kubernetes-child-gate";
-import type { OwnerGate } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  OwnerGate,
+  Project,
+} from "@/shared/api/generated/openapi/types.gen";
 
 const invalidGateScope = "Invalid owner gate scope";
 
@@ -37,4 +40,23 @@ export function gateScopeKey(gate: OwnerGate): string {
     gate.organizationRef,
     gate.projectRef ?? "",
   ]);
+}
+
+// Право ответить на вопрос само по себе не даёт права загружать файлы.
+export function canAttachGateFiles(
+  gate: OwnerGate,
+  projects: Readonly<Record<string, Pick<Project, "ref" | "nextActions">>>,
+): boolean {
+  if (
+    !hasValidGateScope(gate) ||
+    !gate.projectRef ||
+    gate.state !== "OPEN" ||
+    !gate.nextActions.includes("RESOLVE_GATE")
+  )
+    return false;
+  const project = projects[gate.projectRef];
+  return (
+    project?.ref === gate.projectRef &&
+    project.nextActions.includes("UPLOAD_ARTIFACT")
+  );
 }

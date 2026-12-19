@@ -43,7 +43,10 @@ import {
 import { useGateCatalog } from "@/features/workboard/gate-catalog";
 import { useGateProjects } from "@/features/workboard/gate-projects";
 import GateProjectFilter from "@/features/workboard/components/GateProjectFilter.vue";
-import { gateScopeKey } from "@/features/workboard/gate-scope";
+import {
+  canAttachGateFiles,
+  gateScopeKey,
+} from "@/features/workboard/gate-scope";
 import {
   workflowRecoveryAnalysisUnavailable,
   workflowRecoveryQuestion,
@@ -346,6 +349,11 @@ const selected = computed(() => {
   }
   return visibleItems.value.find((item) => item.gate.ref === selectedRef.value);
 });
+const canAttachFiles = computed(
+  () =>
+    !!selected.value?.canResolve &&
+    canAttachGateFiles(selected.value.gate, gateProjects.projects.value),
+);
 const selectedRecovery = computed(() =>
   selected.value?.hasQuestion
     ? workflowRecoveryQuestion(selected.value.gate)
@@ -721,7 +729,9 @@ async function decide(gate: OwnerGate): Promise<void> {
 }
 
 function attachmentsReady(gateRef: string): boolean {
-  return attachmentStates.value[gateRef]?.ready ?? true;
+  return (
+    !canAttachFiles.value || (attachmentStates.value[gateRef]?.ready ?? true)
+  );
 }
 
 watch(
@@ -1341,6 +1351,7 @@ const serverMessage = useServerMessage();
               />
             </label>
             <AttachmentComposer
+              v-if="canAttachFiles"
               :key="selected.gate.ref"
               ref="selectedAttachmentComposer"
               purpose="OWNER_GATE_MESSAGE"

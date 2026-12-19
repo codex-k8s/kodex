@@ -55,7 +55,10 @@ import {
   requestAssistantRunDebug,
 } from "@/features/assistant/events";
 import { runDefaultTaskTitleKey } from "@/features/workboard/model";
-import { hasValidGateScope } from "@/features/workboard/gate-scope";
+import {
+  canAttachGateFiles,
+  hasValidGateScope,
+} from "@/features/workboard/gate-scope";
 import IntegrationApprovalConsentFields from "@/features/workboard/components/IntegrationApprovalConsentFields.vue";
 import { validIntegrationConsent } from "@/features/workboard/integration-approval-consent";
 import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated/openapi/types.gen";
@@ -2320,7 +2323,10 @@ function setGateAttachmentComposer(
   const handle = component as AttachmentComposerHandle | null;
   if (handle && typeof handle.finalize === "function")
     gateAttachmentComposers.set(gateRef, handle);
-  else gateAttachmentComposers.delete(gateRef);
+  else {
+    gateAttachmentComposers.delete(gateRef);
+    Reflect.deleteProperty(gateAttachmentStates.value, gateRef);
+  }
 }
 function gateAttachmentsReady(gateRef: string): boolean {
   return gateAttachmentStates.value[gateRef]?.ready ?? true;
@@ -2951,7 +2957,10 @@ onBeforeUnmount(() => {
                   :intent="gate.integrationIntent"
                 />
                 <IntegrationApprovalConsentFields
-                  v-if="gate.integrationIntent && gate.state === 'OPEN'"
+                  v-if="
+                    gate.integrationIntent &&
+                    gate.nextActions.includes('RESOLVE_GATE')
+                  "
                   :key="`${gate.ref}:${gate.version}`"
                   v-model="integrationConsents[gate.ref]"
                   :intent="gate.integrationIntent"
@@ -2968,7 +2977,10 @@ onBeforeUnmount(() => {
                 :gate-version="gate.version"
                 @verified="setBundleVerified(gate, $event)"
               />
-              <div class="gate-response">
+              <div
+                v-if="gate.nextActions.includes('RESOLVE_GATE')"
+                class="gate-response"
+              >
                 <label class="field"
                   ><span>{{ $t("decisions.comment") }}</span
                   ><VoiceTextarea
@@ -2978,6 +2990,7 @@ onBeforeUnmount(() => {
                   />
                 </label>
                 <AttachmentComposer
+                  v-if="canAttachGateFiles(gate, platform.projects)"
                   :ref="
                     (component) =>
                       setGateAttachmentComposer(gate.ref, component)
