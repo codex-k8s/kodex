@@ -4,6 +4,13 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import type { PromptTarget } from "@/features/agents/detail/prompt-context";
 
+const defaultDecisions = ["APPROVE", "REJECT", "REQUEST_CHANGES"] as const;
+export const gateDecisionOptions = [...defaultDecisions, "CANCEL"] as const;
+
+export function initialGateDecisions() {
+  return [...defaultDecisions];
+}
+
 export type WorkflowEditorInput = Required<
   Omit<WorkflowInput, "resultEvidenceProfile" | "reworkPolicy">
 > &

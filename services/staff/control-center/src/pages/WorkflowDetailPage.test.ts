@@ -114,6 +114,8 @@ function mount() {
     changeReworkPolicy: (
       value: "" | "OWNER_APPROVED_UPSTREAM_V1",
     ) => Promise<void>;
+    applyGateSettings: (step: WorkflowEditorInput["steps"][number]) => void;
+    validStepText: Ref<boolean>;
     validCompletionText: Ref<boolean>;
     validDAG: Ref<boolean>;
     dirty: Ref<boolean>;
@@ -350,4 +352,23 @@ it("не применяет rework policy к изменившемуся режи
   resolveConfirmation(true);
   await accepted;
   expect(state.form.reworkPolicy).toBe("OWNER_APPROVED_UPSTREAM_V1");
+});
+
+it("показывает решения сразу и не сохраняет согласование с пустым выбором", async () => {
+  const state = mount();
+  await state.load();
+  const step = state.form.steps[0];
+  if (!step) throw new Error("Missing workflow step fixture");
+  step.humanGate = true;
+  step.gateDecisions = [];
+  state.applyGateSettings(step);
+  expect(step.gateDecisions).toEqual(["APPROVE", "REJECT", "REQUEST_CHANGES"]);
+  step.gateDecisions = ["REJECT"];
+  state.applyGateSettings(step);
+  expect(step.gateDecisions).toEqual(["REJECT"]);
+  step.gateDecisions = [];
+  expect(state.validStepText.value).toBe(false);
+  store.saveWorkflow.mockClear();
+  await state.save();
+  expect(store.saveWorkflow).not.toHaveBeenCalled();
 });

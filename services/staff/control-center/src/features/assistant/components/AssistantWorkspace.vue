@@ -2572,7 +2572,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <button
-          v-if="activeSettingsAgentRef"
+          v-if="activeSettingsAgentRef && activeSettingsCanEdit"
           class="icon-button"
           type="button"
           :aria-label="$t('assistant.settings.title')"
@@ -3640,7 +3640,10 @@ onBeforeUnmount(() => {
     />
   </div>
   <Teleport to="body">
-    <div v-if="open && settingsOpen" class="assistant-settings-layer">
+    <div
+      v-if="open && settingsOpen && activeSettingsCanEdit"
+      class="assistant-settings-layer"
+    >
       <button
         class="assistant-settings-layer__backdrop"
         type="button"

@@ -9,7 +9,7 @@ import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import OwnerInstructionBudget from "@/features/assistant/components/OwnerInstructionBudget.vue";
 import { useOwnerInstructions } from "@/features/assistant/owner-instructions";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import {
   assistantEffectiveRuntimeState,
@@ -27,7 +27,9 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const observedReleaseUpdate = ref<ReleaseUpdateStatus | null>();
-let stopReleaseUpdate: (() => void) | undefined;
+const canManage = computed(() =>
+  platform.bootstrap?.nextActions.includes("EDIT"),
+);
 const {
   text: ownerInstructions,
   bytes,
@@ -37,7 +39,9 @@ const {
 } = useOwnerInstructions();
 const busy = ref(false);
 const problem = ref<AppProblem>();
-const state = computed(() => platform.administration);
+const state = computed(() =>
+  canManage.value ? platform.administration : undefined,
+);
 const releaseUpdate = computed(() =>
   observedReleaseUpdate.value === undefined
     ? state.value?.releaseUpdate
@@ -77,13 +81,23 @@ async function save(): Promise<void> {
   }
 }
 
-onMounted(() => {
-  stopReleaseUpdate = realtime.watchReleaseUpdate((report) => {
-    observedReleaseUpdate.value = report;
-  });
-  void load();
-});
-onUnmounted(() => stopReleaseUpdate?.());
+watch(
+  canManage,
+  (allowed, _, onCleanup) => {
+    if (!allowed) {
+      observedReleaseUpdate.value = undefined;
+      reset(undefined);
+      return;
+    }
+    onCleanup(
+      realtime.watchReleaseUpdate((report) => {
+        observedReleaseUpdate.value = report;
+      }),
+    );
+    void load();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -91,7 +105,7 @@ onUnmounted(() => stopReleaseUpdate?.());
     :title="$t('administration.title')"
     :subtitle="$t('administration.subtitle')"
   >
-    <template #actions
+    <template v-if="state" #actions
       ><RouterLink class="button" to="/administration/providers">{{
         $t("providers.title")
       }}</RouterLink
@@ -102,7 +116,9 @@ onUnmounted(() => stopReleaseUpdate?.());
         $t("audit.title")
       }}</RouterLink></template
     >
+    <p v-if="!canManage" role="status">{{ $t("common.forbidden") }}</p>
     <AsyncState
+      v-else
       :loading="platform.loading.administration"
       :problem="platform.problems.administration"
       @retry="load"

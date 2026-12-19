@@ -2932,6 +2932,8 @@ const ru = {
     approvalTimeoutHelp:
       "Пустое поле — без отдельного срока. После истечения процесс завершится ошибкой; общий срок процесса действует независимо.",
     gateDecisions: "Допустимые решения человека",
+    chooseGateDecision:
+      "Выберите хотя бы одно решение или отключите согласование.",
     gateDecision: {
       APPROVE: "Утвердить",
       REJECT: "Отклонить",
@@ -9196,6 +9198,8 @@ const en = {
     approvalTimeoutHelp:
       "Leave empty for no separate limit. Expiry fails the process; its execution deadline still applies independently.",
     gateDecisions: "Allowed human decisions",
+    chooseGateDecision:
+      "Select at least one decision or turn off human review.",
     gateDecision: {
       APPROVE: "Approve",
       REJECT: "Reject",
