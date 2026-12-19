@@ -70,6 +70,12 @@ class FakeWebSocket {
   }
 
   close(code = 1000, reason = ""): void {
+    if (code !== 1000 && (code < 3000 || code > 4999))
+      throw new DOMException("Недопустимый код закрытия", "InvalidAccessError");
+    this.receiveClose(code, reason);
+  }
+
+  receiveClose(code: number, reason: string): void {
     this.closeCode = code;
     this.closeReason = reason;
     this.readyState = FakeWebSocket.CLOSED;
@@ -921,7 +927,7 @@ describe("browser-session realtime multiplexer", () => {
       await flushProcessing();
 
       if (mode === "live-invalid") {
-        expect(socket.closeCode).toBe(1002);
+        expect(socket.closeCode).toBe(4002);
         expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
         expect(store.state.run_realtime01?.state).not.toBe("live");
         expect(platform.graphs.run_realtime01?.sequence).toBe(1);
@@ -989,7 +995,7 @@ describe("browser-session realtime multiplexer", () => {
         await flushProcessing();
         if (partial === "invalid-session") {
           expect(socket.closeReason).toBe("INVALID_SESSION_READY");
-          expect(socket.closeCode).toBe(1002);
+          expect(socket.closeCode).toBe(4002);
         } else {
           runScheduled(sessionResumeTimeoutMs);
           expect(socket.closeReason).toBe("SESSION_RESUME_TIMEOUT");
@@ -1063,7 +1069,7 @@ describe("browser-session realtime multiplexer", () => {
       });
       await flushProcessing();
 
-      first.close(1006, "CONNECTION_LOST");
+      first.receiveClose(1006, "CONNECTION_LOST");
       if (gatewayOutage) {
         ticketApi.requestRealtimeTicket.mockRejectedValue(
           new AppProblem({
@@ -1145,7 +1151,7 @@ describe("browser-session realtime multiplexer", () => {
     });
     await flushProcessing();
 
-    expect(socket.closeCode).toBe(1002);
+    expect(socket.closeCode).toBe(4002);
     expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
     store.closeAll();
   });
@@ -1258,7 +1264,7 @@ describe("browser-session realtime multiplexer", () => {
       });
       await flushProcessing();
       expect(speech).not.toHaveBeenCalled();
-      expect(socket.closeCode).toBe(1002);
+      expect(socket.closeCode).toBe(4002);
       expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
       store.closeAll();
     },
@@ -1281,7 +1287,7 @@ describe("browser-session realtime multiplexer", () => {
       snapshot: { catalog: { projects: [], page: {} } },
     });
     await flushProcessing();
-    first.close(1006, "CONNECTION_LOST");
+    first.receiveClose(1006, "CONNECTION_LOST");
     runScheduled();
     await flushProcessing();
     const second = socketAt(1);
@@ -1316,7 +1322,7 @@ describe("browser-session realtime multiplexer", () => {
       retryable: true,
     });
     await flushProcessing();
-    first.close(1006, "CONNECTION_LOST");
+    first.receiveClose(1006, "CONNECTION_LOST");
     runScheduled();
     await flushProcessing();
     const second = socketAt(1);
@@ -1599,7 +1605,7 @@ describe("browser-session realtime multiplexer", () => {
     first.message(runSnapshot(first, "run_realtime02", 4));
     await flushProcessing();
 
-    first.close(1006, "CONNECTION_LOST");
+    first.receiveClose(1006, "CONNECTION_LOST");
     expect(scheduled.size).toBe(1);
     runScheduled();
     await flushProcessing();
@@ -1830,7 +1836,7 @@ describe("browser-session realtime multiplexer", () => {
       expect(previous).toBeDefined();
 
       if (transition === "socket-close") {
-        first.close(1006, "CONNECTION_LOST");
+        first.receiveClose(1006, "CONNECTION_LOST");
         runScheduled(1_000);
       } else if (transition === "document-suspend") {
         windowEvents.get("kodex:document-requests-suspended")?.();
@@ -2084,7 +2090,7 @@ describe("browser-session realtime multiplexer", () => {
     );
     await flushProcessing();
 
-    expect(socket.closeCode).toBe(1002);
+    expect(socket.closeCode).toBe(4002);
     expect(socket.closeReason).toBe("INVALID_SESSION_ENVELOPE");
     expect(usePlatformStore().loadRun).not.toHaveBeenCalled();
     store.closeAll();
@@ -2128,7 +2134,7 @@ describe("browser-session realtime multiplexer", () => {
     });
     await flushProcessing();
 
-    expect(socket.closeCode).toBe(1002);
+    expect(socket.closeCode).toBe(4002);
     expect(socket.closeReason).toBe("INVALID_SESSION_READY");
     store.closeAll();
   });

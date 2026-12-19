@@ -1243,7 +1243,7 @@ const ru = {
     decisions: "Ожидающие решения",
     offline:
       "Нет сети. Показываем последнее полученное состояние; действия временно недоступны.",
-    reconnecting: "Восстанавливаем realtime-соединение…",
+    reconnecting: "Восстанавливаем соединение…",
     preloadFailed:
       "Интерфейс обновился на сервере, но текущая страница и введённые данные сохранены. Обновите страницу, когда будете готовы.",
     refreshPage: "Обновить страницу",
@@ -7443,7 +7443,7 @@ const en = {
     decisions: "Pending decisions",
     offline:
       "You are offline. Last received state is shown and actions are temporarily unavailable.",
-    reconnecting: "Restoring realtime connection…",
+    reconnecting: "Reconnecting…",
     preloadFailed:
       "A newer interface is available. The current page and entered data were preserved; refresh when you are ready.",
     refreshPage: "Refresh page",

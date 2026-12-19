@@ -5,6 +5,7 @@ import type {
   OwnerGate,
   Run,
   RunEvent,
+  RunEventServiceCode,
   RunGraph,
   RunNode,
 } from "@/shared/api/generated/openapi/types.gen";
@@ -79,6 +80,14 @@ export function mergeRunGraph(
   };
 }
 
+// Добавление кода в контракт требует явно учесть его и при восстановлении потока.
+const serviceCodes: Record<RunEventServiceCode, true> = {
+  RUN_CANCELLED: true,
+  RUN_NODE_CANCELLED: true,
+  ASSISTANT_TURN_CANCELLED: true,
+  ROOT_PROCESS_COMPLETED: true,
+};
+
 function isConsistent(event: RunEvent): boolean {
   if (event.node && !validWorkflowAttemptEvidence(event.node)) return false;
   try {
@@ -88,11 +97,8 @@ function isConsistent(event: RunEvent): boolean {
   }
   if (
     event.serviceCode !== undefined &&
-    ![
-      "RUN_CANCELLED",
-      "RUN_NODE_CANCELLED",
-      "ASSISTANT_TURN_CANCELLED",
-    ].includes(event.serviceCode)
+    (typeof event.serviceCode !== "string" ||
+      !Object.hasOwn(serviceCodes, event.serviceCode))
   )
     return false;
   if (

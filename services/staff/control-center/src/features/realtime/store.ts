@@ -115,6 +115,8 @@ const platformKinds = new Set<PlatformKind>([
 
 const platformStreamRef = "PLATFORM";
 const clientReconnectCloseCode = 4000;
+// Браузер не разрешает передавать протокольный код 1002 в WebSocket.close().
+const clientProtocolErrorCloseCode = 4002;
 const fastReconnectLimit = 6;
 export const gatewayRecoveryIntervalMs = 30_000;
 export const webSocketHandshakeTimeoutMs = 10_000;
@@ -554,7 +556,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function failProtocol(socket: WebSocket, reason: string): void {
-    if (activeSocket(socket)) socket.close(1002, reason);
+    if (activeSocket(socket))
+      socket.close(clientProtocolErrorCloseCode, reason);
   }
 
   function processPlatformEnvelope(
