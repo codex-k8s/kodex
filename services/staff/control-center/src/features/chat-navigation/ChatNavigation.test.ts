@@ -217,7 +217,10 @@ async function navigation(hidden = false) {
     organizationRef: "org",
     currentUser: { ref: "user", displayName: "Пользователь" },
   } as NonNullable<typeof platform.bootstrap>;
-  const app = createNoopRenderer().createApp(navigationTree, { owner });
+  const app = createNoopRenderer().createApp(navigationTree, {
+    owner,
+    readThrough: {},
+  });
   app.provide(ssrContextKey, { modules: new Set<string>() });
   app.use(pinia).use(router).use(i18n);
   app.mount({});

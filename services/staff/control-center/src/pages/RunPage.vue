@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {
+  chatReadThrough,
+  trackReadMessages,
+} from "@/features/chat-navigation/read-through";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
@@ -997,6 +1001,17 @@ const readingPosition = useTabValue(
   decodeRunChatReadingPosition(undefined),
   decodeRunChatReadingPosition,
 );
+const readThrough = inject(chatReadThrough, undefined);
+if (readThrough)
+  trackReadMessages(
+    readThrough,
+    () =>
+      fullChat.value && !unresolvedGraphTarget.value && !unresolvedSession.value
+        ? logicalChat.value
+        : undefined,
+    () => selectedChatSessionRef.value,
+    () => readingPosition.value.following,
+  );
 const pendingContinuation = useTabValue(
   runTabOwner,
   activityDraftContext,

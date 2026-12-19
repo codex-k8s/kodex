@@ -27,6 +27,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  provide,
   ref,
   watch,
 } from "vue";
@@ -47,9 +48,15 @@ import { resolveAssistantContext } from "@/features/assistant/context";
 import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
 import BrandingLogo from "@/features/branding/BrandingLogo.vue";
+import { chatReadThrough } from "@/features/chat-navigation/read-through";
 import ChatNavigation from "@/features/chat-navigation/ChatNavigation.vue";
 import { systemChatPath } from "@/features/chat-navigation/model";
-import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
+import {
+  tabNumberRecord,
+  tabOwnerKey,
+  tabString,
+  useTabValue,
+} from "@/shared/lib/tab-state";
 import { usePlatformStore } from "@/features/platform/store";
 import { brandingLogoSource } from "@/features/branding/model";
 import OnboardingReturn from "@/features/onboarding/components/OnboardingReturn.vue";
@@ -182,6 +189,14 @@ const tabOwner = () =>
     platform.bootstrap?.organizationRef,
     platform.bootstrap?.currentUser.ref,
   );
+const readThrough = useTabValue(
+  tabOwner,
+  () => "",
+  "navigation.readThrough",
+  {},
+  tabNumberRecord,
+);
+provide(chatReadThrough, readThrough);
 const navigationReady = computed(() => Boolean(route.name && tabOwner()));
 const navigationMode = useTabValue<"platform" | "chats">(
   tabOwner,
@@ -1132,6 +1147,7 @@ onBeforeUnmount(() => {
       <ChatNavigation
         v-if="navigationMode === 'chats'"
         :owner="tabOwner()"
+        :read-through="readThrough"
         :project-ref="chatProjectRef || undefined"
         @select-project="changeProject"
       />

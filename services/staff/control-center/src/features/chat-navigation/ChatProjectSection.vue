@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from "vue";
 import ChatWorkBranch from "./ChatWorkBranch.vue";
-import { useRoute } from "vue-router";
+import { isAssistantMessage } from "./read-through";
 import { usePlatformStore } from "@/features/platform/store";
 import { loadCatalog } from "@/features/catalogs/api";
 import { useChatAssistantPage, type AssistantCheck } from "./project-assistant";
@@ -13,7 +13,6 @@ import {
 import type {
   ChatPinIdentity,
   LogicalWork,
-  RunEvent,
 } from "@/shared/api/generated/openapi/types.gen";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -47,12 +46,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   expand: [key: string, value: boolean];
   open: [key: string];
-  read: [key: string, timestamp: number];
   pin: [identity: ChatPinIdentity];
   loadWorks: [];
   empty: [value: boolean];
 }>();
-const route = useRoute();
 
 const platform = usePlatformStore();
 const scope = () =>
@@ -172,14 +169,6 @@ function latestMessages(work: LogicalWork): Map<string, number> {
   }
   return messageTimes;
 }
-function isAssistantMessage(event: RunEvent): boolean {
-  return Boolean(
-    event.actor &&
-    ["AGENT", "SYSTEM_ASSISTANT"].includes(event.actor.kind) &&
-    event.message?.text.trim() &&
-    (event.message.phase === "COMMENTARY" || event.message.phase === "FINAL"),
-  );
-}
 const workRows = computed(() =>
   works.value
     .filter(
@@ -295,24 +284,6 @@ function workImage(work: LogicalWork): string | undefined {
       )
     : agentImage(target.ref);
 }
-watch(
-  [workRows, () => route.fullPath],
-  ([rows]) => {
-    const selected = rows.find(
-      (work) => work.rootRunRef === route.params.runRef,
-    );
-    if (!selected || route.query.chat !== "1") return;
-    const child = selected.children.find(
-      (item) => item.sessionRef === route.query.sessionRef,
-    );
-    if (child) emit("read", child.key, child.messageAt);
-    else if (!route.query.sessionRef) {
-      for (const session of selected.children)
-        emit("read", session.key, session.messageAt);
-    }
-  },
-  { immediate: true },
-);
 function childPinIdentity(
   kind: ChatPinIdentity["kind"],
   ref: string,

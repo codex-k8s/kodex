@@ -55,7 +55,11 @@ import {
 } from "./model";
 import { pinKey, useChatPins } from "./pins";
 
-const props = defineProps<{ owner: string; projectRef?: string }>();
+const props = defineProps<{
+  owner: string;
+  projectRef?: string;
+  readThrough: Readonly<Record<string, number>>;
+}>();
 const emit = defineEmits<{ selectProject: [ref: string] }>();
 const { t } = useI18n();
 const route = useRoute();
@@ -74,13 +78,6 @@ const lastUsed = useTabValue(
   owner,
   () => "",
   "navigation.lastUsed",
-  {},
-  tabNumberRecord,
-);
-const readThrough = useTabValue(
-  owner,
-  () => "",
-  "navigation.readThrough",
   {},
   tabNumberRecord,
 );
@@ -391,10 +388,6 @@ function useNode(key: string, projectRef?: string): void {
     [key]: used,
     ...(projectRef ? { [projectKey(projectRef)]: used } : {}),
   };
-}
-function markRead(key: string, timestamp: number): void {
-  if ((readThrough.value[key] ?? 0) >= timestamp) return;
-  readThrough.value = { ...readThrough.value, [key]: timestamp };
 }
 function pinnedPath(pin: ChatPin): string | undefined {
   if ((pin.kind === "AGENT" || pin.kind === "WORKFLOW") && pin.projectRef)
@@ -889,7 +882,6 @@ function openPin(pin: ChatPin): void {
             "
             @expand="setExpanded"
             @open="useNode($event, project.ref)"
-            @read="markRead"
             @pin="toggle"
           />
         </div>
