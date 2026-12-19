@@ -1,27 +1,42 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from "vue";
+import { ref, watch } from "vue";
 
 // Свёрнутый блок сохраняет измеренную высоту. Свойство columns сохраняет
 // семантику tbody и фиксированную сетку столбцов при прокрутке.
 const props = defineProps<{ enabled: boolean; columns?: number }>();
 const element = ref<HTMLElement>();
 const height = ref(0);
-let observer: IntersectionObserver | undefined;
 watch(
   [element, () => props.enabled],
-  ([current, enabled]) => {
-    observer?.disconnect();
-    observer = undefined;
+  ([current, enabled], _, onCleanup) => {
     height.value = 0;
     if (!current || !enabled || typeof IntersectionObserver === "undefined")
       return;
+    // При быстром движении Chrome может отложить уведомление на несколько
+    // экранов. Восстанавливаем соседние строки заранее в обоих направлениях.
+    const margin = Math.min(8192, Math.max(1200, 8 * window.innerHeight));
+    let disposed = false;
+    // Быстрый жест или переход по клавише может опередить уведомление
+    // IntersectionObserver. Слушаем прокрутку только пока блок свёрнут.
+    const reveal = () => {
+      height.value = 0;
+      window.removeEventListener("scroll", onScroll, { capture: true });
+    };
+    const onScroll = () => {
+      if (disposed || !height.value) return;
+      const { top, bottom } = current.getBoundingClientRect();
+      if (bottom < -window.innerHeight || top > 2 * window.innerHeight) return;
+      reveal();
+      active.unobserve(current);
+      active.observe(current);
+    };
     const active = new IntersectionObserver(
       (entries) => {
-        if (observer !== active) return;
+        if (disposed) return;
         const entry = entries.at(-1);
         if (!entry || entry.target !== current) return;
         if (entry.isIntersecting) {
-          height.value = 0;
+          reveal();
           return;
         }
         // Не удаляем фокус, текст выделения и раскрытые пользователем сведения.
@@ -33,18 +48,23 @@ watch(
         )
           return;
         height.value = entry.boundingClientRect.height;
+        if (height.value)
+          window.addEventListener("scroll", onScroll, {
+            capture: true,
+            passive: true,
+          });
       },
-      { rootMargin: "1200px 0px" },
+      { rootMargin: `${String(margin)}px 0px` },
     );
-    observer = active;
+    onCleanup(() => {
+      disposed = true;
+      active.disconnect();
+      reveal();
+    });
     active.observe(current);
   },
   { flush: "post" },
 );
-onScopeDispose(() => {
-  observer?.disconnect();
-  observer = undefined;
-});
 </script>
 
 <template>

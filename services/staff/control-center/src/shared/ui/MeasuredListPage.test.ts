@@ -22,14 +22,24 @@ describe("Измеренные блоки таблиц", () => {
   });
   it("возвращает видимую страницу, сохраняет активную и игнорирует запоздалое пересечение", async () => {
     let intersect!: IntersectionObserverCallback;
-    vi.stubGlobal("window", { getSelection: () => null });
+    const viewport = Object.assign(new EventTarget(), {
+      getSelection: () => null,
+      innerHeight: 844,
+    });
+    vi.stubGlobal("window", viewport);
+    let margin: string | undefined;
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        constructor(cb: IntersectionObserverCallback) {
+        constructor(
+          cb: IntersectionObserverCallback,
+          options: IntersectionObserverInit,
+        ) {
           intersect = cb;
+          margin = options.rootMargin;
         }
         observe() {}
+        unobserve() {}
         disconnect() {}
       },
     );
@@ -54,11 +64,18 @@ describe("Измеренные блоки таблиц", () => {
     try {
       const focused = vi.fn().mockReturnValue(false);
       const opened = vi.fn().mockReturnValue(null);
+      const bounds = vi.fn().mockReturnValue({ top: 5000, bottom: 7400 });
       state.element.value = {
         matches: focused,
         querySelector: opened,
+        getBoundingClientRect: bounds,
       } as unknown as HTMLElement;
       await nextTick();
+      // На телефоне при быстром возврате в начало браузер группирует
+      // пересечения. Следующий блок нужен до того, как он появится на экране.
+      expect(Number.parseInt(margin ?? "0", 10)).toBeGreaterThanOrEqual(
+        8 * 844,
+      );
       const update = (visible: boolean) =>
         intersect(
           [
@@ -72,6 +89,12 @@ describe("Измеренные блоки таблиц", () => {
         );
       update(false);
       expect(state.height.value).toBe(2400);
+      // Прокрутка опередила отложенный callback наблюдателя.
+      bounds.mockReturnValueOnce({ top: 220, bottom: 2620 });
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(state.height.value).toBe(0);
+      update(false);
+      expect(state.height.value).toBe(2400);
       update(true);
       expect(state.height.value).toBe(0);
       focused.mockReturnValueOnce(true);
@@ -82,6 +105,9 @@ describe("Измеренные блоки таблиц", () => {
       expect(state.height.value).toBe(0);
       props.enabled = false;
       await nextTick();
+      bounds.mockClear();
+      viewport.dispatchEvent(new Event("scroll"));
+      expect(bounds).not.toHaveBeenCalled();
       update(false);
       expect(state.height.value).toBe(0);
     } finally {
