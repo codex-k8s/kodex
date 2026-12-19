@@ -11,7 +11,9 @@ describe("TemplateVariableCatalog server filters", () => {
     expect(source).toContain(
       'source: activeScope.value === "ALL" ? undefined : activeScope.value',
     );
-    expect(source.match(/source: activeScope\.value/g)).toHaveLength(2);
+    expect(source).toMatch(
+      /searchVariables\(\s*props\.loadItems\s*\?\?\s*createTemplateVariableLoader/,
+    );
     expect(source).toContain(
       'watch(activeScope, () => refresh(), { flush: "sync" })',
     );

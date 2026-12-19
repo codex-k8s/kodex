@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVariableDescription } from "./variable-labels";
 import {
   taskPosition,
   taskMarker,
@@ -37,6 +38,7 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
+const variableDescription = useVariableDescription();
 const props = defineProps<{
   modelValue: string;
   state: "DRAFT" | "VALID" | "INVALID" | "PUBLISHED";
@@ -196,7 +198,7 @@ const completeVariables: CodeEditorCompletionProvider = async (
       detail: [
         item.scope,
         item.variable.valueType,
-        item.variable.description,
+        variableDescription(item.variable),
         item.variable.example,
       ]
         .filter(Boolean)

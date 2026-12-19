@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVariableDescription } from "./variable-labels";
 import { computed } from "vue";
 import CodeEditorSurface from "./CodeEditorSurface.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
@@ -8,6 +9,7 @@ import {
 } from "./prompt-context";
 import { templateVariableInsertion } from "./model";
 import type { CodeEditorCompletionProvider } from "./code-editor";
+const variableDescription = useVariableDescription();
 const props = defineProps<{
   modelValue: string;
   label: string;
@@ -31,7 +33,7 @@ const complete: CodeEditorCompletionProvider = async (query, signal) => {
       apply: templateVariableInsertion(item.variable),
       detail: [
         item.variable.valueType,
-        item.variable.description,
+        variableDescription(item.variable),
         item.variable.example,
       ]
         .filter(Boolean)
