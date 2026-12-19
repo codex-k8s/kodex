@@ -124,9 +124,12 @@ describe("createAttachmentArtifactLoader", () => {
     const page = await createAttachmentArtifactLoader("project_1")({
       signal: new AbortController().signal,
       query: "",
+      pageSize: 6,
     });
     expect(page.items.map(({ id }) => id)).toEqual(["user", "nested", "input"]);
     expect(listArtifactsMock).toHaveBeenCalledTimes(2);
+    for (const [request] of listArtifactsMock.mock.calls)
+      expect(request).toMatchObject({ query: { pageSize: 40 } });
   });
 
   it("передаёт Project, серверный поиск и cursor без storage credentials", async () => {
