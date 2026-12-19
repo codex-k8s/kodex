@@ -403,9 +403,11 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 		TargetKind: promptservice.TargetAgent, TargetRef: ref, Variables: map[string]string{}}
 	snapshot.UnavailableVariables = map[string]string{"run.ref": "RUNTIME_CONTEXT_REQUIRED", "session.ref": "RUNTIME_CONTEXT_REQUIRED", "turn.ref": "RUNTIME_CONTEXT_REQUIRED", "node.ref": "RUNTIME_CONTEXT_REQUIRED"}
 	var name, purpose, description, projectName, organizationName string
+	var systemLimit, agentLimit int32
 	err := tx.QueryRow(ctx, queryPromptPreviewAgent, pgx.StrictNamedArgs{"organization_id": current.organizationID, "agent_ref": ref}).Scan(
 		&snapshot.ContextPin.AgentRef, &name, &purpose, &description, &snapshot.ContextPin.AgentVersion, &snapshot.ProjectRef, &projectName, &snapshot.Locale,
-		&snapshot.TemplateRef, &snapshot.TemplateContent, &snapshot.TemplateDigest, &snapshot.AgentCapabilities, &organizationName)
+		&snapshot.TemplateRef, &snapshot.TemplateContent, &snapshot.TemplateDigest, &snapshot.AgentCapabilities, &organizationName,
+		&systemLimit, &agentLimit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.PromptMaterializationSnapshot{}, errs.ErrNotFound
 	}
@@ -432,7 +434,7 @@ func (repository *Repository) promptPreviewAgentForActorTx(ctx context.Context, 
 	snapshot.Variables["organization.name"] = organizationName
 	snapshot.Variables["user.name"] = execution.actorName
 	snapshot.Variables["environment.ref"] = view.Environment.CurrentVersion.Ref
-	bindWorkingContext(&snapshot, view.Environment.CurrentVersion.Policy, "", "", -1)
+	bindWorkingContext(&snapshot, view.Environment.CurrentVersion.Policy, "", "", -1, effectiveFileLimitBytes(systemLimit, agentLimit))
 	tools := make([]runtimecontract.RuntimeEnvironmentTool, 0, len(view.Environment.CurrentVersion.Tools))
 	for _, tool := range view.Environment.CurrentVersion.Tools {
 		tools = append(tools, runtimecontract.RuntimeEnvironmentTool{Name: tool.Name, Description: tool.Description, Command: tool.Command})

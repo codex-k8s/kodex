@@ -172,7 +172,7 @@ func TestContinuationHistoricalToFreshPlatformBinding(t *testing.T) {
 			}
 			previous := map[string]any{"promptSnapshot": old, "capabilities": []string{"platform.run.delegate"}}
 			raw, _ := json.Marshal(previous)
-			bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
+			bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
 			current := map[string]any{"promptSnapshot": prompt, "runRef": "run_current", "nodeRef": "nod_current", "task": prompt.Variables["task"], "runtimeRevisionRef": "rrev_current", "sessionRef": "ses_current", "turnRef": "trn_current", "attempt": int32(7), "agentRef": "agt_current",
 				"promptServiceTemplateRevision": promptservice.ServiceTemplateRevision, "capabilities": []string{"platform.run.delegate"},
 				"sessionContext": []map[string]string{{"role": "USER", "content": "Exact original task"}, {"role": "ASSISTANT", "content": "Exact historical result"}}}

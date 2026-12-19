@@ -33,7 +33,7 @@ func TestContinuationLargeRussianTaskRemainsWhole(t *testing.T) {
 	task := strings.Repeat("Точная инструкция роли без усечения.\n", 1200)
 	prompt.Variables["task"] = task
 	previous, _ := json.Marshal(map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}})
-	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
+	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
 	current := map[string]any{"promptSnapshot": prompt, "task": task, "runtimeRevisionRef": "rrev_current", "runRef": prompt.RunRef, "nodeRef": "nod_current", "sessionRef": prompt.SessionRef, "turnRef": "trn_current", "attempt": int32(8), "agentRef": "agt_current",
 		"promptServiceTemplateRevision": promptservice.ServiceTemplateRevision, "capabilities": []string{"platform.run.delegate"}, "sessionContext": []map[string]string{{"role": "USER", "content": "Полный исходный ввод"}}}
 	before, _ := json.Marshal(current["sessionContext"])
@@ -71,7 +71,7 @@ func continuationTaskOracleFixture(t *testing.T) runtimecontract.RunnerInput {
 	prompt.Variables["node.ref"], prompt.Variables["turn.ref"] = "nod_current", "trn_current"
 	prompt.Variables["task"] = strings.Repeat("Exact full task: кириллица {{not a template}}.\n", 30)
 	prior, _ := json.Marshal(map[string]any{"promptSnapshot": prompt, "capabilities": []string{"platform.run.delegate"}})
-	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
+	bindWorkingContext(&prompt, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
 	base, err := promptservice.Materialize("Owner instructions", promptservice.FromSnapshot(prompt))
 	if err != nil {
 		t.Fatal(err)

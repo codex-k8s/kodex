@@ -367,7 +367,7 @@ func TestWorkingContextKeepsPolicyAndActor(t *testing.T) {
 	policy.Resources.WorkspaceCommands = &runtimecontract.RuntimeWorkspaceCommands{Mode: runtimecontract.WorkspaceCommandsYOLO}
 	policy.Network.WebAccess.Rules = make([]runtimecontract.RuntimeWebAccessRule, 6)
 	policy.Network.WebAccess.Rules[5].DomainPattern = "final.example"
-	bindWorkingContext(&snapshot, policy, "agt_example", "coordinator-example", 2)
+	bindWorkingContext(&snapshot, policy, "agt_example", "coordinator-example", 2, 64<<20)
 	assertEditablePrompt(t, snapshot)
 	data := snapshot.Variables["runtime.policy"]
 	if !strings.Contains(data, "final.example") || !strings.Contains(data, "YOLO") || strings.Contains(data, "task-example") ||

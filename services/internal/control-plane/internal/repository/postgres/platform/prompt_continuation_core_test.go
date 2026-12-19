@@ -32,7 +32,7 @@ func continuationCoreProducerFixture(t *testing.T) (entity.PromptMaterialization
 	digest := sha256.Sum256([]byte(systemassistant.CorePrompt()))
 	source.AssistantCore = &entity.PromptAssistantCore{Scope: "PROJECT", Ref: "ins_core_fixture", Revision: systemassistant.CorePromptRevision,
 		Digest: hex.EncodeToString(digest[:]), Content: systemassistant.CorePrompt()}
-	bindWorkingContext(&source, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0)
+	bindWorkingContext(&source, runtimecontract.DefaultRuntimeEnvironmentPolicy(), "", "", 0, 64<<20)
 	source.Variables["runtime.employee_template"] = promptservice.EmployeeTemplate(source.Locale)
 	main, err := promptservice.Materialize(source.TemplateContent, promptservice.FromSnapshot(source))
 	if err != nil || !main.Complete {

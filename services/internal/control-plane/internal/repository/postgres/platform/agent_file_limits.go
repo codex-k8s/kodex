@@ -22,13 +22,19 @@ func validAgentFileLimits(input command.AgentInput) bool {
 	return f == nil || *f >= 0 && *f <= 512
 }
 
-// exceedsFileLimit applies the smaller positive bound without rounding the original bytes.
-// exceedsFileLimit применяет меньший положительный предел без округления исходного числа байтов.
-func exceedsFileLimit(size int64, system, agent int32) bool {
+// effectiveFileLimitBytes resolves inheritance without allowing an agent to increase the installation limit.
+// effectiveFileLimitBytes учитывает наследование и не позволяет сотруднику увеличить предел установки.
+func effectiveFileLimitBytes(system, agent int32) int64 {
 	if agent > 0 {
 		system = min(system, agent)
 	}
-	return size > int64(system)<<20
+	return int64(system) << 20
+}
+
+// exceedsFileLimit applies the smaller positive bound without rounding the original bytes.
+// exceedsFileLimit применяет меньший положительный предел без округления исходного числа байтов.
+func exceedsFileLimit(size int64, system, agent int32) bool {
+	return size > effectiveFileLimitBytes(system, agent)
 }
 
 // enforceAgentFileLimit checks the largest authorized item before creating a run for all recipients.

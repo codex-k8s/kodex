@@ -4,7 +4,9 @@ SELECT COALESCE(project.language, 'en'), agent.version,
        COALESCE(version.ref, ''), COALESCE(version.version_number, 0), version.spec,
        COALESCE(delegator.ref, ''), COALESCE(delegator.name, ''), agent.purpose, agent.role_description,
        CASE WHEN root.presentation_metadata->>'userLocale' IN ('ru', 'en')
-            THEN root.presentation_metadata->>'userLocale' ELSE '' END
+            THEN root.presentation_metadata->>'userLocale' ELSE '' END,
+       (SELECT file_size_limit_mib FROM control_plane.installation_file_limits WHERE singleton),
+       agent.file_size_limit_mib
 FROM control_plane.run_nodes node
 JOIN control_plane.runs run ON run.id = node.run_id
 JOIN control_plane.runs root ON root.id = run.root_run_id AND root.organization_id = node.organization_id
