@@ -113,6 +113,74 @@ beforeEach(() => {
 });
 
 describe("История логической работы", () => {
+  it("читает последние исполнения, догружает ранние и сохраняет незавершённые ветки", async () => {
+    const refs = [
+      anchor.ref,
+      ...Array.from({ length: 10 }, (_, i) => "run_history_" + String(i)),
+      follow.ref,
+    ];
+    const long: LogicalWork = {
+      ...work,
+      executionRootRefs: refs,
+      state: "SUCCEEDED",
+    };
+    api.listRuns.mockResolvedValue(response({ works: [long], total: 1 }));
+    api.getRunGraph.mockImplementation(
+      ({ path }: { path: { runRef: string } }) =>
+        response({
+          run: {
+            ...anchor,
+            ref: path.runRef,
+            rootRunRef: path.runRef,
+            state: "SUCCEEDED",
+          },
+          graph: { runRef: path.runRef, sequence: 2, nodes: [], edges: [] },
+        }),
+    );
+    const recent = await readLogicalChat(anchor, organization, false, scope);
+    expect(recent.executions.map(({ run }) => run.ref)).toEqual(refs.slice(-4));
+    expect(api.getRunGraph).toHaveBeenCalledTimes(4);
+    expect(api.listRunEvents).toHaveBeenCalledTimes(8);
+    const more = await readLogicalChat(
+      anchor,
+      organization,
+      false,
+      scope,
+      recent,
+      () => true,
+      8,
+    );
+    expect(more.executions.map(({ run }) => run.ref)).toEqual(refs.slice(-8));
+    expect(api.listRunEvents).toHaveBeenCalledTimes(16);
+    const refreshed = await readLogicalChat(
+      anchor,
+      organization,
+      false,
+      scope,
+      more,
+    );
+    expect(refreshed.executions.map(({ run }) => run.ref)).toEqual(
+      refs.slice(-8),
+    );
+    const inProgress = {
+      ...long,
+      state: "RUNNING",
+      earliestActiveRootRef: refs[2],
+    };
+    api.listRuns.mockResolvedValue(response({ works: [inProgress], total: 1 }));
+    const active = await readLogicalChat(anchor, organization, false, scope);
+    expect(active.executions.map(({ run }) => run.ref)).toEqual(refs.slice(2));
+    api.listRuns.mockResolvedValue(
+      response({
+        works: [{ ...inProgress, earliestActiveRootRef: "run_foreign" }],
+        total: 1,
+      }),
+    );
+    await expect(
+      readLogicalChat(anchor, organization, false, scope),
+    ).rejects.toThrow("identity");
+  });
+
   it("дочитывает отдельные курсоры обоих корней и продолжает ту же сессию", async () => {
     const snapshot = await readLogicalChat(anchor, organization, false, scope);
     expect(

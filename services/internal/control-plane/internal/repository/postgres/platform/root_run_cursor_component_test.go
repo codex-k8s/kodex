@@ -481,6 +481,14 @@ func TestRootRunCursorComponent(t *testing.T) {
 				len(work[0].Sessions) != 1 || work[0].Sessions[0].SessionRef != independent.SessionRef {
 				t.Fatalf("logical work lost continuity across physical roots: count=%d err=%v", count, err)
 			}
+			active := ""
+			switch work[0].State {
+			case "RUNNING", "QUEUED", "CANCELLING", "WAITING_HUMAN":
+				active = technicalRef
+			}
+			if work[0].EarliestActiveRootRef != active {
+				t.Fatal("logical work did not distinguish its active execution from earlier history")
+			}
 		}
 		var reused *entity.Run
 		testWorkMessageLeaseReadback(t, ctx, service, owner, worker, *independent, claims[0], func() map[string]any {

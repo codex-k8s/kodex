@@ -17,6 +17,9 @@ import { readWithRetry } from "@/shared/api/read-retry";
 import { assertRunOwner } from "./run-owner";
 
 const chatReadDelays = [0, 1_000, 2_000] as const;
+// Один корень требует граф, журнал и отдельные проверки прав на вложения.
+// Число сообщений в нём может быть любым.
+export const chatHistoryPageSize = 4;
 
 export interface ChatExecutionHistory {
   run: Run;
@@ -77,6 +80,7 @@ export async function readLogicalChat(
   signal: AbortSignal,
   previous?: LogicalChatSnapshot,
   unchanged?: (entry: ChatExecutionHistory) => boolean,
+  depth = chatHistoryPageSize,
 ): Promise<LogicalChatSnapshot> {
   assertRunOwner(anchor, organizationRef);
   const { data } = await readWithRetry(
@@ -101,6 +105,9 @@ export async function readLogicalChat(
     work.projectRef !== anchor.projectRef ||
     !work.executionRootRefs.includes(anchor.rootRunRef) ||
     !work.executionRootRefs.includes(work.rootRunRef) ||
+    work.executionRootRefs.at(-1) !== work.latestRunRef ||
+    (work.earliestActiveRootRef &&
+      !work.executionRootRefs.includes(work.earliestActiveRootRef)) ||
     new Set(work.executionRootRefs).size !== work.executionRootRefs.length ||
     new Set(work.sessions.map((session) => session.sessionRef)).size !==
       work.sessions.length
@@ -118,6 +125,23 @@ export async function readLogicalChat(
   // историю уже завершённых исполнений. Состав работы всегда берём с сервера.
   const active = ["QUEUED", "CANCELLING", "WAITING_HUMAN", "RUNNING"].includes(
     work.state,
+  );
+  // Не теряем прочитанную часть при новой досылке. Если нет точной границы
+  // активных веток, загружаем их все до выбора адресата команд.
+  const roots = work.executionRootRefs;
+  const previousFirst =
+    previous?.work.rootRunRef === work.rootRunRef
+      ? previous.executions[0]?.run.ref
+      : undefined;
+  const first = Math.max(
+    0,
+    Math.min(
+      roots.length - depth,
+      previousFirst && roots.includes(previousFirst)
+        ? roots.indexOf(previousFirst)
+        : roots.length,
+      active ? roots.indexOf(work.earliestActiveRootRef ?? "") : roots.length,
+    ),
   );
   // При завершении повторно проверяем все графы. Последующие сигналы
   // соседних работ не должны запускать ту же проверку на каждый сигнал.
@@ -164,7 +188,7 @@ export async function readLogicalChat(
   // браузера для событий, загрузки вложений и других открытых вкладок.
   const parallelReads = 2;
   for (
-    let offset = 0;
+    let offset = first;
     offset < work.executionRootRefs.length;
     offset += parallelReads
   ) {

@@ -19,7 +19,8 @@ func TestLogicalWorkPageWireBoundary(t *testing.T) {
 	root, continued, project := "run_origin001", "run_continue1", "prj_fixture01"
 	work := &controlplanev1.LogicalWork{
 		RootRunRef: root, LatestRunRef: continued, ProjectRef: project, ExecutionRootRefs: []string{root, continued},
-		Title: "Работа", InitiatorName: "Пользователь", LastUsedAt: at,
+		EarliestActiveRootRef: root,
+		Title:                 "Работа", InitiatorName: "Пользователь", LastUsedAt: at,
 		Target: &controlplanev1.RunTarget{Target: &controlplanev1.RunTarget_WorkflowRef{WorkflowRef: "wfl_fixture01"},
 			DisplayName: "Процесс", TargetVersion: 1},
 		State:  controlplanev1.RunState_RUN_STATE_RUNNING,
@@ -36,9 +37,10 @@ func TestLogicalWorkPageWireBoundary(t *testing.T) {
 	var page struct {
 		Items []json.RawMessage `json:"items"`
 		Works []struct {
-			RootRunRef string `json:"rootRunRef"`
-			Initiator  string `json:"initiatorName"`
-			Target     struct {
+			RootRunRef            string `json:"rootRunRef"`
+			EarliestActiveRootRef string `json:"earliestActiveRootRef"`
+			Initiator             string `json:"initiatorName"`
+			Target                struct {
 				Type        string `json:"type"`
 				DisplayName string `json:"displayName"`
 			} `json:"target"`
@@ -48,6 +50,7 @@ func TestLogicalWorkPageWireBoundary(t *testing.T) {
 	if err := json.Unmarshal(writer.Body.Bytes(), &page); err != nil || writer.Code != http.StatusOK ||
 		page.Total != 1 || page.Items == nil || len(page.Items) != 0 || len(page.Works) != 1 ||
 		page.Works[0].RootRunRef != root || page.Works[0].Initiator != "Пользователь" ||
+		page.Works[0].EarliestActiveRootRef != root ||
 		page.Works[0].Target.Type != "WORKFLOW" || page.Works[0].Target.DisplayName != "Процесс" {
 		t.Fatalf("logical page did not preserve required public fields: status=%d err=%v", writer.Code, err)
 	}
@@ -55,5 +58,20 @@ func TestLogicalWorkPageWireBoundary(t *testing.T) {
 	writeLogicalWorkPage(writer, response, project, "run_foreign01")
 	if writer.Code != http.StatusBadGateway {
 		t.Fatalf("wrong owner alias produced status %d", writer.Code)
+	}
+	for _, invalid := range []string{"", "run_foreign01"} {
+		work.EarliestActiveRootRef = invalid
+		if validLogicalWork(work) {
+			t.Fatal("accepted a missing or foreign active execution")
+		}
+	}
+	work.State = controlplanev1.RunState_RUN_STATE_SUCCEEDED
+	work.EarliestActiveRootRef = continued
+	if validLogicalWork(work) {
+		t.Fatal("accepted an active execution after completion")
+	}
+	work.EarliestActiveRootRef = ""
+	if !validLogicalWork(work) {
+		t.Fatal("rejected a completed work without active executions")
 	}
 }

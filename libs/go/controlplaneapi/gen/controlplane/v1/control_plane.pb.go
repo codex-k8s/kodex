@@ -27416,8 +27416,10 @@ type LogicalWork struct {
 	Source            RunSource              `protobuf:"varint,9,opt,name=source,proto3,enum=controlplane.v1.RunSource" json:"source,omitempty"`
 	LastUsedAt        *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
 	Sessions          []*LogicalWorkSession  `protobuf:"bytes,11,rep,name=sessions,proto3" json:"sessions,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Самый ранний доступный незавершённый корень в порядке execution_root_refs.
+	EarliestActiveRootRef string `protobuf:"bytes,12,opt,name=earliest_active_root_ref,json=earliestActiveRootRef,proto3" json:"earliest_active_root_ref,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *LogicalWork) Reset() {
@@ -27525,6 +27527,13 @@ func (x *LogicalWork) GetSessions() []*LogicalWorkSession {
 		return x.Sessions
 	}
 	return nil
+}
+
+func (x *LogicalWork) GetEarliestActiveRootRef() string {
+	if x != nil {
+		return x.EarliestActiveRootRef
+	}
+	return ""
 }
 
 type LogicalWorkSession struct {
@@ -103868,7 +103877,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\x03R\x05total\x122\n" +
 	"\x05works\x18\x04 \x03(\v2\x1c.controlplane.v1.LogicalWorkR\x05works\x12&\n" +
-	"\x0fmatched_run_ref\x18\x05 \x01(\tR\rmatchedRunRef\"\xfb\x03\n" +
+	"\x0fmatched_run_ref\x18\x05 \x01(\tR\rmatchedRunRef\"\xb4\x04\n" +
 	"\vLogicalWork\x12 \n" +
 	"\froot_run_ref\x18\x01 \x01(\tR\n" +
 	"rootRunRef\x12$\n" +
@@ -103884,7 +103893,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\flast_used_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"lastUsedAt\x12?\n" +
-	"\bsessions\x18\v \x03(\v2#.controlplane.v1.LogicalWorkSessionR\bsessions\"\xcc\x02\n" +
+	"\bsessions\x18\v \x03(\v2#.controlplane.v1.LogicalWorkSessionR\bsessions\x127\n" +
+	"\x18earliest_active_root_ref\x18\f \x01(\tR\x15earliestActiveRootRef\"\xcc\x02\n" +
 	"\x12LogicalWorkSession\x12\x1f\n" +
 	"\vsession_ref\x18\x01 \x01(\tR\n" +
 	"sessionRef\x12\x17\n" +

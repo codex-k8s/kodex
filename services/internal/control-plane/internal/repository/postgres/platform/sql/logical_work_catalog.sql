@@ -102,6 +102,8 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
 ), work_usage AS MATERIALIZED (
     SELECT link.work_id, max(execution.created_at) AS last_used_at,
            array_agg(execution.ref ORDER BY execution.created_at, execution.ref) AS execution_root_refs,
+           (array_agg(execution.ref ORDER BY execution.created_at, execution.ref)
+               FILTER (WHERE execution.state IN ('WAITING_HUMAN','RUNNING','CANCELLING','QUEUED')))[1] AS earliest_active_root_ref,
            (array_agg(execution.ref ORDER BY execution.created_at DESC, execution.ref DESC))[1] AS latest_run_ref,
            CASE
                WHEN bool_or(execution.state = 'WAITING_HUMAN') THEN 'WAITING_HUMAN'
@@ -118,7 +120,7 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
            origin.target_ref, origin.source, initiator.display_name AS initiator_name,
            COALESCE(agent.name, workflow.name, origin.target_ref) AS target_name,
            COALESCE(workflow_version.version_number::bigint, agent.version, workflow.version, 1) AS target_version,
-           usage.last_used_at, usage.latest_run_ref, usage.execution_root_refs, usage.state
+           usage.last_used_at, usage.latest_run_ref, usage.execution_root_refs, usage.earliest_active_root_ref, usage.state
     FROM work_usage usage
     JOIN visible_runs origin ON origin.id = usage.work_id
     JOIN control_plane.subjects initiator ON initiator.id = origin.initiated_by
@@ -203,6 +205,7 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
 SELECT (SELECT count(*) FROM matching), COALESCE(
     jsonb_agg(jsonb_build_object(
         'rootRunRef', page.ref, 'latestRunRef', page.latest_run_ref, 'executionRootRefs', page.execution_root_refs,
+        'earliestActiveRootRef', COALESCE(page.earliest_active_root_ref, ''),
         'projectRef', page.project_ref, 'title', page.title, 'state', page.state, 'source', page.source,
         'initiatorName', page.initiator_name, 'lastUsedAt', page.last_used_at,
         'target', jsonb_build_object('type', page.target_type, 'ref', page.target_ref,

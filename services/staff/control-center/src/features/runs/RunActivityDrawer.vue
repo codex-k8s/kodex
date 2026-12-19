@@ -50,6 +50,9 @@ const props = withDefaults(
     workMessages?: WorkMessage[];
     commandBusy?: boolean;
     hideHistory?: boolean;
+    earlierRoot?: string;
+    historyBusy?: boolean;
+    historyFailed?: boolean;
     launchNotice?: RunChatNotice;
     externalSessionFilter?: boolean;
   }>(),
@@ -64,6 +67,7 @@ const props = withDefaults(
 );
 const contextField = `run-activity-context-${useId()}`;
 const emit = defineEmits<{
+  loadEarlier: [];
   download: [artifact: Artifact];
   selectSession: [nodeRef: string | undefined];
   readingPosition: [position: RunChatReadingPosition];
@@ -361,6 +365,10 @@ watch(
       :key="selectedNodeRef"
       class="run-activity-drawer__body"
       :items="filteredItems"
+      :earlier-root="earlierRoot"
+      :history-busy="historyBusy"
+      :history-failed="historyFailed"
+      @load-earlier="emit('loadEarlier')"
       :launch-notice="launchNotice"
       :active-item-id="activeItemId"
       :debug="debug"

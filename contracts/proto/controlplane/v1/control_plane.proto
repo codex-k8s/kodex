@@ -3101,6 +3101,8 @@ message LogicalWork {
   RunSource source = 9;
   google.protobuf.Timestamp last_used_at = 10;
   repeated LogicalWorkSession sessions = 11;
+  // Самый ранний доступный незавершённый корень в порядке execution_root_refs.
+  string earliest_active_root_ref = 12;
 }
 message LogicalWorkSession {
   string session_ref = 1;

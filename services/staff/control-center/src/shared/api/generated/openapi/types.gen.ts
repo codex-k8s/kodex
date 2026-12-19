@@ -4242,7 +4242,14 @@ export type RunPage = {
 export type LogicalWork = {
     rootRunRef: OpaqueRef;
     latestRunRef: OpaqueRef;
+    /**
+     * Доступные исполнения от первого к последнему в порядке создания и идентификатора.
+     */
     executionRootRefs: Array<OpaqueRef>;
+    /**
+     * Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
+     */
+    earliestActiveRootRef?: OpaqueRef;
     projectRef?: OpaqueRef;
     title: string;
     state: LogicalWorkRunState;

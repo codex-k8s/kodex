@@ -360,11 +360,7 @@ const artifactRefs = computed(
   () =>
     new Set(
       run.value && graph.value
-        ? runArtifactReferences(
-            run.value,
-            graph.value,
-            logicalChat.value?.executions,
-          )
+        ? visibleArtifactRefs(run.value, graph.value)
         : [],
     ),
 );
@@ -490,6 +486,8 @@ const {
   problem: logicalChatProblem,
   loading: logicalChatLoading,
   key: logicalChatKey,
+  earlierRoot,
+  loadEarlier,
   refreshAfterContinuation,
   refresh: refreshLogicalChat,
 } = useLogicalRunChat(() => {
@@ -520,14 +518,15 @@ const relatedExecutions = computed(
         : undefined,
     })) ?? [],
 );
-const mainChatExecution = computed(() =>
-  relatedExecutions.value.find(
-    (execution) => execution.run.ref === run.value?.rootRunRef,
-  ),
+const mainChatExecution = computed(
+  () =>
+    relatedExecutions.value.find(
+      (execution) => execution.run.ref === run.value?.rootRunRef,
+    ) ?? relatedExecutions.value[0],
 );
 const otherChatExecutions = computed(() =>
   relatedExecutions.value.filter(
-    (execution) => execution.run.ref !== run.value?.rootRunRef,
+    (execution) => execution !== mainChatExecution.value,
   ),
 );
 const activityRuns = computed(() => Object.values(platform.runs));
@@ -1993,16 +1992,24 @@ const refreshKey = computed(() => {
   return authoritativeRunRefreshKey(run.value, platform.events[rootRef] ?? {});
 });
 
+function visibleArtifactRefs(snapshot: Run, snapshotGraph: RunGraph) {
+  const history = logicalChat.value;
+  const first = history?.executions[0];
+  if (
+    first &&
+    history.work.projectRef === snapshot.projectRef &&
+    history.work.executionRootRefs.includes(snapshot.rootRunRef)
+  )
+    return runArtifactReferences(first.run, first.graph, history.executions);
+  return runArtifactReferences(snapshot, snapshotGraph);
+}
+
 async function hydrateSnapshotArtifacts(
   snapshot: Run,
   snapshotGraph: RunGraph,
   missingOnly = false,
 ): Promise<void> {
-  const refs = runArtifactReferences(
-    snapshot,
-    snapshotGraph,
-    logicalChat.value?.executions,
-  ).filter((ref) => {
+  const refs = visibleArtifactRefs(snapshot, snapshotGraph).filter((ref) => {
     const cached = platform.artifacts[ref];
     return !missingOnly || !cached || !hydratedArtifacts.has(cached);
   });
@@ -3005,6 +3012,10 @@ onBeforeUnmount(() => {
             :nodes="activityNodes"
             :events="activityEvents"
             :other-executions="otherChatExecutions"
+            :earlier-root="earlierRoot"
+            :history-busy="logicalChatLoading"
+            :history-failed="Boolean(logicalChatProblem)"
+            @load-earlier="loadEarlier"
             :work-sessions="logicalChat?.work.sessions"
             :label-session="recipientLabel"
             :external-session-filter="fullChat"
@@ -3018,7 +3029,9 @@ onBeforeUnmount(() => {
             @reading-position="readingPosition = $event"
             :artifacts="artifactList"
             :initiator-summary="
-              safeRuntimeText((mainChatExecution?.run ?? run).inputSummary)
+              mainChatExecution && mainChatExecution.run.ref !== run.rootRunRef
+                ? mainChatExecution.initiatorSummary
+                : safeRuntimeText((mainChatExecution?.run ?? run).inputSummary)
             "
             :selection="selectedChatSessionRef"
             :hide-history="

@@ -92,6 +92,9 @@ const props = withDefaults(
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
     initialReadingId?: string;
+    earlierRoot?: string;
+    historyBusy?: boolean;
+    historyFailed?: boolean;
     commandBusy?: boolean;
     recipientScope?: string;
     labelRecipient?: (
@@ -102,6 +105,7 @@ const props = withDefaults(
   { embedded: false, groupTools: true, closedExecutionKeys: () => [] },
 );
 const emit = defineEmits<{
+  loadEarlier: [];
   download: [artifact: Artifact];
   readingPosition: [position: RunChatReadingPosition];
   cancelMessage: [message: WorkMessage];
@@ -1106,6 +1110,14 @@ function time(value: string): string {
       v-if="debug"
       ref="inputInspector"
       :items="props.items"
+    />
+    <ScrollLoader
+      v-if="earlierRoot && !sections[0]?.hidden"
+      :cursor="earlierRoot"
+      :root="scrollRoot"
+      :busy="historyBusy"
+      :failed="historyFailed"
+      @load="emit('loadEarlier')"
     />
     <template
       v-for="(section, sectionIndex) in sections"

@@ -20045,7 +20045,12 @@ components:
         executionRootRefs:
           type: array
           minItems: 1
+          description: Доступные исполнения от первого к последнему в порядке создания и идентификатора.
           items: { $ref: "#/components/schemas/OpaqueRef" }
+        earliestActiveRootRef:
+          description: Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
+          allOf:
+            - { $ref: "#/components/schemas/OpaqueRef" }
         projectRef: { $ref: "#/components/schemas/OpaqueRef" }
         title: { type: string }
         state: { $ref: "#/components/schemas/LogicalWorkRunState" }

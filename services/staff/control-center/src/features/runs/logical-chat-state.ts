@@ -6,6 +6,7 @@ import type { Run } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import {
+  chatHistoryPageSize,
   readChatEvents,
   readLogicalChat,
   type LogicalChatSnapshot,
@@ -45,6 +46,21 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   let permissionsChanged = false;
   let disposed = false;
   const readers = new Map<string, () => void>();
+  let historyDepth = chatHistoryPageSize;
+  const earlierRoot = computed(() => {
+    const current = snapshot.value;
+    if (!current) return;
+    return current.work.executionRootRefs[
+      current.work.executionRootRefs.length - current.executions.length - 1
+    ];
+  });
+
+  function loadEarlier() {
+    if (!snapshot.value || !earlierRoot.value || loading.value) return;
+    historyDepth = snapshot.value.executions.length + chatHistoryPageSize;
+    fullRead = true;
+    return refresh(true);
+  }
 
   async function refresh(onlyScheduled = false): Promise<void> {
     if (!onlyScheduled) {
@@ -127,8 +143,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
               );
             }
           : undefined,
+        historyDepth,
       );
-      if (current()) snapshot.value = readback;
+      if (current()) {
+        historyDepth = Math.max(historyDepth, readback.executions.length);
+        snapshot.value = readback;
+      }
     } catch (error) {
       if (!current()) return;
       if (renew) permissionsChanged = true;
@@ -204,6 +224,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     key,
     () => {
       cancelReads();
+      historyDepth = chatHistoryPageSize;
       snapshot.value = undefined;
       problem.value = undefined;
       loading.value = false;
@@ -340,5 +361,14 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     fullRead = true;
     return refresh(true);
   }
-  return { snapshot, problem, loading, key, refresh, refreshAfterContinuation };
+  return {
+    snapshot,
+    problem,
+    loading,
+    key,
+    refresh,
+    refreshAfterContinuation,
+    earlierRoot,
+    loadEarlier,
+  };
 }

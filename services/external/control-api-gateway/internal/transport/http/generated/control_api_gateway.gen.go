@@ -17610,6 +17610,10 @@ type KubernetesToolViewState string
 
 // LogicalWork defines model for LogicalWork.
 type LogicalWork struct {
+	// EarliestActiveRootRef Первый незавершённый запуск из executionRootRefs. Отсутствует после завершения всех доступных исполнений.
+	EarliestActiveRootRef *OpaqueRef `json:"earliestActiveRootRef,omitempty"`
+
+	// ExecutionRootRefs Доступные исполнения от первого к последнему в порядке создания и идентификатора.
 	ExecutionRootRefs []OpaqueRef          `json:"executionRootRefs"`
 	InitiatorName     string               `json:"initiatorName"`
 	LastUsedAt        time.Time            `json:"lastUsedAt"`
