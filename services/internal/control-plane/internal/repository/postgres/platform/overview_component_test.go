@@ -114,6 +114,9 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 	assertCatalogParity := func(actor value.Principal, project string) platformrepo.Overview {
 		t.Helper()
 		result := overview(actor, project)
+		if project == "" {
+			assertProjectReadParity(t, ctx, r, actor, result.ProjectCount, a.Ref, b.Ref)
+		}
 		agents, next, err := service.ListAgents(ctx, actor, query.Filter{ProjectRef: project, Page: query.Page{Size: 100}})
 		if err != nil || next != "" || int(result.AgentCount) != len(agents) {
 			t.Fatal("overview agent count differs from canonical SQL plus Go access evaluation")
@@ -213,5 +216,46 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 	}
 	if result := assertCatalogParity(owner, ""); result.ProjectCount != 1 || result.AgentCount != 22 {
 		t.Fatal("organization overview counted trashed project resources")
+	}
+}
+
+// assertProjectReadParity verifies that the overview, first catalog page and exact reads agree
+// with the assistant's full project projection for every project in this two-project fixture.
+// assertProjectReadParity сверяет обзор, первую страницу каталога и точечное чтение с полной
+// проекцией помощника для каждого проекта в тестовой организации из двух проектов.
+func assertProjectReadParity(t *testing.T, ctx context.Context, r *Repository, actor value.Principal, total int32, refs ...string) {
+	t.Helper()
+	actor, err := r.ResolvePrincipal(ctx, actor)
+	if err != nil {
+		t.Fatal("resolve project parity principal")
+	}
+	items, cursor, _, err := r.ListProjects(ctx, actor, query.Filter{Page: query.Page{Size: 100}})
+	if err != nil || cursor != "" || int(total) != len(items) {
+		t.Fatalf("project catalog differs from overview: failed=%t more=%t total=%d items=%d", err != nil, cursor != "", total, len(items))
+	}
+	listed := make(map[string]bool)
+	for _, item := range items {
+		listed[item.Ref] = true
+	}
+	for _, ref := range refs {
+		item, readErr := r.GetProject(ctx, actor, ref)
+		current, tx, err := r.beginScopedSnapshotRead(ctx, actor)
+		if err != nil {
+			t.Fatal("resolve project parity fixture scope")
+		}
+		projection, projectionErr := r.resolveAssistantContext(ctx, tx, current, entity.AssistantContextDescriptor{EntityKind: "PROJECT", EntityRef: ref}, "")
+		if err := tx.Rollback(ctx); err != nil {
+			t.Fatal("close project parity snapshot")
+		}
+		if errors.Is(projectionErr, errs.ErrNotFound) {
+			if listed[ref] || !errors.Is(readErr, errs.ErrNotFound) {
+				t.Fatal("project visibility exceeded assistant context scope")
+			}
+			continue
+		}
+		if projectionErr != nil || readErr != nil || !listed[ref] || item.Ref != ref ||
+			projection.EntityVersion == nil || *projection.EntityVersion != item.Version {
+			t.Fatal("visible project differs from assistant context")
+		}
 	}
 }
