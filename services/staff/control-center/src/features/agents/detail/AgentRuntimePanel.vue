@@ -704,7 +704,7 @@ onBeforeUnmount(reset);
             "
           />
         </div>
-        <div class="runtime-panel__selectors">
+        <div v-if="canEdit" class="runtime-panel__selectors">
           <label class="field">
             <span>{{ $t("agents.provider") }}</span>
             <AsyncEntityPicker
@@ -830,6 +830,24 @@ onBeforeUnmount(reset);
           </label>
         </div>
         <dl class="runtime-panel__summary">
+          <template v-if="!canEdit">
+            <div>
+              <dt>{{ $t("agents.provider") }}</dt>
+              <dd>{{ selectedProvider || $t("common.noData") }}</dd>
+            </div>
+            <div>
+              <dt>{{ $t("agents.model") }}</dt>
+              <dd>{{ form.model || $t("common.noData") }}</dd>
+            </div>
+            <div>
+              <dt>{{ copy.runtime.profile }}</dt>
+              <dd>{{ selectedRuntime?.name || $t("common.noData") }}</dd>
+            </div>
+            <div v-if="selectedEffort">
+              <dt>{{ $t("runtimeOverlay.effort") }}</dt>
+              <dd>{{ selectedEffort }}</dd>
+            </div>
+          </template>
           <div>
             <dt>
               {{
@@ -898,7 +916,7 @@ onBeforeUnmount(reset);
             {{ $t("providers.personalTitle") }}
           </RouterLink>
         </section>
-        <section v-else class="runtime-panel__account-capability">
+        <section v-else-if="canEdit" class="runtime-panel__account-capability">
           <div class="runtime-panel__account-heading">
             <div>
               <strong>{{ $t("runtime.accounts") }}</strong>
@@ -946,7 +964,7 @@ onBeforeUnmount(reset);
           />
         </section>
         <section
-          v-if="form.providerPolicyMode === 'FIXED' && (canEdit || alternative)"
+          v-if="form.providerPolicyMode === 'FIXED' && canEdit"
           class="runtime-panel__account-capability"
         >
           <div class="runtime-panel__account-heading">
@@ -1047,6 +1065,7 @@ onBeforeUnmount(reset);
           <StatusBadge :state="overlayDirty ? 'DRAFT' : overlayState" />
         </div>
         <OverlayExecutionPreferences
+          v-if="canEdit"
           :content="overlayContent"
           :published-content="view.publishedOverlay.content"
           :schema="view.overlaySchema"

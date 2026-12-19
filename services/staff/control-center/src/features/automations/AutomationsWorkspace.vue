@@ -844,7 +844,9 @@ onBeforeUnmount(() => {
         state === 'CURRENT'
       "
       :empty-title="$t('automations.emptyTitle')"
-      :empty-text="$t('automations.emptyText')"
+      :empty-text="
+        $t(canCreate ? 'automations.emptyText' : 'automations.emptyReadOnly')
+      "
       @retry="loadList(true)"
     >
       <section

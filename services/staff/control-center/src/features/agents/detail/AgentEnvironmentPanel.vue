@@ -552,7 +552,7 @@ onBeforeUnmount(() => {
         </section>
       </article>
 
-      <article class="environment-catalog panel">
+      <article v-if="canEdit" class="environment-catalog panel">
         <div class="environment-catalog__head">
           <div>
             <h2>{{ copy.environment.catalog }}</h2>
