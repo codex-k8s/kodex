@@ -1343,12 +1343,16 @@ async function resumeAssistantSecretForm(): Promise<void> {
   const draftRef = route.query.assistantSecretDraftRef;
   const resuming =
     typeof draftRef === "string" && /^[-_A-Za-z0-9]{8,128}$/.test(draftRef);
-  if (!canCreateSecret.value || (!creating && !resuming)) return;
+  const project = props.projectRef;
+  const stillAllowed = () =>
+    canCreateSecret.value &&
+    route.params.projectRef === project &&
+    props.projectRef === project;
+  if (!stillAllowed() || (!creating && !resuming)) return;
   secretResumePending = true;
   try {
     await show();
-    if (!canCreateSecret.value || route.params.projectRef !== props.projectRef)
-      return;
+    if (!stillAllowed()) return;
     secretInitialDraftRef.value = resuming ? draftRef : undefined;
     secretSuggestion.value = creating
       ? consumeRuntimeSecretReauthSuggestion(window.sessionStorage, {
