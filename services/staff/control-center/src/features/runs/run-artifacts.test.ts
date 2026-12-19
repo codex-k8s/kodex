@@ -1,8 +1,56 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { AppProblem } from "@/shared/api/problem";
 import type { Run, RunGraph } from "@/shared/api/generated/openapi/types.gen";
 import { hydrateRunArtifacts, runArtifactReferences } from "./run-artifacts";
 
 describe("точные файлы снимка запуска", () => {
+  it("дожидается Retry-After и повторяет только чтение недоступного файла", async () => {
+    vi.useFakeTimers();
+    try {
+      const read = vi
+        .fn<(ref: string) => Promise<void>>()
+        .mockRejectedValueOnce(
+          new AppProblem({
+            kind: "unavailable",
+            code: "RATE_LIMITED",
+            status: 429,
+            retryable: true,
+            retryAfterSeconds: 1,
+          }),
+        )
+        .mockResolvedValue(undefined);
+      const result = hydrateRunArtifacts(
+        ["art_limited", "art_ready"],
+        read,
+        new AbortController().signal,
+      );
+      const finished = expect(result).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.runAllTimersAsync();
+      await finished;
+      expect(read.mock.calls).toEqual([
+        ["art_limited"],
+        ["art_ready"],
+        ["art_limited"],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("не повторяет чтение после отзыва прав", async () => {
+    const problem = new AppProblem({
+      kind: "forbidden",
+      status: 403,
+      code: "FORBIDDEN",
+      retryable: false,
+    });
+    const read = vi.fn().mockRejectedValue(problem);
+    await expect(
+      hydrateRunArtifacts(["art_closed"], read, new AbortController().signal),
+    ).rejects.toBe(problem);
+    expect(read).toHaveBeenCalledOnce();
+  });
   it("объединяет ссылки корня и дочерних узлов без дубликатов", () => {
     expect(
       runArtifactReferences(

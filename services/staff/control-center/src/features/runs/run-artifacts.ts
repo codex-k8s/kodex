@@ -1,4 +1,5 @@
 import type { ChatExecutionHistory } from "./logical-chat";
+import { readWithRetry } from "@/shared/api/read-retry";
 import type { Run, RunGraph } from "@/shared/api/generated/openapi/types.gen";
 
 export function runArtifactReferences(
@@ -44,7 +45,7 @@ export async function hydrateRunArtifacts(
     while (cursor < refs.length) {
       signal.throwIfAborted();
       const ref = refs[cursor++];
-      if (ref) await read(ref);
+      if (ref) await readWithRetry(() => read(ref), [0, 1000, 2000], signal);
       signal.throwIfAborted();
     }
   }
