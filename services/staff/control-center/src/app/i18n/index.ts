@@ -2419,18 +2419,20 @@ const ru = {
       FULL_PUBLIC: "Публичные · чтение и запись",
     },
     webAccessModeHelp: {
-      NONE: "Публичный HTTPS-транспорт среды выключен.",
+      NONE: "Чтение сайтов и скачивание из интернета выключены.",
       ALLOWLIST_READ_ONLY:
-        "Для указанных доменов можно выбрать непустой набор из GET, HEAD и OPTIONS.",
+        "Только HTTPS на порту 443. Для каждого домена выберите хотя бы один метод из GET, HEAD и OPTIONS.",
       ALLOWLIST_FULL:
-        "Для указанных доменов можно выбрать непустой набор из GET, HEAD, OPTIONS, POST, PUT, PATCH и DELETE.",
+        "Только HTTPS на порту 443. Для каждого домена выберите методы чтения или записи. Запись через прокси требует программы с таким доступом.",
       PUBLIC_READ_ONLY:
-        "Сотрудник может читать публичные сайты. Для чтения разрешены GET, HEAD и OPTIONS.",
+        "Разрешены GET, HEAD и OPTIONS. Для чтения доступны HTTPS на порту 443 и HTTP на порту 80.",
       FULL_PUBLIC:
-        "Дополнительно разрешены POST, PUT, PATCH и DELETE для программ с доступом через управляемый прокси.",
+        "Для чтения доступны HTTPS на порту 443 и HTTP на порту 80. Программы с доступом к управляемому прокси могут также отправлять POST, PUT, PATCH и DELETE по HTTPS.",
     },
     webAccessToolBoundary:
-      "Подключения MCP используют свои разрешения. Для сотрудника доступен read_public_web при разрешённом GET, скачивание требует права создания файла. HTTP без шифрования доступен только в публичных режимах. Закрытые адреса недоступны.",
+      "Эта настройка не открывает сеть командам в рабочей папке. Интеграции MCP используют свои разрешения. Закрытые адреса недоступны.",
+    webAccessReadBoundary:
+      "Инструменты чтения и скачивания используют только GET. Для скачивания также нужно право создавать файлы.",
     managedWebRead: {
       title: "Управляемое веб-чтение",
       configured: "Условия настроены",
@@ -8784,17 +8786,20 @@ const en = {
       FULL_PUBLIC: "Public sites · read and write",
     },
     webAccessModeHelp: {
-      NONE: "Public HTTPS transport is disabled for this environment.",
+      NONE: "Reading and downloading from public websites is disabled.",
       ALLOWLIST_READ_ONLY:
-        "Choose any non-empty subset of GET, HEAD and OPTIONS for the listed domains.",
+        "HTTPS on port 443 only. Select at least one of GET, HEAD and OPTIONS per domain.",
       ALLOWLIST_FULL:
-        "Choose any non-empty subset of GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE for the listed domains.",
-      PUBLIC_READ_ONLY: "Public sites may be read with GET, HEAD and OPTIONS.",
+        "HTTPS on port 443 only. Select read or write methods per domain. Writes require a program with access to the managed proxy.",
+      PUBLIC_READ_ONLY:
+        "GET, HEAD and OPTIONS are allowed. Reading supports HTTPS on port 443 and HTTP on port 80.",
       FULL_PUBLIC:
-        "Also permits POST, PUT, PATCH and DELETE for programs connected to the managed proxy.",
+        "Reading supports HTTPS on port 443 and HTTP on port 80. Programs with managed proxy access can also use POST, PUT, PATCH and DELETE over HTTPS.",
     },
     webAccessToolBoundary:
-      "MCP connections have separate permissions. Employees can use read_public_web for permitted GET requests. Downloads require file creation rights. Plain HTTP is only available in public modes. Private addresses are blocked.",
+      "This setting does not grant network access to workspace commands. MCP integrations have separate permissions. Private addresses are blocked.",
+    webAccessReadBoundary:
+      "The read and download tools use GET only. Downloads also require permission to create files.",
     managedWebRead: {
       title: "Managed web reading",
       configured: "Requirements configured",

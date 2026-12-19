@@ -829,10 +829,13 @@ function changeWebRule(index: number, event: Event): void {
             </option>
           </select>
         </label>
-        <p class="secondary-text">
-          {{ $t(`runtime.webAccessModeHelp.${policy.webAccess.mode}`) }}
-          {{ $t("runtime.webAccessToolBoundary") }}
-        </p>
+        <div class="secondary-text">
+          <p>{{ $t(`runtime.webAccessModeHelp.${policy.webAccess.mode}`) }}</p>
+          <p v-if="policy.webAccess.mode !== 'NONE'">
+            {{ $t("runtime.webAccessReadBoundary") }}
+          </p>
+          <p>{{ $t("runtime.webAccessToolBoundary") }}</p>
+        </div>
         <label
           v-if="
             policy.webAccess.mode === 'PUBLIC_READ_ONLY' ||
@@ -853,7 +856,10 @@ function changeWebRule(index: number, event: Event): void {
           />
           <small>{{ $t("runtime.exclusionsHelp") }}</small>
         </label>
-        <template v-if="policy.webAccess.mode.startsWith('ALLOWLIST')">
+        <div
+          v-if="policy.webAccess.mode.startsWith('ALLOWLIST')"
+          class="web-rule-list"
+        >
           <article
             v-for="(rule, index) in policy.webAccess.rules"
             :key="index"
@@ -914,7 +920,7 @@ function changeWebRule(index: number, event: Event): void {
             <Plus :size="15" aria-hidden="true" />
             {{ $t("runtime.addWebAccessRule") }}
           </button>
-        </template>
+        </div>
       </div>
       <details class="required-connections">
         <summary>
@@ -1087,13 +1093,18 @@ function changeWebRule(index: number, event: Event): void {
 .web-access-editor {
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  container: web-access / inline-size;
   display: grid;
   gap: 10px;
   padding: 13px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+}
+.web-rule-list {
+  container: web-access / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 .web-rule-row {
   display: grid;
