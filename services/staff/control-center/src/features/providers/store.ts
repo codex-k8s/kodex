@@ -152,6 +152,16 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         if (!this.query) this.restoreSnapshot();
         else this.resumeDeviceAuthorizationPolling();
       },
+      async openCatalog(accountPageSize: number, definitionPageSize: number) {
+        if (personal) this.$reset();
+        else {
+          this.restoreSnapshot();
+          if (this.snapshotReady || this.catalogUnavailable) return;
+        }
+        // Если поток ещё не подключился, используем то же чтение, что для
+        // поиска. Оно не подтверждает полномочия для публикации профиля.
+        await this.load("", accountPageSize, definitionPageSize);
+      },
       restoreSnapshot(): void {
         this.cancelPages();
         this.query = "";

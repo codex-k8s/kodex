@@ -106,6 +106,46 @@ describe("providers store", () => {
     expect(store.busyRefs).toEqual([]);
   });
 
+  it("открывает пустую выдачу без соединения и не включает допуск по снимку", async () => {
+    api.loadProviderAccounts.mockResolvedValueOnce({
+      items: [],
+      nextPageToken: "",
+      nextActions: ["CREATE_CONNECTION"],
+    });
+    const store = useProvidersStore();
+    await store.openCatalog(32, 7);
+    expect(api.loadProviderAccounts).toHaveBeenCalledOnce();
+    expect(api.loadProviderAccounts.mock.calls[0]?.[5]).toBe(32);
+    expect(api.loadProviderDefinitions.mock.calls[0]?.[3]).toBe(7);
+    expect(store.loading).toBe(false);
+    expect(store.problem).toBeUndefined();
+    expect(store.snapshotReady).toBe(false);
+    expect(store.accounts).toEqual([]);
+  });
+
+  it("снимок, пришедший во время чтения, отменяет запоздалый ответ", async () => {
+    const read = deferred<ProviderAccountPage>();
+    api.loadProviderAccounts.mockReturnValueOnce(read.promise);
+    const store = useProvidersStore();
+    const pending = store.openCatalog(15, 8);
+    expect(store.loading).toBe(true);
+    store.applySnapshot([account({ version: 3 })], "", [], []);
+    read.resolve({ items: [account()], nextPageToken: "", nextActions: [] });
+    await pending;
+    await store.openCatalog(15, 8);
+    expect(api.loadProviderAccounts).toHaveBeenCalledOnce();
+    expect(store.accounts[0]?.version).toBe(3);
+    expect(store.snapshotReady).toBe(true);
+  });
+
+  it("не повторяет чтение явно недоступного каталога", async () => {
+    const store = useProvidersStore();
+    store.applyUnavailableCatalog();
+    await store.openCatalog(15, 8);
+    expect(api.loadProviderAccounts).not.toHaveBeenCalled();
+    expect(store.catalogUnavailable).toBe(true);
+  });
+
   it("не позволяет устаревшему поиску перезаписать новый", async () => {
     const first = deferred<ProviderAccountPage>();
     const second = deferred<ProviderAccountPage>();

@@ -497,14 +497,7 @@ function dismissRegistrationPublication(): void {
 }
 
 const accountListLoading = computed(
-  () =>
-    !accounts.value.length &&
-    (loading.value ||
-      (!props.personal &&
-        !snapshotReady.value &&
-        !store.catalogUnavailable &&
-        !store.query &&
-        !problem?.value)),
+  () => !accounts.value.length && loading.value,
 );
 const hasAuthorizedApiKeyAccount = computed(() =>
   accounts.value.some(
@@ -948,10 +941,7 @@ async function copyUserCode(): Promise<void> {
 }
 
 onMounted(() => {
-  if (props.personal) {
-    store.$reset();
-    void reload();
-  } else store.restoreSnapshot();
+  void store.openCatalog(accountsPageSize.value, definitionsPageSize.value);
 });
 watch(accounts, (items) => {
   if (settingsAccount.value) {
