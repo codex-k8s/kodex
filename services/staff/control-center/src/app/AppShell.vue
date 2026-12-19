@@ -1270,7 +1270,17 @@ onBeforeUnmount(() => {
         </ol>
       </nav>
       <OnboardingReturn v-if="route.name !== 'onboarding'" />
-      <RouterView />
+      <p
+        v-if="
+          (route.name === 'runtime-environment-new' ||
+            route.name === 'runtime-environment') &&
+          !project?.nextActions.includes('EDIT')
+        "
+        role="status"
+      >
+        {{ $t("common.forbidden") }}
+      </p>
+      <RouterView v-else />
       <AssistantWorkspace
         launcher-target="#assistant-launcher-slot"
         :context="assistantContext.descriptor"

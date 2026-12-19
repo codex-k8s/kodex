@@ -18,6 +18,8 @@ vi.mock("@/features/session/store", () => ({
   }),
 }));
 
+import { usePlatformStore } from "@/features/platform/store";
+import type { Project } from "@/shared/api/generated/openapi/types.gen";
 import RuntimeSecretsWorkspace from "./RuntimeSecretsWorkspace.vue";
 import { useRuntimeSecretsStore } from "./store";
 
@@ -84,6 +86,13 @@ describe("RuntimeSecretsWorkspace", () => {
       }),
     );
 
+    const platform = usePlatformStore(pinia);
+    platform.projects.project_sales = {
+      ref: "project_sales",
+      nextActions: ["EDIT"],
+    } as Project;
+    expect(await renderToString(app)).not.toContain("Создать секрет");
+    platform.projects.project_sales.nextActions = ["CREATE_SECRET"];
     const html = await renderToString(app);
     expect(html).toContain("CRM_TOKEN");
     expect(html).toContain("entity-icon--secret");

@@ -607,7 +607,11 @@ describe("AssistantWorkspace layout", () => {
       template.indexOf('<footer class="assistant-composer">'),
       template.indexOf("</footer>"),
     );
-    expect(composer).toContain('v-if="projectRef"');
+    expect(composer).toContain('v-if="canCreateSecret"');
+    expect(source).toContain(
+      'platform.projects[props.projectRef]?.nextActions.includes("CREATE_SECRET")',
+    );
+    expect(source).toContain("if (!canCreateSecret.value) return;");
     expect(composer).toContain('@click="openPlainSecretForm"');
     expect(composer).toContain(`:aria-label="$t('assistant.openSecretForm')"`);
     expect(composer).toContain(`:title="$t('assistant.openSecretForm')"`);

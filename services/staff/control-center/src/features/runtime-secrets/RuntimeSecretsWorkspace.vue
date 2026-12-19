@@ -66,10 +66,22 @@ const router = useRouter();
 const searchId = useId();
 const session = useSessionStore();
 const { locale } = useI18n();
-const canCreate = computed(
+const canCreate = computed(() =>
+  props.organizationScope
+    ? ["OWNER", "ADMINISTRATOR"].includes(
+        platform.bootstrap?.platformRole ?? "",
+      )
+    : Boolean(
+        props.projectRef &&
+        platform.projects[props.projectRef]?.nextActions.includes(
+          "CREATE_SECRET",
+        ),
+      ),
+);
+const canResume = computed(
   () =>
-    !props.organizationScope ||
-    ["OWNER", "ADMINISTRATOR"].includes(platform.bootstrap?.platformRole ?? ""),
+    canCreate.value ||
+    store.items.some((item) => serverAllowsSecretAction(item, "ROTATE")),
 );
 function canRuntimeSecretAction(
   secret: RuntimeSecret,
@@ -165,14 +177,21 @@ function prepareMutation(): void {
   store.clearMutationProblem();
 }
 
+watch(canCreate, (allowed) => {
+  if (allowed) return;
+  createOpen.value = false;
+  createSuggestion.value = undefined;
+});
+
 function openCreate(): void {
+  if (!canCreate.value) return;
   prepareMutation();
   createSuggestion.value = undefined;
   createOpen.value = true;
 }
 
 function resumeCreateAfterReauthentication(): void {
-  if (route.query.secretCreateAfterReauth !== "1") return;
+  if (!canCreate.value || route.query.secretCreateAfterReauth !== "1") return;
   createSuggestion.value = consumeRuntimeSecretReauthSuggestion(
     window.sessionStorage,
     { projectRef: resourceScope.value },
@@ -328,7 +347,7 @@ onBeforeUnmount(() => {
           $t("runtimeSecrets.shown", { count: store.items.length })
         }}</span>
         <button
-          v-if="initialDraftRef"
+          v-if="initialDraftRef && canResume"
           class="button"
           :disabled="createOpen || Boolean(rotateTarget)"
           @click="resumeOpen = true"
@@ -572,7 +591,7 @@ onBeforeUnmount(() => {
     @plan-prepared="planPrepared"
   />
   <RuntimeSecretDraftDialog
-    v-if="resumeOpen && initialDraftRef"
+    v-if="resumeOpen && initialDraftRef && canResume"
     :key="JSON.stringify([initialDraftRef, initialPlanRef])"
     :project-ref="resourceScope"
     :initial-draft-ref="initialDraftRef"

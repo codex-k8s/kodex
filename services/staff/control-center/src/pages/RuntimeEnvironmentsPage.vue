@@ -51,6 +51,9 @@ const runtime = useRuntimeStore();
 const platform = usePlatformStore();
 const searchId = useId();
 const projectRef = computed(() => String(route.params.projectRef));
+const canManage = computed(() =>
+  platform.projects[projectRef.value]?.nextActions.includes("EDIT"),
+);
 const query = ref("");
 const items = ref<RuntimeEnvironmentSet[]>([]);
 const rowGroups = computed(() => measuredListPages(items.value));
@@ -377,6 +380,7 @@ function clickRow(
   else toggleInspector(environmentRef);
 }
 function openEditor(environmentRef: string): void {
+  if (!canManage.value) return;
   void router.push(
     `/projects/${encodeURIComponent(projectRef.value)}/environments/${encodeURIComponent(environmentRef)}`,
   );
@@ -401,6 +405,7 @@ onBeforeUnmount(() => {
   <PageFrame :title="$t('runtime.environmentsTitle')">
     <template #actions>
       <RouterLink
+        v-if="canManage"
         class="button button--primary"
         :to="`/projects/${encodeURIComponent(projectRef)}/environments/new`"
       >
@@ -536,6 +541,7 @@ onBeforeUnmount(() => {
                 <td>
                   <div class="environment-row-actions" data-row-actions>
                     <RouterLink
+                      v-if="canManage"
                       class="icon-button"
                       :title="$t('runtime.openEditor')"
                       :aria-label="$t('runtime.openEditor')"
@@ -826,6 +832,7 @@ onBeforeUnmount(() => {
             <p v-else>{{ $t("common.empty") }}</p>
           </section>
           <RouterLink
+            v-if="canManage"
             class="button button--primary"
             :to="`/projects/${encodeURIComponent(projectRef)}/environments/${encodeURIComponent(selected.ref)}`"
           >
