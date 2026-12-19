@@ -24,10 +24,20 @@ const failureMessages = new Map([
     ],
   ],
   [
+    "PUBLIC_WEB_TEXT_TOO_LARGE",
+    [
+      "Ответ больше 32 КиБ. Если разрешена загрузка файлов, сотрудник может сохранить страницу в рабочую папку.",
+      "Response exceeds 32 KiB. If downloads are allowed, the agent can save the page to the workspace.",
+    ],
+  ],
+  [
     "PUBLIC_WEB_UNAVAILABLE",
     ["Не удалось прочитать страницу.", "Could not read the page."],
   ],
 ]);
+export function publicWebError(code: string, ru: boolean) {
+  return failureMessages.get(code)?.[ru ? 0 : 1];
+}
 export function publicActivityAddress(raw: unknown) {
   if (
     typeof raw !== "string" ||
@@ -76,7 +86,7 @@ export function webReadDetails(call: RunToolCall, locale: string) {
     );
   const output =
     call.state === "FAILED"
-      ? failureMessages.get(call.safeResult)?.[ru ? 0 : 1]
+      ? publicWebError(call.safeResult, ru)
       : call.state === "SUCCEEDED" && match && Number(match[2]) <= 32768
         ? String(match[1]) +
           " · " +

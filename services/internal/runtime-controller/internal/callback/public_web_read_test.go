@@ -111,7 +111,6 @@ func TestFollowPublicWebReadBoundsRedirectChain(t *testing.T) {
 // TestPublicWebTextRejectsUnsupportedResponse проверяет предел декодированных байтов и допустимый текстовый формат.
 func TestPublicWebTextRejectsUnsupportedResponse(t *testing.T) {
 	tests := []struct{ name, mediaType, body string }{
-		{"oversize", "text/plain", strings.Repeat("x", publicWebReadBytes+1)},
 		{"unsupported type", "application/octet-stream", "synthetic"},
 		{"unsupported charset", "text/html; charset=iso-8859-1", "synthetic"},
 		{"invalid encoding", "text/plain", string([]byte{0xff})},
@@ -126,6 +125,15 @@ func TestPublicWebTextRejectsUnsupportedResponse(t *testing.T) {
 				t.Fatalf("unexpected content result: %v", err)
 			}
 		})
+	}
+	for _, length := range []int64{-1, publicWebReadBytes + 1} {
+		response := testWebResponse(nil, http.StatusOK, "text/html", strings.Repeat("x", publicWebReadBytes+1), "")
+		response.ContentLength = length
+		result, err := readPublicWebText(response)
+		if !errors.Is(err, errPublicWebSize) || result.Content != "" ||
+			safeToolCallResult(runtimecontract.PublicWebReadTool, result, err) != "PUBLIC_WEB_TEXT_TOO_LARGE" {
+			t.Fatalf("unexpected oversize result: %v", err)
+		}
 	}
 	if safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{Content: "private response"}, nil) != "" ||
 		safeToolCallResult(runtimecontract.PublicWebReadTool, publicWebText{}, errPublicWebDenied) != "PUBLIC_WEB_DENIED" {

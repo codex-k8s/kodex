@@ -2627,6 +2627,18 @@ it("скрывает недопустимые параметры и произв
     "FAILED",
   );
   expect(html).toContain("Access policy denied this request.");
+  for (const locale of ["ru", "en"]) {
+    const code = "PUBLIC_WEB_TEXT_TOO_LARGE";
+    const oversized = await render(
+      "read_public_web",
+      { method: "GET", userActivity: { error: code } },
+      locale,
+      code,
+      "FAILED",
+    );
+    expect(oversized).toContain(locale === "ru" ? "32 КиБ" : "32 KiB");
+    expect(oversized).not.toContain(code);
+  }
   expect(html).not.toContain("NOT_FOR_OUTPUT");
   const malformed = await render(
     "read_public_web",

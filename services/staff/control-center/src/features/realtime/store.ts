@@ -830,6 +830,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (envelope.streamKind !== "RUN" || typeof envelope.streamRef !== "string")
       return false;
     const runRef = envelope.streamRef;
+    if (envelope.type === "STREAM_PROBLEM") return false;
     const active = activeRuns.get(runRef);
     if (!active) return true;
     if (!hasStreamIdentity(envelope, "RUN", runRef)) return false;
@@ -980,12 +981,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
     )
       return false;
     if (envelope.streamKind === "RUN") {
+      // Начальная подписка может завершиться уже после повторного открытия
+      // того же запуска. Отказ меняет только ожидаемый состав её SESSION_READY.
+      if (envelope.requestRef === session.requestRef)
+        session.resumeRunRefs?.delete(envelope.streamRef);
       const active = activeRuns.get(envelope.streamRef);
       if (!active || envelope.requestRef !== active.requestRef) return true;
       if (envelope.code === "RUN_UNAVAILABLE")
         platform.clearRunReadinessSnapshot(envelope.streamRef);
-      if (envelope.requestRef === session.requestRef)
-        session.resumeRunRefs?.delete(envelope.streamRef);
       state[envelope.streamRef] = {
         state: envelope.retryable ? "recovering" : "offline",
         attempt: state[envelope.streamRef]?.attempt ?? 0,
@@ -1075,7 +1078,9 @@ export const useRealtimeStore = defineStore("realtime", () => {
           if (ref === platformStreamRef)
             return cursor === platformSequence.value;
           return (
-            !activeRuns.has(ref) ||
+            // Снимок прежней подписки не подтверждает готовность новой.
+            // Новая ждёт собственные RUN_GRAPH_SNAPSHOT и RUN_READY.
+            activeRuns.get(ref)?.requestRef !== session.requestRef ||
             platform.hasRunReadinessSnapshot(ref, Number(cursor)) ||
             hasCompleteRunSnapshot(
               platform.graphs[ref],

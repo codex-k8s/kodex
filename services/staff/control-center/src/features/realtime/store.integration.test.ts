@@ -1564,6 +1564,69 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it.each(["ready", "unavailable"])(
+    "отделяет повторное открытие того же чата от старой подписки до SESSION_READY (%s)",
+    async (outcome) => {
+      const store = useRealtimeStore();
+      const ref = "run_realtime01";
+      store.openPlatform();
+      store.openRun(ref);
+      await flushProcessing();
+      const socket = socketAt(0);
+      socket.open();
+      store.closeRun(ref);
+      store.openRun(ref);
+      const current = sent(socket, 2).requestRef;
+      expect(current).not.toBe(requestRef(socket));
+      socket.message({
+        type: "PLATFORM_READY",
+        requestRef: requestRef(socket),
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+        availableKinds: [],
+      });
+      if (outcome === "ready") {
+        socket.message(runSnapshot(socket, ref, 1));
+        socket.message(runEnvelope(socket, ref, { type: "RUN_READY", cursor: 1 }));
+      } else {
+        socket.message(
+          runEnvelope(socket, ref, {
+            type: "STREAM_PROBLEM",
+            code: "RUN_UNAVAILABLE",
+            title: "Снимок недоступен",
+            retryable: true,
+            cursor: 0,
+          }),
+        );
+      }
+      socket.message({
+        type: "SESSION_READY",
+        requestRef: requestRef(socket),
+        streams: [
+          { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 },
+          ...(outcome === "ready"
+            ? [{ streamKind: "RUN", streamRef: ref, cursor: 1 }]
+            : []),
+        ],
+      });
+      await flushProcessing();
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+      expect(store.state[ref]?.state).toBe("recovering");
+      socket.message({ ...runSnapshot(socket, ref, 2), requestRef: current });
+      socket.message(
+        runEnvelope(socket, ref, {
+          type: "RUN_READY",
+          requestRef: current,
+          cursor: 2,
+        }),
+      );
+      await flushProcessing();
+      expect(store.state[ref]?.state).toBe("live");
+      store.closeAll();
+    },
+  );
+
   it("восстанавливает platform cursor и все активные run cursors", async () => {
     const store = useRealtimeStore();
     store.openPlatform();

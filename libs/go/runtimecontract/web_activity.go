@@ -68,7 +68,7 @@ func ValidPublicWebActivity(fields map[string]any, result string) bool {
 		return false
 	}
 	switch result {
-	case "", "PUBLIC_WEB_INPUT_INVALID", "PUBLIC_WEB_DENIED", "PUBLIC_WEB_CONTENT_UNSUPPORTED", "PUBLIC_WEB_UNAVAILABLE":
+	case "", "PUBLIC_WEB_INPUT_INVALID", "PUBLIC_WEB_DENIED", "PUBLIC_WEB_CONTENT_UNSUPPORTED", "PUBLIC_WEB_TEXT_TOO_LARGE", "PUBLIC_WEB_UNAVAILABLE":
 		return true
 	}
 	media, n, ok := strings.Cut(result, " · ")

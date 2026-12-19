@@ -18,6 +18,9 @@ func TestPublicWebActivity(t *testing.T) {
 			t.Fatal("private URL was exposed")
 		}
 	}
+	if !ValidPublicWebActivity(fields, "PUBLIC_WEB_TEXT_TOO_LARGE") {
+		t.Fatal("inline size denial rejected")
+	}
 	if ValidPublicWebActivity(fields, "private response") {
 		t.Fatal("response copied")
 	}

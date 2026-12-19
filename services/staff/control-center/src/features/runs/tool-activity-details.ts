@@ -1,6 +1,10 @@
 import { isRecord } from "@/shared/lib/exact-object";
 import type { RunToolCall } from "@/shared/api/generated/openapi/types.gen";
-import { privateField, publicActivityAddress } from "./public-web-activity";
+import {
+  privateField,
+  publicActivityAddress,
+  publicWebError,
+} from "./public-web-activity";
 import { integrationToolPresentationState } from "./run-activity";
 
 const privateValue =
@@ -414,6 +418,8 @@ function activityError(
   serverMessage: (value: string) => string,
 ) {
   const code = error.replace(/^i18n:/u, "");
+  const webMessage = publicWebError(code, ru);
+  if (webMessage) return webMessage;
   if (/^[A-Z][A-Z_0-9]{2,100}$/u.test(code))
     return serverMessage("i18n:" + code);
   if (
