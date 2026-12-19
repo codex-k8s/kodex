@@ -490,6 +490,7 @@ const {
   problem: logicalChatProblem,
   loading: logicalChatLoading,
   key: logicalChatKey,
+  refreshAfterContinuation,
   refresh: refreshLogicalChat,
 } = useLogicalRunChat(() => {
   const anchor = run.value;
@@ -2169,7 +2170,7 @@ async function continueRun() {
     pendingContinuation.value = { input: "", key: "" };
     if (turn.value.trim() === input.task) turn.value = "";
     composer?.clear();
-    void refreshLogicalChat();
+    void refreshAfterContinuation();
   } catch (error) {
     if (stillSelected()) {
       problem.value = asProblem(error);

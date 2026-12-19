@@ -119,11 +119,23 @@ export async function readLogicalChat(
   const active = ["QUEUED", "CANCELLING", "WAITING_HUMAN", "RUNNING"].includes(
     work.state,
   );
+  // При завершении повторно проверяем все графы. Последующие сигналы
+  // соседних работ не должны запускать ту же проверку на каждый сигнал.
+  // Ручное обновление, возврат, переподключение и отзыв прав по-прежнему
+  // запрашивают всю историю без предиката unchanged.
+  const alreadyChecked =
+    previous?.work.state === work.state &&
+    previous.work.latestRunRef === work.latestRunRef &&
+    previous.work.lastUsedAt === work.lastUsedAt &&
+    previous.work.executionRootRefs.length === work.executionRootRefs.length &&
+    work.executionRootRefs.every(
+      (ref, i) => previous.work.executionRootRefs[i] === ref,
+    );
   const sessionRuns = new Set(work.sessions.map((session) => session.runRef));
   const readExecution = (ref: string) => {
     const entry = cached.get(ref);
     if (
-      active &&
+      (active || alreadyChecked) &&
       entry &&
       unchanged &&
       ref !== work.latestRunRef &&
@@ -148,9 +160,18 @@ export async function readLogicalChat(
       entry,
     );
   };
-  // Запрашиваем ограниченное число физических корней одновременно.
-  for (let offset = 0; offset < work.executionRootRefs.length; offset += 4) {
-    const rootRefs = work.executionRootRefs.slice(offset, offset + 4);
+  // Чтение графа может повлечь чтение журнала. Оставляем место в очереди
+  // браузера для событий, загрузки вложений и других открытых вкладок.
+  const parallelReads = 2;
+  for (
+    let offset = 0;
+    offset < work.executionRootRefs.length;
+    offset += parallelReads
+  ) {
+    const rootRefs = work.executionRootRefs.slice(
+      offset,
+      offset + parallelReads,
+    );
     executions.push(...(await Promise.all(rootRefs.map(readExecution))));
   }
   return { work, executions };

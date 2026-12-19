@@ -334,5 +334,11 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     for (const release of readers.values()) release();
     readers.clear();
   });
-  return { snapshot, problem, loading, key, refresh };
+  // После принятия досылки немедленно читаем новый состав работы. Обновление
+  // не отменяет полную сверку, уже назначенную при изменении прав или связи.
+  function refreshAfterContinuation() {
+    fullRead = true;
+    return refresh(true);
+  }
+  return { snapshot, problem, loading, key, refresh, refreshAfterContinuation };
 }

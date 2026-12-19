@@ -272,6 +272,49 @@ describe("Сверка истории активного чата", () => {
       scope.stop();
     }
   });
+  it("сверяет все графы при завершении один раз, не повторяя чтение истории из-за соседней работы", async () => {
+    const { anchor, chat, scope, page } = openedChat(false, true, true);
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      api.getRunGraph.mockClear();
+      anchor.state = "SUCCEEDED";
+      page.value = [{ ...anchor }];
+      await vi.advanceTimersByTimeAsync(800);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(2);
+      api.getRunGraph.mockClear();
+      page.value = [
+        { ...anchor },
+        { ...anchor, ref: "run_other", rootRunRef: "run_other" },
+      ];
+      await vi.advanceTimersByTimeAsync(800);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      expect(api.getRunGraph).toHaveBeenCalledWith(
+        expect.objectContaining({ path: { runRef: anchor.ref } }),
+      );
+      await chat.refresh();
+      expect(api.getRunGraph).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+    }
+  });
+  it("при отправке продолжения сразу читает состав работы и текущий граф, сохраняя полную сверку при возврате", async () => {
+    const { anchor, chat, scope } = openedChat(false, true, true);
+    try {
+      await vi.advanceTimersByTimeAsync(1);
+      api.getRunGraph.mockClear();
+      await chat.refreshAfterContinuation();
+      expect(api.listRuns).toHaveBeenCalledTimes(2);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      expect(api.getRunGraph).toHaveBeenCalledWith(
+        expect.objectContaining({ path: { runRef: anchor.ref } }),
+      );
+      window.dispatchEvent(new Event("focus"));
+      await chat.refreshAfterContinuation();
+      expect(api.getRunGraph).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+    }
+  });
   it("обновляет этап рабочей папки без изменения версии запуска и курсора графа", async () => {
     const { anchor, chat, scope, page } = openedChat(false, true);
     try {
