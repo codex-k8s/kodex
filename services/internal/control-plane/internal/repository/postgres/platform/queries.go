@@ -1270,6 +1270,8 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 	if filter.TargetType != "" || filter.TargetRef != "" {
 		return nil, 0, "", errs.ErrInvalid
 	}
+	// Все строки одной страницы читаются в одной транзакции с неизменными полномочиями.
+	var page continuationPage
 	return authorizedCatalogWithTotal(ctx, repository, scope, "RUN", filter,
 		func(ctx context.Context, tx pgx.Tx, cursor string, limit int32) ([]entity.Run, error) {
 			cursorAt, cursorRef, err := parseRunCatalogPosition(cursor)
@@ -1293,14 +1295,27 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 			}
 			defer rows.Close()
 			var items []entity.Run
+			page = continuationPage{pumps: make(map[string]bool)}
+			sessions := make(map[string]string)
+			var refs []string
 			for rows.Next() {
-				item, err := scanRun(rows, true)
+				var id string
+				var pump bool
+				item, err := scanRunWithPrefix(rows, true, &id, &pump)
 				if err != nil {
 					return nil, err
 				}
 				items = append(items, item)
+				if continuationTerminal(item.State) {
+					sessions[item.SessionRef] = id
+					page.pumps[item.Ref] = pump
+					refs = append(refs, item.Ref)
+				}
 			}
-			return items, rows.Err()
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+			return items, page.read(ctx, tx, scope, sessions, refs)
 		}, func(item entity.Run) entity.AccessScope {
 			return entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "RUN", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
 		}, func(tx pgx.Tx, item *entity.Run, allowed func(string) bool) error {
@@ -1308,7 +1323,7 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 				return err
 			}
 			item.NextActions = runActions(item.State, allowed("run.cancel") || allowed("run.cancel.own"), false)
-			if err := repository.applyContinuationAction(ctx, tx, scope, item); err != nil {
+			if err := repository.projectContinuationAction(ctx, tx, scope, item, &page); err != nil {
 				return err
 			}
 			return projectArtifactResults(ctx, tx, scope, &command.Result{Run: item})

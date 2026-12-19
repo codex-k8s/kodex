@@ -82,35 +82,130 @@ func (repository *Repository) applyContinuationEventAction(ctx context.Context, 
 // После ошибки сотрудника нужны подтверждённый checkpoint и отсутствие невыясненных внешних действий.
 // Ошибка инфраструктуры возвращается вызывающему. Подсказка сама не даёт разрешения выполнить ход.
 func (repository *Repository) applyContinuationAction(ctx context.Context, runner queryRunner, current scope, run *entity.Run) error {
+	return repository.projectContinuationAction(ctx, runner, current, run, nil)
+}
+
+// continuationTerminal selects the states that require an authoritative session check.
+// continuationTerminal выбирает состояния, в которых нужна проверка сессии у владельца.
+func continuationTerminal(state string) bool {
+	return state == "SUCCEEDED" || state == "FAILED" || state == "CANCELLED"
+}
+
+// continuationPage holds one actor's read-only data inside one repeatable-read batch.
+// Session status is shared, but delivery, retry and workflow input belong to individual runs.
+// continuationPage хранит данные одного пользователя в рамках одного пакета и снимка транзакции.
+// Сессия бывает общей, доставка, повтор и ввод процесса относятся к конкретному запуску.
+type continuationPage struct {
+	pumps      map[string]bool
+	admissions map[string]sessionAdmission
+	candidates map[string]resumableSessionCandidate
+	cache      continuationValidationCache
+}
+
+// read verifies unique session identities and selects individually eligible runs in one batch.
+// read проверяет уникальные сессии и одной выборкой получает подходящие запуски.
+func (page *continuationPage) read(ctx context.Context, tx pgx.Tx, current scope, sessions map[string]string, refs []string) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(sessions))
+	for _, id := range sessions {
+		ids = append(ids, id)
+	}
+	states, err := readSessionAdmissions(ctx, tx, current.organizationID, ids, "")
+	if err != nil {
+		return err
+	}
+	page.admissions = states
+	page.cache = continuationValidationCache{targets: make(map[string]continuationTargetSnapshot), catalogs: make(map[string]error)}
+	page.candidates, err = readContinuationCandidates(ctx, tx, current, refs)
+	return err
+}
+
+// readContinuationCandidates checks current access, checkpoint and turn state for every requested run.
+// readContinuationCandidates проверяет права, контрольную точку и состояние ходов по каждому запуску.
+func readContinuationCandidates(ctx context.Context, tx pgx.Tx, current scope, refs []string) (map[string]resumableSessionCandidate, error) {
+	rows, err := tx.Query(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "actor_id": current.actorID,
+		"authority_project_id": current.authorityProjectID, "run_refs": refs, "native_version": runtimecontract.OpenCodeVersion,
+	})
+	if err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	defer rows.Close()
+	items := make(map[string]resumableSessionCandidate, len(refs))
+	for rows.Next() {
+		var item resumableSessionCandidate
+		if err := rows.Scan(&item.RunRef, &item.Version, &item.SessionID, &item.SessionRef, &item.ProjectID, &item.ProjectRef, &item.TargetType, &item.TargetRef, &item.AccountRef, &item.InputJSON); err != nil {
+			return nil, errs.ErrUnavailable
+		}
+		if _, duplicate := items[item.RunRef]; duplicate {
+			return nil, errs.ErrUnavailable
+		}
+		items[item.RunRef] = item
+	}
+	if rows.Err() != nil {
+		return nil, errs.ErrUnavailable
+	}
+	return items, nil
+}
+
+// projectContinuationAction applies the same checks to single reads and list rows, retaining
+// the run-specific delivery flag even for multiple turns in the same session.
+// projectContinuationAction одинаково проверяет одиночное чтение и строки списка, сохраняя
+// признак доставки конкретного запуска даже при нескольких ходах одной сессии.
+func (repository *Repository) projectContinuationAction(ctx context.Context, runner queryRunner, current scope, run *entity.Run, page *continuationPage) error {
 	if run == nil {
 		return nil
 	}
 	run.NextActions = slices.DeleteFunc(run.NextActions, func(action string) bool { return action == "ADD_TURN" || action == "RETRY" })
-	if run.State != "SUCCEEDED" && run.State != "FAILED" && run.State != "CANCELLED" {
+	if !continuationTerminal(run.State) {
 		return nil
 	}
 	tx, ok := runner.(pgx.Tx)
 	if !ok {
 		return errs.ErrUnavailable
 	}
-	allowed, err := repository.projectSessionAdmission(ctx, tx, current, run)
+	var admission sessionAdmission
+	var cache *continuationValidationCache
+	var candidates map[string]resumableSessionCandidate
+	if page == nil {
+		state, err := readSessionAdmission(ctx, tx, current.organizationID, "", run.Ref)
+		if err != nil {
+			return err
+		}
+		admission = state
+	} else {
+		state, found := page.admissions[run.SessionRef]
+		pump, known := page.pumps[run.Ref]
+		if !found || !known {
+			return errs.ErrUnavailable
+		}
+		admission = state
+		admission.pump = pump
+		cache = &page.cache
+		candidates = page.candidates
+	}
+	allowed, err := repository.projectSessionAdmission(ctx, tx, current, run, admission, cache)
 	if err != nil || !allowed || run.State == "CANCELLED" {
 		return err
 	}
-	var item resumableSessionCandidate
-	err = tx.QueryRow(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "actor_id": current.actorID,
-		"authority_project_id": current.authorityProjectID, "run_ref": run.Ref, "native_version": runtimecontract.OpenCodeVersion,
-	}).Scan(&item.RunRef, &item.Version, &item.SessionID, &item.SessionRef, &item.ProjectID, &item.ProjectRef, &item.TargetType, &item.TargetRef, &item.AccountRef, &item.InputJSON)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if page == nil {
+		candidates, err = readContinuationCandidates(ctx, tx, current, []string{run.Ref})
+		if err != nil {
+			return err
+		}
+	}
+	item, found := candidates[run.Ref]
+	if !found {
 		return nil
 	}
-	if err != nil {
+	if item.SessionRef != admission.sessionRef {
 		return errs.ErrUnavailable
 	}
 	readBlocker := run.SessionReadiness != nil && run.SessionReadiness.SessionRef == item.SessionRef &&
 		run.SessionReadiness.Reason == "NO_SESSION_BLOCKER"
-	if err := repository.validateContinuationSnapshot(ctx, tx, current, item, readBlocker); err != nil {
+	if err := repository.validateContinuationWithTargetSnapshot(ctx, tx, current, item, repository.continuationTarget(ctx, tx, current, item, cache, readBlocker), cache); err != nil {
 		if readBlocker && errors.Is(err, continuationDefaultRoleImageStale) {
 			run.SessionReadiness.Reason = "DEFAULT_ROLE_IMAGE_STALE"
 		}
@@ -364,34 +459,22 @@ func (repository *Repository) validatePreparedContinuationSnapshot(ctx context.C
 	return repository.validateContinuationCatalogCandidate(ctx, tx, current, candidate.Configuration, candidate.Overlay, selected, cache)
 }
 
-// validateContinuationSnapshot Checks current target authorization/runtime readiness and pinned
-// session catalog compatibility without a cache. It performs read-side eligibility only; command
-// locking, admission and turn creation remain with the command path.
-// validateContinuationSnapshot Без кэша проверяет текущие полномочия и готовность runtime цели,
-// совместимость закреплённого каталога сессии. Выполняет только проверку чтения; блокировки,
-// допуск и создание turn принадлежат командному пути.
-func (repository *Repository) validateContinuationSnapshot(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, readBlocker bool) error {
-	return repository.validateContinuationSnapshotCached(ctx, tx, current, candidate, nil, readBlocker)
-}
-
-// validateContinuationSnapshotCached Reuses or reads a target snapshot keyed by project ID, target
-// type and reference within the caller-owned cache, then validates this candidate against it.
-// Cache lifetime must remain inside the same transaction and authority scope.
-// validateContinuationSnapshotCached Повторно использует либо читает снимок цели по ID проекта,
-// типу и ссылке из кэша вызывающего, затем проверяет кандидата. Кэш должен оставаться в той же
-// транзакции и области полномочий.
-func (repository *Repository) validateContinuationSnapshotCached(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, cache *continuationValidationCache, readBlocker bool) error {
+// continuationTarget shares only the launch check for an identical target within one actor's
+// transaction. Detailed blocker reads never reuse an abbreviated result.
+// continuationTarget повторно использует проверку той же цели в транзакции одного пользователя.
+// Для подробного объяснения отказа нельзя брать сокращённый результат.
+func (repository *Repository) continuationTarget(ctx context.Context, tx pgx.Tx, current scope, candidate resumableSessionCandidate, cache *continuationValidationCache, readBlocker bool) continuationTargetSnapshot {
 	targetKey := candidate.ProjectID + "\x00" + candidate.TargetType + "\x00" + candidate.TargetRef
-	if cache != nil {
+	if cache != nil && !readBlocker {
 		if snapshot, ok := cache.targets[targetKey]; ok {
-			return repository.validateContinuationWithTargetSnapshot(ctx, tx, current, candidate, snapshot, cache)
+			return snapshot
 		}
 	}
 	snapshot := repository.readContinuationTargetSnapshot(ctx, tx, current, candidate, readBlocker)
-	if cache != nil {
+	if cache != nil && !readBlocker {
 		cache.targets[targetKey] = snapshot
 	}
-	return repository.validateContinuationWithTargetSnapshot(ctx, tx, current, candidate, snapshot, cache)
+	return snapshot
 }
 
 // validateContinuationWithTargetSnapshot Propagates a failed target snapshot, validates inherited

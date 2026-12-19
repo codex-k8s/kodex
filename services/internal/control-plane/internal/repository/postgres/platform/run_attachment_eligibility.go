@@ -115,11 +115,9 @@ func (repository *Repository) GetRunAttachmentEligibility(ctx context.Context, p
 			result.Reason = runAttachmentSessionUnavailable
 		}
 		if result.Reason == "" {
-			var candidate resumableSessionCandidate
-			if err := tx.QueryRow(ctx, queryResumableSessionGet, pgx.StrictNamedArgs{
-				"organization_id": current.organizationID, "actor_id": current.actorID,
-				"authority_project_id": current.authorityProjectID, "run_ref": runRef, "native_version": runtimecontract.OpenCodeVersion,
-			}).Scan(&candidate.RunRef, &candidate.Version, &candidate.SessionID, &candidate.SessionRef, &candidate.ProjectID, &candidate.ProjectRef, &candidate.TargetType, &candidate.TargetRef, &candidate.AccountRef, &candidate.InputJSON); err != nil {
+			candidates, err := readContinuationCandidates(ctx, tx, current, []string{runRef})
+			candidate, found := candidates[runRef]
+			if err != nil || !found || candidate.SessionRef != run.SessionRef {
 				return result, errs.ErrUnavailable
 			}
 			binding, err := readSessionModelCatalog(ctx, tx, current.organizationID, candidate.SessionID, candidate.AccountRef)

@@ -90,6 +90,29 @@ func testResumableSessionPagination(t *testing.T, ctx context.Context, repositor
 		t.Fatalf("continue pagination Session: %v", err)
 	}
 	complete("resumable-pagination-second")
+	// Два хода одной сессии и независимая сессия той же цели на одной странице.
+	checkCatalog := func(actor value.Principal) {
+		t.Helper()
+		items, _, _, err := service.ListRuns(ctx, actor, query.Filter{ProjectRef: original.ProjectRef, Query: "Verify immutable provider account affinity.", Page: query.Page{Size: 50}})
+		if err != nil {
+			t.Fatalf("read catalog page: %v", err)
+		}
+		seen := map[string]bool{}
+		for _, row := range items {
+			detail, err := service.GetRun(ctx, actor, row.Ref)
+			if err != nil || seen[row.Ref] || row.SessionRef != detail.SessionRef ||
+				containsString(row.NextActions, "ADD_TURN") != containsString(detail.NextActions, "ADD_TURN") ||
+				containsString(row.NextActions, "RETRY") != containsString(detail.NextActions, "RETRY") {
+				t.Fatalf("inconsistent action for run %s: %v", row.Ref, err)
+			}
+			seen[row.Ref] = true
+		}
+		if !seen[created.Run.Ref] || !seen[continued.Run.Ref] || !seen[original.Ref] {
+			t.Fatal("catalog lost one of the visible turns")
+		}
+	}
+	checkCatalog(owner)
+	checkCatalog(reader)
 	filter := query.Filter{ProjectRef: original.ProjectRef, Query: "Verify immutable provider account affinity.", ResumableSessionsOnly: true, Page: query.Page{Size: 1}}
 	filter.TargetType, filter.TargetRef = original.Target.Type, original.Target.Ref
 	first, total, cursor, err := service.ListRuns(ctx, owner, filter)
@@ -125,6 +148,7 @@ func testResumableSessionPagination(t *testing.T, ctx context.Context, repositor
 	}
 	filter.TargetType, filter.TargetRef = original.Target.Type, original.Target.Ref
 	closeSession()
+	checkCatalog(owner)
 	if _, _, _, err := service.ListRuns(ctx, owner, filter); !errors.Is(err, domainerrs.ErrVersionMismatch) {
 		t.Fatalf("terminal Session did not invalidate cursor: %v", err)
 	}

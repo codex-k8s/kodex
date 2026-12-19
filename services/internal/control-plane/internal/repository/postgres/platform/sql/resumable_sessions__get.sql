@@ -1,11 +1,11 @@
--- name: resumable_sessions__get :one
+-- name: resumable_sessions__get :many
 SELECT run.ref, run.version, session.id::text, session.ref, project.id::text, project.ref,
        session.target_type, session.target_ref, account.ref, run.input
 FROM control_plane.runs run
 JOIN control_plane.sessions session ON session.id = run.session_id
 JOIN control_plane.projects project ON project.id = session.project_id
 JOIN control_plane.provider_accounts account ON account.id = session.provider_account_id
-WHERE run.organization_id = @organization_id::uuid AND run.ref = @run_ref
+WHERE run.organization_id = @organization_id::uuid AND run.ref = ANY(@run_refs::text[])
   AND session.state = 'ACTIVE'
   AND NOT control_plane.session_workspace_snapshot_failed(session.organization_id, session.project_id, session.id)
   AND (

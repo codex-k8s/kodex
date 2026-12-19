@@ -120,11 +120,7 @@ func (state sessionAdmission) check() error {
 // rights. Native storage errors retain priority over blockers on a live session.
 // projectSessionAdmission выводит повтор из текущих прав на запуск цели. Ошибки хранения истории
 // имеют приоритет перед препятствиями для продолжения доступной сессии.
-func (repository *Repository) projectSessionAdmission(ctx context.Context, tx pgx.Tx, current scope, run *entity.Run) (bool, error) {
-	admission, err := readSessionAdmission(ctx, tx, current.organizationID, "", run.Ref)
-	if err != nil {
-		return false, err
-	}
+func (repository *Repository) projectSessionAdmission(ctx context.Context, tx pgx.Tx, current scope, run *entity.Run, admission sessionAdmission, cache *continuationValidationCache) (bool, error) {
 	if read := run.SessionReadiness; read != nil && read.SessionRef == admission.sessionRef && read.Reason == "NO_SESSION_BLOCKER" {
 		switch {
 		case admission.writerBlocked:
@@ -144,7 +140,7 @@ func (repository *Repository) projectSessionAdmission(ctx context.Context, tx pg
 			candidate := resumableSessionCandidate{ProjectID: admission.projectID, ProjectRef: run.ProjectRef, TargetType: run.Target.Type, TargetRef: run.Target.Ref}
 			read := run.SessionReadiness
 			canReport := read != nil && read.SessionRef == admission.sessionRef && read.Reason == "NO_SESSION_BLOCKER"
-			err = repository.readContinuationTargetSnapshot(ctx, tx, current, candidate, canReport).err
+			err = repository.continuationTarget(ctx, tx, current, candidate, cache, canReport).err
 			if canReport && errors.Is(err, continuationDefaultRoleImageStale) {
 				read.Reason = runtimeDefaultImageStale
 			}
