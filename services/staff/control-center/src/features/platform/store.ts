@@ -2386,8 +2386,16 @@ export const usePlatformStore = defineStore("platform", () => {
 
   async function updateAssistantInstructions(
     value: string,
+    draft: Pick<SystemAssistant, "ref" | "version">,
   ): Promise<SystemAssistant> {
-    if (!assistant.value) throw new Error("System assistant is unavailable");
+    const opened = assistant.value;
+    if (!opened || draft.ref !== opened.ref)
+      throw new AppProblem({
+        status: 409,
+        code: "VERSION_CONFLICT",
+        retryable: false,
+        kind: "conflict",
+      });
     const result = await mutate(
       (headers) =>
         updateSystemAssistantOwnerInstructions({
@@ -2395,9 +2403,13 @@ export const usePlatformStore = defineStore("platform", () => {
           headers: versionedHeaders(headers),
           signal: requestSignal(),
         }),
-      assistant.value.version,
+      draft.version,
     );
-    assistant.value = result.data;
+    if (
+      assistant.value?.ref === result.data.ref &&
+      assistant.value.version <= result.data.version
+    )
+      assistant.value = result.data;
     return result.data;
   }
 

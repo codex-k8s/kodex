@@ -29,6 +29,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 
 const listProjectsMock = vi.hoisted(() => vi.fn());
+const updateOwnerInstructionsMock = vi.hoisted(() => vi.fn());
 const updateProjectMock = vi.hoisted(() =>
   vi.fn<
     typeof import("@/shared/api/generated/openapi/sdk.gen").updateProject
@@ -101,6 +102,7 @@ vi.mock("@/shared/api/generated/openapi/sdk.gen", async (importOriginal) => ({
   >()),
   listProjects: listProjectsMock,
   updateProject: updateProjectMock,
+  updateSystemAssistantOwnerInstructions: updateOwnerInstructionsMock,
   getOverview: getOverviewMock,
   getAdministration: getAdministrationMock,
   listOwnerGates: listOwnerGatesMock,
@@ -433,6 +435,33 @@ describe("platform store", () => {
     expect(store.administration.maintenance).toBeUndefined();
   });
 
+  it("сохраняет дополнение к версии, открытой в редакторе, и не откатывает более новую проекцию", async () => {
+    vi.stubGlobal("document", {
+      cookie: `__Host-kodex-csrf=${"a".repeat(43)}`,
+    });
+    const store = usePlatformStore();
+    const draft = { ref: "ast_fixture", version: 3 };
+    const newest = { ...draft, version: 5, ownerInstructions: "Новее" };
+    store.assistant = newest as SystemAssistant;
+    updateOwnerInstructionsMock.mockResolvedValueOnce({
+      data: { ...draft, version: 4, ownerInstructions: "Изменено" },
+      response: new Response(null, { status: 200 }),
+    });
+
+    await store.updateAssistantInstructions("Изменено", draft);
+    expect(updateOwnerInstructionsMock.mock.calls[0]?.[0]).toMatchObject({
+      headers: { "If-Match": '"3"' },
+    });
+    expect(store.assistant).toEqual(newest);
+    await expect(
+      store.updateAssistantInstructions("Изменено", {
+        ...draft,
+        ref: "ast_other",
+      }),
+    ).rejects.toMatchObject({ kind: "conflict" });
+    expect(updateOwnerInstructionsMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["current", "newer", "removed"] as const)(
     "подтверждает метаданные проекта, сохраняя актуальную проекцию (%s)",
     async (projectionState) => {
@@ -674,6 +703,7 @@ describe("platform store", () => {
     } as BootstrapState;
     listProjectsMock.mockReset();
     updateProjectMock.mockReset();
+    updateOwnerInstructionsMock.mockReset();
     getOverviewMock.mockReset();
     getAdministrationMock.mockReset();
     listOwnerGatesMock.mockReset().mockResolvedValue({

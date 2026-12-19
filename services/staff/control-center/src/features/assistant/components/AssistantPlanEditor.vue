@@ -5,6 +5,11 @@ import {
 } from "@/features/runtime/resource-scope";
 import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catalog-api";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
+import OwnerInstructionBudget from "./OwnerInstructionBudget.vue";
+import {
+  ownerInstructionBytes,
+  ownerInstructionLimit,
+} from "../owner-instructions";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -934,7 +939,8 @@ const friendlyInputsReady = computed(() =>
         (operation.value.type !== "CREATE_INSTRUCTION_DRAFT" ||
           fieldValue(operation, "instructions").trim().length >= 20) &&
         (operation.value.type !== "UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS" ||
-          fieldValue(operation, "instructions").length <= 20000) &&
+          ownerInstructionBytes(fieldValue(operation, "instructions")) <=
+            ownerInstructionLimit) &&
         (operation.value.type !== "BIND_AGENT_RUNTIME_ENVIRONMENT" ||
           bindingFormValidity.value[operation.value.ref] === true) &&
         ((operation.value.type !== "CREATE_SCHEDULE" &&
@@ -2958,6 +2964,11 @@ function validationProblemLabel(problem: string): string {
                   :disabled="!editable"
                   @update:model-value="
                     updateOperationParameter(operation, 'instructions', $event)
+                  "
+                />
+                <OwnerInstructionBudget
+                  :bytes="
+                    ownerInstructionBytes(fieldValue(operation, 'instructions'))
                   "
                 />
                 <p class="assistant-plan-friendly__hint">

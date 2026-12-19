@@ -5121,9 +5121,12 @@ const ru = {
     adapters: "Необязательные адаптеры",
     incidents: "Диагностика",
     nextStep: "Следующий шаг",
-    ownerInstructions: "Дополнение владельца к системным инструкциям",
+    ownerInstructions: "Дополнительные инструкции системного помощника",
+    instructionBudget: "Объём текста в UTF-8 · {bytes} из {limit} байт",
+    instructionOverflow:
+      "Сократите текст на {bytes} байт. Кириллица и эмодзи занимают несколько байт на символ.",
     corePromptProtected:
-      "Core prompt поставляется платформой и не может быть заменён.",
+      "Эти инструкции дополняют базовые инструкции системного помощника Kodex. Шаблоны сотрудников настраиваются отдельно в их карточках.",
     noIncidents: "Активных инцидентов нет.",
     fileLimits: {
       title: "Лимиты файлов",
@@ -11297,9 +11300,12 @@ const en = {
     adapters: "Optional adapters",
     incidents: "Diagnostics",
     nextStep: "Next step",
-    ownerInstructions: "Owner extension to system instructions",
+    ownerInstructions: "Additional instructions for the system assistant",
+    instructionBudget: "Text size in UTF-8 · {bytes} of {limit} bytes",
+    instructionOverflow:
+      "Shorten the text by {bytes} bytes. Cyrillic letters and emoji take multiple bytes per character.",
     corePromptProtected:
-      "The core prompt is shipped with the platform and cannot be replaced.",
+      "These instructions supplement the built-in instructions for the Kodex system assistant. Edit employee templates separately in the employee profiles.",
     noIncidents: "No active incidents.",
     fileLimits: {
       title: "File limits",

@@ -7,6 +7,8 @@ import FileLimitsPanel from "@/features/administration/FileLimitsPanel.vue";
 import MaintenancePanel from "@/features/administration/MaintenancePanel.vue";
 import BrandingPanel from "@/features/branding/BrandingPanel.vue";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
+import OwnerInstructionBudget from "@/features/assistant/components/OwnerInstructionBudget.vue";
+import { useOwnerInstructions } from "@/features/assistant/owner-instructions";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import {
@@ -26,7 +28,13 @@ const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const observedReleaseUpdate = ref<ReleaseUpdateStatus | null>();
 let stopReleaseUpdate: (() => void) | undefined;
-const ownerInstructions = ref("");
+const {
+  text: ownerInstructions,
+  bytes,
+  valid,
+  source,
+  reset,
+} = useOwnerInstructions();
 const busy = ref(false);
 const problem = ref<AppProblem>();
 const state = computed(() => platform.administration);
@@ -42,15 +50,26 @@ const currentAssistant = computed(() =>
 );
 async function load(): Promise<void> {
   await platform.loadAdministration();
-  ownerInstructions.value = platform.assistant?.ownerInstructions ?? "";
+  reset(currentAssistant.value);
 }
 
 async function save(): Promise<void> {
-  if (!state.value?.assistant.nextActions.includes("EDIT")) return;
+  if (
+    busy.value ||
+    !source.value ||
+    !valid.value ||
+    !currentAssistant.value?.nextActions.includes("EDIT")
+  )
+    return;
   busy.value = true;
   problem.value = undefined;
   try {
-    await platform.updateAssistantInstructions(ownerInstructions.value);
+    reset(
+      await platform.updateAssistantInstructions(
+        ownerInstructions.value,
+        source.value,
+      ),
+    );
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -144,20 +163,31 @@ onUnmounted(() => stopReleaseUpdate?.());
           />
           <BrandingPanel />
           <section class="panel">
-            <h2>{{ $t("administration.ownerInstructions") }}</h2>
+            <h2 id="system-instruction-heading">
+              {{ $t("administration.ownerInstructions") }}
+            </h2>
             <p>{{ $t("administration.corePromptProtected") }}</p>
             <VoiceTextarea
               v-model="ownerInstructions"
-              maxlength="32768"
-            /><button
-              v-if="state.assistant.nextActions.includes('EDIT')"
+              aria-labelledby="system-instruction-heading"
+              aria-describedby="system-instruction-bytes"
+              :aria-invalid="!!source && !valid"
+              :readonly="!currentAssistant?.nextActions.includes('EDIT')"
+              :disabled="busy || !source"
+            />
+            <div id="system-instruction-bytes">
+              <OwnerInstructionBudget :bytes="bytes" />
+            </div>
+            <button
+              v-if="currentAssistant?.nextActions.includes('EDIT')"
               class="button button--primary"
               type="button"
-              :disabled="busy"
+              :disabled="busy || !valid"
               @click="save"
             >
-              {{ $t("common.save") }}</button
-            ><ProblemNotice v-if="problem" :problem="problem" compact />
+              {{ $t("common.save") }}
+            </button>
+            <ProblemNotice v-if="problem" :problem="problem" compact />
           </section>
           <section class="panel">
             <h2>{{ $t("administration.incidents") }}</h2>

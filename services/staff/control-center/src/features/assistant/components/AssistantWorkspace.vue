@@ -164,6 +164,8 @@ import {
 } from "@/features/assistant/chat-route";
 import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
+import OwnerInstructionBudget from "./OwnerInstructionBudget.vue";
+import { useOwnerInstructions } from "../owner-instructions";
 import { runPath } from "@/shared/routes";
 
 const props = withDefaults(
@@ -500,7 +502,13 @@ watch(
       settingsTab.value = "RUNTIME";
   },
 );
-const assistantInstructions = ref("");
+const {
+  text: assistantInstructions,
+  bytes: instructionBytes,
+  valid: instructionsValid,
+  source: instructionSource,
+  reset: resetInstructions,
+} = useOwnerInstructions();
 const settingsBusy = ref(false);
 const settingsProblem = ref<AppProblem>();
 const projectProfileName = ref("");
@@ -1649,7 +1657,7 @@ async function stopActiveTurn(): Promise<void> {
 }
 
 function openAssistantSettings(): void {
-  assistantInstructions.value = store.assistant?.ownerInstructions ?? "";
+  resetInstructions(store.assistant);
   settingsProblem.value = undefined;
   settingsOpen.value = true;
 }
@@ -1717,14 +1725,22 @@ async function openAssistantTurnRun(runRef: string): Promise<void> {
 
 async function saveAssistantInstructions(): Promise<void> {
   if (store.assistantScope !== "SYSTEM") return;
+  const opened = instructionSource.value;
+  if (!opened || !instructionsValid.value || settingsBusy.value) return;
   if (!store.assistant?.nextActions.includes("EDIT")) return;
   settingsBusy.value = true;
   settingsProblem.value = undefined;
   try {
-    await platform.updateAssistantInstructions(assistantInstructions.value);
+    const saved = await platform.updateAssistantInstructions(
+      assistantInstructions.value,
+      opened,
+    );
+    if (opened !== instructionSource.value) return;
+    resetInstructions(saved);
     if (props.routeScope) loadWorkspace();
     else await store.load(props.context, props.projectRef, false);
   } catch (error) {
+    if (opened !== instructionSource.value) return;
     settingsProblem.value = error instanceof AppProblem ? error : undefined;
     if (!(error instanceof AppProblem)) throw error;
   } finally {
@@ -3751,14 +3767,19 @@ onBeforeUnmount(() => {
             <VoiceTextarea
               v-model="assistantInstructions"
               rows="8"
-              maxlength="32768"
-              :disabled="settingsBusy"
+              :aria-label="$t('administration.ownerInstructions')"
+              :aria-invalid="!!instructionSource && !instructionsValid"
+              :readonly="!store.assistant?.nextActions.includes('EDIT')"
+              :disabled="settingsBusy || !instructionSource"
             />
+            <OwnerInstructionBudget :bytes="instructionBytes" />
             <button
               class="button button--primary"
               type="button"
               :disabled="
-                settingsBusy || !store.assistant?.nextActions.includes('EDIT')
+                settingsBusy ||
+                !instructionsValid ||
+                !store.assistant?.nextActions.includes('EDIT')
               "
               @click="saveAssistantInstructions"
             >
