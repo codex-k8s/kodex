@@ -118,13 +118,28 @@ describe("Измеренные блоки таблиц", () => {
       opened.mockReturnValueOnce({});
       update(false);
       expect(state.height.value).toBe(0);
+      // Раскрытие ветки из другого представления должно вернуть уже
+      // свёрнутый блок до следующего события прокрутки.
+      update(false);
+      expect(state.height.value).toBe(2400);
+      const stale = intersect;
       props.enabled = false;
       await nextTick();
+      expect(state.height.value).toBe(0);
       bounds.mockClear();
       viewport.dispatchEvent(new Event("scroll"));
       expect(bounds).not.toHaveBeenCalled();
       update(false);
       expect(state.height.value).toBe(0);
+      props.enabled = true;
+      await nextTick();
+      expect(intersect).not.toBe(stale);
+      focused.mockReturnValueOnce(true);
+      update(false);
+      expect(focused).toHaveBeenLastCalledWith(":focus-within");
+      expect(state.height.value).toBe(0);
+      update(false);
+      expect(state.height.value).toBe(2400);
     } finally {
       app.unmount();
       vi.unstubAllGlobals();

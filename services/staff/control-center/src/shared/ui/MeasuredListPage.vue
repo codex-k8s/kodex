@@ -7,6 +7,7 @@ import { ref, watch } from "vue";
 // При изменении числа карточек измеряем блок заново без смены его ключа.
 const props = defineProps<{
   enabled: boolean;
+  plain?: boolean;
   columns?: number;
   listSize?: number;
 }>();
@@ -94,7 +95,7 @@ watch(
     />
     <slot v-else />
   </ul>
-  <div v-else ref="element" role="rowgroup">
+  <div v-else ref="element" :role="plain ? undefined : 'rowgroup'">
     <div v-if="height" aria-hidden="true" :style="{ height: `${height}px` }" />
     <slot v-else />
   </div>

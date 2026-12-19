@@ -158,6 +158,7 @@ async function page(
     setRecipients(refs: string[]): void;
     busy: Ref<boolean>;
     canAttachToTurn: Ref<boolean>;
+    historyOnly: Ref<boolean>;
     canRetryTurnAttachments: Ref<boolean>;
     retryAttachmentAccess: Ref<number>;
     selectedContinuationNotificationRefs: Ref<string[]>;
@@ -462,9 +463,13 @@ it.each([
             : `runs.delivery.reasons.${reason}`,
       );
       expect(state.canDeliverWorkMessage.value).toBe(allowed);
+      expect(state.historyOnly.value).toBe(
+        reason === "WORKSPACE_SNAPSHOT_FAILED",
+      );
     });
     expect(state.canAttachDuringWork.value).toBe(false);
     state.turn.value = "Продолжи эту сессию";
+    expect(state.historyOnly.value).toBe(false);
     await state.submitChat();
     expect(send).not.toHaveBeenCalled();
     if (allowed) {
@@ -725,6 +730,7 @@ it.each([true, false])(
       query: { chat: "1", targetRef: "agent_one" },
     });
     expect(state.canAttachToTurn.value).toBe(false);
+    expect(state.historyOnly.value).toBe(false);
     expect(readChatRecipient).toHaveBeenCalledTimes(1);
     await state.continueRun();
     for (const mode of ["STEER", "QUEUE", "INTERRUPT", "RESUME"] as const)

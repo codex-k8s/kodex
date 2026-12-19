@@ -96,6 +96,7 @@ export function useLogicalWorks(
   let currentRequest: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let deferred = false;
+  let cursorPageSize: number | undefined;
 
   function clear(): void {
     deferred = false;
@@ -104,6 +105,7 @@ export function useLogicalWorks(
     items.value = [];
     total.value = undefined;
     nextPageToken.value = undefined;
+    cursorPageSize = undefined;
     ready.value = false;
     problem.value = undefined;
     loading.value = false;
@@ -135,7 +137,12 @@ export function useLogicalWorks(
       const merged = [...(more ? items.value : [])];
       const seen = new Set(merged.map((work) => work.rootRunRef));
       const cursors = new Set<string>();
-      const size = pageSize();
+      // При изменении запуска обновляем уже открытое окно за минимальное
+      // число запросов. Продолжаем курсор с тем же размером, а новый поиск
+      // начинает с исходной порции. Верхняя граница задана в OpenAPI PageSize.
+      const size = more
+        ? (cursorPageSize ?? pageSize())
+        : Math.min(100, Math.max(pageSize(), minimum));
       let cursor = token;
       let expectedTotal: number | undefined;
       do {
@@ -159,6 +166,7 @@ export function useLogicalWorks(
       } while (cursor && merged.length < minimum);
       items.value = merged;
       total.value = expectedTotal;
+      cursorPageSize = cursor ? size : undefined;
       nextPageToken.value = cursor;
       ready.value = true;
     } catch (error) {

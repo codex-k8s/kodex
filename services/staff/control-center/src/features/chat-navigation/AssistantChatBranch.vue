@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import { computed, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ListFilter } from "@lucide/vue";
@@ -217,17 +219,26 @@ watch(
         <option value="ARCHIVED">{{ $t("assistant.trashState") }}</option>
       </select></label
     >
-    <ChatNavRow
-      v-for="item in items"
-      :key="item.ref"
-      :image="imageUrl"
-      :entity-ref="assistantRef"
-      :kind="scope === 'SYSTEM' ? 'kodex' : 'agent'"
-      :title="item.title || $t('assistant.newConversation')"
-      :path="assistantChatPath(scope, projectRef, item.ref)"
-      :extra="dialogDetails(item)"
-      :aria-name="item.title || $t('assistant.newConversation')"
-    />
+    <MeasuredListPage
+      v-for="page in measuredListPages(items)"
+      :key="page.offset"
+      plain
+      :enabled="
+        page.enabled && !page.items.some((item) => item.ref === selectedRef)
+      "
+    >
+      <ChatNavRow
+        v-for="item in page.items"
+        :key="item.ref"
+        :image="imageUrl"
+        :entity-ref="assistantRef"
+        :kind="scope === 'SYSTEM' ? 'kodex' : 'agent'"
+        :title="item.title || $t('assistant.newConversation')"
+        :path="assistantChatPath(scope, projectRef, item.ref)"
+        :extra="dialogDetails(item)"
+        :aria-name="item.title || $t('assistant.newConversation')"
+      />
+    </MeasuredListPage>
     <ProblemNotice
       v-if="problem"
       :problem="problem"

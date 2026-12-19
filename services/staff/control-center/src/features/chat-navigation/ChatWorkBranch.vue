@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 import { logicalWorkPath } from "@/features/workboard/logical-works";
@@ -103,26 +105,38 @@ const group = computed<ChatPinIdentity>(() => ({
       />
     </ChatNavRow>
     <div v-if="open" class="chat-navigation__group">
-      <ChatNavRow
-        v-for="child in sessions"
-        :key="child.key"
-        :title="child.title"
-        :session-number="sessionNumber(child, work.sessions)"
-        :path="logicalWorkPath(work, child.sessionRef, true)"
-        :image="child.image"
-        kind="agent"
-        :entity-ref="child.agentRef"
-        :state="child.state"
-        :unread="child.unread"
-        @open="emit('open', child.key)"
+      <MeasuredListPage
+        v-for="page in measuredListPages(sessions)"
+        :key="page.offset"
+        plain
+        :enabled="
+          page.enabled &&
+          !page.items.some(
+            (child) => child.sessionRef === route.query.sessionRef,
+          )
+        "
       >
-        <ChatPinButton
-          :title="label(child, work.sessions)"
-          :pinned="pinned.has(pinKey(identity(child)))"
-          :disabled="pinDisabled"
-          @toggle="emit('pin', identity(child))"
-        />
-      </ChatNavRow>
+        <ChatNavRow
+          v-for="child in page.items"
+          :key="child.key"
+          :title="child.title"
+          :session-number="sessionNumber(child, work.sessions)"
+          :path="logicalWorkPath(work, child.sessionRef, true)"
+          :image="child.image"
+          kind="agent"
+          :entity-ref="child.agentRef"
+          :state="child.state"
+          :unread="child.unread"
+          @open="emit('open', child.key)"
+        >
+          <ChatPinButton
+            :title="label(child, work.sessions)"
+            :pinned="pinned.has(pinKey(identity(child)))"
+            :disabled="pinDisabled"
+            @toggle="emit('pin', identity(child))"
+          />
+        </ChatNavRow>
+      </MeasuredListPage>
     </div>
   </div>
 </template>

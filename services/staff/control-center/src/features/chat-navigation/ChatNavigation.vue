@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
 import { GripVertical } from "@lucide/vue";
 import {
   computed,
@@ -816,77 +818,93 @@ function openPin(pin: ChatPin): void {
         >
           {{ $t("common.empty") }}
         </p>
-        <div
-          v-for="project in projects"
-          v-show="projectRef || available(project, section)"
-          :key="project.ref"
-          class="chat-tree-branch"
+        <MeasuredListPage
+          v-for="group in measuredListPages(projects)"
+          :key="group.offset"
+          plain
+          :enabled="
+            group.enabled &&
+            !group.items.some(
+              (row) =>
+                row.ref === currentProject ||
+                expanded[pinKey(branchIdentity(row.ref, section))],
+            )
+          "
         >
-          <ChatNavRow
-            v-if="!projectRef"
-            :title="project.name"
-            kind="project"
-            :entity-ref="project.ref"
-            :image="resourceIconPath(project.iconContentPath)"
-            :expanded="
-              Boolean(expanded[pinKey(branchIdentity(project.ref, section))])
-            "
-            @expand="
-              setExpanded(
-                pinKey(branchIdentity(project.ref, section)),
-                !expanded[pinKey(branchIdentity(project.ref, section))],
-              )
-            "
+          <div
+            v-for="project in group.items"
+            v-show="projectRef || available(project, section)"
+            :key="project.ref"
+            class="chat-tree-branch"
           >
-            <ChatPinButton
-              :title="
-                $t('chatNavigation.projectBranch', {
-                  project: project.name,
-                  section: $t(`chatNavigation.${section}`),
-                })
+            <ChatNavRow
+              v-if="!projectRef"
+              :title="project.name"
+              kind="project"
+              :entity-ref="project.ref"
+              :image="resourceIconPath(project.iconContentPath)"
+              :expanded="
+                Boolean(expanded[pinKey(branchIdentity(project.ref, section))])
               "
-              :pinned="pinned.has(pinKey(branchIdentity(project.ref, section)))"
-              :disabled="pinDisabled"
-              @toggle="toggle(branchIdentity(project.ref, section))"
+              @expand="
+                setExpanded(
+                  pinKey(branchIdentity(project.ref, section)),
+                  !expanded[pinKey(branchIdentity(project.ref, section))],
+                )
+              "
+            >
+              <ChatPinButton
+                :title="
+                  $t('chatNavigation.projectBranch', {
+                    project: project.name,
+                    section: $t(`chatNavigation.${section}`),
+                  })
+                "
+                :pinned="
+                  pinned.has(pinKey(branchIdentity(project.ref, section)))
+                "
+                :disabled="pinDisabled"
+                @toggle="toggle(branchIdentity(project.ref, section))"
+              />
+            </ChatNavRow>
+            <ChatProjectSection
+              v-if="
+                projectRef ||
+                expanded[pinKey(branchIdentity(project.ref, section))]
+              "
+              :class="{ 'chat-navigation__group': !projectRef }"
+              :owner="owner()"
+              :section="section"
+              :assistant-check="{
+                revision: assistantRevision,
+                card:
+                  project.cardRevision === assistantRevision
+                    ? project
+                    : undefined,
+              }"
+              :project-ref="project.ref"
+              :expanded="expanded"
+              :last-used="lastUsed"
+              :read-through="readThrough"
+              :pinned="pinned"
+              :pin-disabled="pinDisabled"
+              :work-catalog="projectWorkCatalogs.get(project.ref)?.catalog"
+              :selected-target="
+                project.ref === currentProject && section === currentSection
+                  ? selectedTarget
+                  : undefined
+              "
+              @load-works="ensureProjectWorks(project.ref)"
+              @empty="
+                emptyBranches[pinKey(branchIdentity(project.ref, section))] =
+                  $event
+              "
+              @expand="setExpanded"
+              @open="useNode($event, project.ref)"
+              @pin="toggle"
             />
-          </ChatNavRow>
-          <ChatProjectSection
-            v-if="
-              projectRef ||
-              expanded[pinKey(branchIdentity(project.ref, section))]
-            "
-            :class="{ 'chat-navigation__group': !projectRef }"
-            :owner="owner()"
-            :section="section"
-            :assistant-check="{
-              revision: assistantRevision,
-              card:
-                project.cardRevision === assistantRevision
-                  ? project
-                  : undefined,
-            }"
-            :project-ref="project.ref"
-            :expanded="expanded"
-            :last-used="lastUsed"
-            :read-through="readThrough"
-            :pinned="pinned"
-            :pin-disabled="pinDisabled"
-            :work-catalog="projectWorkCatalogs.get(project.ref)?.catalog"
-            :selected-target="
-              project.ref === currentProject && section === currentSection
-                ? selectedTarget
-                : undefined
-            "
-            @load-works="ensureProjectWorks(project.ref)"
-            @empty="
-              emptyBranches[pinKey(branchIdentity(project.ref, section))] =
-                $event
-            "
-            @expand="setExpanded"
-            @open="useNode($event, project.ref)"
-            @pin="toggle"
-          />
-        </div>
+          </div>
+        </MeasuredListPage>
       </div>
     </template>
     <ScrollLoader

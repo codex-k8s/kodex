@@ -1579,6 +1579,21 @@ const canChooseRecipients = computed(
     (participants.value.length > broadcastSessionLimit ||
       new Set(participants.value.map(chatRecipientIdentity)).size > 1),
 );
+// Оставляем историю и действия заголовка, если сессия заведомо закрыта.
+// Черновик, файлы и выбор другого исполнителя должны остаться доступны.
+const historyOnly = computed(() => {
+  const state = activityTarget.value?.state;
+  return (
+    fullChat.value &&
+    (state === "FAILED" || state === "CANCELLED" || state === "SUCCEEDED") &&
+    continuationNotice.value?.message === workspaceSnapshotMessage &&
+    !canChooseRecipients.value &&
+    !stoppableRecipients.value.length &&
+    !turn.value &&
+    !turnAttachmentState.value.count &&
+    !checkingAttachments.value
+  );
+});
 const recipientOptions = computed(() =>
   participants.value.map((session) => ({
     ref: session.sessionRef,
@@ -3128,6 +3143,7 @@ onBeforeUnmount(() => {
               <div
                 v-else-if="continuationNotice"
                 class="run-chat-actions run-chat-actions--notice"
+                :class="{ 'run-chat-actions--history': historyOnly }"
               >
                 <span role="status">{{ $t(continuationNotice.message) }}</span>
                 <RouterLink
@@ -3180,8 +3196,16 @@ onBeforeUnmount(() => {
                 >
                   {{ $t("common.refresh") }}
                 </button>
+                <ChatDebugButton
+                  v-if="historyOnly && canDebug"
+                  v-model="debugMode"
+                />
               </div>
-              <form class="run-continuation" @submit.prevent="submitChat()">
+              <form
+                v-if="!historyOnly"
+                class="run-continuation"
+                @submit.prevent="submitChat()"
+              >
                 <ChatComposer
                   ref="chatComposer"
                   v-model="turn"
@@ -3625,6 +3649,14 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 8px;
   justify-content: space-between;
+}
+.run-chat-actions--history {
+  flex-wrap: nowrap;
+}
+.run-chat-actions--history [role="status"] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .run-statuses,
 .run-statuses > span {

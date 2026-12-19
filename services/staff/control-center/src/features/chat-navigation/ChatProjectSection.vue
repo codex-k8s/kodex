@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
+import { useRoute } from "vue-router";
 import { computed, onBeforeUnmount, watch } from "vue";
 import ChatWorkBranch from "./ChatWorkBranch.vue";
 import { isAssistantMessage } from "./read-through";
@@ -204,6 +207,7 @@ const workRows = computed(() =>
     .sort((left, right) => compareLastUse(props.lastUsed, left, right)),
 );
 const targetWorks = computed(() => groupTargetWorks(workRows.value));
+const route = useRoute();
 function toggleBranch(key: string, open: boolean) {
   emit("expand", key, open);
 }
@@ -341,51 +345,77 @@ onBeforeUnmount(() => clearTimeout(timer));
       :problem="catalogProblem"
       @retry="load(Boolean(cursor))"
     />
-    <div
-      v-for="target in targetRows"
-      :key="target.key"
-      class="chat-tree-branch"
+    <MeasuredListPage
+      v-for="group in measuredListPages(targetRows)"
+      :key="group.offset"
+      plain
+      :enabled="
+        group.enabled &&
+        !group.items.some(
+          (row) => expanded[row.key] || row.ref === selectedTarget,
+        )
+      "
     >
-      <ChatNavRow
-        :title="target.title"
-        :path="target.path"
-        :image="target.image"
-        :kind="target.kind === 'AGENT' ? 'agent' : 'workflow'"
-        :entity-ref="target.ref"
-        :state="target.state"
-        :expanded="
-          targetWorks.get(target.key)?.length
-            ? Boolean(expanded[target.key])
-            : undefined
-        "
-        @expand="emit('expand', target.key, !expanded[target.key])"
-        @open="openTarget(target)"
-      >
-        <ChatPinButton
-          v-if="target.path"
-          :title="target.title"
-          :pinned="pinnedItem(target.kind, target.ref)"
-          :disabled="pinDisabled"
-          @toggle="emit('pin', childPinIdentity(target.kind, target.ref))"
-        />
-      </ChatNavRow>
       <div
-        v-if="expanded[target.key] && targetWorks.get(target.key)?.length"
-        class="chat-navigation__group"
+        v-for="target in group.items"
+        :key="target.key"
+        class="chat-tree-branch"
       >
-        <ChatWorkBranch
-          v-for="work in targetWorks.get(target.key)"
-          :key="work.key"
-          :work="work"
-          :expanded="expanded"
-          :pinned="pinned"
-          :pin-disabled="pinDisabled"
-          @open="emit('open', $event)"
-          @expand="toggleBranch"
-          @pin="emit('pin', $event)"
-        />
+        <ChatNavRow
+          :title="target.title"
+          :path="target.path"
+          :image="target.image"
+          :kind="target.kind === 'AGENT' ? 'agent' : 'workflow'"
+          :entity-ref="target.ref"
+          :state="target.state"
+          :expanded="
+            targetWorks.get(target.key)?.length
+              ? Boolean(expanded[target.key])
+              : undefined
+          "
+          @expand="emit('expand', target.key, !expanded[target.key])"
+          @open="openTarget(target)"
+        >
+          <ChatPinButton
+            v-if="target.path"
+            :title="target.title"
+            :pinned="pinnedItem(target.kind, target.ref)"
+            :disabled="pinDisabled"
+            @toggle="emit('pin', childPinIdentity(target.kind, target.ref))"
+          />
+        </ChatNavRow>
+        <div
+          v-if="expanded[target.key] && targetWorks.get(target.key)?.length"
+          class="chat-navigation__group"
+        >
+          <MeasuredListPage
+            v-for="page in measuredListPages(targetWorks.get(target.key) ?? [])"
+            :key="page.offset"
+            plain
+            :enabled="
+              page.enabled &&
+              !page.items.some(
+                (row) =>
+                  expanded[row.key] ||
+                  row.executionRootRefs.includes(String(route.params.runRef)),
+              )
+            "
+          >
+            <ChatWorkBranch
+              v-for="work in page.items"
+              :key="work.key"
+              :work="work"
+              :expanded="expanded"
+              :pinned="pinned"
+              :pin-disabled="pinDisabled"
+              @open="emit('open', $event)"
+              @expand="toggleBranch"
+              @pin="emit('pin', $event)"
+            />
+          </MeasuredListPage>
+        </div>
       </div>
-    </div>
+    </MeasuredListPage>
     <ProblemNotice
       v-if="workProblem"
       :problem="workProblem"
