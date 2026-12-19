@@ -133,8 +133,8 @@ const format = computed(() => new Intl.NumberFormat(locale.value));
       <p>
         {{
           ru
-            ? "Для размещения нужны запрошенные ресурсы, место для служебных контейнеров и свободный слот Pod на одном подходящем узле. Лимит ограничивает потребление после запуска."
-            : "Requests, runtime overhead and a free Pod slot must fit on one eligible node. Limits cap usage after startup."
+            ? "Для размещения нужны запрошенные ресурсы, запас для служебных программ и свободное место на одном подходящем узле. Лимит ограничивает потребление после запуска."
+            : "Requests, runtime overhead and a free execution slot must fit on one eligible node. Limits cap usage after startup."
         }}
       </p>
       <p>

@@ -127,6 +127,8 @@ async function editor(localized = false) {
     app.use(localized ? i18n : createI18n({ legacy: false, locale: "ru" })),
   )) as unknown as {
     activeSection: Ref<string>;
+    policySection: Ref<string>;
+    compactSection: Ref<string>;
     policySelected: Ref<boolean>;
     input: RuntimeEnvironmentInput;
     nameFieldValue: Ref<string>;
@@ -251,6 +253,27 @@ it("показывает незаполненные обязательные п�
   ]);
 });
 
+it("переключает разделы и историю с узкого экрана без потери черновика", async () => {
+  const state = await editor();
+  state.input.name = "Новые настройки";
+  state.compactSection.value = "packages";
+  expect(state.activeSection.value).toBe("POLICY");
+  expect(state.policySection.value).toBe("packages");
+  state.compactSection.value = "HISTORY";
+  expect(state.activeSection.value).toBe("HISTORY");
+  state.activeSection.value = "POLICY";
+  expect(state.compactSection.value).toBe("packages");
+  expect(state.input.name).toBe("Новые настройки");
+  expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
+});
+
+it("при создании окружения история недоступна", async () => {
+  route.params.environmentRef = "";
+  const state = await editor();
+  state.compactSection.value = "HISTORY";
+  expect(state.activeSection.value).toBe("GENERAL");
+});
+
 it.each([
   { turnSeconds: 8 * 86400 },
   { cpuRequestMilli: 2800, cpuLimitMilli: 2000 },
@@ -261,15 +284,26 @@ it.each([
     route.params.environmentRef = "";
     const state = await editor();
     const focus = vi.fn();
+    const group = { open: false };
     vi.stubGlobal("document", {
       getElementById: () => ({
-        querySelector: () => ({ focus, scrollIntoView: vi.fn() }),
+        querySelector: () => ({
+          querySelector: () => ({
+            focus,
+            scrollIntoView: vi.fn(),
+            closest: () => group,
+          }),
+        }),
       }),
     });
     Object.assign(state.input.policy.resources, changes);
     state.policySelected.value = true;
     await state.save();
     expect(state.activeSection.value).toBe("POLICY");
+    expect(state.policySection.value).toBe(
+      "turnSeconds" in changes ? "timeouts" : "resources",
+    );
+    expect(group.open).toBe(true);
     expect(focus).toHaveBeenCalledOnce();
     expect(draftApi.createEnvironmentDraft).not.toHaveBeenCalled();
   },
@@ -352,6 +386,7 @@ describe("ошибка страницы после повторного чтен
       await nextTick();
       await nextTick();
       expect(state.activeSection.value).toBe("POLICY");
+      expect(state.compactSection.value).toBe("timeouts");
       expect(focus).toHaveBeenCalledTimes(1);
       expect(revealTab).toHaveBeenCalledWith({
         block: "nearest",
@@ -774,9 +809,9 @@ describe("компактная шапка редактора окружения"
     expect(/\.revision-summary\s*{[^}]*flex-wrap: wrap;/.test(source)).toBe(
       true,
     );
-    expect(source.includes("max-height: min(560px, calc(100vh - 270px))")).toBe(
-      true,
-    );
+    expect(
+      source.includes("max-height: max(220px, calc(100dvh - 350px))"),
+    ).toBe(true);
   });
 });
 

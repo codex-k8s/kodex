@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { PolicySection } from "./environment-sections";
 import RuntimeTimeoutField from "./RuntimeTimeoutField.vue";
 import RuntimeSchedulingSummary from "./RuntimeSchedulingSummary.vue";
 import { Cpu, Network, Plus, Trash2 } from "@lucide/vue";
@@ -38,9 +39,15 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
+const timeoutGroups = [
+  { key: "startup", fields: runtimeTimeoutFields.slice(0, 4) },
+  { key: "execution", fields: runtimeTimeoutFields.slice(4, 8) },
+  { key: "completion", fields: runtimeTimeoutFields.slice(8) },
+];
 const props = withDefaults(
   defineProps<{
     policy: RuntimeEnvironmentPolicyInput;
+    section?: PolicySection;
     disabled: boolean;
     managedWorkspaceAvailable?: boolean;
     resourceDefaultsAvailable?: boolean;
@@ -48,6 +55,7 @@ const props = withDefaults(
   { managedWorkspaceAvailable: true, resourceDefaultsAvailable: true },
 );
 const emit = defineEmits<{
+  "show-commands": [];
   "update:policy": [value: RuntimeEnvironmentPolicyInput];
 }>();
 function updateExclusions(event: Event) {
@@ -82,7 +90,6 @@ const groupKeys = [
   "timeouts",
   "volumes",
   "network",
-  "infrastructure",
 ] as const;
 function jumpToGroup(key: string) {
   const section = document.getElementById(`${fieldPrefix}-${key}`);
@@ -435,9 +442,12 @@ function changeWebRule(index: number, event: Event): void {
 </script>
 
 <template>
-  <div class="runtime-policy-fields">
+  <div
+    class="runtime-policy-fields"
+    :class="{ 'runtime-policy-fields--single': section }"
+  >
     <nav
-      v-if="!disabled"
+      v-if="!section && !disabled"
       class="policy-shortcuts"
       :aria-label="$t('runtime.jump.title')"
     >
@@ -447,7 +457,7 @@ function changeWebRule(index: number, event: Event): void {
         class="button button--ghost"
         @click="jumpToGroup('workspace')"
       >
-        {{ $t("runtime.jump.workspace") }}
+        {{ $t("runtime.jump.workspaceAll") }}
       </button>
       <button
         v-for="group in groupKeys"
@@ -459,18 +469,21 @@ function changeWebRule(index: number, event: Event): void {
         {{ $t(`runtime.jump.${group}`) }}
       </button>
     </nav>
-    <RuntimeAccessPresets
-      v-if="managedWorkspaceAvailable && !disabled"
-      :policy="policy"
-      :disabled="disabled"
-      @update:policy="applyPreset"
-    />
     <section
       v-if="managedWorkspaceAvailable || policy.managedWorkspace"
       :id="`${fieldPrefix}-workspace`"
+      data-group="workspace"
+      v-show="!section || section === 'workspace'"
       tabindex="-1"
       class="policy-group"
     >
+      <h3 v-if="section">{{ $t("runtime.jump.workspace") }}</h3>
+      <RuntimeAccessPresets
+        v-if="managedWorkspaceAvailable && !disabled"
+        :policy="policy"
+        :disabled="disabled"
+        @update:policy="applyPreset"
+      />
       <label class="managed-workspace-option">
         <input
           type="checkbox"
@@ -538,20 +551,60 @@ function changeWebRule(index: number, event: Event): void {
             $t("runtime.errors.workspaceCommands")
           }}</small>
         </label>
-        <RuntimeWorkspacePermissions
-          :policy="policy"
-          :disabled="disabled"
-          @update:policy="emit('update:policy', $event)"
-        />
-        <RuntimeWorkspacePackages
-          :policy="policy"
-          :disabled="disabled"
-          @update:policy="emit('update:policy', $event)"
-        />
-        <WorkspacePackageHelp />
       </template>
     </section>
-    <section :id="`${fieldPrefix}-results`" tabindex="-1" class="policy-group">
+    <section
+      v-if="managedWorkspaceAvailable && policy.managedWorkspace"
+      v-show="!section || section === 'files'"
+      class="policy-group"
+      data-group="files"
+    >
+      <h3 v-if="section">{{ $t("runtime.jump.files") }}</h3>
+      <RuntimeWorkspacePermissions
+        :policy="policy"
+        :disabled="disabled"
+        @update:policy="emit('update:policy', $event)"
+      />
+    </section>
+    <section
+      v-if="managedWorkspaceAvailable && policy.managedWorkspace"
+      v-show="!section || section === 'packages'"
+      class="policy-group"
+      data-group="packages"
+    >
+      <h3 v-if="section">{{ $t("runtime.jump.packages") }}</h3>
+      <RuntimeWorkspacePackages
+        :policy="policy"
+        :disabled="disabled"
+        @update:policy="emit('update:policy', $event)"
+      />
+      <WorkspacePackageHelp />
+    </section>
+    <section
+      v-if="
+        (!policy.managedWorkspace || !managedWorkspaceAvailable) &&
+        (section === 'files' || section === 'packages')
+      "
+      class="policy-group"
+    >
+      <h3>{{ $t("runtime.jump." + section) }}</h3>
+      <p>{{ $t("runtime.jump.needsWorkspace") }}</p>
+      <button
+        type="button"
+        class="button"
+        :disabled="disabled"
+        @click="emit('show-commands')"
+      >
+        {{ $t("runtime.jump.openCommands") }}
+      </button>
+    </section>
+    <section
+      :id="`${fieldPrefix}-results`"
+      data-group="results"
+      v-show="!section || section === 'results'"
+      tabindex="-1"
+      class="policy-group"
+    >
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.resultLimits.title") }}</h3>
@@ -629,6 +682,8 @@ function changeWebRule(index: number, event: Event): void {
     </section>
     <section
       :id="`${fieldPrefix}-resources`"
+      data-group="resources"
+      v-show="!section || section === 'resources'"
       tabindex="-1"
       class="policy-group"
     >
@@ -689,28 +744,53 @@ function changeWebRule(index: number, event: Event): void {
       </div>
     </section>
 
-    <section :id="`${fieldPrefix}-timeouts`" tabindex="-1" class="policy-group">
+    <section
+      :id="`${fieldPrefix}-timeouts`"
+      data-group="timeouts"
+      v-show="!section || section === 'timeouts'"
+      tabindex="-1"
+      class="policy-group"
+    >
       <h3 data-timeouts-heading tabindex="-1">{{ $t("runtime.timeouts") }}</h3>
       <p>{{ $t("runtime.timeoutsHelp") }}</p>
-      <RuntimeSchedulingSummary :resources="effectiveResources" editing />
-      <div class="resource-grid timeout-grid">
-        <RuntimeTimeoutField
-          v-for="key in runtimeTimeoutFields"
-          :key="key"
-          :field="key"
-          :prefix="fieldPrefix"
-          :seconds="policy.resources[key]"
-          :disabled="disabled"
-          :invalid="problemsByResource.has('policy.resources.' + key)"
-          @change="setResource(key, $event)"
+      <component
+        :is="section ? 'details' : 'div'"
+        v-for="group in timeoutGroups"
+        :key="group.key"
+        class="timeout-group"
+        :open="section && group.key === 'startup' ? true : undefined"
+      >
+        <summary v-if="section">{{ $t("runtime.jump." + group.key) }}</summary>
+        <RuntimeSchedulingSummary
+          v-if="group.key === 'startup'"
+          :resources="effectiveResources"
+          editing
         />
-      </div>
-      <p :id="`${fieldPrefix}-startup-window`">
-        {{ $t("runtime.podStartupHelp") }}
-        {{ $t("runtime.coldStartupStages") }}
-      </p>
+        <div class="resource-grid timeout-grid">
+          <RuntimeTimeoutField
+            v-for="key in group.fields"
+            :key="key"
+            :field="key"
+            :prefix="fieldPrefix"
+            :seconds="policy.resources[key]"
+            :disabled="disabled"
+            :invalid="problemsByResource.has('policy.resources.' + key)"
+            @change="setResource(key, $event)"
+          />
+        </div>
+        <p v-if="group.key === 'startup'" :id="`${fieldPrefix}-startup-window`">
+          {{ $t("runtime.podStartupHelp") }}
+          {{ $t("runtime.coldStartupStages") }}
+        </p>
+      </component>
     </section>
-    <section :id="`${fieldPrefix}-volumes`" tabindex="-1" class="policy-group">
+    <section
+      :id="`${fieldPrefix}-volumes`"
+      data-group="volumes"
+      v-show="!section || section === 'volumes'"
+      tabindex="-1"
+      class="policy-group"
+    >
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.ephemeralVolumes") }}</h3>
@@ -795,7 +875,13 @@ function changeWebRule(index: number, event: Event): void {
       </p>
     </section>
 
-    <section :id="`${fieldPrefix}-network`" tabindex="-1" class="policy-group">
+    <section
+      :id="`${fieldPrefix}-network`"
+      data-group="network"
+      v-show="!section || section === 'network'"
+      tabindex="-1"
+      class="policy-group"
+    >
       <div class="section-header">
         <div>
           <h3>{{ $t("runtime.networkPolicy") }}</h3>
@@ -831,11 +917,14 @@ function changeWebRule(index: number, event: Event): void {
         </label>
         <div class="secondary-text">
           <p>{{ $t(`runtime.webAccessModeHelp.${policy.webAccess.mode}`) }}</p>
-          <p v-if="policy.webAccess.mode !== 'NONE'">
-            {{ $t("runtime.webAccessReadBoundary") }}
-          </p>
-          <p>{{ $t("runtime.webAccessToolBoundary") }}</p>
-          <p>{{ $t("runtime.integrationNetworkHelp") }}</p>
+          <details>
+            <summary>{{ $t("runtime.jump.networkHelp") }}</summary>
+            <p v-if="policy.webAccess.mode !== 'NONE'">
+              {{ $t("runtime.webAccessReadBoundary") }}
+            </p>
+            <p>{{ $t("runtime.webAccessToolBoundary") }}</p>
+            <p>{{ $t("runtime.integrationNetworkHelp") }}</p>
+          </details>
         </div>
         <label
           v-if="
@@ -923,7 +1012,7 @@ function changeWebRule(index: number, event: Event): void {
           </button>
         </div>
       </div>
-      <details class="required-connections">
+      <details v-if="!section" class="required-connections">
         <summary>
           {{ $t("runtime.requiredConnections") }} ·
           {{ mandatoryRuntimeNetworkDestinations.length }}
@@ -948,21 +1037,6 @@ function changeWebRule(index: number, event: Event): void {
         </div>
       </details>
     </section>
-    <section
-      :id="`${fieldPrefix}-infrastructure`"
-      tabindex="-1"
-      class="policy-group"
-    >
-      <div class="section-header">
-        <div>
-          <h3>{{ $t("runtime.infrastructure") }}</h3>
-          <p>{{ $t("runtime.infrastructureHelp") }}</p>
-        </div>
-      </div>
-      <a href="/integrations" target="_blank" rel="noopener noreferrer">{{
-        $t("runtime.integrationSettings")
-      }}</a>
-    </section>
   </div>
 </template>
 
@@ -973,6 +1047,42 @@ function changeWebRule(index: number, event: Event): void {
 .destination-list {
   display: grid;
   gap: 12px;
+}
+.runtime-policy-fields--single {
+  container: policy-content / inline-size;
+  min-width: 0;
+}
+.runtime-policy-fields--single .policy-group {
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.policy-group > h3,
+.policy-group > p,
+.web-access-editor p {
+  margin: 0;
+}
+.policy-group > p,
+.web-access-editor p {
+  color: var(--text-secondary);
+}
+.web-access-editor .secondary-text {
+  display: grid;
+  gap: 8px;
+}
+.web-access-editor summary {
+  cursor: pointer;
+  color: var(--accent-strong);
+}
+@container policy-content (width < 820px) {
+  .runtime-policy-fields--single .volume-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container policy-content (width < 520px) {
+  .runtime-policy-fields--single .volume-row,
+  .runtime-policy-fields--single .resource-grid:not(.timeout-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .policy-shortcuts {
   display: flex;
@@ -1003,6 +1113,7 @@ function changeWebRule(index: number, event: Event): void {
   padding-bottom: 18px;
   border-bottom: 1px solid var(--hairline);
 }
+.runtime-policy-fields--single .policy-group,
 .policy-group:last-of-type {
   padding-bottom: 0;
   border-bottom: 0;
@@ -1033,7 +1144,22 @@ function changeWebRule(index: number, event: Event): void {
 .resource-problem {
   color: #722020;
 }
+.timeout-group {
+  min-width: 0;
+  border-top: 1px solid var(--hairline);
+}
+.timeout-group summary {
+  cursor: pointer;
+  color: var(--accent-strong);
+  font-weight: 600;
+  padding: 12px 0;
+}
+.timeout-group p {
+  color: var(--text-secondary);
+  margin: 10px 0 0;
+}
 .section-header {
+  margin: 0;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;

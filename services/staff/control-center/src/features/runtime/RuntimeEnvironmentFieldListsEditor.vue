@@ -267,7 +267,10 @@ function selectedSecret(
         ref: descriptor.secretRef,
         title: t("runtime.currentPublishedSecret"),
         description: t("runtime.currentPublishedSecret"),
-        meta: safeSecretReference(descriptor).target,
+        meta:
+          props.mode === "BOTH"
+            ? safeSecretReference(descriptor).target
+            : undefined,
       }
     : {
         ref: binding.secretRef,
@@ -458,7 +461,10 @@ function selectSecret(index: number, option: AsyncEntityOption): void {
             />
           </div>
         </div>
-        <details v-if="currentDescriptor(item)" class="secret-safe-meta">
+        <details
+          v-if="mode === 'BOTH' && currentDescriptor(item)"
+          class="secret-safe-meta"
+        >
           <summary>{{ $t("runtime.secretTechnicalDetails") }}</summary>
           <dl>
             <div>
@@ -491,7 +497,7 @@ function selectSecret(index: number, option: AsyncEntityOption): void {
             </div>
           </dl>
         </details>
-        <p v-else class="secondary-text">
+        <p v-else-if="mode === 'BOTH'" class="secondary-text">
           {{ $t("runtime.descriptorGeneratedOnPublish") }}
         </p>
       </article>

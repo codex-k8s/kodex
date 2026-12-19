@@ -2010,7 +2010,7 @@ const ru = {
     draftInvalid:
       "Окружение не прошло проверку. Проверьте образ, значения и политику доступа.",
     draftValidationFailed: "Проверка черновика завершилась с диагностикой.",
-    includePolicy: "Сохранить политику ресурсов и доступа",
+    includePolicy: "Включить настройки доступа и ресурсов в черновик",
     title: "Runtime и рабочее окружение",
     appliesNextTurn:
       "Опубликованные изменения применятся к следующему ходу через новую RuntimeRevision.",
@@ -2120,7 +2120,7 @@ const ru = {
     secretDescriptorsHelp:
       "Ссылки закрепляют точную ревизию Kubernetes Secret; значения не читаются и не сохраняются UI.",
     secretBindingsHelp:
-      "Задайте имя переменной и выберите активный секрет из доступного каталога. Неизменяемые Kubernetes-метаданные назначит сервер при публикации.",
+      "Задайте имя переменной и выберите активный секрет из доступного каталога.",
     addSecretDescriptor: "Добавить descriptor",
     addSecretBinding: "Добавить секрет",
     secretValuesForbidden:
@@ -2164,6 +2164,7 @@ const ru = {
       SECRETS: "Секреты",
       POLICY: "Ресурсы и доступ",
       READINESS: "Готовность",
+      HISTORY: "История",
     },
     notPublished: "Ещё не опубликовано",
     versionDigest: "Хеш ревизии окружения",
@@ -2216,13 +2217,23 @@ const ru = {
     resourcesAndAccess: "Рабочая область и доступ",
     jump: {
       title: "Перейти к настройке окружения",
-      workspace: "Команды и файлы",
+      workspace: "Команды",
+      files: "Файлы и папки",
+      packages: "Пакеты",
+      error: "Исправьте значение",
+      needsWorkspace:
+        "Включите рабочую область в разделе «Команды», чтобы настроить этот доступ.",
+      openCommands: "Перейти к командам",
+      networkHelp: "Как работают ограничения сети",
       results: "Результаты",
       resources: "Ресурсы",
       timeouts: "Сроки",
+      workspaceAll: "Команды и файлы",
+      startup: "Подготовка и запуск",
+      execution: "Выполнение",
+      completion: "Завершение и сохранение",
       volumes: "Тома",
       network: "Интернет",
-      infrastructure: "Kubernetes и MCP",
     },
     requiredConnections: "Обязательные служебные подключения",
     resourcesAndAccessHelp:
@@ -2230,7 +2241,7 @@ const ru = {
     resources: "Запрошенные ресурсы и лимиты",
     timeouts: "Сроки запуска и исполнения",
     timeoutsHelp:
-      "Ожидание свободных ресурсов не расходует время подготовки образа. Пустое поле оставляет настройку платформы. Срок запуска Pod ограничен сроком действия учётных данных. Подготовку образа, отдельный ход и запрос модели можно настроить на срок до 7 суток. Единица применяется к введённому числу. Для процесса действуют сроки процесса и этапа. Сроки отдельных операций могут только сократить общий предел. На возврат результата команды нужна минимум одна секунда из времени инструмента.",
+      "Пустые поля используют настройки платформы. На подготовку образа, отдельный ход и запрос модели можно выделить до 7 суток. Ожидание ресурсов в очереди не входит в подготовку. Для процессов действуют сроки процесса и этапа.",
     imagePreparationSeconds: "Подготовка образа",
     ...podStartupMessages.ru,
     turnSeconds: "Отдельный ход",
@@ -2326,10 +2337,6 @@ const ru = {
       optional: "Без квоты",
     },
     commandMode: "Прямой запуск команд",
-    infrastructure: "Инфраструктура и MCP",
-    infrastructureHelp:
-      "Прямого доступа к Kubernetes из рабочей папки нет. Даже в режиме YOLO операции с кластером требуют отдельного подключения и прав на конкретные действия и область. Доступ к инструментам интеграций настраивается отдельно от прямого интернета.",
-    integrationSettings: "Открыть подключения и права в новой вкладке",
     noDirectCommands: "Запуск программ отключён.",
     directCommandsSetup:
       "Добавьте разрешённые программы в разделе «Образ и инструменты» или измените режим запуска в разделе «Ресурсы и доступ». Опубликуйте версию и назначьте её сотруднику.",
@@ -2361,9 +2368,9 @@ const ru = {
     managedWorkspaceReadOnly:
       "Для изменения нужны права редактирования и открытый черновик.",
     resourceDefault: "По умолчанию {value}",
-    resourceEffective: "Для Pod применяется {value}",
+    resourceEffective: "При запуске {value}",
     resourcePolicyRequired:
-      "Для запуска Pod нужны запросы и лимиты. Пустое поле получает значение по умолчанию. Явное значение должно попадать в указанный диапазон.",
+      "Оставьте поле пустым, чтобы использовать значение по умолчанию.",
     resourceExplicitRequired:
       "Для плана помощника явно укажите каждый запрос и лимит.",
     cpuRequest: "Запрос CPU, mCPU",
@@ -2394,7 +2401,7 @@ const ru = {
     mountPath: "Итоговый mount path",
     networkPolicy: "Сетевая политика",
     networkPolicyHelp:
-      "По умолчанию сеть закрыта. Ниже указаны обязательные служебные подключения и настройки доступа к публичным сайтам.",
+      "Выберите, к каким сайтам сотрудник может обращаться напрямую. Подключения MCP настраиваются отдельно.",
     networkDestination: {
       DNS: "DNS",
       PROVIDER_PROXY: "Прокси провайдера",
@@ -2470,19 +2477,17 @@ const ru = {
     effectivePolicyAfterPublish:
       "После первой публикации появятся хеши правил, исходящие подключения и пути подключения томов.",
     denyByDefault: "Запрещено всё, кроме разрешённого",
-    kubernetesNamespace: "Пространство имён запусков",
     effectiveEgressRules: "Правила исходящего трафика",
     effectiveVolumes: "Тома",
     policyDigest: {
       resources: "Хеш ресурсов",
       volumes: "Хеш томов",
       network: "Хеш сетевых правил",
-      rbac: "Хеш прав RBAC",
     },
     effectivePolicyUnavailable:
-      "Авторитетный preview ресурсов, сети и RBAC пока недоступен; UI не строит его по догадке.",
+      "Действующие настройки ресурсов и сети пока недоступны.",
     catalogCapabilityBoundary:
-      "Каталог показывает exact image и инструменты. Resources, network и RBAC появятся после materialization соответствующего API.",
+      "В каталоге доступны образ и инструменты. Сведения о ресурсах и сети пока недоступны.",
     readiness: "Готовность окружения",
     readinessHelp:
       "Локальная проверка формы и параметров отделена от серверной проверки выбранного образа и итоговых правил доступа.",
@@ -2491,7 +2496,7 @@ const ru = {
       SECRET_REFS: "Ссылки на версии секретов",
       IMAGE: "Точный допущенный образ",
       TOOLS: "Разрешённые проверенные инструменты",
-      POLICY: "Ресурсы, тома, сеть и права RBAC",
+      POLICY: "Ресурсы, хранилище и доступ к сети",
       REVISION: "Опубликованная ревизия",
       EFFECTIVE_POLICY: "Итоговые правила доступа, рассчитанные сервером",
       SERVER_READINESS: "Серверная проверка готовности",
@@ -2559,7 +2564,7 @@ const ru = {
       volumeSizeRange:
         "Размер тома должен быть целым числом от 16 до 10 240 MiB.",
       kubernetesAccess:
-        "Рабочее окружение не выдаёт прямой доступ к Kubernetes. Настройте подключение и разрешённые операции в интеграциях.",
+        "Окружение содержит неподдерживаемые права. Проверьте настройки доступа.",
       networkDestinations:
         "Сеть должна содержать только DNS, прокси провайдера и обратный вызов среды выполнения.",
       webAccessMode: "Неизвестный режим публичного доступа.",
@@ -8430,7 +8435,7 @@ const en = {
     draftInvalid:
       "Environment validation failed. Check the image, values and access policy.",
     draftValidationFailed: "Draft validation returned diagnostics.",
-    includePolicy: "Save resource and access policy",
+    includePolicy: "Include access and resource settings in the draft",
     title: "Runtime and work environment",
     appliesNextTurn:
       "Published changes are applied to the next turn through a new RuntimeRevision.",
@@ -8540,7 +8545,7 @@ const en = {
     secretDescriptorsHelp:
       "References pin an exact Kubernetes Secret revision; values are not read or stored by the UI.",
     secretBindingsHelp:
-      "Set the variable name and choose an active secret from the available catalog. The server assigns immutable Kubernetes metadata when publishing.",
+      "Set the variable name and choose an active secret from the available catalog.",
     addSecretDescriptor: "Add descriptor",
     addSecretBinding: "Add secret",
     secretValuesForbidden:
@@ -8584,6 +8589,7 @@ const en = {
       SECRETS: "Secrets",
       POLICY: "Resources and access",
       READINESS: "Readiness",
+      HISTORY: "History",
     },
     notPublished: "Not published yet",
     versionDigest: "Environment revision digest",
@@ -8636,13 +8642,23 @@ const en = {
     resourcesAndAccess: "Workspace and access",
     jump: {
       title: "Go to environment settings",
-      workspace: "Commands and files",
+      workspace: "Commands",
+      files: "Files and folders",
+      packages: "Packages",
+      error: "Invalid setting",
+      needsWorkspace:
+        "Enable the workspace under Commands to configure this access.",
+      openCommands: "Go to commands",
+      networkHelp: "How network restrictions work",
       results: "Results",
       resources: "Resources",
       timeouts: "Timeouts",
+      workspaceAll: "Commands and files",
+      startup: "Preparation and startup",
+      execution: "Execution",
+      completion: "Completion and storage",
       volumes: "Volumes",
       network: "Internet",
-      infrastructure: "Kubernetes and MCP",
     },
     requiredConnections: "Required service connections",
     resourcesAndAccessHelp:
@@ -8650,7 +8666,7 @@ const en = {
     resources: "Requests and limits",
     timeouts: "Startup and execution timeouts",
     timeoutsHelp:
-      "Waiting for capacity pauses the image preparation timer. Leave a field blank to use platform settings. Credentials bound Pod startup. Image preparation, standalone turns and model requests allow up to 7 days. The unit applies to the entered number. Workflows use workflow and step deadlines. Operation limits can only shorten the parent deadline. Commands reserve at least one second of the tool budget for returning output.",
+      "Blank fields use platform settings. Image preparation, a standalone turn and a model request can each take up to 7 days. Queue time is separate. Workflows use workflow and step deadlines.",
     imagePreparationSeconds: "Image preparation",
     ...podStartupMessages.en,
     turnSeconds: "Standalone turn",
@@ -8744,10 +8760,6 @@ const en = {
       optional: "No quota",
     },
     commandMode: "Direct command execution",
-    infrastructure: "Infrastructure and MCP",
-    infrastructureHelp:
-      "The workspace has no direct access to Kubernetes. Even in YOLO mode, cluster operations require a separate connection with grants for specific operations and scopes. Integration tools are configured separately from direct internet access.",
-    integrationSettings: "Open connections and permissions in a new tab",
     noDirectCommands: "Program execution is disabled.",
     directCommandsSetup:
       "Add approved programs under Image and tools or change the execution mode under Resources and access. Publish the revision and assign it to the employee.",
@@ -8778,9 +8790,8 @@ const en = {
       "This workspace is available to project employees using OpenCode.",
     managedWorkspaceReadOnly: "Editing requires edit access and an open draft.",
     resourceDefault: "Default value is {value}",
-    resourceEffective: "The Pod uses {value}",
-    resourcePolicyRequired:
-      "The platform requires requests and limits for Pod admission. Blank fields use the platform default. An explicit value must be within the displayed range.",
+    resourceEffective: "On startup {value}",
+    resourcePolicyRequired: "Leave a field empty to use the default.",
     resourceExplicitRequired:
       "An assistant plan requires an explicit value for each request and limit.",
     cpuRequest: "CPU request, millicores",
@@ -8811,7 +8822,7 @@ const en = {
     mountPath: "Effective mount path",
     networkPolicy: "Network policy",
     networkPolicyHelp:
-      "Network access is off by default. Configure public web access and review required service connections below.",
+      "Choose which sites the employee can reach directly. MCP connections are configured separately.",
     networkDestination: {
       DNS: "DNS",
       PROVIDER_PROXY: "Provider proxy",
@@ -8888,19 +8899,17 @@ const en = {
     effectivePolicyAfterPublish:
       "Digests, exact egress rules and mount paths appear after the first publication.",
     denyByDefault: "Deny-by-default",
-    kubernetesNamespace: "Runtime namespace",
     effectiveEgressRules: "Egress rules",
     effectiveVolumes: "Volumes",
     policyDigest: {
       resources: "Resources digest",
       volumes: "Volumes digest",
       network: "Network digest",
-      rbac: "RBAC digest",
     },
     effectivePolicyUnavailable:
-      "Authoritative resources, network and RBAC preview is unavailable; the UI does not infer it.",
+      "Effective resource and network settings are unavailable.",
     catalogCapabilityBoundary:
-      "The catalog shows the exact image and tools. Resources, network and RBAC still require their authoritative API.",
+      "The catalog lists the image and tools. Resource and network settings are unavailable.",
     readiness: "Environment readiness",
     readinessHelp:
       "Local checks are separated from server-side readiness for the selected image digest and effective policy.",
@@ -8909,7 +8918,7 @@ const en = {
       SECRET_REFS: "Immutable Secret references",
       IMAGE: "Exact promoted image",
       TOOLS: "Allowed verified tools",
-      POLICY: "Typed resource, volume, network and RBAC policy",
+      POLICY: "Resources, storage and network access",
       REVISION: "Published immutable revision",
       EFFECTIVE_POLICY: "Authoritative effective policy",
       SERVER_READINESS: "Server-side readiness",
@@ -8979,7 +8988,7 @@ const en = {
       volumeKind: "Only EPHEMERAL_DISK and EPHEMERAL_MEMORY are allowed.",
       volumeSizeRange: "Volume size must be an integer from 16 to 10,240 MiB.",
       kubernetesAccess:
-        "This environment cannot grant direct access to Kubernetes. Configure a connection and operations under Integrations.",
+        "This environment contains unsupported permissions. Check the access settings.",
       networkDestinations:
         "Network policy must include only DNS, provider proxy and runtime callback.",
       webAccessMode: "Unknown public network access mode.",

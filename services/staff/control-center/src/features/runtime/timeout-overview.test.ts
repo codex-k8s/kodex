@@ -268,9 +268,7 @@ describe("Поиск по таймаутам", () => {
 describe("Срок допуска холодного запуска", () => {
   for (const locale of ["ru", "en"] as const) {
     const ru = locale === "ru";
-    const title = ru
-      ? "Верхняя граница запуска Pod"
-      : "Pod startup upper limit";
+    const title = ru ? "Запуск окружения" : "Environment startup limit";
     const limit = ru ? "не более 30 с" : "at most 30 s";
     const renewal = ru
       ? "Продление аренды не сдвигает"
