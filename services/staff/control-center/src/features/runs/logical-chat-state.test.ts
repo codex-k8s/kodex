@@ -431,13 +431,27 @@ describe("Сверка истории активного чата", () => {
       scope.stop();
     }
   });
-  it("для отладки оставляет отдельное чтение с debug", async () => {
-    const { scope, append } = openedChat(true);
+  it("при отладке дочитывает подробности с debug без повторной загрузки всех графов", async () => {
+    const { scope, append, chat } = openedChat(true);
     try {
       await vi.advanceTimersByTimeAsync(50);
       append("TURN_PROGRESS");
       await vi.advanceTimersByTimeAsync(1000);
       expect(api.listRunEvents.mock.calls[0]?.[0].query.debug).toBe(true);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+      expect(chat.snapshot.value?.executions[0]?.graph.sequence).toBe(1);
+      append("TOOL_CALL_RECORDED");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRunEvents.mock.calls[1]?.[0].query).toMatchObject({
+        afterSequence: 1,
+        debug: true,
+      });
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      append("DELEGATION_CREATED");
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(2);
+      expect(chat.snapshot.value?.executions[0]?.events).toHaveLength(3);
     } finally {
       scope.stop();
     }

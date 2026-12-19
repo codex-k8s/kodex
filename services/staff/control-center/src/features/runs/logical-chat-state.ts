@@ -59,7 +59,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     const previous = snapshot.value;
     const renew = permissionsChanged;
     permissionsChanged = false;
-    const eventsOnly = !fullRead && previous && !active.debug && !renew;
+    const eventsOnly = !fullRead && previous && !renew;
     fullRead = false;
     const controller = new AbortController();
     request = controller;
@@ -87,7 +87,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
           const events = await readChatEvents(
             ref,
             through,
-            false,
+            active.debug,
             signal,
             entry.events,
           );
@@ -256,14 +256,19 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         const through = platform.graphs[ref]?.sequence;
         if (through === undefined || through <= execution.graph.sequence)
           return execution;
-        const progress =
-          !context.value?.debug &&
-          advanceChatProgress(execution, through, platform.events[ref]);
+        const progress = advanceChatProgress(
+          execution,
+          through,
+          platform.events[ref],
+        );
         if (!progress) {
           scheduleRefresh();
           return execution;
         }
+        // Отладочные поля получаем только из авторизованного журнала. Для
+        // непрерывного прогресса достаточно дочитать изменившийся корень.
         if (
+          context.value?.debug ||
           progress.events.slice(execution.events.length).some(needsToolDetails)
         ) {
           scheduleRefresh(false);
