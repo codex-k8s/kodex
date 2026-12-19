@@ -119,8 +119,8 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 	if err := r.ConfigureRoleImages(stale); err != nil {
 		t.Fatal(err)
 	}
-	if err := launch(owner, "untrusted"); !errors.Is(err, errs.ErrConflict) {
-		t.Fatalf("untrusted base entered build: %v", err)
+	if err := launch(owner, "untrusted"); !errors.Is(err, errs.ErrLaunchImageReview) {
+		t.Fatalf("an incompatible image must stop before build with a non-retryable review reason: %v", err)
 	}
 	inspect(1)
 	stale.TrustedRoleBaseDigest = recipe.BaseImageDigest
@@ -189,6 +189,35 @@ func testLaunchImagePreparation(t *testing.T, apply bool) {
 			t.Fatal("claim did not retain the waiting session with the new image")
 		}
 		inspect(2)
+		// Последующее обновление базы не должно уничтожить объяснение отказа в завершённом чате.
+		_, err = service.Execute(ctx, command.Command{Kind: command.CompleteExecution, Principal: runtimeWorker,
+			Mutation: value.Mutation{IdempotencyKey: "launch-finish-before-rotation"},
+			Payload: command.CompleteExecutionInput{
+				LeaseRef: stringMap(resumed, "leaseRef"), Fence: stringMap(resumed, "fence"), Generation: runtimeRevisionMapInt64(resumed, "generation"),
+				Success: true, Usage: turnUsageFixture(), NativeSession: nativeCheckpointFixture("00000000-0000-4000-8000-000000000033", 1, strings.Repeat("a", 64), 128),
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rotated := stale
+		rotated.RoleRuntimeContractSHA256 = strings.Repeat("4", 64)
+		rotated.TrustedRoleBaseDigest = rotated.DefaultImageDigest
+		if err := r.ConfigureRoleImages(rotated); err != nil {
+			t.Fatal(err)
+		}
+		closed, err := service.GetRun(ctx, reader, queued.Ref)
+		if err != nil || closed.SessionReadiness == nil || closed.SessionReadiness.Reason != "ROLE_RUNTIME_CONTRACT_STALE" ||
+			closed.SessionReadiness.SessionRef != queued.SessionRef || containsString(closed.NextActions, "ADD_TURN") {
+			t.Fatalf("bound image mismatch lost on read: %v, %#v", err, closed.SessionReadiness)
+		}
+		if err := r.ConfigureRoleImages(stale); err != nil {
+			t.Fatal(err)
+		}
+		compatible, err := service.GetRun(ctx, reader, queued.Ref)
+		if err != nil || compatible.SessionReadiness == nil || compatible.SessionReadiness.Reason != "NO_SESSION_BLOCKER" ||
+			!containsString(compatible.NextActions, "ADD_TURN") {
+			t.Fatalf("eligible session remained blocked after restoring compatible policy: %v, %#v", err, compatible.SessionReadiness)
+		}
 		return
 	}
 	version := int64(detail.Recipe.Version)

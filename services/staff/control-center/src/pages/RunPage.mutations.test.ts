@@ -287,6 +287,7 @@ it.each([
   "WORKSPACE_WRITER_UNCONFIRMED",
   "SESSION_EFFECT_PENDING",
   "DEFAULT_ROLE_IMAGE_STALE",
+  "ROLE_RUNTIME_CONTRACT_STALE",
 ] as const)(
   "отклоняет старые подсказки повтора и нового хода при %s",
   async (reason) => {

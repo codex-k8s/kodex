@@ -50,6 +50,10 @@ export const serverTokenTranslations = {
     "В очереди: запрос ресурсов превышает ёмкость любого доступного узла. Измените окружение или добавьте ресурсы.",
     "Queued: the resource request exceeds every eligible node. Adjust the environment or add capacity.",
   ],
+  ROLE_RUNTIME_CONTRACT_STALE: [
+    "История сохранена. Для продолжения попросите администратора обновить образ в окружении сотрудника. После обновления вернитесь в этот чат.",
+    "History is saved. To continue, ask an administrator to update the image in the agent’s environment, then return to this chat.",
+  ],
   DEFAULT_ROLE_IMAGE_STALE: [
     "Запуск остановлен до старта исполнителя. После обновления стандартного образа можно повторить запрос.",
     "The run stopped before execution. You can retry after the default image is updated.",

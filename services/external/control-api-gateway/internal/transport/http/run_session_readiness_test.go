@@ -57,6 +57,15 @@ func TestRunSessionReadinessWireClosed(t *testing.T) {
 	if read["sessionRef"] != runFixture.SessionRef || read["reason"] != "DEFAULT_ROLE_IMAGE_STALE" {
 		t.Fatal("run diagnostic lost its session binding")
 	}
+	runFixture.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_ROLE_RUNTIME_CONTRACT_STALE
+	value, err = messageMap(&cp.GetRunResponse{Run: runFixture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read = value["run"].(map[string]any)["sessionReadiness"].(map[string]any)
+	if read["sessionRef"] != runFixture.SessionRef || read["reason"] != "ROLE_RUNTIME_CONTRACT_STALE" {
+		t.Fatal("custom image diagnostic lost its session binding")
+	}
 	// Отказ снимка рабочей области сохраняет LIVE для истории, даже когда последний
 	// общий таск архива отсутствует в проекции.
 	runFixture.SessionReadiness.Reason = cp.RunSessionReadinessReason_RUN_SESSION_READINESS_REASON_WORKSPACE_SNAPSHOT_FAILED
@@ -160,7 +169,7 @@ func TestRunSessionReadinessEnumsPinned(t *testing.T) {
 		actual int
 	}{
 		{12, cp.RunSessionStorageState(0).Descriptor().Values().Len()},
-		{10, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
+		{11, cp.RunSessionReadinessReason(0).Descriptor().Values().Len()},
 		{6, cp.RunSessionArchiveTaskState(0).Descriptor().Values().Len()},
 		{5, cp.SessionArchiveTaskKind(0).Descriptor().Values().Len()},
 	} {

@@ -43,13 +43,35 @@ var queryResumableSessionCandidates string
 //go:embed sql/resumable_sessions__get.sql
 var queryResumableSessionGet string
 
-// queryContinuationDefaultRoleImageStale confirms a stale platform bootstrap image on an exact
-// bound environment after the ordinary runtime-contract readiness check has failed.
-// queryContinuationDefaultRoleImageStale подтверждает устаревший bootstrap-образ в закреплённой
-// версии окружения после отказа обычной проверки контракта исполнения.
+// queryBoundImageMismatch distinguishes a platform pin from a custom image after admission failed.
+// queryBoundImageMismatch различает штатную и пользовательскую привязки после отказа в запуске.
 //
 //go:embed sql/resumable_sessions__default_role_image_stale.sql
-var queryContinuationDefaultRoleImageStale string
+var queryBoundImageMismatch string
+
+// blockedImageReason identifies incompatible images only after ruling out automatic preparation.
+// It retains a generic conflict when no exact, previously usable binding proves a mismatch.
+// blockedImageReason называет несовместимый образ только после исключения автоматической подготовки.
+// Без подтверждённой ранее пригодной привязки оставляет общий отказ.
+func (repository *Repository) blockedImageReason(ctx context.Context, tx pgx.Tx, organizationID, projectID string, agentRefs []string) error {
+	var standard, custom bool
+	err := tx.QueryRow(ctx, queryBoundImageMismatch, pgx.StrictNamedArgs{
+		"organization_id": organizationID, "project_id": projectID, "agent_refs": agentRefs,
+		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
+		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
+		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
+	}).Scan(&standard, &custom)
+	switch {
+	case err != nil:
+		return errs.ErrUnavailable
+	case standard:
+		return continuationDefaultRoleImageStale
+	case custom:
+		return errs.ErrLaunchImageReview
+	default:
+		return errs.ErrConflict
+	}
+}
 
 // continuationDefaultRoleImageStale is the read-side reason for an otherwise valid outdated
 // default image. It remains a conflict to all existing continuation eligibility callers.
@@ -208,6 +230,9 @@ func (repository *Repository) projectContinuationAction(ctx context.Context, run
 	if err := repository.validateContinuationWithTargetSnapshot(ctx, tx, current, item, repository.continuationTarget(ctx, tx, current, item, cache, readBlocker), cache); err != nil {
 		if readBlocker && errors.Is(err, continuationDefaultRoleImageStale) {
 			run.SessionReadiness.Reason = "DEFAULT_ROLE_IMAGE_STALE"
+		}
+		if readBlocker && errors.Is(err, errs.ErrLaunchImageReview) {
+			run.SessionReadiness.Reason = "ROLE_RUNTIME_CONTRACT_STALE"
 		}
 		if continuationIneligible(err) {
 			return nil
@@ -539,25 +564,13 @@ func (repository *Repository) readContinuationTargetSnapshot(ctx context.Context
 	default:
 		return failure(errs.ErrConflict)
 	}
-	contract := pgx.StrictNamedArgs{
-		"organization_id": current.organizationID, "project_id": candidate.ProjectID, "agent_refs": agentRefs,
-		"role_runtime_contract_revision": repository.roleImages.RoleRuntimeContractRevision,
-		"role_runtime_contract_sha256":   repository.roleImages.RoleRuntimeContractSHA256,
-		"default_role_image_digest":      repository.roleImages.DefaultImageDigest,
-	}
 	ready, contractErr := repository.launchContractReady(ctx, tx, current.organizationID, candidate.ProjectID, agentRefs)
 	if contractErr != nil {
 		return failure(contractErr)
 	}
 	if !ready {
 		if readBlocker {
-			var staleDefault bool
-			if err := tx.QueryRow(ctx, queryContinuationDefaultRoleImageStale, contract).Scan(&staleDefault); err != nil {
-				return failure(errs.ErrUnavailable)
-			}
-			if staleDefault {
-				return failure(continuationDefaultRoleImageStale)
-			}
+			return failure(repository.blockedImageReason(ctx, tx, current.organizationID, candidate.ProjectID, agentRefs))
 		}
 		return failure(errs.ErrConflict)
 	}

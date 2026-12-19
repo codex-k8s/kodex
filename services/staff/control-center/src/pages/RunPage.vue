@@ -833,7 +833,8 @@ const staleEnvironmentTarget = computed(() => {
     target?.target.type !== "AGENT" ||
     !target.projectRef ||
     target.sessionReadiness?.sessionRef !== target.sessionRef ||
-    target.sessionReadiness.reason !== "DEFAULT_ROLE_IMAGE_STALE"
+    (target.sessionReadiness.reason !== "DEFAULT_ROLE_IMAGE_STALE" &&
+      target.sessionReadiness.reason !== "ROLE_RUNTIME_CONTRACT_STALE")
   )
     return undefined;
   return { projectRef: target.projectRef, agentRef: target.target.ref };
@@ -1223,9 +1224,13 @@ const continuationNotice = computed<
       case "EARLIER_EXECUTION":
         return { message: "runs.chatEarlierExecution", action: "REFRESH" };
       case "DEFAULT_ROLE_IMAGE_STALE":
+      case "ROLE_RUNTIME_CONTRACT_STALE":
         if (canSend) return undefined;
         return {
-          message: "runtime.environmentDefaultImageStale",
+          message:
+            readiness.reason === "DEFAULT_ROLE_IMAGE_STALE"
+              ? "runtime.environmentDefaultImageStale"
+              : "serverMessages.ROLE_RUNTIME_CONTRACT_STALE",
           action: staleEnvironmentLink.value ? "ENVIRONMENT" : "REFRESH",
         };
     }

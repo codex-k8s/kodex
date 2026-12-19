@@ -9897,6 +9897,7 @@ const (
 	DEFAULTROLEIMAGESTALE      RunSessionReadinessReason = "DEFAULT_ROLE_IMAGE_STALE"
 	EARLIEREXECUTION           RunSessionReadinessReason = "EARLIER_EXECUTION"
 	NOSESSIONBLOCKER           RunSessionReadinessReason = "NO_SESSION_BLOCKER"
+	ROLERUNTIMECONTRACTSTALE   RunSessionReadinessReason = "ROLE_RUNTIME_CONTRACT_STALE"
 	SESSIONACCOUNTUNAVAILABLE  RunSessionReadinessReason = "SESSION_ACCOUNT_UNAVAILABLE"
 	SESSIONEFFECTPENDING       RunSessionReadinessReason = "SESSION_EFFECT_PENDING"
 	STORAGENOTLIVE             RunSessionReadinessReason = "STORAGE_NOT_LIVE"
@@ -9913,6 +9914,8 @@ func (e RunSessionReadinessReason) Valid() bool {
 	case EARLIEREXECUTION:
 		return true
 	case NOSESSIONBLOCKER:
+		return true
+	case ROLERUNTIMECONTRACTSTALE:
 		return true
 	case SESSIONACCOUNTUNAVAILABLE:
 		return true

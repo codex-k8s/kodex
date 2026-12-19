@@ -2154,7 +2154,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 			return commandOutcome{}, err
 		}
 		if len(targets) == 0 {
-			return commandOutcome{}, errs.ErrConflict
+			return commandOutcome{}, repository.blockedImageReason(ctx, tx, scope.organizationID, projectID, targetAgentRefs)
 		}
 		for _, target := range targets {
 			if err := repository.prepareLaunchImage(ctx, tx, scope, projectID, payload.ProjectRef, target, nil); err != nil {
