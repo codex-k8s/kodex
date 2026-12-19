@@ -3951,6 +3951,21 @@ const ru = {
     },
     testingConnection: "Проверяем…",
     enablingConnection: "Включаем…",
+    disableTitle: "Отключить интеграцию?",
+    deleteTitle: "Удалить подключение?",
+    deleteWarning: "Подключение «{name}» нельзя будет восстановить.",
+    deleteConsequences:
+      "Все разрешения будут отозваны. Записи в журнале аудита сохранятся.",
+    deleting: "Удаляем…",
+    connectionUpdated: "Подключение «{name}» изменено.",
+    connectionSaved: "Подключение «{name}» сохранено.",
+    connectionDeleted: "Подключение «{name}» удалено.",
+    disableWarning:
+      "Подключение «{name}» станет недоступно. Число отзываемых разрешений — {count}. Проверки и отправки, ожидающие подтверждения, будут отменены. После включения назначьте разрешения заново.",
+    connectionEnabled:
+      "Подключение «{name}» включено. Проверьте настройки и связь перед назначением разрешений.",
+    connectionDisabled:
+      "Подключение «{name}» отключено. Действующие разрешения отозваны.",
     disablingConnection: "Отключаем…",
     connectionsDescription:
       "Health, учётные данные и доступные серверные команды каждого подключения.",
@@ -10195,6 +10210,21 @@ const en = {
     },
     testingConnection: "Testing…",
     enablingConnection: "Enabling…",
+    disableTitle: "Disable integration?",
+    deleteTitle: "Delete connection?",
+    deleteWarning: "You won’t be able to restore “{name}”.",
+    deleteConsequences:
+      "All grants will be revoked. Audit records will be retained.",
+    deleting: "Deleting…",
+    connectionUpdated: "“{name}” has been updated.",
+    connectionSaved: "“{name}” has been saved.",
+    connectionDeleted: "“{name}” has been deleted.",
+    disableWarning:
+      "“{name}” will be unavailable. Active grants to revoke: {count}. Connection checks and deliveries awaiting approval will be cancelled. Grant access again after re-enabling the connection.",
+    connectionEnabled:
+      "“{name}” is enabled. Check its configuration and test the connection before granting access.",
+    connectionDisabled:
+      "“{name}” is disabled. Active grants have been revoked.",
     disablingConnection: "Disabling…",
     connectionsDescription:
       "Health, credential state, and server-authorized actions for each connection.",

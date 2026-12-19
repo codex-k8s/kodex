@@ -82,7 +82,7 @@ import {
   type IntegrationsSection,
 } from "@/features/integrations/ui/model";
 import { usePlatformStore } from "@/features/platform/store";
-import { asProblem, unwrap, type AppProblem } from "@/shared/api/problem";
+import { asProblem, unwrap, AppProblem } from "@/shared/api/problem";
 import {
   changeIntegrationGrant,
   getAgent,
@@ -93,6 +93,8 @@ import {
   queryEffectiveAccess,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
+import { requestConfirmation } from "@/shared/ui/confirmation";
 import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { selectedProjectRef } from "@/shared/project-context";
 import type {
@@ -830,6 +832,11 @@ const pendingCredential = ref<PendingCredentialSetup>();
 const commandRef = ref("");
 const commandAction = ref<"TEST" | "ENABLE" | "DISABLE">();
 const operationSuccess = ref("");
+const feedbackRef = ref("");
+const commandFeedbackInDetails = computed(
+  () =>
+    !!feedbackRef.value && detailsConnection.value?.ref === feedbackRef.value,
+);
 const pendingTest = ref<{ ref: string; version: number }>();
 function refreshTestFeedback(connection?: IntegrationConnection): void {
   const details = detailsConnection.value;
@@ -1599,7 +1606,9 @@ async function submit(): Promise<void> {
         publicConfiguration,
       });
       selectSection("CONNECTIONS");
-      operationSuccess.value = `Подключение «${updated.name}» изменено.`;
+      operationSuccess.value = t("integrationsRedesign.connectionUpdated", {
+        name: updated.name,
+      });
       closeConnectionDialog(true);
       return;
     }
@@ -1657,7 +1666,9 @@ async function submit(): Promise<void> {
       outcome.connection.credentialPolicy !== selectedGitHubMode
     )
       throw new Error("GitHub setup credential mode changed");
-    operationSuccess.value = `Подключение «${outcome.connection.name}» сохранено.`;
+    operationSuccess.value = t("integrationsRedesign.connectionSaved", {
+      name: outcome.connection.name,
+    });
     closeConnectionDialog(true);
     loadPersonalDirectory();
     if (isPersonalGitHubScope(definition)) {
@@ -1704,7 +1715,9 @@ async function confirmDelete(): Promise<void> {
   problem.value = undefined;
   try {
     const deleted = await platform.deleteConnection(current);
-    operationSuccess.value = `Подключение «${deleted.name}» удалено.`;
+    operationSuccess.value = t("integrationsRedesign.connectionDeleted", {
+      name: deleted.name,
+    });
     closeDeleteDialog(true);
   } catch (error) {
     problem.value = asProblem(error);
@@ -1717,7 +1730,56 @@ async function command(
   connection: IntegrationConnection,
   action: "TEST" | "ENABLE" | "DISABLE",
 ): Promise<void> {
-  if (!connection.nextActions.includes(action)) return;
+  if (!connection.nextActions.includes(action) || commandRef.value) return;
+  if (action === "DISABLE") {
+    const owner = ownerRequestSignal();
+    const { ref: connectionRef, version } = connection;
+    const path = route.fullPath;
+    const confirmed = await requestConfirmation({
+      tone: "danger",
+      title: t("integrationsRedesign.disableTitle"),
+      message: t("integrationsRedesign.disableWarning", {
+        name: connection.name,
+        count: connection.grants.filter((grant) => grant.enabled).length,
+      }),
+      confirmLabel: t("common.disable"),
+    });
+    if (
+      !confirmed ||
+      !connectionActive ||
+      owner.aborted ||
+      path !== route.fullPath
+    )
+      return;
+    const newer = [
+      platform.connections[connectionRef],
+      detailsConnection.value,
+      connectionEntries.value.find((row) => row.ref === connectionRef),
+    ]
+      .filter(
+        (row): row is IntegrationConnection =>
+          row?.ref === connectionRef && row.version > version,
+      )
+      .sort((a, b) => b.version - a.version)[0];
+    if (
+      newer ||
+      connection.version !== version ||
+      !connection.nextActions.includes(action)
+    ) {
+      if (newer && detailsConnection.value?.ref === connectionRef)
+        detailsConnection.value = newer;
+      operationSuccess.value = "";
+      feedbackRef.value = connectionRef;
+      problem.value = new AppProblem({
+        status: 412,
+        code: "VERSION_MISMATCH",
+        kind: "conflict",
+        retryable: false,
+      });
+      return;
+    }
+  }
+  feedbackRef.value = connection.ref;
   commandRef.value = connection.ref;
   commandAction.value = action;
   problem.value = undefined;
@@ -1738,8 +1800,10 @@ async function command(
               outcome: serverMessage(updated.lastTestOutcome ?? updated.state),
             })
         : action === "ENABLE"
-          ? `Подключение «${updated.name}» включено.`
-          : `Подключение «${updated.name}» отключено.`;
+          ? t("integrationsRedesign.connectionEnabled", { name: updated.name })
+          : t("integrationsRedesign.connectionDisabled", {
+              name: updated.name,
+            });
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
@@ -2012,12 +2076,14 @@ onBeforeUnmount(() => {
         />
 
         <ProblemNotice
-          v-if="problem && !dialog && !deleteCandidate"
+          v-if="
+            problem && !dialog && !deleteCandidate && !commandFeedbackInDetails
+          "
           :problem="problem"
           compact
         />
         <div
-          v-if="operationSuccess && !dialog"
+          v-if="operationSuccess && !dialog && !commandFeedbackInDetails"
           class="operation-success"
           role="status"
         >
@@ -2341,6 +2407,18 @@ onBeforeUnmount(() => {
           :problem="detailsProblem"
           compact
         />
+        <ProblemNotice
+          v-else-if="commandFeedbackInDetails && problem"
+          :problem="problem"
+          compact
+        />
+        <p
+          v-else-if="commandFeedbackInDetails && operationSuccess"
+          class="operation-success"
+          role="status"
+        >
+          {{ operationSuccess }}
+        </p>
         <p>
           {{
             $t("identity.connectionVersion", {
@@ -2930,20 +3008,20 @@ onBeforeUnmount(() => {
 
       <ModalDialog
         v-if="deleteCandidate"
-        title="Удалить подключение"
+        :title="$t('integrationsRedesign.deleteTitle')"
         :busy="busy"
         size="md"
         @close="closeDeleteDialog"
       >
         <div class="delete-confirmation">
           <p>
-            Подключение <strong>«{{ deleteCandidate.name }}»</strong> будет
-            отключено и переведено в терминальное состояние.
+            {{
+              $t("integrationsRedesign.deleteWarning", {
+                name: deleteCandidate.name,
+              })
+            }}
           </p>
-          <p>
-            Все разрешения подключения будут отозваны. Это действие не удаляет
-            обязательный аудит.
-          </p>
+          <p>{{ $t("integrationsRedesign.deleteConsequences") }}</p>
           <ProblemNotice v-if="problem" :problem="problem" compact />
         </div>
         <template #actions>
@@ -2961,7 +3039,9 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="confirmDelete"
           >
-            {{ busy ? "Удаляем…" : $t("common.delete") }}
+            {{
+              busy ? $t("integrationsRedesign.deleting") : $t("common.delete")
+            }}
           </button>
         </template>
       </ModalDialog>

@@ -478,6 +478,60 @@ describe("IntegrationsPage lifecycle", () => {
     expect(setup.detailsConnection.value?.ref).toBe(selected.ref);
   });
 
+  it("перед отключением даёт отменить отзыв прав и проверяет версию подключения", async () => {
+    const pinia = createPinia();
+    const platform = usePlatformStore(pinia);
+    const selected = connection("connection_disable", ["DISABLE"]);
+    platform.connections[selected.ref] = selected;
+    vi.spyOn(platform, "loadIntegrations").mockResolvedValue();
+    const change = vi.spyOn(platform, "changeConnection").mockResolvedValue({
+      ...selected,
+      state: "DISABLED",
+      version: 5,
+      nextActions: ["ENABLE"],
+    });
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/integrations", component: IntegrationsPage }],
+    });
+    await router.push("/integrations");
+    const setup = (await captureSetupState(IntegrationsPage, (app) => {
+      app.use(pinia);
+      app.use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          missingWarn: false,
+          messages: {
+            ru: {
+              integrationsRedesign: {
+                disableWarning: "Отключить {name}, разрешений {count}",
+              },
+            },
+          },
+        }),
+      );
+      app.use(router);
+    })) as unknown as IntegrationsSetup;
+    const cancel = setup.command(selected, "DISABLE");
+    expect(confirmationState.message).toBe(
+      "Отключить connection_disable, разрешений 0",
+    );
+    expect(change).not.toHaveBeenCalled();
+    resolveConfirmation(false);
+    await cancel;
+    const stale = setup.command(selected, "DISABLE");
+    const current = { ...selected, version: 4 };
+    platform.connections[selected.ref] = current;
+    resolveConfirmation(true);
+    await stale;
+    expect(change).not.toHaveBeenCalled();
+    const apply = setup.command(current, "DISABLE");
+    resolveConfirmation(true);
+    await apply;
+    expect(change).toHaveBeenCalledExactlyOnceWith(current, "DISABLE");
+  });
+
   it("заменяет сообщение о начатой проверке после авторитетного readback", async () => {
     const pinia = createPinia();
     const platform = usePlatformStore(pinia);
