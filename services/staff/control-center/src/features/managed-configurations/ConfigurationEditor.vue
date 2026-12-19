@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { taskPosition } from "./task-message";
+import { instructionSize, taskPosition } from "./task-message";
 import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
 import {
   CheckCheck,
@@ -398,6 +398,9 @@ const canSave = computed(
     sourceEditable.value &&
     !sourceBusy.value &&
     promptScopeValid.value &&
+    (props.kind !== "PROMPT_TEMPLATE" ||
+      promptScope.value?.templateKind !== "INSTRUCTIONS" ||
+      instructionSize(content.value, "template").valid) &&
     !projectRequired.value &&
     dirty.value &&
     !gitOwned.value &&

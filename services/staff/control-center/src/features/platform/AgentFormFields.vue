@@ -6,7 +6,6 @@ import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.v
 
 import {
   agentRuntimeOptions,
-  initialInstructionStatus,
   isAgentDraftComplete,
 } from "@/features/platform/agent-form";
 import type { RuntimeSelection } from "@/shared/api/generated/openapi/types.gen";
@@ -26,6 +25,7 @@ const props = withDefaults(
     disabled?: boolean;
     runtimeExpanded?: boolean;
     allowDefaultRuntime?: boolean;
+    inPlan?: boolean;
     focusName?: boolean;
   }>(),
   {
@@ -49,19 +49,19 @@ const roleDescriptionId = useId();
 const instructionsId = useId();
 const { locale } = useI18n();
 const ru = computed(() => locale.value.startsWith("ru"));
-const status = computed(() =>
-  initialInstructionStatus(props.initialInstructions),
-);
 const runtimeId = useId();
 const runtimeHelpId = useId();
 const runtimeOptions = computed(() => agentRuntimeOptions(props.runtimes));
 const valid = computed(
   () =>
-    isAgentDraftComplete({
-      ...props,
-      runtimeRef:
-        props.runtimeRef || (props.allowDefaultRuntime ? "DEFAULT" : ""),
-    }) &&
+    isAgentDraftComplete(
+      {
+        ...props,
+        runtimeRef:
+          props.runtimeRef || (props.allowDefaultRuntime ? "DEFAULT" : ""),
+      },
+      props.inPlan,
+    ) &&
     (props.runtimeRef
       ? props.runtimes.some(
           (runtime) => runtime.ready && runtime.ref === props.runtimeRef,
@@ -127,32 +127,27 @@ watch(valid, (value) => emit("valid", value), { immediate: true });
         :disabled="disabled"
         required
         minlength="20"
-        maxlength="65536"
         @update:model-value="emit('update:initialInstructions', $event)"
       />
     </label>
     <TaskMessageHelp
       class="field--wide"
       agent-draft
+      :limit-kind="inPlan ? 'plan' : 'agent'"
       :disabled="disabled"
       :source="initialInstructions"
       @insert="emit('update:initialInstructions', $event)"
     />
     <small
-      v-if="status.bytes > 100000 || initialInstructions.trim().length < 20"
+      v-if="initialInstructions.trim().length < 20"
       class="field--wide"
       role="alert"
     >
-      <template v-if="status.bytes > 100000">{{
-        ru
-          ? "Сократите шаблон до 100 000 байт с учётом маркера задания."
-          : "Reduce the template to 100,000 bytes including the task marker."
-      }}</template>
-      <template v-else>{{
+      {{
         ru
           ? "В инструкциях должно быть не менее 20 символов."
           : "Enter at least 20 characters in the instructions."
-      }}</template>
+      }}
     </small>
     <EmployeeTemplateButton
       class="field--wide"

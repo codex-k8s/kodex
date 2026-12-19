@@ -2,6 +2,7 @@
 import { useVariableDescription } from "./variable-labels";
 import {
   taskPosition,
+  instructionSize,
   taskMarker,
 } from "@/features/managed-configurations/task-message";
 import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
@@ -87,6 +88,15 @@ const contextKey = computed(() => JSON.stringify(target.value ?? {}));
 let materializedController: AbortController | undefined;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 const taskValid = computed(() => taskPosition(props.modelValue).valid);
+const withinLimit = computed(
+  () => instructionSize(props.modelValue, "agent").valid,
+);
+const previewPlaceholder = computed(() => {
+  if (withinLimit.value) return t("agents.liveInstructionEmpty");
+  return locale.value.startsWith("ru")
+    ? "Когда вы сократите текст, предпросмотр обновится автоматически."
+    : "The preview will refresh automatically when you shorten the text.";
+});
 const taskError = computed(() => t("errors.PROMPT_TASK_MESSAGE_REQUIRED"));
 const validationLabels = computed(() =>
   props.validationMessages.map((message) =>
@@ -151,7 +161,7 @@ function insertVariable(item: TemplateVariablePickerItem): void {
 async function refreshMaterializedPreview(): Promise<void> {
   const selection = target.value;
   const text = props.modelValue;
-  if (!selection || !text.trim()) return;
+  if (!selection || !text.trim() || !withinLimit.value) return;
   materializedController?.abort();
   const controller = new AbortController();
   materializedController = controller;
@@ -220,7 +230,7 @@ watch(
     stopPreview();
     materializedProblem.value = undefined;
     materializedPreview.value = undefined;
-    if (!target.value || !text.trim()) return;
+    if (!target.value || !text.trim() || !withinLimit.value) return;
     materializedBusy.value = true;
     previewTimer = setTimeout(() => {
       previewTimer = undefined;
@@ -342,7 +352,7 @@ onBeforeUnmount(stopPreview);
           v-else-if="!materializedBusy && !materializedProblem"
           class="instructions-panel__empty"
         >
-          {{ $t("agents.liveInstructionEmpty") }}
+          {{ previewPlaceholder }}
         </p>
         <ProblemNotice
           v-if="materializedProblem && !diagnostics.length"
@@ -374,7 +384,7 @@ onBeforeUnmount(stopPreview);
         <button
           class="button"
           type="button"
-          :disabled="busy || !dirty || !modelValue.trim()"
+          :disabled="busy || !dirty || !modelValue.trim() || !withinLimit"
           @click="emit('save')"
         >
           <Save :size="16" aria-hidden="true" />{{

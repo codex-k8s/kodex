@@ -59,6 +59,8 @@ import RoleImageDockerfileEditor from "@/features/role-images/RoleImageDockerfil
 import { validateDockerfile } from "@/features/role-images/model";
 import ProjectFormFields from "@/features/projects/ProjectFormFields.vue";
 import AgentFormFields from "@/features/platform/AgentFormFields.vue";
+import TaskMessageHelp from "@/features/managed-configurations/TaskMessageHelp.vue";
+import { instructionSize } from "@/features/managed-configurations/task-message";
 import AgentProfileFields from "@/features/agents/detail/AgentProfileFields.vue";
 import TemplateSourceField from "@/features/agents/detail/TemplateSourceField.vue";
 import CodeEditorSurface from "@/features/agents/detail/CodeEditorSurface.vue";
@@ -937,7 +939,9 @@ const friendlyInputsReady = computed(() =>
         ].includes(operation.value.type) ||
           assistantRuntimeValidity.value[operation.value.ref] === true) &&
         (operation.value.type !== "CREATE_INSTRUCTION_DRAFT" ||
-          fieldValue(operation, "instructions").trim().length >= 20) &&
+          (fieldValue(operation, "instructions").trim().length >= 20 &&
+            instructionSize(fieldValue(operation, "instructions"), "plan")
+              .valid)) &&
         (operation.value.type !== "UPDATE_SYSTEM_ASSISTANT_INSTRUCTIONS" ||
           ownerInstructionBytes(fieldValue(operation, "instructions")) <=
             ownerInstructionLimit) &&
@@ -2845,6 +2849,7 @@ function validationProblemLabel(problem: string): string {
               />
               <template v-else-if="operation.value.type === 'CREATE_AGENT'">
                 <AgentFormFields
+                  in-plan
                   :name="fieldValue(operation, 'name')"
                   :purpose="fieldValue(operation, 'purpose')"
                   :role-description="fieldValue(operation, 'roleDescription')"
@@ -2909,6 +2914,15 @@ function validationProblemLabel(problem: string): string {
               <template
                 v-else-if="operation.value.type === 'CREATE_INSTRUCTION_DRAFT'"
               >
+                <TaskMessageHelp
+                  :source="fieldValue(operation, 'instructions')"
+                  limit-kind="plan"
+                  agent-draft
+                  :disabled="!editable || !operationProjectRef(operation)"
+                  @insert="
+                    updateOperationParameter(operation, 'instructions', $event)
+                  "
+                />
                 <TemplateSourceField
                   :model-value="fieldValue(operation, 'instructions')"
                   :label="

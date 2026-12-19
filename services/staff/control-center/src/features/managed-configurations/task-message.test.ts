@@ -6,6 +6,7 @@ import type { PromptTemplatePreview } from "@/shared/api/generated/openapi/types
 import TaskMessageHelp from "./TaskMessageHelp.vue";
 import {
   contextEstimate,
+  instructionSize,
   insertTask,
   taskMarker,
   taskPosition,
@@ -14,6 +15,38 @@ import {
 vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
 
 describe("Первое сообщение в инструкциях", () => {
+  it("различает предел подстановки, команды помощника и число символов поля", () => {
+    const text = "Я".repeat(32768);
+    expect(instructionSize(text, "plan").valid).toBe(true);
+    expect(instructionSize(text + "!", "plan")).toMatchObject({
+      valid: false,
+      bytes: 65537,
+      byteLimit: 65536,
+    });
+    expect(instructionSize(text + "!", "agent").valid).toBe(true);
+    expect(instructionSize("a".repeat(65537), "agent").valid).toBe(false);
+    expect(instructionSize("a".repeat(65537), "template").valid).toBe(true);
+    expect(instructionSize("🙂".repeat(25000), "agent").valid).toBe(true);
+    expect(instructionSize("🙂".repeat(25000) + "!", "template").valid).toBe(
+      false,
+    );
+  });
+  it("объясняет превышение объёма плана до отправки", async () => {
+    const app = createSSRApp({
+      render: () =>
+        h(TaskMessageHelp, {
+          source: "Я".repeat(32768) + taskMarker,
+          disabled: false,
+          limitKind: "plan",
+        }),
+    });
+    app.use(i18n);
+    const html = (await renderToString(app)).replace(/\s/g, " ");
+    expect(html).toContain("65 552");
+    expect(html).toContain("65 536");
+    expect(html).toContain("Сократите");
+    expect(html).toContain('role="alert"');
+  });
   it.each([
     "{{task_message}}",
     "{{- task_message -}}",

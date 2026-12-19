@@ -13,6 +13,8 @@ import {
   insertTask,
   taskPosition,
   contextEstimate,
+  instructionSize,
+  type InstructionLimitKind,
 } from "./task-message";
 
 const props = defineProps<{
@@ -21,12 +23,19 @@ const props = defineProps<{
   target?: PromptTarget;
   preview?: PromptTemplatePreview;
   agentDraft?: boolean;
+  limitKind?: InstructionLimitKind;
   publishedSource?: boolean;
 }>();
 const emit = defineEmits<{ insert: [text: string] }>();
 const { locale, n } = useI18n();
 const ru = computed(() => locale.value.startsWith("ru"));
 const position = computed(() => taskPosition(props.source));
+const size = computed(() =>
+  instructionSize(
+    props.source,
+    props.limitKind ?? (props.agentDraft ? "agent" : "template"),
+  ),
+);
 const request = shallowRef<AbortController>();
 let expanded = false;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -115,7 +124,13 @@ watch(
 );
 onBeforeUnmount(clear);
 async function load(includeFull: boolean) {
-  if (!props.target || !props.source.trim() || request.value) return;
+  if (
+    !props.target ||
+    !props.source.trim() ||
+    !size.value.valid ||
+    request.value
+  )
+    return;
   clear();
   const active = new AbortController();
   request.value = active;
@@ -197,7 +212,23 @@ function toggle(event: Event) {
       · {{ n(estimate.bytes) }} {{ ru ? "байт" : "bytes" }} · ≈
       {{ n(estimate.tokens) }} {{ ru ? "токенов" : "tokens" }}
     </div>
-    <details @toggle="toggle">
+    <p v-if="!size.valid" role="alert" class="task-guide__overflow">
+      <template v-if="size.bytes > size.byteLimit">
+        {{
+          ru
+            ? `Объём шаблона в UTF-8 — ${n(size.bytes)} байт. Сократите текст до ${n(size.byteLimit)} байт, сохранив вставку задания.`
+            : `The UTF-8 template is ${n(size.bytes)} bytes. Shorten it to ${n(size.byteLimit)} bytes and keep the task insertion.`
+        }}
+      </template>
+      <template v-else-if="size.characters && size.characterLimit">
+        {{
+          ru
+            ? `В шаблоне ${n(size.characters)} символов. Сократите текст до ${n(size.characterLimit)} символов, сохранив вставку задания.`
+            : `The template has ${n(size.characters)} characters. Shorten it to ${n(size.characterLimit)} characters and keep the task insertion.`
+        }}
+      </template>
+    </p>
+    <details v-if="size.valid" @toggle="toggle">
       <summary>
         {{
           ru
@@ -333,6 +364,10 @@ function toggle(event: Event) {
   margin-block: 8px;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.task-guide__overflow {
+  margin: 0;
+  color: var(--danger);
 }
 .task-guide__line {
   display: flex;

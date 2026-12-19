@@ -1,5 +1,28 @@
 export const taskMarker = "{{task_message}}";
 
+export type InstructionLimitKind = "agent" | "plan" | "template";
+
+// maxLength команды API учитывает кодовые точки. Отдельно проверяются байты
+// исходного шаблона у рендера и меньший объём операции в плане помощника.
+export function instructionSize(text: string, kind: InstructionLimitKind) {
+  const bytes = new TextEncoder().encode(text).length;
+  const byteLimit = kind === "plan" ? 65536 : 100000;
+  const characterLimit = kind === "agent" ? 65536 : undefined;
+  const characters =
+    characterLimit && text.length > characterLimit
+      ? Array.from(text).length
+      : undefined;
+  return {
+    bytes,
+    byteLimit,
+    characterLimit,
+    characters,
+    valid:
+      bytes <= byteLimit &&
+      (!characters || !characterLimit || characters <= characterLimit),
+  };
+}
+
 function* actions(source: string) {
   let index = 0;
   while ((index = source.indexOf("{{", index)) !== -1) {

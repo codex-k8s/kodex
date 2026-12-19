@@ -5829,7 +5829,7 @@ const ru = {
         "Доработай рецепт запуска «{summary}», вариант {variant}, план {planRef}, редакция {revision}. Мои замечания: ",
       revision: "Ревизия {revision} · операций: {count}",
       atomic:
-        "Скрытых изменений нет. План применяется одной транзакцией или не применяется вовсе.",
+        "Все выбранные изменения применяются вместе. При ошибке ни одно из них не вступит в силу.",
       summary: "Что изменит план",
       cardSelection: "Выбрано {selected} из {count} операций",
       cardMore: "Ещё {count} операций",
@@ -6136,8 +6136,8 @@ const ru = {
       after: "Состояние после операции, JSON",
       selected: "Выбрано {selected} из {total}",
       saveRevision: "Сохранить новую ревизию",
-      validate: "Проверить ревизию",
-      apply: "Применить атомарно",
+      validate: "Проверить план",
+      apply: "Применить план",
       jsonError: "Параметры и итоговое состояние должны быть JSON-объектами.",
       conflictTitle: "План устарел и не был применён",
       conflictText:
@@ -12029,7 +12029,7 @@ const en = {
         "Revise the launch recipe “{summary}”, variant {variant}, plan {planRef}, revision {revision}. My feedback: ",
       revision: "Revision {revision} · operations: {count}",
       atomic:
-        "There are no hidden changes. The plan is applied in one transaction or not applied at all.",
+        "Review the selected changes. If any change fails, none of them will be applied.",
       summary: "What the plan changes",
       cardSelection: "{selected} of {count} operations selected",
       cardMore: "{count} more operations",
@@ -12338,8 +12338,8 @@ const en = {
       after: "State after operation, JSON",
       selected: "Selected {selected} of {total}",
       saveRevision: "Save new revision",
-      validate: "Validate revision",
-      apply: "Apply atomically",
+      validate: "Check plan",
+      apply: "Apply plan",
       jsonError: "Parameters and resulting state must be JSON objects.",
       conflictTitle: "The plan is stale and was not applied",
       conflictText:

@@ -20,6 +20,15 @@ describe("agent form", () => {
     expect(isAgentDraftComplete(complete)).toBe(true);
   });
 
+  it("предупреждает о превышении объёма команды до сохранения плана", () => {
+    const draft = {
+      ...complete,
+      initialInstructions: "Я".repeat(32768) + "{{task_message}}",
+    };
+    expect(isAgentDraftComplete(draft)).toBe(true);
+    expect(isAgentDraftComplete(draft, true)).toBe(false);
+  });
+
   it.each(Object.keys(complete) as Array<keyof typeof complete>)(
     "не отправляет форму без поля %s",
     (field) => {
