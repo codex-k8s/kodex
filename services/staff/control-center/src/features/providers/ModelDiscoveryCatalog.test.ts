@@ -5,6 +5,7 @@ import { createI18n } from "vue-i18n";
 import { describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
+  count: 1,
   key: undefined as string | undefined,
   known: "KNOWN",
   adapter: "BUNDLED",
@@ -37,6 +38,10 @@ vi.mock("./model-discovery", () => ({
       routeConfigured: Boolean(fixture.key),
       configuredDefinitionKey: fixture.key,
     };
+    const items = Array.from({ length: fixture.count }, (_, index) => ({
+      ...model,
+      modelId: index ? `model-${String(index)}` : model.modelId,
+    }));
     return {
       query: ref("glm"),
       filters: {
@@ -50,8 +55,8 @@ vi.mock("./model-discovery", () => ({
         cache: "",
         groupBy: "PROVIDER",
       },
-      groups: ref([{ id: "glm", label: "glm", items: [model] }]),
-      items: ref([model]),
+      groups: ref([{ id: "glm", label: "glm", items }]),
+      items: ref(items),
       source: ref({
         upstreamSchema: "models.dev/experimental-v2.0",
         sourceRevision: "a".repeat(40),
@@ -70,6 +75,28 @@ vi.mock("./model-discovery", () => ({
 import ModelDiscoveryCatalog from "./ModelDiscoveryCatalog.vue";
 
 describe("панель поиска моделей", () => {
+  it("делит большой список на блоки без потери заголовка и последней карточки", async () => {
+    fixture.count = 101;
+    try {
+      const app = createSSRApp(ModelDiscoveryCatalog);
+      app.use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          messages: { ru: { modelDiscovery: modelDiscoveryMessages.ru } },
+        }),
+      );
+      const html = await renderToString(app);
+      expect(html.match(/<h3\b[^>]*>glm<\/h3>/g)).toHaveLength(1);
+      expect(
+        html.match(/<ul\b[^>]*class="model-discovery__models"/g)?.length,
+      ).toBeGreaterThan(1);
+      expect(html.match(/<h4\b/g)).toHaveLength(101);
+      expect(html).toContain("model-100");
+    } finally {
+      fixture.count = 1;
+    }
+  });
   it("показывает владельцу все пять независимых статусов и отдельное отсутствие маршрута", async () => {
     const app = createSSRApp(ModelDiscoveryCatalog);
     app.use(

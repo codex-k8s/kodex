@@ -20,6 +20,15 @@ describe("Измеренные блоки таблиц", () => {
     expect(pages.filter((p) => p.enabled).length).toBeGreaterThan(300);
     expect(measuredListPages(rows.slice(0, 100))[0]).toEqual(pages[0]);
   });
+  it("сворачивает короткие группы только внутри большого каталога", () => {
+    const models = ["a", "b"];
+    expect(measuredListPages(models, models.length)[0]?.enabled).toBe(false);
+    expect(measuredListPages(models, 9726)[0]).toEqual({
+      offset: 0,
+      enabled: true,
+      items: models,
+    });
+  });
   it("возвращает видимую страницу, сохраняет активную и игнорирует запоздалое пересечение", async () => {
     let intersect!: IntersectionObserverCallback;
     const viewport = Object.assign(new EventTarget(), {
@@ -43,7 +52,7 @@ describe("Измеренные блоки таблиц", () => {
         disconnect() {}
       },
     );
-    const props = reactive({ enabled: true });
+    const props = reactive({ enabled: true, listSize: 4 });
     const source = MeasuredListPage as unknown as {
       setup: (
         props: unknown,
@@ -87,6 +96,12 @@ describe("Измеренные блоки таблиц", () => {
           ],
           {} as IntersectionObserver,
         );
+      update(false);
+      expect(state.height.value).toBe(2400);
+      // Подгрузка моделей меняет и уже свёрнутые группы провайдеров.
+      props.listSize++;
+      await nextTick();
+      expect(state.height.value).toBe(0);
       update(false);
       expect(state.height.value).toBe(2400);
       // Прокрутка опередила отложенный callback наблюдателя.

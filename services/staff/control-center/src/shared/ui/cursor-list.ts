@@ -134,14 +134,21 @@ export function useAdaptiveCursorPageSize(
 }
 
 // Постоянная граница блоков сохраняет ключи и фокус при добавлении страниц.
-// Сворачивать можно лишь уже измеренный блок, который больше не растёт.
-export function measuredListPages<T>(items: readonly T[]) {
-  const size = 32;
+// Для сгруппированных карточек учитываем весь список, включая короткие
+// группы. При их росте MeasuredListPage повторяет замер по listSize.
+export function measuredListPages<T>(
+  items: readonly T[],
+  groupedCardCount?: number,
+) {
+  const size = groupedCardCount === undefined ? 32 : 8;
   const pages = [];
   for (let offset = 0; offset < items.length; offset += size) {
     pages.push({
       offset,
-      enabled: items.length > size * 3 && offset + size <= items.length,
+      enabled:
+        groupedCardCount === undefined
+          ? items.length > size * 3 && offset + size <= items.length
+          : groupedCardCount > size * 3,
       items: items.slice(offset, offset + size),
     });
   }

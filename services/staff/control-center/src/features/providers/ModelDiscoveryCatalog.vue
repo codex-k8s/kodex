@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
-import { ref } from "vue";
+import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
+import { measuredListPages } from "@/shared/ui/cursor-list";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { useModelDiscovery } from "./model-discovery";
@@ -33,6 +35,13 @@ const {
 } = useModelDiscovery();
 
 const expanded = ref(false);
+const sections = computed(() =>
+  groups.value.map(({ id, label, items: rows }) => ({
+    id,
+    label,
+    pages: measuredListPages(rows, items.value.length),
+  })),
+);
 function opened(event: Event): void {
   expanded.value = (event.currentTarget as HTMLDetailsElement).open;
   if (!expanded.value) cancelSearch();
@@ -165,7 +174,7 @@ function opened(event: Event): void {
       </details>
     </template>
     <section
-      v-for="group in groups"
+      v-for="group in sections"
       :key="group.id"
       class="model-discovery__group"
     >
@@ -174,9 +183,15 @@ function opened(event: Event): void {
           group.label === "UNKNOWN" ? t("modelDiscovery.unknown") : group.label
         }}
       </h3>
-      <ul class="model-discovery__models">
+      <MeasuredListPage
+        v-for="page in group.pages"
+        :key="page.offset"
+        :enabled="page.enabled"
+        :list-size="page.items.length"
+        class="model-discovery__models"
+      >
         <li
-          v-for="model in group.items"
+          v-for="model in page.items"
           :key="`${model.providerId}/${model.modelId}`"
         >
           <h4>{{ model.name }}</h4>
@@ -355,7 +370,7 @@ function opened(event: Event): void {
             />
           </details>
         </li>
-      </ul>
+      </MeasuredListPage>
     </section>
     <ScrollLoader
       v-if="expanded"

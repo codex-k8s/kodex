@@ -3,11 +3,17 @@ import { ref, watch } from "vue";
 
 // Свёрнутый блок сохраняет измеренную высоту. Свойство columns сохраняет
 // семантику tbody и фиксированную сетку столбцов при прокрутке.
-const props = defineProps<{ enabled: boolean; columns?: number }>();
+// В сгруппированном каталоге новая порция может пополнить любую из групп.
+// При изменении числа карточек измеряем блок заново без смены его ключа.
+const props = defineProps<{
+  enabled: boolean;
+  columns?: number;
+  listSize?: number;
+}>();
 const element = ref<HTMLElement>();
 const height = ref(0);
 watch(
-  [element, () => props.enabled],
+  [element, () => props.enabled, () => props.listSize],
   ([current, enabled], _, onCleanup) => {
     height.value = 0;
     if (!current || !enabled || typeof IntersectionObserver === "undefined")
@@ -79,6 +85,15 @@ watch(
     </tr>
     <slot v-else />
   </tbody>
+  <ul v-else-if="listSize !== undefined" ref="element">
+    <li
+      v-if="height"
+      data-measured-spacer
+      aria-hidden="true"
+      :style="{ height: `${height}px`, padding: 0, border: 0 }"
+    />
+    <slot v-else />
+  </ul>
   <div v-else ref="element" role="rowgroup">
     <div v-if="height" aria-hidden="true" :style="{ height: `${height}px` }" />
     <slot v-else />
