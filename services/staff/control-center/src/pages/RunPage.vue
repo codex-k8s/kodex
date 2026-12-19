@@ -106,8 +106,10 @@ import { runListSummary } from "@/shared/ui/run-summary";
 import { idempotencyKey } from "@/shared/api/mutation";
 import {
   decodeRunChatReadingPosition,
+  missingReadingRoot,
   isImageFailureCode,
   type RunChatNotice,
+  type RunChatReadingPosition,
 } from "@/features/runs/run-activity";
 import { tabOwnerKey, tabString, useTabValue } from "@/shared/lib/tab-state";
 import {
@@ -1012,6 +1014,34 @@ const readingPosition = useTabValue(
   "run-chat-reading",
   decodeRunChatReadingPosition(undefined),
   decodeRunChatReadingPosition,
+);
+function saveChatPosition(position: RunChatReadingPosition) {
+  const historyStartRef = logicalChat.value?.executions[0]?.run.ref;
+  readingPosition.value =
+    position.bookmark && !position.following && historyStartRef
+      ? { ...position, historyStartRef }
+      : position;
+}
+const restoringHistory = computed(() => {
+  const chat = logicalChat.value;
+  return Boolean(
+    chat &&
+    earlierRoot.value &&
+    missingReadingRoot(
+      readingPosition.value,
+      chat.work.executionRootRefs,
+      chat.executions.length,
+    ),
+  );
+});
+// Не применяем смещение к последней странице, пока строка для восстановления
+// ещё не загружена. Каждая порция заново проверяет состав доступной работы.
+watch(
+  [restoringHistory, earlierRoot, logicalChatLoading, logicalChatProblem],
+  ([restore, cursor, loading, problem]) => {
+    if (restore && cursor && !loading && !problem) void loadEarlier();
+  },
+  { flush: "post" },
 );
 const readThrough = inject(chatReadThrough, undefined);
 if (readThrough)
@@ -3026,7 +3056,7 @@ onBeforeUnmount(() => {
             @clarify-message="clarifyMessage"
             :debug="chatDebug"
             :reading-position="readingPosition"
-            @reading-position="readingPosition = $event"
+            @reading-position="saveChatPosition"
             :artifacts="artifactList"
             :initiator-summary="
               mainChatExecution && mainChatExecution.run.ref !== run.rootRunRef
@@ -3035,7 +3065,10 @@ onBeforeUnmount(() => {
             "
             :selection="selectedChatSessionRef"
             :hide-history="
-              !logicalChat || unresolvedGraphTarget || unresolvedSession
+              !logicalChat ||
+              restoringHistory ||
+              unresolvedGraphTarget ||
+              unresolvedSession
             "
             @download="downloadArtifact"
             @select-session="selectActivitySession"
@@ -3059,6 +3092,7 @@ onBeforeUnmount(() => {
               <p
                 v-if="
                   logicalChatLoading ||
+                  (restoringHistory && !logicalChatProblem) ||
                   graphTargetLoading ||
                   targetReadLoading ||
                   (resolvingDefaultRecipients && !defaultRecipientProblem)

@@ -81,6 +81,20 @@ export interface RunChatReadingPosition {
   limit: number;
   following: boolean;
   bookmark?: TranscriptBookmark;
+  historyStartRef?: string;
+}
+
+// Сохранённая позиция никогда не определяет адрес запроса. Для чтения
+// предыдущей части используем только актуальный состав работы с сервера.
+export function missingReadingRoot(
+  position: RunChatReadingPosition,
+  roots: readonly string[],
+  loaded: number,
+): string | undefined {
+  const ref = position.historyStartRef;
+  if (!ref || position.following || !position.bookmark) return;
+  const index = roots.indexOf(ref);
+  if (index >= 0 && index < roots.length - loaded) return ref;
 }
 
 function decodeBookmark(value: unknown): TranscriptBookmark | undefined {
@@ -116,11 +130,18 @@ export function decodeRunChatReadingPosition(
   ) {
     const bookmark =
       !value.following && "bookmark" in value && decodeBookmark(value.bookmark);
+    const historyStartRef =
+      bookmark &&
+      "historyStartRef" in value &&
+      typeof value.historyStartRef === "string" &&
+      value.historyStartRef.length <= 256 &&
+      value.historyStartRef;
     return {
       offset: value.offset,
       limit: value.limit,
       following: value.following,
       ...(bookmark ? { bookmark } : {}),
+      ...(historyStartRef ? { historyStartRef } : {}),
     };
   }
   return { offset: 0, limit: 50, following: true };

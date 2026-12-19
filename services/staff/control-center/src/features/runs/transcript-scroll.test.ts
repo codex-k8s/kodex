@@ -4,7 +4,33 @@ import {
   restoreAnchor,
   restoreTranscriptBookmark,
 } from "./transcript-scroll";
-import { decodeRunChatReadingPosition } from "./run-activity";
+import {
+  decodeRunChatReadingPosition,
+  missingReadingRoot,
+} from "./run-activity";
+
+it("восстанавливает чтение только в видимой истории, пока нужный запуск не загружен", () => {
+  const saved = {
+    offset: 120,
+    limit: 50,
+    following: false,
+    historyStartRef: "run_old",
+    bookmark: { id: "message", top: -12, details: false },
+  };
+  const position = decodeRunChatReadingPosition(saved);
+  expect(position).toEqual(saved);
+  const roots = ["run_origin", "run_old", "run_current"];
+  expect(missingReadingRoot(position, roots, 1)).toBe("run_old");
+  expect(missingReadingRoot(position, roots, 2)).toBeUndefined();
+  expect(missingReadingRoot(position, roots.slice(2), 1)).toBeUndefined();
+  expect(
+    decodeRunChatReadingPosition({ ...saved, following: true }).historyStartRef,
+  ).toBeUndefined();
+  expect(
+    decodeRunChatReadingPosition({ ...saved, historyStartRef: 42 })
+      .historyStartRef,
+  ).toBeUndefined();
+});
 
 it("после обновления возвращает строку внутри группы и раскрывает только её подробности", () => {
   const group = { open: false };
