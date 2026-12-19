@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -46,6 +47,49 @@ func testWorkspaceCheckpointOwner(t *testing.T, ctx context.Context, repository 
 		}
 		if _, err := service.RenewSessionArchiveTask(ctx, renewer, lease); err != nil {
 			t.Fatal("renew exact workspace archive grant", err)
+		}
+	})
+	t.Run("renew_waits_for_concurrent_session_command", func(t *testing.T) {
+		held, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = held.Rollback(ctx) }()
+		var holder int32
+		if err := held.QueryRow(ctx, `SELECT pg_backend_pid() FROM control_plane.sessions s
+			JOIN control_plane.session_archive_tasks t ON t.session_id=s.id AND t.organization_id=s.organization_id
+			WHERE t.ref=$1 FOR UPDATE OF s`, lease.TaskRef).Scan(&holder); err != nil {
+			t.Fatal(err)
+		}
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		done := make(chan error, 1)
+		go func() {
+			defer close(done)
+			_, err := service.RenewSessionArchiveTask(bounded, renewer, lease)
+			done <- err
+		}()
+		defer func() { cancel(); <-done }()
+		poll := time.NewTicker(10 * time.Millisecond)
+		defer poll.Stop()
+		var waiting bool
+		for !waiting {
+			select {
+			case err := <-done:
+				t.Fatalf("renewal returned before session release: %v", err)
+			case <-bounded.Done():
+				t.Fatal("renewal did not reach the session lock")
+			case <-poll.C:
+				if err := pool.QueryRow(bounded, `SELECT EXISTS (SELECT FROM pg_stat_activity
+					WHERE datname=current_database() AND $1::integer=ANY(pg_blocking_pids(pid)))`, holder).Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := held.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("renew exact archive attempt after session release: %v", err)
 		}
 	})
 	failed := lease
