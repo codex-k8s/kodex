@@ -9,6 +9,7 @@ import {
   runActivityNodeFixture,
 } from "@/test-utils/run-activity-fixture";
 import { createDeferred } from "@/test-utils/create-deferred";
+import { AppProblem } from "@/shared/api/problem";
 import { useLogicalRunChat } from "./logical-chat-state";
 import { workCatalogKey } from "./logical-chat-progress";
 
@@ -389,6 +390,29 @@ describe("Сверка истории активного чата", () => {
     },
   );
 
+  it("повторяет ограниченное чтение списка после Retry-After без ручного обновления чата", async () => {
+    api.listRuns.mockRejectedValueOnce(
+      new AppProblem({
+        status: 429,
+        code: "RATE_LIMITED",
+        retryable: true,
+        kind: "unavailable",
+        retryAfterSeconds: 1,
+      }),
+    );
+    const { scope, chat } = openedChat();
+    try {
+      await vi.advanceTimersByTimeAsync(999);
+      expect(api.listRuns).toHaveBeenCalledTimes(1);
+      expect(chat.problem.value).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5);
+      expect(api.listRuns).toHaveBeenCalledTimes(2);
+      expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+      expect(chat.snapshot.value?.executions).toHaveLength(1);
+    } finally {
+      scope.stop();
+    }
+  });
   it("дочитывает пропуск с последнего курсора и сверяет переходы", async () => {
     const { scope, chat, append } = openedChat();
     try {

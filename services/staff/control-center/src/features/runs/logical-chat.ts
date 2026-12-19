@@ -12,8 +12,11 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { unwrap } from "@/shared/api/problem";
+import { readWithRetry } from "@/shared/api/read-retry";
 
 import { assertRunOwner } from "./run-owner";
+
+const chatReadDelays = [0, 1_000, 2_000] as const;
 
 export interface ChatExecutionHistory {
   run: Run;
@@ -75,15 +78,20 @@ export async function readLogicalChat(
   previous?: LogicalChatSnapshot,
 ): Promise<LogicalChatSnapshot> {
   assertRunOwner(anchor, organizationRef);
-  const { data } = await unwrap(
-    listRuns({
-      query: {
-        logicalWorksOnly: true,
-        workRef: anchor.rootRunRef,
-        projectRef: anchor.projectRef,
-      },
-      signal: requestSignal(signal),
-    }),
+  const { data } = await readWithRetry(
+    () =>
+      unwrap(
+        listRuns({
+          query: {
+            logicalWorksOnly: true,
+            workRef: anchor.rootRunRef,
+            projectRef: anchor.projectRef,
+          },
+          signal: requestSignal(signal),
+        }),
+      ),
+    chatReadDelays,
+    signal,
   );
   const work = data.works?.[0];
   if (
@@ -135,11 +143,16 @@ export async function readChatExecutionHistory(
   previous?: ChatExecutionHistory,
 ): Promise<ChatExecutionHistory> {
   const path = { runRef: ref };
-  const { data: workspace } = await unwrap(
-    getRunGraph({
-      path,
-      signal: requestSignal(signal),
-    }),
+  const { data: workspace } = await readWithRetry(
+    () =>
+      unwrap(
+        getRunGraph({
+          path,
+          signal: requestSignal(signal),
+        }),
+      ),
+    chatReadDelays,
+    signal,
   );
   const { run, graph } = workspace;
   assertRunOwner(run, organizationRef);
@@ -176,16 +189,21 @@ export async function readChatEvents(
   const seen = new Set(events.map((event) => event.ref));
   let cursor = events.at(-1)?.sequence ?? 0;
   while (cursor < through) {
-    const { data: page } = await unwrap(
-      listRunEvents({
-        path,
-        query: {
-          afterSequence: cursor,
-          limit: 500,
-          ...(debug ? { debug } : {}),
-        },
-        signal: requestSignal(signal),
-      }),
+    const { data: page } = await readWithRetry(
+      () =>
+        unwrap(
+          listRunEvents({
+            path,
+            query: {
+              afterSequence: cursor,
+              limit: 500,
+              ...(debug ? { debug } : {}),
+            },
+            signal: requestSignal(signal),
+          }),
+        ),
+      chatReadDelays,
+      signal,
     );
     const before = cursor;
     for (const event of page.items) {
