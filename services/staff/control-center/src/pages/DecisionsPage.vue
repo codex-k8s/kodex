@@ -190,6 +190,7 @@ const sourceAttachmentSets = ref<Record<string, AttachmentSet>>({});
 const busyRef = ref("");
 const problem = ref<AppProblem>();
 const successMessage = ref("");
+let decisionGeneration = 0;
 let pageMounted = false;
 let routingProject = false;
 const unsubscribeProjectReadback = platform.$onAction(
@@ -437,6 +438,7 @@ watch(
 );
 onBeforeUnmount(() => {
   pageMounted = false;
+  decisionGeneration += 1;
   addressedGateController?.abort();
   clearTimeout(searchTimer);
   catalog.reset();
@@ -444,6 +446,47 @@ onBeforeUnmount(() => {
   gateProjects.dispose();
   attachmentLoadGeneration += 1;
 });
+// При смене полномочий адресная карточка и редактор могут пережить
+// замену списка. Привязываем введённые данные к конкретной версии решения.
+function forgetDecision(reference: string): void {
+  for (const cache of [
+    comments,
+    decisionDrafts,
+    validationMessages,
+    attachmentStates,
+    sourceAttachmentSets,
+    resolutionAttachmentSets,
+    integrationConsents,
+    verifiedBundleManifests,
+  ])
+    Reflect.deleteProperty(cache.value, reference);
+  if (selectedRef.value === reference) {
+    attachmentLoadGeneration += 1;
+    selectedAttachmentComposer.value?.clear();
+    problem.value = undefined;
+  }
+  if (addressedGate.value?.ref === reference) selectGate("");
+}
+watch(
+  () => platform.gateList,
+  (current, previous) => {
+    const known = new Map(current.map((gate) => [gate.ref, gate]));
+    for (const gate of previous) {
+      const updated = known.get(gate.ref);
+      if (!updated) {
+        successMessage.value = "";
+        if (busyRef.value === gate.ref) decisionGeneration += 1;
+      }
+      if (
+        !updated ||
+        updated.version !== gate.version ||
+        (gate.nextActions.includes("RESOLVE_GATE") &&
+          !updated.nextActions.includes("RESOLVE_GATE"))
+      )
+        forgetDecision(gate.ref);
+    }
+  },
+);
 watch(view, () => {
   if (pageMounted) void loadCatalog();
 });
@@ -697,19 +740,32 @@ async function decide(gate: OwnerGate): Promise<void> {
     validationMessages.value[gate.ref] = t("decisions.attachmentsPending");
     return;
   }
+  if (busyRef.value) return;
+  const generation = ++decisionGeneration;
+  const composer = selectedAttachmentComposer.value;
   busyRef.value = gate.ref;
   problem.value = undefined;
   successMessage.value = "";
   Reflect.deleteProperty(validationMessages.value, gate.ref);
   try {
-    const attachmentSetRef = await selectedAttachmentComposer.value?.finalize();
+    const attachmentSetRef = await composer?.finalize();
+    const current = selected.value;
+    if (
+      generation !== decisionGeneration ||
+      !current?.canResolve ||
+      current.gate.ref !== gate.ref ||
+      current.gate.version !== gate.version ||
+      (attachmentSetRef && !canAttachFiles.value)
+    )
+      return;
     await platform.decide(gate, {
       decision,
       ...(comment ? { comment } : {}),
       ...(attachmentSetRef ? { attachmentSetRef } : {}),
       ...(integrationApproval ? { integrationApproval } : {}),
     });
-    selectedAttachmentComposer.value?.clear();
+    if (generation !== decisionGeneration) return;
+    composer?.clear();
     successMessage.value = t("decisions.applied", {
       decision: decisionLabel(decision),
       title: decisionTitle(gate),
@@ -721,6 +777,7 @@ async function decide(gate: OwnerGate): Promise<void> {
     addressedGate.value = undefined;
     await loadCatalog();
   } catch (error) {
+    if (generation !== decisionGeneration) return;
     problem.value = asProblem(error);
     if (problem.value.kind === "conflict") await loadCatalog();
   } finally {

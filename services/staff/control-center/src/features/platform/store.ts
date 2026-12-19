@@ -3137,6 +3137,10 @@ export const usePlatformStore = defineStore("platform", () => {
     if (!available.has("RUN")) {
       runCatalogInvalidation.value = { projectRef: scopeProjectRef };
       clearScoped(runs);
+      clearScoped(gates);
+      ownerGateNextPageToken.value = undefined;
+      pendingGateCount.value = undefined;
+      gateCatalogRevision.value += 1;
     }
     if (!available.has("ROLE_IMAGE_RECIPE")) {
       clearScoped(roleImageRecipes);

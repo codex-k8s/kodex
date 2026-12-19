@@ -590,6 +590,19 @@ describe("platform store", () => {
     expect(store.runs).toEqual({});
   });
 
+  it("закрывает очередь и сбрасывает курсор при потере доступа к запускам", () => {
+    const store = usePlatformStore();
+    selectProjectRef(undefined);
+    const gate = ownerGate();
+    store.gates[gate.ref] = gate;
+    store.ownerGateNextPageToken = "next";
+    store.pendingGateCount = 1;
+    store.applyRealtimeAvailability([], undefined);
+    expect(store.gateList).toEqual([]);
+    expect(store.ownerGateNextPageToken).toBeUndefined();
+    expect(store.pendingGateCount).toBeUndefined();
+  });
+
   it("unavailable помощника очищает page cache и rejoin scope", () => {
     const store = usePlatformStore();
     selectProjectRef(undefined);

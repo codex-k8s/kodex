@@ -1749,7 +1749,7 @@ const ru = {
     unavailableIcon:
       "Файл загружен, но его пока нельзя использовать как иконку.",
     mine: "Мои",
-    waiting: "Ждёт вас",
+    waiting: "Ждёт решения",
     unread: "Непрочитанное",
     sessions: "Сессии",
     pin: "Закрепить: {name}",
@@ -8172,7 +8172,7 @@ const en = {
     unavailableIcon:
       "The file was uploaded. It is not available as an icon yet.",
     mine: "Mine",
-    waiting: "Waiting for you",
+    waiting: "Awaiting a decision",
     unread: "Unread",
     sessions: "Sessions",
     pin: "Pin: {name}",
