@@ -27,6 +27,7 @@ type organizationSnapshotRecorder struct {
 	recipes         *cp.ListOrganizationRoleImageRecipesResponse
 	failure         error
 	registryFailure error
+	providerFailure error
 }
 
 // organizationSnapshotSecret builds synthetic active secret metadata in organization or project scope with fixed versions/timestamps and no secret value.
@@ -58,6 +59,9 @@ func (c *organizationSnapshotRecorder) Invoke(_ context.Context, method string, 
 	c.requests = append(c.requests, proto.Clone(request.(proto.Message)))
 	if _, ok := response.(*cp.ListPermissionRegistryResponse); ok && c.registryFailure != nil {
 		return c.registryFailure
+	}
+	if _, ok := response.(*cp.ListProviderAccountsResponse); ok && c.providerFailure != nil {
+		return c.providerFailure
 	}
 	switch out := response.(type) {
 	case *cp.ListOrganizationRuntimeSecretsResponse:
@@ -241,14 +245,17 @@ func TestOrganizationSnapshotBootstrapWithoutProjectIncludesBothScopedCatalogs(t
 	}
 }
 
-// TestBootstrapPermissionRegistryIsolation checks that a hidden registry omits its catalog
+// TestBootstrapRestrictedCatalogIsolation checks that a hidden catalog omits its catalog
 // while an unavailable dependency still prevents an incomplete stream from becoming ready.
-// TestBootstrapPermissionRegistryIsolation проверяет пропуск скрытого каталога и отказ
+// TestBootstrapRestrictedCatalogIsolation проверяет пропуск скрытого каталога и отказ
 // в готовности неполного потока при недоступности зависимости.
-func TestBootstrapPermissionRegistryIsolation(t *testing.T) {
+func TestBootstrapRestrictedCatalogIsolation(t *testing.T) {
 	for _, code := range []codes.Code{codes.NotFound, codes.Unavailable} {
 		t.Run(code.String(), func(t *testing.T) {
-			recorder := &organizationSnapshotRecorder{registryFailure: status.Error(code, "registry failure")}
+			recorder := &organizationSnapshotRecorder{
+				registryFailure: status.Error(codes.NotFound, "registry hidden"),
+				providerFailure: status.Error(code, "provider read failure"),
+			}
 			m := &sessionMultiplexer{
 				server: organizationSnapshotServer(recorder), ctx: t.Context(), localize: func(v string) string { return v },
 				outbound: make(chan outboundFrame, len(platformBootstrapKinds)), platformAvailable: true,
@@ -265,8 +272,8 @@ func TestBootstrapPermissionRegistryIsolation(t *testing.T) {
 				t.Fatalf("unexpected bootstrap after hidden registry: kinds=%v err=%v", kinds, err)
 			}
 			for _, kind := range kinds {
-				if kind == generated.PlatformResourceKindMembership {
-					t.Fatal("unauthorized membership catalog advertised")
+				if kind == generated.PlatformResourceKindMembership || kind == generated.PlatformResourceKindProviderAccount {
+					t.Fatal("unauthorized catalog advertised")
 				}
 			}
 		})
