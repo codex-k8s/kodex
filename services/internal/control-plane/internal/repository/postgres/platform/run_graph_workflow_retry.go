@@ -20,6 +20,18 @@ import (
 //go:embed sql/workflow_snapshot__retry_proofs.sql
 var queryWorkflowSnapshotRetryProofs string
 
+// queryWorkflowSnapshotJoinRead captures the transaction's join search limit before reading retry lineage.
+// queryWorkflowSnapshotJoinRead сохраняет предел перебора соединений транзакции до чтения истории повторов.
+//
+//go:embed sql/workflow_snapshot__join_read.sql
+var queryWorkflowSnapshotJoinRead string
+
+// queryWorkflowSnapshotJoinSet changes only the local planner setting, preserving all graph predicates.
+// queryWorkflowSnapshotJoinSet меняет только локальную настройку планировщика, сохраняя все условия графа.
+//
+//go:embed sql/workflow_snapshot__join_set.sql
+var queryWorkflowSnapshotJoinSet string
+
 // attachWorkflowRetryProofs projects only exact owner-proved child retry edges from this read-only
 // snapshot. Ordinary graphs issue no extra query; invalid or duplicate owner proof fails closed.
 // attachWorkflowRetryProofs проецирует лишь точно доказанные владельцем child retry из read-only
@@ -43,6 +55,16 @@ func attachWorkflowRetryProofs(ctx context.Context, tx pgx.Tx, current scope, gr
 	if len(candidates) == 0 {
 		return nil
 	}
+	// Сначала ограничиваем граф одним корнем, затем проверяем попытки и квитанции.
+	// Перебор перестановок этих соединений занимал почти весь бюджет чтения.
+	return withWorkflowReadPlan(ctx, tx, queryWorkflowSnapshotJoinRead, queryWorkflowSnapshotJoinSet, "1", func() error {
+		return readWorkflowRetryProofs(ctx, tx, current, graph, candidates)
+	})
+}
+
+// readWorkflowRetryProofs consumes and closes the cursor before restoring planner state.
+// readWorkflowRetryProofs читает и закрывает курсор до восстановления настроек планировщика.
+func readWorkflowRetryProofs(ctx context.Context, tx pgx.Tx, current scope, graph *entity.RunGraph, candidates map[string]int) error {
 	rows, err := tx.Query(ctx, queryWorkflowSnapshotRetryProofs, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "root_run_ref": graph.RunRef,
 	})

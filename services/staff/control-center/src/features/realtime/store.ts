@@ -808,6 +808,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
           availableKinds as PlatformKind[],
           selectedProjectRef(),
         );
+        if (!availableKinds.includes("MEMBERSHIP")) access.clearOwnerState();
         if (!availableKinds.includes("RUNTIME_ENVIRONMENT"))
           runtime.applyEnvironmentSnapshot(selectedProjectRef(), []);
         if (!availableKinds.includes("PROVIDER_ACCOUNT")) {

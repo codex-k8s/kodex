@@ -142,8 +142,8 @@ export const serverTokenTranslations = {
     "The run stopped because the read result exceeds the continuation input budget. Its receipt and artifacts are retained; start a separate workflow with smaller input.",
   ],
   WORKFLOW_RESULT_ACCEPTED: [
-    "Обязательные результаты этапа проверены и приняты",
-    "Required stage results have been verified and accepted",
+    "Обязательные результаты этапа прошли автоматическую проверку",
+    "Required stage results passed automated checks",
   ],
   REPOSITORY_BUNDLE_CHANGED: [
     "Состояние публикации набора файлов обновлено",

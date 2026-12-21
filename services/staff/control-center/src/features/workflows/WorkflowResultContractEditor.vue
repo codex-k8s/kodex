@@ -13,6 +13,7 @@ const props = defineProps<{
   stepKey: string;
   dependencies: unknown;
   requirements: unknown;
+  requiredCapabilities?: unknown;
   predecessors: { key: string; name: string; artifactKeys?: string[] }[];
   disabled: boolean;
 }>();
@@ -43,6 +44,14 @@ const items = computed(() =>
   Array.isArray(props.requirements) && props.requirements.every(workflowItem)
     ? props.requirements
     : undefined,
+);
+const missingFileAccess = computed(
+  () =>
+    items.value?.some((item) => item.kind === "ARTIFACT") &&
+    !(
+      Array.isArray(props.requiredCapabilities) &&
+      props.requiredCapabilities.includes("platform.artifact.manage")
+    ),
 );
 const artifactFileNameIssues = computed(
   () =>
@@ -177,6 +186,9 @@ function selectDependencies(event: Event): void {
       </select>
     </label>
     <p>{{ $t("workflowResults.help") }}</p>
+    <p v-if="missingFileAccess" class="field-error" role="status">
+      {{ $t("workflowResults.missingFileAccess") }}
+    </p>
     <p v-if="!items" class="field-error" role="status">
       {{ $t("workflowResults.invalid") }}
     </p>

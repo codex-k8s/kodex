@@ -378,6 +378,11 @@ it("сохраняет срок согласования при правках �
   const { props, state } = mount(2);
   await vi.waitFor(() => expect(state.valid.value).toBe(true));
   state.changeStep(0, "humanGate", true);
+  expect(stepAt(stepsOf(props.operation), 0).gateDecisions).toEqual([
+    "APPROVE",
+    "REJECT",
+    "REQUEST_CHANGES",
+  ]);
   state.changeStep(0, "gateDecisions", ["APPROVE"]);
   state.changeStep(0, "approvalTimeoutSeconds", 90);
   state.changeStep(0, "name", "Проверка требований");

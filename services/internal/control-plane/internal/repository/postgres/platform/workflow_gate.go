@@ -118,7 +118,7 @@ func (repository *Repository) resolveServerWorkflowResultGateTx(ctx context.Cont
 	if err != nil {
 		return commandOutcome{}, true, err
 	}
-	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, payload.GateRef, current.role, current.actorID), true)
+	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, payload.GateRef, current.role, current.actorID, current.authorityProjectID), true)
 	if err != nil {
 		return commandOutcome{}, true, err
 	}

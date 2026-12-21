@@ -3,10 +3,10 @@ package platform
 import _ "embed"
 
 var (
-	// queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton reads installation bootstrap/onboarding timestamps and the resolved organization ACTIVE-project count; caller scope authorization is separate from these aggregate values.
-	// queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton читает installation timestamps bootstrap/onboarding и количество ACTIVE-проектов разрешённой организации; авторизация области вызывающего выполняется отдельно от этих агрегатов.
-	//go:embed sql/queries_getbootstrapstate_select_projects_organization_id_lifecycle_singleton.sql
-	queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton string
+	// queryQueriesGetbootstrapstateInstallation reads the installation milestones without counting hidden projects.
+	// queryQueriesGetbootstrapstateInstallation читает этапы установки без подсчёта скрытых проектов.
+	//go:embed sql/queries_getbootstrapstate_installation.sql
+	queryQueriesGetbootstrapstateInstallation string
 	// queryQueriesGetplatformeventcursorSelectInstallationPlatformSequence reads the singleton platform event high-watermark without changing it; the cursor alone grants no tenant subscription or resource access.
 	// queryQueriesGetplatformeventcursorSelectInstallationPlatformSequence читает singleton high-watermark платформенных событий без изменения; сам курсор не предоставляет подписку арендатора и доступ к ресурсу.
 	//go:embed sql/queries_getplatformeventcursor_select_installation_platform_sequence.sql
@@ -27,12 +27,12 @@ var (
 	// queryQueriesSearchSelectEligibleResources собирает текстовых кандидатов организации/проекта среди проектов, агентов, процессов, запусков и активных артефактов с приоритетом точного имени, префикса и подстроки. Search применяет actor resourceVisible eligibility к кандидатам до курсора и лимита страницы.
 	//go:embed sql/queries_search_select_eligible_resources.sql
 	queryQueriesSearchSelectEligibleResources string
-	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId lists active projects in the signed scope after project.view checks. Membership data and counters describe only projects already visible to the actor.
-	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId выбирает активные проекты в подписанной области после проверки project.view. Сведения об участии и счётчики описывают только доступные субъекту проекты.
+	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId lists active projects in the signed scope after project.view checks. Actions and counts are loaded in a shared batch.
+	// queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId выбирает активные проекты в подписанной области после проверки project.view. Действия и счётчики загружаются общим запросом.
 	//go:embed sql/queries_listprojects_select_projects_organization_id_project_id_subject_id.sql
 	queryQueriesListprojectsSelectProjectsOrganizationIdProjectIdSubjectId string
-	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId returns a single active project and its counters after the same scope and project.view checks as the project catalog.
-	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId возвращает активный проект и его счётчики с теми же проверками области и project.view, что и каталог проектов.
+	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId returns a single active project after the same scope and project.view checks as the project catalog.
+	// queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId возвращает активный проект с теми же проверками области и project.view, что и каталог проектов.
 	//go:embed sql/queries_getproject_select_projects_organization_id_ref_project_id.sql
 	queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId string
 	// queryPlatformMembershipList lists platform-scoped memberships and verified-OIDC subject metadata, including active flags, ordered by display name/ref with a page limit. Management authorization belongs to its owner query path, not this row projection.
@@ -105,8 +105,8 @@ var (
 	// queryQueriesListownergatesSelectOwnerGatesOrganizationIdRefState вычисляет видимые проектные/gates собственного системного помощника до убывающей time/ref-пагинации и возвращает общее количество даже при пустой странице. Gates организации дополнительно требуют unscoped owner/admin и organization.manage; фильтры включают состояния и отображаемый текст.
 	//go:embed sql/queries_listownergates_select_owner_gates_organization_id_ref_state.sql
 	queryQueriesListownergatesSelectOwnerGatesOrganizationIdRefState string
-	// queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId reads one gate with requester/resolver, resolution attachments, scope and version; project membership or owner/admin permits row visibility, while organization scope also requires an owned organization-assistant root. The resolve-permission hint does not record or replace a server-owned decision.
-	// queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId читает gate с инициатором/решающим, вложениями решения, scope и версией; membership проекта либо owner/admin допускает строку, область организации также требует собственный organization-assistant root. Resolve-подсказка не фиксирует и не заменяет решение сервера.
+	// queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId reads one gate with requester/resolver, resolution attachments, scope and version; the visible root run determines project scope, while organization scope also requires an owned organization-assistant root. The resolve-permission hint does not record or replace a server-owned decision.
+	// queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId читает gate с инициатором/решающим, вложениями решения, scope и версией; проектная запись требует видимости корневого запуска, область организации также требует собственный organization-assistant root. Resolve-подсказка не фиксирует и не заменяет решение сервера.
 	//go:embed sql/queries_getownergate_select_owner_gates_organization_id_ref_project_id.sql
 	queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId string
 	// queryQueriesListartifactsSelectArtifactBindingsArtifactIdIdOrganizationId lists artifact metadata and knowledge bindings with lifecycle/scan/source/type/text filters, exact authority-project and catalog artifact.view eligibility. Descending created-at/ref pagination applies after visibility; management hints and scan state do not themselves authorize downloading content.

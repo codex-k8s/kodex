@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,10 @@ func TestAdministrationReleaseUpdateComponent(t *testing.T) {
 	reportPath := filepath.Join(t.TempDir(), "status.json")
 	repository.ConfigureReleaseUpdateStatus(reportPath)
 
+	bootstrap, err := service.GetBootstrapState(ctx, owner)
+	if err != nil || !slices.Contains(bootstrap.NextActions, "EDIT") {
+		t.Fatal("administration link missing for owner", err)
+	}
 	status, err := service.GetAdministration(ctx, owner)
 	if err != nil || status.ReleaseUpdate == nil || status.ReleaseUpdate.Status != "NOT_CHECKED" {
 		t.Fatal("owner did not see the initial check status", err)
@@ -118,17 +123,13 @@ VALUES ($1::uuid,$2,'verified-oidc-subject',repeat('c',64),'Release status membe
 	projectScoped := owner
 	projectScoped.ProjectRef = "prj_release_status"
 	for _, actor := range []value.Principal{member, projectScoped} {
-		resolved, err := repository.ResolvePrincipal(ctx, actor)
-		if err != nil {
-			t.Fatal("restricted actor is missing from the fixture", err)
-		}
-		current, err := repository.resolveScope(ctx, resolved)
-		if err != nil || repository.administrationReleaseUpdate(ctx, current) != nil {
-			t.Fatal("restricted actor read the release observation", err)
+		bootstrap, err := service.GetBootstrapState(ctx, actor)
+		if err != nil || slices.Contains(bootstrap.NextActions, "EDIT") {
+			t.Fatal("unexpected bootstrap for restricted actor", err)
 		}
 		state, err := service.GetAdministration(ctx, actor)
-		if state.ReleaseUpdate != nil || (err != nil && !errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrNotFound)) {
-			t.Fatal("restricted actor received the release observation or an unexpected error", err)
+		if (!errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrNotFound)) || state.Assistant.Ref != "" || state.ReleaseUpdate != nil || len(state.Incidents) != 0 || state.Profile != "" {
+			t.Fatal("restricted actor received administrative data or an unexpected error", err)
 		}
 		observed, err := service.GetReleaseUpdateObservation(ctx, actor)
 		if observed != (platformrepo.ReleaseUpdateObservation{}) || (!errors.Is(err, errs.ErrForbidden) && !errors.Is(err, errs.ErrNotFound)) {

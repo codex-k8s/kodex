@@ -276,17 +276,21 @@ func workflowStageTask(root *serverWorkflowRoot, step entity.WorkflowStep, input
 		"resultRequirements":          step.ResultRequirements,
 		"acceptedPredecessorEvidence": publicWorkflowInputs(inputs),
 	}
-	task := root.Task + "\n" + string(asJSON(context)) + "\n" + resultPrompt
+	task := root.Task + "\n" + string(asJSON(context))
 	for _, requirement := range step.ResultRequirements {
 		if requirement.Kind == "ARTIFACT" {
 			progressPrompt, err := workflowservice.CaptureProgressPrompt(root.Version.ExecutionMode, step.ResultRequirements)
 			if err != nil {
 				return "", errs.ErrInvalid
 			}
-			task += "\n" + progressPrompt
+			task += "\nПромежуточный запрос CAPTURE_PROGRESS допустим только при необходимости получить каталог уже подготовленных файлов для продолжения работы. Для готового отчёта он не нужен.\n" + progressPrompt
 			break
 		}
 	}
+	// Финальный пример идёт последним. Декодер проверяет весь ответ, в том числе текст вне JSON.
+	task += "\nКонтракт завершения этапа. Выполни работу инструментами. Если нужен файл, передай его как результат, пояснения и выводы помести в сам файл. " +
+		"После выполнения верни только один JSON-объект kodex.workflow-result.v1 без Markdown, пояснений и дополнительных полей. " +
+		"Указывай только фактические результаты. CURRENT_COMPLETION означает файл, переданный в этом выполнении. Формат и пример ответа:\n" + resultPrompt
 	if len(task) > 64<<10 {
 		return "", errs.ErrInvalid
 	}

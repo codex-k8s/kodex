@@ -7,6 +7,8 @@ import PromptTargetPreview from "@/features/agents/detail/PromptTargetPreview.vu
 import {
   workflowEditorAfterAuthoritativeUpdate,
   workflowEditorInput,
+  gateDecisionOptions,
+  initialGateDecisions,
   workflowStagePromptTarget,
 } from "@/features/platform/workflow-editor";
 import {
@@ -36,7 +38,10 @@ import type {
   WorkflowResultRequirement,
 } from "@/shared/api/generated/openapi/types.gen";
 import { usePlatformStore } from "@/features/platform/store";
-import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
+import {
+  showWorkflowLaunch,
+  workflowLaunchReadiness,
+} from "@/features/platform/workflow-launch";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import PageFrame from "@/shared/ui/PageFrame.vue";
@@ -159,12 +164,6 @@ function savedPromptTarget(position: number) {
 }
 const problem = ref<AppProblem>();
 let loadGeneration = 0;
-const gateDecisionOptions = [
-  "APPROVE",
-  "REJECT",
-  "REQUEST_CHANGES",
-  "CANCEL",
-] as const;
 const form = reactive({
   reworkPolicy: "" as "" | "OWNER_APPROVED_UPSTREAM_V1",
   executionMode: "MANAGER_DRIVEN" as "MANAGER_DRIVEN" | "SERVER_DAG_V1",
@@ -363,6 +362,7 @@ const validCompletionText = computed(
 const validStepText = computed(() =>
   form.steps.every(
     (step) =>
+      (!step.humanGate || step.gateDecisions.length > 0) &&
       !!step.purpose.trim() &&
       !step.purpose.includes("\0") &&
       step.expectedResult.length <= 1000 &&
@@ -407,6 +407,12 @@ function setApprovalTimeout(step: WorkflowStepInput, event: Event) {
   else step.approvalTimeoutSeconds = Number(value);
 }
 
+function applyGateSettings(step: WorkflowStepInput) {
+  if (!step.humanGate) delete step.approvalTimeoutSeconds;
+  else if (!step.gateDecisions.length)
+    step.gateDecisions = initialGateDecisions();
+}
+
 function toggleDecision(
   step: WorkflowStepInput,
   decision: WorkflowStepInput["gateDecisions"][number],
@@ -440,7 +446,7 @@ function addStep() {
     timeoutSeconds: 1800,
     expectedResult: "",
     humanGate: false,
-    gateDecisions: ["APPROVE", "REJECT", "REQUEST_CHANGES"],
+    gateDecisions: initialGateDecisions(),
     requiredCapabilityKeys: [],
   });
 }
@@ -582,7 +588,7 @@ onBeforeUnmount(() => {
           :to="launchRoute()"
           ><Play :size="16" />{{ $t("common.launch") }}</RouterLink
         ><button
-          v-else-if="workflow"
+          v-else-if="showWorkflowLaunch(workflow)"
           class="button button--primary"
           type="button"
           disabled
@@ -612,7 +618,11 @@ onBeforeUnmount(() => {
           <Upload :size="16" />{{ $t("workflows.publish") }}
         </button></template
       >
-      <p v-if="workflow" id="workflow-launch-explanation" role="status">
+      <p
+        v-if="workflow && launchReadiness?.reason !== 'PERMISSION_REQUIRED'"
+        id="workflow-launch-explanation"
+        role="status"
+      >
         {{ launchExplanation }}
       </p>
       <AsyncState
@@ -849,6 +859,7 @@ onBeforeUnmount(() => {
                   :evidence-profile="form.resultEvidenceProfile"
                   :step-key="step.ref ?? ''"
                   :dependencies="step.dependsOn"
+                  :required-capabilities="step.requiredCapabilityKeys"
                   :requirements="step.resultRequirements"
                   :predecessors="
                     form.steps.slice(0, index).map((prior) => ({
@@ -913,14 +924,37 @@ onBeforeUnmount(() => {
                   ><label class="check-field"
                     ><input
                       v-model="step.humanGate"
-                      @change="
-                        !step.humanGate && delete step.approvalTimeoutSeconds
-                      "
+                      @change="applyGateSettings(step)"
                       :id="stepControlName(index, 'human-gate')"
                       :name="stepControlName(index, 'human-gate')"
                       type="checkbox"
                     />{{ $t("workflows.humanGate") }}</label
                   >
+                  <fieldset
+                    v-if="step.humanGate"
+                    class="choice-field field--wide"
+                  >
+                    <legend>{{ $t("workflows.gateDecisions") }}</legend>
+                    <label
+                      v-for="decision in gateDecisionOptions"
+                      :key="decision"
+                      class="check-field"
+                    >
+                      <input
+                        type="checkbox"
+                        :id="stepControlName(index, `gate-${decision}`)"
+                        :name="stepControlName(index, `gate-${decision}`)"
+                        :checked="step.gateDecisions.includes(decision)"
+                        @change="toggleDecision(step, decision)"
+                      />{{ $t(`workflows.gateDecision.${decision}`) }}
+                    </label>
+                    <span
+                      v-if="!step.gateDecisions.length"
+                      role="status"
+                      class="field-error"
+                      >{{ $t("workflows.chooseGateDecision") }}</span
+                    >
+                  </fieldset>
                   <details class="field--wide step-advanced">
                     <summary>{{ $t("common.advanced") }}</summary>
                     <div class="form-grid advanced-grid">
@@ -977,25 +1011,7 @@ onBeforeUnmount(() => {
                         />
                         <span>{{ $t("workflows.approvalTimeoutHelp") }}</span>
                       </label>
-                      <fieldset
-                        v-if="step.humanGate"
-                        class="choice-field field--wide"
-                      >
-                        <legend>{{ $t("workflows.gateDecisions") }}</legend>
-                        <label
-                          v-for="decision in gateDecisionOptions"
-                          :key="decision"
-                          class="check-field"
-                        >
-                          <input
-                            type="checkbox"
-                            :id="stepControlName(index, `gate-${decision}`)"
-                            :name="stepControlName(index, `gate-${decision}`)"
-                            :checked="step.gateDecisions.includes(decision)"
-                            @change="toggleDecision(step, decision)"
-                          />{{ $t(`workflows.gateDecision.${decision}`) }}
-                        </label>
-                      </fieldset>
+
                       <fieldset class="choice-field field--wide">
                         <legend>
                           {{ $t("workflows.requiredCapabilities") }}

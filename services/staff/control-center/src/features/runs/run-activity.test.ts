@@ -10,6 +10,7 @@ import {
   buildRunTranscriptItems,
   isTranscriptNearBottom,
   ordinaryChatItem,
+  workflowResultReceipt,
   publishedRunMessage,
   assistantTurnHasAuthoritativeActivity,
   assistantTurnIsEmptyTerminalReceipt,
@@ -3203,4 +3204,37 @@ describe("buildRunActivityItems", () => {
       nodeRef: undefined,
     });
   });
+});
+
+it("отличает итоговую квитанцию процесса от данных пользователя, ошибок и пояснений", () => {
+  const receipt = {
+    schema: "kodex.workflow-result.v1",
+    results: [{ key: "report", source: { kind: "CURRENT_COMPLETION" } }],
+  };
+  const entry: RunActivityItem = {
+    id: "report-event",
+    kind: "agent",
+    actor: "Сотрудник",
+    phase: "FINAL",
+    messageKind: "FINAL_MESSAGE",
+    occurredAt: "2026-12-19T12:00:00Z",
+    historical: false,
+    summary: JSON.stringify(receipt),
+  };
+  expect(workflowResultReceipt(entry)).toBe(true);
+  expect(ordinaryChatItem(entry)).toBe(true);
+  expect(workflowResultReceipt({ ...entry, kind: "initiator" })).toBe(false);
+  expect(workflowResultReceipt({ ...entry, state: "FAILED" })).toBe(false);
+  expect(workflowResultReceipt({ ...entry, artifactRef: "art_report" })).toBe(
+    false,
+  );
+  for (const summary of [
+    "{",
+    "{}",
+    JSON.stringify({ ...receipt, note: "Комментарий" }),
+    JSON.stringify({ ...receipt, results: [{}] }),
+    JSON.stringify({ results: receipt.results }),
+  ]) {
+    expect(workflowResultReceipt({ ...entry, summary })).toBe(false);
+  }
 });

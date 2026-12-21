@@ -11,10 +11,6 @@ var (
 	// queryPermissionsRequireprojectpermissionSelectMembershipsOrganizationIdProjectIdSubjectId проверяет активное членство с запрошенным разрешением для защиты проекта по точным организации, проекту и субъекту.
 	//go:embed sql/permissions_requireprojectpermission_select_memberships_organization_id_project_id_subject_id.sql
 	queryPermissionsRequireprojectpermissionSelectMembershipsOrganizationIdProjectIdSubjectId string
-	// queryListProjectPermissions lists sorted distinct permission keys from active memberships of one subject in an exact organization and project.
-	// queryListProjectPermissions возвращает отсортированные уникальные ключи разрешений из активного членства субъекта в точных организации и проекте.
-	//go:embed sql/permissions_list_project_permissions.sql
-	queryListProjectPermissions string
 	// queryPermissionsProjectidbyresourceSelectProjectsOrganizationIdRef resolves project IDs by organization and project ref for a later project-scope check without granting access.
 	// queryPermissionsProjectidbyresourceSelectProjectsOrganizationIdRef разрешает ID проектов по организации и ссылке проекта для последующей проверки области без выдачи доступа.
 	//go:embed sql/permissions_projectidbyresource_select_projects_organization_id_ref.sql

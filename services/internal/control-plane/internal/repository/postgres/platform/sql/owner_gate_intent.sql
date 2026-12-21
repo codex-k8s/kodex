@@ -38,8 +38,11 @@ WHERE gate.organization_id=$1::uuid AND gate.ref=$2
   AND ((gate.scope_kind='PROJECT' AND gate.project_id IS NOT NULL) OR
        (gate.scope_kind='ORGANIZATION' AND control_plane.owned_organization_assistant_run(gate.organization_id,gate.root_run_id)))
   AND ($6='' OR gate.project_id::text=$6)
-  AND (NOT $5::boolean OR $3 IN ('OWNER','ADMINISTRATOR') OR EXISTS (
-    SELECT 1 FROM control_plane.memberships membership
-    WHERE membership.project_id=gate.project_id AND membership.subject_id=$4::uuid
-      AND membership.active AND 'VIEW'=ANY(membership.permissions)))
+  AND (NOT $5::boolean OR (gate.scope_kind='ORGANIZATION' AND $3 IN ('OWNER','ADMINISTRATOR')) OR EXISTS (
+          SELECT 1 FROM control_plane.catalog_access_targets target
+          WHERE target.organization_id=gate.organization_id AND target.kind='RUN' AND target.id=gate.root_run_id
+            AND target.project_id=gate.project_id
+            AND control_plane.catalog_resource_visible(target.organization_id,$4::uuid,'run.view',target.kind,
+                target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp())
+      ))
   AND (gate.integration_invocation_id IS NULL OR (invocation.id IS NOT NULL AND connection.id IS NOT NULL));

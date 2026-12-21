@@ -444,6 +444,15 @@ const historyOpen = ref(false);
 const contextOpen = ref(false);
 const integrationImportOpen = ref(false);
 const secretDialogOpen = ref(false);
+const canCreateSecret = computed(() =>
+  Boolean(
+    props.projectRef &&
+    platform.projects[props.projectRef]?.nextActions.includes("CREATE_SECRET"),
+  ),
+);
+watch(canCreateSecret, (allowed) => {
+  if (!allowed) secretDialogOpen.value = false;
+});
 const credentialConnectionRef = ref("");
 const connectionRefreshToken = ref(0);
 const secretInitialDraftRef = ref<string>();
@@ -1334,10 +1343,16 @@ async function resumeAssistantSecretForm(): Promise<void> {
   const draftRef = route.query.assistantSecretDraftRef;
   const resuming =
     typeof draftRef === "string" && /^[-_A-Za-z0-9]{8,128}$/.test(draftRef);
-  if (!creating && !resuming) return;
+  const project = props.projectRef;
+  const stillAllowed = () =>
+    canCreateSecret.value &&
+    route.params.projectRef === project &&
+    props.projectRef === project;
+  if (!stillAllowed() || (!creating && !resuming)) return;
   secretResumePending = true;
   try {
     await show();
+    if (!stillAllowed()) return;
     secretInitialDraftRef.value = resuming ? draftRef : undefined;
     secretSuggestion.value = creating
       ? consumeRuntimeSecretReauthSuggestion(window.sessionStorage, {
@@ -1359,6 +1374,7 @@ async function resumeAssistantSecretForm(): Promise<void> {
 }
 
 function openPlainSecretForm(): void {
+  if (!canCreateSecret.value) return;
   secretInitialDraftRef.value = undefined;
   secretSuggestion.value = undefined;
   secretDialogOpen.value = true;
@@ -1367,7 +1383,11 @@ function openPlainSecretForm(): void {
 function openSuggestedSecretForm(
   suggestion: RuntimeSecretDraftSuggestion,
 ): void {
-  if (!props.projectRef || currentPlan.value?.projectRef !== props.projectRef)
+  if (
+    !canCreateSecret.value ||
+    !props.projectRef ||
+    currentPlan.value?.projectRef !== props.projectRef
+  )
     return;
   secretInitialDraftRef.value = undefined;
   secretSuggestion.value = suggestion;
@@ -2572,7 +2592,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <button
-          v-if="activeSettingsAgentRef"
+          v-if="activeSettingsAgentRef && activeSettingsCanEdit"
           class="icon-button"
           type="button"
           :aria-label="$t('assistant.settings.title')"
@@ -3528,7 +3548,7 @@ onBeforeUnmount(() => {
                 </template>
                 <template #meta>
                   <button
-                    v-if="projectRef"
+                    v-if="canCreateSecret"
                     class="assistant-composer__protected-link"
                     type="button"
                     :aria-label="$t('assistant.openSecretForm')"
@@ -3640,7 +3660,10 @@ onBeforeUnmount(() => {
     />
   </div>
   <Teleport to="body">
-    <div v-if="open && settingsOpen" class="assistant-settings-layer">
+    <div
+      v-if="open && settingsOpen && activeSettingsCanEdit"
+      class="assistant-settings-layer"
+    >
       <button
         class="assistant-settings-layer__backdrop"
         type="button"

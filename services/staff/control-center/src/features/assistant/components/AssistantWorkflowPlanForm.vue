@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
+import {
+  gateDecisionOptions as allowedDecisions,
+  initialGateDecisions,
+} from "@/features/platform/workflow-editor";
 import { useI18n } from "vue-i18n";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import WorkflowReworkPolicyControl from "@/features/workflows/WorkflowReworkPolicyControl.vue";
@@ -56,12 +60,6 @@ const allowedFieldTypes = new Set([
   "DATE",
   "SELECT",
 ]);
-const allowedDecisions = [
-  "APPROVE",
-  "REJECT",
-  "REQUEST_CHANGES",
-  "CANCEL",
-] as const;
 const fieldKeys = new Set([
   "key",
   "label",
@@ -351,6 +349,13 @@ function changeStep(index: number, key: string, value: unknown): void {
         (key === "approvalTimeoutSeconds" && value === undefined)
       )
         delete changed.approvalTimeoutSeconds;
+      if (
+        key === "humanGate" &&
+        value === true &&
+        Array.isArray(changed.gateDecisions) &&
+        !changed.gateDecisions.length
+      )
+        changed.gateDecisions = initialGateDecisions();
       return changed;
     }),
   );
@@ -898,6 +903,7 @@ watch(
               "
               :step-key="text(step.key)"
               :dependencies="step.dependsOn"
+              :required-capabilities="step.requiredCapabilityKeys"
               :requirements="step.resultRequirements"
               :predecessors="
                 (steps ?? []).slice(0, index).map((prior) => ({
@@ -1007,6 +1013,34 @@ watch(
               />
               <span>{{ $t("workflows.approvalTimeoutHelp") }}</span>
             </label>
+            <fieldset v-if="step.humanGate === true">
+              <legend>{{ $t("workflows.gateDecisions") }}</legend>
+              <label
+                v-for="decision in allowedDecisions"
+                :key="decision"
+                class="check-field"
+                ><input
+                  :checked="
+                    Array.isArray(step.gateDecisions) &&
+                    step.gateDecisions.includes(decision)
+                  "
+                  :id="stepName(index, `gate-${decision}`)"
+                  :name="stepName(index, `gate-${decision}`)"
+                  type="checkbox"
+                  :disabled="disabled"
+                  @change="toggleDecision(index, decision)"
+                />{{ $t(`workflows.gateDecision.${decision}`) }}</label
+              >
+              <span
+                v-if="
+                  !Array.isArray(step.gateDecisions) ||
+                  !step.gateDecisions.length
+                "
+                role="status"
+                class="field-error"
+                >{{ $t("workflows.chooseGateDecision") }}</span
+              >
+            </fieldset>
             <details>
               <summary>{{ $t("common.advanced") }}</summary>
               <div class="assistant-workflow-form__advanced">
@@ -1056,25 +1090,7 @@ watch(
                 />
                 <span>{{ text(step.expectedResult).length }} / 1000</span>
               </div>
-              <fieldset v-if="step.humanGate === true">
-                <legend>{{ $t("workflows.gateDecisions") }}</legend>
-                <label
-                  v-for="decision in allowedDecisions"
-                  :key="decision"
-                  class="check-field"
-                  ><input
-                    :checked="
-                      Array.isArray(step.gateDecisions) &&
-                      step.gateDecisions.includes(decision)
-                    "
-                    :id="stepName(index, `gate-${decision}`)"
-                    :name="stepName(index, `gate-${decision}`)"
-                    type="checkbox"
-                    :disabled="disabled"
-                    @change="toggleDecision(index, decision)"
-                  />{{ $t(`workflows.gateDecision.${decision}`) }}</label
-                >
-              </fieldset>
+
               <fieldset class="field">
                 <legend>{{ $t("workflows.requiredCapabilities") }}</legend>
                 <EffectiveCapabilityCatalog

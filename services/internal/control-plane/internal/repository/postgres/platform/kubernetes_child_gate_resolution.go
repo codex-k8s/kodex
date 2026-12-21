@@ -85,7 +85,7 @@ func (repository *Repository) resolveKubernetesChildGate(ctx context.Context, tx
 	if err := repository.requireAccess(ctx, tx, current, "gate.resolve", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "OWNER_GATE", ResourceRef: payload.GateRef}); err != nil {
 		return empty, true, err
 	}
-	visible, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, payload.GateRef, current.role, current.actorID), true)
+	visible, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, payload.GateRef, current.role, current.actorID, current.authorityProjectID), true)
 	if err != nil {
 		return empty, true, err
 	}
@@ -194,7 +194,7 @@ func (repository *Repository) resolveKubernetesChildGate(ctx context.Context, tx
 	if err != nil {
 		return empty, true, err
 	}
-	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, payload.GateRef, current.role, current.actorID), true)
+	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, current.organizationID, payload.GateRef, current.role, current.actorID, current.authorityProjectID), true)
 	if err != nil {
 		return empty, true, err
 	}

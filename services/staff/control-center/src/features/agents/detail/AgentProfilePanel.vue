@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Trash2, Upload } from "@lucide/vue";
-import { computed, ref, useId } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import AgentAvatar from "@/features/agents/detail/AgentAvatar.vue";
@@ -46,6 +46,16 @@ const avatarUnavailableReason = computed(() =>
     : undefined,
 );
 
+watch(
+  () => props.canEdit,
+  (allowed) => {
+    if (allowed) return;
+    removeConfirmationOpen.value = false;
+    avatarDragging.value = false;
+    avatarProblem.value = "";
+  },
+);
+
 function chooseAvatar(): void {
   if (!props.canEdit || props.busy || !avatarAvailable.value) return;
   avatarProblem.value = "";
@@ -53,7 +63,7 @@ function chooseAvatar(): void {
 }
 
 function selectAvatarFile(file: File | undefined): void {
-  if (!file || !avatarAvailable.value) return;
+  if (!file || !props.canEdit || props.busy || !avatarAvailable.value) return;
   if (!supportedAvatarFile(file)) {
     avatarProblem.value = copy.value.avatar.typeError;
     return;
@@ -106,7 +116,8 @@ function requestAvatarRemoval(): void {
 
 function confirmAvatarRemoval(): void {
   removeConfirmationOpen.value = false;
-  emit("remove-avatar");
+  if (props.canEdit && !props.busy && avatarAvailable.value)
+    emit("remove-avatar");
 }
 </script>
 
@@ -137,6 +148,7 @@ function confirmAvatarRemoval(): void {
         @update:model-value="emit('update:modelValue', $event)"
       />
       <section
+        v-if="canEdit"
         class="profile-panel__avatar-editor field--wide"
         :class="{
           'profile-panel__avatar-editor--dragging': avatarDragging,
@@ -215,7 +227,7 @@ function confirmAvatarRemoval(): void {
     </form>
 
     <ModalDialog
-      v-if="removeConfirmationOpen"
+      v-if="canEdit && removeConfirmationOpen"
       :title="copy.avatar.removeTitle"
       :busy="busy"
       size="sm"

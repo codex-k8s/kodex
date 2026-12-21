@@ -80,15 +80,19 @@ async function openDialog(): Promise<void> {
 }
 
 async function submit(): Promise<void> {
-  if (!canCreate.value) return;
+  if (!canCreate.value || busy.value || !formReady.value) return;
+  const scope = projectRef.value;
+  const current = () =>
+    scope === projectRef.value && canCreate.value && dialog.value;
   busy.value = true;
   problem.value = undefined;
   try {
-    const agent = await platform.saveAgent(projectRef.value, form);
+    const agent = await platform.saveAgent(scope, { ...form });
+    if (!current()) return;
     dialog.value = false;
     await router.push(`/projects/${projectRef.value}/agents/${agent.ref}`);
   } catch (error) {
-    problem.value = asProblem(error);
+    if (current()) problem.value = asProblem(error);
   } finally {
     busy.value = false;
     if (problem.value) {
@@ -130,6 +134,9 @@ watch(
   { immediate: true },
 );
 
+watch(canCreate, (allowed) => {
+  if (!allowed) dialog.value = false;
+});
 watch(projectRef, () => {
   dialog.value = false;
   catalogQuery.value = "";
@@ -232,7 +239,7 @@ onBeforeUnmount(() => {
       />
     </AsyncState>
     <ModalDialog
-      v-if="dialog"
+      v-if="dialog && canCreate"
       :title="$t('agents.new')"
       :busy="busy"
       @close="dialog = false"

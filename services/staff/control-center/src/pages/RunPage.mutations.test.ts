@@ -118,6 +118,15 @@ async function page(
     state: runState,
     nextActions: ["ADD_TURN"],
   } as Run;
+  platform.projects.project_one = {
+    ref: "project_one",
+    nextActions: ["OPEN", "CREATE_RUN"],
+  } as (typeof platform.projects)[string];
+  platform.agents.agent_one = {
+    ref: "agent_one",
+    projectRef: "project_one",
+    nextActions: ["OPEN", "LAUNCH"],
+  } as (typeof platform.agents)[string];
   platform.runs[run.ref] = run;
   readLogicalChat.mockReset().mockResolvedValue({
     work: {
@@ -399,6 +408,8 @@ it.each([
   ["FAILED", "WORKFLOW", "ATTACHMENT_ACCESS_DENIED", true],
   ["CANCELLED", "AGENT", "ATTACHMENT_SESSION_UNAVAILABLE", true],
   ["FAILED", "WORKFLOW", "ACCESS_REVOKED", false],
+  ["RUNNING", "WORKFLOW", "ACCESS_REVOKED", false],
+  ["QUEUED", "AGENT", "ACCESS_REVOKED", false],
   ["FAILED", "WORKFLOW", "WORKSPACE_SNAPSHOT_FAILED", false],
 ] as const)(
   "проверяет точное текстовое продолжение %s/%s при отказе %s",
@@ -464,12 +475,12 @@ it.each([
       );
       expect(state.canDeliverWorkMessage.value).toBe(allowed);
       expect(state.historyOnly.value).toBe(
-        reason === "WORKSPACE_SNAPSHOT_FAILED",
+        reason === "WORKSPACE_SNAPSHOT_FAILED" || reason === "ACCESS_REVOKED",
       );
     });
     expect(state.canAttachDuringWork.value).toBe(false);
     state.turn.value = "Продолжи эту сессию";
-    expect(state.historyOnly.value).toBe(false);
+    expect(state.historyOnly.value).toBe(reason === "ACCESS_REVOKED");
     await state.submitChat();
     expect(send).not.toHaveBeenCalled();
     if (allowed) {
@@ -485,6 +496,48 @@ it.each([
     }
   },
 );
+
+it("проверяет право отмены отдельно от отправки текста и очереди", async () => {
+  const { state } = await page("RUNNING", { fullChat: true });
+  await vi.waitFor(() => expect(state.canDeliverWorkMessage.value).toBe(true));
+  state.turn.value = "Дополнение";
+  await state.submitChat("INTERRUPT");
+  await state.submitChat("STOP");
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+  await state.submitChat("QUEUE");
+  expect(sendWorkMessage).toHaveBeenCalledExactlyOnceWith(
+    "QUEUE",
+    "Дополнение",
+    ["session_one"],
+    expect.any(String),
+    undefined,
+  );
+});
+
+it("при возврате доступа повторно проверяет активную сессию без отправки черновика", async () => {
+  const { state } = await page("RUNNING", {
+    fullChat: true,
+    prepare(run) {
+      run.nextActions = ["OPEN"];
+      const target = { sessionRef: run.sessionRef, title: "Исполнитель" };
+      preflightWorkMessages
+        .mockResolvedValueOnce({
+          recipients: [
+            { ...target, state: "FAILED", reason: "ACCESS_REVOKED" },
+          ],
+        })
+        .mockResolvedValue({ recipients: [{ ...target, state: "ACCEPTED" }] });
+    },
+  });
+  await vi.waitFor(() => expect(state.historyOnly.value).toBe(true));
+  state.turn.value = "Непереданный текст";
+  await state.submitChat("QUEUE");
+  await state.refreshContinuationTarget();
+  await vi.waitFor(() => expect(state.canDeliverWorkMessage.value).toBe(true));
+  expect(state.historyOnly.value).toBe(false);
+  expect(state.turn.value).toBe("Непереданный текст");
+  expect(sendWorkMessage).not.toHaveBeenCalled();
+});
 
 it("фиксирует по одному адресату на сотрудника и сохраняет явную старую сессию", async () => {
   const { state, router } = await page("RUNNING");
@@ -678,6 +731,8 @@ it.each([
     await vi.waitFor(() =>
       expect(state.continuationNotice.value).toEqual({ message, action }),
     );
+    if (message === "runs.chatNoContinuation")
+      expect(state.historyOnly.value).toBe(true);
     if (action === "START_NEW") {
       expect(state.startAgain.value).toEqual({
         path: {
@@ -701,7 +756,12 @@ it.each([
 it.each([true, false])(
   "сохраняет черновик и закрывает продолжение при точном отказе снимка, полный чат: %s",
   async (fullChat) => {
-    const { state, platform, send } = await page("RUNNING", { fullChat });
+    const { state, platform, send } = await page("RUNNING", {
+      fullChat,
+      prepare(run) {
+        run.nextActions.push("CANCEL");
+      },
+    });
     if (!fullChat) state.openActivity();
     await vi.waitFor(() =>
       expect(state.canDeliverWorkMessage.value).toBe(true),
@@ -1251,4 +1311,18 @@ it("отзыв роли немедленно снимает режим отла�
   expect(state.chatDebug.value).toBe(false);
   bootstrap.platformRole = "ADMINISTRATOR";
   expect(state.chatDebug.value).toBe(false);
+});
+
+it("не предлагает новый запуск при просмотре без права запуска точной цели", async () => {
+  const { state, platform } = await page("SUCCEEDED", { fullChat: true });
+  await vi.waitFor(() => expect(state.startAgain.value).toBeDefined());
+  const agent = platform.agents.agent_one;
+  const project = platform.projects.project_one;
+  if (!agent || !project) throw new Error("Missing synthetic target");
+  agent.nextActions = ["OPEN"];
+  expect(state.startAgain.value).toBeUndefined();
+  agent.nextActions = ["OPEN", "LAUNCH"];
+  expect(state.startAgain.value).toBeDefined();
+  project.nextActions = ["OPEN"];
+  expect(state.startAgain.value).toBeUndefined();
 });

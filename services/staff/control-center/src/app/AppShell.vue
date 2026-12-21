@@ -729,7 +729,14 @@ const projectLinks = computed(() => {
     },
   ].filter(
     (link) =>
-      projectRef.value || !["project", "role-images"].includes(link.name),
+      (projectRef.value || !["project", "role-images"].includes(link.name)) &&
+      (link.name !== "project-access" ||
+        Boolean(
+          platform.realtimeSnapshot(
+            "MEMBERSHIP",
+            projectRef.value || undefined,
+          ),
+        )),
   );
 });
 
@@ -1203,6 +1210,7 @@ onBeforeUnmount(() => {
           >
         </RouterLink>
         <RouterLink
+          v-if="platform.bootstrap?.nextActions.includes('EDIT')"
           :to="administrationLink.path"
           class="nav-link nav-link--administration"
           :class="{ 'nav-link--active': activeSection === 'administration' }"
@@ -1262,7 +1270,17 @@ onBeforeUnmount(() => {
         </ol>
       </nav>
       <OnboardingReturn v-if="route.name !== 'onboarding'" />
-      <RouterView />
+      <p
+        v-if="
+          (route.name === 'runtime-environment-new' ||
+            route.name === 'runtime-environment') &&
+          !project?.nextActions.includes('EDIT')
+        "
+        role="status"
+      >
+        {{ $t("common.forbidden") }}
+      </p>
+      <RouterView v-else />
       <AssistantWorkspace
         launcher-target="#assistant-launcher-slot"
         :context="assistantContext.descriptor"

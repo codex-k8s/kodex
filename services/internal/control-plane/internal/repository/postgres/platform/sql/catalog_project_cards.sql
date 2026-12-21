@@ -1,6 +1,8 @@
 -- name: catalog_project_cards :many
 WITH requested AS MATERIALIZED (
-    SELECT p.id,p.ref,p.organization_id,p.lifecycle,p.created_by
+    SELECT p.id,p.ref,p.organization_id,p.lifecycle,p.created_by,
+           control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'project.manage',
+               'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp()) AS can_manage
     FROM control_plane.projects p
     WHERE p.organization_id=@organization_id::uuid AND p.ref=ANY(@refs::text[])
       AND (@authority_project='' OR p.id=NULLIF(@authority_project,'')::uuid)
@@ -50,6 +52,19 @@ SELECT p.ref,
        p.lifecycle='ACTIVE' AND NOT EXISTS (
            SELECT 1 FROM control_plane.project_assistant_profiles profile
            WHERE profile.organization_id=p.organization_id AND profile.project_id=p.id
-       ) AND control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'project.manage',
+       ) AND p.can_manage,
+       p.can_manage,
+       EXISTS (
+           SELECT 1 FROM visible v
+           WHERE v.project_id=p.id AND v.kind IN ('AGENT','WORKFLOW')
+             AND control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,
+                 CASE v.kind WHEN 'AGENT' THEN 'agent.launch' ELSE 'workflow.launch' END,
+                 v.kind,v.id,v.project_id,v.owner_id,v.related_ids,statement_timestamp())
+       ),
+       control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'access.manage',
+           'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp()),
+       control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'artifact.upload',
+           'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp()),
+       control_plane.catalog_resource_visible(p.organization_id,@actor_id::uuid,'secret.create',
            'PROJECT',p.id,p.id,p.created_by,'{}'::jsonb,statement_timestamp())
 FROM requested p;

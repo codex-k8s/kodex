@@ -3,7 +3,10 @@ import { ArrowUpRight, List, Pencil, Play } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { Workflow } from "@/shared/api/generated/openapi/types.gen";
-import { workflowLaunchReadiness } from "@/features/platform/workflow-launch";
+import {
+  showWorkflowLaunch,
+  workflowLaunchReadiness,
+} from "@/features/platform/workflow-launch";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
@@ -107,7 +110,7 @@ const counts = [
           ><Play :size="18"
         /></RouterLink>
         <button
-          v-else
+          v-else-if="showWorkflowLaunch(workflow)"
           class="icon-button"
           type="button"
           disabled

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { OwnerGate } from "@/shared/api/generated/openapi/types.gen";
-import { assertGateScope, gateScopeKey, hasValidGateScope } from "./gate-scope";
+import {
+  canAttachGateFiles,
+  assertGateScope,
+  gateScopeKey,
+  hasValidGateScope,
+} from "./gate-scope";
 
 const project = {
   scopeKind: "PROJECT",
@@ -33,4 +38,34 @@ describe("явная область решения владельца", () => {
       "Invalid owner gate scope",
     );
   });
+});
+
+it("показывает вложения только для доступного решения с загрузкой в его проект", () => {
+  const gate: OwnerGate = {
+    ...project,
+    state: "OPEN",
+    nextActions: ["RESOLVE_GATE"],
+  };
+  const projects = {
+    project_test: {
+      ref: "project_test",
+      nextActions: ["UPLOAD_ARTIFACT" as const],
+    },
+  };
+  expect(canAttachGateFiles(gate, projects)).toBe(true);
+  expect(canAttachGateFiles(gate, {})).toBe(false);
+  expect(
+    canAttachGateFiles(gate, {
+      project_test: { ref: "project_test", nextActions: ["OPEN"] },
+    }),
+  ).toBe(false);
+  expect(canAttachGateFiles({ ...gate, projectRef: "other" }, projects)).toBe(
+    false,
+  );
+  expect(canAttachGateFiles({ ...gate, nextActions: [] }, projects)).toBe(
+    false,
+  );
+  expect(canAttachGateFiles({ ...gate, state: "APPROVED" }, projects)).toBe(
+    false,
+  );
 });

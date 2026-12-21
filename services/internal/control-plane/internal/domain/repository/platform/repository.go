@@ -26,17 +26,16 @@ type WorkMessageInput struct {
 }
 
 // BootstrapState provides installation/onboarding state, organization and actor/role views, assistant
-// readiness, project count and transcription availability; it is not a principal or evidence of a new
+// readiness and transcription availability; it is not a principal or evidence of a new
 // bootstrap transaction.
 // BootstrapState задаёт состояние установки и onboarding, организацию, исполнителя, роль, готовность
-// помощника, количество проектов и доступность транскрипции; это не principal и не доказательство
+// помощника и доступность транскрипции; это не principal и не доказательство
 // новой bootstrap-транзакции.
 type BootstrapState struct {
 	SpeechTranscription               entity.SpeechTranscriptionAvailability
 	Bootstrapped, OnboardingCompleted bool
 	OrganizationRef                   string
 	Assistant                         entity.SystemAssistant
-	ProjectCount                      int32
 	Actor                             entity.User
 	PlatformRole                      string
 	NextActions                       []string

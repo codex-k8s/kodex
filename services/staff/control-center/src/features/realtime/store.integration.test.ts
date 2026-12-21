@@ -786,6 +786,9 @@ describe("browser-session realtime multiplexer", () => {
   });
 
   it("снимает таймаут после подтверждения SESSION_READY и PLATFORM_READY", async () => {
+    const access = useAccessStore();
+    access.realtimeScopeKey = "prj_old";
+    access.subjects = [{ ref: "usr_old" } as (typeof access.subjects)[number]];
     const store = useRealtimeStore();
     store.openPlatform();
     await flushProcessing();
@@ -806,6 +809,8 @@ describe("browser-session realtime multiplexer", () => {
     });
     await flushProcessing();
 
+    expect(access.realtimeScopeKey).toBeUndefined();
+    expect(access.subjects).toEqual([]);
     expect(socket.readyState).toBe(FakeWebSocket.OPEN);
     expect(
       [...scheduled.values()].some(

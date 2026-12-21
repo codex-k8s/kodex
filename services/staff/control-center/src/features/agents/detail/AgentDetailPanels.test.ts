@@ -149,6 +149,30 @@ describe("agent detail panels", () => {
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Загрузить/);
   });
 
+  it("сохраняет аватар без действий изменения в режиме просмотра", async () => {
+    const html = await render(AgentProfilePanel, {
+      modelValue: {
+        name: "Аналитик",
+        purpose: "Проверять данные",
+        roleDescription: "Анализ",
+      },
+      roleName: "Аналитик",
+      agentRef: "agent_sales",
+      avatarUrl: "/api/v1/artifacts/art_avatar01/content?purpose=PREVIEW",
+      avatarAsset: { state: "AVAILABLE", code: "avatar_asset" },
+      canEdit: false,
+      busy: false,
+      dirty: false,
+    });
+    expect(html).toContain(
+      'src="/api/v1/artifacts/art_avatar01/content?purpose=PREVIEW"',
+    );
+    expect(html).not.toContain('type="file"');
+    expect(html).not.toContain("Из библиотеки");
+    expect(html).not.toContain("Удалить аватар");
+    expect(html).not.toContain('type="submit"');
+  });
+
   it("разрешает upload/remove только при совместном RBAC профиля и файлов", async () => {
     const html = await render(AgentProfilePanel, {
       modelValue: {

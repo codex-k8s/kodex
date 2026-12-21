@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Play } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 
@@ -42,6 +42,14 @@ const providerReady = computed(() =>
 );
 const runsSettled = runsReady;
 const visibleProjects = computed(() => platform.projectList);
+const canLaunch = computed(() =>
+  visibleProjects.value.some((project) =>
+    project.nextActions.includes("CREATE_RUN"),
+  ),
+);
+watch(canLaunch, (allowed) => {
+  if (!allowed) projectAction.value = false;
+});
 const providerAccountsNeedingAuthorization = computed(() =>
   providers.accounts.filter(
     (account) => account.state === "REAUTHORIZATION_REQUIRED",
@@ -92,16 +100,14 @@ async function loadActionProjects(
 ): Promise<AsyncEntityOptionPage> {
   const page = await searchProjects(query, cursor, signal, pageSize);
   return {
-    items: page.items.map((project) => ({
-      ref: project.ref,
-      title: project.name,
-      description: project.purpose,
-      meta: t(`states.${project.lifecycle}`),
-      disabled: !project.nextActions.includes("CREATE_RUN"),
-      disabledReason: project.nextActions.includes("CREATE_RUN")
-        ? undefined
-        : t("common.forbidden"),
-    })),
+    items: page.items
+      .filter((project) => project.nextActions.includes("CREATE_RUN"))
+      .map((project) => ({
+        ref: project.ref,
+        title: project.name,
+        description: project.purpose,
+        meta: t(`states.${project.lifecycle}`),
+      })),
     nextPageToken: page.nextPageToken,
   };
 }
@@ -130,7 +136,7 @@ function chooseActionProject(value: unknown): void {
     :title="pageTitle"
     :subtitle="$t('home.subtitle')"
   >
-    <template #actions>
+    <template v-if="canLaunch" #actions>
       <button
         class="button button--primary"
         type="button"

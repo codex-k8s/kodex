@@ -640,6 +640,13 @@ func (multiplexer *sessionMultiplexer) boundedPlatformSnapshotWithin(ctx context
 		parentBudget := runSnapshotParentBudget(ctx, started)
 		rawSnapshot, err := multiplexer.server.projectPlatformSnapshotPage(ctx, string(envelope.Kind), multiplexer.projectRef, multiplexer.localize, pageSize)
 		if err != nil {
+			// Only the access and provider catalog owners hide missing read grants with NotFound.
+			// Discard the whole projection and reuse the normal stream revocation path.
+			// Каталоги прав и провайдеров скрывают отсутствие допуска через NotFound.
+			// Отбрасываем проекцию целиком и используем штатную обработку отзыва доступа.
+			if status.Code(err) == codes.NotFound && (envelope.Kind == generated.PlatformResourceKindMembership || envelope.Kind == generated.PlatformResourceKindProviderAccount) {
+				return generated.PlatformSnapshotEnvelope{}, status.Error(codes.PermissionDenied, "catalog unavailable to caller")
+			}
 			if status.Code(err) != codes.PermissionDenied {
 				observePlatformSnapshotReadFailure(ctx, started, parentBudget, string(envelope.Kind), err, attempt, pageSize)
 			}

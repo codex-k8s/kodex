@@ -13,7 +13,14 @@ import {
   Trash2,
   Workflow,
 } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  watchEffect,
+} from "vue";
 import { useI18n } from "vue-i18n";
 
 import AutomationArchiveDialog from "@/features/automations/AutomationArchiveDialog.vue";
@@ -206,6 +213,37 @@ const archiveSchedule = computed(() =>
   scopedSchedule(archiveScheduleRef.value),
 );
 const deleteCandidate = computed(() => scopedSchedule(deleteScheduleRef.value));
+const editorAllowed = computed(() =>
+  editorScheduleRef.value
+    ? !!editorSchedule.value &&
+      scheduleCapabilities(editorSchedule.value).canEdit
+    : !!canCreate.value,
+);
+
+// Отзыв роли может изменить доступные действия без смены версии расписания.
+watchEffect(() => {
+  if (editorOpen.value && !editorAllowed.value) editorOpen.value = false;
+  if (
+    archiveScheduleRef.value &&
+    !archiveSchedule.value?.nextActions.includes("ARCHIVE")
+  )
+    archiveScheduleRef.value = "";
+  if (
+    deleteScheduleRef.value &&
+    !deleteCandidate.value?.nextActions.includes("DELETE")
+  )
+    deleteScheduleRef.value = "";
+});
+watch(
+  () => props.projectRef,
+  () => {
+    editorOpen.value = false;
+    archiveScheduleRef.value = "";
+    deleteScheduleRef.value = "";
+    resetHistory();
+  },
+);
+
 function scopedSchedule(ref: string): Schedule | undefined {
   const schedule = platform.schedules[ref];
   return schedule?.projectRef === props.projectRef ? schedule : undefined;
@@ -618,6 +656,7 @@ function outcomeLabel(value?: string): string {
 }
 
 function openCreate(): void {
+  if (!canCreate.value) return;
   editorScheduleRef.value = "";
   editorProblem.value = undefined;
   editorOpen.value = true;
@@ -640,7 +679,12 @@ async function submitEditor(
   input: ScheduleInput,
   current?: Schedule,
 ): Promise<void> {
-  if (!current && !canCreate.value) return;
+  if (
+    !editorOpen.value ||
+    !editorAllowed.value ||
+    (current?.ref ?? "") !== editorScheduleRef.value
+  )
+    return;
   editorBusy.value = true;
   editorProblem.value = undefined;
   try {
@@ -800,7 +844,9 @@ onBeforeUnmount(() => {
         state === 'CURRENT'
       "
       :empty-title="$t('automations.emptyTitle')"
-      :empty-text="$t('automations.emptyText')"
+      :empty-text="
+        $t(canCreate ? 'automations.emptyText' : 'automations.emptyReadOnly')
+      "
       @retry="loadList(true)"
     >
       <section

@@ -49,6 +49,7 @@ import {
   isTranscriptNearBottom,
   isUnboundRunCancellation,
   ordinaryChatItem,
+  workflowResultReceipt,
   distinctChatFailures,
   chatImageFailureCode,
   presentRunTranscriptItems,
@@ -89,6 +90,7 @@ const props = withDefaults(
     chronological?: boolean;
     launchNotice?: RunChatNotice;
     conversation?: boolean;
+    workflow?: boolean;
     debug?: boolean;
     readingPosition?: RunChatReadingPosition;
     initialReadingId?: string;
@@ -176,6 +178,7 @@ const displayItems = computed(() => {
       !props.conversation ||
       props.debug ||
       ((ordinaryChatItem(item) || item.working) &&
+        (!props.workflow || !workflowResultReceipt(item)) &&
         !isServiceArtifact(item, props.artifactProjectRef)),
   );
   const entries =

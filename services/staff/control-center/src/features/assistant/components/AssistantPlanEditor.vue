@@ -2609,11 +2609,15 @@ function validationProblemLabel(problem: string): string {
                     </p>
                     <p>{{ suggestion.sourceHelp }}</p>
                     <button
+                      v-if="
+                        plan.projectRef &&
+                        platform.projects[
+                          plan.projectRef
+                        ]?.nextActions.includes('CREATE_SECRET')
+                      "
                       class="button"
                       type="button"
-                      :disabled="
-                        !plan.projectRef || busy || plan.state === 'REJECTED'
-                      "
+                      :disabled="busy || plan.state === 'REJECTED'"
                       @click="emit('prepareSecret', suggestion)"
                     >
                       {{ $t("assistant.planEditor.openSuggestedSecret") }}

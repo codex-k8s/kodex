@@ -23,12 +23,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// GetBootstrapState resolves the actor and system assistant, reads bootstrap/onboarding timestamps
-// and organization project count, then derives onboarding actions. STT configuration errors become
+// GetBootstrapState resolves the actor and system assistant, reads installation milestones
+// and derives onboarding and organization editing actions. STT configuration errors become
 // safe availability reasons rather than failing bootstrap; Ready is configuration readback, not a
 // live transcription probe. Reads are separate rather than one snapshot.
-// GetBootstrapState разрешает субъекта и системного помощника, читает отметки bootstrap/onboarding
-// и число проектов организации, затем вычисляет действия onboarding. Ошибки конфигурации STT
+// GetBootstrapState разрешает субъекта и системного помощника, читает этапы установки
+// и вычисляет доступ к onboarding и редактированию организации. Ошибки конфигурации STT
 // превращаются в безопасные причины недоступности без отказа всего bootstrap; Ready отражает
 // конфигурацию, а не реальную транскрипцию. Чтения выполняются отдельно, не в одном снимке.
 func (repository *Repository) GetBootstrapState(ctx context.Context, principal value.Principal) (platformrepo.BootstrapState, error) {
@@ -42,7 +42,7 @@ func (repository *Repository) GetBootstrapState(ctx context.Context, principal v
 	}
 	var state platformrepo.BootstrapState
 	var bootstrappedAt, onboardingAt *time.Time
-	err = repository.pool.QueryRow(ctx, queryQueriesGetbootstrapstateSelectProjectsOrganizationIdLifecycleSingleton, scope.organizationID).Scan(&bootstrappedAt, &onboardingAt, &state.ProjectCount)
+	err = repository.pool.QueryRow(ctx, queryQueriesGetbootstrapstateInstallation).Scan(&bootstrappedAt, &onboardingAt)
 	if err != nil {
 		return platformrepo.BootstrapState{}, errs.ErrUnavailable
 	}
@@ -65,6 +65,9 @@ func (repository *Repository) GetBootstrapState(ctx context.Context, principal v
 	}
 	if !state.OnboardingCompleted && (scope.role == "OWNER" || scope.role == "ADMINISTRATOR") {
 		state.NextActions = []string{"COMPLETE_ONBOARDING"}
+	}
+	if until, accessErr := repository.administrationAccess(ctx, scope); accessErr == nil && (until.IsZero() || time.Now().Before(until)) {
+		state.NextActions = append(state.NextActions, "EDIT")
 	}
 	return state, nil
 }
@@ -487,17 +490,8 @@ func (repository *Repository) ListProjects(ctx context.Context, principal value.
 	var result []entity.Project
 	for rows.Next() {
 		var item entity.Project
-		var projectID string
-		var permissions []string
-		if err := rows.Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt, &permissions, &item.AgentCount, &item.WorkflowCount, &item.ActiveRunCount, &item.PendingGateCount); err != nil {
+		if err := rows.Scan(&item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, "", nil, errs.ErrUnavailable
-		}
-		if scope.role == "OWNER" || scope.role == "ADMINISTRATOR" {
-			permissions = allPermissions()
-		}
-		item.NextActions = projectActions(permissions)
-		if scope.role == "OWNER" || scope.role == "ADMINISTRATOR" {
-			item.NextActions = append(item.NextActions, "DELETE")
 		}
 		result = append(result, item)
 	}
@@ -525,12 +519,8 @@ func (repository *Repository) ListProjects(ctx context.Context, principal value.
 	return result, next, actions, nil
 }
 
-// GetProject reads one eligible organization project in a read-only RepeatableRead transaction,
-// loads membership presentation permissions for nonprivileged actors and projects the current
-// card. Missing rows become NotFound; query/commit failures become Unavailable.
-// GetProject читает доступный проект организации в read-only RepeatableRead транзакции, загружает
-// presentation permissions membership для обычного субъекта и проецирует текущую карточку.
-// Отсутствие строки даёт NotFound; ошибки запроса/commit дают Unavailable.
+// GetProject reads one visible project, its counters and actions in the same snapshot as the catalog.
+// GetProject читает доступный проект, его счётчики и действия по правилам каталога в одном снимке.
 func (repository *Repository) GetProject(ctx context.Context, principal value.Principal, ref string) (entity.Project, error) {
 	scope, tx, err := repository.beginScopedSnapshotRead(ctx, principal)
 	if err != nil {
@@ -538,24 +528,13 @@ func (repository *Repository) GetProject(ctx context.Context, principal value.Pr
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	var item entity.Project
-	var projectID string
 	err = tx.QueryRow(ctx, queryQueriesGetprojectSelectProjectsOrganizationIdRefProjectId,
-		scope.organizationID, ref, scope.actorID, scope.authorityProjectID).Scan(&projectID, &item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt, &item.AgentCount, &item.WorkflowCount, &item.ActiveRunCount, &item.PendingGateCount)
+		scope.organizationID, ref, scope.actorID, scope.authorityProjectID).Scan(&item.Ref, &item.Name, &item.Purpose, &item.Language, &item.Lifecycle, &item.Version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.Project{}, errs.ErrNotFound
 	}
 	if err != nil {
 		return entity.Project{}, errs.ErrUnavailable
-	}
-	permissions := allPermissions()
-	if scope.role != "OWNER" && scope.role != "ADMINISTRATOR" {
-		if err := tx.QueryRow(ctx, queryListProjectPermissions, scope.organizationID, projectID, scope.actorID).Scan(&permissions); err != nil {
-			return entity.Project{}, errs.ErrUnavailable
-		}
-	}
-	item.NextActions = projectActions(permissions)
-	if scope.role == "OWNER" || scope.role == "ADMINISTRATOR" {
-		item.NextActions = append(item.NextActions, "DELETE")
 	}
 	if err := projectProjectCards(ctx, tx, scope, []*entity.Project{&item}); err != nil {
 		return entity.Project{}, err
@@ -564,32 +543,6 @@ func (repository *Repository) GetProject(ctx context.Context, principal value.Pr
 		return entity.Project{}, errs.ErrUnavailable
 	}
 	return item, nil
-}
-
-// projectActions starts with OPEN and maps the supplied presentation permissions to
-// edit/create/manage/upload hints in stable order; it neither checks resource eligibility nor adds
-// the privileged DELETE hint owned by callers.
-// projectActions начинает с OPEN и в стабильном порядке преобразует переданные presentation
-// permissions в подсказки edit/create/manage/upload; не проверяет доступ к ресурсу и не добавляет
-// привилегированную DELETE, принадлежащую вызывающим.
-func projectActions(permissions []string) []string {
-	actions := []string{"OPEN"}
-	mappings := []struct{ permission, action string }{
-		{"MANAGE", "EDIT"},
-		{"MANAGE_AGENTS", "CREATE_AGENT"},
-		{"MANAGE_WORKFLOWS", "CREATE_WORKFLOW"},
-		{"LAUNCH_RUNS", "CREATE_RUN"},
-		{"MANAGE_SCHEDULES", "CREATE_SCHEDULE"},
-		{"MANAGE_INTEGRATIONS", "MANAGE_INTEGRATIONS"},
-		{"MANAGE_MEMBERS", "MANAGE_MEMBERS"},
-		{"MANAGE_ARTIFACTS", "UPLOAD_ARTIFACT"},
-	}
-	for _, mapping := range mappings {
-		if contains(permissions, mapping.permission) {
-			actions = append(actions, mapping.action)
-		}
-	}
-	return actions
 }
 
 // resolvePlatformMembershipReadScope resolves the supplied principal once and permits only
@@ -2244,7 +2197,7 @@ func (repository *Repository) GetOwnerGate(ctx context.Context, principal value.
 		return entity.OwnerGate{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, scope.organizationID, ref, scope.role, scope.actorID), true)
+	gate, err := scanGate(tx.QueryRow(ctx, queryQueriesGetownergateSelectOwnerGatesOrganizationIdRefProjectId, scope.organizationID, ref, scope.role, scope.actorID, scope.authorityProjectID), true)
 	if err != nil {
 		return entity.OwnerGate{}, err
 	}
@@ -3043,7 +2996,11 @@ func (repository *Repository) GetIntegrationConnection(ctx context.Context, prin
 // system/nondeletable и действия роли; это чтение не доказывает готовность исполнения у
 // провайдера.
 func (repository *Repository) getAssistant(ctx context.Context, scope scope) (entity.SystemAssistant, error) {
-	return scanSystemAssistant(repository.pool.QueryRow(ctx, queryQueriesGetassistantSelectAssistantRuntimeOrganizationId, scope.organizationID), scope.role)
+	item, err := scanSystemAssistant(repository.pool.QueryRow(ctx, queryQueriesGetassistantSelectAssistantRuntimeOrganizationId, scope.organizationID), scope.role)
+	if !slices.Contains(item.NextActions, "EDIT") {
+		item.OwnerInstructions = ""
+	}
+	return item, err
 }
 
 // GetSystemAssistant resolves the actor organization and delegates system-assistant
@@ -3267,15 +3224,21 @@ func assistantPlanReceiptMatchesState(state, outcome string) bool {
 	}
 }
 
-// GetAdministration combines separate assistant/definition reads with adapter counts and failed
+// GetAdministration checks organization.manage before reading any administrative data and checks
+// the grant deadline before disclosure. It combines separate assistant/definition reads with adapter counts and failed
 // interaction incidents. It reports the existing fixed CoreReady/summary and selects the web
 // profile from active adapters rather than performing a live health probe or a single consistent
 // snapshot.
-// GetAdministration объединяет отдельные чтения помощника/определений со счётчиком adapters и
+// GetAdministration требует organization.manage до чтения административных данных и проверяет
+// срок разрешения перед выдачей. Объединяет отдельные чтения помощника/определений со счётчиком adapters и
 // неудачными interaction incidents. Возвращает прежние фиксированные CoreReady/summary, выбирает
 // web profile по активным adapters без реальной health проверки и единого согласованного снимка.
 func (repository *Repository) GetAdministration(ctx context.Context, principal value.Principal) (platformrepo.Administration, error) {
 	scope, err := repository.resolveScope(ctx, principal)
+	if err != nil {
+		return platformrepo.Administration{}, err
+	}
+	observation, err := repository.authorizedReleaseUpdate(ctx, scope)
 	if err != nil {
 		return platformrepo.Administration{}, err
 	}
@@ -3310,7 +3273,7 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 		return platformrepo.Administration{}, err
 	}
 	incidentRows.Close()
-	result.ReleaseUpdate = repository.administrationReleaseUpdate(ctx, scope)
+	result.ReleaseUpdate = &observation.Report
 	result.Maintenance, err = repository.administrationMaintenance(ctx, scope)
 	if err != nil {
 		return platformrepo.Administration{}, err
@@ -3325,6 +3288,9 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 			settings, _ := repository.clamavSettings.Get(ctx)
 			result.ArtifactScanning = &settings
 		}
+	}
+	if !observation.ValidUntil.IsZero() && !time.Now().Before(observation.ValidUntil) {
+		return platformrepo.Administration{}, errs.ErrNotFound
 	}
 	return result, nil
 }

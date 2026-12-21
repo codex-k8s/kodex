@@ -182,6 +182,25 @@ func testWorkflowDispatchArtifactFanout(t *testing.T) {
 	if workflow.Published == nil || workflow.Published.ExecutionMode != "SERVER_DAG_V1" {
 		t.Fatal("native publication lost the server execution policy")
 	}
+	// Право запуска процесса не заменяет проверку запуска исполнителей серверных этапов.
+	projectScope := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+	initiator, subject := previewAuthorityActor(t, ctx, repository, service, owner, "dispatch-initiator",
+		[]string{"workflow.view", "workflow.launch", "agent.view", "artifact.view", "artifact.download", "artifact.upload", "artifact.bind"}, projectScope)
+	visible, err := service.GetWorkflow(ctx, initiator, workflow.Ref)
+	if err != nil || visible.LaunchReadiness == nil || visible.LaunchReadiness.Reason != "PERMISSION_REQUIRED" || slices.Contains(visible.NextActions, "LAUNCH") {
+		t.Fatalf("stage launch authority missing but workflow launch offered: %v", err)
+	}
+	previewAuthorityGrant(t, ctx, service, owner, "dispatch-stage-launch", subject, []string{"agent.launch"}, projectScope)
+	visible, err = service.GetWorkflow(ctx, initiator, workflow.Ref)
+	if err != nil || !slices.Contains(visible.NextActions, "LAUNCH") {
+		t.Fatalf("stage launcher cannot start workflow: %v", err)
+	}
+	effective, err := service.GetAgentEffectiveCapabilities(ctx, initiator, agents["producer"].Ref, "", "", query.Filter{})
+	if err != nil || !slices.ContainsFunc(effective.Items, func(item entity.EffectiveCapability) bool {
+		return item.Key == runtimecontract.ArtifactCapability && item.Effective && !item.Grantable
+	}) {
+		t.Fatalf("runtime file delivery requires unrelated deletion or grants management: %v", err)
+	}
 	run := execute(command.LaunchRun, "launch", nil, command.LaunchRunInput{ProjectRef: project.Ref,
 		Task:   "Создать материал и получить два независимых материала проверки.",
 		Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}}).Run

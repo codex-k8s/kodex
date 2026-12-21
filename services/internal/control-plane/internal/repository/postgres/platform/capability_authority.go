@@ -62,6 +62,18 @@ func (repository *Repository) capabilityAuthority(ctx context.Context, tx pgx.Tx
 // organization scope; unknown keys отклоняются. Class-level filter не заменяет command target
 // authorization.
 func (authority capabilityAuthority) platformAllowed(key string) bool {
+	if !authority.runtimeAllowed(key) {
+		return false
+	}
+	return key != "platform.artifact.manage" || authority.allowed("artifact.delete",
+		entity.AccessScope{Kind: "RESOURCE_KIND", ProjectRef: authority.projectRef, ResourceKind: "ARTIFACT"})
+}
+
+// runtimeAllowed checks the runtime tools only. Reading inputs and publishing outputs never
+// requires moving project files to trash. Granting the full capability still requires that right.
+// runtimeAllowed проверяет только инструменты исполнения. Чтение входов и публикация результатов
+// не требуют перемещения файлов проекта в корзину. Назначение всей возможности требует это право.
+func (authority capabilityAuthority) runtimeAllowed(key string) bool {
 	resourceKind, resourceRef := "", ""
 	var permissions []string
 	switch key {
@@ -74,7 +86,7 @@ func (authority capabilityAuthority) platformAllowed(key string) bool {
 	case "platform.gate.resolve":
 		resourceKind, permissions = "OWNER_GATE", []string{"gate.resolve"}
 	case "platform.artifact.manage":
-		resourceKind, permissions = "ARTIFACT", []string{"artifact.view", "artifact.download", "artifact.upload", "artifact.bind", "artifact.delete"}
+		resourceKind, permissions = "ARTIFACT", []string{"artifact.view", "artifact.download", "artifact.upload", "artifact.bind"}
 	case "platform.schedule.manage":
 		resourceKind, permissions = "SCHEDULE", []string{"schedule.manage"}
 	case "platform.integration.grant":

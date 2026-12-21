@@ -55,7 +55,10 @@ import {
   requestAssistantRunDebug,
 } from "@/features/assistant/events";
 import { runDefaultTaskTitleKey } from "@/features/workboard/model";
-import { hasValidGateScope } from "@/features/workboard/gate-scope";
+import {
+  canAttachGateFiles,
+  hasValidGateScope,
+} from "@/features/workboard/gate-scope";
 import IntegrationApprovalConsentFields from "@/features/workboard/components/IntegrationApprovalConsentFields.vue";
 import { validIntegrationConsent } from "@/features/workboard/integration-approval-consent";
 import type { IntegrationApprovalConsentSelection } from "@/shared/api/generated/openapi/types.gen";
@@ -911,6 +914,17 @@ function freshChat(target?: Run) {
   }
   if (!target.projectRef || !["AGENT", "WORKFLOW"].includes(target.target.type))
     return undefined;
+  const project = platform.projects[target.projectRef];
+  const entity =
+    target.target.type === "AGENT"
+      ? platform.agents[target.target.ref]
+      : platform.workflows[target.target.ref];
+  if (
+    !project?.nextActions.includes("CREATE_RUN") ||
+    entity?.projectRef !== target.projectRef ||
+    !entity.nextActions.includes("LAUNCH")
+  )
+    return undefined;
   return {
     path: {
       name: "new-run",
@@ -1142,9 +1156,31 @@ const terminalFollowUpRecipient = computed(() => {
 });
 const attachmentPreflightProblem = ref<AppProblem>();
 const retryAttachmentAccess = ref(0);
+// Отказ на текст относится к конкретным адресатам. Отказ только на файл
+// сохраняет переписку, а остановка требует независимого права отмены.
+const deliveryAccessRevoked = computed(() => {
+  const preview = attachmentAccess.value;
+  return Boolean(
+    preview &&
+    addressedRecipients.value.length &&
+    addressedRecipients.value.every(({ sessionRef }) =>
+      preview.recipients.some(
+        (recipient) =>
+          recipient.sessionRef === sessionRef &&
+          recipient.reason === "ACCESS_REVOKED",
+      ),
+    ),
+  );
+});
+const canStopDelivery = computed(() =>
+  Boolean(
+    (activityTarget.value ?? actionRun.value)?.nextActions.includes("CANCEL"),
+  ),
+);
 const canDeliverWorkMessage = computed(
   () =>
     !workspaceSendBlocked.value &&
+    !deliveryAccessRevoked.value &&
     (canDeliverWithoutTerminalPreflight.value ||
       Boolean(
         terminalFollowUpRecipient.value &&
@@ -1217,6 +1253,11 @@ const continuationNotice = computed<
         ? "runs.chatGraphSessionUnavailable"
         : "runs.chatSessionUnavailable",
       action: participants.value.length ? "SESSIONS" : "REFRESH",
+    };
+  if (deliveryAccessRevoked.value)
+    return {
+      message: "runs.delivery.reasons.ACCESS_REVOKED",
+      action: "REFRESH",
     };
   if (workspaceSendBlocked.value)
     return { message: workspaceSnapshotMessage, action: "START_NEW" };
@@ -1311,9 +1352,11 @@ const continuationNotice = computed<
     : { message: "runs.chatNoContinuation", action: "START_NEW" };
 });
 const stoppableRecipients = computed(() =>
-  addressedRecipients.value.filter(
-    (session) => !session.paused && activeDeliveryState(session.state),
-  ),
+  !canStopDelivery.value
+    ? []
+    : addressedRecipients.value.filter(
+        (session) => !session.paused && activeDeliveryState(session.state),
+      ),
 );
 const workMessages = useWorkMessages(
   () => {
@@ -1581,7 +1624,27 @@ const canChooseRecipients = computed(
 );
 // Оставляем историю и действия заголовка, если сессия заведомо закрыта.
 // Черновик, файлы и выбор другого исполнителя должны остаться доступны.
+const awaitingInitialAccess = computed(
+  () =>
+    !turn.value &&
+    !turnAttachmentState.value.count &&
+    ((!logicalChat.value && logicalChatLoading.value) ||
+      (!activityTarget.value &&
+        (targetReadLoading.value || graphTargetLoading.value)) ||
+      (resolvingDefaultRecipients.value && !defaultRecipientProblem.value) ||
+      (attachmentTargetKey.value &&
+        !attachmentAccess.value &&
+        !attachmentPreflightProblem.value)),
+);
 const historyOnly = computed(() => {
+  const reason = continuationNotice.value?.message;
+  if (
+    !canChooseRecipients.value &&
+    (reason === "runs.chatNoContinuation" ||
+      reason === "runs.delivery.reasons.ACCESS_REVOKED" ||
+      reason === "serverMessages.RUNTIME_DELIVERY_ACCESS_DENIED")
+  )
+    return true;
   const state = activityTarget.value?.state;
   return (
     fullChat.value &&
@@ -1748,6 +1811,9 @@ async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
     unresolvedGraphTarget.value ||
     unresolvedSession.value
   )
+    return;
+  if (mode !== "STOP" && deliveryAccessRevoked.value) return;
+  if ((mode === "STOP" || mode === "INTERRUPT") && !canStopDelivery.value)
     return;
   const retrying = retryWorkMode.value === mode;
   if (
@@ -2005,10 +2071,10 @@ async function refreshContinuationTarget(): Promise<void> {
   const chat = logicalChatKey.value;
   const target = targetedChatScope.value;
   const node = graphChatNodeRef.value;
-  const terminalKey = terminalFollowUpTarget.value && attachmentTargetKey.value;
+  const accessKey = attachmentTargetKey.value;
   await refreshLogicalChat();
   if (!chat || logicalChatKey.value !== chat) return;
-  if (terminalKey && attachmentTargetKey.value === terminalKey)
+  if (accessKey && attachmentTargetKey.value === accessKey)
     retryAttachmentAccess.value++;
   if (node && graphChatNodeRef.value === node) graphTargetRetry.value++;
   else if (
@@ -2320,7 +2386,10 @@ function setGateAttachmentComposer(
   const handle = component as AttachmentComposerHandle | null;
   if (handle && typeof handle.finalize === "function")
     gateAttachmentComposers.set(gateRef, handle);
-  else gateAttachmentComposers.delete(gateRef);
+  else {
+    gateAttachmentComposers.delete(gateRef);
+    Reflect.deleteProperty(gateAttachmentStates.value, gateRef);
+  }
 }
 function gateAttachmentsReady(gateRef: string): boolean {
   return gateAttachmentStates.value[gateRef]?.ready ?? true;
@@ -2951,7 +3020,10 @@ onBeforeUnmount(() => {
                   :intent="gate.integrationIntent"
                 />
                 <IntegrationApprovalConsentFields
-                  v-if="gate.integrationIntent && gate.state === 'OPEN'"
+                  v-if="
+                    gate.integrationIntent &&
+                    gate.nextActions.includes('RESOLVE_GATE')
+                  "
                   :key="`${gate.ref}:${gate.version}`"
                   v-model="integrationConsents[gate.ref]"
                   :intent="gate.integrationIntent"
@@ -2968,7 +3040,10 @@ onBeforeUnmount(() => {
                 :gate-version="gate.version"
                 @verified="setBundleVerified(gate, $event)"
               />
-              <div class="gate-response">
+              <div
+                v-if="gate.nextActions.includes('RESOLVE_GATE')"
+                class="gate-response"
+              >
                 <label class="field"
                   ><span>{{ $t("decisions.comment") }}</span
                   ><VoiceTextarea
@@ -2978,6 +3053,7 @@ onBeforeUnmount(() => {
                   />
                 </label>
                 <AttachmentComposer
+                  v-if="canAttachGateFiles(gate, platform.projects)"
                   :ref="
                     (component) =>
                       setGateAttachmentComposer(gate.ref, component)
@@ -3202,7 +3278,7 @@ onBeforeUnmount(() => {
                 />
               </div>
               <form
-                v-if="!historyOnly"
+                v-if="!historyOnly && !awaitingInitialAccess"
                 class="run-continuation"
                 @submit.prevent="submitChat()"
               >
@@ -3248,7 +3324,8 @@ onBeforeUnmount(() => {
                     checkingAttachments ||
                     logicalChatLoading ||
                     unresolvedGraphTarget ||
-                    unresolvedSession
+                    unresolvedSession ||
+                    deliveryAccessRevoked
                   "
                 >
                   <template v-if="canChooseRecipients" #context>
@@ -3350,6 +3427,9 @@ onBeforeUnmount(() => {
                     <button
                       v-if="
                         retryWorkMode &&
+                        (retryWorkMode === 'STOP' || !deliveryAccessRevoked) &&
+                        (!['STOP', 'INTERRUPT'].includes(retryWorkMode) ||
+                          canStopDelivery) &&
                         workMessages.problem.value &&
                         (!workspaceSendBlocked || retryWorkMode === 'STOP')
                       "
@@ -3361,7 +3441,11 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.retry") }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
+                      v-if="
+                        hasActiveDeliveryTarget &&
+                        !workspaceSendBlocked &&
+                        !deliveryAccessRevoked
+                      "
                       type="button"
                       class="button"
                       :disabled="
@@ -3383,7 +3467,12 @@ onBeforeUnmount(() => {
                       }}
                     </button>
                     <button
-                      v-if="hasActiveDeliveryTarget && !workspaceSendBlocked"
+                      v-if="
+                        hasActiveDeliveryTarget &&
+                        !workspaceSendBlocked &&
+                        !deliveryAccessRevoked &&
+                        canStopDelivery
+                      "
                       type="button"
                       class="button"
                       :disabled="
@@ -3416,7 +3505,7 @@ onBeforeUnmount(() => {
                       {{ $t("runs.delivery.stop") }}
                     </button>
                     <button
-                      v-if="pausedRecipients.length"
+                      v-if="pausedRecipients.length && !deliveryAccessRevoked"
                       type="button"
                       class="button"
                       :disabled="

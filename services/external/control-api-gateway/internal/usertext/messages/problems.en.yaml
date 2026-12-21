@@ -218,6 +218,8 @@ PROVIDER_UNAVAILABLE:
   other: The model provider is temporarily unavailable
 PROVIDER_RESPONSE_INVALID:
   other: The model provider returned an invalid response
+RUNTIME_PROVIDER_UNAVAILABLE:
+  other: The model provider is temporarily unavailable. Try again later.
 RUNTIME_UNAVAILABLE:
   other: The agent runtime is temporarily unavailable
 RUNTIME_LIMIT_EXCEEDED:
@@ -1094,7 +1096,7 @@ SYSTEM_ROLE_ARTIFACT_REVISION_AUTHORITY:
 REPOSITORY_BUNDLE_CHANGED:
   other: Repository bundle publication updated
 WORKFLOW_RESULT_ACCEPTED:
-  other: Required stage results have been verified and accepted
+  other: Required stage results passed automated checks
 WORK_MESSAGE_PUMP:
   other: Resuming pending messages
 

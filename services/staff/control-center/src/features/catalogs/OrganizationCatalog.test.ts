@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
-import { defineComponent, type Ref, type SetupContext } from "vue";
+import {
+  defineComponent,
+  nextTick,
+  ssrContextKey,
+  reactive,
+  type Ref,
+  type SetupContext,
+} from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captureSetupState } from "@/test-utils/setup-harness";
+import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import type { Agent } from "@/shared/api/generated/openapi/types.gen";
 import type { AppProblem } from "@/shared/api/problem";
 import type { CatalogEntry, CatalogKind, CatalogPage } from "./api";
@@ -93,20 +100,26 @@ async function catalog(
       context: SetupContext,
     ) => unknown;
   };
-  return (await captureSetupState(
+  let state!: State;
+  const app = createNoopRenderer().createApp(
     defineComponent({
       setup(_props, context) {
-        return source.setup({ kind, projectRef }, context) as Record<
-          string,
-          unknown
-        >;
+        state = source.setup({ kind, projectRef }, context) as State;
+        return () => null;
       },
     }),
-  )) as unknown as State;
+  );
+  app.provide(ssrContextKey, {});
+  app.mount({});
+  await nextTick();
+  disposers.push(() => app.unmount());
+  return state;
 }
-
+const disposers: Array<() => void> = [];
 beforeEach(() => {
   vi.useFakeTimers();
+  dependencies.platform.snapshots = reactive(dependencies.platform.snapshots);
+  dependencies.platform.workflows = reactive(dependencies.platform.workflows);
   vi.clearAllMocks();
   Object.assign(dependencies.platform.projects, {
     [agent.projectRef]: { ref: agent.projectRef, name: "Проект" },
@@ -123,9 +136,11 @@ beforeEach(() => {
   dependencies.load.mockResolvedValue({ items: [entry] });
 });
 afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose();
   for (const target of [
     dependencies.platform.projects,
     dependencies.platform.agents,
+    dependencies.platform.workflows,
     dependencies.platform.snapshots,
   ])
     for (const key of Object.keys(target)) Reflect.deleteProperty(target, key);
@@ -250,6 +265,70 @@ describe("OrganizationCatalog realtime", () => {
     resolve({ items: [{ ...entry, ref: "stale" }] });
     await pending;
     expect(state.items.value.map((item) => item.ref)).toEqual([agent.ref]);
+  });
+
+  it("при отзыве доступа очищает поиск и игнорирует запоздавший ответ", async () => {
+    const state = await catalog();
+    state.query.value = "аналитик";
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.items.value).toHaveLength(1);
+    let resolve!: (page: CatalogPage) => void;
+    dependencies.load.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const pending = state.load();
+    delete dependencies.platform.snapshots["AGENT:"];
+    await nextTick();
+    expect(state.items.value).toEqual([]);
+    expect(dependencies.load.mock.calls.at(-1)?.[2].aborted).toBe(true);
+    resolve({ items: [entry] });
+    await pending;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.items.value).toEqual([]);
+    expect(dependencies.load).toHaveBeenCalledTimes(2);
+    dependencies.platform.snapshots["AGENT:"] = { scopeKey: "", total: 0 };
+    dependencies.load.mockResolvedValueOnce({ items: [] });
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.items.value).toEqual([]);
+    expect(dependencies.load).toHaveBeenCalledTimes(3);
+  });
+
+  it("обновляет полномочия без смены версии процесса и очищает строки при потере снимка", async () => {
+    const platform = dependencies.platform;
+    const workflow = {
+      ref: "wfl_test",
+      name: "Заявка",
+      projectRef: agent.projectRef,
+      version: 1,
+      nextActions: ["EDIT"],
+      launchReadiness: { reason: "READY", allowedToSubmit: true },
+    };
+    Object.assign(platform.workflows, { wfl_test: workflow });
+    platform.snapshots["WORKFLOW:"] = { scopeKey: "", total: 1 };
+    const state = await catalog(undefined, "workflows");
+    expect(state.items.value[0]?.workflow?.nextActions).toContain("EDIT");
+    Object.assign(platform.workflows, {
+      wfl_test: {
+        ...workflow,
+        nextActions: [],
+        launchReadiness: {
+          reason: "PERMISSION_REQUIRED",
+          allowedToSubmit: false,
+        },
+      },
+    });
+    await nextTick();
+    expect(state.items.value[0]?.workflow?.nextActions).toEqual([]);
+    expect(state.items.value[0]?.workflow?.launchReadiness.reason).toBe(
+      "PERMISSION_REQUIRED",
+    );
+    delete platform.snapshots["WORKFLOW:"];
+    await nextTick();
+    expect(state.items.value).toEqual([]);
+    expect(state.pageToken.value).toBeUndefined();
   });
 
   it("применяет новую версию snapshot без HTTP readback", async () => {

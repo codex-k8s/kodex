@@ -361,6 +361,7 @@ watch(
       }}
     </p>
     <RunTranscript
+      :workflow="run.target.type === 'WORKFLOW'"
       v-else
       :key="selectedNodeRef"
       class="run-activity-drawer__body"

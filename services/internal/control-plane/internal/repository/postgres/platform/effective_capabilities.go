@@ -163,7 +163,7 @@ func (repository *Repository) GetAgentEffectiveCapabilities(ctx context.Context,
 		item.Requested = slices.Contains(requested, item.Key)
 		item.Required = slices.Contains(required, item.Key)
 		item.Grantable = authority.platformAllowed(item.Key)
-		item.Reason = effectiveCapabilityReason(item.Requested, item.Grantable, result.RuntimeReady, workflowRef != "", item.Required)
+		item.Reason = effectiveCapabilityReason(item.Requested, authority.runtimeAllowed(item.Key), result.RuntimeReady, workflowRef != "", item.Required)
 		item.Effective = item.Reason == capabilityAvailable
 		result.Items = append(result.Items, item)
 	}

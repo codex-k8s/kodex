@@ -48,6 +48,7 @@ export interface RunActivityItem {
   revision?: number;
   historical: boolean;
   eventType?: RunEvent["type"];
+  childInstruction?: boolean;
   preparationKey?: string;
   serviceProgressCode?:
     | "WORKLOAD_SCHEDULED"
@@ -261,8 +262,50 @@ export function distinctChatFailures<T extends RunActivityItem>(
   });
 }
 
+export function workflowResultReceipt(item: RunActivityItem): boolean {
+  if (
+    item.kind !== "agent" ||
+    item.phase !== "FINAL" ||
+    item.messageKind !== "FINAL_MESSAGE" ||
+    !item.summary?.trimStart().startsWith("{") ||
+    item.artifact ||
+    item.artifactRef ||
+    item.toolCall ||
+    item.state === "FAILED" ||
+    item.state === "CANCELLED"
+  )
+    return false;
+  try {
+    const value: unknown = JSON.parse(item.summary);
+    return (
+      !!value &&
+      typeof value === "object" &&
+      Object.keys(value).length === 2 &&
+      "schema" in value &&
+      value.schema === "kodex.workflow-result.v1" &&
+      "results" in value &&
+      Array.isArray(value.results) &&
+      value.results.length > 0 &&
+      value.results.every(
+        (entry: unknown) =>
+          !!entry &&
+          typeof entry === "object" &&
+          "key" in entry &&
+          typeof entry.key === "string" &&
+          "source" in entry &&
+          !!entry.source &&
+          typeof entry.source === "object" &&
+          "kind" in entry.source &&
+          typeof entry.source.kind === "string",
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function ordinaryChatItem(item: RunActivityItem): boolean {
-  if (item.modelMeasurement) return false;
+  if (item.modelMeasurement || item.childInstruction) return false;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
       item.messageKind === "USER_MESSAGE") ||
@@ -694,6 +737,12 @@ export function buildRunTranscriptItems(
       revision,
       historical: !scope,
       eventType: event.type,
+      childInstruction:
+        event.actor?.kind === "AGENT" &&
+        event.messageKind === "USER_MESSAGE" &&
+        message?.phase === "USER" &&
+        !!event.execution &&
+        event.execution.runRef !== event.runRef,
       graphFailure:
         event.runState === "FAILED" &&
         event.messageKind === "STATE" &&
@@ -1737,7 +1786,17 @@ export function buildRunActivityItems(
   const accepted = (
     initiatorSummary ?? (directInput ? run.inputSummary : undefined)
   )?.trim();
-  if (accepted && !items.some((item) => item.phase === "USER")) {
+  // Дочернее задание, в том числе запрос восстановления, содержит служебный
+  // контекст. В общем чате оно не заменяет сообщение с исходными файлами.
+  if (
+    (accepted || inputFiles) &&
+    !items.some(
+      (item) =>
+        item.phase === "USER" &&
+        !item.childInstruction &&
+        item.eventType !== "DELEGATION_CREATED",
+    )
+  ) {
     items.unshift({
       id: `initiator-${run.ref}`,
       kind: "initiator",

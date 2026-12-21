@@ -66,16 +66,10 @@ func catalogCardRefs[T any](items []*T, ref func(*T) string) ([]string, map[stri
 	return refs, byRef
 }
 
-// projectProjectCards mutates original project pointers with batch counts/activity/integration
-// hints and replaces only CREATE_PROJECT_ASSISTANT from current eligibility. Empty input is a
-// no-op; unknown result refs conflict, missing distinct refs are NotFound and row failures are
-// Unavailable. Partial mutations on error must be discarded; catalog/single/readback share this
-// projection.
-// projectProjectCards меняет прежние указатели проектов batch-счётчиками, активностью и
-// integration hints, заменяя только CREATE_PROJECT_ASSISTANT по текущей допустимости. Пустой вход
-// ничего не делает; неизвестный ref результата даёт Conflict, отсутствие distinct ref — NotFound,
-// ошибки rows — Unavailable. Частичные изменения при ошибке отбрасываются; каталог, single read и
-// readback используют одну проекцию.
+// projectProjectCards replaces counters and action hints for a visible page, detail or receipt.
+// A launch requires a visible target with its own launch permission. Commands recheck authority.
+// projectProjectCards заменяет счётчики и действия для страницы, карточки или квитанции.
+// Для запуска нужна видимая цель с правом запуска. Команды повторно проверяют полномочия.
 func projectProjectCards(ctx context.Context, runner queryRunner, current scope, items []*entity.Project) error {
 	if len(items) == 0 {
 		return nil
@@ -89,8 +83,8 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 	for rows.Next() {
 		var ref string
 		var card entity.Project
-		var canCreateAssistant bool
-		if err := rows.Scan(&ref, &card.AgentCount, &card.WorkflowCount, &card.ActiveRunCount, &card.PendingGateCount, &card.LastActivityAt, &card.IntegrationState, &canCreateAssistant); err != nil {
+		var canCreateAssistant, manage, launch, members, upload, createSecret bool
+		if err := rows.Scan(&ref, &card.AgentCount, &card.WorkflowCount, &card.ActiveRunCount, &card.PendingGateCount, &card.LastActivityAt, &card.IntegrationState, &canCreateAssistant, &manage, &launch, &members, &upload, &createSecret); err != nil {
 			return errs.ErrUnavailable
 		}
 		item, ok := byRef[ref]
@@ -99,13 +93,32 @@ func projectProjectCards(ctx context.Context, runner queryRunner, current scope,
 		}
 		item.AgentCount, item.WorkflowCount, item.ActiveRunCount, item.PendingGateCount = card.AgentCount, card.WorkflowCount, card.ActiveRunCount, card.PendingGateCount
 		item.LastActivityAt, item.IntegrationState = card.LastActivityAt, card.IntegrationState
-		freshActions := make([]string, 0, len(item.NextActions)+1)
-		for _, action := range item.NextActions {
-			if action != "CREATE_PROJECT_ASSISTANT" {
-				freshActions = append(freshActions, action)
-			}
+		item.NextActions = []string{"OPEN"}
+		if manage {
+			item.NextActions = append(item.NextActions, "EDIT", "CREATE_AGENT", "CREATE_WORKFLOW")
 		}
-		item.NextActions = freshActions
+		if launch {
+			item.NextActions = append(item.NextActions, "CREATE_RUN")
+		}
+		if manage {
+			item.NextActions = append(item.NextActions, "CREATE_SCHEDULE")
+		}
+		privileged := current.role == "OWNER" || current.role == "ADMINISTRATOR"
+		if privileged {
+			item.NextActions = append(item.NextActions, "MANAGE_INTEGRATIONS")
+		}
+		if members {
+			item.NextActions = append(item.NextActions, "MANAGE_MEMBERS")
+		}
+		if createSecret {
+			item.NextActions = append(item.NextActions, "CREATE_SECRET")
+		}
+		if upload {
+			item.NextActions = append(item.NextActions, "UPLOAD_ARTIFACT")
+		}
+		if privileged {
+			item.NextActions = append(item.NextActions, "DELETE")
+		}
 		if canCreateAssistant {
 			item.NextActions = append(item.NextActions, "CREATE_PROJECT_ASSISTANT")
 		}

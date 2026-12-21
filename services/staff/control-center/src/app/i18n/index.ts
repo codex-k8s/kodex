@@ -1749,7 +1749,7 @@ const ru = {
     unavailableIcon:
       "Файл загружен, но его пока нельзя использовать как иконку.",
     mine: "Мои",
-    waiting: "Ждёт вас",
+    waiting: "Ждёт решения",
     unread: "Непрочитанное",
     sessions: "Сессии",
     pin: "Закрепить: {name}",
@@ -2932,6 +2932,8 @@ const ru = {
     approvalTimeoutHelp:
       "Пустое поле — без отдельного срока. После истечения процесс завершится ошибкой; общий срок процесса действует независимо.",
     gateDecisions: "Допустимые решения человека",
+    chooseGateDecision:
+      "Выберите хотя бы одно решение или отключите согласование.",
     gateDecision: {
       APPROVE: "Утвердить",
       REJECT: "Отклонить",
@@ -3523,7 +3525,7 @@ const ru = {
       ALLOW: "Разрешить",
     },
     title: "Автоматизации",
-    subtitle: "Запускайте сотрудника или Процесс по расписанию",
+    subtitle: "Запуски сотрудников и процессов по расписанию",
     new: "Новая автоматизация",
     unsavedChanges: "Несохранённые изменения",
     discardChanges: "Закрыть форму и отбросить введённые данные?",
@@ -3554,6 +3556,7 @@ const ru = {
     notScheduled: "Не запланирован",
     noRunsYet: "Результатов пока нет",
     emptyTitle: "Автоматизаций пока нет",
+    emptyReadOnly: "Здесь появятся доступные вам расписания проекта.",
     emptyText:
       "Создайте расписание для сотрудника или опубликованного Процесса.",
     chooseTarget: "Выберите цель",
@@ -8170,7 +8173,7 @@ const en = {
     unavailableIcon:
       "The file was uploaded. It is not available as an icon yet.",
     mine: "Mine",
-    waiting: "Waiting for you",
+    waiting: "Awaiting a decision",
     unread: "Unread",
     sessions: "Sessions",
     pin: "Pin: {name}",
@@ -9196,6 +9199,8 @@ const en = {
     approvalTimeoutHelp:
       "Leave empty for no separate limit. Expiry fails the process; its execution deadline still applies independently.",
     gateDecisions: "Allowed human decisions",
+    chooseGateDecision:
+      "Select at least one decision or turn off human review.",
     gateDecision: {
       APPROVE: "Approve",
       REJECT: "Reject",
@@ -9793,7 +9798,7 @@ const en = {
       FORBID: "Forbid",
       ALLOW: "Allow",
     },
-    subtitle: "Run an employee or Process on a schedule",
+    subtitle: "Scheduled employee and process runs",
     new: "New automation",
     unsavedChanges: "Unsaved changes",
     discardChanges: "Close the form and discard your changes?",
@@ -9825,6 +9830,7 @@ const en = {
     noRunsYet: "No results yet",
     emptyTitle: "No automations yet",
     emptyText: "Create a schedule for an employee or published Process.",
+    emptyReadOnly: "Project schedules you can view will appear here.",
     chooseTarget: "Choose target",
     hourly: "Every hour",
     daily: "Every day",

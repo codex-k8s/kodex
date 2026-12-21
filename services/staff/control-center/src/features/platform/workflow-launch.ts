@@ -5,6 +5,7 @@ export function workflowLaunchReadiness(workflow: Workflow | undefined) {
   if (
     !workflow ||
     !readiness ||
+    readiness.allowedToSubmit !== (readiness.reason === "READY") ||
     readiness.workflowVersion !== workflow.version ||
     (readiness.revisionRef ?? "") !== (workflow.publishedRevisionRef ?? "") ||
     !/^[a-f0-9]{64}$/.test(readiness.contextDigest) ||
@@ -12,6 +13,12 @@ export function workflowLaunchReadiness(workflow: Workflow | undefined) {
   )
     return undefined;
   return readiness;
+}
+
+// Отказ в полномочиях отличается от временной неготовности процесса.
+export function showWorkflowLaunch(workflow: Workflow | undefined): boolean {
+  const readiness = workflowLaunchReadiness(workflow);
+  return Boolean(readiness && readiness.reason !== "PERMISSION_REQUIRED");
 }
 
 export const workflowLaunchMessages = {
