@@ -236,12 +236,40 @@ class ProfileTest(unittest.TestCase):
                            ("endpoint_cidrs", ["192.0.2.0/24"]), ("endpoint_cidrs", ["127.0.0.1/32"]),
                            ("connect_host", "192.0.2.17")]:
             candidate = copy.deepcopy(EXTERNAL); candidate["identity"][key] = value; cases.append(candidate)
-        for cidrs in ([], ["::/0"], ["192.0.2.18/32"] * 2, ["::1/128"]):
+        for cidrs in ([], ["::/0"], ["0.0.0.0/0"], ["192.0.2.18/32"] * 2, ["::1/128"],
+                      ["192.0.2.0/24"], ["172.0.0.0/8"], ["fe80::/64"], ["172.20.64.1/19"]):
             candidate = copy.deepcopy(EXTERNAL); candidate["public_tls"]["trusted_proxy_cidrs"] = cidrs; cases.append(candidate)
         candidate = copy.deepcopy(BUNDLED); candidate["identity"]["admin_password"] = "fixture"; cases.append(candidate)
         candidate = copy.deepcopy(BUNDLED); candidate["public_tls"]["mode"] = "disabled"; cases.append(candidate)
         for candidate in cases:
             with self.subTest(candidate=candidate), self.assertRaises(Rejected): validate(candidate)
+
+    def test_external_proxy_accepts_private_subnets_only_for_forwarded_headers(self):
+        profile = copy.deepcopy(EXTERNAL)
+        networks = ["172.20.64.0/19", "fd00:5e:100::/64"]
+        profile["public_tls"]["trusted_proxy_cidrs"] = networks
+        profile["public_tls"]["ingress"] = {"controller_kind": "DaemonSet", "entrypoint_port": 8000,
+                                          "proxy_protocol_trusted_cidrs": ["192.0.2.19/32"]}
+        controller = {"kind": "DaemonSet", "metadata": {"generation": 2},
+            "status": {"observedGeneration": 2, "desiredNumberScheduled": 1, "currentNumberScheduled": 1,
+                       "updatedNumberScheduled": 1, "numberReady": 1, "numberAvailable": 1},
+            "spec": {"template": {"spec": {"containers": [{"name": "traefik", "args": [
+                "--entryPoints.web.address=:8000/tcp",
+                "--entryPoints.web.forwardedHeaders.trustedIPs=" + ",".join(networks),
+                "--entryPoints.web.proxyProtocol.trustedIPs=192.0.2.19/32"]}]}}}}
+        verify_proxy_controller(controller, profile)
+        rendered = transform(self.renders["web-only"], profile, "app.example.invalid")
+        source = next(r for r in rendered if r["kind"] == "Middleware"
+                      and r["metadata"]["name"] == "external-proxy-source")
+        self.assertEqual(source["spec"]["ipAllowList"]["sourceRange"], networks)
+
+        args = controller["spec"]["template"]["spec"]["containers"][0]["args"]
+        args[1] = "--entryPoints.web.forwardedHeaders.trustedIPs=172.20.64.0/18,fd00:5e:100::/64"
+        with self.assertRaisesRegex(Rejected, "TRUSTED_PROXY_CONFIG_DRIFT"):
+            verify_proxy_controller(controller, profile)
+        profile["public_tls"]["ingress"]["proxy_protocol_trusted_cidrs"] = networks
+        with self.assertRaisesRegex(Rejected, "EXACT_HOST_CIDRS_REQUIRED"):
+            validate(profile)
 
     def test_proxy_controller_must_match_exact_static_trust(self):
         deployment = {"kind": "Deployment", "metadata": {"generation": 2},

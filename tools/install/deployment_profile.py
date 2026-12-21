@@ -44,19 +44,28 @@ def https_endpoint(value):
     return parsed
 
 
-def exact_hosts(values):
-    require(isinstance(values, list) and 0 < len(values) <= 16, "EXACT_HOST_CIDRS_REQUIRED")
+PRIVATE_PROXY_NETWORKS = tuple(
+    ipaddress.ip_network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")
+)
+
+
+def validate_cidrs(values, *, private_proxy_subnets=False):
+    invalid = "PROXY_CIDRS_REJECTED" if private_proxy_subnets else "EXACT_HOST_CIDRS_REQUIRED"
+    require(isinstance(values, list) and 0 < len(values) <= 16, invalid)
     result = []
     for value in values:
-        require(isinstance(value, str) and "/" in value, "EXACT_HOST_CIDRS_REQUIRED")
+        require(isinstance(value, str) and "/" in value, invalid)
         try:
             network = ipaddress.ip_network(value, strict=True)
         except ValueError:
-            raise Rejected("EXACT_HOST_CIDRS_REQUIRED") from None
-        require(network.prefixlen == network.max_prefixlen and str(network) == value
+            raise Rejected(invalid) from None
+        allowed = network.prefixlen == network.max_prefixlen or private_proxy_subnets and any(
+            network.version == private.version and network.subnet_of(private) for private in PRIVATE_PROXY_NETWORKS
+        )
+        require(allowed and str(network) == value
                 and not network.network_address.is_unspecified
                 and not network.network_address.is_multicast
-                and not network.network_address.is_loopback, "EXACT_HOST_CIDRS_REQUIRED")
+                and not network.network_address.is_loopback, invalid)
         result.append(value)
     require(len(set(result)) == len(result), "DUPLICATE_HOST_CIDR")
     return result
@@ -107,7 +116,7 @@ def validate(profile):
             pass
         else:
             raise Rejected("OIDC_CONNECT_HOST_REJECTED")
-        exact_hosts(identity["endpoint_cidrs"])
+        validate_cidrs(identity["endpoint_cidrs"])
         require(isinstance(identity["client_id"], str) and
                 re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", identity["client_id"]), "OIDC_CLIENT_REJECTED")
         # Audience принадлежит общему контракту приложения, не произвольному IdP.
@@ -125,7 +134,7 @@ def validate(profile):
         keys = ("mode", "trusted_proxy_cidrs")
         exact_keys(tls, keys + ("ingress",) if "ingress" in tls else keys)
         require(tls["mode"] == "external", "PUBLIC_TLS_MODE_REJECTED")
-        exact_hosts(tls["trusted_proxy_cidrs"])
+        validate_cidrs(tls["trusted_proxy_cidrs"], private_proxy_subnets=True)
         if "ingress" in tls:
             ingress = tls["ingress"]
             exact_keys(ingress, ("controller_kind", "entrypoint_port", "proxy_protocol_trusted_cidrs"))
@@ -135,7 +144,7 @@ def validate(profile):
             transport = ingress["proxy_protocol_trusted_cidrs"]
             require(isinstance(transport, list), "PROXY_TRANSPORT_CIDRS_REJECTED")
             if transport:
-                exact_hosts(transport)
+                validate_cidrs(transport)
     return copy.deepcopy(profile)
 
 
@@ -352,7 +361,7 @@ def verify_proxy_controller(deployment, profile):
                     "PROXY_TRANSPORT_REJECTED")
     require(options.get("entrypoints.web.proxyprotocol.insecure","false")=="false","INSECURE_PROXY_PROTOCOL_REJECTED")
     actual_transport = options.get("entrypoints.web.proxyprotocol.trustedips","")
-    require(set(exact_hosts(actual_transport.split(",")) if actual_transport else [])==set(transport),
+    require(set(validate_cidrs(actual_transport.split(",")) if actual_transport else [])==set(transport),
             "PROXY_TRANSPORT_CONFIG_DRIFT")
     for key, value in options.items():
         if key.startswith("entrypoints.web."):
@@ -360,7 +369,8 @@ def verify_proxy_controller(deployment, profile):
             if key.endswith("forwardedheaders.insecure"):
                 require(value == "false", "INSECURE_FORWARDED_HEADERS_REJECTED")
     trusted = options.get("entrypoints.web.forwardedheaders.trustedips", "").split(",")
-    require(set(exact_hosts(trusted)) == set(tls["trusted_proxy_cidrs"]), "TRUSTED_PROXY_CONFIG_DRIFT")
+    require(set(validate_cidrs(trusted, private_proxy_subnets=True)) == set(tls["trusted_proxy_cidrs"]),
+            "TRUSTED_PROXY_CONFIG_DRIFT")
     status = deployment.get("status", {})
     desired = proxy_replica_count(deployment)
     if deployment["kind"] == "DaemonSet":

@@ -325,9 +325,16 @@ runtime config нет. Legacy значения сохраняются при о�
 Внешний origin остаётся HTTPS. Из app render исключается только Certificate
 `staff-control-center-public`; CA, ServersTransport, backend mTLS, TLS registry,
 S3 и IdP сохраняются. Все три app маршрута используют точный Host и entrypoint
-`web`. Middleware сначала проверяет непосредственный source IP по списку
-точных /32 и /128, затем фиксирует forwarded scheme/host. IP strategy по XFF не
-включается. Смена IP proxy требует нового проверенного render.
+`web`. Middleware проверяет непосредственный source IP по
+`trusted_proxy_cidrs`, затем фиксирует forwarded scheme и host. IP strategy
+по XFF выключена.
+
+`trusted_proxy_cidrs` принимает адреса /32 и /128 и канонические подсети
+RFC 1918 или IPv6 ULA. Для ingress, который может переезжать между нодами,
+укажите выделенную подсеть этих нод. Проверьте, что через неё к приложению
+могут обращаться только доверенные ingress-источники. Внесите те же CIDR
+в сетевой ACL перед приложением и в `forwardedHeaders.trustedIPs` Traefik.
+Смена адреса внутри согласованной подсети не требует нового render.
 
 По умолчанию оператор передаёт readback точного Traefik Deployment с
 `--entryPoints.web.address=:80`, завершённым rollout и точным
