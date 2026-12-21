@@ -55,8 +55,24 @@ jq -n --arg image "$image_hex" --arg base "$base_hex" --arg frontend "$frontend_
 }' >"$temporary_directory/valid.json"
 policy_args=(--arg image "$image_hex" --arg base "$base_hex" --arg frontend "$frontend_hex" \
   --arg builder_id "$builder_identity" --arg build_type "$build_type")
-jq -e "${policy_args[@]}" \
-  -f "$policy" "$temporary_directory/valid.json" >/dev/null
+# BuildKit формирует Statement v1. Обе версии проходят одинаковую проверку привязок.
+for version in v0.1 v1; do
+  jq --arg version "$version" '._type = ("https://in-toto.io/Statement/" + $version)' \
+    "$temporary_directory/valid.json" >"$temporary_directory/statement.json"
+  jq -e "${policy_args[@]}" -f "$policy" "$temporary_directory/statement.json" >/dev/null
+  for mutation in \
+    'del(._type)' \
+    '._type = "https://in-toto.io/Statement/v1.1"' \
+    '.subject[0].digest.sha256 = ("0" * 64)' \
+    '.predicate.runDetails.builder.id = "https://example.invalid/builder"' \
+    '.predicate.buildDefinition.resolvedDependencies += [.predicate.buildDefinition.resolvedDependencies[0]]'; do
+    jq "$mutation" "$temporary_directory/statement.json" >"$temporary_directory/invalid-statement.json"
+    if jq -e "${policy_args[@]}" -f "$policy" "$temporary_directory/invalid-statement.json" >/dev/null; then
+      echo "Ошибка проверки Statement $version при изменении $mutation" >&2
+      exit 1
+    fi
+  done
+done
 
 jq '.predicate.buildDefinition.resolvedDependencies[0].digest.sha256 = "invalid"' \
   "$temporary_directory/valid.json" >"$temporary_directory/evil-material.json"
