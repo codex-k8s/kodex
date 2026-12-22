@@ -139,14 +139,17 @@ PROFILES.update({
         "Проверка на узле установки с доступом к данным версии. Просмотр администрации с organization.manage",
         "Администрирование → Обновления → Как установить по тегу", "check-update.mjs → сохранённый результат → GET /api/v1/administration → releaseUpdate",
         "Часть. Веб показывает результат и позволяет выбрать канал для локального сравнения. Нет запуска поиска в Git или повтора после ошибки", "update-check-status.test.mjs, update-status-projection.test.mjs"),
-    "получение выпуска": missing("Получить подписанный комплект выпуска",
-        "Оператор с доверенным ключом проверки и приватным каталогом результата", "install.sh --signed-release → check-update.mjs acquire",
-        "получение из Git, проверка источника и выдача проверенного комплекта в защищённый каталог оператора", "update-release-source.test.mjs, update-manifest.test.mjs"),
+    "получение выпуска": ("Получить подписанные файлы выпуска на узле установки",
+        "Оператор ОС с доверенной поставкой, доступом к GitHub и своим каталогом 0700. Доступ к кластеру не требуется",
+        "Администрирование → Обновления для сравнения. Мастер → Выпуск → Проверить выпуск, Сохранить комплект, Сверить сохранённый",
+        "install.sh --signed-release и portable_release_acquisition.py → check-update.mjs acquire",
+        "Настольный. Точный тег, загрузка с GitHub или местные файлы, повторное чтение. В мастере только ключ издателя из поставки",
+        "test_portable_release_acquisition.py, test_portable_desktop.py, update-release-source.test.mjs, update-manifest.test.mjs"),
     "подготовка обновления": ("Подготовить кандидата обновления и проверить квитанцию и файл фиксации версий",
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки",
         "check-update.mjs stage → stage-receipt.json → verify-stage --output-lock. В браузере ReleaseUpdatePanelComparison и ReleaseUpdatePanelHandoff",
-        "Часть. Веб сверяет квитанцию, независимые хеши и выходной файл verify-stage. Нет получения из Git, защищённой записи stage и verify-stage, проверки прав и передачи файла в установку",
+        "Часть. Веб сверяет квитанцию, независимые хеши и выходной файл verify-stage. Для обновления остаются защищённая запись stage и verify-stage, проверка прав и передача файла в установку",
         "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
@@ -581,6 +584,9 @@ MODE_PROFILES = {
     },
     "tools/install/portable_restore_targets.py": {
         "отпечаток целей": ("targets-check", "targets-save", "targets-readback"),
+    },
+    "tools/install/portable_release_acquisition.py": {
+        "получение выпуска": ("release-review", "release-save", "release-readback"),
     },
     BACKUP: {
         "фоновый резерв": ("serve",),
@@ -1151,7 +1157,7 @@ def javascript_modes(source):
 
 DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
-                   "tools/install/portable_restore_targets.py"}
+                   "tools/install/portable_restore_targets.py", "tools/install/portable_release_acquisition.py"}
 
 
 def python_flags(source):
@@ -1303,10 +1309,10 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.2.2", "updated: 2026-12-23", "---",
+        "status: approved", "owner: developer", "version: 1.2.3", "updated: 2026-12-23", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) выполнена по исходникам "
-        "ревизии `5ebb701a26c7804d33adc9574a297d398891ca15`. Начальная точка сравнения "
+        "ревизии `b6c2b4f30d2549d42bdea5d5857ea1748342ff40`. Начальная точка сравнения "
         "`c0a0d45b75f1e0c8e9223d7d7bda4964bb96f808`.",
         "",
         f"В реестре {total} файлов и {len(PROFILES)} профилей. Найдите команду в [таблице точек входа](#точки-входа-и-обёртки) "
@@ -1331,8 +1337,9 @@ def report():
         "Содержимое файлов не передаётся веб-интерфейсу.",
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
-        "[Получение выпуска](image-only-upgrade-2067.md), выбор подписанного комплекта и "
-        "`upgrade` остаются операциями узла установки. Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
+        "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
+        "Подготовка кандидата через `stage` и применение через `upgrade` остаются в CLI. "
+        "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
         "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "
         "маршрутов Kubernetes API либо группы egress-gateway. Другие изменения остаются в CLI.",
@@ -1366,6 +1373,24 @@ def report():
         "",
         "Проверка с синтетическими целями и локальной сборкой контроллера выполняется из корня репозитория командой "
         "`timeout 240s python3 -B -m unittest discover -s tools/install -p 'test_portable_restore_targets.py'`.",
+        "", "## Получение подписанного выпуска на узле установки", "",
+        "1. В Control Center откройте «Администрирование → Обновления» и выберите точный тег. "
+        "До первого запуска возьмите тег из публикации выпуска. На узле установки нужны доверенные исходники, "
+        "Node.js, Git, Python с Tk и зависимости штатной проверки файла версий.",
+        "2. Откройте `./install.sh --desktop` → «Выпуск», введите тег и выберите свой каталог `0700`. "
+        "Для загрузки с GitHub оставьте поле местного комплекта пустым. Для местной копии выберите каталог "
+        "`0700` с файлами `release-manifest.json`, `release-manifest.sig` и `release-lock.json` с правами `0600`. "
+        "Обе проверки сверяют тег с GitHub. Браузер не получает доступ к каталогам узла.",
+        "3. Нажмите «Проверить выпуск». Сверьте профиль, ревизию, SHA-256 файла версий и папку. "
+        "Нажмите «Сохранить комплект» и подтвердите запись. При отмене папка не создаётся. "
+        "Мастер повторяет проверку штатным `acquire`, сравнивает комплект с одобренным и перечитывает записанные файлы. "
+        "В существующей папке принимаются только те же три файла. Установка и обновление не запускаются.",
+        "4. После перезапуска укажите тот же тег, нажмите «Сверить сохранённый» и выберите созданную мастером "
+        "папку `kodex-release-<SHA-256 манифеста>`. При неполной записи сохраните комплект в другом каталоге "
+        "после новой проверки. Передача файла версий в рендер описана в [инструкции](image-only-upgrade-2067.md).",
+        "",
+        "Сверка с CLI на искусственном подписанном выпуске без сети из корня репозитория выполняется командой "
+        "`timeout 180s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'`.",
         "", "## Профили операций", "",
         "| Профиль | Назначение | Права | Экран и действие | API или исполнитель | Покрытие | Проверка |",
         "| --- | --- | --- | --- | --- | --- | --- |",

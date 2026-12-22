@@ -244,6 +244,19 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual({name for path, name in self.entries if path == runtime}, {"apply", "plan", "reset"})
         self.assertNotIn("--porcelain", self.flags[runtime])
 
+    def test_release_download_desktop_and_cli_share_only_acquisition(self):
+        source = "tools/install/portable_release_acquisition.py"
+        acquire = self.entries[UPDATE, "acquire"]
+        self.assertEqual(acquire, "получение выпуска")
+        self.assertEqual(self.entries["install.sh", "--signed-release"], acquire)
+        for action in ("release-review", "release-save", "release-readback"):
+            self.assertEqual(self.entries[source, action], acquire)
+        for action in ("prepare", "stage", "verify-stage"):
+            self.assertNotEqual(self.entries[UPDATE, action], acquire)
+        self.assertNotEqual(self.entries[PORTABLE, "upgrade"], acquire)
+        with self.assertRaises(ValueError):
+            group_modes(source, [*MODE_PROFILES[source][acquire], "release-upgrade"])
+
     def test_remote_backup_is_not_the_local_copy_action(self):
         self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 14)
         self.assertEqual(self.entries[BACKUP, "serve"], "фоновый резерв")
