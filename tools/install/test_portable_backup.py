@@ -96,3 +96,73 @@ class BackupTest(unittest.TestCase):
         self.archive.symlink_to(self.directory / 'copy')
         with self.assertRaises(OSError):
             backup.verify(self.directory, self.binding, self.path)
+
+    def test_trial_requires_same_confirmed_file(self):
+        def read_copy(stream):
+            self.assertEqual(stream.read(), b'PGDMP1234')
+            return '20261222000100'
+
+        with patch.object(backup.portable_rehearsal, 'restore', side_effect=read_copy) as restore:
+            review = backup.execute('backup-verify', self.fields, None)
+            for wrong in [None, self.review, backup.Review('other', 'other', False, self.path)]:
+                with self.assertRaises(wizard.Rejected):
+                    backup.execute('backup-trial', self.fields, wrong)
+            restore.assert_not_called()
+            self.assertIn('20261222000100', backup.execute('backup-trial', self.fields, review).summary)
+            restore.assert_called_once()
+            self.command.assert_not_called()
+
+    def test_trial_failure_removes_only_the_disposable_container(self):
+        rehearsal = backup.portable_rehearsal
+        with patch.object(
+            rehearsal, 'docker', side_effect=[b'a' * 64, b'ready', b'', wizard.Rejected('failed'), b'']
+        ) as run:
+            with self.archive.open('rb') as stream, self.assertRaises(wizard.Rejected):
+                rehearsal.restore(stream)
+            start = run.call_args_list[0].args[0]
+            self.assertTrue(
+                {
+                    '--network=none',
+                    '--rm',
+                    '--read-only',
+                    '--cap-drop=ALL',
+                    '--pull=never',
+                    '--log-driver=none',
+                    rehearsal.IMAGE,
+                }.issubset(start)
+            )
+            self.assertNotIn(str(self.directory), str(start))
+            self.assertEqual(run.call_args.args[0], ['rm', '-f', '-v', 'a' * 64])
+
+    def test_trial_requires_exact_restore_profile_and_unchanged_counts(self):
+        rehearsal = backup.portable_rehearsal
+
+        def proof(version, **changes):
+            value = dict(
+                database='control_plane',
+                readOnly='on',
+                serverVersionNum=180003,
+                gooseVersion=version,
+                historySHA256=rehearsal.upgrade.EXACT_CATALOG_PROOFS[version][0],
+                catalogSHA256=rehearsal.RESTORED[version],
+                publicSequenceSafe=True,
+            )
+            return json.dumps(value | changes).encode()
+
+        old, new = 20261218000200, 20261222000100
+        for changes in [
+            dict(publicSequenceSafe=1),
+            dict(historySHA256=''),
+            dict(catalogSHA256=''),
+            dict(readOnly='off'),
+        ]:
+            with self.assertRaises(wizard.Rejected):
+                rehearsal.check(proof(old, **changes))
+        with patch.object(rehearsal, 'docker', return_value=proof(new)) as query:
+            self.assertEqual(rehearsal.trial(query), str(new))
+            query.assert_called_once()
+        with patch.object(
+            rehearsal, 'docker', side_effect=[proof(old), b'1|2|3\n', b'', proof(new), b'1|2|4\n']
+        ) as query:
+            with self.assertRaises(wizard.Rejected):
+                rehearsal.trial(query)

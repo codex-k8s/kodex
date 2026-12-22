@@ -9,6 +9,7 @@ import re
 import stat
 import subprocess
 
+import portable_rehearsal
 import portable_wizard as wizard
 import provider_catalog_rollout as rollout
 
@@ -16,6 +17,7 @@ ACTIONS = {
     'backup-plan': 'Проверить источник',
     'backup-create': 'Сохранить копию',
     'backup-verify': 'Сверить копию',
+    'backup-trial': 'Пробное восстановление',
 }
 SCOPE = 'control-plane-custom-dump-and-toc-only'
 INVALID = 'BACKUP_RECEIPT_INVALID'
@@ -26,6 +28,7 @@ class Review:
     digest: str
     summary: str
     changes: bool
+    receipt_file: Path | None = None
 
 
 def plan(state, connection, directory):
@@ -50,8 +53,8 @@ def plan(state, connection, directory):
     return binding, Review(digest, summary, True)
 
 
-def verify(directory, binding, receipt_file, expected=None):
-    """Пересчитывает хеш файла по дескриптору и не исполняет содержимое архива."""
+def verify(directory, binding, receipt_file, expected=None, *, trial=None):
+    """Пересчитывает хеш файла по дескриптору до передачи доверенной копии на пробное восстановление."""
     folder = receipt_file.parent
     wizard.require(
         folder.parent == directory
@@ -89,7 +92,15 @@ def verify(directory, binding, receipt_file, expected=None):
         wizard.require(
             digest == receipt.get('sha256') and os.fstat(stream.fileno()).st_ctime_ns == info.st_ctime_ns, INVALID
         )
-    return Review(digest, f'Файл · {archive}\nРазмер · {info.st_size:,} байт\nSHA-256 · {digest}', False)
+        if trial is not None:
+            wizard.require(trial == digest, INVALID)
+            stream.seek(0)
+            version = portable_rehearsal.restore(stream)
+            wizard.require(os.fstat(stream.fileno()).st_ctime_ns == info.st_ctime_ns, INVALID)
+            return Review(digest, f'Проверена отдельная база · {version}\nSHA-256 · {digest}', False, receipt_file)
+    return Review(
+        digest, f'Файл · {archive}\nРазмер · {info.st_size:,} байт\nSHA-256 · {digest}', False, receipt_file
+    )
 
 
 def execute(action, fields, review):
@@ -103,6 +114,9 @@ def execute(action, fields, review):
         binding, proposed = plan(state, connection, base)
         if action == 'backup-plan':
             return proposed
+        if action == 'backup-trial':
+            wizard.require(review is not None and not review.changes and review.receipt_file is not None, INVALID)
+            return verify(base, binding, review.receipt_file, trial=review.digest)
         if action == 'backup-verify':
             return verify(base, binding, wizard.path_of(fields['backup_receipt']))
         wizard.require(proposed == review, 'BACKUP_TARGET_CHANGED')

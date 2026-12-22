@@ -231,11 +231,13 @@ def main():
     for index,(action,label) in enumerate(backup.ACTIONS.items()):
         button = ttk.Button(copies,text=label,command=lambda key=action:run(key))
         copy_buttons[action]=button
-        button.grid(row=2,column=index,padx=4,pady=8,sticky="ew")
+        button.grid(row=2+index//2,column=index%2,padx=4,pady=8,sticky="ew")
 
     def toggle():
         for key, button in copy_buttons.items():
             disabled = busy or (key == "backup-create" and not (backup_review and backup_review.changes))
+            if key == "backup-trial":
+                disabled = busy or not (backup_review and not backup_review.changes)
             button.state(["disabled" if disabled else "!disabled"])
         tabs.state(["disabled" if busy else "!disabled"])
         for key, button in health_buttons.items():
@@ -266,6 +268,12 @@ def main():
         if action == "backup-create" and (not backup_review or not messagebox.askokcancel(
             "Создать копию Control Plane", backup_review.summary +
             "\nБудет записан приватный архив данных. Другие копии сохранятся.", default="cancel")):
+            return
+        if action == "backup-trial" and (not backup_review or not messagebox.askokcancel(
+            "Пробное восстановление", backup_review.summary +
+            "\nПодтвердите, что доверяете источнику копии. В отдельном контейнере Docker без сети "
+            "будет выполнен SQL из архива и проверена схема. Нужны локальный образ PostgreSQL 18.3 "
+            "и 5 ГиБ памяти. Временная база будет удалена. Продолжить?", default="cancel")):
             return
         if action == "backup-verify":
             fields["backup_receipt"] = filedialog.askopenfilename(initialdir=fields["state"], filetypes=[("Квитанция","receipt.json")])
@@ -308,6 +316,8 @@ def main():
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
                 result.put((False, wizard.failure_help(code) or {
+                    "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
+                    "REHEARSAL_FAILED": "Проверка прервана. Проверьте локальный Docker, образ PostgreSQL и память.",
                     "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
                     "BACKUP_TARGET_CHANGED": "Источник копии изменился. Проверьте установку перед повтором.",
                     "BACKUP_DATABASE_NOT_READY": "База данных недоступна. Проверьте состояние PostgreSQL.",
@@ -348,7 +358,8 @@ def main():
             if action in backup.ACTIONS:
                 backup_review = value if ok else None
                 summary.set(value.summary if ok else "")
-                status.set(str(value) if not ok else ("Проверьте источник перед копированием." if value.changes else
+                status.set("Пробное восстановление завершено. Рабочая база не изменялась." if ok and action == "backup-trial"
+                    else str(value) if not ok else ("Проверьте источник перед копированием." if value.changes else
                     "Архив и квитанция совпадают. Восстановление не выполнялось."))
                 toggle()
                 return

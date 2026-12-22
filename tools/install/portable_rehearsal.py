@@ -1,0 +1,144 @@
+"""Проверка доверенной копии в одноразовой локальной базе без подключения к сети."""
+
+import json
+import re
+import subprocess
+import time
+
+import bootstrap_upgrade as upgrade
+import portable_wizard as wizard
+
+IMAGE = 'postgres@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf2460d5e1e9d7'
+# Эталоны получены через pg_dump и pg_restore на чистых миграциях с правами backup.
+# После разбора CHECK меняется группировка скобок. Для рабочей БД действуют только исходные хеши.
+RESTORED = {
+    20261218000200: 'eb34ed0df4af2a291ee25ae82f35da5cc69dc1b0d2669fa848e52c2dc8bcca98',
+    20261222000100: '08bffdf824b061874208c1bf40f67b65c79b097eb3ba4bc1482515fa43f2fbf0',
+}
+INVALID = 'REHEARSAL_CATALOG_INVALID'
+FAILED = 'REHEARSAL_FAILED'
+MIGRATION = '20261222000100_provider_route_decisions.sql'
+COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
+ (SELECT count(*) FROM control_plane.artifacts),
+ (SELECT count(*) FROM control_plane.model_provider_route_registrations);"""
+
+
+def check(raw):
+    value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
+    version = value.get('gooseVersion')
+    wizard.require(type(version) is int and version in RESTORED, INVALID)
+    expected = dict(
+        database='control_plane',
+        readOnly='on',
+        serverVersionNum=180003,
+        gooseVersion=version,
+        historySHA256=upgrade.EXACT_CATALOG_PROOFS[version][0],
+        catalogSHA256=RESTORED[version],
+        publicSequenceSafe=True,
+    )
+    wizard.require(json.dumps(value, sort_keys=True) == json.dumps(expected, sort_keys=True), INVALID)
+    return version
+
+
+def trial(query):
+    catalog = upgrade.current_image_catalog_query(wizard.ROOT / 'tools/release')
+    version = check(query(catalog))
+    if version == 20261222000100:
+        return str(version)
+    sql = (wizard.ROOT / 'services/internal/control-plane/cmd/cli/migrations' / MIGRATION).read_bytes()
+    wizard.require(
+        wizard.checksum(sql) == '2113a545f4c34463e18f807a14fc5925e8609ccc4a6e6ff0aaf4e0a79b46d7ed', INVALID
+    )
+    before = query(COUNTS)
+    wizard.require(re.fullmatch(rb'[0-9]+\|[0-9]+\|[0-9]+\n', before), INVALID)
+    query(
+        b'BEGIN;SET SESSION AUTHORIZATION control_plane_migrator;\n'
+        + sql.split(b'-- +goose Down')[0]
+        + b'\nINSERT INTO public.goose_db_version(version_id,is_applied) VALUES(20261222000100,true);COMMIT;'
+    )
+    wizard.require(check(query(catalog)) == 20261222000100 and query(COUNTS) == before, INVALID)
+    return f'{version} → 20261222000100'
+
+
+def docker(args, timeout=60, **kwargs):
+    try:
+        return subprocess.run(
+            ['docker', '--host=unix:///var/run/docker.sock', *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=timeout,
+            **kwargs,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise wizard.Rejected(FAILED) from None
+
+
+def restore(stream):
+    # При потере окна процесс завершится по таймеру внутри контейнера. Нет томов с хоста.
+    cid = (
+        docker(
+            [
+                'run',
+                '--rm',
+                '--detach',
+                '--pull=never',
+                '--network=none',
+                '--log-driver=none',
+                '--cap-drop=ALL',
+                '--user=70:70',
+                '--read-only',
+                '--security-opt=no-new-privileges',
+                '--pids-limit=120',
+                '--memory=5g',
+                '--memory-swap=5g',
+                '--cpus=2',
+                '--tmpfs',
+                '/var/lib/postgresql:rw,noexec,nosuid,nodev,size=4g,uid=70,gid=70,mode=0700',
+                '--tmpfs',
+                '/var/run/postgresql:rw,noexec,nosuid,nodev,uid=70,gid=70,mode=0700',
+                '--tmpfs',
+                '/tmp:rw,noexec,nosuid,nodev,size=48m',
+                '--entrypoint=timeout',
+                IMAGE,
+                '-s',
+                'KILL',
+                '840',
+                'sh',
+                '-ec',
+                'initdb -U postgres --auth-host=reject --auth-local=trust >/dev/null && '
+                'exec postgres -c listen_addresses= -c log_statement=none -c log_min_error_statement=panic -c max_wal_size=256MB',
+            ],
+            stdin=subprocess.DEVNULL,
+        )
+        .decode()
+        .strip()
+    )
+    wizard.require(re.fullmatch('[a-f0-9]{64}', cid), FAILED)
+    try:
+        cmd = ['exec', '-i', cid]
+
+        def query(sql, database='control_plane'):
+            return docker(
+                cmd + ['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', database], input=sql
+            )
+
+        for _ in range(60):
+            if (
+                docker(cmd + ['sh', '-c', 'pg_isready -q -U postgres && echo ready || true'], input=b'').strip()
+                == b'ready'
+            ):
+                break
+            time.sleep(0.5)
+        else:
+            raise wizard.Rejected(FAILED)
+        bootstrap = (wizard.ROOT / 'deploy/k8s/base/platform-state/postgresql/10-bootstrap.sql').read_bytes()
+        query(bootstrap.split(b'\\connect control_plane')[0], 'postgres')
+        docker(
+            cmd + ['pg_restore', '-U', 'postgres', '--exit-on-error', '-d', 'control_plane'],
+            stdin=stream,
+            timeout=500,
+        )
+        return trial(query)
+    finally:
+        docker(['rm', '-f', '-v', cid], stdin=subprocess.DEVNULL)
