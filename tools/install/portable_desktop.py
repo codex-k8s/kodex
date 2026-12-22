@@ -12,6 +12,7 @@ import portable_wizard as wizard
 import provider_catalog_service as routes
 import portable_availability as availability
 import portable_backup as backup
+import portable_backup_catalog as catalog
 import maintenance_backup_service as copies_service
 import portable_policy as policy
 import portable_release_acquisition as releases
@@ -322,6 +323,15 @@ def main():
     field(recovery, "targets_file", "Цели · targets.json", path=True)
     field(recovery, "targets_approval", "Допуск · approval.json", path=True)
     field(recovery, "targets_backup_id", "ID копии")
+    def open_backups():
+        if not busy:
+            environment = next(key for key, label in targets.ENVIRONMENTS.items()
+                               if label == values["targets_environment"].get())
+            catalog.open_catalog(root, frame, environment, values)
+
+    catalog_button = ttk.Button(recovery, text="Копии в S3…", command=open_backups)
+    catalog_button.grid(row=3, column=2)
+    controls.append(catalog_button)
     field(recovery, "targets_restore_id", "ID пробы")
     field(recovery, "targets_approval_id", "ID допуска")
     ttk.Label(recovery, text=(
