@@ -1889,13 +1889,14 @@ test("окно обслуживания отклоняет устаревшие 
   disconnected = true;
   await page.reload();
   const unavailable = page.getByText(/До проверки сеанса команды недоступны/);
-  await expect(unavailable).toBeVisible();
+  await expect(unavailable).toContainText("нужен работающий шлюз API");
   const attempts = reads;
   version = 3;
   disconnected = false;
   await page.reload();
   await expect.poll(() => reads).toBeGreaterThan(attempts);
   await expect(unavailable).toBeVisible({ timeout: 3500 });
+  await expect(unavailable).not.toContainText("нужен работающий шлюз API");
   await expect(
     page.getByRole("button", { name: "Создать и проверить восстановление" }),
   ).toHaveCount(0);

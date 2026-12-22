@@ -1391,6 +1391,8 @@ const ru = {
     maintenanceService: "Сервис обслуживания",
     maintenanceNoAccess:
       "Не удалось подтвердить доступ к операциям. До проверки сеанса команды недоступны.",
+    maintenanceGatewayUnavailable:
+      "До проверки сеанса команды недоступны. Сервис обслуживания отвечает, но для проверки прав нужен работающий шлюз API. Дождитесь восстановления связи и проверьте результат предыдущей заявки перед повтором.",
     maintenanceUnconfirmed:
       "Заявка не подтверждена. Сверьте состояние копии перед новой отправкой.",
     waitingTitle: "Восстанавливаем связь с Kodex",
@@ -7979,6 +7981,8 @@ const en = {
     maintenanceService: "Maintenance service",
     maintenanceNoAccess:
       "Could not verify access to operations. Commands are unavailable until the session is verified.",
+    maintenanceGatewayUnavailable:
+      "Commands are unavailable until the session is verified. The maintenance service is responding, but access checks require a running API gateway. Wait for the connection to recover and check the previous request before retrying.",
     maintenanceUnconfirmed:
       "Request not confirmed. Check the backup status before submitting again.",
     waitingTitle: "Reconnecting to Kodex",
