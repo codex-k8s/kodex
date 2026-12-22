@@ -457,7 +457,8 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA),
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
+            (upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA),
             (upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA),
             (upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA),
             (upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA, upgrade.PRIVATE_CHAT_IMAGE_SCHEMA),

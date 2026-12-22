@@ -97,7 +97,19 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case resultPurgeFixtureVersion, agentFileLimitsFixtureVersion, sessionDeliveryLimitsFixtureVersion, privateChatFixtureVersion, providerRouteDecisionFixtureVersion, installationBackupFixtureVersion, skillFileVisibilityFixtureVersion, backupRehearsalFixtureVersion, availabilityFixtureVersion:
+	case availabilityFixtureVersion, runtimeFileRunTargetFixtureVersion:
+		if nodes != 151 || nodeDigest != "060bf9b40e823cef9e75fa5a6b417e02" ||
+			edges != 396 || edgeDigest != "37bb19100783629752a545496bec6014" {
+			t.Fatal("installation availability project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case installationBackupFixtureVersion, skillFileVisibilityFixtureVersion, backupRehearsalFixtureVersion:
+		if nodes != 150 || nodeDigest != "961f6e0ef278197bcfec922e26580e66" ||
+			edges != 395 || edgeDigest != "8b4b94f9d8a7399a703bf8800f656bdc" {
+			t.Fatal("installation backup project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case resultPurgeFixtureVersion, agentFileLimitsFixtureVersion, sessionDeliveryLimitsFixtureVersion, privateChatFixtureVersion, providerRouteDecisionFixtureVersion:
 		if nodes != 149 || nodeDigest != "eaa348324d064d4015715b65803f5ad1" ||
 			edges != 394 || edgeDigest != "ca11511fb56214a526f50d6997b6ce8d" {
 			t.Fatal("result folder project purge graph differs from its verified catalog")
