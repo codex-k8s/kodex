@@ -12,6 +12,7 @@ import type {
   MaintenanceState,
   RequestInstallationBackupRequest,
 } from "@/shared/api/generated/openapi/types.gen";
+import { rememberMaintenanceLink } from "@/shared/api/maintenance-link";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { requestConfirmation } from "@/shared/ui/confirmation";
@@ -74,6 +75,13 @@ let refreshTimer: ReturnType<typeof setTimeout>;
 let refreshRequested = false;
 let mounted = true;
 let expectedMode: boolean | undefined;
+// Маркер ожидания остаётся внутри текущей панели. После обрыва проверяем
+// состояние от сервера, не отправляя прежнюю команду повторно.
+const pendingBackup = ref<{
+  targetSha256: string;
+  version: number;
+  action: RequestInstallationBackupRequest["action"];
+}>();
 
 async function copyMaintenanceVersion(): Promise<void> {
   const version = maintenanceVersion.value;
@@ -139,6 +147,18 @@ async function refresh() {
   refreshing.value = true;
   try {
     const actual = await platform.refreshMaintenance();
+    if (pendingBackup.value) {
+      const current = actual?.backup;
+      if (!current) problem.value = undefined;
+      else if (
+        current.targetSha256 !== pendingBackup.value.targetSha256 ||
+        current.version <= pendingBackup.value.version ||
+        current.action !== pendingBackup.value.action
+      ) {
+        if (!problem.value || problem.value.retryable) showBackupConflict();
+      } else if (problem.value?.retryable) problem.value = undefined;
+      pendingBackup.value = undefined;
+    }
     if (!actual?.backup) watchingBackup.value = false;
     if (!actual?.services) observeServices(false);
     if (!actual) return;
@@ -153,6 +173,10 @@ async function refresh() {
   } catch (error) {
     failures++;
     readFailure.value = asProblem(error);
+    if (!retryable.value) {
+      pendingBackup.value = undefined;
+      rememberMaintenanceLink();
+    }
   } finally {
     refreshing.value = false;
     scheduleRefresh();
@@ -179,6 +203,16 @@ function actionBlocked(): boolean {
   );
 }
 
+function showBackupConflict(): void {
+  problem.value = new AppProblem({
+    status: 412,
+    code: "BACKUP_OFFER_CHANGED",
+    kind: "conflict",
+    retryable: false,
+    title: t("administration.maintenance.backup.changed"),
+  });
+}
+
 async function createBackup(
   action: RequestInstallationBackupRequest["action"],
 ): Promise<void> {
@@ -200,18 +234,9 @@ async function createBackup(
       Date.parse(offer.offeredUntil) > Date.now()
     );
   }
-  function conflict() {
-    problem.value = new AppProblem({
-      status: 412,
-      code: "BACKUP_OFFER_CHANGED",
-      kind: "conflict",
-      retryable: false,
-      title: t(prefix + "changed"),
-    });
-  }
   const preview = await refresh();
   if (!preview || actionBlocked()) return;
-  if (!matches(preview)) return conflict();
+  if (!matches(preview)) return showBackupConflict();
   confirming.value = true;
   const agreed = await requestConfirmation({
     title: t(prefix + action),
@@ -226,7 +251,7 @@ async function createBackup(
   });
   confirming.value = false;
   if (!agreed || !mounted || needsCheck.value) return;
-  if (refreshing.value || !matches(props.state)) return conflict();
+  if (refreshing.value || !matches(props.state)) return showBackupConflict();
   saving.value = true;
   problem.value = undefined;
   try {
@@ -236,17 +261,8 @@ async function createBackup(
   } finally {
     saving.value = false;
   }
-  // После потери ответа сверяем новую версию. Повторный запуск требует нового подтверждения.
-  const current = (await refresh())?.backup;
-  if (actionBlocked()) return;
-  if (
-    !current ||
-    current.targetSha256 !== targetSha256 ||
-    current.version <= version ||
-    current.action !== action
-  ) {
-    if (!problem.value) conflict();
-  } else if (problem.value?.retryable) problem.value = undefined;
+  pendingBackup.value = { version, targetSha256, action };
+  await refresh();
 }
 
 async function changeMode(): Promise<void> {
@@ -359,7 +375,10 @@ onBeforeUnmount(() => {
         "
       />
     </header>
-    <p v-if="needsCheck" role="status">
+    <p v-if="retryable && pendingBackup" role="status">
+      {{ t("administration.maintenance.backup.waiting") }}
+    </p>
+    <p v-else-if="needsCheck" role="status">
       {{
         $t(
           retryable
@@ -443,17 +462,12 @@ onBeforeUnmount(() => {
       @observe="observeServices"
     />
     <MaintenanceChannel
-      v-if="
-        state.channelState &&
-        !saving &&
-        !uncertain &&
-        (!readFailure || retryable)
-      "
+      v-if="state.channelState && (!readFailure || retryable)"
       :state="state"
       :disconnected="!!readFailure"
     />
     <ProblemNotice
-      v-if="readFailure || problem"
+      v-if="!retryable && (readFailure || problem)"
       :problem="readFailure ?? problem"
       :fallback-key="
         !readFailure && problem?.code === 'BACKUP_OFFER_CHANGED'

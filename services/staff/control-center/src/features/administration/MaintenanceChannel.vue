@@ -15,6 +15,8 @@ const props = defineProps<{
 }>();
 const { t, locale } = useI18n();
 const verifiedAt = ref<Date>();
+const manualCheck = ref(0);
+const probing = ref(false);
 const check = ref<"checking" | "verified" | "failed">("checking");
 const proof = computed(() => {
   if (!props.state) return recentMaintenanceLink();
@@ -31,33 +33,51 @@ const proof = computed(() => {
   return channelFingerprint;
 });
 const status = computed(() => {
-  if (!props.state) return check.value === "verified" ? "separate" : undefined;
+  if (!props.state) {
+    if (check.value === "verified") return "separate";
+    // Во время ручной проверки держим кнопку в DOM для фокуса клавиатуры.
+    if (check.value === "checking" && verifiedAt.value) return "checking";
+    return;
+  }
+  if (props.disconnected && !proof.value) return;
   if (!props.state.enabled && props.state.channelState === "IDLE")
     return "idle";
   if (props.state.enabled && props.state.channelState === "PREPARING")
     return "starting";
   if (!proof.value) return "failed";
   if (props.disconnected && check.value === "verified") return "separate";
+  if (props.disconnected && check.value === "failed") return "lost";
   return check.value;
 });
 
 watch(
-  [proof, () => props.state?.version],
+  [proof, () => props.state?.version, () => props.disconnected, manualCheck],
   ([expected], _, cleanup) => {
     check.value = "checking";
-    if (props.state) rememberMaintenanceLink();
+    // При переключении получаем новое подтверждение через отдельный маршрут.
+    // Данные о прошлом окне из снимка панели не продлевают срок отметки.
+    const separate = props.disconnected || !props.state;
+    if (!separate && recentMaintenanceLink() !== expected)
+      rememberMaintenanceLink();
+    probing.value = false;
     if (!expected) return;
     let active = true;
     let next: ReturnType<typeof setTimeout>;
-    let request: AbortController;
+    let request: AbortController | undefined;
     cleanup(() => {
       active = false;
       clearTimeout(next);
-      request.abort();
+      request?.abort();
     });
     async function verify() {
-      request = new AbortController();
-      const timeout = setTimeout(() => request.abort(), 4000);
+      if (separate && recentMaintenanceLink() !== expected) {
+        check.value = "failed";
+        return;
+      }
+      probing.value = true;
+      const attempt = new AbortController();
+      request = attempt;
+      const timeout = setTimeout(() => attempt.abort(), 4000);
       let matches = false;
       try {
         const response = await documentFetch("/maintenance/v1/check", {
@@ -67,7 +87,7 @@ watch(
           mode: "same-origin",
           redirect: "error",
           referrerPolicy: "no-referrer",
-          signal: request.signal,
+          signal: attempt.signal,
         });
         // Служба возвращает один файл ровно из 64 символов без завершающего перевода строки.
         if (
@@ -85,11 +105,12 @@ watch(
         clearTimeout(timeout);
       }
       if (!active) return;
-      if (!props.state && recentMaintenanceLink() !== expected) {
+      probing.value = false;
+      if (separate && recentMaintenanceLink() !== expected) {
         check.value = "failed";
         return;
       }
-      check.value = matches && !request.signal.aborted ? "verified" : "failed";
+      check.value = matches && !attempt.signal.aborted ? "verified" : "failed";
       if (check.value === "verified") {
         verifiedAt.value = new Date();
         // Продлеваем только отметку непрерывной связи. После перезагрузки
@@ -108,28 +129,28 @@ watch(
 );
 </script>
 <template>
-  <div v-if="status" class="channel" role="status">
+  <div v-if="status" class="channel">
     <StatusBadge
       :state="
-        status === 'verified'
+        status === 'verified' || status === 'separate'
           ? 'ACTIVE'
-          : status === 'failed'
+          : status === 'failed' || status === 'lost'
             ? 'UNKNOWN'
             : 'PENDING'
       "
       :tone="
-        status === 'verified'
+        status === 'verified' || status === 'separate'
           ? 'success'
-          : status === 'failed'
+          : status === 'failed' || status === 'lost'
             ? 'warning'
             : 'neutral'
       "
       :label="t('administration.maintenance.channel')"
     />
-    <span>
+    <span role="status">
       {{ t("administration.maintenance.link." + status) }}
       <time
-        v-if="status === 'separate' && verifiedAt"
+        v-if="(status === 'verified' || status === 'separate') && verifiedAt"
         :datetime="verifiedAt.toISOString()"
         aria-live="off"
       >
@@ -140,6 +161,16 @@ watch(
         }}
       </time>
     </span>
+    <button
+      v-if="proof"
+      class="button button--secondary"
+      type="button"
+      :aria-disabled="probing || undefined"
+      :aria-busy="probing || undefined"
+      @click="!probing && manualCheck++"
+    >
+      {{ t("administration.maintenance.checkChannel") }}
+    </button>
   </div>
 </template>
 <style scoped>
@@ -154,7 +185,11 @@ watch(
   display: block;
   color: var(--muted);
 }
-.channel span:last-child {
+.channel > span[role="status"] {
   flex: 1 1 17rem;
+}
+.channel button {
+  max-width: 100%;
+  white-space: normal;
 }
 </style>

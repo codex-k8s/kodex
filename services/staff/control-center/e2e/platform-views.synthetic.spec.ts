@@ -817,6 +817,15 @@ test("обслуживание сверяет отдельный канал пр
     page.getByRole("heading", { name: "Восстанавливаем связь с Kodex" }),
   ).toBeVisible();
   await expect(channel.locator("time")).toContainText("Связь проверена в");
+  const probe = channel.getByRole("button", {
+    name: "Проверить отдельный канал",
+  });
+  await probe.focus();
+  const confirmation = page.waitForResponse("**/maintenance/v1/check");
+  await page.keyboard.press("Enter");
+  expect((await confirmation).status()).toBe(200);
+  await expect(probe).toBeFocused();
+  await expect(channel.locator("time")).toBeVisible();
   await channel.evaluate((node) => node.setAttribute("data-check", "same"));
   const retry = page.waitForResponse("**/api/v1/bootstrap");
   await page.clock.fastForward(16000);
@@ -1029,40 +1038,56 @@ test("копия базы требует свежего подтверждени
   let step = "READY",
     version = 1,
     authorized = true;
+  let disconnected = false;
+  let channelReads = 0;
+  let stamp = "c".repeat(64);
+  await page.route("**/maintenance/v1/check", (route) => {
+    channelReads++;
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({
+      contentType: "text/plain",
+      body: stamp,
+      headers: { "content-length": "64" },
+    });
+  });
   let writes = 0;
   await page.route("**/api/v1/administration", (route) =>
-    route.fulfill({
-      json: {
-        profile: "WEB_ONLY",
-        coreReady: true,
-        coreSummary: "",
-        observedAt: new Date().toISOString(),
-        assistant: bootstrap.assistant,
-        optionalAdapters: [],
-        incidents: [],
-        maintenance: {
-          enabled: false,
-          version: 7,
-          changedAt: new Date().toISOString(),
-          backup: authorized
-            ? {
-                version,
-                step,
-                targetSha256,
-                offeredUntil: offerDeadline,
-                problem: ["UNCONFIRMED", "FAILED"].includes(step)
-                  ? "RECEIPT_REQUIRED"
-                  : undefined,
-                updatedAt: new Date().toISOString(),
-                action: step === "READY" ? undefined : "CREATE_AND_TEST",
-                ...(step === "SUCCEEDED"
-                  ? { archiveBytes: 123456, archiveSha256 }
-                  : {}),
-              }
-            : undefined,
-        },
-      },
-    }),
+    disconnected
+      ? route.fulfill({ status: 503, body: "Unavailable" })
+      : route.fulfill({
+          json: {
+            profile: "WEB_ONLY",
+            coreReady: true,
+            coreSummary: "",
+            observedAt: new Date().toISOString(),
+            assistant: bootstrap.assistant,
+            optionalAdapters: [],
+            incidents: [],
+            maintenance: {
+              enabled: true,
+              channelState: "PROBE_REQUIRED",
+              channelFingerprint: "c".repeat(64),
+              version: 7,
+              changedAt: new Date().toISOString(),
+              backup: authorized
+                ? {
+                    version,
+                    step,
+                    targetSha256,
+                    offeredUntil: offerDeadline,
+                    problem: ["UNCONFIRMED", "FAILED"].includes(step)
+                      ? "RECEIPT_REQUIRED"
+                      : undefined,
+                    updatedAt: new Date().toISOString(),
+                    action: step === "READY" ? undefined : "CREATE_AND_TEST",
+                    ...(step === "SUCCEEDED"
+                      ? { archiveBytes: 123456, archiveSha256 }
+                      : {}),
+                  }
+                : undefined,
+            },
+          },
+        }),
   );
   await page.route("**/api/v1/administration/backups", (route) => {
     writes++;
@@ -1074,11 +1099,16 @@ test("копия базы требует свежего подтверждени
     expect(route.request().headers()["if-match"]).toBe('"2"');
     expect(route.request().headers()["idempotency-key"]).toBeTruthy();
     version++;
+    disconnected = true;
+    stamp = "d".repeat(64);
     step = "CREATING";
     return route.abort();
   });
   await page.goto("/administration");
   const panel = page.locator(".maintenance-panel .backup");
+  await expect(page.locator(".maintenance-panel")).toContainText(
+    "Связь подтверждена",
+  );
   await panel.locator("summary").focus();
   await page.keyboard.press("Enter");
   const create = panel.getByRole("button", {
@@ -1100,6 +1130,33 @@ test("копия базы требует свежего подтверждени
   await dialog
     .getByRole("button", { name: "Создать и проверить восстановление" })
     .click();
+  const control = page.locator(".maintenance-panel");
+  await expect(control).toContainText(
+    "проверим результат без повторной отправки",
+  );
+  await expect(control).toContainText("Связь с обоими сервисами потеряна");
+  await expect(panel).toHaveCount(0);
+  await expect(control).not.toContainText("Связь с сервером прервалась");
+  await expect(control).not.toContainText("Функция временно недоступна");
+  const oldReads = channelReads;
+  stamp = "c".repeat(64);
+  const separate = control.getByRole("button", {
+    name: "Проверить отдельный канал",
+  });
+  await separate.focus();
+  await page.keyboard.press("Enter");
+  await expect(control).toContainText(
+    "Сервис отвечает. Основной API недоступен",
+  );
+  expect(channelReads).toBe(oldReads + 1);
+  expect(writes).toBe(1);
+  disconnected = false;
+  await control
+    .getByRole("button", { name: "Проверить состояние", exact: true })
+    .click();
+  await expect(control).not.toContainText(
+    "проверим результат без повторной отправки",
+  );
   await expect(panel).toContainText("Создаём архив");
   await page.reload();
   await expect(panel).toContainText("Создаём архив");

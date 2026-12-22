@@ -5215,6 +5215,8 @@ const ru = {
     maintenance: {
       title: "Режим обслуживания",
       backup: {
+        waiting:
+          "Связь прервалась после отправки заявки на копию. Когда основной API ответит, проверим результат без повторной отправки.",
         title: "Резервная копия базы",
         description:
           "Копия базы Control Plane останется в закрытом каталоге установки. Файлы проектов и настройки кластера в неё не входят. Запуски продолжат работу.",
@@ -5298,8 +5300,10 @@ const ru = {
         },
       },
       channel: "Сервис обслуживания",
+      checkChannel: "Проверить отдельный канал",
       channelVerifiedAt: "Связь проверена в {time}",
       link: {
+        lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
         idle: "При включении обслуживания запустится отдельная проверка связи.",
         starting:
           "Сервис запускается. Оставьте основной API доступным до проверки связи.",
@@ -11554,6 +11558,8 @@ const en = {
     maintenance: {
       title: "Maintenance mode",
       backup: {
+        waiting:
+          "Connection lost after submitting the backup request. When the main API responds, we will check the result without sending another request.",
         title: "Database backup",
         description:
           "The Control Plane database archive stays in the private installation directory. Project files and cluster configuration are excluded. Runs continue as usual.",
@@ -11636,8 +11642,10 @@ const en = {
         },
       },
       channel: "Maintenance service",
+      checkChannel: "Check separate channel",
       channelVerifiedAt: "Connection verified at {time}",
       link: {
+        lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",
         idle: "Enabling maintenance starts a separate connectivity check.",
         starting:
           "The service is starting. Keep the main API available until the check succeeds.",
