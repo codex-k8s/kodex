@@ -154,12 +154,18 @@ test-management-surfaces:
 test-install-workload-startup:
 	@python3 scripts/tests/install-workload-startup-test.py
 
+.PHONY: test-portable-backup-views
+test-portable-backup-views:
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_backup_catalog.py'
+	@cd tools/install && timeout 30s python3 -B -m unittest test_portable_restore_targets.DiagnosticsTest test_portable_restore_targets.ControllerBoundaryTest
+
 test-install-contract:
 	@cd tools/install && timeout 100s python3 -B -m unittest test_provider_catalog_online test_provider_catalog_rollout test_provider_route_review test_model_provider_tls_proof
 	@timeout 90s python3 -B scripts/tests/rolling-availability-test.py
 	@timeout 30s python3 -B tools/dev/operation_inventory.py
 	@timeout 30s python3 -B -m unittest discover -s tools/dev -p 'test_operation_inventory.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_desktop.py'
+	@$(MAKE) --no-print-directory test-portable-backup-views
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_availability.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_maintenance_channel.py'
