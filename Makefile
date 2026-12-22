@@ -155,6 +155,7 @@ test-install-workload-startup:
 	@python3 scripts/tests/install-workload-startup-test.py
 
 test-install-contract:
+	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_desktop.py'
 	@timeout 30s python3 -m unittest discover -s tools/install -p 'test_dns_address_normalization.py'
 	@timeout 30s python3 -m unittest discover -s tools/install -p 'test_ensure_namespace.py'
 	@timeout 30s python3 -m unittest discover -s tools/install -p 'test_materialize_secrets_context.py'

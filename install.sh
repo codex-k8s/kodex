@@ -11,6 +11,7 @@ usage() {
     "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive]" \
     'Components: host,cert-manager,identity,trust,management,registry,arc,secrets,platform' \
     'Verified release: install.sh --signed-release --tag <tag> --output-parent <private-directory>' \
+    'Desktop installation: install.sh --desktop' \
     'Interactive installation: install.sh --portable-wizard --help' \
     'Local delivery: install.sh --portable-release --help' >&2
 }
@@ -24,6 +25,10 @@ fi
 if [[ "${1:-}" == --portable-release ]]; then
   shift
   exec "$repository_root/tools/install/portable-release.sh" "$@"
+fi
+if [[ "${1:-}" == --desktop ]]; then
+  [[ $# == 1 ]] || fail 'desktop mode does not accept additional arguments'
+  exec python3 -B "$repository_root/tools/install/portable_desktop.py"
 fi
 if [[ "${1:-}" == --portable-wizard ]]; then
   shift

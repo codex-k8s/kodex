@@ -1021,6 +1021,44 @@ def run(args, state):
     return actions[args.phase](config, state)
 
 
+def failure_help(code):
+    return DEPENDENCY_FAILURE_HELP.get(code) or CONNECTION_FILE_HELP.get(code) or {
+        "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
+        "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
+        "PORTABLE_PROFILE_EXPORT_CONFLICT": "Для другого переносимого профиля используйте новый рабочий каталог.",
+        "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
+        "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
+        "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
+        "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
+        "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
+        "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
+        "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
+        "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
+        "PREFLIGHT_PLAN_MISMATCH": "План изменился. Повторите предварительную проверку в новом приватном каталоге.",
+        "STORAGE_PROBE_ARGUMENTS_REJECTED": "Параметр --storage-class используется только с --phase probe-storage.",
+        "STORAGE_PROBE_CLASS_SELECTION_REQUIRED": "Укажите --storage-class из списка в квитанции preflight.json.",
+        "STORAGE_PROBE_CLASS_UNSUPPORTED": "Для пробы нужен динамический класс с политикой удаления Delete.",
+        "STORAGE_PROBE_TARGET_CHANGED": "Сверьте контекст, UID кластера и TLS-снимок с preflight.json.",
+        "STORAGE_PROBE_RECOVERY_MISMATCH": "Для очистки используйте исходный кластер и класс из активной квитанции.",
+        "STORAGE_PROBE_IMAGE_UNAVAILABLE": "Используйте точный штатный render с закреплённым образом PostgreSQL.",
+        "STORAGE_PROBE_CREATE_UNCONFIRMED": "Результат создания неопределён. Повторите пробу с тем же каталогом для контрольного чтения.",
+        "STORAGE_CLASS_MISSING": "Сверьте классы хранения в журнале плана с классами в целевом кластере.",
+        "PREFLIGHT_STORAGE_MISMATCH": "Классы хранения изменились. Сверьте их и повторите предварительную проверку.",
+        "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
+        "READBACK_NAMESPACE_MISSING": "Проверьте наличие пространства имён kodex-system в выбранном контексте.",
+        "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
+        "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
+        "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
+        "RESUME_TARGET_MISMATCH": "Сверьте UID кластера, UID namespace, kubeconfig и CA с исходной попыткой.",
+        "RESUME_PLAN_FAILED": "Откройте журнал проверки. Если рабочие компоненты уже запущены, сверьтесь с разделом о продолжении частично запущенного графа.",
+        "RESUME_FAILED": "Откройте журнал попытки и повторите проверку результата перед продолжением.",
+        "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
+        "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
+        "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",
+        "PORTABLE_TARGET_INPUTS_REJECTED": "Оставьте в целевом JSON только локальные пути, контекст и настройки входа.",
+    }.get(code)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-directory", required=True, help="Существующий приватный каталог с правами 0700")
@@ -1043,41 +1081,7 @@ def main():
     except (Rejected, storage_probe.ProbeError) as error:
         code = str(error)
         print(f"Portable wizard rejected: {code}", file=sys.stderr)
-        help_text = DEPENDENCY_FAILURE_HELP.get(code) or CONNECTION_FILE_HELP.get(code) or {
-            "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
-            "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
-            "PORTABLE_PROFILE_EXPORT_CONFLICT": "Для другого переносимого профиля используйте новый рабочий каталог.",
-            "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
-            "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
-            "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
-            "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
-            "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
-            "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
-            "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
-            "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
-            "PREFLIGHT_PLAN_MISMATCH": "План изменился. Повторите предварительную проверку в новом приватном каталоге.",
-            "STORAGE_PROBE_ARGUMENTS_REJECTED": "Параметр --storage-class используется только с --phase probe-storage.",
-            "STORAGE_PROBE_CLASS_SELECTION_REQUIRED": "Укажите --storage-class из списка в квитанции preflight.json.",
-            "STORAGE_PROBE_CLASS_UNSUPPORTED": "Для пробы нужен динамический класс с политикой удаления Delete.",
-            "STORAGE_PROBE_TARGET_CHANGED": "Сверьте контекст, UID кластера и TLS-снимок с preflight.json.",
-            "STORAGE_PROBE_RECOVERY_MISMATCH": "Для очистки используйте исходный кластер и класс из активной квитанции.",
-            "STORAGE_PROBE_IMAGE_UNAVAILABLE": "Используйте точный штатный render с закреплённым образом PostgreSQL.",
-            "STORAGE_PROBE_CREATE_UNCONFIRMED": "Результат создания неопределён. Повторите пробу с тем же каталогом для контрольного чтения.",
-            "STORAGE_CLASS_MISSING": "Сверьте классы хранения в журнале плана с классами в целевом кластере.",
-            "PREFLIGHT_STORAGE_MISMATCH": "Классы хранения изменились. Сверьте их и повторите предварительную проверку.",
-            "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
-            "READBACK_NAMESPACE_MISSING": "Проверьте наличие пространства имён kodex-system в выбранном контексте.",
-            "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
-            "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
-            "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
-            "RESUME_TARGET_MISMATCH": "Сверьте UID кластера, UID namespace, kubeconfig и CA с исходной попыткой.",
-            "RESUME_PLAN_FAILED": "Откройте журнал проверки. Если рабочие компоненты уже запущены, сверьтесь с разделом о продолжении частично запущенного графа.",
-            "RESUME_FAILED": "Откройте журнал попытки и повторите проверку результата перед продолжением.",
-            "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
-            "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
-            "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",
-            "PORTABLE_TARGET_INPUTS_REJECTED": "Оставьте в целевом JSON только локальные пути, контекст и настройки входа.",
-        }.get(code)
+        help_text = failure_help(code)
         if help_text:
             print(help_text, file=sys.stderr)
         if isinstance(error, storage_probe.ProbeError) and (state / storage_probe.ACTIVE).is_file():

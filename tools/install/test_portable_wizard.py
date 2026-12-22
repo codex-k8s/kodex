@@ -15,6 +15,7 @@ import yaml
 
 import portable_preflight as native_preflight
 import portable_wizard as wizard
+import portable_desktop as desktop
 from deployment_profile import transform
 from portable_preflight import summarize_resources
 from test_deployment_profile import BUNDLED, EXTERNAL
@@ -115,6 +116,18 @@ class WizardTest(unittest.TestCase):
                     self.assertTrue(summary["images"])
                     self.assertTrue(summary["storage"]["usesDefaultClass"])
         self.assertFalse((self.state / "preimage").exists())
+
+    def test_desktop_and_cli_plan_the_same_release(self):
+        config = self.stage_render("bundled", "managed")
+        cli = self.plan_cli(config, "profile.json")
+        self.assertEqual(cli.returncode, 0)
+        review = desktop.execute("plan", dict(state=str(self.state), config=str(self.state / "profile.json")))
+        plan = json.loads(cli.stdout)
+        for key in ("renderSHA256", "sourceSHA"):
+            self.assertIn(plan[key], review.summary)
+        self.assertIn(f"Образы  {len(plan['images'])}", review.summary)
+        self.assertFalse((self.state / "preimage").exists())
+        self.assertNotIn(config["kubeconfig"], review.summary)
 
     def test_portable_profile_restores_four_topologies_with_new_operator_paths(self):
         for identity in wizard.IDENTITY:

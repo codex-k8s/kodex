@@ -1,0 +1,291 @@
+"""Локальный интерфейс переносимого мастера. Не открывает порт и не принимает команды оболочки."""
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import queue
+import sys
+import threading
+import time
+
+import portable_wizard as wizard
+
+
+@dataclass(frozen=True)
+class Review:
+    directory: Path
+    profile: str
+    receipt: str
+    summary: str
+    classes: tuple[str, ...]
+
+
+ACTIONS = {
+    "plan": "Рассчитать план",
+    "preflight": "Проверить установку",
+    "readback": "Сверить состояние",
+    "probe-storage": "Проверить том",
+    "export-profile": "Сохранить профиль",
+    "apply": "Установить",
+    "resume-plan": "Проверить продолжение",
+    "resume": "Продолжить установку",
+}
+CONFIRM = {
+    "apply": "Будут созданы ресурсы установки в выбранном кластере.",
+    "resume": "Мастер сверит состояние и завершит прерванную установку.",
+    "probe-storage": "В выбранном классе будет создан временный том с последующей очисткой.",
+}
+
+
+def load_inputs(fields):
+    state = wizard.path_of(fields["state"])
+    wizard.private_directory(state)
+    wizard.require(state.resolve() == state, "PRIVATE_WORK_DIRECTORY_REQUIRED")
+    wizard.require(not (fields.get("config") and fields.get("portable")), "PORTABLE_PROFILE_ARGUMENTS_REJECTED")
+    portable = None
+    if fields.get("config"):
+        config = wizard.validate(wizard.read_json(wizard.path_of(fields["config"])))
+    elif fields.get("portable"):
+        portable = wizard.read_portable_profile(wizard.path_of(fields["portable"]))
+        target = {key: fields[key] for key in wizard.TARGET_FIELDS | wizard.TARGET_OPTIONAL if fields.get(key)}
+        config = wizard.restored_configuration(portable, target)
+    else:
+        config = wizard.validate({"schema": wizard.FORMAT, **{
+            key: fields[key] for key in wizard.REQUIRED | wizard.TARGET_OPTIONAL if fields.get(key)
+        }})
+    return state, wizard.render_options(config), portable
+
+
+def preview(state, config, plan, receipt=None):
+    info = (receipt or {}).get("preflight", {})
+    target = (receipt or {}).get("target", {})
+    classes = tuple(info.get("storageClassUIDs", info.get("storageClasses", ())))
+    summary = [
+        f"Контекст  {config['context']}",
+        f"Кластер  {target.get('clusterUID') or 'выполните проверку установки'}",
+        f"{wizard.IDENTITY[config['identity']]}  ·  {wizard.TLS[config['tls']]}",
+        f"Образы  {len(plan['images'])}  ·  Ревизия  {plan['sourceSHA']}",
+        "Миграции  " + ", ".join(f"{key} {v}" for key, v in plan["schemaHeads"].items()),
+        f"SHA-256  {plan['renderSHA256']}",
+    ]
+    if target:
+        summary.append("Найдена установка. Доступна сверка." if target["hasInstallation"] else "Новая установка")
+    return Review(state, wizard.checksum(wizard.read_file(state / "installation.json", 256 * 1024, private=True)) if receipt else "",
+                  wizard.checksum(wizard.read_file(state / "preflight.json", 256 * 1024, private=True)) if receipt else "",
+                  "\n".join(summary), classes)
+
+
+def execute(action, fields, approved=None, storage_class=None):
+    """Сверка и исполнение происходят под той же блокировкой, что и при вызове CLI."""
+    wizard.require(action in ACTIONS, "UNKNOWN_OPERATION")
+    state, config, portable = load_inputs(fields)
+    with wizard.lock_directory(state):
+        saved = state / "installation.json"
+        checked = state / "preflight.json"
+        if saved.exists():
+            wizard.require(wizard.read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
+        if action == "plan":
+            plan = wizard.plan(config, state)
+            if portable:
+                wizard.verify_portable_plan(portable, config, plan)
+            return preview(state, config, plan)
+        if action == "preflight" and not checked.exists():
+            receipt = wizard.preflight(config, state, portable_profile=portable)
+            wizard.write_json(checked, receipt)
+        else:
+            receipt = wizard.load_preflight(config, state)
+        if portable:
+            wizard.verify_portable_plan(portable, config, receipt["plan"])
+        if action == "preflight" and not saved.exists():
+            wizard.write_json(saved, config)
+        review = preview(state, config, receipt["plan"], receipt)
+        if action == "preflight":
+            return review
+        wizard.require(review == approved, "PREFLIGHT_PLAN_MISMATCH")
+        wizard.require(wizard.read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
+        if action == "probe-storage":
+            wizard.require(not storage_class or storage_class in review.classes, "STORAGE_PROBE_CLASS_UNSUPPORTED")
+            result = wizard.probe_storage(config, state, storage_class or None)
+        elif action == "resume-plan":
+            result = wizard.resume_installation(config, state, check_only=True)
+        elif action == "resume":
+            wizard.resume_installation(config, state, check_only=True)
+            result = wizard.resume_installation(config, state)
+        elif action == "apply":
+            result = wizard.reconcile(config, state)
+        elif action == "readback":
+            result = wizard.check_installed(config, state)
+        else:
+            result = wizard.export_profile(config, state)
+        wizard.require(result.get("status") != "STORAGE_PROBE_FAILED", "STORAGE_PROBE_FAILED")
+        return result.get("status", "OK")
+
+
+def main():
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    os.umask(0o077)
+    root = tk.Tk()
+    root.title("Kodex · Установка и восстановление")
+    root.minsize(720, 550)
+    frame = ttk.Frame(root, padding=18)
+    frame.pack(fill="both", expand=True)
+    tabs = ttk.Notebook(frame)
+    tabs.pack(fill="x")
+    values, buttons = {}, {}
+    reviewed = None
+    busy = False
+    result = queue.Queue()
+    status = tk.StringVar(value="Выберите приватный каталог состояния и параметры установки.")
+    summary = tk.StringVar()
+    controls = []
+
+    def tab(title):
+        page = ttk.Frame(tabs, padding=14)
+        page.columnconfigure(1, weight=1)
+        tabs.add(page, text=title)
+        return page
+
+    def field(page, key, title, *, path=False, options=()):
+        row = page.grid_size()[1]
+        ttk.Label(page, text=title).grid(row=row, column=0, sticky="w", pady=5, padx=4)
+        value = values[key] = tk.StringVar()
+        if options:
+            control = ttk.Combobox(page, textvariable=value, values=tuple(options.values()), state="readonly")
+            control.current(0)
+        else:
+            control = ttk.Entry(page, width=58, textvariable=value)
+        control.grid(row=row, column=1, sticky="ew", padx=6)
+        controls.append(control)
+        if path:
+            def choose():
+                item = filedialog.askdirectory() if key == "state" else filedialog.askopenfilename()
+                if item:
+                    value.set(item)
+            button = ttk.Button(page, text="Обзор…", command=choose)
+            button.grid(row=row, column=2)
+            controls.append(button)
+
+    target = tab("Установка")
+    field(target, "state", "Рабочий каталог (0700)", path=True)
+    field(target, "config", "Готовый installation.json", path=True)
+    field(target, "portable", "Переносимый профиль", path=True)
+    field(target, "context", "Контекст Kubernetes")
+    field(target, "kubeconfig", "Kubeconfig (0600)", path=True)
+    field(target, "render", "Манифест поставки", path=True)
+    field(target, "render_sha256", "SHA-256 из ведомости")
+    access = tab("Вход и сеть")
+    field(access, "identity", "Вход", options=wizard.IDENTITY)
+    field(access, "tls", "HTTPS", options=wizard.TLS)
+    field(access, "oidc_ca_file", "CA внешнего OIDC", path=True)
+    for name in wizard.TLS_IPS:
+        field(access, name, "Публичные адреса " + name[-4:].upper())
+    for name, title in zip(wizard.INGRESS, ("Пространство имён", "Deployment", "Service"), strict=True):
+        field(access, name, "Внешний прокси · " + title)
+
+    def toggle():
+        for key, button in buttons.items():
+            disabled = busy or (key not in {"plan", "preflight"} and not (reviewed and reviewed.receipt))
+            button.state(["disabled" if disabled else "!disabled"])
+        for control in controls:
+            control.state(["disabled" if busy else "!disabled"])
+
+    def change(*_):
+        nonlocal reviewed
+        reviewed = None
+        summary.set("")
+        storage.set("")
+        toggle()
+
+    def run(action):
+        nonlocal busy
+        if busy:
+            return
+        fields = {key: value.get().strip() for key, value in values.items()}
+        for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
+            fields[name] = next(k for k, v in options.items() if v == fields[name])
+        if fields["portable"] and fields["config"]:
+            status.set("Выберите один профиль установки.")
+            return
+        selected = storage.get()
+        if action in CONFIRM and (not reviewed or not messagebox.askokcancel(
+                ACTIONS[action], CONFIRM[action]+"\n"+reviewed.summary+"\n"+selected, default="cancel")):
+            return
+        busy = True
+        toggle()
+        progress.start()
+        started = time.monotonic()
+
+        def work():
+            try:
+                result.put((True, execute(action, fields, reviewed, selected)))
+            except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
+                code = str(error)
+                result.put((False, wizard.failure_help(code) or {
+                    "STORAGE_PROBE_FAILED": "Запись или чтение тома не подтверждены. Проверьте журнал пробы.",
+                    "PRIVATE_WORK_DIRECTORY_REQUIRED": "Выберите свой каталог с правами 0700.",
+                    "ABSOLUTE_PATH_REQUIRED": "Укажите абсолютные пути в обязательных полях.",
+                }.get(code)
+                            or "Проверьте профиль, доступ к кластеру и квитанции в рабочем каталоге."))
+            except Exception:
+                result.put((False, "Операция прервана. Сверьте состояние перед повтором."))
+
+        def poll():
+            nonlocal reviewed, busy
+            if result.empty():
+                status.set(f"{ACTIONS[action]} · {int(time.monotonic()-started)} с")
+                root.after(200, poll)
+                return
+            ok, value = result.get()
+            busy = False
+            progress.stop()
+            if not ok:
+                change()
+            if isinstance(value, Review):
+                reviewed = value
+                summary.set(value.summary)
+                storage.set(value.classes[0] if len(value.classes) == 1 else "")
+                storage.configure(values=value.classes)
+            success = {
+                "STORAGE_PROBE_PASSED": "Запись и чтение тома подтверждены.",
+                "STORAGE_PROBE_CLEANED_UP": "Временные ресурсы удалены. Повторите пробу для проверки тома.",
+                "READ_BACK": "Установка уже соответствует плану. Состояние проверено.",
+                "APPLIED_AND_READ_BACK": "Установка завершена и проверена.",
+                "RESUMED_AND_READ_BACK": "Установка продолжена и проверена.",
+                "PROFILE_EXPORTED": "В рабочем каталоге сохранён portable-profile.json.",
+            }
+            status.set(ACTIONS[action] + " · " + (str(value) if not ok else success.get(value, "Готово")))
+            toggle()
+
+        threading.Thread(target=work, daemon=False).start()
+        poll()
+
+    area = ttk.Frame(frame, padding=(0, 10))
+    area.pack(fill="x")
+    storage = ttk.Combobox(area, state="readonly", width=22)
+    ttk.Label(area, text="Класс хранения").grid(row=0, column=3, sticky="w")
+    storage.grid(row=1, column=3, sticky="ew")
+    controls.append(storage)
+    for index, (action, label) in enumerate(ACTIONS.items()):
+        button = ttk.Button(area, text=label, command=lambda key=action: run(key))
+        buttons[action] = button
+        row, column = divmod(index, 3)
+        area.columnconfigure(column, weight=1)
+        button.grid(row=row, column=column, padx=3, pady=3, sticky="ew")
+    ttk.Label(frame, textvariable=summary, wraplength=690).pack(fill="x")
+    progress = ttk.Progressbar(frame, mode="indeterminate")
+    progress.pack(fill="x", pady=6)
+    ttk.Label(frame, textvariable=status, wraplength=690).pack(fill="x")
+    for value in values.values():
+        value.trace_add("write", change)
+    toggle()
+    root.protocol("WM_DELETE_WINDOW", lambda: None if busy else root.destroy())
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ImportError:
+        sys.exit("Python Tk support is required for desktop installation")
