@@ -113,10 +113,10 @@ func TestHeartbeatCoalescesRunRefreshAndSeparatesBudgets(t *testing.T) {
 		}
 		remaining := time.Until(deadline)
 		if _, run := response.(*cp.GetRunGraphResponse); run {
-			if remaining <= heartbeatWakeTimeout || remaining > runSnapshotReadTimeout {
+			if remaining <= heartbeatRunCatalogTimeout || remaining > runSnapshotReadTimeout {
 				t.Fatal("full owner read inherited exhausted catalog budget")
 			}
-		} else if remaining > heartbeatWakeTimeout {
+		} else if remaining > heartbeatRunCatalogTimeout {
 			t.Fatal("catalog read escaped its original budget")
 		}
 		return nil

@@ -59,9 +59,12 @@ const (
 	// maximumHeartbeatWakes caps one heartbeat's initially captured wake prefix at four, leaving later arrivals for subsequent processing.
 	// maximumHeartbeatWakes ограничивает исходный префикс одного heartbeat четырьмя сигналами, оставляя новые поступления дальнейшей обработке.
 	maximumHeartbeatWakes = 4
-	// heartbeatWakeTimeout caps each fresh catalog projection at two seconds within the common drain budget and any earlier parent deadline.
-	// heartbeatWakeTimeout ограничивает каждую свежую проекцию каталога двумя секундами в общем бюджете и более раннем сроке родителя.
+	// heartbeatWakeTimeout caps ordinary catalog projections at two seconds within the common drain budget and any earlier parent deadline.
+	// heartbeatWakeTimeout ограничивает обычные проекции каталога двумя секундами в общем бюджете и более раннем сроке родителя.
 	heartbeatWakeTimeout = 2 * time.Second
+	// heartbeatRunCatalogTimeout lets the sequential runs, gates and overview reads share up to half of the existing drain deadline. It does not extend the batch or the session.
+	// heartbeatRunCatalogTimeout даёт последовательному чтению запусков, решений и обзора до половины общего срока. Сроки всей группы и сессии сохраняются.
+	heartbeatRunCatalogTimeout = heartbeatWakeDrainTimeout / 2
 	// heartbeatWakeDrainTimeout caps the four-item catalog drain context at eight seconds; deferred full-run refresh receives its own bounded context.
 	// heartbeatWakeDrainTimeout ограничивает контекст обработки четырёх каталоговых сигналов восемью секундами; отложенное полное обновление запусков получает отдельный ограниченный контекст.
 	heartbeatWakeDrainTimeout = maximumHeartbeatWakes * heartbeatWakeTimeout
@@ -1212,7 +1215,11 @@ func (multiplexer *sessionMultiplexer) drainPlatformWakes(ctx context.Context, f
 		catalogSignal = signal
 		var applied bool
 		if first == nil {
-			wakeCtx, cancel := context.WithTimeout(ctx, heartbeatWakeTimeout)
+			budget := heartbeatWakeTimeout
+			if signal.Kind == "RUN" && signal.EventName == "RUN_CHANGED" && signal.Sequence == multiplexer.platformCursor+1 {
+				budget = heartbeatRunCatalogTimeout
+			}
+			wakeCtx, cancel := context.WithTimeout(ctx, budget)
 			applied = multiplexer.applyPlatformSignalWithReaders(wakeCtx, signal, deferRunRefresh, readCatalog)
 			cancel()
 		} else {

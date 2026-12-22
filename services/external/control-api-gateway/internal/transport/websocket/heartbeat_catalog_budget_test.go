@@ -20,8 +20,12 @@ func TestHeartbeatMixedCatalogReadsHaveIndependentDeadlines(t *testing.T) {
 		switch response.(type) {
 		case *cp.GetSystemAssistantResponse, *cp.ListRunsResponse:
 			deadline, bounded := ctx.Deadline()
-			if !bounded || time.Until(deadline) <= 1800*time.Millisecond || time.Until(deadline) > heartbeatWakeTimeout {
-				t.Fatal("fresh owner catalog read did not receive its bounded two-second budget")
+			limit := heartbeatWakeTimeout
+			if _, run := response.(*cp.ListRunsResponse); run {
+				limit = heartbeatRunCatalogTimeout
+			}
+			if !bounded || time.Until(deadline) <= limit-200*time.Millisecond || time.Until(deadline) > limit {
+				t.Fatal("fresh owner catalog read did not receive its kind-specific budget")
 			}
 			reads, deadlines = append(reads, ctx), append(deadlines, deadline)
 		}
@@ -103,10 +107,10 @@ func TestHeartbeatCatalogReadsCannotExtendShortSessionParent(t *testing.T) {
 	}
 }
 
-// TestHeartbeatMixedCatalogPrefixHasFixedAggregateBound checks the four-wake/two-second-per-read/eight-second aggregate limits and leaves the fifth queued wake untouched while releasing each distinct catalog context.
-// TestHeartbeatMixedCatalogPrefixHasFixedAggregateBound проверяет пределы четырёх событий, двух секунд чтения и восьми секунд общего бюджета, оставляя пятое событие в очереди и освобождая отдельные контексты каталогов.
+// TestHeartbeatMixedCatalogPrefixHasFixedAggregateBound checks the four-wake, per-kind and eight-second aggregate limits and leaves the fifth queued wake untouched while releasing each distinct catalog context.
+// TestHeartbeatMixedCatalogPrefixHasFixedAggregateBound проверяет пределы четырёх событий, сроков чтения разных каталогов и восьми секунд общего бюджета, оставляя пятое событие в очереди и освобождая отдельные контексты каталогов.
 func TestHeartbeatMixedCatalogPrefixHasFixedAggregateBound(t *testing.T) {
-	if maximumHeartbeatWakes != 4 || heartbeatWakeTimeout != 2*time.Second || heartbeatWakeDrainTimeout != 8*time.Second {
+	if maximumHeartbeatWakes != 4 || heartbeatWakeTimeout != 2*time.Second || heartbeatRunCatalogTimeout != 4*time.Second || heartbeatWakeDrainTimeout != 8*time.Second {
 		t.Fatal("catalog prefix changed its approved per-read or aggregate bound")
 	}
 	m, c := heartbeatRunBatchFixture(t)
