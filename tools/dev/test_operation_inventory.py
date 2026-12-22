@@ -36,3 +36,21 @@ const restoreCommand = "restore-db"
         for name in ("portable_availability", "provider_catalog_service"):
             self.assertEqual(surface(f"tools/install/{name}.py", 'ACTIONS = {"inspect": "Проверка", "apply": "Применить"}'),
                              (["apply", "inspect"], []))
+
+    def test_release_phase_lists_and_adjacent_literals(self):
+        modes, flags = surface("release.mjs", """
+const phase=args.shift();
+requireValue(['plan', 'apply',
+  'readback'].includes(phase) && options['--plan'], 'invalid');
+if (options['--action']==='restore') run('utf8', 'true');
+if (args[0] !== "resume") fail('unknown');
+""")
+        self.assertEqual(modes, ["apply", "plan", "readback", "restore", "resume"])
+        self.assertEqual(flags, ["--action", "--plan"])
+
+    def test_policy_substeps(self):
+        modes, _ = surface("tools/install/portable_policy.py", """
+ACTIONS = {"policy-plan": "План"}
+STEPS = {"close": "Закрыть", "isolate": "Изолировать", "project": "Сменить"}
+""")
+        self.assertEqual(modes, ["close", "isolate", "policy-plan", "project"])

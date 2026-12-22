@@ -20,9 +20,11 @@ PROFILES = {
                    "Настольный мастер → Копия базы", "portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
                    "Настольный. Только локальный архив Control Plane", "test_portable_backup.py"),
     "готовность": ("Проверка служб и увеличение минимального времени готовности",
-                   "Оператор ОС, get и для изменения patch Deployment в kodex-system",
-                   "Настольный мастер → Доступность → Проверить службы и применить изменения",
-                   "portable_availability → Kubernetes apps/v1", "Настольный", "test_portable_availability.py"),
+                   "Для чтения в Control Center нужно organization.manage в организации установки. Для изменения оператору нужны get и patch Deployment в kodex-system",
+                   "Администрирование → Режим обслуживания → Готовность к обновлению. Изменение в мастере → Доступность",
+                   "GET /api/v1/administration → GetAdministration → Services. Изменение через portable_availability → Kubernetes apps/v1",
+                   "Веб для чтения пяти служб при подключённом профиле. Увеличение интервала пока доступно в мастере",
+                   "TestServiceReadiness, platform-views.synthetic.spec.ts, test_portable_availability.py"),
     "вход": ("Выбор установщика и компонентов", "Оператор хоста", "Установка и восстановление",
              "install.sh → portable_desktop", "Часть. Нет выбора компонентов хоста", "test-install-contract"),
     "поставка": ("Создание, обновление и сверка установки", "Оператор кластера",
@@ -151,15 +153,29 @@ def surface(path, source):
         flags.update("-" + name for name in re.findall(r'\b(?:flag|flags|fs)\.\w+\("(' + WORD + r')"', source))
     for group in re.findall(r'(?:--mode |\bin |^\s*)(' + WORD + r'(?:\|' + WORD + r')+)(?=\)|\s|$)', source, re.M):
         modes.update(group.split("|"))
-    for line in source.splitlines():
-        if path.endswith(".go") and "case " in line and "Command" not in line:
-            continue
-        if re.search(r'\bcase\s+["\']|(?:argv|Args|command|action|mode|phase|arguments)(?:\[\d+\])?\s*(?:===?|!==?)', line):
-            modes.update(QUOTED.findall(line))
+    if path.endswith((".mjs", ".js", ".cjs")):
+        # В оснастке выпуска режим обычно сверяется со списком. На той же строке
+        # часто находятся параметры сторонних команд и кодировки файлов.
+        selector = r"\b(?:argv|args|command|action|mode|phase|arguments)(?:\[\d+\])?"
+        for choices in re.findall(r"\[([^\[\]]+)\]\s*\.includes\(\s*" + selector + r"\s*\)", source):
+            modes.update(QUOTED.findall(choices))
+        selector = rf"""(?:{selector}|\boptions\[['"]--(?:mode|action|phase)['"]\])"""
+        modes.update(re.findall(selector + r"""\s*(?:===?|!==?)\s*['"](""" + WORD + r""")['"]""", source))
+        modes.update(re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", source))
+    else:
+        for line in source.splitlines():
+            if path.endswith(".go") and "case " in line and "Command" not in line:
+                continue
+            if re.search(r'\bcase\s+["\']|(?:argv|Args|command|action|mode|phase|arguments)(?:\[\d+\])?\s*(?:===?|!==?)', line):
+                modes.update(QUOTED.findall(line))
     if path in DESKTOP_ACTIONS:
         assignment = next(node for node in ast.parse(source).body
                           if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ACTIONS")
         modes.update(ast.literal_eval(assignment.value))
+        if path.endswith("/portable_policy.py"):
+            for node in ast.parse(source).body:
+                if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "STEPS":
+                    modes.update(ast.literal_eval(node.value))
     return sorted(modes), sorted(flags)
 
 
