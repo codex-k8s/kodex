@@ -12,6 +12,7 @@ export const runtimeWebReadAuthorityTransition = 'RUNTIME_WEB_READ_123_124';
 export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGISTRATION_124_125';
 
 export const searchServicesAuthorityTransition = 'SEARCH_SERVICES_125_126';
+export const searchAndRouteAuthorityTransition = 'SEARCH_AND_ROUTE_DECISIONS_125_127';
 export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
 const decisionOperations = new Set(['platform.command.provider-route-registrations.approve', 'platform.command.provider-route-registrations.decline']);
 const searchOperations = new Set(['platform.command.search-services.set', 'platform.query.search-services.list']);
@@ -46,6 +47,7 @@ const transitions = {
   [runtimeInspectionAuthorityTransition]: {predecessor:121, desired:123},
   [runtimeWebReadAuthorityTransition]: {predecessor:123, desired:124},
   [providerRouteRegistrationAuthorityTransition]: {predecessor:124, desired:125},
+  [searchAndRouteAuthorityTransition]: {predecessor:125, desired:127},
   [routeDecisionAuthorityTransition]: {predecessor:126, desired:127},
   [searchServicesAuthorityTransition]: {predecessor:125, desired:126},
 };

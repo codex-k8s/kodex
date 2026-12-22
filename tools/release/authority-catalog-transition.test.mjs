@@ -7,7 +7,7 @@ import {catalogPolicySource,catalogPolicyTransition,validateCatalogPolicy,readCa
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {createRegistryCAS,deriveCanonicalRegistryAdvance,validateRotationPolicy,validatePredecessorPolicy,createCanonicalRotationTemplate,createRotationJob,advanceWorkChatAuthorityRegistry,deriveRegistryRotationIdentity} from './authority-rotation-transition.mjs';
 import {planCatalogPolicyProjection,projectionPatch,projectionMatches,readWorkChatPolicyProjection} from './control-plane-policy-projection.mjs';
-import {providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {searchAndRouteAuthorityTransition,searchServicesAuthorityTransition,routeDecisionAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {fingerprint} from './scoped-release.mjs';
 
 import {fixture,uid,image,metadata} from './fixtures/authority-catalog-synthetic.mjs';
@@ -227,4 +227,36 @@ test('124→125 сохраняет опубликованный 124 и доба�
   assert.throws(()=>validateRotationPolicy(prior,transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
   assert.throws(()=>validateRotationPolicy(desired.replace('provider-route-registrations.submit','provider-route-registrations.other'),transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
   assert.throws(()=>verifyCatalogAdmission({proof:{authorityTransition:runtimeWebReadAuthorityTransition}},transition),/WORK_CHAT_POLICY_ADMISSION_PROFILE_REQUIRED/);
+});
+
+test('125→127 объединяет ровно изменения двух проверенных каталогов и отвергает чужой допуск',()=>{
+  const profile=searchAndRouteAuthorityTransition;
+  const transition={...fixture().target.transition,profile};
+  assert.deepEqual(authorityPolicyTransitionConfiguration(profile),{
+    profile,predecessorRevision:125,desiredRevision:127,registeredReadbackCount:18,
+  });
+  const from=authorityPolicySource('predecessor',profile).raw;
+  const to=authorityPolicySource('desired',profile).raw;
+  const middle=authorityPolicySource('desired',searchServicesAuthorityTransition).raw;
+  assert.equal(from,authorityPolicySource('predecessor',searchServicesAuthorityTransition).raw);
+  assert.equal(middle,authorityPolicySource('predecessor',routeDecisionAuthorityTransition).raw);
+  assert.equal(to,authorityPolicySource('desired',routeDecisionAuthorityTransition).raw);
+  const operations=raw=>JSON.parse(raw).policy.operation_bindings.map(row=>row.operation_id);
+  const existing=new Set(operations(from));
+  const extra=operations(to).filter(id=>!existing.has(id)).sort();
+  assert.deepEqual(extra,[
+    'platform.command.provider-route-registrations.approve',
+    'platform.command.provider-route-registrations.decline',
+    'platform.command.search-services.set',
+    'platform.query.search-services.list',
+  ]);
+  assert.equal(authorityPolicyReadbackContract(profile).expectedReadbackCount,16);
+  const render=raw=>renderAuthorityPolicyEnvironment(raw,transition.environment).raw;
+  assert.equal(validatePredecessorPolicy(render(from),transition).revision,125);
+  assert.equal(validateRotationPolicy(render(to),transition).revision,127);
+  assert.throws(()=>validatePredecessorPolicy(render(middle),transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
+  assert.throws(()=>validateRotationPolicy(render(middle),transition),/WORK_CHAT_POLICY_RENDER_CHANGED/);
+  for(const adjacent of [searchServicesAuthorityTransition,routeDecisionAuthorityTransition]){
+    assert.throws(()=>verifyCatalogAdmission({proof:{authorityTransition:adjacent}},transition),/WORK_CHAT_POLICY_ADMISSION_PROFILE_REQUIRED/);
+  }
 });
