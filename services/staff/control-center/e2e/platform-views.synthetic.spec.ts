@@ -643,6 +643,7 @@ test("обслуживание переживает недоступность �
   let writes = 0;
   let reads = 0;
   let unavailable = false;
+  let authorized = true;
   await page.route("**/api/v1/administration/maintenance", async (route) => {
     writes++;
     unavailable = true;
@@ -660,13 +661,15 @@ test("обслуживание переживает недоступность �
         assistant: bootstrap.assistant,
         optionalAdapters: [],
         incidents: [],
-        maintenance: {
-          enabled: writes > 0,
-          version: writes ? 2 : 1,
-          changedAt: new Date().toISOString(),
-          activeRuns: 3,
-          queuedRuns: 6,
-        },
+        maintenance: !authorized
+          ? undefined
+          : {
+              enabled: writes > 0,
+              version: writes ? 2 : 1,
+              changedAt: new Date().toISOString(),
+              activeRuns: 3,
+              queuedRuns: 6,
+            },
       },
     });
   });
@@ -706,6 +709,69 @@ test("обслуживание переживает недоступность �
   await expect(
     page.locator(".connection-status.realtime-status--success"),
   ).toBeVisible();
+  authorized = false;
+  await panel.getByRole("button", { name: "Выключить обслуживание" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
   expect(writes).toBe(1);
+});
+
+test("администрирование восстанавливается после недоступности шлюза при открытии", async ({
+  page,
+}) => {
+  await installViews(page, false);
+  let ready = false;
+  let writes = 0;
+  let administrationReads = 0;
+  await page.route("**/api/v1/bootstrap", (route) =>
+    ready
+      ? route.fulfill({
+          json: { ...bootstrap, nextActions: ["EDIT"] },
+          headers: { ETag: '"1"' },
+        })
+      : route.fulfill({ status: 502, body: "Bad Gateway" }),
+  );
+  await page.route("**/api/v1/administration/maintenance", (route) => {
+    writes++;
+    return route.abort();
+  });
+  await page.route("**/api/v1/administration", (route) => {
+    administrationReads++;
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: new Date().toISOString(),
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: true,
+          version: 4,
+          changedAt: new Date().toISOString(),
+          activeRuns: 0,
+          queuedRuns: 2,
+        },
+      },
+    });
+  });
+  await page.goto("/administration");
+  await expect(page.getByText(/Через 15 секунд проверим сеанс/)).toBeVisible({
+    timeout: 10000,
+  });
+  expect(administrationReads).toBe(0);
+  await expect(page.locator(".maintenance-panel")).toHaveCount(0);
+  ready = true;
+  await expect(page.locator(".maintenance-panel")).toContainText(
+    "Новые запуски приостановлены",
+    { timeout: 22000 },
+  );
+  await expect(
+    page.locator(".connection-status.realtime-status--success"),
+  ).toBeVisible();
+  expect(administrationReads).toBeGreaterThan(0);
+  expect(writes).toBe(0);
+  await page.unrouteAll({ behavior: "wait" });
 });

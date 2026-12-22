@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import { useSessionStore } from "@/features/session/store";
@@ -6,6 +7,28 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const session = useSessionStore();
 const router = useRouter();
+
+// При перезагрузке панели во время обслуживания основной шлюз может
+// временно не отвечать. Только повторная проверка сеанса открывает экран.
+const waitingForAdministration = computed(
+  () =>
+    router.currentRoute.value.name === "administration" &&
+    session.phase === "error" &&
+    !session.loginFailed &&
+    session.problem?.retryable === true &&
+    [502, 503, 504].includes(session.problem.status),
+);
+watch(
+  waitingForAdministration,
+  (waiting, _, cleanup) => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => {
+      if (waitingForAdministration.value) void session.probe();
+    }, 15000);
+    cleanup(() => window.clearTimeout(timer));
+  },
+  { immediate: true },
+);
 
 function startLogin(): void {
   // История знает открытый адрес, пока маршрутизатор ещё загружает страницу.
@@ -47,9 +70,11 @@ function retryAuthentication(): void {
         <ProblemNotice
           :problem="session.problem"
           :fallback-key="
-            !session.loginFailed && session.problem?.kind === 'unavailable'
-              ? 'auth.sessionUnavailable'
-              : undefined
+            waitingForAdministration
+              ? 'auth.waitingForAdministration'
+              : !session.loginFailed && session.problem?.kind === 'unavailable'
+                ? 'auth.sessionUnavailable'
+                : undefined
           "
           @retry="retryAuthentication"
         />
