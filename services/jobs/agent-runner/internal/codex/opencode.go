@@ -387,10 +387,20 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		}
 		return text
 	}
+	// Delivery callbacks are serialized and joined before inspecting the settled turn.
+	// Доставка вызывает обработчик последовательно и завершается до чтения ответов.
+	delivered := make(map[string]bool)
+	recordDelivery := func(value runtimecontract.SessionDeliveryReceipt) error {
+		err := receipt(value)
+		if err == nil && value.State == "DELIVERED" && native.ValidInputIdentity(value.NativeID) && len(delivered) < 256 {
+			delivered[value.NativeID] = true
+		}
+		return err
+	}
 	var turn native.TurnResult
 	if input.WorkMessagePump {
 		var nativeID string
-		turn, nativeID, err = executeWorkMessagePump(ctx, server.Client, sessionID, location, accessURL.String(), mcpToken, commands, receipt, fileAccess)
+		turn, nativeID, err = executeWorkMessagePump(ctx, server.Client, sessionID, location, accessURL.String(), mcpToken, commands, recordDelivery, fileAccess)
 		identity = strings.TrimPrefix(nativeID, "msg_")
 	} else {
 		// A continuation may wake every restored pending input. The dedicated owner pump validates
@@ -408,7 +418,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		turn, err = server.Client.ExecuteV2Turn(ctx, sessionID, location, native.Input{
 			ID: "msg_" + identity, Text: string(prompt), Delivery: native.DeliverySteer,
 		}, func() (func(), func()) {
-			return runBrokerDeliverySession(ctx, server.Client, sessionID, commands, receipt, fileAccess)
+			return runBrokerDeliverySession(ctx, server.Client, sessionID, commands, recordDelivery, fileAccess)
 		})
 	}
 	result.Usage = turn.Usage
@@ -432,6 +442,15 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		return result, err
 	}
 	result.Outcome, result.FinalMessage = "SUCCEEDED", redact(turn.FinalText)
+	delete(delivered, "msg_"+identity)
+	if len(delivered) > 0 {
+		for _, reply := range server.Client.EarlierReplies(ctx, sessionID, "msg_"+identity, turn.FinalText, delivered) {
+			message := runtimecontract.RuntimeAgentMessage{ItemID: "opencode-reply-" + reply.ID, Phase: runtimecontract.RuntimeMessageCommentary, Revision: 1, Text: redact(reply.Text)}
+			if activity(runtimecontract.RuntimeActivity{Message: &message}) != nil {
+				return result, errOpenCodeProvider
+			}
+		}
+	}
 	message := runtimecontract.RuntimeAgentMessage{ItemID: "opencode-final-" + identity, Phase: runtimecontract.RuntimeMessageFinal, Revision: 1, Text: result.FinalMessage}
 	if activity(runtimecontract.RuntimeActivity{Message: &message}) != nil {
 		return result, errOpenCodeProvider

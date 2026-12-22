@@ -564,7 +564,7 @@ func TestNativeV2ManagedToolCarriesVerifiedIdentity(t *testing.T) {
 			if !steered || !attached || queued != (sequence >= 3) {
 				t.Errorf("delivery mode crossed the wrong model boundary: request=%d steer=%t queue=%t bytes=%t", sequence, steered, queued, attached)
 			}
-			writeV2FixtureReply(response)
+			writeV2FixtureText(response, fmt.Sprintf("settled reply %d", sequence))
 			return
 		}
 		response.Header().Set("Content-Type", "text/event-stream")
@@ -621,6 +621,10 @@ func TestNativeV2ManagedToolCarriesVerifiedIdentity(t *testing.T) {
 	}
 	assertV2Delivery(t, ctx, server.Client, sessionID, steered, DeliveryDelivered)
 	assertV2Delivery(t, ctx, server.Client, sessionID, queued, DeliveryDelivered)
+	replies := server.Client.EarlierReplies(ctx, sessionID, input.ID, "settled reply 3", map[string]bool{queued.ID: true, steered.ID: true})
+	if len(replies) != 1 || replies[0].Text != "settled reply 2" {
+		t.Fatalf("missing settled reply before queued delivery, got %d", len(replies))
+	}
 	if calls.Load() != 1 || modelCalls.Load() != 3 {
 		t.Fatalf("MCP calls=%d, model calls=%d", calls.Load(), modelCalls.Load())
 	}
