@@ -96,8 +96,8 @@ test("Допуск к настройке личной почты требует 
 });
 test("control-plane policy preserves exact bindings and excludes STT continuation",() => {
   const policy=buildServicePolicy(source,classification);
-  assert.equal(source.policy_revision,128);
-  assert.equal(policy.bindings.length,561);
+  assert.equal(source.policy_revision,129);
+  assert.equal(policy.bindings.length,562);
   for (const [operation, method, caller] of [
     ["platform.runtime.ssh-compose.claim", "/controlplane.v1.RuntimeWorkService/ClaimSSHComposeInvocations", "integration-gateway"],
     ["platform.runtime.ssh-compose.renew", "/controlplane.v1.RuntimeWorkService/RenewSSHComposeInvocation", "integration-gateway"],
@@ -121,7 +121,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,403);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,404);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -220,11 +220,12 @@ test("настройки сканера требуют подписанный з
   assert.throws(() => buildServicePolicy(source, local), /trusted operation classification rejected/);
 });
 
-test("Оформление и копия базы требуют полномочий пользователя и точного метода шлюза", () => {
+test("Оформление, готовность служб и копия базы требуют полномочий пользователя и точного метода шлюза", () => {
   const local = buildServicePolicy(source, classification);
   for (const [operation, method] of [
     ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
     ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
+    ["platform.command.maintenance.availability", "/controlplane.v1.PlatformCommandService/RequestInstallationAvailability"],
     ["platform.command.maintenance.backup", "/controlplane.v1.PlatformCommandService/RequestInstallationBackup"],
   ]) {
     assert.deepEqual(local.bindings.filter(binding => binding.operation_id === operation), [{

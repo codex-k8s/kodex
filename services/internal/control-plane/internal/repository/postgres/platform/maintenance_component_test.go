@@ -153,6 +153,7 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	projectScoped := change
 	projectScoped.Principal.ProjectRef = gateTestProjectID(t, ctx, repository, owner, project.Project.Ref)
 	testInstallationBackupReceipt(t, operator, service, owner, projectScoped.Principal.ProjectRef)
+	testInstallationAvailabilityReceipt(t, operator, service, owner, projectScoped.Principal.ProjectRef)
 	if _, err := service.Execute(ctx, projectScoped); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("project-scoped request changed installation admission: %v", err)
 	}
@@ -505,3 +506,59 @@ func testInstallationBackupReceipt(t *testing.T, operator *pgx.Conn, service *pl
 //
 //go:embed testdata/sql/installation_backup_rehearsal.sql
 var maintenanceBackupRehearsal string
+
+// maintenanceAvailabilityOffer models the operator with two changes, including a zero starting interval.
+// maintenanceAvailabilityOffer моделирует предложение оператора с двумя изменениями, включая нулевой интервал.
+//
+//go:embed testdata/sql/installation_availability_offer.sql
+var maintenanceAvailabilityOffer string
+
+// testInstallationAvailabilityReceipt checks owner scope, the reviewed digest and single execution across retries.
+// testInstallationAvailabilityReceipt проверяет область владельца, отпечаток плана и однократное исполнение при повторах.
+func testInstallationAvailabilityReceipt(t *testing.T, operator *pgx.Conn, service *platformservice.Service, owner value.Principal, project string) {
+	t.Helper()
+	ctx := t.Context()
+	if result, err := operator.Exec(ctx, maintenanceAvailabilityOffer); err != nil || result.RowsAffected() != 1 {
+		t.Fatalf("offer readiness plan: %v", err)
+	}
+	state, err := service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Availability == nil {
+		t.Fatalf("missing readiness plan: %v", err)
+	}
+	offer := state.Maintenance.Availability
+	if offer.Step != "READY" || len(offer.Changes) != 2 || offer.Changes[0].Service != "control-api-gateway" || offer.Changes[0].BeforeSeconds != 0 || offer.Changes[1].Service != "egress-gateway" || offer.Changes[1].BeforeSeconds != 9 || offer.Changes[1].AfterSeconds != 10 {
+		t.Fatal("readiness changes do not match offer")
+	}
+	owner.Permission = "platform.command.maintenance.availability"
+	request := command.Command{Kind: command.RequestInstallationAvailability, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "maintenance-availability-request", ExpectedVersion: &offer.Version}, Payload: command.InstallationAvailabilityInput{PlanSHA256: offer.PlanSHA256}}
+	bad := request
+	bad.Payload = command.InstallationAvailabilityInput{PlanSHA256: strings.Repeat("c", 64)}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("unreviewed readiness plan: %v", err)
+	}
+	for range 2 {
+		bad = request
+		bad.Principal.Permission = "platform.command.maintenance.backup"
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("backup authority allowed preparation: %v", err)
+		}
+		bad = request
+		bad.Principal.ProjectRef = project
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("project authority allowed preparation: %v", err)
+		}
+		receipt, err := service.Execute(ctx, request)
+		if err != nil || receipt.AvailabilityVersion != offer.Version+1 {
+			t.Fatalf("readiness receipt: %v", err)
+		}
+	}
+	bad = request
+	bad.Mutation.IdempotencyKey = "maintenance-availability-duplicate"
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale readiness request: %v", err)
+	}
+	state, err = service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Version != 1 || state.Maintenance.Availability == nil || state.Maintenance.Availability.Step != "REQUESTED" || state.Maintenance.Availability.Version != offer.Version+1 {
+		t.Fatalf("readiness state after replay: %v", err)
+	}
+}

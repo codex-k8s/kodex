@@ -1285,6 +1285,69 @@ func (e AuditEventOutcome) Valid() bool {
 	}
 }
 
+// Defines values for AvailabilityChangeAfterSeconds.
+const (
+	N10 AvailabilityChangeAfterSeconds = 10
+)
+
+// Valid indicates whether the value is a known member of the AvailabilityChangeAfterSeconds enum.
+func (e AvailabilityChangeAfterSeconds) Valid() bool {
+	switch e {
+	case N10:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AvailabilityChangeService.
+const (
+	AvailabilityChangeServiceControlApiGateway  AvailabilityChangeService = "control-api-gateway"
+	AvailabilityChangeServiceControlPlane       AvailabilityChangeService = "control-plane"
+	AvailabilityChangeServiceEgressGateway      AvailabilityChangeService = "egress-gateway"
+	AvailabilityChangeServiceSecretBroker       AvailabilityChangeService = "secret-broker"
+	AvailabilityChangeServiceStaffControlCenter AvailabilityChangeService = "staff-control-center"
+)
+
+// Valid indicates whether the value is a known member of the AvailabilityChangeService enum.
+func (e AvailabilityChangeService) Valid() bool {
+	switch e {
+	case AvailabilityChangeServiceControlApiGateway:
+		return true
+	case AvailabilityChangeServiceControlPlane:
+		return true
+	case AvailabilityChangeServiceEgressGateway:
+		return true
+	case AvailabilityChangeServiceSecretBroker:
+		return true
+	case AvailabilityChangeServiceStaffControlCenter:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AvailabilityChangeStatus.
+const (
+	AvailabilityChangeStatusCHECKING AvailabilityChangeStatus = "CHECKING"
+	AvailabilityChangeStatusPENDING  AvailabilityChangeStatus = "PENDING"
+	AvailabilityChangeStatusVERIFIED AvailabilityChangeStatus = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the AvailabilityChangeStatus enum.
+func (e AvailabilityChangeStatus) Valid() bool {
+	switch e {
+	case AvailabilityChangeStatusCHECKING:
+		return true
+	case AvailabilityChangeStatusPENDING:
+		return true
+	case AvailabilityChangeStatusVERIFIED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BootstrapStatePlatformRole.
 const (
 	BootstrapStatePlatformRoleADMINISTRATOR BootstrapStatePlatformRole = "ADMINISTRATOR"
@@ -2572,6 +2635,57 @@ func (e IncidentState) Valid() bool {
 	case IncidentStateRECOVERING:
 		return true
 	case IncidentStateRESOLVED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationAvailabilityStatusProblem.
+const (
+	InstallationAvailabilityStatusProblemAUTHORITYEXPIRED   InstallationAvailabilityStatusProblem = "AUTHORITY_EXPIRED"
+	InstallationAvailabilityStatusProblemRECEIPTREQUIRED    InstallationAvailabilityStatusProblem = "RECEIPT_REQUIRED"
+	InstallationAvailabilityStatusProblemSERVICEUNAVAILABLE InstallationAvailabilityStatusProblem = "SERVICE_UNAVAILABLE"
+	InstallationAvailabilityStatusProblemTARGETCHANGED      InstallationAvailabilityStatusProblem = "TARGET_CHANGED"
+)
+
+// Valid indicates whether the value is a known member of the InstallationAvailabilityStatusProblem enum.
+func (e InstallationAvailabilityStatusProblem) Valid() bool {
+	switch e {
+	case InstallationAvailabilityStatusProblemAUTHORITYEXPIRED:
+		return true
+	case InstallationAvailabilityStatusProblemRECEIPTREQUIRED:
+		return true
+	case InstallationAvailabilityStatusProblemSERVICEUNAVAILABLE:
+		return true
+	case InstallationAvailabilityStatusProblemTARGETCHANGED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationAvailabilityStatusStep.
+const (
+	InstallationAvailabilityStatusStepAPPLYING  InstallationAvailabilityStatusStep = "APPLYING"
+	InstallationAvailabilityStatusStepFAILED    InstallationAvailabilityStatusStep = "FAILED"
+	InstallationAvailabilityStatusStepREADY     InstallationAvailabilityStatusStep = "READY"
+	InstallationAvailabilityStatusStepREQUESTED InstallationAvailabilityStatusStep = "REQUESTED"
+	InstallationAvailabilityStatusStepSUCCEEDED InstallationAvailabilityStatusStep = "SUCCEEDED"
+)
+
+// Valid indicates whether the value is a known member of the InstallationAvailabilityStatusStep enum.
+func (e InstallationAvailabilityStatusStep) Valid() bool {
+	switch e {
+	case InstallationAvailabilityStatusStepAPPLYING:
+		return true
+	case InstallationAvailabilityStatusStepFAILED:
+		return true
+	case InstallationAvailabilityStatusStepREADY:
+		return true
+	case InstallationAvailabilityStatusStepREQUESTED:
+		return true
+	case InstallationAvailabilityStatusStepSUCCEEDED:
 		return true
 	default:
 		return false
@@ -4836,25 +4950,25 @@ func (e LogicalWorkRunState) Valid() bool {
 
 // Defines values for MaintenanceServiceObservationService.
 const (
-	ControlApiGateway  MaintenanceServiceObservationService = "control-api-gateway"
-	ControlPlane       MaintenanceServiceObservationService = "control-plane"
-	EgressGateway      MaintenanceServiceObservationService = "egress-gateway"
-	SecretBroker       MaintenanceServiceObservationService = "secret-broker"
-	StaffControlCenter MaintenanceServiceObservationService = "staff-control-center"
+	MaintenanceServiceObservationServiceControlApiGateway  MaintenanceServiceObservationService = "control-api-gateway"
+	MaintenanceServiceObservationServiceControlPlane       MaintenanceServiceObservationService = "control-plane"
+	MaintenanceServiceObservationServiceEgressGateway      MaintenanceServiceObservationService = "egress-gateway"
+	MaintenanceServiceObservationServiceSecretBroker       MaintenanceServiceObservationService = "secret-broker"
+	MaintenanceServiceObservationServiceStaffControlCenter MaintenanceServiceObservationService = "staff-control-center"
 )
 
 // Valid indicates whether the value is a known member of the MaintenanceServiceObservationService enum.
 func (e MaintenanceServiceObservationService) Valid() bool {
 	switch e {
-	case ControlApiGateway:
+	case MaintenanceServiceObservationServiceControlApiGateway:
 		return true
-	case ControlPlane:
+	case MaintenanceServiceObservationServiceControlPlane:
 		return true
-	case EgressGateway:
+	case MaintenanceServiceObservationServiceEgressGateway:
 		return true
-	case SecretBroker:
+	case MaintenanceServiceObservationServiceSecretBroker:
 		return true
-	case StaffControlCenter:
+	case MaintenanceServiceObservationServiceStaffControlCenter:
 		return true
 	default:
 		return false
@@ -14625,22 +14739,22 @@ func (e GetProviderAccountParamsUsagePurpose) Valid() bool {
 
 // Defines values for DeclineProviderRouteRegistrationJSONBodyReasonCode.
 const (
-	BUSINESSPOLICY    DeclineProviderRouteRegistrationJSONBodyReasonCode = "BUSINESS_POLICY"
-	DUPLICATEROUTE    DeclineProviderRouteRegistrationJSONBodyReasonCode = "DUPLICATE_ROUTE"
-	NETWORKPOLICY     DeclineProviderRouteRegistrationJSONBodyReasonCode = "NETWORK_POLICY"
-	UNSUPPORTEDMODELS DeclineProviderRouteRegistrationJSONBodyReasonCode = "UNSUPPORTED_MODELS"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeBUSINESSPOLICY    DeclineProviderRouteRegistrationJSONBodyReasonCode = "BUSINESS_POLICY"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeDUPLICATEROUTE    DeclineProviderRouteRegistrationJSONBodyReasonCode = "DUPLICATE_ROUTE"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeNETWORKPOLICY     DeclineProviderRouteRegistrationJSONBodyReasonCode = "NETWORK_POLICY"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeUNSUPPORTEDMODELS DeclineProviderRouteRegistrationJSONBodyReasonCode = "UNSUPPORTED_MODELS"
 )
 
 // Valid indicates whether the value is a known member of the DeclineProviderRouteRegistrationJSONBodyReasonCode enum.
 func (e DeclineProviderRouteRegistrationJSONBodyReasonCode) Valid() bool {
 	switch e {
-	case BUSINESSPOLICY:
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeBUSINESSPOLICY:
 		return true
-	case DUPLICATEROUTE:
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeDUPLICATEROUTE:
 		return true
-	case NETWORKPOLICY:
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeNETWORKPOLICY:
 		return true
-	case UNSUPPORTEDMODELS:
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeUNSUPPORTEDMODELS:
 		return true
 	default:
 		return false
@@ -15621,6 +15735,23 @@ type AuditEvent struct {
 // AuditEventOutcome defines model for AuditEvent.Outcome.
 type AuditEventOutcome string
 
+// AvailabilityChange defines model for AvailabilityChange.
+type AvailabilityChange struct {
+	AfterSeconds  AvailabilityChangeAfterSeconds `json:"afterSeconds"`
+	BeforeSeconds int32                          `json:"beforeSeconds"`
+	Service       AvailabilityChangeService      `json:"service"`
+	Status        AvailabilityChangeStatus       `json:"status"`
+}
+
+// AvailabilityChangeAfterSeconds defines model for AvailabilityChange.AfterSeconds.
+type AvailabilityChangeAfterSeconds int32
+
+// AvailabilityChangeService defines model for AvailabilityChange.Service.
+type AvailabilityChangeService string
+
+// AvailabilityChangeStatus defines model for AvailabilityChange.Status.
+type AvailabilityChangeStatus string
+
 // BootstrapState defines model for BootstrapState.
 type BootstrapState struct {
 	Assistant           SystemAssistant                 `json:"assistant"`
@@ -16568,6 +16699,23 @@ type IncidentSeverity string
 
 // IncidentState defines model for Incident.State.
 type IncidentState string
+
+// InstallationAvailabilityStatus defines model for InstallationAvailabilityStatus.
+type InstallationAvailabilityStatus struct {
+	Changes      []AvailabilityChange                   `json:"changes"`
+	OfferedUntil Timestamp                              `json:"offeredUntil"`
+	PlanSha256   string                                 `json:"planSha256"`
+	Problem      *InstallationAvailabilityStatusProblem `json:"problem,omitempty"`
+	Step         InstallationAvailabilityStatusStep     `json:"step"`
+	UpdatedAt    Timestamp                              `json:"updatedAt"`
+	Version      int64                                  `json:"version"`
+}
+
+// InstallationAvailabilityStatusProblem defines model for InstallationAvailabilityStatus.Problem.
+type InstallationAvailabilityStatusProblem string
+
+// InstallationAvailabilityStatusStep defines model for InstallationAvailabilityStatus.Step.
+type InstallationAvailabilityStatusStep string
 
 // InstallationBackupStatus defines model for InstallationBackupStatus.
 type InstallationBackupStatus struct {
@@ -18029,9 +18177,10 @@ type MaintenanceServiceObservationStatus string
 
 // MaintenanceState defines model for MaintenanceState.
 type MaintenanceState struct {
-	ActiveRuns *int64                    `json:"activeRuns,omitempty"`
-	Backup     *InstallationBackupStatus `json:"backup,omitempty"`
-	ChangedAt  Timestamp                 `json:"changedAt"`
+	ActiveRuns   *int64                          `json:"activeRuns,omitempty"`
+	Availability *InstallationAvailabilityStatus `json:"availability,omitempty"`
+	Backup       *InstallationBackupStatus       `json:"backup,omitempty"`
+	ChangedAt    Timestamp                       `json:"changedAt"`
 
 	// ChannelFingerprint Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
 	ChannelFingerprint *string                          `json:"channelFingerprint,omitempty"`
@@ -20123,6 +20272,11 @@ type RepositoryBundlePublicationFailureCode string
 
 // RepositoryBundlePublicationState defines model for RepositoryBundlePublication.State.
 type RepositoryBundlePublicationState string
+
+// RequestInstallationAvailabilityRequest defines model for RequestInstallationAvailabilityRequest.
+type RequestInstallationAvailabilityRequest struct {
+	PlanSha256 string `json:"planSha256"`
+}
 
 // RequestInstallationBackupRequest defines model for RequestInstallationBackupRequest.
 type RequestInstallationBackupRequest struct {
@@ -23445,6 +23599,13 @@ type SetArtifactScanningParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 }
 
+// RequestInstallationAvailabilityParams defines parameters for RequestInstallationAvailability.
+type RequestInstallationAvailabilityParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+}
+
 // RequestInstallationBackupParams defines parameters for RequestInstallationBackup.
 type RequestInstallationBackupParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
@@ -26326,6 +26487,9 @@ type CreateAccessRoleVersionJSONRequestBody = AccessRoleInput
 // SetArtifactScanningJSONRequestBody defines body for SetArtifactScanning for application/json ContentType.
 type SetArtifactScanningJSONRequestBody = SetArtifactScanningRequest
 
+// RequestInstallationAvailabilityJSONRequestBody defines body for RequestInstallationAvailability for application/json ContentType.
+type RequestInstallationAvailabilityJSONRequestBody = RequestInstallationAvailabilityRequest
+
 // RequestInstallationBackupJSONRequestBody defines body for RequestInstallationBackup for application/json ContentType.
 type RequestInstallationBackupJSONRequestBody = RequestInstallationBackupRequest
 
@@ -28459,6 +28623,9 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/administration/artifact-scanning)
 	SetArtifactScanning(w http.ResponseWriter, r *http.Request, params SetArtifactScanningParams)
+
+	// (POST /api/v1/administration/availability)
+	RequestInstallationAvailability(w http.ResponseWriter, r *http.Request, params RequestInstallationAvailabilityParams)
 
 	// (POST /api/v1/administration/backups)
 	RequestInstallationBackup(w http.ResponseWriter, r *http.Request, params RequestInstallationBackupParams)
@@ -30848,6 +31015,103 @@ func (siw *ServerInterfaceWrapper) SetArtifactScanning(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetArtifactScanning(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestInstallationAvailability operation middleware
+func (siw *ServerInterfaceWrapper) RequestInstallationAvailability(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RequestInstallationAvailabilityParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestInstallationAvailability(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -66328,6 +66592,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.CreateAccessRoleVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/subjects", wrapper.ListAccessSubjects)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/artifact-scanning", wrapper.SetArtifactScanning)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/availability", wrapper.RequestInstallationAvailability)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/backups", wrapper.RequestInstallationBackup)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/file-limits", wrapper.SetFileLimits)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/maintenance", wrapper.SetMaintenanceMode)

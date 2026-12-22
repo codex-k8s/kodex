@@ -24,9 +24,9 @@ var queryInstallationBackupStatus string
 //go:embed sql/installation_backup_request.sql
 var queryInstallationBackupRequest string
 
-// installationBackupOwner restricts maintenance administration further to the actual installation claimant.
-// installationBackupOwner дополнительно ограничивает права администрирования фактическим владельцем установки.
-func installationBackupOwner(ctx context.Context, tx pgx.Tx, current scope) (bool, error) {
+// installationOperationOwner restricts maintenance administration further to the actual installation claimant.
+// installationOperationOwner дополнительно ограничивает права администрирования фактическим владельцем установки.
+func installationOperationOwner(ctx context.Context, tx pgx.Tx, current scope) (bool, error) {
 	if current.role != "OWNER" || current.authorityProjectID != "" {
 		return false, nil
 	}
@@ -37,15 +37,11 @@ func installationBackupOwner(ctx context.Context, tx pgx.Tx, current scope) (boo
 	return allowed, nil
 }
 
-// readInstallationBackup hides even the presence of the operator from other administrators.
-// readInstallationBackup скрывает от остальных администраторов даже наличие исполнителя.
+// readInstallationBackup reads the offer after installation ownership has been verified.
+// readInstallationBackup читает предложение после проверки владения установкой.
 func readInstallationBackup(ctx context.Context, tx pgx.Tx, current scope) (*platformrepo.InstallationBackupStatus, error) {
-	allowed, err := installationBackupOwner(ctx, tx, current)
-	if !allowed || err != nil {
-		return nil, err
-	}
 	var item platformrepo.InstallationBackupStatus
-	err = tx.QueryRow(ctx, queryInstallationBackupStatus, current.organizationID).Scan(&item.Version, &item.TargetSHA256, &item.Step, &item.OfferedUntil, &item.UpdatedAt, &item.Action, &item.Problem, &item.ArchiveSHA256, &item.ArchiveBytes, &item.RehearsalUntil)
+	err := tx.QueryRow(ctx, queryInstallationBackupStatus, current.organizationID).Scan(&item.Version, &item.TargetSHA256, &item.Step, &item.OfferedUntil, &item.UpdatedAt, &item.Action, &item.Problem, &item.ArchiveSHA256, &item.ArchiveBytes, &item.RehearsalUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -55,17 +51,17 @@ func readInstallationBackup(ctx context.Context, tx pgx.Tx, current scope) (*pla
 	return &item, nil
 }
 
-// authorizeInstallationBackup checks the live owner before replaying a receipt or issuing a new request.
-// authorizeInstallationBackup проверяет действующего владельца до повтора квитанции и выдачи новой заявки.
-func (repository *Repository) authorizeInstallationBackup(ctx context.Context, tx pgx.Tx, current scope, input command.Command) error {
-	if input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != "platform.command.maintenance.backup" {
+// authorizeInstallationOperation checks the live owner before replaying a receipt or issuing a new request.
+// authorizeInstallationOperation проверяет действующего владельца до повтора квитанции и выдачи новой заявки.
+func (repository *Repository) authorizeInstallationOperation(ctx context.Context, tx pgx.Tx, current scope, input command.Command, permission string) error {
+	if input.Principal.CallerWorkload != "control-api-gateway" || input.Principal.Permission != permission {
 		return errs.ErrForbidden
 	}
 	expires, err := repository.maintenanceAuthority(ctx, tx, current)
 	if err != nil {
 		return err
 	}
-	allowed, err := installationBackupOwner(ctx, tx, current)
+	allowed, err := installationOperationOwner(ctx, tx, current)
 	if err != nil {
 		return err
 	}

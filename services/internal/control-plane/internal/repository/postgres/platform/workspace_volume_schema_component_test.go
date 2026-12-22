@@ -77,6 +77,16 @@ const providerRouteDecisionFixtureVersion int64 = 20261222000200
 //go:embed testdata/provider_route_decisions_catalog.json
 var providerRouteDecisionCatalogJSON []byte
 
+// availabilityFixtureVersion pins the migration for confirming service readiness changes.
+// availabilityFixtureVersion закрепляет миграцию подтверждения плана готовности служб.
+const availabilityFixtureVersion int64 = 20261222000600
+
+// availabilityCatalogJSON records both qualified catalogs and the ordered migration history.
+// availabilityCatalogJSON хранит проверенные каталоги обоих профилей и историю миграций.
+//
+//go:embed testdata/installation_availability_catalog.json
+var availabilityCatalogJSON []byte
+
 // backupRehearsalFixtureVersion pins the migration for testing the last confirmed archive.
 // backupRehearsalFixtureVersion закрепляет миграцию проверки последней подтверждённой копии.
 const backupRehearsalFixtureVersion int64 = 20261222000500
@@ -230,6 +240,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = resultPurgeCatalogPinJSON
 	case privateChatFixtureVersion:
 		raw = privateChatCatalogPinJSON
+	case availabilityFixtureVersion:
+		raw = availabilityCatalogJSON
 	case backupRehearsalFixtureVersion:
 		raw = backupRehearsalCatalogJSON
 	case skillFileVisibilityFixtureVersion:
@@ -268,7 +280,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
-		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion
+		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

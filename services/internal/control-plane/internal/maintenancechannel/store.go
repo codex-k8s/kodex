@@ -100,7 +100,7 @@ func managed(d *apps.Deployment) bool {
 				return false
 			}
 		case "config":
-			if v.ConfigMap == nil || v.ConfigMap.Name != "control-maintenance-config-v2" {
+			if v.ConfigMap == nil || v.ConfigMap.Name != "control-maintenance-config-v3" {
 				return false
 			}
 		case "gateway-ca":

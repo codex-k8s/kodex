@@ -37,6 +37,11 @@ const restoreCommand = "restore-db"
             self.assertEqual(surface(f"tools/install/{name}.py", 'ACTIONS = {"inspect": "Проверка", "apply": "Применить"}'),
                              (["apply", "inspect"], []))
 
+    def test_independent_operator_actions(self):
+        source = 'ACTIONS = {"copies-start": "Начать"}\nREADINESS = {"readiness-stop": "Остановить"}'
+        self.assertEqual(surface("tools/install/maintenance_backup_service.py", source)[0],
+                         ["copies-start", "readiness-stop"])
+
     def test_release_phase_lists_and_adjacent_literals(self):
         modes, flags = surface("release.mjs", """
 const phase=args.shift();
@@ -51,6 +56,7 @@ if (args[0] !== "resume") fail('unknown');
     def test_policy_substeps(self):
         modes, _ = surface("tools/install/portable_policy.py", """
 ACTIONS = {"policy-plan": "План"}
+PROFILES = {}
 STEPS = {"close": "Закрыть", "isolate": "Изолировать", "project": "Сменить"}
 """)
         self.assertEqual(modes, ["close", "isolate", "policy-plan", "project"])
@@ -62,6 +68,6 @@ STEPS = {"close": "Закрыть", "isolate": "Изолировать", "projec
         self.assertEqual(surface("frontend/package.json", package), (["test:all"], ["--quiet"]))
 
     def test_policy_profiles(self):
-        source = 'ACTIONS = {"policy-plan": "План"}\nPROFILES = {"INSTALLATION_BACKUP_127_128": "127 → 128"}'
+        source = 'ACTIONS = {"policy-plan": "План"}\nSTEPS = {}\nPROFILES = {"INSTALLATION_BACKUP_127_128": "127 → 128"}'
         self.assertEqual(surface("tools/install/portable_policy.py", source)[0],
                          ["INSTALLATION_BACKUP_127_128", "policy-plan"])

@@ -90,7 +90,7 @@ def preview(plan):
     return Review(sha, '\n'.join(lines), changes)
 
 
-def apply(state, plan, directory, review):
+def apply(state, plan, directory, review, *, progress=None):
     """После потери ответа читает состояние. Повтор возможен только из нового предпросмотра."""
     wizard.require(review == preview(plan) and review.changes, 'AVAILABILITY_TARGET_CHANGED')
     path = directory / ('availability-' + review.digest + '-' + str(time.time_ns()) + '.json')
@@ -127,6 +127,8 @@ def apply(state, plan, directory, review):
             rollout.seal(candidate) == service['expected'] and candidate['metadata']['uid'] == service['uid'],
             'AVAILABILITY_TARGET_CHANGED',
         )
+        if progress:
+            progress(name, False)
         receipt['intent'] = name
         wizard.write_json(path, receipt, replace=True)
         try:
@@ -148,9 +150,24 @@ def apply(state, plan, directory, review):
             if attempt == 15:
                 raise wizard.Rejected('AVAILABILITY_UNCONFIRMED')
             time.sleep(1)
+        if progress:
+            progress(name, True)
         receipt['observed'].append(name)
         receipt['intent'] = None
         wizard.write_json(path, receipt, replace=True)
+
+
+def verified(plan, actual):
+    """Проверяет ровно одно новое поколение для каждого изменения, без смены других параметров."""
+    return (
+        all(plan[k] == actual[k] for k in plan if k != 'services')
+        and len(plan['services']) == len(actual['services'])
+        and all(
+            a['uid'] == b['uid'] and a['name'] == b['name'] and a['expected'] == b['original']
+            and b['generation'] == a['generation'] + int(a['before'] != a['after'])
+            for a, b in zip(plan['services'], actual['services'], strict=True)
+        )
+    )
 
 
 def execute(action, fields, review):
@@ -165,13 +182,6 @@ def execute(action, fields, review):
         if action == 'availability-apply':
             apply(state, plan, base, review)
             actual = snapshot(state, binding)
-            wizard.require(
-                all(plan[k] == actual[k] for k in plan if k != 'services')
-                and all(
-                    a['uid'] == b['uid'] and a['expected'] == b['original']
-                    for a, b in zip(plan['services'], actual['services'], strict=True)
-                ),
-                'AVAILABILITY_UNCONFIRMED',
-            )
+            wizard.require(verified(plan, actual), 'AVAILABILITY_UNCONFIRMED')
             plan = actual
         return preview(plan)

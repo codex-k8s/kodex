@@ -1575,3 +1575,131 @@ test("обслуживание из текущей вкладки переход
   expect(reads).toBe(previous);
   expect(writes).toBe(3);
 });
+
+test("готовность служб требует подтверждения неизменного плана и сверяет потерянный ответ", async ({
+  page,
+}) => {
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  const now = new Date().toISOString();
+  let granted = false;
+  let version = 1;
+  let writes = 0;
+  let phase = "READY";
+  const digest = "a".repeat(64);
+  const admin = "**/api/v1/administration";
+  await page.route(admin, (route) =>
+    route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: now,
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: false,
+          activeRuns: 0,
+          queuedRuns: 0,
+          version: 9,
+          changedAt: now,
+          services: [
+            "control-api-gateway",
+            "control-plane",
+            "secret-broker",
+            "egress-gateway",
+            "staff-control-center",
+          ].map((service, index) => {
+            const change = index === 0 && phase !== "SUCCEEDED";
+            return {
+              service,
+              status: change ? "INTERVAL" : "READY",
+              desired: 2,
+              available: 2,
+              minReadySeconds: change ? 0 : 10,
+            };
+          }),
+          availability: granted
+            ? {
+                version,
+                step: phase,
+                updatedAt: now,
+                offeredUntil: new Date(Date.now() + 90000).toISOString(),
+                planSha256: digest,
+                changes: [
+                  {
+                    service: "control-api-gateway",
+                    beforeSeconds: 0,
+                    afterSeconds: 10,
+                    status: phase === "SUCCEEDED" ? "VERIFIED" : "PENDING",
+                  },
+                ],
+              }
+            : undefined,
+        },
+      },
+    }),
+  );
+  await page.route(admin + "/availability", (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({ planSha256: digest });
+    expect(route.request().headers()["if-match"]).toBe('"2"');
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
+    writes++;
+    version++;
+    phase = "REQUESTED";
+    return route.abort("connectionreset");
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel");
+  const services = panel.locator(".services");
+  const action = "Применить план готовности";
+  const apply = services.getByRole("button", { name: action });
+  await services.locator("summary").click();
+  await expect(services).toContainText("Требуется не менее 10 с");
+  await expect(apply).toHaveCount(0);
+  granted = true;
+  const refresh = panel.getByRole("button", { name: "Проверить состояние" });
+  await refresh.click();
+  await apply.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Шлюз API · 0 → 10 с");
+  await expect(dialog).toContainText(digest);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await apply.click();
+  await expect(dialog).toBeVisible();
+  version = 2;
+  await dialog.getByRole("button", { name: action }).click();
+  await expect(services).toContainText("Проверьте план ещё раз");
+  expect(writes).toBe(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await apply.click();
+  await expect(dialog).toContainText(digest);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await dialog.getByRole("button", { name: action }).click();
+  await expect(services).toContainText("Ожидаем исполнителя установки");
+  await expect(apply).toHaveCount(0);
+  await page.reload();
+  await services.locator("summary").click();
+  await expect(services).toContainText("Ожидаем исполнителя установки");
+  version++;
+  phase = "SUCCEEDED";
+  await refresh.click();
+  await expect(services).toContainText("Настройки готовности подтверждены");
+  await expect(services).toContainText("5 из 5");
+  granted = false;
+  await refresh.click();
+  await expect(services.locator(".preparation")).toHaveCount(0);
+  expect(writes).toBe(1);
+});

@@ -343,6 +343,7 @@ service PlatformCommandService {
   rpc RejectManagedConfigurationGitWriteBack(RejectManagedConfigurationGitWriteBackRequest) returns (RejectManagedConfigurationGitWriteBackResponse);
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
+  rpc RequestInstallationAvailability(RequestInstallationAvailabilityRequest) returns (RequestInstallationAvailabilityResponse);
   rpc RequestInstallationBackup(RequestInstallationBackupRequest) returns (RequestInstallationBackupResponse);
   rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
   rpc SetSearchService(SetSearchServiceRequest) returns (SetSearchServiceResponse);
@@ -10952,6 +10953,36 @@ message UpdateBrandingResponse {
   int64 version = 1;
 }
 
+// RequestInstallationAvailabilityRequest подтверждает неизменяемый план для пяти служб.
+message RequestInstallationAvailabilityRequest {
+  MutationContext mutation = 1;
+  string plan_sha256 = 2;
+}
+
+// RequestInstallationAvailabilityResponse подтверждает только сохранение заявки.
+message RequestInstallationAvailabilityResponse {
+  int64 version = 1;
+}
+
+// InstallationAvailabilityStatus показывает только проверяемые изменения и состояние исполнения.
+message InstallationAvailabilityStatus {
+  int64 version = 1;
+  string plan_sha256 = 2;
+  string step = 3;
+  google.protobuf.Timestamp offered_until = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  optional string problem = 6;
+  repeated AvailabilityChange changes = 7;
+}
+
+// AvailabilityChange содержит интервал до изменения и результат сверки одной службы.
+message AvailabilityChange {
+  string service = 1;
+  optional int32 before_seconds = 2;
+  int32 after_seconds = 3;
+  string status = 4;
+}
+
 // RequestInstallationBackupRequest закрепляет действие и предложение исполнителя установки.
 message RequestInstallationBackupRequest {
   MutationContext mutation = 1;
@@ -11001,6 +11032,7 @@ message MaintenanceState {
   optional string channel_state = 6;
   optional string channel_fingerprint = 7;
   repeated MaintenanceServiceObservation services = 8;
+  InstallationAvailabilityStatus availability = 10;
   InstallationBackupStatus backup = 9;
 }
 

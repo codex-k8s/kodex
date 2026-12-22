@@ -85,7 +85,7 @@ func TestProjection(t *testing.T) {
 		case "window", "config":
 			v.ConfigMap = &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: name + "-" + k}}
 			if k == "config" {
-				v.ConfigMap.Name += "-v2"
+				v.ConfigMap.Name += "-v3"
 			}
 		case "gateway-ca":
 			v.Secret = &core.SecretVolumeSource{SecretName: "control-api-gateway-public-tls-material", Items: []core.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}}}
@@ -97,6 +97,15 @@ func TestProjection(t *testing.T) {
 		pod.Volumes = append(pod.Volumes, v)
 	}
 	pod.Containers = []core.Container{c}
+	previous := d.DeepCopy()
+	for _, v := range previous.Spec.Template.Spec.Volumes {
+		if v.Name == "config" {
+			v.ConfigMap.Name = "control-maintenance-config-v2"
+		}
+	}
+	if managed(previous) {
+		t.Fatal("obsolete maintenance configuration was accepted")
+	}
 	unsafe := d.DeepCopy()
 	for _, v := range unsafe.Spec.Template.Spec.Volumes {
 		if v.Name == "gateway-ca" {

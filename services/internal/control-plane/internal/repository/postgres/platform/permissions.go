@@ -30,7 +30,10 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 		return repository.authorizeProviderRouteRegistration(ctx, tx, current, input)
 	}
 	if input.Kind == command.RequestInstallationBackup {
-		return repository.authorizeInstallationBackup(ctx, tx, current, input)
+		return repository.authorizeInstallationOperation(ctx, tx, current, input, "platform.command.maintenance.backup")
+	}
+	if input.Kind == command.RequestInstallationAvailability {
+		return repository.authorizeInstallationOperation(ctx, tx, current, input, "platform.command.maintenance.availability")
 	}
 	if input.Kind == command.SetMaintenanceMode {
 		return repository.authorizeMaintenanceChange(ctx, tx, current, input)

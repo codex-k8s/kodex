@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 
+import maintenance_availability_queue as availability
 import maintenance_backup as worker
 import maintenance_backup_queue as queue
 import portable_wizard as wizard
@@ -21,13 +22,20 @@ ACTIONS = {
 }
 
 
-def target(fields):
+READINESS = {
+    'readiness-start': 'Подключить к Control Center',
+    'readiness-status': 'Проверить подключение',
+    'readiness-stop': 'Отключить',
+}
+
+
+def target(fields, *, prepare=False):
     """Фиксирует источник и место назначения вне управления браузером."""
     wizard.require(fields['context'] == 'k3d-kodex', 'BACKUP_LOCAL_CONTEXT_REQUIRED')
     base = wizard.path_of(fields['state'])
     wizard.private_directory(base)
     wizard.require(base.resolve() == base, worker.INVALID)
-    folder = base / 'control-plane-backups'
+    folder = base / ('control-plane-readiness' if prepare else 'control-plane-backups')
     folder.mkdir(mode=0o700, exist_ok=True)
     wizard.private_directory(folder)
     return folder, dict(state=str(folder), context=fields['context'], kubeconfig=fields['kubeconfig'])
@@ -49,15 +57,19 @@ def backup_node(path=None):
 
 
 def service(action, fields):
-    wizard.require(action in ACTIONS, 'UNKNOWN_OPERATION')
-    folder, config = target(fields)
-    unit = 'kodex-installation-backup-' + wizard.checksum(str(folder).encode())[:24] + '.service'
+    wizard.require(action in ACTIONS or action in READINESS, 'UNKNOWN_OPERATION')
+    prepare = action in READINESS
+    folder, config = target(fields, prepare=prepare)
+    prefix = 'kodex-installation-readiness-' if prepare else 'kodex-installation-backup-'
+    unit = prefix + wizard.checksum(str(folder).encode())[:24] + '.service'
     control = ['systemctl', '--user']
-    if action == 'copies-stop':
+    if action.endswith('-stop'):
         result = command([*control, 'stop', unit])
         wizard.require(result.returncode == 0, 'BACKUP_SERVICE_UNKNOWN')
+        if prepare:
+            return 'Подготовка служб отключена. Журнал сохранён.'
         return 'Приём заявок остановлен. Архивы сохранены.'
-    if action == 'copies-status':
+    if action.endswith('-status'):
         status = command([*control, 'is-active', unit])
         if status.returncode in (3, 4):
             return 'Исполнитель выключен.'
@@ -67,11 +79,16 @@ def service(action, fields):
             if record.get('ready') and 0 <= time.time() - record['updated'] < 120:
                 return 'Подключено. Откройте раздел «Администрирование» в Control Center.'
         return 'Служба запущена. Проверьте состояние заявки в Control Center.'
-    node = backup_node()
     source = command(['git', '-C', str(wizard.ROOT), 'rev-parse', 'HEAD']).stdout.decode().strip()
     rollout.source_identity(source)
-    with wizard.sealed_connection(config) as (pinned, _):
-        identity = worker.offer(pinned)
+    with wizard.sealed_connection(config) as (pinned, connection):
+        if prepare:
+            state = rollout.State(pinned['context'], pinned['kubeconfig'])
+            identity = availability.target(state, connection, folder, rollout.postgres_binding(state))
+            options = ['--availability']
+        else:
+            identity = worker.offer(pinned)
+            options = ['--node', backup_node()]
     result = command(
         [
             'systemd-run',
@@ -90,8 +107,7 @@ def service(action, fields):
             sys.executable,
             '-B',
             str(Path(__file__).resolve()),
-            '--node',
-            node,
+            *options,
             '--source-sha',
             source,
             '--kubeconfig',
@@ -112,21 +128,27 @@ def serve(args):
     config = dict(state=args.state_directory, context='k3d-kodex', kubeconfig=args.kubeconfig)
     folder = wizard.path_of(config['state'])
     wizard.private_directory(folder)
-    with wizard.sealed_connection(config) as (pinned, _):
+    with wizard.sealed_connection(config) as (pinned, connection):
         state = rollout.State(pinned['context'], pinned['kubeconfig'])
-        wizard.require(worker.offer(pinned) == args.target, worker.INVALID)
-        pinned['backup_node'] = backup_node(args.node)
         binding = rollout.postgres_binding(state)
+        if args.availability:
+            wizard.require(availability.target(state, connection, folder, binding) == args.target, availability.INVALID)
+        else:
+            wizard.require(worker.offer(pinned) == args.target, worker.INVALID)
+            pinned['backup_node'] = backup_node(args.node)
         while True:
             try:
-                wizard.require(os.access(pinned['backup_node'], os.X_OK), 'BACKUP_NODE_REQUIRED')
                 current = rollout.postgres_binding(state)
                 wizard.require(
                     current['backend'] == binding['backend']
                     and current['statefulSetUID'] == binding['statefulSetUID'],
                     worker.INVALID,
                 )
-                queue.cycle(state, pinned, args.target, current)
+                if args.availability:
+                    availability.cycle(state, connection, folder, args.target, current)
+                else:
+                    wizard.require(os.access(pinned['backup_node'], os.X_OK), 'BACKUP_NODE_REQUIRED')
+                    queue.cycle(state, pinned, args.target, current)
                 ready = True
             except (
                 OSError,
@@ -144,9 +166,12 @@ def serve(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    for flag in ('--kubeconfig', '--state-directory', '--target', '--source-sha', '--node'):
+    task = parser.add_mutually_exclusive_group(required=True)
+    task.add_argument('--node')
+    task.add_argument('--availability', action='store_true')
+    for flag in ('--kubeconfig', '--state-directory', '--target', '--source-sha'):
         parser.add_argument(flag, required=True)
     try:
         serve(parser.parse_args())
     except Exception:
-        sys.exit('Backup service failed to start')
+        sys.exit('Maintenance service failed to start')

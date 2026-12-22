@@ -16,6 +16,7 @@ PROFILES = {
     'SEARCH_AND_ROUTE_DECISIONS_125_127': '125 → 127 · Поиск и маршруты',
     'PROVIDER_ROUTE_DECISION_126_127': '126 → 127 · Маршруты',
     'ROUTES_AND_BACKUP_126_128': '126 → 128 · Маршруты и копия базы',
+    'INSTALLATION_AVAILABILITY_128_129': '128 → 129 · Готовность служб',
     'INSTALLATION_BACKUP_127_128': '127 → 128 · Копия базы',
 }
 STEPS = {
@@ -114,7 +115,8 @@ def bind(target, root, config, connection, profile):
         and not invoke(['git', 'status', '--porcelain', '--untracked-files=no']),
         INVALID,
     )
-    directory = root / ('rpc-128' if profile.endswith('_128') else 'rpc-127')
+    wizard.require(profile in PROFILES, INVALID)
+    directory = root / ('rpc-' + profile.rsplit('_', 1)[1])
     directory.mkdir(mode=0o700, exist_ok=True)
     wizard.private_directory(directory)
     stamp = dict(
@@ -205,6 +207,7 @@ class Transition:
                     'PROVIDER_ROUTE_DECISION_126_127': 'ROUTE-DECISION',
                     'ROUTES_AND_BACKUP_126_128': 'ROUTES-AND-BACKUP',
                     'INSTALLATION_BACKUP_127_128': 'BACKUP',
+                    'INSTALLATION_AVAILABILITY_128_129': 'AVAILABILITY',
                 }[self.profile]
                 args += ['--confirm', 'APPLY-' + code + ('-AUTHORITY' if tool == ROTATION else '-PROJECTION')]
         return list(map(str, args))

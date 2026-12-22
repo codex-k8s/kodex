@@ -221,6 +221,15 @@ def main():
         health_buttons[action] = button
         button.grid(row=2, column=index, padx=4, pady=8, sticky="ew")
 
+    ttk.Label(readiness, text=(
+        "Подключение для k3d-kodex. После подключения владелец подтверждает план "
+        "в Control Center. Доступ к копиям базы настраивается отдельно."
+    ), wraplength=610, justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=8)
+    for index, (action, label) in enumerate(copies_service.READINESS.items()):
+        button = ttk.Button(readiness, text=label, command=lambda key=action: run(key))
+        health_buttons[action] = button
+        button.grid(row=4+index//2, column=index%2, padx=4, pady=8, sticky="ew")
+
     copies = tab("Копия базы")
     ttk.Label(copies, text="Локальная копия Control Plane перед миграцией", font="TkHeadingFont").grid(
         row=0, column=0, columnspan=3, sticky="w", pady=6)
@@ -324,6 +333,13 @@ def main():
             "Настроить ожидание готовности", availability_review.summary +
             "\nИзменится только время ожидания. При прерывании снова проверьте службы.", default="cancel")):
             return
+        if action in copies_service.READINESS and action != "readiness-status":
+            impact = ("Владелец сможет подтвердить увеличение времени устойчивой готовности служб до 10 секунд. "
+                      "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="readiness-start" else (
+                      "Новые заявки обрабатываться не будут. Дождитесь завершения изменений.")
+            if not messagebox.askokcancel(copies_service.READINESS[action],
+                    f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
+                return
         if action in copies_service.ACTIONS and action != "copies-status":
             impact = ("Владелец установки сможет создавать копии и проверять восстановление из Control Center. "
                       "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="copies-start" else (
@@ -358,7 +374,7 @@ def main():
                     value = backup.execute(action,fields,backup_review)
                 elif action in availability.ACTIONS:
                     value = availability.execute(action, fields, availability_review)
-                elif action in copies_service.ACTIONS:
+                elif action in copies_service.ACTIONS or action in copies_service.READINESS:
                     value = copies_service.service(action,fields)
                 elif action in routes.ACTIONS:
                     value = routes.service(action, fields)
@@ -405,7 +421,7 @@ def main():
         def poll():
             nonlocal reviewed, busy, availability_review, backup_review, policy_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS|copies_service.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
@@ -432,8 +448,8 @@ def main():
                                                       else "Все службы готовы. Изменения не требуются."))
                 toggle()
                 return
-            if action in routes.ACTIONS or action in copies_service.ACTIONS:
-                status.set((routes.ACTIONS|copies_service.ACTIONS)[action]+" · "+str(value))
+            if action in routes.ACTIONS or action in copies_service.ACTIONS or action in copies_service.READINESS:
+                status.set((routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS)[action]+" · "+str(value))
                 toggle()
                 return
             if not ok:

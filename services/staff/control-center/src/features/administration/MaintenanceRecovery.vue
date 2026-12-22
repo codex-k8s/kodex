@@ -21,11 +21,13 @@ import {
 } from "@/shared/ui/confirmation";
 import { backupPlan } from "./backup-plan";
 import MaintenanceBackup from "./MaintenanceBackup.vue";
+import MaintenancePreparation from "./MaintenancePreparation.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 
 const props = defineProps<{ expected: string; verifiedAt: Date }>();
 const { t } = useI18n();
 const platform = usePlatformStore();
+const preparing = ref(false);
 const snapshot = shallowRef<MaintenanceState>();
 const observed = ref<Date>();
 const servicesOpen = ref(false);
@@ -121,7 +123,7 @@ async function createBackup(
   action: RequestInstallationBackupRequest["action"],
 ) {
   const original = snapshot.value;
-  if (busy.value || !original?.backup) return;
+  if (busy.value || preparing.value || !original?.backup) return;
   const plan = backupPlan(original.backup, action, t);
   function matches(current?: MaintenanceState) {
     return (
@@ -196,7 +198,7 @@ async function createBackup(
       v-if="snapshot.backup"
       :value="snapshot.backup"
       :open="backupOpen"
-      :busy="busy"
+      :busy="busy || preparing"
       @observe="backupOpen = $event"
       @request="createBackup"
     />
@@ -206,7 +208,16 @@ async function createBackup(
       :observed="observed"
       :open="servicesOpen"
       @observe="servicesOpen = $event"
-    />
+    >
+      <MaintenancePreparation
+        v-if="servicesOpen && snapshot.availability"
+        :state="snapshot"
+        :busy="busy"
+        separate
+        :refresh="() => observe(true)"
+        @lock="preparing = $event"
+      />
+    </MaintenanceServices>
   </section>
 </template>
 

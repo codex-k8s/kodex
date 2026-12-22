@@ -116,3 +116,53 @@ class AvailabilityTest(unittest.TestCase):
         self.live['spec']['strategy']['rollingUpdate']['maxUnavailable'] = 1
         with self.assertRaisesRegex(monitor.rollout.Rejected, 'STRATEGY_REQUIRED'):
             monitor.describe(self.live, monitor.COMPONENTS[0])
+
+    def test_owner_plan(self):
+        import maintenance_availability_queue as queue
+
+        self.plan['services'].extend(
+            dict(name=name, replicas=2, before=12, after=12, uid=name, original='same', expected='same', generation=1)
+            for name in monitor.COMPONENTS[1:]
+        )
+        self.review = monitor.preview(self.plan)
+        offer = dict(operation='1'*64, version=2, verified=0, step='REQUESTED', checking=False, expired=False,
+                     intervals=queue.intervals(self.plan), plan=self.review.digest)
+        calls = []
+
+        def snapshot(*_):
+            result = deepcopy(self.plan)
+            result['services'][0] = monitor.describe(self.live, monitor.COMPONENTS[0])
+            return result
+
+        def run(template, **args):
+            self.assertEqual(template, queue.TRANSITION)
+            calls.append((args['version'], args['verified'], args['checking']))
+            return dict(changed=True)
+
+        with patch.object(monitor, 'snapshot', snapshot):
+            expired = offer | dict(expired=True)
+            queue.process(self, {}, self.directory, run, expired)
+            self.assertEqual(expired['step'], 'FAILED')
+            other = offer | dict(plan='2'*64)
+            queue.process(self, {}, self.directory, run, other)
+            self.assertEqual(other['step'], 'FAILED')
+            denied = dict(offer)
+            queue.process(self, {}, self.directory, lambda _, **kw: dict(changed=kw['checking'] != 'true'), denied)
+            self.assertEqual(denied['step'], 'FAILED')
+            self.assertEqual(self.writes, 0)
+            calls.clear()
+            request = dict(offer)
+            queue.process(self, {}, self.directory, run, request)
+            self.assertEqual(request['step'], 'SUCCEEDED')
+            self.assertEqual(calls, [(2, 0, 'false'), (3, 0, 'true'), (4, 1, 'false'), (5, 1, 'false')])
+            self.assertEqual(self.writes, 1)
+            # Утерян ответ после изменения. Наблюдаем без второго patch.
+            pending = offer | dict(step='APPLYING', version=4, checking=True)
+            queue.process(self, {}, self.directory, run, pending)
+            self.assertEqual(pending['step'], 'SUCCEEDED')
+            self.live['metadata']['generation'] += 1
+            self.live['status']['observedGeneration'] += 1
+            pending = offer | dict(step='APPLYING', version=4, checking=True)
+            queue.process(self, {}, self.directory, run, pending)
+            self.assertEqual(pending['step'], 'FAILED')
+            self.assertEqual(self.writes, 1)

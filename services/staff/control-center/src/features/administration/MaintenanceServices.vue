@@ -84,6 +84,7 @@ const ready = computed(
         />
       </li>
     </ul>
+    <slot />
   </details>
 </template>
 <style scoped>

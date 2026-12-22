@@ -367,6 +367,9 @@ func exposesActorActions(workload string) bool {
 // существующей транзакции, сохраняя nominal payload checks и отклоняя неизвестные kinds как
 // Invalid; не создаёт generic lifecycle mutation либо commit.
 func (repository *Repository) applyCommand(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
+	if input.Kind == command.RequestInstallationAvailability {
+		return repository.requestInstallationAvailability(ctx, tx, scope, input)
+	}
 	if input.Kind == command.RequestInstallationBackup {
 		return repository.requestInstallationBackup(ctx, tx, scope, input)
 	}

@@ -5313,6 +5313,34 @@ const ru = {
           INTERVAL: "Требуется не менее 10 с",
         },
       },
+      preparation: {
+        title: "Подготовка служб к обновлению",
+        apply: "Применить план готовности",
+        impact:
+          "Изменения для текущей установки — {changes}. При выпуске новой версии следующая реплика будет заменена только после устойчивой готовности предыдущей. Состав и число реплик сохранятся. План {plan}.",
+        interval: "{service} · {before} → {after} с",
+        hint: "План увеличит время проверки новых реплик. Более строгие настройки сохранятся.",
+        expired:
+          "План устарел или службы ещё не готовы. Дождитесь новой проверки.",
+        READY: "План готовности служб",
+        REQUESTED: "План принят. Ожидаем исполнителя установки.",
+        APPLYING: "Проверяем и применяем изменения",
+        SUCCEEDED: "Настройки готовности подтверждены",
+        FAILED: "Подготовка остановлена",
+        PENDING: "Ожидает",
+        CHECKING: "Нужна сверка",
+        VERIFIED: "Проверено",
+        AUTHORITY_EXPIRED:
+          "Срок подтверждения истёк или права изменились. Проверьте текущее состояние.",
+        TARGET_CHANGED: "Состав установки изменился. Проверьте новый план.",
+        RECEIPT_REQUIRED:
+          "Часть изменений могла примениться. Сверьте интервалы служб перед новым подтверждением.",
+        SERVICE_UNAVAILABLE:
+          "Не удалось проверить службы. Убедитесь, что исполнитель установки подключён.",
+        changed: "Состояние изменилось. Проверьте план ещё раз.",
+        unknown:
+          "Приём заявки не подтверждён. Проверьте состояние перед повтором.",
+      },
       channel: "Сервис обслуживания",
       checkChannel: "Проверить отдельный канал",
       transfer: "Перейти на сервис обслуживания",
@@ -11671,6 +11699,34 @@ const en = {
           STRATEGY: "Check rollout strategy",
           INTERVAL: "At least 10 s required",
         },
+      },
+      preparation: {
+        title: "Prepare services for update",
+        apply: "Apply readiness plan",
+        impact:
+          "Changes to this installation — {changes}. During an update the next replica will be replaced only after the previous replica remains ready. Pod templates and replica counts will stay the same. Plan {plan}.",
+        interval: "{service} · {before} → {after} s",
+        hint: "The plan extends readiness checks for new replicas. Stricter settings are preserved.",
+        expired:
+          "The plan has expired or services are not ready yet. Wait for the next check.",
+        READY: "Service readiness plan",
+        REQUESTED: "Plan accepted. Waiting for the installation worker.",
+        APPLYING: "Verifying and applying changes",
+        SUCCEEDED: "Readiness settings verified",
+        FAILED: "Preparation stopped",
+        PENDING: "Pending",
+        CHECKING: "Requires verification",
+        VERIFIED: "Verified",
+        AUTHORITY_EXPIRED:
+          "Approval expired or permissions changed. Check the current state.",
+        TARGET_CHANGED: "The installation changed. Review the new plan.",
+        RECEIPT_REQUIRED:
+          "Some changes may have been applied. Check the intervals before approving a new plan.",
+        SERVICE_UNAVAILABLE:
+          "The services could not be verified. Check the installation worker connection.",
+        changed: "The state changed. Review the plan again.",
+        unknown:
+          "Request acceptance is unconfirmed. Check status before trying again.",
       },
       channel: "Maintenance service",
       checkChannel: "Check separate channel",

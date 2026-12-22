@@ -128,3 +128,32 @@ func TestBackupBoundary(t *testing.T) {
 		t.Fatal("archive metadata changed")
 	}
 }
+
+// TestAvailabilityBoundary excludes raw patch options and preserves the zero interval for owner confirmation.
+// TestAvailabilityBoundary исключает прямые параметры изменения и сохраняет нулевой интервал для подтверждения.
+func TestAvailabilityBoundary(t *testing.T) {
+	server := &Server{}
+	digest := strings.Repeat("a", 64)
+	for _, body := range []string{
+		`{"planSha256":"` + digest + `","patch":{}}`,
+		`{"planSha256":"` + digest + `","service":"control-plane"}`,
+		`{"planSha256":"` + strings.Repeat("x", 64) + `"}`,
+		`{}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/administration/availability", strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+		server.RequestInstallationAvailability(recorder, request, generated.RequestInstallationAvailabilityParams{IfMatch: `"2"`, IdempotencyKey: "availability-request"})
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("invalid availability request returned %d", recorder.Code)
+		}
+	}
+	before := int32(0)
+	now := timestamppb.Now()
+	plan := &cp.InstallationAvailabilityStatus{Version: 1, PlanSha256: digest, Step: "READY", OfferedUntil: now, UpdatedAt: now, Changes: []*cp.AvailabilityChange{{Service: "control-plane", BeforeSeconds: &before, AfterSeconds: 10, Status: "PENDING"}}}
+	recorder := httptest.NewRecorder()
+	writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{Maintenance: &cp.MaintenanceState{Version: 1, ChangedAt: now, Availability: plan}}}, nil, "state", "")
+	var state generated.AdministrationState
+	if err := json.Unmarshal(recorder.Body.Bytes(), &state); err != nil || state.Maintenance == nil || state.Maintenance.Availability == nil || len(state.Maintenance.Availability.Changes) != 1 || !strings.Contains(recorder.Body.String(), `"beforeSeconds":0`) {
+		t.Fatalf("missing readiness plan or zero interval: %v", err)
+	}
+}

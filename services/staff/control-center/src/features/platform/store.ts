@@ -91,6 +91,7 @@ import {
   updateAgent,
   updateBranding,
   setMaintenanceMode,
+  requestInstallationAvailability,
   requestInstallationBackup,
   updateIntegrationConnection,
   updateProject,
@@ -121,6 +122,7 @@ import type {
   IntegrationDefinition,
   InstructionVersion,
   MaintenanceState,
+  RequestInstallationAvailabilityRequest,
   RequestInstallationBackupRequest,
   ManagedConfigurationSummary,
   Membership,
@@ -1768,6 +1770,27 @@ export const usePlatformStore = defineStore("platform", () => {
       throw new Error("Superseded maintenance service response");
     administration.value = { ...previous, maintenance };
     return administration.value.maintenance;
+  }
+
+  async function requestAvailability(
+    body: RequestInstallationAvailabilityRequest,
+    version: number,
+    separate = false,
+  ): Promise<void> {
+    const signal = ownerRequestSignal();
+    const { data } = await mutate(
+      (headers) =>
+        requestInstallationAvailability({
+          ...maintenanceRoute(separate),
+          body,
+          headers: versionedHeaders(headers),
+          signal: requestSignal(signal),
+        }),
+      version,
+    );
+    assertOwnerRequest(signal);
+    if (data.version !== version + 1)
+      throw new Error("Installation availability receipt version mismatch");
   }
 
   async function requestBackup(
@@ -3649,6 +3672,7 @@ export const usePlatformStore = defineStore("platform", () => {
     loadAdministration,
     refreshMaintenance,
     saveMaintenance,
+    requestAvailability,
     requestBackup,
     loadBranding,
     saveBranding,

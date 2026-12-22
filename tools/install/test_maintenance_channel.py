@@ -55,6 +55,7 @@ class MaintenanceChannel(unittest.TestCase):
             ('/maintenance/v1/check', 'Exact'),
             ('/maintenance/api/v1/administration', 'Exact'),
             ('/maintenance/api/v1/administration/backups', 'Exact'),
+            ('/maintenance/api/v1/administration/availability', 'Exact'),
         ])
         (role,) = [o for o in objects if o['kind'] == 'Role']
         self.assertEqual(
@@ -86,8 +87,8 @@ class MaintenanceChannel(unittest.TestCase):
             'alias /var/run/window/check;',
         ]:
             self.assertIn(required, conf)
-        self.assertEqual(conf.count('proxy_pass '), 2)
-        for path in ('/api/v1/administration', '/api/v1/administration/backups'):
+        self.assertEqual(conf.count('proxy_pass '), 3)
+        for path in ('/api/v1/administration', '/api/v1/administration/backups', '/api/v1/administration/availability'):
             self.assertIn('if ($request_uri != /maintenance' + path + ') { return 404; }', conf)
             self.assertIn('proxy_pass https://administration' + path + ';', conf)
         self.assertIn('proxy_ssl_verify on;', conf)

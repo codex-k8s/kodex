@@ -21,11 +21,17 @@ PROFILES = {
                    "Администрирование → Резервная копия базы. Подключение каталога в мастере → Копия базы", "POST /api/v1/administration/backups, GET /api/v1/administration → portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
                    "Веб. Только локальный архив Control Plane", "test_portable_backup.py, test_maintenance_backup.py, TestInstallationMaintenanceComponent"),
     "готовность": ("Проверка служб и увеличение минимального времени готовности",
-                   "Для чтения в Control Center нужно organization.manage в организации установки. Для изменения оператору нужны get и patch Deployment в kodex-system",
-                   "Администрирование → Режим обслуживания → Готовность к обновлению. Изменение в мастере → Доступность",
-                   "GET /api/v1/administration → GetAdministration → Services. Изменение через portable_availability → Kubernetes apps/v1",
-                   "Веб для чтения пяти служб при подключённом профиле. Увеличение интервала пока доступно в мастере",
-                   "TestServiceReadiness, platform-views.synthetic.spec.ts, test_portable_availability.py"),
+                   "Чтение с organization.manage в организации установки. План подтверждает владелец. Исполнителю нужны get и patch Deployment в kodex-system",
+                   "Администрирование → Режим обслуживания → Готовность к обновлению → Применить план готовности. Подключение в мастере → Доступность",
+                   "GET /api/v1/administration → GetAdministration. POST /api/v1/administration/availability → RequestInstallationAvailability → portable_availability → Kubernetes apps/v1",
+                   "Веб для пяти служб. Подключение исполнителя в k3d-kodex выполняется на узле установки",
+                   "TestServiceReadiness, TestInstallationMaintenanceComponent, platform-views.synthetic.spec.ts, test_portable_availability.py"),
+    "исполнитель установки": ("Исполнение заявок на копию базы или готовность служб",
+                   "Оператор установки. Заявки подтверждает владелец",
+                   "Установка и восстановление → Копия базы или Доступность → Подключить к Control Center",
+                   "POST /api/v1/administration/backups или /api/v1/administration/availability → очередь Control Plane",
+                   "Веб после подключения отдельной пользовательской службы для каждого режима",
+                   "test_maintenance_backup.py, test_portable_availability.py"),
     "вход": ("Выбор установщика и компонентов", "Оператор хоста", "Установка и восстановление",
              "install.sh → portable_desktop", "Часть. Нет выбора компонентов хоста", "test-install-contract"),
     "поставка": ("Создание, обновление и сверка установки", "Оператор кластера",
@@ -37,8 +43,8 @@ PROFILES = {
     "канал": ("Проверка и подготовка профиля установки, включая отдельный сервис связи при maintenance_channel",
               "Профиль создаёт оператор поставки. Режим переключает администратор установки с organization.manage",
               "Администрирование → Режим обслуживания → Проверить состояние, включить или выключить",
-              "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check, GET /maintenance/api/v1/administration, POST /maintenance/api/v1/administration/backups",
-              "Переключение веб-панели, проверка служб и заявка владельца на копию. При сбое bootstrap после перезагрузки доступны проверка служб и команды копирования с повторной проверкой прав. При полном отключении шлюза только проверка связи",
+              "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check, GET /maintenance/api/v1/administration, POST /maintenance/api/v1/administration/backups, POST /maintenance/api/v1/administration/availability",
+              "Переключение веб-панели, проверка служб и заявки владельца на копию или подготовку служб. При сбое bootstrap после перезагрузки доступны подготовка служб и команды копирования с повторной проверкой прав. При полном отключении шлюза только проверка связи",
               "test_maintenance_channel.py, TestInstallationMaintenanceComponent, platform-views.synthetic.spec.ts"),
     "отчёт образа": ("Просмотр отчёта о рисках конкретной ревизии",
               "Владелец или администратор с доступом к рецепту и артефакту",
@@ -108,7 +114,9 @@ def profile(path):
         return "сборка образа"
     if path.startswith("deploy/k8s/base/") and path.endswith(".sh"):
         return "процесс"
-    if path.endswith(("/portable_backup.py", "/maintenance_backup_service.py", "/control-plane-pre-migration-backup.mjs")):
+    if path.endswith("/maintenance_backup_service.py"):
+        return "исполнитель установки"
+    if path.endswith(("/portable_backup.py", "/control-plane-pre-migration-backup.mjs")):
         return "копия базы"
     if path.endswith("/portable_availability.py"):
         return "готовность"
@@ -196,13 +204,17 @@ def surface(path, source):
             if re.search(r'\bcase\s+["\']|(?:argv|Args|command|action|mode|phase|arguments)(?:\[\d+\])?\s*(?:===?|!==?)', line):
                 modes.update(QUOTED.findall(line))
     if path in DESKTOP_ACTIONS:
-        assignment = next(node for node in ast.parse(source).body
-                          if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ACTIONS")
-        modes.update(ast.literal_eval(assignment.value))
+        names = {"ACTIONS"}
         if path.endswith("/portable_policy.py"):
-            for node in ast.parse(source).body:
-                if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in ("STEPS", "PROFILES"):
-                    modes.update(ast.literal_eval(node.value))
+            names.update(("STEPS", "PROFILES"))
+        if path.endswith("/maintenance_backup_service.py"):
+            names.add("READINESS")
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in names:
+                modes.update(ast.literal_eval(node.value))
+                names.remove(ast.unparse(node.targets[0]))
+        if names:
+            raise ValueError(f"{path}: missing action groups {sorted(names)}")
     return sorted(modes), sorted(flags)
 
 

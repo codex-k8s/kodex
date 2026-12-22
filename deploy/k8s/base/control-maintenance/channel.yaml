@@ -60,7 +60,7 @@ spec:
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config
-          configMap: {name: control-maintenance-config-v2}
+          configMap: {name: control-maintenance-config-v3}
         - name: window
           configMap: {name: control-maintenance-window}
         - name: tls

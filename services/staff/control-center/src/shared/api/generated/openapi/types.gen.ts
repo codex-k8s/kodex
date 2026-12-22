@@ -6524,6 +6524,27 @@ export type SetArtifactScanningRequest = {
     scanTimeoutSeconds: number;
 };
 
+export type RequestInstallationAvailabilityRequest = {
+    planSha256: string;
+};
+
+export type InstallationAvailabilityStatus = {
+    version: number;
+    planSha256: string;
+    step: 'READY' | 'REQUESTED' | 'APPLYING' | 'SUCCEEDED' | 'FAILED';
+    offeredUntil: Timestamp;
+    updatedAt: Timestamp;
+    problem?: 'AUTHORITY_EXPIRED' | 'TARGET_CHANGED' | 'RECEIPT_REQUIRED' | 'SERVICE_UNAVAILABLE';
+    changes: Array<AvailabilityChange>;
+};
+
+export type AvailabilityChange = {
+    service: 'control-api-gateway' | 'control-plane' | 'secret-broker' | 'egress-gateway' | 'staff-control-center';
+    beforeSeconds: number;
+    afterSeconds: 10;
+    status: 'PENDING' | 'CHECKING' | 'VERIFIED';
+};
+
 export type RequestInstallationBackupRequest = {
     action: 'CREATE' | 'CREATE_AND_TEST' | 'TEST_LATEST';
     targetSha256: string;
@@ -6552,6 +6573,7 @@ export type MaintenanceState = {
     changedAt: Timestamp;
     activeRuns?: number;
     queuedRuns?: number;
+    availability?: InstallationAvailabilityStatus;
     backup?: InstallationBackupStatus;
     channelState?: 'IDLE' | 'PREPARING' | 'PROBE_REQUIRED' | 'UNAVAILABLE';
     /**
@@ -16828,6 +16850,38 @@ export type GetAdministrationResponses = {
 };
 
 export type GetAdministrationResponse = GetAdministrationResponses[keyof GetAdministrationResponses];
+
+export type RequestInstallationAvailabilityData = {
+    body: RequestInstallationAvailabilityRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/availability';
+};
+
+export type RequestInstallationAvailabilityErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RequestInstallationAvailabilityError = RequestInstallationAvailabilityErrors[keyof RequestInstallationAvailabilityErrors];
+
+export type RequestInstallationAvailabilityResponses = {
+    /**
+     * Версия принятой заявки
+     */
+    202: {
+        version: number;
+    };
+};
+
+export type RequestInstallationAvailabilityResponse = RequestInstallationAvailabilityResponses[keyof RequestInstallationAvailabilityResponses];
 
 export type RequestInstallationBackupData = {
     body: RequestInstallationBackupRequest;

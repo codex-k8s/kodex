@@ -33,3 +33,16 @@ func (server *Server) RequestInstallationBackup(ctx context.Context, request *co
 			return &controlplanev1.RequestInstallationBackupResponse{Version: result.BackupVersion}
 		})
 }
+
+// RequestInstallationAvailability returns the committed request version before the operator runs.
+// RequestInstallationAvailability возвращает версию зарегистрированной заявки до начала работы оператора.
+func (server *Server) RequestInstallationAvailability(ctx context.Context, request *controlplanev1.RequestInstallationAvailabilityRequest) (*controlplanev1.RequestInstallationAvailabilityResponse, error) {
+	if request == nil {
+		return nil, transportError(errs.ErrInvalid)
+	}
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_RequestInstallationAvailability_FullMethodName,
+		command.RequestInstallationAvailability, request.GetMutation(), command.InstallationAvailabilityInput{PlanSHA256: request.GetPlanSha256()},
+		func(result command.Result) *controlplanev1.RequestInstallationAvailabilityResponse {
+			return &controlplanev1.RequestInstallationAvailabilityResponse{Version: result.AvailabilityVersion}
+		})
+}

@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 
 import { backupPlan } from "./backup-plan";
 import MaintenanceBackup from "./MaintenanceBackup.vue";
+import MaintenancePreparation from "./MaintenancePreparation.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 import MaintenanceChannel from "./MaintenanceChannel.vue";
 import { usePlatformStore } from "@/features/platform/store";
@@ -27,6 +28,7 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 const props = defineProps<{ state: MaintenanceState }>();
 const platform = usePlatformStore();
+const preparing = ref(false);
 const realtime = useRealtimeStore();
 const { t } = useI18n();
 const titleId = useId();
@@ -59,6 +61,7 @@ const watchingServices = ref(false);
 const watchingBackup = ref(false);
 const monitoring = computed(
   () =>
+    ["REQUESTED", "APPLYING"].includes(props.state.availability?.step ?? "") ||
     watchingServices.value ||
     watchingBackup.value ||
     ["REQUESTED", "CREATING", "VERIFYING", "TESTING", "UNCONFIRMED"].includes(
@@ -294,6 +297,7 @@ function showModeConflict(): void {
 
 function actionBlocked(requireMain = false): boolean {
   return (
+    preparing.value ||
     (requireMain && !!relay.value) ||
     !mounted ||
     confirming.value ||
@@ -567,7 +571,7 @@ onBeforeUnmount(() => {
     <MaintenanceBackup
       v-if="!needsCheck && state.backup"
       :value="state.backup"
-      :busy="saving || confirming || refreshing"
+      :busy="saving || confirming || refreshing || preparing"
       :open="watchingBackup"
       @observe="
         watchingBackup = $event;
@@ -581,14 +585,23 @@ onBeforeUnmount(() => {
       :open="watchingServices"
       :observed="lastObservation"
       @observe="observeServices"
-    />
+    >
+      <MaintenancePreparation
+        v-if="watchingServices && state.availability"
+        :state="state"
+        :busy="refreshing || saving || confirming"
+        :separate="!!relay"
+        :refresh="() => refresh()"
+        @lock="preparing = $event"
+      />
+    </MaintenanceServices>
     <MaintenanceChannel
       v-if="state.channelState && (!readFailure || retryable)"
       :state="state"
       :disconnected="!!readFailure && !throttled"
       :routing="!relay && !needsCheck"
       :automatic="startingVersion === state.version"
-      :busy="refreshing || saving || confirming"
+      :busy="refreshing || saving || confirming || preparing"
       @transfer="
         handover = false;
         refresh('service');
@@ -607,7 +620,7 @@ onBeforeUnmount(() => {
     <footer>
       <button
         class="button"
-        :disabled="refreshing || saving || confirming || throttled"
+        :disabled="refreshing || saving || confirming || preparing || throttled"
         :aria-busy="refreshing || undefined"
         @click="refresh()"
       >
@@ -617,7 +630,7 @@ onBeforeUnmount(() => {
         v-if="relay"
         class="button"
         type="button"
-        :disabled="refreshing || saving || confirming || throttled"
+        :disabled="refreshing || saving || confirming || preparing || throttled"
         @click="refresh('primary')"
       >
         {{ t("administration.maintenance.returnToPrimary") }}
@@ -626,7 +639,9 @@ onBeforeUnmount(() => {
         v-else-if="!needsCheck"
         class="button button--primary"
         type="button"
-        :aria-disabled="confirming || saving || refreshing || undefined"
+        :aria-disabled="
+          confirming || saving || refreshing || preparing || undefined
+        "
         :aria-busy="saving || refreshing || undefined"
         @click="changeMode"
       >

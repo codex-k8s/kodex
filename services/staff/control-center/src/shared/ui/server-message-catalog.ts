@@ -1191,6 +1191,22 @@ export const serverTokenTranslations = {
   MEMORY_RECORD_CHANGED: ["Запись памяти изменена", "Memory record changed"],
   NEW_ASSISTANT_CONVERSATION: ["Новый диалог", "New conversation"],
   OIDC_USER_NAME: ["Пользователь", "User"],
+  INSTALLATION_AVAILABILITY_REQUESTED: [
+    "Принят план готовности служб",
+    "Service readiness plan accepted",
+  ],
+  INSTALLATION_AVAILABILITY_APPLYING: [
+    "Выполняется план готовности служб",
+    "Applying service readiness plan",
+  ],
+  INSTALLATION_AVAILABILITY_SUCCEEDED: [
+    "Готовность служб подтверждена",
+    "Service readiness verified",
+  ],
+  INSTALLATION_AVAILABILITY_FAILED: [
+    "Подготовка служб остановлена",
+    "Service preparation stopped",
+  ],
   INSTALLATION_BACKUP_REQUESTED: [
     "Копия базы. Заявка принята",
     "Database backup. Requested",

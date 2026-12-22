@@ -1269,6 +1269,18 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 			Enabled: maintenance.Enabled, Version: maintenance.Version, ChangedAt: timestamp(maintenance.ChangedAt),
 			ActiveRuns: &maintenance.ActiveRuns, QueuedRuns: &maintenance.QueuedRuns,
 		}
+		if plan := maintenance.Availability; plan != nil {
+			status := &controlplanev1.InstallationAvailabilityStatus{
+				Version: plan.Version, PlanSha256: plan.PlanSHA256, Step: plan.Step,
+				OfferedUntil: timestamp(plan.OfferedUntil), UpdatedAt: timestamp(plan.UpdatedAt), Problem: plan.Problem,
+			}
+			for _, change := range plan.Changes {
+				status.Changes = append(status.Changes, &controlplanev1.AvailabilityChange{
+					Service: change.Service, BeforeSeconds: &change.BeforeSeconds, AfterSeconds: change.AfterSeconds, Status: change.Status,
+				})
+			}
+			result.Maintenance.Availability = status
+		}
 		if backup := maintenance.Backup; backup != nil {
 			result.Maintenance.Backup = &controlplanev1.InstallationBackupStatus{
 				Version: backup.Version, TargetSha256: backup.TargetSHA256, Step: backup.Step,

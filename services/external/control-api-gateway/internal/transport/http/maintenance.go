@@ -56,3 +56,24 @@ func (server *Server) RequestInstallationBackup(w http.ResponseWriter, r *http.R
 	response, err := server.control.Command.RequestInstallationBackup(r.Context(), request)
 	writeRPCResult(w, http.StatusAccepted, response, err, "", "")
 }
+
+// RequestInstallationAvailability accepts a pinned plan and no caller-selected patch.
+// RequestInstallationAvailability принимает отпечаток плана без изменений служб от клиента.
+func (server *Server) RequestInstallationAvailability(w http.ResponseWriter, r *http.Request, parameters generated.RequestInstallationAvailabilityParams) {
+	r.Body = http.MaxBytesReader(w, r.Body, maintenanceBodyBytes)
+	body, ok := decodeJSONWithLimit[generated.RequestInstallationAvailabilityJSONRequestBody](w, r, maintenanceBodyBytes)
+	if !ok {
+		return
+	}
+	mutation, ok := requireMutation(w, parameters.IdempotencyKey, parameters.IfMatch)
+	if !ok {
+		return
+	}
+	if mutation.ExpectedVersion == nil || parameters.IdempotencyKey == "" || !validManagedDigest(body.PlanSha256) {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
+	request := &controlplanev1.RequestInstallationAvailabilityRequest{Mutation: mutation, PlanSha256: body.PlanSha256}
+	response, err := server.control.Command.RequestInstallationAvailability(r.Context(), request)
+	writeRPCResult(w, http.StatusAccepted, response, err, "", "")
+}

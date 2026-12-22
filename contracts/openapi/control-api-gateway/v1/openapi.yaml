@@ -7546,6 +7546,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AdministrationState" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/availability:
+    post:
+      tags: [Administration]
+      operationId: requestInstallationAvailability
+      description: Принимает заявку владельца на увеличение интервалов готовности по проверенному плану.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequestInstallationAvailabilityRequest" }
+      responses:
+        "202":
+          description: Версия принятой заявки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: { type: integer, format: int64, minimum: 1 }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration/backups:
     post:
       tags: [Administration]
@@ -25749,6 +25774,37 @@ components:
         mirrorUrl: { type: string, maxLength: 512, minLength: 1 }
         artifactMode: { type: string, enum: [required, disabled] }
         scanTimeoutSeconds: { type: integer, minimum: 1, maximum: 60 }
+    RequestInstallationAvailabilityRequest:
+      type: object
+      additionalProperties: false
+      required: [planSha256]
+      properties:
+        planSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    InstallationAvailabilityStatus:
+      type: object
+      additionalProperties: false
+      required: [version, planSha256, step, offeredUntil, updatedAt, changes]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        planSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        step: { type: string, enum: [READY, REQUESTED, APPLYING, SUCCEEDED, FAILED] }
+        offeredUntil: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+        problem: { type: string, enum: [AUTHORITY_EXPIRED, TARGET_CHANGED, RECEIPT_REQUIRED, SERVICE_UNAVAILABLE] }
+        changes:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/AvailabilityChange" }
+    AvailabilityChange:
+      type: object
+      additionalProperties: false
+      required: [service, beforeSeconds, afterSeconds, status]
+      properties:
+        service: { type: string, enum: [control-api-gateway, control-plane, secret-broker, egress-gateway, staff-control-center] }
+        beforeSeconds: { type: integer, format: int32, minimum: 0, maximum: 9 }
+        afterSeconds: { type: integer, format: int32, enum: [10] }
+        status: { type: string, enum: [PENDING, CHECKING, VERIFIED] }
     RequestInstallationBackupRequest:
       type: object
       additionalProperties: false
@@ -25787,6 +25843,7 @@ components:
         changedAt: { $ref: "#/components/schemas/Timestamp" }
         activeRuns: { type: integer, format: int64, minimum: 0 }
         queuedRuns: { type: integer, format: int64, minimum: 0 }
+        availability: { $ref: "#/components/schemas/InstallationAvailabilityStatus" }
         backup: { $ref: "#/components/schemas/InstallationBackupStatus" }
         channelState: { type: string, enum: [IDLE, PREPARING, PROBE_REQUIRED, UNAVAILABLE] }
         channelFingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: 'Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.' }
