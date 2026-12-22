@@ -18,7 +18,10 @@ const props = defineProps<{
   automatic?: boolean;
   busy?: boolean;
 }>();
-const emit = defineEmits<{ transfer: [] }>();
+const emit = defineEmits<{
+  transfer: [];
+  activity: [authorized: boolean, busy: boolean];
+}>();
 const { t, locale } = useI18n();
 const verifiedAt = ref<Date>();
 const manualCheck = ref(0);
@@ -195,6 +198,7 @@ watch(
       v-if="!state && status === 'separate' && proof && verifiedAt"
       :expected="proof"
       :verified-at="verifiedAt"
+      @activity="(authorized, working) => emit('activity', authorized, working)"
     />
   </div>
 </template>

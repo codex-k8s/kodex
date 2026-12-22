@@ -1390,6 +1390,25 @@ test("обслуживание через отдельный сервис про
   await expect(resumed).toHaveAccessibleName("Сервис обслуживания");
   expect(reads).toBeGreaterThan(previousReads);
   expect(calls).toEqual([]);
+  // Работающая отдельная панель не должна исчезнуть при первом фоновом
+  // опросе основного API, пока оператор подтверждает действие.
+  const resumedAction = "Создать и проверить восстановление";
+  const back = page.getByRole("button", {
+    name: "Вернуться на основной канал",
+  });
+  await expect(page.getByText(/Каждые 15 секунд/)).toHaveCount(0);
+  await page.clock.fastForward(10000);
+  await expect(resumed).toBeVisible();
+  await resumed.getByRole("button", { name: resumedAction }).click();
+  await expect(page.getByRole("dialog")).toContainText(targetSha256);
+  await expect(back).toBeDisabled();
+  await page.clock.fastForward(6000);
+  await expect(page.getByRole("dialog")).toContainText(targetSha256);
+  await expect(resumed).toBeVisible();
+  expect(calls).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(writes).toBe(0);
   await expect(
     page.getByText("Сервис отвечает. Основной API недоступен."),
   ).toHaveCount(0);

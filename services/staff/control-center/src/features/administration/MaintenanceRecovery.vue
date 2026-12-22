@@ -25,6 +25,7 @@ import MaintenancePreparation from "./MaintenancePreparation.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 
 const props = defineProps<{ expected: string; verifiedAt: Date }>();
+const emit = defineEmits<{ activity: [authorized: boolean, busy: boolean] }>();
 const { t } = useI18n();
 const platform = usePlatformStore();
 const preparing = ref(false);
@@ -41,6 +42,15 @@ let expiry: number;
 let confirming = false;
 let disposed = false;
 
+// Связь с проверочным файлом не подтверждает доступ к панели.
+// Удерживаем оператора здесь только по свежему ответу с проверенными правами.
+watch(
+  [snapshot, busy, preparing],
+  ([state, saving, applying]) =>
+    !disposed && emit("activity", !!state, saving || applying),
+  { flush: "sync" },
+);
+
 function clear() {
   read?.abort();
   window.clearTimeout(expiry);
@@ -52,6 +62,7 @@ function clear() {
 scope.addEventListener("abort", clear, { once: true });
 onBeforeUnmount(() => {
   disposed = true;
+  emit("activity", false, false);
   scope.removeEventListener("abort", clear);
   clear();
 });

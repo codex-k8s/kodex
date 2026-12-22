@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import MaintenanceChannel from "@/features/administration/MaintenanceChannel.vue";
@@ -21,8 +21,20 @@ const waitingForAdministration = computed(
         session.problem?.retryable === true &&
         [502, 503, 504].includes(session.problem.status))),
 );
+const authorized = ref(false);
+const busy = ref(false);
+function serviceActivity(available: boolean, working: boolean) {
+  authorized.value = available;
+  busy.value = working;
+}
+
+// После явной передачи возвращаем управление по выбору оператора. При
+// потере доступа возобновляем проверку сеанса, не повторяя саму команду.
+const holdService = computed(
+  () => busy.value || (resuming.value && authorized.value),
+);
 watch(
-  waitingForAdministration,
+  () => waitingForAdministration.value && !holdService.value,
   (waiting, _, cleanup) => {
     if (!waiting) return;
     let active = true;
@@ -93,11 +105,18 @@ function retryAuthentication(): void {
       </button>
       <template v-else>
         <div v-if="waitingForAdministration" class="maintenance-wait">
-          <MaintenanceChannel disconnected :resuming="resuming" />
-          <p role="status">{{ $t("auth.waitingForAdministration") }}</p>
+          <MaintenanceChannel
+            disconnected
+            :resuming="resuming"
+            @activity="serviceActivity"
+          />
+          <p v-if="!holdService" role="status">
+            {{ $t("auth.waitingForAdministration") }}
+          </p>
           <button
             type="button"
             class="button button--secondary"
+            :disabled="busy"
             @click="retryAuthentication"
           >
             {{
