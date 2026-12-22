@@ -39,7 +39,7 @@ const restoreCommand = "restore-db"
                          (["rollback"], ["--target"]))
 
     def test_desktop_actions_declared_by_separate_panels(self):
-        for name in ("portable_availability", "provider_catalog_service"):
+        for name in ("portable_availability", "provider_catalog_service", "portable_restore_targets"):
             self.assertEqual(surface(f"tools/install/{name}.py", 'ACTIONS = {"inspect": "Проверка", "apply": "Применить"}'),
                              (["apply", "inspect"], []))
 
@@ -250,6 +250,10 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[BACKUP, "backup"], "резерв по запросу")
         self.assertEqual(self.entries[BACKUP, "inspect-verification"], "чтение резерва")
         self.assertEqual(self.entries[BACKUP, "verify"], "сверка резерва")
+        self.assertEqual(self.entries[BACKUP, "fingerprint-targets"], "отпечаток целей")
+        for action in ("targets-check", "targets-save", "targets-readback"):
+            self.assertEqual(self.entries["tools/install/portable_restore_targets.py", action], "отпечаток целей")
+        self.assertEqual(self.entries[BACKUP, "preflight-restore"], "готовность восстановления")
         self.assertEqual(self.entries[BACKUP, "restore-drill"], "пробное восстановление")
         self.assertEqual(self.entries[BACKUP, "cleanup-restore-drill"], "очистка пробы")
         self.assertEqual(self.paths["tools/install/portable_rehearsal.py"], "копия базы")
