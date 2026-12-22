@@ -1,0 +1,62 @@
+import type { MaintenanceState } from "./generated/openapi/types.gen";
+
+// Режим, копия и подготовка служб меняются независимо. Продление предложения
+// не меняет версию операции. Отзыв прав убирает недоступные секции целиком.
+export function currentMaintenanceRead(
+  before: MaintenanceState | undefined,
+  next: MaintenanceState | undefined,
+): boolean {
+  if (!next) return true;
+  if (!Number.isSafeInteger(next.version) || next.version < 1) return false;
+  if (!before) return true;
+  if (next.version < before.version) return false;
+  if (
+    next.version === before.version &&
+    (before.enabled !== next.enabled ||
+      (before.channelFingerprint &&
+        next.channelFingerprint &&
+        before.channelFingerprint !== next.channelFingerprint))
+  )
+    return false;
+
+  const backup = next.backup;
+  const previous = before.backup;
+  if (
+    backup &&
+    previous &&
+    (!Number.isSafeInteger(backup.version) ||
+      backup.version < previous.version ||
+      (backup.version === previous.version &&
+        (backup.targetSha256 !== previous.targetSha256 ||
+          backup.action !== previous.action ||
+          backup.step !== previous.step ||
+          backup.archiveSha256 !== previous.archiveSha256 ||
+          backup.archiveBytes !== previous.archiveBytes ||
+          backup.problem !== previous.problem)))
+  )
+    return false;
+  const plan = next.availability;
+  const prior = before.availability;
+  if (
+    plan &&
+    prior &&
+    (!Number.isSafeInteger(plan.version) ||
+      plan.version < prior.version ||
+      (plan.version === prior.version &&
+        (plan.planSha256 !== prior.planSha256 ||
+          plan.step !== prior.step ||
+          plan.problem !== prior.problem ||
+          plan.changes.length !== prior.changes.length ||
+          !plan.changes.every((change) =>
+            prior.changes.some(
+              (item) =>
+                change.service === item.service &&
+                change.beforeSeconds === item.beforeSeconds &&
+                Object.is(change.afterSeconds, item.afterSeconds) &&
+                change.status === item.status,
+            ),
+          ))))
+  )
+    return false;
+  return true;
+}

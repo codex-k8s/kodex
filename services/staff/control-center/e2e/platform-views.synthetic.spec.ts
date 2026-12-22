@@ -1285,6 +1285,7 @@ test("обслуживание через отдельный сервис про
   const targetSha256 = "e".repeat(64);
   const now = new Date().toISOString();
   let primary = 200;
+  let differentPlan = false;
   let allowed = true;
   let writes = 0;
   let reads = 0;
@@ -1331,7 +1332,8 @@ test("обслуживание через отдельный сервис про
                 rehearsalUntil: completed
                   ? new Date(Date.now() + 120000).toISOString()
                   : undefined,
-                targetSha256,
+                targetSha256:
+                  !viaService && differentPlan ? "f".repeat(64) : targetSha256,
                 action:
                   writes === 2
                     ? "TEST_LATEST"
@@ -1412,9 +1414,22 @@ test("обслуживание через отдельный сервис про
   await expect(
     page.getByText("Сервис отвечает. Основной API недоступен."),
   ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Вернуться на основной канал" })
-    .click();
+  primary = 502;
+  const returnNotice = page.getByText(/Основной канал пока не подтвердил/);
+  await back.click();
+  await expect(returnNotice).toBeVisible();
+  await expect(resumed).toBeVisible();
+  expect(calls).toEqual([]);
+  primary = 200;
+  differentPlan = true;
+  await back.click();
+  await expect(back).toBeEnabled();
+  await expect(returnNotice).toBeVisible();
+  await expect(resumed).toBeVisible();
+  expect(calls).toEqual([]);
+  expect(writes).toBe(0);
+  differentPlan = false;
+  await back.click();
   await expect(transfer).toBeVisible();
   expect(calls.sort()).toEqual(["/api/v1/bootstrap", "/api/v1/session"]);
   primary = 502;

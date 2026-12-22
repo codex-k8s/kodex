@@ -5347,6 +5347,8 @@ const ru = {
       checkChannel: "Проверить отдельный канал",
       transfer: "Перейти на сервис обслуживания",
       returnToPrimary: "Вернуться на основной канал",
+      returnFailed:
+        "Основной канал пока не подтвердил состояние операций. Панель остаётся на сервисе обслуживания. Попробуйте вернуться позже.",
       viaService:
         "Вы работаете через сервис обслуживания. Здесь можно проверить службы и запустить резервное копирование при наличии прав. Для завершения обслуживания вернитесь на основной канал.",
       transferFailed:
@@ -11740,6 +11742,8 @@ const en = {
       checkChannel: "Check separate channel",
       transfer: "Switch to maintenance service",
       returnToPrimary: "Return to main connection",
+      returnFailed:
+        "The main connection could not confirm the operation status. The panel is still using the maintenance service. Try returning later.",
       viaService:
         "Using the maintenance service. You can check services and request a backup if authorized. Return to the main connection to end maintenance.",
       transferFailed:

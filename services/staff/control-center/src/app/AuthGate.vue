@@ -21,17 +21,24 @@ const waitingForAdministration = computed(
         session.problem?.retryable === true &&
         [502, 503, 504].includes(session.problem.status))),
 );
-const authorized = ref(false);
+const verifyReturn = ref<() => Promise<boolean>>();
+const returning = ref(false);
+const returnFailed = ref(false);
 const busy = ref(false);
-function serviceActivity(available: boolean, working: boolean) {
-  authorized.value = available;
+function serviceActivity(
+  verify: (() => Promise<boolean>) | undefined,
+  working: boolean,
+) {
+  verifyReturn.value = verify;
+  if (!verify) returnFailed.value = false;
   busy.value = working;
 }
 
 // После явной передачи возвращаем управление по выбору оператора. При
 // потере доступа возобновляем проверку сеанса, не повторяя саму команду.
 const holdService = computed(
-  () => busy.value || (resuming.value && authorized.value),
+  () =>
+    returning.value || busy.value || (resuming.value && !!verifyReturn.value),
 );
 watch(
   () => waitingForAdministration.value && !holdService.value,
@@ -64,9 +71,21 @@ function startLogin(): void {
   });
 }
 
-function retryAuthentication(): void {
-  if (session.loginFailed) startLogin();
-  else void session.probe();
+async function retryAuthentication(): Promise<void> {
+  if (session.loginFailed) return startLogin();
+  if (busy.value || returning.value) return;
+  returning.value = true;
+  returnFailed.value = false;
+  try {
+    const verify = verifyReturn.value;
+    if (verify && !(await verify())) {
+      returnFailed.value = verify === verifyReturn.value;
+      return;
+    }
+    await session.probe();
+  } finally {
+    returning.value = false;
+  }
 }
 </script>
 
@@ -110,13 +129,16 @@ function retryAuthentication(): void {
             :resuming="resuming"
             @activity="serviceActivity"
           />
+          <p v-if="returnFailed" role="alert">
+            {{ $t("administration.maintenance.returnFailed") }}
+          </p>
           <p v-if="!holdService" role="status">
             {{ $t("auth.waitingForAdministration") }}
           </p>
           <button
             type="button"
             class="button button--secondary"
-            :disabled="busy"
+            :disabled="busy || returning"
             @click="retryAuthentication"
           >
             {{

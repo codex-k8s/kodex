@@ -14,6 +14,7 @@ import {
   rememberMaintenanceLink,
   verifyMaintenanceLink,
 } from "@/shared/api/maintenance-link";
+import { currentMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { asProblem } from "@/shared/api/problem";
 import {
   requestConfirmation,
@@ -25,7 +26,9 @@ import MaintenancePreparation from "./MaintenancePreparation.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 
 const props = defineProps<{ expected: string; verifiedAt: Date }>();
-const emit = defineEmits<{ activity: [authorized: boolean, busy: boolean] }>();
+const emit = defineEmits<{
+  activity: [verify: (() => Promise<boolean>) | undefined, busy: boolean];
+}>();
 const { t } = useI18n();
 const platform = usePlatformStore();
 const preparing = ref(false);
@@ -47,7 +50,8 @@ let disposed = false;
 watch(
   [snapshot, busy, preparing],
   ([state, saving, applying]) =>
-    !disposed && emit("activity", !!state, saving || applying),
+    !disposed &&
+    emit("activity", state ? verifyReturn : undefined, saving || applying),
   { flush: "sync" },
 );
 
@@ -62,7 +66,7 @@ function clear() {
 scope.addEventListener("abort", clear, { once: true });
 onBeforeUnmount(() => {
   disposed = true;
-  emit("activity", false, false);
+  emit("activity", undefined, false);
   scope.removeEventListener("abort", clear);
   clear();
 });
@@ -113,6 +117,10 @@ async function observe(probe = false) {
       clear();
       return;
     }
+    if (!currentMaintenanceRead(snapshot.value, state)) {
+      clear();
+      return;
+    }
     window.clearTimeout(expiry);
     expiry = window.setTimeout(clear, 18000);
     observed.value = new Date();
@@ -135,6 +143,50 @@ watch(
   },
   { immediate: true },
 );
+
+// При возвращении из отдельного окна основной маршрут должен сам подтвердить
+// состояние операций. Успех проверки сеанса не подтверждает их результат.
+async function verifyReturn(): Promise<boolean> {
+  const unavailableForReturn = () =>
+    busy.value || preparing.value || disposed || scope.aborted;
+  const previous = snapshot.value;
+  if (!previous || unavailableForReturn()) return false;
+  const signal = AbortSignal.any([scope, AbortSignal.timeout(6000)]);
+  try {
+    const { data, response } = await getAdministration({
+      signal,
+      cache: "no-store",
+    });
+    if (signal.aborted || unavailableForReturn() || !snapshot.value)
+      return false;
+    if ([401, 403].includes(response?.status ?? 0)) {
+      rememberMaintenanceLink();
+      clear();
+      return true;
+    }
+    if (
+      !data ||
+      response?.status !== 200 ||
+      recentMaintenanceLink() !== props.expected
+    )
+      return false;
+    const main = data.maintenance;
+    if (!main || !main.enabled || main.version > previous.version) {
+      // Права отозваны или окно уже закрыто. Старые операции больше не доступны.
+      if (main && main.version <= previous.version) return false;
+      rememberMaintenanceLink();
+      clear();
+      return true;
+    }
+    return (
+      main.channelState === "PROBE_REQUIRED" &&
+      main.channelFingerprint === props.expected &&
+      currentMaintenanceRead(snapshot.value, main)
+    );
+  } catch {
+    return false;
+  }
+}
 
 async function createBackup(
   action: RequestInstallationBackupRequest["action"],

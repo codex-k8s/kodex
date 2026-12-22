@@ -1,3 +1,4 @@
+import { currentMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
@@ -1684,8 +1685,13 @@ export const usePlatformStore = defineStore("platform", () => {
     const previous = administration.value?.maintenance;
     if (sequence < appliedMaintenanceRead) return previous;
     appliedMaintenanceRead = sequence;
-    if (previous && current && previous.version > current.version)
-      return previous;
+    if (!currentMaintenanceRead(previous, current))
+      throw new AppProblem({
+        status: 0,
+        code: "MAINTENANCE_READ_MISMATCH",
+        retryable: true,
+        kind: "conflict",
+      });
     // После отзыва права панель размонтируется и уже не сможет очистить отметку.
     if (!current?.enabled || current.channelState !== "PROBE_REQUIRED")
       rememberMaintenanceLink();
@@ -1735,11 +1741,10 @@ export const usePlatformStore = defineStore("platform", () => {
         }
       },
       ({ value, separate }) => {
+        const maintenance = maintenanceFromRead(read, value.maintenance);
+        if (read !== appliedMaintenanceRead) return;
         administrationViaService.value = separate;
-        administration.value = {
-          ...value,
-          maintenance: maintenanceFromRead(read, value.maintenance),
-        };
+        administration.value = { ...value, maintenance };
         assistant.value = value.assistant;
       },
     );
@@ -1763,10 +1768,7 @@ export const usePlatformStore = defineStore("platform", () => {
     const maintenance = maintenanceFromRead(read, data.maintenance);
     // Для передачи управления нужен ответ именно этого канала.
     // Более свежий снимок, уже показанный в панели, не заменяет проверку.
-    if (
-      separate &&
-      (read !== appliedMaintenanceRead || maintenance !== data.maintenance)
-    )
+    if (read !== appliedMaintenanceRead || maintenance !== data.maintenance)
       throw new Error("Superseded maintenance service response");
     administration.value = { ...previous, maintenance };
     return administration.value.maintenance;
