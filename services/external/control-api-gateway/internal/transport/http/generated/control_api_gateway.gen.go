@@ -2582,6 +2582,7 @@ func (e IncidentState) Valid() bool {
 const (
 	InstallationBackupStatusActionCREATE        InstallationBackupStatusAction = "CREATE"
 	InstallationBackupStatusActionCREATEANDTEST InstallationBackupStatusAction = "CREATE_AND_TEST"
+	InstallationBackupStatusActionTESTLATEST    InstallationBackupStatusAction = "TEST_LATEST"
 )
 
 // Valid indicates whether the value is a known member of the InstallationBackupStatusAction enum.
@@ -2590,6 +2591,8 @@ func (e InstallationBackupStatusAction) Valid() bool {
 	case InstallationBackupStatusActionCREATE:
 		return true
 	case InstallationBackupStatusActionCREATEANDTEST:
+		return true
+	case InstallationBackupStatusActionTESTLATEST:
 		return true
 	default:
 		return false
@@ -8957,6 +8960,7 @@ func (e RepositoryBundlePublicationState) Valid() bool {
 const (
 	CREATE        RequestInstallationBackupRequestAction = "CREATE"
 	CREATEANDTEST RequestInstallationBackupRequestAction = "CREATE_AND_TEST"
+	TESTLATEST    RequestInstallationBackupRequestAction = "TEST_LATEST"
 )
 
 // Valid indicates whether the value is a known member of the RequestInstallationBackupRequestAction enum.
@@ -8965,6 +8969,8 @@ func (e RequestInstallationBackupRequestAction) Valid() bool {
 	case CREATE:
 		return true
 	case CREATEANDTEST:
+		return true
+	case TESTLATEST:
 		return true
 	default:
 		return false
@@ -16565,15 +16571,16 @@ type IncidentState string
 
 // InstallationBackupStatus defines model for InstallationBackupStatus.
 type InstallationBackupStatus struct {
-	Action        *InstallationBackupStatusAction  `json:"action,omitempty"`
-	ArchiveBytes  *int64                           `json:"archiveBytes,omitempty"`
-	ArchiveSha256 *string                          `json:"archiveSha256,omitempty"`
-	OfferedUntil  Timestamp                        `json:"offeredUntil"`
-	Problem       *InstallationBackupStatusProblem `json:"problem,omitempty"`
-	Step          InstallationBackupStatusStep     `json:"step"`
-	TargetSha256  string                           `json:"targetSha256"`
-	UpdatedAt     Timestamp                        `json:"updatedAt"`
-	Version       int64                            `json:"version"`
+	Action         *InstallationBackupStatusAction  `json:"action,omitempty"`
+	ArchiveBytes   *int64                           `json:"archiveBytes,omitempty"`
+	ArchiveSha256  *string                          `json:"archiveSha256,omitempty"`
+	OfferedUntil   Timestamp                        `json:"offeredUntil"`
+	Problem        *InstallationBackupStatusProblem `json:"problem,omitempty"`
+	RehearsalUntil *Timestamp                       `json:"rehearsalUntil,omitempty"`
+	Step           InstallationBackupStatusStep     `json:"step"`
+	TargetSha256   string                           `json:"targetSha256"`
+	UpdatedAt      Timestamp                        `json:"updatedAt"`
+	Version        int64                            `json:"version"`
 }
 
 // InstallationBackupStatusAction defines model for InstallationBackupStatus.Action.

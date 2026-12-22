@@ -22,24 +22,29 @@ const prefix = "administration.maintenance.backup.";
 const requestable = computed(() =>
   ["READY", "SUCCEEDED", "FAILED"].includes(props.value.step),
 );
-const online = ref(false);
-// Срок предложения может истечь, даже когда сервер повторно отдаёт тот же снимок.
-watch(
-  [() => props.open, () => props.value.offeredUntil],
-  ([open, until], _, cleanup) => {
-    const remaining = Date.parse(until) - Date.now();
-    online.value = open && remaining > 0;
-    if (!online.value || typeof window === "undefined") return;
-    const timer = window.setTimeout(
-      () => {
-        online.value = false;
-      },
-      Math.min(remaining, 2147483647),
-    );
-    cleanup(() => window.clearTimeout(timer));
-  },
-  { immediate: true },
-);
+function useOffer(until: () => string | undefined) {
+  const online = ref(false);
+  // Срок предложения может истечь, даже когда сервер повторно отдаёт тот же снимок.
+  watch(
+    [() => props.open, until],
+    ([open, until], _, cleanup) => {
+      const remaining = Date.parse(until ?? "") - Date.now();
+      online.value = open && remaining > 0;
+      if (!online.value || typeof window === "undefined") return;
+      const timer = window.setTimeout(
+        () => {
+          online.value = false;
+        },
+        Math.min(remaining, 2147483647),
+      );
+      cleanup(() => window.clearTimeout(timer));
+    },
+    { immediate: true },
+  );
+  return online;
+}
+const online = useOffer(() => props.value.offeredUntil);
+const rehearsal = useOffer(() => props.value.rehearsalUntil);
 const action = computed(() => (test.value ? "CREATE_AND_TEST" : "CREATE"));
 function toggle(event: Event) {
   if (event.currentTarget instanceof HTMLDetailsElement)
@@ -57,9 +62,11 @@ function toggle(event: Event) {
         <strong>{{
           t(
             prefix +
-              (value.action === "CREATE_AND_TEST"
-                ? "withTrial"
-                : "withoutTrial"),
+              (value.action === "TEST_LATEST"
+                ? "existingTrial"
+                : value.action === "CREATE_AND_TEST"
+                  ? "withTrial"
+                  : "withoutTrial"),
           )
         }}</strong>
         ·
@@ -70,7 +77,12 @@ function toggle(event: Event) {
       <p v-if="value.problem" role="alert">
         {{
           value.problem === "RECEIPT_REQUIRED" && value.step === "FAILED"
-            ? t(prefix + "expiredCheck")
+            ? t(
+                prefix +
+                  (value.action === "TEST_LATEST"
+                    ? "expiredTrial"
+                    : "expiredCheck"),
+              )
             : t(prefix + "problems." + value.problem)
         }}
       </p>
@@ -82,6 +94,20 @@ function toggle(event: Event) {
         {{ t(prefix + "offline") }}
       </p>
       <template v-else-if="!readOnly && requestable">
+        <button
+          v-if="
+            rehearsal &&
+            value.archiveSha256 &&
+            value.archiveBytes &&
+            (value.step === 'SUCCEEDED' || value.action === 'TEST_LATEST')
+          "
+          type="button"
+          class="button"
+          :disabled="busy"
+          @click="emit('request', 'TEST_LATEST')"
+        >
+          {{ t(prefix + "TEST_LATEST") }}
+        </button>
         <label
           ><input v-model="test" type="checkbox" :disabled="busy" />
           {{ t(prefix + "trial") }}</label

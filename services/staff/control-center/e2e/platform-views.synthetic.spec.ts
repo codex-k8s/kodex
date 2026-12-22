@@ -1109,7 +1109,13 @@ test("копия базы требует свежего подтверждени
                       ? "RECEIPT_REQUIRED"
                       : undefined,
                     updatedAt: new Date().toISOString(),
-                    action: step === "READY" ? undefined : "CREATE_AND_TEST",
+                    rehearsalUntil: offerDeadline,
+                    action:
+                      step === "READY"
+                        ? undefined
+                        : step === "TESTING"
+                          ? "TEST_LATEST"
+                          : "CREATE_AND_TEST",
                     ...(step === "SUCCEEDED"
                       ? { archiveBytes: 123456, archiveSha256 }
                       : {}),
@@ -1122,6 +1128,15 @@ test("копия базы требует свежего подтверждени
   await page.route("**/api/v1/administration/backups", (route) => {
     writes++;
     expect(route.request().method()).toBe("POST");
+    if (writes === 2) {
+      expect(route.request().postDataJSON()).toEqual({
+        action: "TEST_LATEST",
+        targetSha256,
+      });
+      expect(route.request().headers()["if-match"]).toBe('"4"');
+      step = "TESTING";
+      return route.fulfill({ status: 202, json: { version: ++version } });
+    }
     expect(route.request().postDataJSON()).toEqual({
       action: "CREATE_AND_TEST",
       targetSha256,
@@ -1199,6 +1214,20 @@ test("копия базы требует свежего подтверждени
   await panel.locator("summary").click();
   await expect(panel).toContainText(archiveSha256);
   await expect(panel).toContainText("С пробным восстановлением");
+  const trialName = "Проверить сохранённую копию";
+  const trial = panel.getByRole("button", { name: trialName });
+  await trial.click();
+  await expect(dialog).toContainText(archiveSha256);
+  await expect(dialog).toContainText("123456");
+  await expect(dialog).toContainText("Рабочая база останется без изменений");
+  await expect(dialog).not.toContainText("появится новый архив");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toBe(1);
+  await trial.click();
+  await dialog.getByRole("button", { name: trialName }).click();
+  await expect(panel).toContainText("Проверяем восстановление");
+  await expect(trial).toHaveCount(0);
   const checkBackup = page
     .locator(".maintenance-panel")
     .getByRole("button", { name: "Проверить состояние", exact: true });
@@ -1224,7 +1253,7 @@ test("копия базы требует свежего подтверждени
     .click();
   await expect(panel).toHaveCount(0);
   await expect(dialog).toHaveCount(0);
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
 });
 
 test("обслуживание через отдельный сервис проверяет сеанс и не повторяет запись", async ({

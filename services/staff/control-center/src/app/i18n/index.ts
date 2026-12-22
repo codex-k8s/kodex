@@ -5226,6 +5226,12 @@ const ru = {
         trial: "Проверить восстановление в отдельной временной базе",
         CREATE: "Создать копию",
         CREATE_AND_TEST: "Создать и проверить восстановление",
+        TEST_LATEST: "Проверить сохранённую копию",
+        existingTrial: "Проверка сохранённой копии",
+        confirmTrial:
+          "Используем существующий архив объёмом {bytes} байт с SHA-256 {digest}. Новая копия не создаётся.",
+        expiredTrial:
+          "Срок сверки истёк. Результат предыдущей пробы не подтверждён.",
         withTrial: "С пробным восстановлением",
         withoutTrial: "Только копия и сверка",
         offline:
@@ -5252,7 +5258,8 @@ const ru = {
         problems: {
           AUTHORITY_EXPIRED:
             "Истёк срок заявки или изменились права владельца. Сверьте результат.",
-          TARGET_CHANGED: "Изменился источник. Сверьте настройки установки.",
+          TARGET_CHANGED:
+            "Источник или копия не совпадают с заявкой. Проверьте архив и настройки установки.",
           STORAGE_LOW: "Освободите место в каталоге резервных копий.",
           RECEIPT_REQUIRED:
             "Проверяем квитанцию на компьютере установки. Сверка длится до 40 минут с начала задания. Повторной выгрузки не будет.",
@@ -5319,8 +5326,7 @@ const ru = {
         checking: "Проверяем связь с сервисом для текущего обслуживания.",
         verified:
           "Связь подтверждена. Сервис проверяет доступность отдельного канала.",
-        separate:
-          "Сервис отвечает. Основной API недоступен.",
+        separate: "Сервис отвечает. Основной API недоступен.",
         failed:
           "Связь с сервисом не подтверждена. Сохраните доступ к основному API. Проверка повторится автоматически.",
       },
@@ -11577,6 +11583,12 @@ const en = {
         trial: "Test the restore in a separate temporary database",
         CREATE: "Create backup",
         CREATE_AND_TEST: "Create backup and test restore",
+        TEST_LATEST: "Test saved backup",
+        existingTrial: "Saved backup test",
+        confirmTrial:
+          "Use the existing {bytes}-byte archive with SHA-256 {digest}. No new backup will be created.",
+        expiredTrial:
+          "Verification timed out. The previous trial result is unconfirmed.",
         withTrial: "With restore test",
         withoutTrial: "Backup and verification only",
         offline:
@@ -11669,8 +11681,7 @@ const en = {
         checking: "Checking service connectivity for this maintenance window.",
         verified:
           "Connection verified. The service monitors the separate channel.",
-        separate:
-          "The service is responding. The main API is unavailable.",
+        separate: "The service is responding. The main API is unavailable.",
         failed:
           "Could not verify the connection. Keep the main API available. The check will retry automatically.",
       },

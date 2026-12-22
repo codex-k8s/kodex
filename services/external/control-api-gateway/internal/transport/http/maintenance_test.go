@@ -114,9 +114,9 @@ func TestBackupBoundary(t *testing.T) {
 		}
 	}
 	size := int64(2147483648)
-	action := "CREATE_AND_TEST"
+	action := "TEST_LATEST"
 	now := timestamppb.Now()
-	backup := &cp.InstallationBackupStatus{Version: 8, Step: "SUCCEEDED", Action: &action, ArchiveBytes: &size, ArchiveSha256: &digest, TargetSha256: digest, OfferedUntil: now, UpdatedAt: now}
+	backup := &cp.InstallationBackupStatus{Version: 8, RehearsalUntil: now, Step: "SUCCEEDED", Action: &action, ArchiveBytes: &size, ArchiveSha256: &digest, TargetSha256: digest, OfferedUntil: now, UpdatedAt: now}
 	recorder := httptest.NewRecorder()
 	writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{Maintenance: &cp.MaintenanceState{Version: 1, ChangedAt: now, Backup: backup}}}, nil, "state", "")
 	var state generated.AdministrationState
@@ -124,7 +124,7 @@ func TestBackupBoundary(t *testing.T) {
 		t.Fatalf("missing backup readback: %v", err)
 	}
 	result := state.Maintenance.Backup
-	if result.ArchiveBytes == nil || *result.ArchiveBytes != size || result.ArchiveSha256 == nil || *result.ArchiveSha256 != digest || result.Action == nil || string(*result.Action) != action || result.Version != 8 {
+	if result.ArchiveBytes == nil || *result.ArchiveBytes != size || result.ArchiveSha256 == nil || *result.ArchiveSha256 != digest || result.Action == nil || string(*result.Action) != action || result.Version != 8 || result.RehearsalUntil == nil {
 		t.Fatal("archive metadata changed")
 	}
 }

@@ -45,7 +45,7 @@ func readInstallationBackup(ctx context.Context, tx pgx.Tx, current scope) (*pla
 		return nil, err
 	}
 	var item platformrepo.InstallationBackupStatus
-	err = tx.QueryRow(ctx, queryInstallationBackupStatus, current.organizationID).Scan(&item.Version, &item.TargetSHA256, &item.Step, &item.OfferedUntil, &item.UpdatedAt, &item.Action, &item.Problem, &item.ArchiveSHA256, &item.ArchiveBytes)
+	err = tx.QueryRow(ctx, queryInstallationBackupStatus, current.organizationID).Scan(&item.Version, &item.TargetSHA256, &item.Step, &item.OfferedUntil, &item.UpdatedAt, &item.Action, &item.Problem, &item.ArchiveSHA256, &item.ArchiveBytes, &item.RehearsalUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -79,7 +79,7 @@ func (repository *Repository) authorizeInstallationBackup(ctx context.Context, t
 // requestInstallationBackup резервирует операцию только при актуальной версии и точном совпадении цели.
 func (repository *Repository) requestInstallationBackup(ctx context.Context, tx pgx.Tx, current scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.InstallationBackupInput)
-	if !ok || input.Mutation.ExpectedVersion == nil || *input.Mutation.ExpectedVersion < 1 || !exactSHA256(payload.TargetSHA256) || (payload.Action != "CREATE" && payload.Action != "CREATE_AND_TEST") {
+	if !ok || input.Mutation.ExpectedVersion == nil || *input.Mutation.ExpectedVersion < 1 || !exactSHA256(payload.TargetSHA256) || (payload.Action != "CREATE" && payload.Action != "CREATE_AND_TEST" && payload.Action != "TEST_LATEST") {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	var version *int64

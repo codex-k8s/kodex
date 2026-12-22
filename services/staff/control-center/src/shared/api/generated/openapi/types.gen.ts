@@ -6525,7 +6525,7 @@ export type SetArtifactScanningRequest = {
 };
 
 export type RequestInstallationBackupRequest = {
-    action: 'CREATE' | 'CREATE_AND_TEST';
+    action: 'CREATE' | 'CREATE_AND_TEST' | 'TEST_LATEST';
     targetSha256: string;
 };
 
@@ -6535,10 +6535,11 @@ export type InstallationBackupStatus = {
     step: 'READY' | 'REQUESTED' | 'CREATING' | 'VERIFYING' | 'TESTING' | 'SUCCEEDED' | 'FAILED' | 'UNCONFIRMED';
     offeredUntil: Timestamp;
     updatedAt: Timestamp;
-    action?: 'CREATE' | 'CREATE_AND_TEST';
+    action?: 'CREATE' | 'CREATE_AND_TEST' | 'TEST_LATEST';
     problem?: 'AUTHORITY_EXPIRED' | 'TARGET_CHANGED' | 'STORAGE_LOW' | 'RECEIPT_REQUIRED' | 'TRIAL_FAILED' | 'SERVICE_UNAVAILABLE';
     archiveSha256?: string;
     archiveBytes?: number;
+    rehearsalUntil?: Timestamp;
 };
 
 export type SetMaintenanceModeRequest = {

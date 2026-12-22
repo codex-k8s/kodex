@@ -1273,7 +1273,7 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 			result.Maintenance.Backup = &controlplanev1.InstallationBackupStatus{
 				Version: backup.Version, TargetSha256: backup.TargetSHA256, Step: backup.Step,
 				OfferedUntil: timestamp(backup.OfferedUntil), UpdatedAt: timestamp(backup.UpdatedAt),
-				Action: backup.Action, Problem: backup.Problem, ArchiveSha256: backup.ArchiveSHA256, ArchiveBytes: backup.ArchiveBytes,
+				Action: backup.Action, Problem: backup.Problem, ArchiveSha256: backup.ArchiveSHA256, ArchiveBytes: backup.ArchiveBytes, RehearsalUntil: optionalTimestamp(backup.RehearsalUntil),
 			}
 		}
 		for _, item := range maintenance.Services {

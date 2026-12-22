@@ -1403,13 +1403,14 @@ type Repository interface {
 // InstallationBackupStatus contains only the operator offer and verifiable archive metadata.
 // InstallationBackupStatus содержит только предложение оператора и проверяемые сведения об архиве.
 type InstallationBackupStatus struct {
-	Version       int64
-	TargetSHA256  string
-	Step          string
-	OfferedUntil  time.Time
-	UpdatedAt     time.Time
-	Action        *string
-	Problem       *string
-	ArchiveSHA256 *string
-	ArchiveBytes  *int64
+	Version        int64
+	TargetSHA256   string
+	Step           string
+	OfferedUntil   time.Time
+	UpdatedAt      time.Time
+	Action         *string
+	Problem        *string
+	ArchiveSHA256  *string
+	ArchiveBytes   *int64
+	RehearsalUntil *time.Time
 }

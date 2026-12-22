@@ -8,7 +8,8 @@ import shutil
 import portable_backup as backup
 import portable_wizard as wizard
 
-ACTIONS = ('CREATE', 'CREATE_AND_TEST')
+CREATION = ('CREATE', 'CREATE_AND_TEST')
+ACTIONS = (*CREATION, 'TEST_LATEST')
 INVALID = 'BACKUP_PLAN_CHANGED'
 UNKNOWN = 'BACKUP_RECEIPT_REQUIRED'
 # Минимум свободного места соответствует проверке в control-plane-pre-migration-backup.mjs.
@@ -53,11 +54,40 @@ def worker_guard(directory):
     return wizard.lock_directory(guard)
 
 
-def execute(fields, operation, fingerprint, action, authorize, *, observe=False):
+def confirmed_archive(fields, fingerprint, source):
+    """Только исходная копия этой установки. Не принимаем цепочку ссылок на другие пробы."""
+    try:
+        folder = output(fields, source['operation'])
+        wizard.private_directory(folder)
+        intent = wizard.read_json(folder / 'intent.json')
+        wizard.require(
+            any(intent == dict(operation=source['operation'], fingerprint=fingerprint, action=action)
+                for action in CREATION), INVALID
+        )
+        local = dict(fields, state=str(folder))
+        reviewed, size = archive(local)
+        wizard.require(reviewed.digest == source['digest'] and size == source['size'], INVALID)
+        return local, reviewed, size
+    except (wizard.Rejected, OSError, ValueError, KeyError) as error:
+        raise wizard.Rejected('BACKUP_SOURCE_CHANGED') from error
+
+
+def execute(fields, operation, fingerprint, action, authorize, *, observe=False, source=None):
     """При неизвестном результате повторно проверяет квитанцию. Создание и проба не повторяются."""
     directory = output(fields, operation)
     wizard.require(action in ACTIONS and wizard.HEX.fullmatch(fingerprint), INVALID)
     intent = dict(operation=operation, fingerprint=fingerprint, action=action)
+    if action == 'TEST_LATEST':
+        wizard.require(
+            type(source) is dict and set(source) == {'operation', 'digest', 'size'}
+            and type(source['operation']) is str and wizard.HEX.fullmatch(source['operation'])
+            and source['operation'] != operation and type(source['digest']) is str
+            and wizard.HEX.fullmatch(source['digest']) and type(source['size']) is int
+            and 5 < source['size'] <= 2**31, INVALID
+        )
+        intent['source'] = source
+    else:
+        wizard.require(source is None, INVALID)
     with worker_guard(directory):
         wizard.require(offer(fields) == fingerprint, INVALID)
         if observe:
@@ -65,21 +95,24 @@ def execute(fields, operation, fingerprint, action, authorize, *, observe=False)
         else:
             wizard.require(not directory.exists() and not directory.is_symlink(), UNKNOWN)
             wizard.require(shutil.disk_usage(directory.parent).free >= RESERVE, 'BACKUP_STORAGE_LOW')
-            wizard.require(authorize('CREATING'), 'BACKUP_NOT_AUTHORIZED')
+            wizard.require(authorize('VERIFYING' if source else 'CREATING'), 'BACKUP_NOT_AUTHORIZED')
             directory.mkdir(mode=0o700)
             wizard.sync_directory(directory.parent)
             wizard.write_json(directory / 'intent.json', intent)
         wizard.require(wizard.read_json(directory / 'intent.json') == intent, INVALID)
         local = dict(fields, state=str(directory))
-        if not observe:
+        if not observe and not source:
             review = backup.execute('backup-plan', local, None)
             wizard.require(offer(fields) == fingerprint, INVALID)
             wizard.require(authorize('CREATING'), 'BACKUP_NOT_AUTHORIZED')
             backup.execute('backup-create', local, review)
         wizard.require(authorize('VERIFYING'), 'BACKUP_NOT_AUTHORIZED')
-        checked, size = archive(local)
+        if source:
+            local, checked, size = confirmed_archive(fields, fingerprint, source)
+        else:
+            checked, size = archive(local)
         wizard.require(offer(fields) == fingerprint, INVALID)
-        if action == 'CREATE_AND_TEST':
+        if action != 'CREATE':
             evidence = directory / 'restored.json'
             if not observe:
                 wizard.require(authorize('TESTING'), 'BACKUP_NOT_AUTHORIZED')
@@ -88,4 +121,4 @@ def execute(fields, operation, fingerprint, action, authorize, *, observe=False)
             wizard.require(
                 evidence.is_file() and wizard.read_json(evidence) == dict(**intent, digest=checked.digest), UNKNOWN
             )
-        return Evidence(checked.digest, size, action == 'CREATE_AND_TEST')
+        return Evidence(checked.digest, size, action != 'CREATE')

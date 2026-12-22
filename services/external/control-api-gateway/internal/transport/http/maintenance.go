@@ -48,7 +48,7 @@ func (server *Server) RequestInstallationBackup(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	if mutation.ExpectedVersion == nil || parameters.IdempotencyKey == "" || len(body.TargetSha256) != 64 || (body.Action != "CREATE" && body.Action != "CREATE_AND_TEST") {
+	if mutation.ExpectedVersion == nil || parameters.IdempotencyKey == "" || len(body.TargetSha256) != 64 || (body.Action != "CREATE" && body.Action != "CREATE_AND_TEST" && body.Action != "TEST_LATEST") {
 		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}

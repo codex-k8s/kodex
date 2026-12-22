@@ -12,17 +12,19 @@ import provider_catalog_request as database
 # Источник определён установленным исполнителем. Подмена каталога не переносит на него старую заявку.
 OFFER = """
 WITH offered AS (
- INSERT INTO control_plane.installation_backup AS b (organization_id,target_sha256,offered_until)
- SELECT organization_id,{target},clock_timestamp()+interval '2 minutes'
+ INSERT INTO control_plane.installation_backup AS b (organization_id,target_sha256,offered_until,rehearsal_until)
+ SELECT organization_id,{target},clock_timestamp()+interval '2 minutes',clock_timestamp()+interval '2 minutes'
  FROM control_plane.owner_claim_contracts
  WHERE stable_key='installation-owner' AND state='CLAIMED' AND {guard}
  ON CONFLICT (organization_id) DO UPDATE SET
-   offered_until=excluded.offered_until
+   offered_until=excluded.offered_until, rehearsal_until=excluded.rehearsal_until
  WHERE b.target_sha256=excluded.target_sha256
  RETURNING *
 )
 SELECT coalesce((SELECT json_build_object('step',step,'operation',operation_id,'version',version,
- 'action',operation_kind,'expired',expires_at<=clock_timestamp()) FROM offered),'{{}}'::json);
+ 'action',operation_kind,'source',CASE WHEN operation_kind='TEST_LATEST' THEN
+   json_build_object('operation',source_operation_id,'digest',archive_sha256,'size',archive_bytes) END,
+ 'expired',expires_at<=clock_timestamp()) FROM offered),'{{}}'::json);
 """
 
 # Повторное чтение блокирует и сверяет именно то назначение, которое действовало при подтверждении.
@@ -42,9 +44,10 @@ TRANSITION = LOCKED + """
 , changed AS (
  UPDATE control_plane.installation_backup b SET
    version=b.version+1, updated_at=clock_timestamp(), step={after},
-   expires_at=CASE WHEN b.step='REQUESTED' AND {after}='CREATING'
+   expires_at=CASE WHEN b.step='REQUESTED' AND {after} IN ('CREATING','VERIFYING')
                    THEN clock_timestamp()+interval '40 minutes' ELSE b.expires_at END,
-   problem={problem}, archive_sha256={digest}, archive_bytes={size}
+   problem={problem}, archive_sha256=CASE WHEN b.operation_kind='TEST_LATEST' THEN b.archive_sha256 ELSE {digest} END,
+   archive_bytes=CASE WHEN b.operation_kind='TEST_LATEST' THEN b.archive_bytes ELSE {size} END
  FROM original a WHERE b.organization_id=a.organization_id AND b.version=a.version
  AND ({after} IN ('UNCONFIRMED','FAILED') OR EXISTS (SELECT FROM eligible))
  AND (a.step<>'UNCONFIRMED' OR {after}<>'FAILED'
@@ -65,9 +68,9 @@ SELECT json_build_object('changed',EXISTS(SELECT FROM logged));
 """
 
 NEXT = {
-    'REQUESTED': ('CREATING', 'FAILED'),
+    'REQUESTED': ('CREATING', 'VERIFYING', 'FAILED'),
     'CREATING': ('CREATING', 'VERIFYING', 'UNCONFIRMED', 'FAILED'),
-    'VERIFYING': ('VERIFYING', 'TESTING', 'SUCCEEDED', 'UNCONFIRMED'),
+    'VERIFYING': ('VERIFYING', 'TESTING', 'SUCCEEDED', 'UNCONFIRMED', 'FAILED'),
     'TESTING': ('TESTING', 'SUCCEEDED', 'UNCONFIRMED', 'FAILED'),
     'UNCONFIRMED': ('UNCONFIRMED', 'SUCCEEDED', 'FAILED'),
 }
@@ -82,6 +85,7 @@ class Request:
     step: str
     action: str
     expired: bool
+    source: dict | None = None
 
     def change(self, after, *, evidence=None, problem=''):
         wizard.require(
@@ -96,7 +100,9 @@ class Request:
         text = database.sql_text
         if evidence:
             wizard.require(
-                evidence.restored == (self.action == 'CREATE_AND_TEST')
+                evidence.restored == (self.action != 'CREATE')
+                and (self.action != 'TEST_LATEST' or (self.source and self.source['digest'] == evidence.digest
+                     and self.source['size'] == evidence.size))
                 and wizard.HEX.fullmatch(evidence.digest)
                 and type(evidence.size) is int
                 and 5 < evidence.size <= 2**31,
@@ -136,7 +142,7 @@ class Request:
                 self.change('FAILED', problem='RECEIPT_REQUIRED')
 
     def process(self, fields):
-        # Только переход REQUESTED → CREATING разрешает внешнее действие. После перезапуска только сверка.
+        # Только переход из REQUESTED разрешает внешнее действие. После перезапуска только сверка.
         observe = self.step != 'REQUESTED'
         if self.expired:
             if not observe:
@@ -146,7 +152,7 @@ class Request:
             else:
                 self.change('UNCONFIRMED', problem='RECEIPT_REQUIRED')
             return
-        if not observe and not self.change('CREATING'):
+        if not observe and not self.change('VERIFYING' if self.action == 'TEST_LATEST' else 'CREATING'):
             self.change('FAILED', problem='AUTHORITY_EXPIRED')
             return
         try:
@@ -154,14 +160,16 @@ class Request:
             def authorize(step):
                 return self.change(self.step if observe else step)
 
-            result = worker.execute(fields, self.operation, self.target, self.action, authorize, observe=observe)
+            result = worker.execute(fields, self.operation, self.target, self.action, authorize, observe=observe, source=self.source)
             if not self.change('SUCCEEDED', evidence=result) and self.step != 'UNCONFIRMED':
                 self.change('UNCONFIRMED', problem='AUTHORITY_EXPIRED')
         except (wizard.Rejected, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             if self.step == 'UNCONFIRMED':
                 return
             reason = str(error)
-            if reason == 'BACKUP_NODE_REQUIRED' and self.step == 'CREATING' and not observe:
+            if reason == 'BACKUP_SOURCE_CHANGED' and self.step == 'VERIFYING' and not observe:
+                self.change('FAILED', problem='TARGET_CHANGED')
+            elif reason == 'BACKUP_NODE_REQUIRED' and self.step == 'CREATING' and not observe:
                 self.change('FAILED', problem='SERVICE_UNAVAILABLE')
             elif reason == 'BACKUP_STORAGE_LOW' and not observe:
                 self.change('FAILED', problem='STORAGE_LOW')

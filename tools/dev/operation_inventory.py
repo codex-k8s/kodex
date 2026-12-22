@@ -16,7 +16,7 @@ EXCLUDED = re.compile(r"(^|/)(fixtures?|tests?|testdata|mockups|node_modules|__t
 PROFILES = {
     "мастер": ("План, проверка, установка, продолжение, проба тома и перенос",
                "Оператор ОС и kubeconfig цели", "Установка и восстановление", "portable_wizard", "Настольный", "test_portable_desktop.py, test_portable_wizard.py"),
-    "копия базы": ("Копия Control Plane, сверка и пробное восстановление",
+    "копия базы": ("Копия Control Plane, сверка и пробное восстановление новой или сохранённой копии",
                    "Владелец установки. Подключает оператор k3d-kodex с get и pods/exec, приватный каталог, для пробы локальный Docker",
                    "Администрирование → Резервная копия базы. Подключение каталога в мастере → Копия базы", "POST /api/v1/administration/backups, GET /api/v1/administration → portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
                    "Веб. Только локальный архив Control Plane", "test_portable_backup.py, test_maintenance_backup.py, TestInstallationMaintenanceComponent"),

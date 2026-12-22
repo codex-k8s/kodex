@@ -10975,6 +10975,7 @@ message InstallationBackupStatus {
   optional string problem = 7;
   optional string archive_sha256 = 8;
   optional int64 archive_bytes = 9;
+  google.protobuf.Timestamp rehearsal_until = 10;
 }
 
 // SetMaintenanceModeRequest явно включает или выключает допуск с ожидаемой версией.

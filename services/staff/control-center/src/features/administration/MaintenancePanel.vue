@@ -294,7 +294,8 @@ async function createBackup(
   if (actionBlocked()) return;
   const previous = props.state.backup;
   if (!previous) return;
-  const { version, targetSha256 } = previous;
+  const { version, targetSha256, archiveSha256, archiveBytes } = previous;
+  const trial = action === "TEST_LATEST";
   const prefix = "administration.maintenance.backup.";
   function matches(value?: MaintenanceState) {
     const offer = value?.backup;
@@ -302,6 +303,15 @@ async function createBackup(
       !!offer &&
       offer.version === version &&
       offer.targetSha256 === targetSha256 &&
+      (!trial ||
+        ((offer.step === "SUCCEEDED" ||
+          (offer.step === "FAILED" && offer.action === "TEST_LATEST")) &&
+          Date.parse(offer.rehearsalUntil ?? "") > Date.now() &&
+          /^[a-f0-9]{64}$/.test(archiveSha256 ?? "") &&
+          offer.archiveSha256 === archiveSha256 &&
+          Number.isSafeInteger(archiveBytes) &&
+          (archiveBytes ?? 0) > 5 &&
+          offer.archiveBytes === archiveBytes)) &&
       Number.isSafeInteger(version) &&
       version > 0 &&
       /^[a-f0-9]{64}$/.test(targetSha256) &&
@@ -320,11 +330,21 @@ async function createBackup(
     confirmLabel: t(prefix + action),
     message:
       (previous.step === "FAILED" && previous.problem === "RECEIPT_REQUIRED"
-        ? t(prefix + "expiredCheck") + " "
+        ? t(
+            prefix +
+              (previous.action === "TEST_LATEST"
+                ? "expiredTrial"
+                : "expiredCheck"),
+          ) + " "
         : "") +
-      t(prefix + "confirm", { target: targetSha256 }) +
+      (trial
+        ? t(prefix + "confirmTrial", {
+            digest: archiveSha256,
+            bytes: archiveBytes,
+          })
+        : t(prefix + "confirm", { target: targetSha256 })) +
       " " +
-      t(prefix + (action === "CREATE_AND_TEST" ? "testImpact" : "skipImpact")),
+      t(prefix + (action !== "CREATE" ? "testImpact" : "skipImpact")),
   });
   confirming.value = false;
   if (!agreed || actionBlocked()) return;

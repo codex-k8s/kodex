@@ -437,6 +437,10 @@ func testInstallationBackupReceipt(t *testing.T, operator *pgx.Conn, service *pl
 	owner.Permission = "platform.command.maintenance.backup"
 	request := command.Command{Kind: command.RequestInstallationBackup, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "maintenance-backup-request", ExpectedVersion: &offer.Version}, Payload: command.InstallationBackupInput{Action: "CREATE_AND_TEST", TargetSHA256: offer.TargetSHA256}}
 	bad := request
+	bad.Payload = command.InstallationBackupInput{Action: "TEST_LATEST", TargetSHA256: offer.TargetSHA256}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("rehearsal without archive: %v", err)
+	}
 	bad.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("b", 64)}
 	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
 		t.Fatalf("wrong backup target: %v", err)
@@ -470,4 +474,34 @@ func testInstallationBackupReceipt(t *testing.T, operator *pgx.Conn, service *pl
 	if err != nil || state.Maintenance == nil || state.Maintenance.Version != 1 || state.Maintenance.Backup == nil || state.Maintenance.Backup.Step != "REQUESTED" || state.Maintenance.Backup.Version != offer.Version+1 {
 		t.Fatalf("backup receipt or maintenance mode changed: %v", err)
 	}
+	var version int64
+	if err := operator.QueryRow(ctx, maintenanceBackupRehearsal).Scan(&version); err != nil {
+		t.Fatalf("complete backup: %v", err)
+	}
+	request.Mutation = value.Mutation{IdempotencyKey: "maintenance-rehearsal", ExpectedVersion: &version}
+	request.Payload = command.InstallationBackupInput{Action: "TEST_LATEST", TargetSHA256: offer.TargetSHA256}
+	for range 2 {
+		receipt, err := service.Execute(ctx, request)
+		if err != nil || receipt.BackupVersion != version+1 {
+			t.Fatalf("request or replay rehearsal: %d %v", receipt.BackupVersion, err)
+		}
+	}
+	state, err = service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Backup == nil {
+		t.Fatalf("missing rehearsal: %v", err)
+	}
+	trial := state.Maintenance.Backup
+	if trial.Step != "REQUESTED" || trial.Action == nil || *trial.Action != "TEST_LATEST" || trial.RehearsalUntil == nil || trial.ArchiveBytes == nil || *trial.ArchiveBytes != 12345 || trial.ArchiveSHA256 == nil || *trial.ArchiveSHA256 != strings.Repeat("d", 64) {
+		t.Fatal("archive evidence lost when starting rehearsal")
+	}
+	request.Mutation.IdempotencyKey = "stale-rehearsal"
+	if _, err := service.Execute(ctx, request); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale rehearsal: %v", err)
+	}
 }
+
+// maintenanceBackupRehearsal completes the original job and offers a trial on the disposable database.
+// maintenanceBackupRehearsal завершает исходное задание и предлагает пробу в изолированной базе.
+//
+//go:embed testdata/sql/installation_backup_rehearsal.sql
+var maintenanceBackupRehearsal string

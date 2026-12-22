@@ -224,3 +224,56 @@ class MaintenanceBackupTest(unittest.TestCase):
             run.return_value.stdout = b'v24.0.0'
             self.assertEqual(service.backup_node(str(executable)), str(executable))
             run.assert_called_once_with([str(executable), '--version'])
+
+    def trial_request(self):
+        request = self.request()
+        request.action = 'TEST_LATEST'
+        request.source = dict(operation=self.operation, digest='a' * 64, size=9)
+        request.operation = 'b' * 64
+        return request
+
+    def test_trial_reuses_archive_and_has_an_independent_receipt(self):
+        self.perform('CREATE_AND_TEST')
+        original = worker.output(self.fields, self.operation)
+        first = (original / 'restored.json').read_bytes()
+        request = self.trial_request()
+        request.process(self.fields)
+        self.assertEqual('SUCCEEDED', request.step)
+        second = worker.output(self.fields, request.operation)
+        self.assertFalse(list(second.glob('cp-pre-migration-*')))
+        self.assertEqual(first, (original / 'restored.json').read_bytes())
+        self.assertEqual(wizard.read_json(second / 'restored.json')['source'], request.source)
+        request.step = 'UNCONFIRMED'
+        request.process(self.fields)
+        self.assertEqual('SUCCEEDED', request.step)
+        self.assertEqual(self.steps.count('backup-create'), 1)
+        self.assertEqual(self.steps.count('backup-trial'), 2)
+
+    def test_previous_success_cannot_confirm_lost_rehearsal(self):
+        self.perform('CREATE_AND_TEST')
+        self.lost = 'backup-trial'
+        request = self.trial_request()
+        request.process(self.fields)
+        self.assertEqual('UNCONFIRMED', request.step)
+        request.process(self.fields)
+        self.assertEqual('UNCONFIRMED', request.step)
+        self.assertEqual(self.steps.count('backup-trial'), 2)
+
+    def test_archive_must_match_source_intent_digest_and_size(self):
+        self.perform()
+        for index, bad in enumerate((dict(digest='b' * 64), dict(size=55), dict(operation='d' * 64))):
+            request = self.trial_request()
+            request.operation = str(index) * 64
+            request.source.update(bad)
+            request.process(self.fields)
+            self.assertEqual('FAILED', request.step)
+        self.assertNotIn('backup-trial', self.steps)
+
+    def test_trial_revocation_preserves_archive(self):
+        self.perform()
+        self.deny = 'TESTING'
+        request = self.trial_request()
+        request.process(self.fields)
+        self.assertNotIn('backup-trial', self.steps)
+        self.assertEqual('UNCONFIRMED', request.step)
+        self.assertEqual(self.perform(observe=True), worker.Evidence('a' * 64, 9, False))
