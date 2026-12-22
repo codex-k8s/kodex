@@ -59,6 +59,9 @@ describe("provider account model", () => {
     expect(readableProviderBlocker("AUTH_MATERIAL_UNAVAILABLE")).toBe(
       "AUTHORIZATION_UNAVAILABLE",
     );
+    expect(readableProviderBlocker("ELIGIBLE_PROVIDER_MODEL_MISSING")).toBe(
+      "MODEL_MISSING",
+    );
     expect(readableProviderBlocker("INTERNAL_DETAIL_42")).toBe("UNKNOWN");
   });
 

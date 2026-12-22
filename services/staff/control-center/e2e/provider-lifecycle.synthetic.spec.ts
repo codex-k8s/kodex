@@ -1046,6 +1046,41 @@ test("публикация заявки проверяется точно и з�
   expect(fixture.failures).toEqual([]);
 });
 
+test("маршрут доступен для подключения до появления рабочей модели", async ({
+  page,
+}) => {
+  const definition: ProviderDefinition = {
+    key: "opencode-new-route",
+    name: "New route",
+    description: "Fixture",
+    authorizationMethods: ["API_KEY"],
+    modelIds: [],
+    defaultModelId: "",
+    available: true,
+    ready: false,
+    readinessBlockers: ["ELIGIBLE_PROVIDER_MODEL_MISSING"],
+  };
+  const fixture = await install(page, false, false, [
+    definition,
+    {
+      ...definition,
+      key: "opencode-disabled",
+      available: false,
+      readinessBlockers: ["PROVIDER_DISABLED"],
+    },
+  ]);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const rows = page.locator(".provider-readiness__row");
+  const connectable = rows.filter({ hasText: definition.key });
+  await expect(connectable).toContainText("Нет модели");
+  await expect(connectable).toContainText("Можно подключить аккаунт");
+  await expect(connectable).not.toContainText("Недоступно");
+  const disabled = rows.filter({ hasText: "opencode-disabled" });
+  await expect(disabled).toContainText("Недоступно");
+  await expect(disabled).not.toContainText("Можно подключить аккаунт");
+  expect(fixture.writes).toEqual([]);
+});
+
 test("отправленная заявка переживает reload и требует проверки установленной редакции", async ({
   page,
 }) => {

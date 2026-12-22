@@ -5090,6 +5090,9 @@ const ru = {
     tableAvailability: "Способ авторизации",
     tableExternalAccount: "Внешняя подпись",
     tableUsage: "Использование",
+    noEligibleModel: "Нет модели",
+    connectForModels:
+      "Можно подключить аккаунт. Для запуска выберите доступную модель в настройках аккаунта.",
     noReadinessBlockers: "Нет ограничений",
     search: "Поиск учётных записей",
     searchPlaceholder: "Название или безопасная подпись",
@@ -5145,6 +5148,7 @@ const ru = {
     accountUnavailableHelp:
       "Сервер не вернул безопасное описание; запись нельзя использовать до восстановления готовности.",
     blockers: {
+      MODEL_MISSING: "Для запуска пока нет доступной модели.",
       PROVIDER_UNAVAILABLE: "Провайдер пока недоступен этой установке.",
       AUTHORIZATION_UNAVAILABLE:
         "Способ авторизации пока не готов к безопасной работе.",
@@ -11428,6 +11432,9 @@ const en = {
     tableAvailability: "Authorization method",
     tableExternalAccount: "External identity",
     tableUsage: "Usage",
+    noEligibleModel: "No model",
+    connectForModels:
+      "You can connect an account. To start a run, select an available model in the account settings.",
     noReadinessBlockers: "No blockers",
     search: "Search accounts",
     searchPlaceholder: "Name or safe label",
@@ -11482,6 +11489,7 @@ const en = {
     accountUnavailableHelp:
       "The server did not return a safe descriptor; this account cannot be used until readiness is restored.",
     blockers: {
+      MODEL_MISSING: "No model is available for runs yet.",
       PROVIDER_UNAVAILABLE: "The provider is unavailable in this installation.",
       AUTHORIZATION_UNAVAILABLE:
         "The authorization method is not ready for secure use.",

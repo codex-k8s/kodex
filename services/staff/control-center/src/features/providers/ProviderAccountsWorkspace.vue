@@ -646,6 +646,16 @@ function providerName(definitionKey: string): string {
   return definitionTitle(definitionKey, definition?.name);
 }
 
+function needsModel(definition: ProviderDefinition): boolean {
+  return (
+    definition.available &&
+    !definition.ready &&
+    definition.readinessBlockers.length === 1 &&
+    readableProviderBlocker(definition.readinessBlockers[0] ?? "") ===
+      "MODEL_MISSING"
+  );
+}
+
 function blockerLabel(code: string): string {
   return `providers.blockers.${readableProviderBlocker(code)}`;
 }
@@ -1179,11 +1189,27 @@ onBeforeUnmount(() => {
             </td>
             <td :data-label="$t('common.status')">
               <StatusBadge
+                v-if="needsModel(definition)"
+                state="PENDING"
+                tone="warning"
+                :label="$t('providers.noEligibleModel')"
+              />
+              <StatusBadge
+                v-else
                 :state="definition.ready ? 'READY' : 'UNAVAILABLE'"
               />
             </td>
             <td :data-label="$t('common.details')">
-              <span v-if="!definition.readinessBlockers.length">{{
+              <span
+                v-if="
+                  needsModel(definition) &&
+                  canCreate &&
+                  availableDefinitions.includes(definition)
+                "
+              >
+                {{ $t("providers.connectForModels") }}
+              </span>
+              <span v-else-if="!definition.readinessBlockers.length">{{
                 $t("providers.noReadinessBlockers")
               }}</span>
               <ul v-else>
