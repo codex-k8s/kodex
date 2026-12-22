@@ -411,8 +411,7 @@ func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http
 		return
 	}
 	connection.SetReadLimit(maximumFrameBytes)
-	streamContext, cancel := context.WithCancel(context.WithoutCancel(request.Context()))
-	defer cancel()
+	streamContext := context.WithoutCancel(request.Context())
 
 	resume, err := readInitialResume(streamContext, connection)
 	if err != nil {
@@ -424,12 +423,33 @@ func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http
 		return
 	}
 
+	server.serveSession(streamContext, connection, resume, identity.ExpiresAt, localize)
+}
+
+// serveSession starts one reader and writer for a verified resume. Losing the peer cancels even an in-flight owner read during bootstrap. The handler joins both workers before returning the socket slot to the gateway.
+// serveSession запускает чтение и запись для проверенного запроса восстановления. Потеря связи отменяет даже начальное чтение снимка у владельца. Обработчик дожидается обоих работников до возврата места подключения шлюзу.
+func (server *Server) serveSession(parent context.Context, connection *websocket.Conn, resume generated.SessionResumeEnvelope, expiresAt time.Time, localize func(string) string) {
+	streamContext, cancel := context.WithCancel(parent)
+	var workers sync.WaitGroup
+	defer func() {
+		cancel()
+		workers.Wait()
+	}()
 	outbound := make(chan outboundFrame, maximumOutboundFrames)
 	commands := make(chan sessionCommand, maximumInboundCommands)
 	readErrors := make(chan error, 1)
-	writerErrors := make(chan error, 1)
-	go sessionWriter(streamContext, connection, outbound, writerErrors)
-	go sessionReader(streamContext, connection, commands, readErrors)
+	workers.Go(func() {
+		defer cancel()
+		sessionWriter(streamContext, connection, outbound)
+	})
+	workers.Go(func() {
+		err := sessionReader(streamContext, connection, commands)
+		if errors.Is(err, errPeerClosed) {
+			cancel()
+			return
+		}
+		readErrors <- err
+	})
 
 	multiplexer := &sessionMultiplexer{
 		server: server, ctx: streamContext, requestRef: resume.RequestRef,
@@ -440,11 +460,13 @@ func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http
 	}
 	defer multiplexer.closeSubscriptions()
 	if err := multiplexer.initialize(resume); err != nil {
-		multiplexer.terminate("PLATFORM_UNAVAILABLE", websocket.StatusTryAgainLater)
+		if streamContext.Err() == nil {
+			multiplexer.terminate("PLATFORM_UNAVAILABLE", websocket.StatusTryAgainLater)
+		}
 		return
 	}
 
-	expiry := time.NewTimer(time.Until(identity.ExpiresAt))
+	expiry := time.NewTimer(time.Until(expiresAt))
 	heartbeat := time.NewTicker(heartbeatInterval)
 	defer expiry.Stop()
 	defer heartbeat.Stop()
@@ -455,12 +477,10 @@ func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http
 		case <-expiry.C:
 			multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
 			return
-		case <-writerErrors:
-			return
 		case err := <-readErrors:
 			if errors.Is(err, errOutboundOverflow) {
 				multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
-			} else if !errors.Is(err, errPeerClosed) {
+			} else {
 				multiplexer.terminate("INVALID_COMMAND", websocket.StatusPolicyViolation)
 			}
 			return
@@ -645,12 +665,25 @@ func (multiplexer *sessionMultiplexer) subscribeRun(runRef string, after int64, 
 		_ = subscription.subscription.Unsubscribe()
 		return multiplexer.sendStreamProblem(requestRef, "RUN", runRef, after, "RUN_UNAVAILABLE")
 	}
-	multiplexer.runs[runRef] = subscription
-	return multiplexer.recoverRun(subscription, snapshot, after)
+	ok := multiplexer.activateRun(subscription, snapshot)
+	if !ok || !subscription.available {
+		_ = subscription.subscription.Unsubscribe()
+	}
+	return ok
 }
 
-// recoverRun uses complete snapshots or bounded event catch-up with explicit resync on ahead/gap cursors, then always rereads full owner storage/readiness even at an unchanged event cursor. It emits RUN_READY only after a valid available snapshot; earlier queued frames may precede a later failure.
-// recoverRun использует полные снимки либо ограниченную догрузку событий с явным resync при опережении и разрыве, затем всегда перечитывает storage/readiness владельца даже при прежнем event cursor. RUN_READY выдаётся только после допустимого доступного снимка; прежние кадры могут предшествовать поздней ошибке.
+// activateRun admits a root to SESSION_READY only after recovery queued its valid snapshot and RUN_READY. A queued STREAM_PROBLEM is successful delivery to the writer queue, but the client will retry that root separately.
+// activateRun включает корень в SESSION_READY только после постановки проверенного снимка и RUN_READY в очередь. При успешной постановке STREAM_PROBLEM клиент повторит подписку на этот корень отдельно.
+func (multiplexer *sessionMultiplexer) activateRun(subscription *runSubscription, snapshot *controlplanev1.GetRunGraphResponse) bool {
+	ok := multiplexer.recoverRun(subscription, snapshot, subscription.cursor)
+	if ok && subscription.available {
+		multiplexer.runs[subscription.rootRef] = subscription
+	}
+	return ok
+}
+
+// recoverRun uses complete snapshots or bounded event catch-up with explicit resync on ahead/gap cursors, then rereads full owner storage/readiness on success even at an unchanged event cursor. It emits RUN_READY only after a valid available snapshot; earlier queued frames may precede a later failure.
+// recoverRun использует полные снимки либо ограниченную догрузку событий с явным resync при опережении и разрыве, затем при успехе перечитывает storage/readiness владельца даже при прежнем event cursor. RUN_READY выдаётся только после допустимого доступного снимка; прежние кадры могут предшествовать поздней ошибке.
 func (multiplexer *sessionMultiplexer) recoverRun(subscription *runSubscription, snapshot *controlplanev1.GetRunGraphResponse, requestedAfter int64) bool {
 	subscription.available = false
 	current := snapshot.GetGraph().GetSequence()
@@ -665,7 +698,9 @@ func (multiplexer *sessionMultiplexer) recoverRun(subscription *runSubscription,
 		if !multiplexer.sendRunSnapshot(subscription, snapshot) {
 			return false
 		}
-		subscription.cursor = current
+		if !subscription.available {
+			return true
+		}
 	} else {
 		latest, err := multiplexer.catchUp(subscription, requestedAfter)
 		if err != nil {
@@ -678,6 +713,9 @@ func (multiplexer *sessionMultiplexer) recoverRun(subscription *runSubscription,
 				Reason: generated.ResyncReasonGapDetected,
 			}) || !multiplexer.sendRunSnapshot(subscription, snapshot) {
 				return false
+			}
+			if !subscription.available {
+				return true
 			}
 			latest = current
 		}
@@ -693,7 +731,6 @@ func (multiplexer *sessionMultiplexer) recoverRun(subscription *runSubscription,
 		}
 		return false
 	}
-	subscription.cursor = snapshot.GetGraph().GetSequence()
 	if !subscription.available {
 		return true
 	}
@@ -1184,38 +1221,27 @@ func (multiplexer *sessionMultiplexer) closeSubscriptions() {
 	}
 }
 
-// sessionReader decodes commands into a bounded owner queue, reporting peer/cancellation or overflow errors best-effort. It stops on context cancellation but provides no explicit join acknowledgement to the handler.
-// sessionReader разбирает команды в ограниченную очередь владельца и пытается сообщить peer/cancellation либо overflow. Он прекращает работу при отмене, но отдельного join-подтверждения handler не выдаёт.
-func sessionReader(ctx context.Context, connection *websocket.Conn, commands chan<- sessionCommand, result chan<- error) {
+// sessionReader feeds a bounded command queue until transport loss, invalid input or overflow. Only a transport failure cancels owner work immediately, leaving protocol errors to the terminal writer.
+// sessionReader заполняет ограниченную очередь команд до потери связи, неверного ввода или переполнения. Только транспортный отказ сразу отменяет чтения владельца, при ошибке протокола остаётся возможность отправить заключительное сообщение.
+func sessionReader(ctx context.Context, connection *websocket.Conn, commands chan<- sessionCommand) error {
 	for {
 		command, err := readSessionCommand(ctx, connection)
 		if err != nil {
-			if websocket.CloseStatus(err) != -1 || errors.Is(err, context.Canceled) {
-				err = errPeerClosed
-			}
-			select {
-			case result <- err:
-			default:
-			}
-			return
+			return err
 		}
 		select {
 		case commands <- command:
 		case <-ctx.Done():
-			return
+			return errPeerClosed
 		default:
-			select {
-			case result <- errOutboundOverflow:
-			default:
-			}
-			return
+			return errOutboundOverflow
 		}
 	}
 }
 
-// sessionWriter serializes bounded typed frames, bounds writes/pings and uses the library close handshake for terminal frames. It reports write/ping failures best-effort and closes written on success or failed attempts; it does not turn that signal into a browser receipt.
-// sessionWriter сериализует ограниченные типизированные кадры, ограничивает запись и ping и использует handshake библиотеки для терминального закрытия. Ошибки сообщаются best-effort, written закрывается при успехе и ошибке; браузерным подтверждением он не становится.
-func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-chan outboundFrame, result chan<- error) {
+// sessionWriter serializes bounded typed frames and stops on a failed write or ping, letting its owner cancel the session. A closed written channel confirms the attempt only.
+// sessionWriter сериализует ограниченные типизированные кадры и останавливается при ошибке записи или ping для отмены сеанса владельцем. Закрытие written подтверждает только попытку.
+func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-chan outboundFrame) {
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
@@ -1240,10 +1266,6 @@ func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-cha
 				if frame.written != nil {
 					close(frame.written)
 				}
-				select {
-				case result <- err:
-				default:
-				}
 				return
 			}
 			if frame.closeCode != 0 {
@@ -1261,10 +1283,6 @@ func sessionWriter(ctx context.Context, connection *websocket.Conn, frames <-cha
 			err := connection.Ping(bounded)
 			cancel()
 			if err != nil {
-				select {
-				case result <- err:
-				default:
-				}
 				return
 			}
 		}
@@ -1377,7 +1395,7 @@ func decodeSessionCommand(payload []byte) (sessionCommand, error) {
 func readTextFrame(ctx context.Context, connection *websocket.Conn) ([]byte, error) {
 	typ, payload, err := connection.Read(ctx)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(errPeerClosed, err)
 	}
 	if typ != websocket.MessageText || len(payload) == 0 || len(payload) > maximumFrameBytes {
 		return nil, errors.New("realtime frame is invalid")

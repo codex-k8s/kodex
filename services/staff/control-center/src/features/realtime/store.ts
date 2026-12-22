@@ -61,11 +61,12 @@ interface ActiveRun {
 }
 
 interface SessionConnection {
-  waitingForTicketLimit?: boolean;
+  retryTicketAt?: number;
   ticketController?: AbortController;
   socket?: WebSocket;
   handshakeTimer?: number;
-  resumeTimer?: number;
+  responseTimer?: number;
+  resumeDeadline?: number;
   timer?: number;
   requestRef?: string;
   resumeRunRefs?: Set<string>;
@@ -122,6 +123,9 @@ const fastReconnectLimit = 6;
 export const gatewayRecoveryIntervalMs = 30_000;
 export const webSocketHandshakeTimeoutMs = 10_000;
 export const sessionResumeTimeoutMs = 30_000;
+// Шлюз отправляет heartbeat каждые 15 с. Оставляем запас на чтение
+// каталогов и графов даже при нескольких одновременных подписках.
+const heartbeatTimeoutMs = 60_000;
 
 export type PlatformSequenceOutcome =
   | "applied"
@@ -288,10 +292,47 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.handshakeTimer = undefined;
   }
 
-  function clearResumeTimer(): void {
-    if (session.resumeTimer !== undefined)
-      window.clearTimeout(session.resumeTimer);
-    session.resumeTimer = undefined;
+  function releaseSocket(): WebSocket | undefined {
+    const socket = session.socket;
+    session.socket = undefined;
+    session.requestRef = undefined;
+    session.resumeRunRefs = undefined;
+    session.resumeReady = false;
+    session.resumeDeadline = undefined;
+    clearRunRecoveries();
+    clearHandshakeTimer();
+    if (session.responseTimer !== undefined)
+      window.clearTimeout(session.responseTimer);
+    session.responseTimer = undefined;
+    if (socket) releaseUpdateDisconnected(socket);
+    return socket;
+  }
+
+  function watchResponse(socket: WebSocket): void {
+    // Только принятые начальные снимки дают ещё до 30 с ожидания.
+    // Жёсткая граница не сдвигается ни при повторах, ни при смене каталога.
+    const deadline = session.resumeDeadline;
+    const wait =
+      deadline === undefined
+        ? heartbeatTimeoutMs
+        : Math.max(
+            0,
+            Math.min(sessionResumeTimeoutMs, deadline - performance.now()),
+          );
+    if (session.responseTimer !== undefined)
+      window.clearTimeout(session.responseTimer);
+    const timer = window.setTimeout(() => {
+      if (session.responseTimer !== timer || !activeSocket(socket)) return;
+      releaseSocket();
+      retireWebSocket(
+        socket,
+        deadline === undefined
+          ? "SESSION_HEARTBEAT_TIMEOUT"
+          : "SESSION_RESUME_TIMEOUT",
+      );
+      scheduleReconnect(deadline === undefined);
+    }, wait);
+    session.responseTimer = timer;
   }
 
   function sessionResumeConfirmed(): boolean {
@@ -303,10 +344,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function completeSessionResume(): void {
-    if (!sessionResumeConfirmed()) return;
+    const socket = session.socket;
+    if (!socket || !sessionResumeConfirmed()) return;
     // Бюджет ограничивает последовательные отказы, а не успешные восстановления.
     session.attempt = 0;
-    clearResumeTimer();
+    session.resumeDeadline = undefined;
+    watchResponse(socket);
     subscribeTelegramChannel();
     subscribeReleaseUpdate();
     for (const [runRef, active] of activeRuns)
@@ -349,15 +392,19 @@ export const useRealtimeStore = defineStore("realtime", () => {
     const delay = exhausted
       ? gatewayRecoveryIntervalMs
       : Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
-    session.waitingForTicketLimit = retryAfterSeconds > 0;
-    session.timer = window.setTimeout(
-      () => {
-        session.timer = undefined;
-        session.waitingForTicketLimit = false;
-        void connect();
-      },
-      Math.max(delay, retryAfterSeconds * 1000),
-    );
+    const wait = Math.max(delay, retryAfterSeconds * 1000);
+    if (retryAfterSeconds > 0) session.retryTicketAt = Date.now() + wait;
+    waitForReconnect(wait);
+  }
+
+  function waitForReconnect(delay: number): void {
+    const timer = window.setTimeout(() => {
+      if (session.timer !== timer) return;
+      session.timer = undefined;
+      session.retryTicketAt = undefined;
+      void connect();
+    }, delay);
+    session.timer = timer;
   }
 
   function send(value: unknown): boolean {
@@ -732,6 +779,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
         );
       }
       if (activeSocket(socket)) {
+        if (
+          envelope.mode === "BOOTSTRAP" &&
+          session.resumeDeadline !== undefined
+        )
+          watchResponse(socket);
         platformSequence.value = cursor;
         if (
           envelope.mode === "DELTA" &&
@@ -870,6 +922,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
         return false;
       }
       if (!keepLive) state[runRef] = recovering;
+      if (
+        activeSocket(socket) &&
+        session.resumeDeadline !== undefined &&
+        envelope.requestRef === session.requestRef
+      )
+        watchResponse(socket);
       return true;
     }
     if (envelope.type === "RUN_EVENT") {
@@ -1021,6 +1079,13 @@ export const useRealtimeStore = defineStore("realtime", () => {
         problemCode: envelope.code,
         problemTitle: envelope.title,
       });
+      // Шлюз отправляет полный набор каталогов только при SESSION_RESUME.
+      // После ошибки курсора следующий heartbeat не восстанавливает снимок.
+      if (envelope.retryable && envelope.code === "PLATFORM_UNAVAILABLE") {
+        const socket = releaseSocket();
+        if (socket) retireWebSocket(socket, "PLATFORM_UNAVAILABLE");
+        scheduleReconnect(true);
+      }
       return true;
     }
     return false;
@@ -1149,14 +1214,23 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
     if (processPlatformEnvelope(socket, envelope)) return;
     if (await processRunEnvelope(socket, envelope)) return;
-    if (processStreamProblem(envelope)) return;
+    if (!activeSocket(socket) || processStreamProblem(envelope)) return;
     failProtocol(socket, "INVALID_SESSION_ENVELOPE");
   }
 
   async function connect(): Promise<void> {
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
-    if (session.ticketController || session.waitingForTicketLimit) return;
+    if (session.ticketController || session.timer !== undefined) return;
+    // Ограничение относится к выдаче билета для сеанса во всех проектах.
+    // Смена области и восстановление документа отменяют прежний callback,
+    // но новая попытка по-прежнему ждёт остаток Retry-After.
+    const wait = (session.retryTicketAt ?? 0) - Date.now();
+    if (wait > 0) {
+      waitForReconnect(wait);
+      return;
+    }
+    session.retryTicketAt = undefined;
     if (
       session.socket &&
       (session.socket.readyState === WebSocket.CONNECTING ||
@@ -1176,8 +1250,6 @@ export const useRealtimeStore = defineStore("realtime", () => {
     for (const runRef of activeRuns.keys())
       state[runRef] = { state: "connecting", attempt: session.attempt };
 
-    if (session.timer !== undefined) window.clearTimeout(session.timer);
-    session.timer = undefined;
     const controller = new AbortController();
     session.ticketController = controller;
     let ticket: string;
@@ -1250,20 +1322,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
           state: "recovering",
           attempt: session.attempt,
         });
-      clearResumeTimer();
-      session.resumeTimer = window.setTimeout(() => {
-        session.resumeTimer = undefined;
-        if (
-          !activeSocket(socket) ||
-          (session.resumeReady &&
-            (!platformWanted || platformState.state === "live"))
-        )
-          return;
-        clearRunRecoveries();
-        session.socket = undefined;
-        retireWebSocket(socket, "SESSION_RESUME_TIMEOUT");
-        scheduleReconnect();
-      }, sessionResumeTimeoutMs);
+      session.resumeDeadline = performance.now() + 2 * sessionResumeTimeoutMs;
+      watchResponse(socket);
     });
     socket.addEventListener("message", (message) => {
       if (!activeSocket(socket)) return;
@@ -1293,14 +1353,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     });
     socket.addEventListener("close", (event) => {
       if (session.socket !== socket) return;
-      releaseUpdateDisconnected(socket);
-      clearRunRecoveries();
-      clearHandshakeTimer();
-      clearResumeTimer();
-      session.socket = undefined;
-      session.requestRef = undefined;
-      session.resumeRunRefs = undefined;
-      session.resumeReady = false;
+      releaseSocket();
       // После потери транспорта или перезапуска шлюза сохраняем редкие
       // попытки. Для нарушений протокола остаётся ограниченная серия.
       if (!session.stopped && hasConsumers())
@@ -1310,11 +1363,9 @@ export const useRealtimeStore = defineStore("realtime", () => {
       if (activeSocket(socket)) socket.close();
     });
     session.handshakeTimer = window.setTimeout(() => {
-      session.handshakeTimer = undefined;
       if (!activeSocket(socket) || socket.readyState !== WebSocket.CONNECTING)
         return;
-      clearRunRecoveries();
-      session.socket = undefined;
+      releaseSocket();
       retireWebSocket(socket, "HANDSHAKE_TIMEOUT");
       scheduleReconnect(true);
     }, webSocketHandshakeTimeoutMs);
@@ -1398,24 +1449,13 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function disconnect(reason: string): void {
-    session.waitingForTicketLimit = false;
-    clearRunRecoveries();
     session.ticketController?.abort();
     session.ticketController = undefined;
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
-    clearHandshakeTimer();
-    clearResumeTimer();
-    const socket = session.socket;
-    session.socket = undefined;
-    session.requestRef = undefined;
-    session.resumeRunRefs = undefined;
-    session.resumeReady = false;
     session.attempt = 0;
-    if (socket) {
-      releaseUpdateDisconnected(socket);
-      retireWebSocket(socket, reason);
-    }
+    const socket = releaseSocket();
+    if (socket) retireWebSocket(socket, reason);
   }
 
   function closeAll(): void {
@@ -1443,6 +1483,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       problemCode: undefined,
       problemTitle: undefined,
     });
+    session.retryTicketAt = undefined;
     disconnect("STORE_CLOSED");
   }
 
@@ -1465,7 +1506,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function handleOnline(): void {
-    if (session.waitingForTicketLimit) return;
+    if (session.retryTicketAt !== undefined) return;
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
     void connect();

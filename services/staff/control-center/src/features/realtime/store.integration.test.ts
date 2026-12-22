@@ -785,6 +785,102 @@ describe("browser-session realtime multiplexer", () => {
     store.closeAll();
   });
 
+  it("продолжает начальную загрузку при проверенных снимках, но не ждёт дольше минуты", async () => {
+    const store = useRealtimeStore();
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      store.openPlatform();
+      await flushProcessing();
+      const socket = socketAt(0);
+      socket.open();
+      const initial = [...scheduled.values()][0];
+      clock.mockReturnValue(25_000);
+      socket.message(providerSnapshot(socket));
+      await flushProcessing();
+      initial?.callback();
+      expect(socket.readyState).toBe(FakeWebSocket.OPEN);
+      expect(store.platformState.state).toBe("recovering");
+      clock.mockReturnValue(49_000);
+      socket.message({
+        ...providerSnapshot(socket),
+        kind: "WORKFLOW",
+        snapshot: { catalog: { workflows: [] } },
+      });
+      await flushProcessing();
+      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+        11_000,
+      ]);
+      runScheduled(11_000);
+      expect(socket.closeReason).toBe("SESSION_RESUME_TIMEOUT");
+      runScheduled(1_000);
+      await flushProcessing();
+      const next = socketAt(1);
+      next.open();
+      expect(resumeRequest(next).platformSnapshotRequired).toBe(true);
+    } finally {
+      clock.mockRestore();
+      store.closeAll();
+    }
+  });
+
+  it("потеря heartbeat после готовности восстанавливает чат с подтверждённого курсора", async () => {
+    const store = useRealtimeStore();
+    store.openPlatform();
+    store.openRun("run_realtime01");
+    await flushProcessing();
+    const socket = socketAt(0);
+    socket.open();
+    socket.message({
+      type: "PLATFORM_READY",
+      requestRef: requestRef(socket),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+      cursor: 7,
+      availableKinds: ["RUN"],
+    });
+    socket.message(runSnapshot(socket, "run_realtime01", 2));
+    socket.message(
+      runEnvelope(socket, "run_realtime01", { type: "RUN_READY", cursor: 2 }),
+    );
+    socket.message({
+      type: "SESSION_READY",
+      requestRef: requestRef(socket),
+      streams: [
+        { streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 7 },
+        { streamKind: "RUN", streamRef: "run_realtime01", cursor: 2 },
+      ],
+    });
+    await flushProcessing();
+    const stale = [...scheduled.values()][0];
+    socket.message({
+      type: "STREAM_HEARTBEAT",
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+      cursor: 7,
+      serverTime: "2026-08-23T00:00:04Z",
+    });
+    await flushProcessing();
+    expect(stale?.delay).toBe(60_000);
+    stale?.callback();
+    expect(store.platformState.state).toBe("live");
+    expect(store.state.run_realtime01?.state).toBe("live");
+    runScheduled(60_000);
+    expect(socket.closeReason).toBe("SESSION_HEARTBEAT_TIMEOUT");
+    expect(store.platformState.state).toBe("offline");
+    expect(store.state.run_realtime01?.state).toBe("offline");
+    runScheduled(1_000);
+    await flushProcessing();
+    const next = socketAt(1);
+    next.open();
+    expect(resumeRequest(next)).toMatchObject({
+      platformAfterSequence: 7,
+      platformSnapshotRequired: false,
+      runs: [{ runRef: "run_realtime01", afterSequence: 2 }],
+    });
+    store.closeAll();
+    expect(scheduled.size).toBe(0);
+  });
+
   it("снимает таймаут после подтверждения SESSION_READY и PLATFORM_READY", async () => {
     const access = useAccessStore();
     access.realtimeScopeKey = "prj_old";
@@ -1018,6 +1114,62 @@ describe("browser-session realtime multiplexer", () => {
     expect(scheduled.size).toBe(0);
   });
 
+  it("смена проекта, обновление сеанса и возврат документа не обходят Retry-After", async () => {
+    const store = useRealtimeStore();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      ticketApi.requestRealtimeTicket.mockRejectedValueOnce(
+        new AppProblem({
+          status: 429,
+          code: "RATE_LIMITED",
+          kind: "unavailable",
+          retryable: true,
+          retryAfterSeconds: 7,
+        }),
+      );
+      store.openPlatform();
+      await flushProcessing();
+      const stale = [...scheduled.values()][0];
+      clock.mockReturnValue(102_000);
+      store.changeProjectScope();
+      store.refreshSession();
+      windowEvents.get("kodex:document-requests-suspended")?.();
+      windowEvents.get("kodex:document-requests-resumed")?.();
+      store.openRun("run_realtime01");
+      windowEvents.get("online")?.();
+      stale?.callback();
+      await flushProcessing();
+      expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+        5_000,
+      ]);
+      clock.mockReturnValue(107_000);
+      runScheduled(5_000);
+      await flushProcessing();
+      expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(2);
+      const socket = socketAt(0);
+      socket.open();
+      expect(resumeRequest(socket).runs).toEqual([
+        { runRef: "run_realtime01", afterSequence: 0 },
+      ]);
+    } finally {
+      clock.mockRestore();
+      store.closeAll();
+    }
+  });
+  it("новая подписка не ускоряет повтор билета после обрыва handshake", async () => {
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    socketAt(0).receiveClose(1006, "UPGRADE_FAILED");
+    store.openRun("run_realtime01");
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    runScheduled(1_000);
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(2);
+    store.closeAll();
+  });
   it("возвращается после долгого отсутствия сети по событию online", async () => {
     vi.stubGlobal("navigator", { onLine: false });
     const store = useRealtimeStore();
@@ -1387,6 +1539,46 @@ describe("browser-session realtime multiplexer", () => {
       platformAfterSequence: 4,
       platformSnapshotRequired: true,
     });
+    store.closeAll();
+  });
+
+  it("после временного отказа платформы запрашивает полный снимок без ожидания ошибочного heartbeat", async () => {
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const first = socketAt(0);
+    first.open();
+    const platform = {
+      requestRef: requestRef(first),
+      streamKind: "PLATFORM",
+      streamRef: "PLATFORM",
+      cursor: 0,
+    };
+    first.message({ ...platform, type: "PLATFORM_READY", availableKinds: [] });
+    first.message({
+      type: "SESSION_READY",
+      requestRef: requestRef(first),
+      streams: [{ streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 }],
+    });
+    await flushProcessing();
+    expect(store.platformState.state).toBe("live");
+    first.message({
+      ...platform,
+      type: "STREAM_PROBLEM",
+      status: 503,
+      code: "PLATFORM_UNAVAILABLE",
+      title: "Недоступно",
+      retryable: true,
+    });
+    await flushProcessing();
+    expect(first.closeReason).toBe("PLATFORM_UNAVAILABLE");
+    expect(store.platformState.problemCode).toBe("PLATFORM_UNAVAILABLE");
+    expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([1_000]);
+    runScheduled(1_000);
+    await flushProcessing();
+    const second = socketAt(1);
+    second.open();
+    expect(resumeRequest(second).platformSnapshotRequired).toBe(true);
     store.closeAll();
   });
 

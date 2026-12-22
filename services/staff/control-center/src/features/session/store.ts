@@ -187,6 +187,7 @@ export const useSessionStore = defineStore("session", () => {
   let renewalController: AbortController | undefined;
   let renewalRetryTimer: number | undefined;
   let renewalFailures = 0;
+  let retrySessionAt = 0;
   let loggingOut = false;
   const tabId = crypto.randomUUID();
   const renewalChannel =
@@ -303,7 +304,7 @@ export const useSessionStore = defineStore("session", () => {
     if (!canObserveSession()) return;
     if (metadataRequest) return await metadataRequest;
     if (renewalRequest) await renewalRequest;
-    if (!canObserveSession()) return;
+    if (!canObserveSession() || retrySessionAt > Date.now()) return;
     const existing = currentMetadataRequest();
     if (existing) return await existing;
     const current = generation;
@@ -319,7 +320,7 @@ export const useSessionStore = defineStore("session", () => {
         renewalFailures = 0;
         startRenewal();
       } catch (error) {
-        if (isCurrentSession(current)) handleRenewalFailure(error);
+        if (isCurrentSession(current)) handleRenewalFailure(error, "metadata");
       }
     })();
     metadataRequest = pending;
@@ -330,7 +331,10 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
-  function handleRenewalFailure(error: unknown): void {
+  function handleRenewalFailure(
+    error: unknown,
+    operation: "metadata" | "renewal",
+  ): void {
     const normalized = asProblem(error);
     if (normalized.code === ingressProxyRecoveryCode) {
       problem.value = normalized;
@@ -345,18 +349,39 @@ export const useSessionStore = defineStore("session", () => {
       return;
     }
     const delay = sessionRenewalRetryDelaysMs[renewalFailures];
+    const minimum =
+      normalized.status === 429
+        ? (normalized.retryAfterSeconds ?? 1) * 1000
+        : 0;
+    const retryDelay =
+      Math.max(delay ?? 0, minimum) + Math.floor(Math.random() * 250);
+    if (normalized.retryable && minimum > 0) {
+      // Пауза PUT общая для вкладок. Записываем только срок следующей попытки
+      // под своим lease, без сообщения об успешном продлении и смены версии.
+      retrySessionAt = Date.now() + retryDelay;
+      if (operation === "renewal") renewalCoordinator.complete(retryDelay);
+    }
     if (normalized.retryable && delay !== undefined) {
       renewalFailures += 1;
       const boundedDelay = Math.min(
-        delay + Math.floor(Math.random() * 250),
+        retryDelay,
         Math.max(0, timing.deadline - Date.now()),
       );
       if (renewalRetryTimer !== undefined)
         window.clearTimeout(renewalRetryTimer);
-      renewalRetryTimer = window.setTimeout(() => {
+      const current = generation;
+      const timer = window.setTimeout(() => {
+        if (timer !== renewalRetryTimer || !isCurrentSession(current)) return;
         renewalRetryTimer = undefined;
-        void renew();
+        if (!timing || timing.deadline <= Date.now()) {
+          setUnauthenticated();
+          return;
+        }
+        // Ошибка фонового чтения не должна инициировать досрочное продление.
+        if (operation === "metadata") void refreshMetadata();
+        else void renew();
       }, boundedDelay);
+      renewalRetryTimer = timer;
     } else {
       problem.value = normalized;
       phase.value = normalized.kind === "forbidden" ? "forbidden" : "error";
@@ -924,6 +949,9 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   async function renew(): Promise<void> {
+    // Повторная попытка уже запланирована. Даже вход в Web Locks может
+    // заменить этот таймер более ранним при конкуренции нескольких вкладок.
+    if (retrySessionAt > Date.now() && renewalRetryTimer !== undefined) return;
     if (coordinatedRenewalRequest) return await coordinatedRenewalRequest;
     const current = generation;
     const pending = renewalCoordinator
@@ -953,11 +981,16 @@ export const useSessionStore = defineStore("session", () => {
       setUnauthenticated();
       return;
     }
+    if (retrySessionAt > Date.now()) {
+      if (renewalRetryTimer === undefined)
+        scheduleRenewal(retrySessionAt - Date.now());
+      return;
+    }
     if (metadata.value.renewalMode === "REAUTHENTICATION") {
       scheduleRenewal(timing.deadline - Date.now());
       return;
     }
-    if (timing.renewAt > Date.now() && renewalFailures === 0) {
+    if (timing.renewAt > Date.now()) {
       scheduleRenewal(timing.renewAt - Date.now());
       return;
     }
@@ -1004,7 +1037,7 @@ export const useSessionStore = defineStore("session", () => {
         scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (isCurrentSession(current)) handleRenewalFailure(error);
+        if (isCurrentSession(current)) handleRenewalFailure(error, "renewal");
       } finally {
         renewalCoordinator.release();
       }
@@ -1048,6 +1081,7 @@ export const useSessionStore = defineStore("session", () => {
 
   function cancelRenewal(): Promise<void> | undefined {
     renewalFailures = 0;
+    retrySessionAt = 0;
     if (renewalTimer !== undefined) {
       window.clearTimeout(renewalTimer);
       renewalTimer = undefined;

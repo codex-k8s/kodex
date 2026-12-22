@@ -351,6 +351,72 @@ describe("BFF session lifecycle", () => {
     await vi.advanceTimersByTimeAsync(600_000);
     expect(api.renewOwnerSession).toHaveBeenCalledOnce();
   });
+  test("после 429 на PUT обе вкладки выдерживают Retry-After даже при фокусе", async () => {
+    api.renewOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 7,
+    });
+    const first = useSessionStore();
+    const otherPinia = createPinia();
+    const second = useSessionStore(otherPinia);
+    try {
+      await Promise.all([first.probe(), second.probe()]);
+      const initial = first.connectionIdentity;
+      await vi.advanceTimersByTimeAsync(10_000);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(6_999);
+      expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+      expect(first.connectionIdentity).toBe(initial);
+      expect(second.connectionIdentity).toBe(initial);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(api.renewOwnerSession).toHaveBeenCalledTimes(2);
+      expect(first.phase).toBe("authenticated");
+      expect(second.phase).toBe("authenticated");
+    } finally {
+      disposePinia(otherPinia);
+    }
+  });
+  test("повтор GET после 429 не продлевает сеанс и не опережает Retry-After", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    api.getOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 4,
+    });
+    await session.refreshMetadata();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(3);
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+  });
+  test("длинная пауза после 429 не переносит окончание сеанса", async () => {
+    api.getOwnerSession.mockResolvedValue({
+      data: metadata({
+        expiresAt: new Date(Date.now() + 12_000).toISOString(),
+      }),
+    });
+    api.renewOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 20,
+    });
+    const session = useSessionStore();
+    await session.probe();
+    await vi.advanceTimersByTimeAsync(32_000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.phase).toBe("unauthenticated");
+  });
   test("не повторяет окончательный forbidden", async () => {
     api.renewOwnerSession.mockRejectedValue({
       kind: "forbidden",
