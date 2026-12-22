@@ -4519,6 +4519,8 @@ const ru = {
         "Условие доступно только полномочиям, для которых его разрешает серверный реестр.",
       invalidWindow: "Дата окончания должна быть позже даты начала.",
       operationCount: "Типизированных операций: {count}",
+      routeApprovalOwner:
+        "Только владелец может назначить роль с правом одобрять маршруты провайдеров. Выберите другую роль или обратитесь к владельцу.",
       permissionRegistryUnavailable:
         "Эта версия роли содержит устаревшие полномочия. Выпустите новую версию роли без них либо выберите другую актуальную роль. Существующее назначение не изменено.",
       create: "Создать привязку",
@@ -10829,6 +10831,8 @@ const en = {
         "This condition works only for permissions that support it in the server registry.",
       invalidWindow: "The end date must be later than the start date.",
       operationCount: "Typed operations: {count}",
+      routeApprovalOwner:
+        "Only the owner can assign a role that allows provider route approval. Choose a different role or contact the owner.",
       permissionRegistryUnavailable:
         "This role version contains obsolete permissions. Publish a new role version without them or select another current role. The existing binding has not changed.",
       create: "Create binding",

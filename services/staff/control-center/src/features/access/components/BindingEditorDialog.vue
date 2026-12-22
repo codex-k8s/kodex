@@ -46,6 +46,7 @@ import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
 const props = defineProps<{
+  owner?: boolean;
   binding?: AccessBinding;
   initialSubject?: AccessSubject;
   defaultProjectRef?: string;
@@ -107,6 +108,11 @@ const selectedRoleOption = computed<AsyncEntityOption | undefined>(() =>
       )
     : undefined,
 );
+const needsOwner = computed(
+  () =>
+    !props.owner &&
+    selectedVersion.value?.permissionKeys.includes("provider.route.approve"),
+);
 const rolePermissions = computed(() =>
   props.permissions.filter((permission) =>
     selectedVersion.value?.permissionKeys.includes(permission.key),
@@ -139,6 +145,7 @@ const valid = computed(
   () =>
     Boolean(form.subjectRef) &&
     Boolean(form.roleVersionRef) &&
+    !needsOwner.value &&
     permissionRegistryComplete.value &&
     validScope(form.scope) &&
     selectedVersion.value?.allowedScopes.includes(form.scope.kind) &&
@@ -357,6 +364,9 @@ watch(
             })
           }}</span>
         </header>
+        <p v-if="needsOwner" class="registry-unavailable" role="status">
+          {{ $t("access.bindingEditor.routeApprovalOwner") }}
+        </p>
         <p v-if="!permissionRegistryComplete" class="registry-unavailable">
           {{ $t("access.bindingEditor.permissionRegistryUnavailable") }}
           <code>{{ unavailablePermissionKeys.join(", ") }}</code>

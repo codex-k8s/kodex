@@ -763,6 +763,7 @@ onMounted(() => {
     />
     <BindingEditorDialog
       v-if="bindingDialog"
+      :owner="platform.bootstrap?.platformRole === 'OWNER'"
       :binding="selectedBinding"
       :initial-subject="initialSubject"
       :default-project-ref="projectRef"

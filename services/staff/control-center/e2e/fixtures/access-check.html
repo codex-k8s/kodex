@@ -55,6 +55,13 @@
             simulation.value = await response.json();
           }
           return () => {
+            if (fixture.binding) {
+              return h(BindingEditorDialog, {
+                ...props,
+                owner: fixture.owner,
+                binding: fixture.binding,
+              });
+            }
             if (fixture.roleEditor) {
               return h("main", [
                 editingRole.value
