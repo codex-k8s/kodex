@@ -235,7 +235,7 @@ async function createBackup(
   }
   // После потери ответа сверяем новую версию. Повторный запуск требует нового подтверждения.
   const current = (await refresh())?.backup;
-  if (!mounted || needsCheck.value) return;
+  if (actionBlocked()) return;
   if (
     !current ||
     current.targetSha256 !== targetSha256 ||

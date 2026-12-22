@@ -59,7 +59,9 @@ function toggle(event: Event) {
         {{ formatFileSize(value.archiveBytes, locale) }} · SHA-256
         <code>{{ value.archiveSha256 }}</code>
       </p>
-      <p v-if="!online" role="status">{{ t(prefix + "offline") }}</p>
+      <p v-if="!online && requestable" role="status">
+        {{ t(prefix + "offline") }}
+      </p>
       <template v-else-if="requestable">
         <label
           ><input v-model="test" type="checkbox" :disabled="busy" />
