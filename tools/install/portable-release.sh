@@ -428,6 +428,9 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   if [[ -n "$expected_resume_inventory_sha" ]]; then
     [[ "$(sha256sum "$preimage/resource-inventory.json" | awk '{print $1}')" == "$expected_resume_inventory_sha" ]] ||
       fail 'workload resume inventory mismatch'
+    # При применении portable_state меняет рабочий inventory. Сохраняем согласованный снимок отдельно.
+    cp -- "$preimage/resource-inventory.json" "$preimage/reviewed-resource-inventory.json"
+    sync -f -- "$preimage"
     printf '%s\n' "$resume_proof"
   fi
   verify_installation_namespace

@@ -460,6 +460,7 @@ if [ "$4" = resume-workloads ]; then
     *" --previous-render "*" --previous-render-sha256 "*" --preserve-observability-profile --repair-egress-secret-access "*" --bootstrap-completion-sha256 "*) ;;
     *) exit 98 ;;
   esac
+  printf 'updated' > "$fixture_dir/preimage/resource-inventory.json"
 fi
 printf 'phase-%s\n' "$4" >>"$fixture_dir/calls"
 [ "$4" != preflight ] || touch "$fixture_dir/checked"
@@ -500,6 +501,8 @@ printf 'phase-%s\n' "$4" >>"$fixture_dir/calls"
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(phases, ['phase-prepare-preflight', 'phase-preflight', 'phase-resume-workloads',
                                               'state-readback', 'phase-readback'])
+                    self.assertEqual((root / 'preimage/resource-inventory.json').read_bytes(), b'updated')
+                    self.assertEqual((root / 'preimage/reviewed-resource-inventory.json').read_bytes(), b'fixture inventory')
                     self.assertEqual((root / 'preimage/candidate-render.yaml').read_bytes(), render.read_bytes())
                     self.assertEqual((root / 'preimage/bootstrap-completion-input.json').read_bytes(), receipt.read_bytes())
                     continue

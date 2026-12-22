@@ -54,13 +54,16 @@ class WizardTest(unittest.TestCase):
             "contexts": [{"name": name, "context": {"cluster": "synthetic", "user": "synthetic"}} for name in names],
         })
 
-    def stage_render(self, identity, tls):
+    def profiled_resources(self, identity, tls):
         profile = {"version": 1, "identity": copy.deepcopy((BUNDLED if identity == "bundled" else EXTERNAL)["identity"]),
                    "public_tls": copy.deepcopy((BUNDLED if tls == "managed" else EXTERNAL)["public_tls"])}
         result = transform(self.resources, profile, "app.example.invalid")
         result[-1]["data"].update({"source.sha": self.candidate["sourceSHA"], "release-lock.sha256": "1" * 64,
                                   "schema-heads.json": json.dumps(HEADS)})
-        raw = yaml.safe_dump_all(result).encode()
+        return result
+
+    def stage_render(self, identity, tls):
+        raw = yaml.dump_all(self.profiled_resources(identity, tls), Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper)).encode()
         Path(self.config["render"]).write_bytes(raw)
         return self.config | {"identity": identity, "tls": tls, "render_sha256": wizard.checksum(raw)} | (
             {"oidc_ca_file": str(self.state / "ca.pem")} if identity == "external" else {}) | (
@@ -754,9 +757,11 @@ class WizardTest(unittest.TestCase):
         self.assertFalse(wizard.workload_started(self.state))
 
     def test_workload_native_plan_accepts_only_the_named_egress_correction(self):
-        config = self.stage_render("bundled", "managed")
-        path = Path(config["render"])
-        resources = list(yaml.safe_load_all(path.read_bytes()))
+        path = Path(self.config["render"])
+        # Из полного профиля нужны шлюз, брокер, реальные образы, тома и данные версии.
+        resources = [item for item in self.profiled_resources("bundled", "managed")
+                     if item["kind"] in ("StatefulSet", "PersistentVolumeClaim")
+                     or item["metadata"]["name"] in ("egress-gateway", "secret-broker", "kodex-installation-profile")]
         gateway = next(item for item in resources if item["kind"] == "Deployment" and item["metadata"]["name"] == "egress-gateway")
         security = gateway["spec"]["template"]["spec"]["securityContext"]
         security.pop("fsGroup")
@@ -770,6 +775,8 @@ class WizardTest(unittest.TestCase):
 
         raw = yaml.safe_dump_all(resources).encode()
         previous = native_plan(raw)
+        self.assertTrue(previous["images"])
+        self.assertTrue(previous["storage"]["usesDefaultClass"])
         desired = wizard.workload_render("workloads-egress", raw)
         actual = native_plan(desired)
         self.assertEqual(actual, previous | {"renderSHA256": wizard.checksum(desired)})
