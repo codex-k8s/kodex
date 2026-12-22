@@ -6,6 +6,7 @@ metadata:
     app.kubernetes.io/name: secret-broker
     app.kubernetes.io/component: secret-broker
 spec:
+  minReadySeconds: 10
   selector:
     matchLabels:
       app.kubernetes.io/name: secret-broker
