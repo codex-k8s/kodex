@@ -2477,6 +2477,7 @@ export type SubmitProviderRouteRegistration = {
         id: string;
         context_window_tokens: number;
         maximum_output_tokens: number;
+        image_input?: true;
         reasoning_effort?: {
             allowed_efforts: Array<ProviderRegistrationReasoningEffort>;
             default_effort: ProviderRegistrationReasoningEffort;

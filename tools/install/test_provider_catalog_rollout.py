@@ -266,6 +266,12 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, 'PROVIDER_PUBLICATION_OBJECT_DISCOVERY_CHANGED'):
             rollout.workload_inventory(installation, 'secret-broker', uid)
 
+    def test_image_input_fingerprint(self):
+        request = rollout.exact_json(b'{"schema":"kodex.model-provider-registration/v1","provider_id":"test-provider","base_url":"https://api.example.com/v1","api":"CHAT_COMPLETIONS","route_kind":"DIRECT","models":[{"id":"research/model:7b","context_window_tokens":32768,"maximum_output_tokens":8192,"image_input":true}]}')
+        self.assertEqual(rollout.registration(request)[1], '439a26e71fcdf79e50f881383f99210faa3b6081617c359d070bfe2f2c8252cd')
+        del request['models'][0]['image_input']
+        self.assertNotEqual(rollout.registration(request)[1], '439a26e71fcdf79e50f881383f99210faa3b6081617c359d070bfe2f2c8252cd')
+
     def test_browser_registration_fingerprint(self):
         request = dict(models=[dict(maximum_output_tokens=8192, id='research/model:7b', context_window_tokens=32768),
                                dict(id='large/tool-model', context_window_tokens=2_000_000, maximum_output_tokens=1)],

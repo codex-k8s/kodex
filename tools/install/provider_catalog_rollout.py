@@ -33,7 +33,7 @@ PROOF_SCHEMA = 'kodex.model-provider-tls-proof/v1'
 SHA = re.compile(r'[a-f0-9]{64}')
 SOURCE = re.compile(r'[a-f0-9]{40}')
 REGISTRATION_FIELDS = ('schema', 'provider_id', 'base_url', 'api', 'route_kind', 'route_version', 'models')
-MODEL_FIELDS = ('id', 'context_window_tokens', 'maximum_output_tokens', 'reasoning_effort', 'thinking_budget_tokens')
+MODEL_FIELDS = ('id', 'context_window_tokens', 'maximum_output_tokens', 'image_input', 'reasoning_effort', 'thinking_budget_tokens')
 
 
 def load_model_installer():

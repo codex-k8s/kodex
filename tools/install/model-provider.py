@@ -184,10 +184,9 @@ def validate_public_registration_route(payload, provider_id):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def validate_provider(value):
-    if len(json.dumps(value, separators=(',', ':'), ensure_ascii=False).encode()) > 32768:
-        raise ValueError()
-    endpoint = urlsplit(value['base_url'])
+def provider_hostname(base_url):
+    """Проверяет каноническое имя и путь до разрешения адресов и проверки каталога."""
+    endpoint = urlsplit(base_url)
     if (endpoint.scheme != 'https' or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment
             or endpoint.port not in (None, 443) or endpoint.netloc not in (endpoint.hostname, endpoint.hostname + ':443')
             or not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?', endpoint.hostname)
@@ -202,6 +201,13 @@ def validate_provider(value):
         pass
     else:
         raise ValueError()
+    return endpoint.hostname
+
+
+def validate_provider(value):
+    if len(json.dumps(value, separators=(',', ':'), ensure_ascii=False).encode()) > 32768:
+        raise ValueError()
+    provider_hostname(value['base_url'])
     pins = value['address_cidrs']
     if len(set(pins)) != len(pins):
         raise ValueError()

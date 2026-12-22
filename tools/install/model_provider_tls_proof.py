@@ -16,6 +16,7 @@ import jsonschema
 import yaml
 
 from deployment_profile import Rejected, require
+from portable_preflight import resolve_exact
 from portable_state import State
 from portable_wizard import CONTEXT_NAME, Rejected as FileRejected, private_directory, read_file
 import provider_catalog_rollout as rollout
@@ -99,6 +100,27 @@ def require_current(state, source, request_ref, registration_path, raw, request,
             'PROVIDER_TLS_PROOF_REQUEST_DRIFT')
 
 
+def resolve_registration_pins(base_url):
+    """Разрешает абсолютное DNS-имя с ограниченным временем. Смешанный ответ отклоняется целиком."""
+    try:
+        hostname = rollout.installer.provider_hostname(base_url)
+    except (ValueError, TypeError, AttributeError):
+        raise Rejected('PROVIDER_TLS_PROOF_CANDIDATE_REJECTED') from None
+    require(not hostname.endswith(('.internal', '.local', '.localhost', '.svc', '.arpa', '.onion')),
+            'PROVIDER_TLS_PROOF_CANDIDATE_REJECTED')
+    try:
+        addresses = resolve_exact(hostname + '.')
+    except (Rejected, OSError, ValueError):
+        raise Rejected('PROVIDER_DNS_FAILED') from None
+    require(1 <= len(addresses) <= MAXIMUM_PINS, 'PROVIDER_DNS_FAILED')
+    for address in addresses:
+        require(address.is_global and not address.is_multicast and not address.is_reserved
+                and (address.version == 4 or (not address.scope_id and not address.ipv4_mapped)),
+                'PROVIDER_DNS_NON_PUBLIC')
+    # Валидатор Egress дополнительно проверит весь набор до первого TCP-соединения.
+    return [f'{addr}/{addr.max_prefixlen}' for addr in sorted(addresses, key=lambda a: (a.version, int(a)))]
+
+
 def create_proof(state, source, request_ref, registration_path, pins, output):
     """Связывает проверки TLS с точной активной установкой и принятой заявкой до и после подключения."""
     require(CONTEXT_NAME.fullmatch(state.context), 'PROVIDER_TLS_PROOF_CONTEXT_REQUIRED')
@@ -106,7 +128,9 @@ def create_proof(state, source, request_ref, registration_path, pins, output):
             'PROVIDER_TLS_PROOF_PRIVATE_OUTPUT_REQUIRED')
     private_directory(output.parent)
     require(not os.path.lexists(output), 'PROVIDER_TLS_PROOF_OUTPUT_EXISTS')
-    require(1 <= len(pins) <= MAXIMUM_PINS and len(set(pins)) == len(pins), 'PROVIDER_TLS_PROOF_PINS_INVALID')
+    automatic = pins is None
+    if not automatic:
+        require(1 <= len(pins) <= MAXIMUM_PINS and len(set(pins)) == len(pins), 'PROVIDER_TLS_PROOF_PINS_INVALID')
     rollout.source_identity(source)
     raw = read_file(registration_path, rollout.installer.REGISTRATION_MAX_BYTES, private=True)
     value = rollout.exact_json(raw)
@@ -121,11 +145,15 @@ def create_proof(state, source, request_ref, registration_path, pins, output):
     request, _ = rollout.read_request(state, postgres, request_ref)
     require(request['state'] == 'SUBMITTED' and request['registrationSha256'] == registration_sha,
             'PROVIDER_TLS_PROOF_REQUEST_DRIFT')
+    if automatic:
+        pins = resolve_registration_pins(value['base_url'])
     hostname = validate_candidate(raw, catalog_raw, catalog, source, pins, registration_sha)
     context = tls_context()
     require_current(state, source, request_ref, registration_path, raw, request, postgres, baseline)
     deadline = time.monotonic() + TLS_TOTAL_TIMEOUT_SECONDS
     verified = [verify_pin(context, hostname, pin, deadline) for pin in pins]
+    if automatic:
+        require(resolve_registration_pins(value['base_url']) == pins, 'PROVIDER_DNS_CHANGED')
 
     require_current(state, source, request_ref, registration_path, raw, request, postgres, baseline)
     proof = {'schema': rollout.PROOF_SCHEMA, 'sourceSha': source, 'catalogSha256': rollout.digest(catalog_raw.encode()),
@@ -145,7 +173,9 @@ def main():
     parser.add_argument('--source-sha', required=True)
     parser.add_argument('--request-ref', required=True)
     parser.add_argument('--registration', type=Path, required=True)
-    parser.add_argument('--address-cidr', action='append', required=True)
+    addresses = parser.add_mutually_exclusive_group(required=True)
+    addresses.add_argument('--address-cidr', action='append')
+    addresses.add_argument('--resolve-addresses', action='store_true')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     try:

@@ -11758,6 +11758,21 @@ func (e SubmitProviderRouteRegistrationApi) Valid() bool {
 	}
 }
 
+// Defines values for SubmitProviderRouteRegistrationModelsImageInput.
+const (
+	ProviderRouteImageInputEnabled SubmitProviderRouteRegistrationModelsImageInput = true
+)
+
+// Valid indicates whether the value is a known member of the SubmitProviderRouteRegistrationModelsImageInput enum.
+func (e SubmitProviderRouteRegistrationModelsImageInput) Valid() bool {
+	switch e {
+	case ProviderRouteImageInputEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubmitProviderRouteRegistrationRouteKind.
 const (
 	SubmitProviderRouteRegistrationRouteKindDIRECT  SubmitProviderRouteRegistrationRouteKind = "DIRECT"
@@ -21947,9 +21962,10 @@ type SubmitProviderRouteRegistration struct {
 	Api     SubmitProviderRouteRegistrationApi `json:"api"`
 	BaseUrl string                             `json:"base_url"`
 	Models  []struct {
-		ContextWindowTokens int    `json:"context_window_tokens"`
-		Id                  string `json:"id"`
-		MaximumOutputTokens int    `json:"maximum_output_tokens"`
+		ContextWindowTokens int                                              `json:"context_window_tokens"`
+		Id                  string                                           `json:"id"`
+		ImageInput          *SubmitProviderRouteRegistrationModelsImageInput `json:"image_input,omitempty"`
+		MaximumOutputTokens int                                              `json:"maximum_output_tokens"`
 		ReasoningEffort     *struct {
 			AllowedEfforts []ProviderRegistrationReasoningEffort `json:"allowed_efforts"`
 			DefaultEffort  ProviderRegistrationReasoningEffort   `json:"default_effort"`
@@ -21964,6 +21980,9 @@ type SubmitProviderRouteRegistration struct {
 
 // SubmitProviderRouteRegistrationApi defines model for SubmitProviderRouteRegistration.Api.
 type SubmitProviderRouteRegistrationApi string
+
+// SubmitProviderRouteRegistrationModelsImageInput defines model for SubmitProviderRouteRegistration.Models.ImageInput.
+type SubmitProviderRouteRegistrationModelsImageInput bool
 
 // SubmitProviderRouteRegistrationRouteKind defines model for SubmitProviderRouteRegistration.RouteKind.
 type SubmitProviderRouteRegistrationRouteKind string
