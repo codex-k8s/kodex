@@ -6,6 +6,7 @@ import {
   isSearchResult,
 } from "@/shared/api/search-result";
 
+import { rememberMaintenanceLink } from "@/shared/api/maintenance-link";
 import { requestSignal } from "@/shared/api/client";
 import {
   assertRuntimeResourceIdentity,
@@ -1675,6 +1676,9 @@ export const usePlatformStore = defineStore("platform", () => {
     appliedMaintenanceRead = sequence;
     if (previous && current && previous.version > current.version)
       return previous;
+    // После отзыва права панель размонтируется и уже не сможет очистить отметку.
+    if (!current?.enabled || current.channelState !== "PROBE_REQUIRED")
+      rememberMaintenanceLink();
     return current;
   }
 

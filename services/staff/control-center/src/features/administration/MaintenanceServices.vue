@@ -5,8 +5,18 @@ import { useI18n } from "vue-i18n";
 import type { MaintenanceServiceObservation } from "@/shared/api/generated/openapi/types.gen";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
-const props = defineProps<{ services: MaintenanceServiceObservation[] }>();
-const { t } = useI18n();
+const props = defineProps<{
+  services: MaintenanceServiceObservation[];
+  open: boolean;
+  observed?: Date;
+}>();
+const emit = defineEmits<{ observe: [open: boolean] }>();
+const { t, locale } = useI18n();
+
+function onToggle(event: Event): void {
+  if (event.currentTarget instanceof HTMLDetailsElement)
+    emit("observe", event.currentTarget.open);
+}
 const targets = [
   "control-api-gateway",
   "control-plane",
@@ -34,7 +44,7 @@ const ready = computed(
 );
 </script>
 <template>
-  <details class="services">
+  <details class="services" :open="open" @toggle="onToggle">
     <summary>
       {{
         t("administration.maintenance.services.title", {
@@ -43,7 +53,16 @@ const ready = computed(
         })
       }}
     </summary>
-    <p>{{ t("administration.maintenance.services.hint") }}</p>
+    <p>
+      {{ t("administration.maintenance.services.hint") }}
+      <span v-if="observed">
+        {{
+          t("administration.maintenance.services.observed", {
+            time: observed.toLocaleTimeString(locale),
+          })
+        }}
+      </span>
+    </p>
     <ul>
       <li v-for="row in rows" :key="row.service">
         <div>
@@ -69,6 +88,7 @@ const ready = computed(
 </template>
 <style scoped>
 .services {
+  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 8px;
   min-width: 0;
@@ -97,6 +117,18 @@ li {
   flex-wrap: wrap;
   border-top: 1px solid var(--border);
   padding: 10px 0;
+}
+@container (max-width: 38rem) {
+  li > div {
+    display: contents;
+  }
+  li small {
+    flex-basis: 100%;
+    order: 1;
+  }
+  li strong {
+    overflow-wrap: anywhere;
+  }
 }
 li:last-child {
   padding-bottom: 0;

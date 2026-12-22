@@ -5229,7 +5229,8 @@ const ru = {
       versionCopied: "Версия скопирована",
       services: {
         title: "Готовность к обновлению · {ready} из {total}",
-        hint: "Проверяем число реплик и настройки поэтапного обновления. Перед выпуском нажмите «Проверить состояние», чтобы получить свежие данные.",
+        hint: "Пока список открыт, проверяем реплики и настройки обновления каждые 5 секунд. Новые запуски продолжаются, если обслуживание выключено.",
+        observed: "Последняя проверка в {time}.",
         counts:
           "Доступно реплик {available} из {desired} · Время устойчивой готовности {seconds} с",
         names: {
@@ -11516,7 +11517,8 @@ const en = {
       versionCopied: "Version copied",
       services: {
         title: "Ready for update · {ready} of {total}",
-        hint: "Checks replica counts and rolling update settings. Select Check status before an update to refresh this information.",
+        hint: "Replica counts and update settings are checked every 5 seconds while this list is open. New runs can start unless maintenance is enabled.",
+        observed: "Last checked at {time}.",
         counts:
           "Available replicas {available} of {desired} · Minimum ready time {seconds} s",
         names: {

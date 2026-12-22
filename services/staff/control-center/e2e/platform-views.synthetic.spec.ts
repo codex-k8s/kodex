@@ -630,6 +630,73 @@ test("Мобильная навигация, действия проекта и 
   expect(failures).toEqual([]);
 });
 
+test("обслуживание наблюдает за выпуском без остановки запусков", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  let ready = false;
+  let reads = 0;
+  let writes = 0;
+  await page.route("**/api/v1/administration/maintenance", (route) => {
+    writes++;
+    return route.abort();
+  });
+  await page.route("**/api/v1/administration", (route) => {
+    reads++;
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: new Date().toISOString(),
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: false,
+          version: 7,
+          changedAt: new Date().toISOString(),
+          channelState: "IDLE",
+          services: [
+            {
+              service: "control-plane",
+              status: ready ? "READY" : "UNSTABLE",
+              desired: 3,
+              available: ready ? 3 : 2,
+              minReadySeconds: 10,
+            },
+          ],
+        },
+      },
+    });
+  });
+  await page.goto("/administration");
+  const services = page.locator(".maintenance-panel .services");
+  await services.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(services.getByText(/Последняя проверка в/)).toBeVisible();
+  await expect(services).toContainText("Доступно реплик 2 из 3");
+  ready = true;
+  await expect(services).toContainText("Доступно реплик 3 из 3", {
+    timeout: 9500,
+  });
+  await services.locator("summary").click();
+  await expect(services.getByText(/Последняя проверка в/)).toBeHidden();
+  const after = reads;
+  await page.clock.fastForward(6000);
+  await expect(services.locator("summary")).toBeVisible();
+  expect(reads).toBe(after);
+  expect(writes).toBe(0);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test("обслуживание сверяет отдельный канал при сбое и изменении версии", async ({
   page,
 }) => {
@@ -750,6 +817,15 @@ test("обслуживание сверяет отдельный канал пр
   allowed = false;
   await refresh.click();
   await expect(panel).toHaveCount(0);
+  offline = true;
+  await page.reload();
+  await expect(page.locator(".auth-gate")).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      sessionStorage.getItem("kodex.maintenance.check"),
+    ),
+  ).toBeNull();
+  await expect(page.locator(".auth-gate .channel")).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
 });
 

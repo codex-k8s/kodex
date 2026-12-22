@@ -30,6 +30,10 @@ const retryable = computed(() => {
   const error = readFailure.value;
   return !!error?.retryable && (error.status === 0 || error.status >= 500);
 });
+// Дополнительное чтение только во время явного наблюдения. При потере связи
+// прежний снимок скрыт. Проверка прав выполняется сервером при каждом чтении.
+const watchingServices = ref(false);
+const lastObservation = ref<Date>();
 let failures = 0;
 let scheduled = false;
 const copyingVersion = ref(false);
@@ -83,8 +87,8 @@ function scheduleRefresh(): void {
     if (!retryable.value) return;
     delay = Math.min(30000, 2000 * 2 ** Math.min(failures - 1, 4));
   } else if (!refreshRequested) {
-    if (!props.state.enabled) return;
-    delay = 10000;
+    if (!props.state.enabled && !watchingServices.value) return;
+    delay = watchingServices.value ? 5000 : 10000;
   }
   scheduled = true;
   refreshTimer = setTimeout(() => void refresh(), delay);
@@ -99,6 +103,16 @@ function requestRefresh(): void {
   scheduleRefresh();
 }
 
+function observeServices(open: boolean): void {
+  if (watchingServices.value === open) return;
+  watchingServices.value = open;
+  if (open) requestRefresh();
+  else if (!props.state.enabled && !readFailure.value && !refreshRequested) {
+    clearTimeout(refreshTimer);
+    scheduled = false;
+  }
+}
+
 async function refresh() {
   if (!mounted || refreshing.value || saving.value) return;
   clearTimeout(refreshTimer);
@@ -107,7 +121,9 @@ async function refresh() {
   refreshing.value = true;
   try {
     const actual = await platform.refreshMaintenance();
+    if (!actual?.services) observeServices(false);
     if (!actual) return;
+    lastObservation.value = new Date();
     failures = 0;
     readFailure.value = undefined;
     if (uncertain.value && actual.enabled === expectedMode)
@@ -191,6 +207,7 @@ async function changeMode(): Promise<void> {
   } finally {
     saving.value = false;
   }
+  lastObservation.value = undefined;
   if (uncertain.value) await refresh();
   else scheduleRefresh();
 }
@@ -321,6 +338,9 @@ onBeforeUnmount(() => {
     <MaintenanceServices
       v-if="!needsCheck && state.services"
       :services="state.services"
+      :open="watchingServices"
+      :observed="lastObservation"
+      @observe="observeServices"
     />
     <MaintenanceChannel
       v-if="state.channelState && !saving && !uncertain && (!readFailure || retryable)"
