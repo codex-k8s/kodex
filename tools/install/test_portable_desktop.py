@@ -142,17 +142,14 @@ class DesktopTest(unittest.TestCase):
 
 
 class RestoreTargetsDesktopTest(unittest.TestCase):
-    def test_hidden_tab_cancel_save_readback_and_invalidated_input(self):
+    def run_hidden(self, loop):
         import os
-        import time
 
         try:
             import tkinter as tk
             from tkinter import filedialog, messagebox, ttk
         except ImportError:
             self.skipTest("Tk is unavailable")
-        import test_portable_restore_targets as fixtures
-
         original_init = tk.Tk.__init__
 
         def hidden(root, *args, **kwargs):
@@ -163,14 +160,78 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
                     self.skipTest("Tk display is unavailable")
                 raise
             root.withdraw()
-            self.addCleanup(root.destroy)
+
+            def close():
+                for callback in root.tk.call("after", "info"):
+                    root.after_cancel(callback)
+                root.destroy()
+
+            self.addCleanup(close)
 
         def children(widget):
             for item in widget.winfo_children():
                 yield item
                 yield from children(item)
 
-        def loop(root):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        with patch.object(tk.Tk, '__init__', hidden), patch.object(
+                tk.Tk, 'mainloop', lambda root: loop(root, children, ttk, filedialog, messagebox)):
+            desktop.main()
+
+    def test_hidden_workload_resume_requires_preview_and_cancel_preserves_selection(self):
+        import time
+
+        proof = dict(stage="workloads-api", clusterUID="fixture", namespaceUID="fixture-ns", sourceSHA="b"*40,
+                     previousSHA256="a"*64, renderSHA256="b"*64, inventorySHA256="c"*64, deployments=2)
+        reviewed = desktop.Review(Path("/private"), "profile", "receipt", "Контекст  fixture", ())
+        checked = desktop.replace(reviewed, workload=proof)
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            root.update()
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            page = next(item for item in tabs.winfo_children() if tabs.tab(item, "text") == "Установка")
+            stage = next(item for item in children(page) if isinstance(item, ttk.Combobox))
+            buttons = {item.cget("text"): item for item in children(root) if isinstance(item, ttk.Button)}
+            choose, check, resume = (buttons[desktop.ACTIONS[name]] for name in ("preflight", "resume-plan", "resume"))
+
+            def click(button):
+                self.assertNotIn("disabled", button.state())
+                button.invoke()
+                deadline = time.monotonic() + 4
+                while "disabled" in choose.state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertNotIn("disabled", choose.state())
+
+            self.assertIn("readonly", stage.state())
+            stage.set(desktop.RESUME_STAGES["workloads-api"])
+            with patch.object(desktop, "execute", side_effect=[reviewed, checked, "RESUMED_AND_READ_BACK"]) as execute:
+                click(choose)
+                self.assertIn("disabled", resume.state())
+                click(check)
+                self.assertEqual(execute.call_args.args[1]["resume_stage"], "workloads-api")
+                with patch.object(messagebox, "askokcancel", side_effect=[False, True]) as confirm:
+                    click(resume)
+                    self.assertEqual(execute.call_count, 2)
+                    self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                    for text in ("резервной копии", proof["previousSHA256"], proof["renderSHA256"], proof["inventorySHA256"]):
+                        self.assertIn(text, confirm.call_args.args[1])
+                    click(resume)
+                self.assertEqual(execute.call_args.args[2], checked)
+                self.assertIn("disabled", resume.state())
+                stage.set(desktop.RESUME_STAGES["workloads"])
+                self.assertIn("disabled", check.state())
+                self.assertIn("disabled", resume.state())
+                self.assertEqual(root.state(), "withdrawn")
+
+        self.run_hidden(loop)
+
+    def test_hidden_tab_cancel_save_readback_and_invalidated_input(self):
+        import time
+        import test_portable_restore_targets as fixtures
+
+        def loop(root, children, ttk, filedialog, messagebox):
             self.assertEqual(root.state(), 'withdrawn')
             root.update()
             tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
@@ -231,9 +292,6 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             fixtures.input_file(folder / 'approval.json', dict(
                 schemaVersion=1, backupId=fixtures.BACKUP, restoreId='trial', approvalId='approval',
                 targetSetSha256=fixtures.DIGEST, expiresAt=fixtures.instant(300)))
-            previous = os.umask(0o077)
-            self.addCleanup(os.umask, previous)
-            with patch.object(tk.Tk, '__init__', hidden), patch.object(tk.Tk, 'mainloop', loop), patch.object(
-                    desktop.targets, 'fingerprint', return_value=fixtures.DIGEST), patch.object(
+            with patch.object(desktop.targets, 'fingerprint', return_value=fixtures.DIGEST), patch.object(
                     desktop.backup, 'execute', side_effect=AssertionError('unexpected restore')):
-                desktop.main()
+                self.run_hidden(loop)

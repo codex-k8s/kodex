@@ -622,6 +622,160 @@ class WizardTest(unittest.TestCase):
             self.assertEqual([c.args[1] for c in install.call_args_list],
                              ["readback", "initial-resume-plan", "readback", "initial-resume"])
 
+    def saved_workloads(self):
+        import test_egress_secret_access
+        import test_kubernetes_api_profile
+
+        raw = yaml.safe_dump_all(test_egress_secret_access.fixture() + test_kubernetes_api_profile.fixture()).encode()
+        self.config["render_sha256"] = wizard.checksum(raw)
+        self.candidate.update(renderSHA256=self.config["render_sha256"], images=[])
+        Path(self.config["render"]).write_bytes(raw)
+        self.completion = self.saved_interrupted_installation()
+        self.previous = self.state / "preimage" / "candidate-render.yaml"
+        self.previous.touch(mode=0o600)
+        self.previous.write_bytes(raw)
+        self.proof = {"status": wizard.WORKLOAD_RESUME_READY, "deployments": 2, "inventorySHA256": "e" * 64,
+                      "migrations": "VERIFIED_NOT_REPEATED", "authorityHistory": "PRESERVED_NOT_REPLAYED"}
+        self.active_target = TARGET | {"hasInstallation": True}
+        self.fields = dict(state=str(self.state), resume_stage="workloads-egress", **self.config)
+        for replacement in (patch.object(wizard, "render_options", side_effect=lambda config: config),
+                            patch.object(wizard, "target_state", return_value=self.active_target),
+                            patch.object(wizard, "plan", side_effect=lambda config, state:
+                                         self.candidate | {"renderSHA256": wizard.checksum(wizard.verified_render(config))})):
+            replacement.start()
+            self.addCleanup(replacement.stop)
+        self.review = desktop.execute("preflight", self.fields)
+
+    def test_workload_restart_checks_source_and_same_native_flags_before_a_single_attempt(self):
+        self.saved_workloads()
+        completed = False
+        stage = "workloads"
+        def native(config, mode, directory, **pins):
+            nonlocal completed
+            argv = wizard.installation_command(config, mode, directory, **pins)
+            self.assertEqual(argv[argv.index("--expected-cluster-uid") + 1], CLUSTER)
+            self.assertEqual(argv[argv.index("--expected-installation-namespace") + 1], NAMESPACE)
+            self.assertEqual(argv[argv.index("--bootstrap-completion-sha256") + 1], self.completion[1])
+            raw = wizard.verified_render(config)
+            if mode == "readback":
+                if not completed:
+                    raise wizard.Rejected("READBACK_FAILED")
+                self.assertEqual(wizard.checksum(raw), checked.workload["renderSHA256"])
+                return
+            self.assertEqual(argv[argv.index("--mode") + 1], "resume-workloads")
+            self.assertIn("--preserve-observability-profile", argv)
+            self.assertEqual(argv[argv.index("--buildkit-runtime-profile") + 1], "standard")
+            self.assertEqual(argv[argv.index("--previous-render") + 1], str(self.previous))
+            self.assertEqual(argv[argv.index("--previous-render-sha256") + 1], self.config["render_sha256"])
+            self.assertEqual("--repair-egress-secret-access" in argv, stage == "workloads-egress")
+            self.assertEqual("--repair-kubernetes-api-endpoints" in argv, stage == "workloads-api")
+            self.assertEqual(raw == self.previous.read_bytes(), stage == "workloads")
+            if mode == "workload-resume-plan":
+                self.assertIn("--resume-check-only", argv)
+                self.assertNotIn("--preimage-directory", argv)
+                self.assertNotIn("--expected-resume-inventory-sha256", argv)
+                return self.proof
+            self.assertEqual(mode, "workload-resume")
+            self.assertNotIn("--resume-check-only", argv)
+            self.assertEqual(argv[argv.index("--expected-resume-inventory-sha256") + 1], self.proof["inventorySHA256"])
+            self.assertEqual(directory, self.state / wizard.WORKLOAD_ATTEMPT)
+            self.assertEqual(argv[argv.index("--preimage-directory") + 1], str(directory / "preimage"))
+            self.assertEqual(wizard.read_json(directory / "intent.json")["renderSHA256"], wizard.checksum(raw))
+            completed = True
+
+        with patch.object(wizard, "installer", side_effect=native) as install:
+            for stage in ("workloads", "workloads-api", "workloads-egress"):
+                self.fields["resume_stage"] = stage
+                with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_REVIEW_REQUIRED"):
+                    desktop.execute("resume", self.fields, self.review)
+                checked = desktop.execute("resume-plan", self.fields, self.review)
+                self.assertEqual(checked.workload["stage"], stage)
+                self.assertIn(checked.workload["renderSHA256"], checked.details())
+                self.assertIn(self.config["render_sha256"], checked.details())
+                self.assertFalse(wizard.workload_started(self.state))
+            for stage_change in ("workloads-api", "published"):
+                with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_REVIEW_REQUIRED"):
+                    desktop.execute("resume", self.fields | {"resume_stage": stage_change}, checked)
+            self.assertEqual(desktop.execute("resume", self.fields, checked), "RESUMED_AND_READ_BACK")
+            resumed = desktop.execute("preflight", self.fields)
+            self.assertTrue(resumed.readback_only)
+            self.assertEqual(desktop.execute("readback", self.fields, resumed), "READ_BACK")
+            self.assertEqual(wizard.reconcile(self.config, self.state)["status"], "READ_BACK")
+            self.assertEqual([c.args[1] for c in install.call_args_list].count("workload-resume"), 1)
+        self.assertEqual(wizard.checksum(self.previous.read_bytes()), self.config["render_sha256"])
+
+    def test_workload_no_repeat_after_unknown_outcome_or_interrupted_intent(self):
+        self.saved_workloads()
+        with patch.object(wizard, "installer", side_effect=[
+                wizard.Rejected("READBACK_FAILED"), self.proof, wizard.Rejected("READBACK_FAILED"), self.proof,
+                wizard.Rejected("WORKLOAD_RESUME_FAILED"), wizard.Rejected("READBACK_FAILED"), None]) as install:
+            checked = wizard.resume_workloads(self.config, self.state, "workloads")
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_RESUME_FAILED"):
+                wizard.resume_workloads(self.config, self.state, "workloads", approval=checked)
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_OUTCOME_UNKNOWN"):
+                wizard.resume_workloads(self.config, self.state, "workloads", approval=checked)
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_READBACK_REQUIRED"):
+                wizard.resume_installation(self.config, self.state)
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_READBACK_REQUIRED"):
+                wizard.resume_workloads(self.config, self.state, "workloads-api")
+            self.assertEqual(wizard.check_installed(self.config, self.state)["status"], "READ_BACK")
+            (self.state / wizard.WORKLOAD_ATTEMPT / "intent.json").unlink()
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_READBACK_REQUIRED"):
+                wizard.reconcile(self.config, self.state)
+            self.assertEqual([c.args[1] for c in install.call_args_list][-3:], ["workload-resume", "readback", "readback"])
+
+    def test_workload_review_rejects_unproven_inputs_and_changed_inventory(self):
+        self.saved_workloads()
+        for delta, reason in (({"inventorySHA256": "bad"}, "INSTALLER_RECEIPT_REJECTED"),
+                              ({"inventorySHA256": "a" * 64}, "WORKLOAD_REVIEW_REQUIRED"),
+                              ({"deployments": True}, "INSTALLER_RECEIPT_REJECTED"),
+                              ({"deployments": 3}, "WORKLOAD_REVIEW_REQUIRED"),
+                              ({"authorityHistory": "UNKNOWN"}, "INSTALLER_RECEIPT_REJECTED")):
+            with self.subTest(delta=delta), patch.object(wizard, "installer", side_effect=[
+                    wizard.Rejected("READBACK_FAILED"), self.proof, wizard.Rejected("READBACK_FAILED"), self.proof | delta]):
+                checked = wizard.resume_workloads(self.config, self.state, "workloads")
+                with self.assertRaisesRegex(wizard.Rejected, reason):
+                    wizard.resume_workloads(self.config, self.state, "workloads", approval=checked)
+        with patch.object(wizard, "installer", side_effect=[wizard.Rejected("READBACK_FAILED"),
+                                                            wizard.Rejected("WORKLOAD_RESUME_PLAN_FAILED")]):
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_RESUME_PLAN_FAILED"):
+                wizard.resume_workloads(self.config, self.state, "workloads")
+        with patch.object(wizard, "installer") as install:
+            self.assertEqual(desktop.execute("resume-plan", self.fields, self.review), "ORIGINAL_READ_BACK")
+            self.assertEqual([call.args[1] for call in install.call_args_list], ["readback"])
+            install.reset_mock()
+            with patch.object(wizard, "target_state", return_value=self.active_target | {"namespaceUID": CLUSTER}):
+                with self.assertRaisesRegex(wizard.Rejected, "RESUME_TARGET_MISMATCH"):
+                    wizard.resume_workloads(self.config, self.state, "workloads")
+            self.previous.write_bytes(b"changed")
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_PREDECESSOR_MISMATCH"):
+                wizard.resume_workloads(self.config, self.state, "workloads")
+            install.assert_not_called()
+        self.assertFalse(wizard.workload_started(self.state))
+
+    def test_workload_native_plan_accepts_only_the_named_egress_correction(self):
+        config = self.stage_render("bundled", "managed")
+        path = Path(config["render"])
+        resources = list(yaml.safe_load_all(path.read_bytes()))
+        gateway = next(item for item in resources if item["kind"] == "Deployment" and item["metadata"]["name"] == "egress-gateway")
+        security = gateway["spec"]["template"]["spec"]["securityContext"]
+        security.pop("fsGroup")
+        security.pop("fsGroupChangePolicy")
+        def native_plan(raw):
+            path.write_bytes(raw)
+            argv = ["portable_preflight.py", "--plan", "--render", str(path), "--sha256", wizard.checksum(raw)]
+            with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as stdout:
+                native_preflight.main()
+            return json.loads(stdout.getvalue())
+
+        raw = yaml.safe_dump_all(resources).encode()
+        previous = native_plan(raw)
+        desired = wizard.workload_render("workloads-egress", raw)
+        actual = native_plan(desired)
+        self.assertEqual(actual, previous | {"renderSHA256": wizard.checksum(desired)})
+        with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_PROFILE_UNCHANGED"):
+            wizard.workload_render("workloads-egress", desired)
+
     def test_published_authority_resume_plans_and_rejoins_without_replaying_apply(self):
         completion = self.saved_interrupted_installation()
         published = TARGET | {"hasInstallation": True}

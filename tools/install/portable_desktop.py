@@ -1,6 +1,6 @@
 """Локальный интерфейс переносимого мастера. Не открывает порт и не принимает команды оболочки."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field, replace
 import os
 from pathlib import Path
 import queue
@@ -24,6 +24,25 @@ class Review:
     receipt: str
     summary: str
     classes: tuple[str, ...]
+    readback_only: bool = False
+    workload: dict | None = dataclass_field(default=None, hash=False)
+
+    def details(self):
+        if self.readback_only:
+            return self.summary.rsplit("\n", 1)[0] + "\nЗапуск служб уже начат. Нажмите «Сверить состояние» для проверки целевого манифеста."
+        if not self.workload:
+            return self.summary
+        proof = self.workload
+        return "\n".join((
+            self.summary.splitlines()[0],
+            f"Кластер  {proof['clusterUID']}",
+            f"kodex-system  {proof['namespaceUID']}",
+            f"Ревизия  {proof['sourceSHA']}  ·  Найдено служб Deployment  {proof['deployments']}",
+            f"Исходный SHA-256  {proof['previousSHA256']}",
+            f"Целевой SHA-256  {proof['renderSHA256']}",
+            f"Состав ресурсов  {proof['inventorySHA256']}",
+            WORKLOAD_EFFECTS[proof["stage"]],
+        ))
 
 
 ACTIONS = {
@@ -39,6 +58,14 @@ ACTIONS = {
 RESUME_STAGES = {
     "published": "Первая политика уже опубликована",
     "initial": "Издатель остановлен до первой публикации",
+    "workloads": "Часть служб запущена · без изменений",
+    "workloads-api": "Часть служб запущена · доступ к Kubernetes API",
+    "workloads-egress": "Часть служб запущена · чтение ключей шлюзом",
+}
+WORKLOAD_EFFECTS = {
+    "workloads": "Запуск оставшихся служб по исходному манифесту.",
+    "workloads-api": "Запуск служб с маршрутами Kubernetes API из исходного плана для control-plane, secret-broker и издателя.",
+    "workloads-egress": "Запуск служб с группой 10001 для чтения ключей egress-gateway. Содержимое ключей сохраняется.",
 }
 CONFIRM = {
     "apply": "Будут созданы ресурсы установки в выбранном кластере.",
@@ -78,11 +105,12 @@ def preview(state, config, plan, receipt=None):
         "Миграции  " + ", ".join(f"{key} {v}" for key, v in plan["schemaHeads"].items()),
         f"SHA-256  {plan['renderSHA256']}",
     ]
+    readback_only = wizard.workload_started(state)
     if target:
         summary.append("Найдена установка. Доступна сверка." if target["hasInstallation"] else "Новая установка")
     return Review(state, wizard.checksum(wizard.read_file(state / "installation.json", 256 * 1024, private=True)) if receipt else "",
                   wizard.checksum(wizard.read_file(state / "preflight.json", 256 * 1024, private=True)) if receipt else "",
-                  "\n".join(summary), classes)
+                  "\n".join(summary), classes, readback_only)
 
 
 def execute(action, fields, approved=None, storage_class=None):
@@ -111,7 +139,8 @@ def execute(action, fields, approved=None, storage_class=None):
         review = preview(state, config, receipt["plan"], receipt)
         if action == "preflight":
             return review
-        wizard.require(review == approved, "PREFLIGHT_PLAN_MISMATCH")
+        wizard.require(isinstance(approved, Review) and review == replace(approved, workload=None),
+                       "PREFLIGHT_PLAN_MISMATCH")
         wizard.require(wizard.read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
         if action == "probe-storage":
             wizard.require(not storage_class or storage_class in review.classes, "STORAGE_PROBE_CLASS_UNSUPPORTED")
@@ -119,6 +148,15 @@ def execute(action, fields, approved=None, storage_class=None):
         elif action in wizard.RESUME_MODES:
             stage = fields.get("resume_stage", "published")
             wizard.require(stage in RESUME_STAGES, "UNKNOWN_OPERATION")
+            if stage in wizard.WORKLOAD_PROFILES:
+                proof = approved.workload if action == "resume" else None
+                if action == "resume":
+                    wizard.require(proof and proof["stage"] == stage, "WORKLOAD_REVIEW_REQUIRED")
+                result = wizard.resume_workloads(config, state, stage, approval=proof)
+                if result["status"] == wizard.WORKLOAD_RESUME_READY:
+                    return replace(review, workload=result)
+                return result["status"]
+            wizard.require(not approved.workload, "WORKLOAD_REVIEW_REQUIRED")
             options = {"initial": True} if stage == "initial" else {}
             result = wizard.resume_installation(config, state, check_only=True, **options)
             if action == "resume" and result["status"] != "READ_BACK":
@@ -327,6 +365,11 @@ def main():
             button.state(["disabled" if disabled else "!disabled"])
         for key, button in buttons.items():
             disabled = busy or (key not in {"plan", "preflight"} and not (reviewed and reviewed.receipt))
+            if key in {"apply", "resume", "resume-plan"} and reviewed and reviewed.readback_only:
+                disabled = True
+            if key in {"apply", "resume"} and any(values["resume_stage"].get() == RESUME_STAGES[stage]
+                                                for stage in wizard.WORKLOAD_PROFILES):
+                disabled = disabled or key == "apply" or not reviewed.workload
             button.state(["disabled" if disabled else "!disabled"])
         for control in controls:
             control.state(["disabled" if busy else "!disabled"])
@@ -451,8 +494,12 @@ def main():
             return
         selected = storage.get()
         detail = RESUME_STAGES[fields["resume_stage"]] if action == "resume" else selected
+        if action == "resume" and fields["resume_stage"] in wizard.WORKLOAD_PROFILES:
+            if not reviewed or not reviewed.workload or reviewed.workload["stage"] != fields["resume_stage"]:
+                return
+            detail += "\nМиграции и первая публикация не повторяются. Подтверждаю наличие актуальной отдельной резервной копии данных."
         if action in CONFIRM and (not reviewed or not messagebox.askokcancel(
-                ACTIONS[action], CONFIRM[action]+"\n"+reviewed.summary+"\n"+detail, default="cancel")):
+                ACTIONS[action], CONFIRM[action]+"\n"+reviewed.details()+"\n"+detail, default="cancel")):
             return
         busy = True
         toggle()
@@ -560,15 +607,22 @@ def main():
                 change()
             if isinstance(value, Review):
                 reviewed = value
-                summary.set(value.summary)
+                summary.set(value.details())
                 storage.set(value.classes[0] if len(value.classes) == 1 else "")
                 storage.configure(values=value.classes)
+                if value.workload:
+                    value = wizard.WORKLOAD_RESUME_READY
+            elif reviewed and reviewed.workload and value in {"READ_BACK", "ORIGINAL_READ_BACK", "RESUMED_AND_READ_BACK"}:
+                reviewed = replace(reviewed, workload=None, readback_only=wizard.workload_started(reviewed.directory))
+                summary.set(reviewed.details())
             success = {
+                wizard.WORKLOAD_RESUME_READY: "Сверьте манифесты, сохраните отдельную резервную копию и подтвердите продолжение.",
                 "STORAGE_PROBE_PASSED": "Запись и чтение тома подтверждены.",
                 "STORAGE_PROBE_CLEANED_UP": "Временные ресурсы удалены. Повторите пробу для проверки тома.",
                 wizard.INITIAL_RESUME_READY: "Публикаций ещё нет. Можно продолжить с запуска издателя.",
                 wizard.RESUME_READY: "Политика опубликована. Можно продолжить с запуска служб.",
                 "READ_BACK": "Установка уже соответствует плану. Состояние проверено.",
+                "ORIGINAL_READ_BACK": "Исходная установка уже готова. Исправление не применялось.",
                 "APPLIED_AND_READ_BACK": "Установка завершена и проверена.",
                 "RESUMED_AND_READ_BACK": "Установка продолжена и проверена.",
                 "PROFILE_EXPORTED": "В рабочем каталоге сохранён portable-profile.json.",
@@ -604,7 +658,7 @@ def main():
             status.set("Проверьте состояние обработчика для выбранной установки.")
         elif not area.winfo_manager():
             area.pack(fill="x",after=tabs)
-            summary.set(reviewed.summary if reviewed else "")
+            summary.set(reviewed.details() if reviewed else "")
             status.set("Проверьте параметры установки.")
     tabs.bind("<<NotebookTabChanged>>",select_tab)
     storage = ttk.Combobox(area, state="readonly", width=22)

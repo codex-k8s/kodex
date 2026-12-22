@@ -116,7 +116,8 @@ def verify_startup_only(state, observed):
     deployments = json.loads(state.call(['-n', 'kodex-system', 'get', 'deployments', '-o', 'json']))['items']
     require(len(deployments) == 1 and deployments[0]['metadata']['uid'] == observed['metadata']['uid'], 'AUTHORITY_ONLY_STARTUP_PHASE_REQUIRED')
     runtime = json.loads(state.call(['-n', 'kodex-runtime', 'get', 'pods', '-o', 'json']))['items']
-    require(not runtime, 'EMPTY_RUNTIME_REQUIRED_FOR_INITIAL_RESUME')
+    require(runtime == [], 'EMPTY_RUNTIME_REQUIRED_FOR_INITIAL_RESUME')
+    verify_empty_business_history(state)
 
 
 def published_state_sql(registry_digest):
@@ -150,8 +151,22 @@ BOOTSTRAP_BUSINESS_SQL = "SELECT json_build_object('runs',(SELECT count(*) FROM 
 def verify_initial_runtime(state, resources):
     """Допускает пустой runtime либо ещё не исполнявшийся штатный warm Pod первого bootstrap."""
     pods = json.loads(state.call(['-n', 'kodex-runtime', 'get', 'pods', '-o', 'json']))['items']
-    if not pods:
-        return
+    require(isinstance(pods, list), 'EMPTY_RUNTIME_REQUIRED_FOR_INITIAL_RESUME')
+    if pods:
+        verify_unstarted_warm(resources, pods)
+    verify_empty_business_history(state)
+
+
+def verify_empty_business_history(state):
+    """Отсутствие Pod не доказывает, что в установке ещё не было пользовательских запусков."""
+    raw = state.call(['-n', 'kodex-system', 'exec', 'kodex-postgresql-0', '--', 'psql', '-XqAt', '-U', 'postgres', '-d', 'control_plane',
+                      '-v', 'ON_ERROR_STOP=1', '-c', BOOTSTRAP_BUSINESS_SQL])
+    history = json.loads(raw)
+    require(history == {'runs': 0, 'turns': 0} and all(type(value) is int for value in history.values()),
+            'EMPTY_BOOTSTRAP_BUSINESS_HISTORY_REQUIRED')
+
+
+def verify_unstarted_warm(resources, pods):
     require(len(pods) == 1, 'EMPTY_RUNTIME_REQUIRED_FOR_INITIAL_RESUME')
     pod = pods[0];meta = pod.get('metadata', {});spec = pod.get('spec', {});status = pod.get('status', {})
     labels = meta.get('labels', {})
@@ -172,9 +187,6 @@ def verify_initial_runtime(state, resources):
                     not c.get('ready') and not c.get('started') and set(c.get('state', {})) == {'waiting'} for c in observed),
                 'UNSTARTED_INSTALLATION_WARM_REQUIRED')
     require(not status.get('ephemeralContainerStatuses'), 'UNSTARTED_INSTALLATION_WARM_REQUIRED')
-    raw = state.call(['-n', 'kodex-system', 'exec', 'kodex-postgresql-0', '--', 'psql', '-XqAt', '-U', 'postgres', '-d', 'control_plane',
-                      '-v', 'ON_ERROR_STOP=1', '-c', BOOTSTRAP_BUSINESS_SQL])
-    require(json.loads(raw) == {'runs': 0, 'turns': 0}, 'EMPTY_BOOTSTRAP_BUSINESS_HISTORY_REQUIRED')
 
 
 def verify_workload_resume(state, resources, previous, buildkit_profile='standard', repair_api_endpoints=False, clamav_mode='enabled', repair_egress_secret_access=False, component_image=None, completion=None, previous_component_image=None, provider_apparmor_profile=None, artifact_antivirus_mode='required', clamav_storage_profile='shared-rwx', preserve_observability_profile=False, clamav_mirrors=''):
@@ -225,12 +237,25 @@ def verify_workload_resume(state, resources, previous, buildkit_profile='standar
                 except Rejected:
                     pass
             verify_resource(after[identity], deployment)
+    if repair_api_endpoints:
+        for name in kubernetes_api_profile.REPAIRED_POLICIES:
+            desired = one(resources, 'NetworkPolicy', name)
+            live_policy = state.get(desired)
+            require(live_policy is not None and not live_policy['metadata'].get('deletionTimestamp'),
+                    'EXISTING_API_POLICY_REQUIRED')
+            try:
+                verify_resource(one(previous, 'NetworkPolicy', name), live_policy)
+            except Rejected:
+                verify_resource(desired, live_policy)
     verify_initial_runtime(state, resources)
+    if completion is not None:
+        job, _ = release_materializer.resolve(resources)
+        existing_job(state, resources, job['metadata']['name'], require_script=False, require_progress=True)
     return dict(status='WORKLOAD_BOOTSTRAP_RESUME_PREFLIGHT_PASSED', deployments=len(live),
                 migrations='VERIFIED_NOT_REPEATED', authorityHistory='PRESERVED_NOT_REPLAYED')
 
 
-def existing_job(state, resources, name, require_script=True):
+def existing_job(state, resources, name, require_script=True, *, require_progress=False):
     """Проверяет существующий Job, не повторяя его известный либо неизвестный эффект."""
     desired = one(resources, 'Job', name)
     actual = state.get(desired)
@@ -238,6 +263,12 @@ def existing_job(state, resources, name, require_script=True):
         verify_resource(desired, actual)
         require(not any(c.get('type') == 'Failed' and c.get('status') == 'True' for c in actual.get('status', {}).get('conditions', [])),
                 'FAILED_JOB_REQUIRES_RECONCILIATION')
+        if require_progress:
+            status = actual.get('status', {})
+            require(not actual['metadata'].get('deletionTimestamp') and
+                    (type(status.get('active')) is int and status['active'] > 0 or
+                     any(c.get('type') == 'Complete' and c.get('status') == 'True' for c in status.get('conditions', []))),
+                    'UNKNOWN_JOB_REQUIRES_RECONCILIATION')
     if name.startswith(release_materializer.JOB_PREFIX):
         job, script = release_materializer.resolve(resources, versioned_required=True)
         require(job == desired, 'MATERIALIZER_SELECTED_JOB_CHANGED')

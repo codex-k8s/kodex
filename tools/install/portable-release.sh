@@ -14,6 +14,7 @@ expected_installation_namespace=""
 parked_queue_receipt=""
 parked_queue_sha=""
 resume_check_only=false
+expected_resume_inventory_sha=""
 migration_adoption_dossier=""
 migration_adoption=false
 kubeconfig_arguments=()
@@ -65,6 +66,9 @@ while (($#)); do
     --parked-queue-receipt) [[ -n "${2:-}" ]] || fail 'parked queue receipt is required'; parked_queue_receipt="$2"; shift 2 ;;
     --parked-queue-sha256) [[ -n "${2:-}" ]] || fail 'parked queue digest is required'; parked_queue_sha="$2"; shift 2 ;;
     --resume-check-only) resume_check_only=true; shift ;;
+    --expected-resume-inventory-sha256)
+      [[ "${2:-}" =~ ^[a-f0-9]{64}$ ]] || fail 'resume inventory digest is invalid'
+      expected_resume_inventory_sha="$2"; shift 2 ;;
     --render) render="${2:-}"; shift 2 ;;
     --render-sha256) expected_sha="${2:-}"; shift 2 ;;
     --preimage-directory) preimage="${2:-}"; shift 2 ;;
@@ -101,7 +105,8 @@ while (($#)); do
       printf '%s\n' '  Same-schema API or Control Center image upgrades can verify a timed-out patch by readback without repeating it.'
       printf '%s\n' '  Keep maintenance enabled until final readiness and any requested queue verification succeed.'
       printf '%s\n' '  [--readback-upgrade-from <existing-private-directory>; readback only, with original render SHA and explicit cluster scope]'
-      printf '%s\n' '  [--resume-check-only; initial or published authority resume with exact namespace and completion receipt]'
+      printf '%s\n' '  [--expected-resume-inventory-sha256 <64-hex>; bind resume-workloads to a successful check]'
+      printf '%s\n' '  [--resume-check-only; authority or workload resume with exact namespace and completion receipt]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
         '  [--preimage-directory <new-private-directory>; required for apply/upgrade]'
@@ -174,7 +179,7 @@ fi
 [[ "$mode" == plan || -n "$context" ]] || fail 'exact context is required'
 [[ -z "$expected_cluster_uid" || "$expected_cluster_uid" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'cluster UID is invalid'
 if [[ -n "$expected_installation_namespace" ]]; then
-  case "$mode" in apply|upgrade|resume-authority-bootstrap|resume-authority-published|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
+  case "$mode" in apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
   [[ -n "$expected_cluster_uid" ]] || fail 'namespace guard requires a cluster UID'
   [[ ( "$mode" == apply && "$expected_installation_namespace" == absent ) || "$expected_installation_namespace" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'installation namespace UID is invalid'
 fi
@@ -184,10 +189,14 @@ if [[ -n "$parked_queue_receipt$parked_queue_sha" ]]; then
      -n "$kubeconfig" && -n "$expected_cluster_uid" && -n "$expected_installation_namespace" ]] ||
     fail 'parked queue requires explicit upgrade/readback scope and receipt digest'
 fi
+if [[ -n "$expected_resume_inventory_sha" ]]; then
+  [[ "$mode" == resume-workloads && "$resume_check_only" == false && -n "$expected_installation_namespace" &&
+     -n "$completion_receipt" && "$allow_reconciled_completion" == false ]] || fail 'resume inventory requires a pinned workload continuation'
+fi
 if [[ "$resume_check_only" == true ]]; then
-  [[ ( "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap ) && -n "$expected_installation_namespace" &&
+  [[ ( "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap || "$mode" == resume-workloads ) && -n "$expected_installation_namespace" &&
      -n "$completion_receipt" && "$allow_reconciled_completion" == false &&
-     -z "$preimage$migration_adoption_dossier" ]] || fail 'resume check requires a pinned authority resume without apply inputs'
+     -z "$preimage$migration_adoption_dossier" ]] || fail 'resume check requires a pinned resume without apply inputs'
 fi
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" ]] || fail 'explicit kubeconfig must be an absolute regular file'
@@ -347,6 +356,10 @@ verify_installation_namespace() {
     [[ "${actual:-absent}" == "$expected_installation_namespace" ]] || fail 'installation namespace UID mismatch'
   fi
 }
+write_inventory() {
+  timeout 180s python3 "$root/tools/install/portable_state.py" inventory \
+    --context "$context" --render "$temporary/render.yaml" --inventory "$1"
+}
 verify_parked_queue() {
   [[ -n "$parked_queue_receipt" ]] || return 0
   python3 -B "$root/tools/install/installation_parked_queue.py" verify \
@@ -364,26 +377,33 @@ tls_mode=$(yq -r 'select(.kind == "ConfigMap" and .metadata.name == "kodex-insta
 [[ "$tls_mode" != managed ]] || tls_mode=enabled
 if [[ "$mode" == preflight-install || ( "$mode" == apply && -n "$expected_installation_namespace" ) ]]; then
   # Проверка TLS, inventory и admission до создания каталога preimage и любых записей.
-  timeout 180s python3 "$root/tools/install/portable_state.py" inventory \
-    --context "$context" --render "$temporary/render.yaml" --inventory "$temporary/preflight-inventory.json"
+  write_inventory "$temporary/preflight-inventory.json"
   "$root/tools/install/deploy-platform.sh" --context "$context" --mode preflight \
     --render "$temporary/render.yaml" --public-tls-mode "$tls_mode" \
     --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" \
     --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${arguments[@]}" "${kubeconfig_arguments[@]}"
   [[ "$mode" != preflight-install ]] || exit 0
 fi
-if [[ "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap ]]; then
+if [[ "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap || "$mode" == resume-workloads ]]; then
   resume_preflight=preflight-published
+  resume_arguments=()
   [[ "$mode" != resume-authority-bootstrap ]] || resume_preflight=preflight-resume
-  resume_proof=$(timeout 180s python3 "$root/tools/install/authority_registry.py" "$resume_preflight" --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}")
+  if [[ "$mode" == resume-workloads ]]; then
+    resume_preflight=preflight-workloads
+    resume_arguments=("${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode"
+      --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors")
+  fi
+  resume_proof=$(timeout 180s python3 "$root/tools/install/authority_registry.py" "$resume_preflight" \
+    --render "$temporary/render.yaml" --context "$context" "${resume_arguments[@]}" "${completion_arguments[@]}")
+  if [[ "$mode" == resume-workloads && "$resume_check_only" == true ]]; then
+    write_inventory "$temporary/resume-inventory.json"
+    inventory_sha=$(sha256sum "$temporary/resume-inventory.json" | awk '{print $1}')
+    resume_proof=$(jq -ce --arg digest "$inventory_sha" '. + {inventorySHA256: $digest}' <<<"$resume_proof")
+  fi
   verify_target_cluster
   verify_installation_namespace
-  printf '%s\n' "$resume_proof"
+  [[ -n "$expected_resume_inventory_sha" ]] || printf '%s\n' "$resume_proof"
   [[ "$resume_check_only" != true ]] || exit 0
-fi
-if [[ "$mode" == resume-workloads ]]; then
-  timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-workloads \
-    --render "$temporary/render.yaml" --context "$context" "${previous_arguments[@]}" --clamav-mode "$clamav_mode" --artifact-antivirus-mode "$artifact_antivirus_mode" --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${completion_arguments[@]}"
 fi
 if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-bootstrap || "$mode" == resume-authority-published || "$mode" == resume-workloads ]]; then
   verify_target_cluster
@@ -404,8 +424,12 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
         jq '{items:[.items[] | {kind,metadata:{name:.metadata.name,uid:.metadata.uid,resourceVersion:.metadata.resourceVersion},images:[.spec.template.spec.containers[]?.image]}]}' >"$preimage/$namespace-metadata.json"
     fi
   done
-  timeout 180s python3 "$root/tools/install/portable_state.py" inventory \
-    --context "$context" --render "$temporary/render.yaml" --inventory "$preimage/resource-inventory.json"
+  write_inventory "$preimage/resource-inventory.json"
+  if [[ -n "$expected_resume_inventory_sha" ]]; then
+    [[ "$(sha256sum "$preimage/resource-inventory.json" | awk '{print $1}')" == "$expected_resume_inventory_sha" ]] ||
+      fail 'workload resume inventory mismatch'
+    printf '%s\n' "$resume_proof"
+  fi
   verify_installation_namespace
   if [[ "$mode" != apply ]] && ((${#completion_arguments[@]} == 0)); then
     python3 "$root/tools/install/bootstrap_completion.py" capture --render "$temporary/render.yaml" --context "$context" --output "$preimage/bootstrap-completion.json"
@@ -428,7 +452,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   [[ "$mode" != resume-workloads ]] || phases=(prepare-preflight preflight resume-workloads)
   for phase in "${phases[@]}"; do
     verify_target_cluster
-    if [[ "$phase" == prepare-preflight || "$mode" == upgrade || "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap ]]; then verify_installation_namespace; fi
+    if [[ "$phase" == prepare-preflight || "$mode" == upgrade || "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap || "$mode" == resume-workloads ]]; then verify_installation_namespace; fi
     verify_parked_queue >/dev/null
     if [[ "$phase" == prepare-preflight && -n "$parked_queue_receipt" ]]; then
       printf '%s\n' "$expected_sha" > "$preimage/upgrade-started.sha256"
