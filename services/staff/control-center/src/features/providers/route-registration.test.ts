@@ -42,6 +42,7 @@ describe("заявки на маршруты провайдеров", () => {
     const scope = effectScope();
     try {
       const enabled = ref(true);
+      const onPublished = vi.fn();
       api.listProviderRouteRegistrations
         .mockReset()
         .mockResolvedValueOnce({ items: [submitted], canDecide: true })
@@ -57,12 +58,15 @@ describe("заявки на маршруты провайдеров", () => {
         useProviderRouteRegistrations(
           () => "owner",
           () => enabled.value,
+          onPublished,
         ),
       );
       await vi.advanceTimersByTimeAsync(10000);
       expect(state?.items.value[0]?.state).toBe("APPROVED");
+      expect(onPublished).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(60000);
       expect(state?.items.value[0]?.state).toBe("PUBLISHED");
+      expect(onPublished).toHaveBeenCalledTimes(1);
       state?.accept({ ...submitted, ref: "preg_other" });
       enabled.value = false;
       await vi.advanceTimersByTimeAsync(60000);

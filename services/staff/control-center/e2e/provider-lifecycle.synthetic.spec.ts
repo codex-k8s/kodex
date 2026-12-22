@@ -1111,10 +1111,12 @@ test("отправленная заявка переживает reload и тр�
     }
     await route.fulfill({ status: 201, json: { registration } });
   });
+  let catalogReads = 0;
   await page.route("**/api/v1/provider-definitions?**", async (route) => {
     if (
       new URL(route.request().url()).searchParams.get("query") !== definitionKey
     ) {
+      catalogReads++;
       await route.fallback();
       return;
     }
@@ -1168,8 +1170,10 @@ test("отправленная заявка переживает reload и тр�
       name: "Подключить аккаунт по заявке",
     });
   await expect(connect).toHaveCount(0);
+  const readsBeforePublication = catalogReads;
   await cancel.click();
   await expect(cancel).toHaveCount(0);
+  await expect.poll(() => catalogReads).toBeGreaterThan(readsBeforePublication);
   expect(cancellationConditions).toEqual(['"1"']);
   if (!registration) throw new Error("Registration receipt missing");
   await connect.click();

@@ -263,6 +263,7 @@ const savedRegistration = useTabValue<ProviderRegistrationReference | null>(
 const routeRegistrations = useProviderRouteRegistrations(
   () => registrationOwner.value,
   () => canPrepareRegistration.value,
+  () => void store.refreshPublishedDefinitions(definitionsPageSize.value),
 );
 const {
   canDecide: canDecideRoutes,

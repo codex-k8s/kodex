@@ -10,6 +10,7 @@ import type { ProviderRouteRegistration } from "./route-registration";
 export function useProviderRouteRegistrations(
   owner: () => string,
   enabled: () => boolean,
+  onPublished?: () => void,
 ) {
   const items = shallowRef<ProviderRouteRegistration[]>([]);
   const canDecide = ref(false);
@@ -52,8 +53,20 @@ export function useProviderRouteRegistrations(
     try {
       const readback = await listProviderRouteRegistrations(request.signal);
       if (listRequest === request) {
+        const published = readback.items.some(
+          (entry) =>
+            entry.state === "PUBLISHED" &&
+            items.value.some(
+              (known) =>
+                known.ref === entry.ref &&
+                known.registrationSha256 === entry.registrationSha256 &&
+                known.version < entry.version &&
+                known.state !== "PUBLISHED",
+            ),
+        );
         items.value = readback.items;
         canDecide.value = readback.canDecide;
+        if (published) onPublished?.();
       }
     } catch (error) {
       if (listRequest === request) {
@@ -74,7 +87,12 @@ export function useProviderRouteRegistrations(
     if (
       !enabled() ||
       !items.value.some((item) =>
-        ["SUBMITTED", "APPROVED", "APPLYING"].includes(item.state),
+        [
+          "SUBMITTED",
+          "APPROVED",
+          "APPLYING",
+          "RECONCILIATION_REQUIRED",
+        ].includes(item.state),
       )
     )
       return;

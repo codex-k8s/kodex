@@ -177,19 +177,12 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
         this.problem = undefined;
         this.resumeDeviceAuthorizationPolling();
       },
-      async loadDefinitions(query = "", pageSize = 20): Promise<void> {
-        const page = await loadProviderDefinitions(
-          query,
-          undefined,
-          requestSignal(),
-          pageSize,
-        );
-        this.definitions = page.items;
-        this.definitionsNextPageToken = page.nextPageToken;
-        if (!query.trim()) {
-          this.snapshotDefinitions = [...page.items];
-          this.snapshotDefinitionsNextPageToken = page.nextPageToken;
-        }
+      async refreshPublishedDefinitions(pageSize = 20): Promise<void> {
+        // Во время публикации realtime уже мог прислать недоступный маршрут.
+        // Старый курсор привязан к прежней версии каталога.
+        if (personal || !this.snapshotReady || this.catalogUnavailable) return;
+        definitionsPage?.abort();
+        return this.readDefinitionsPage(pageSize);
       },
       async loadMoreDefinitions(pageSize = 20): Promise<void> {
         if (
@@ -198,9 +191,17 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
           this.definitionsLoadingMore
         )
           return;
+        return this.readDefinitionsPage(
+          pageSize,
+          this.definitionsNextPageToken,
+        );
+      },
+      async readDefinitionsPage(
+        pageSize: number,
+        token?: string,
+      ): Promise<void> {
         const controller = new AbortController();
         definitionsPage = controller;
-        const token = this.definitionsNextPageToken;
         this.definitionsPageFailed = false;
         this.definitionsLoadingMore = true;
         this.problem = undefined;
@@ -213,21 +214,27 @@ function defineProviderAccountsStore(id: string, personal: boolean) {
           );
           if (
             controller.signal.aborted ||
-            this.definitionsNextPageToken !== token
+            definitionsPage !== controller ||
+            (token && this.definitionsNextPageToken !== token)
           )
             return;
-          if (page.nextPageToken === token)
+          if (token && page.nextPageToken === token)
             throw new Error("Repeated provider definition cursor");
-          const definitions = new Map(
-            this.definitions.map((definition) => [definition.key, definition]),
-          );
-          for (const definition of page.items)
-            definitions.set(definition.key, definition);
-          this.definitions = [...definitions.values()].sort((left, right) =>
-            left.name.localeCompare(right.name, "ru"),
-          );
+          if (token) {
+            const definitions = new Map(
+              this.definitions.map((definition) => [
+                definition.key,
+                definition,
+              ]),
+            );
+            for (const definition of page.items)
+              definitions.set(definition.key, definition);
+            this.definitions = [...definitions.values()].sort((left, right) =>
+              left.name.localeCompare(right.name, "ru"),
+            );
+          } else this.definitions = page.items;
           this.definitionsNextPageToken = page.nextPageToken;
-          if (!this.query) {
+          if (!token || !this.query) {
             this.snapshotDefinitions = [...this.definitions];
             this.snapshotDefinitionsNextPageToken = page.nextPageToken;
           }
