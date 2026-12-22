@@ -29,7 +29,9 @@ spec:
       serviceAccountName: control-plane
       automountServiceAccountToken: false
       enableServiceLinks: false
-      terminationGracePeriodSeconds: 35
+      # 10 с на исключение из маршрутизации, затем три этапа остановки по 10 с.
+      # Зависимости обслуживают начатые запросы до завершения этих этапов.
+      terminationGracePeriodSeconds: 60
       securityContext:
         runAsNonRoot: true
         fsGroup: 10001
@@ -38,6 +40,9 @@ spec:
           type: RuntimeDefault
       containers:
         - name: control-plane
+          lifecycle:
+            preStop:
+              sleep: {seconds: 10}
           image: kodex-image-registry.kodex-system.svc.cluster.local:5000/kodex/control-plane@sha256:0000000000000000000000000000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           args: []
@@ -294,6 +299,9 @@ spec:
             - name: kubernetes-capture-spool
               mountPath: /work/kubernetes-capture-spool
         - name: skill-scanner
+          lifecycle:
+            preStop:
+              sleep: {seconds: 40}
           image: docker.io/clamav/clamav@sha256:0e31ce089574268aefa0b543767d66b70240ab51ed49eec53e07f18d5629d817
           imagePullPolicy: IfNotPresent
           command: [/usr/sbin/clamd]

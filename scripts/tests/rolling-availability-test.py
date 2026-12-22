@@ -105,6 +105,18 @@ class RollingAvailabilityTest(unittest.TestCase):
                     self.assertEqual(update["maxUnavailable"], 0)
                     self.assertGreaterEqual(update["maxSurge"], 1)
                     primary, = [item for item in spec["template"]["spec"]["containers"] if item["name"] == name]
+                    if name == "control-plane":
+                        pod = spec["template"]["spec"]
+                        timings = {c["name"]: c["lifecycle"]["preStop"]["sleep"]["seconds"]
+                                   for c in pod["containers"]}
+                        self.assertEqual(timings.pop(name), 10)
+                        self.assertEqual(set(timings), {"internal-rpc-authority-issuer",
+                                                        "internal-rpc-authority-verifier",
+                                                        "control-plane-platform-worker-grant-agent",
+                                                        "skill-scanner"})
+                        for seconds in timings.values():
+                            self.assertGreaterEqual(seconds, 10 + 3 * 10)
+                            self.assertGreaterEqual(pod["terminationGracePeriodSeconds"], seconds + 15)
                     probe = primary["readinessProbe"]
                     self.assertGreaterEqual(spec["minReadySeconds"], 2 * probe.get("periodSeconds", 10))
                     self.assertLess(spec["minReadySeconds"], spec.get("progressDeadlineSeconds", 600))
