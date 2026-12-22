@@ -70,8 +70,8 @@ type Administration struct {
 	FileLimits           *entity.FileLimits
 }
 
-// MaintenanceState contains the versioned installation admission and a snapshot of run counts while closed.
-// MaintenanceState содержит версию допуска установки и снимок числа запусков при закрытом допуске.
+// MaintenanceState contains the versioned installation admission and the queue snapshot before and after the pause.
+// MaintenanceState содержит версию допуска установки и снимок очереди до и после приостановки.
 type MaintenanceState struct {
 	Enabled                bool
 	Version                int64

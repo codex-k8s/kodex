@@ -5206,6 +5206,10 @@ const ru = {
     maintenance: {
       title: "Режим обслуживания",
       unverified: "Состояние не подтверждено",
+      impact:
+        "На момент проверки выполняется запусков — {active}, в очереди — {queued}.",
+      countsUnavailable:
+        "Сервер не сообщил число активных и ожидающих запусков.",
       reconnecting:
         "Связь с сервером прервалась. Проверим состояние автоматически. Повторно отправлять команду не будем.",
       checkRequired:
@@ -11455,6 +11459,10 @@ const en = {
     maintenance: {
       title: "Maintenance mode",
       unverified: "Status unconfirmed",
+      impact:
+        "At the last check, {active} runs were active and {queued} were queued.",
+      countsUnavailable:
+        "The server did not report active and queued run counts.",
       reconnecting:
         "Connection lost. We will automatically check the status without resending the command.",
       checkRequired:

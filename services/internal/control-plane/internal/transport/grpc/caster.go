@@ -1267,10 +1267,7 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	if maintenance := value.Maintenance; maintenance != nil {
 		result.Maintenance = &controlplanev1.MaintenanceState{
 			Enabled: maintenance.Enabled, Version: maintenance.Version, ChangedAt: timestamp(maintenance.ChangedAt),
-		}
-		if maintenance.Enabled {
-			result.Maintenance.ActiveRuns = &maintenance.ActiveRuns
-			result.Maintenance.QueuedRuns = &maintenance.QueuedRuns
+			ActiveRuns: &maintenance.ActiveRuns, QueuedRuns: &maintenance.QueuedRuns,
 		}
 	}
 	for _, item := range value.OptionalAdapters {

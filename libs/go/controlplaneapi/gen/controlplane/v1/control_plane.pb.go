@@ -99062,7 +99062,7 @@ type MaintenanceState struct {
 	Enabled   bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Version   int64                  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
 	ChangedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"`
-	// Числа активных и ожидающих запусков вычисляются только при закрытом допуске.
+	// Снимок активных и ожидающих запусков доступен до и после приостановки допуска.
 	ActiveRuns    *int64 `protobuf:"varint,4,opt,name=active_runs,json=activeRuns,proto3,oneof" json:"active_runs,omitempty"`
 	QueuedRuns    *int64 `protobuf:"varint,5,opt,name=queued_runs,json=queuedRuns,proto3,oneof" json:"queued_runs,omitempty"`
 	unknownFields protoimpl.UnknownFields

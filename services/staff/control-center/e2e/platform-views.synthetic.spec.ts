@@ -674,7 +674,11 @@ test("обслуживание переживает недоступность �
   const panel = page.locator(".maintenance-panel");
   const enable = panel.getByRole("button", { name: "Включить обслуживание" });
   await expect(enable).toBeVisible();
+  await expect(panel.locator("dd")).toHaveText(["3", "6"]);
   await enable.click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "выполняется запусков — 3, в очереди — 6",
+  );
   await page.keyboard.press("Escape");
   await expect(enable).toBeVisible();
   expect(writes).toBe(0);

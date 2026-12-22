@@ -138,6 +138,12 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 		t.Fatalf("create second run: %v", err)
 	}
 
+	preview, err := service.GetAdministration(ctx, owner)
+	if err != nil || preview.Maintenance == nil || preview.Maintenance.Enabled ||
+		preview.Maintenance.Version != 1 || preview.Maintenance.ActiveRuns != 1 || preview.Maintenance.QueuedRuns != 1 {
+		t.Fatalf("read workload before pausing admission: %v %v", preview.Maintenance, err)
+	}
+
 	initialVersion, closedVersion := int64(1), int64(2)
 	change := command.Command{
 		Kind: command.SetMaintenanceMode, Principal: gateOwner, Mutation: value.Mutation{IdempotencyKey: "maintenance-close", ExpectedVersion: &initialVersion},

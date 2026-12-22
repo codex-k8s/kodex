@@ -46,6 +46,7 @@ func TestMaintenancePublicProjection(t *testing.T) {
 	for _, state := range []*cp.MaintenanceState{
 		nil,
 		{Version: 1, ChangedAt: timestamppb.New(changedAt)},
+		{Version: 1, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
 		{Enabled: true, Version: 2, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
 	} {
 		recorder := httptest.NewRecorder()
@@ -78,11 +79,11 @@ func TestMaintenancePublicProjection(t *testing.T) {
 		if view == nil || view.Enabled != state.Enabled || view.Version != state.Version || !view.ChangedAt.Equal(changedAt) {
 			t.Fatal("maintenance mode and version were not preserved")
 		}
-		if state.Enabled && (view.ActiveRuns == nil || *view.ActiveRuns != active || view.QueuedRuns == nil || *view.QueuedRuns != queued) {
+		if state.ActiveRuns != nil && (view.ActiveRuns == nil || *view.ActiveRuns != active || view.QueuedRuns == nil || *view.QueuedRuns != queued) {
 			t.Fatal("authoritative run counts were lost")
 		}
-		if !state.Enabled && (view.ActiveRuns != nil || view.QueuedRuns != nil) {
-			t.Fatal("open admission has no queue count projection")
+		if state.ActiveRuns == nil && (view.ActiveRuns != nil || view.QueuedRuns != nil) {
+			t.Fatal("absent queue counts must not be reported as zero")
 		}
 	}
 }

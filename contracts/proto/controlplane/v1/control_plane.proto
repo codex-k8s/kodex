@@ -10967,7 +10967,7 @@ message MaintenanceState {
   bool enabled = 1;
   int64 version = 2;
   google.protobuf.Timestamp changed_at = 3;
-  // Числа активных и ожидающих запусков вычисляются только при закрытом допуске.
+  // Снимок активных и ожидающих запусков доступен до и после приостановки допуска.
   optional int64 active_runs = 4;
   optional int64 queued_runs = 5;
 }

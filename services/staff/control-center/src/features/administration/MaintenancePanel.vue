@@ -97,7 +97,7 @@ function requestRefresh(): void {
   scheduleRefresh();
 }
 
-async function refresh(): Promise<void> {
+async function refresh() {
   if (!mounted || refreshing.value || saving.value) return;
   clearTimeout(refreshTimer);
   scheduled = false;
@@ -112,6 +112,7 @@ async function refresh(): Promise<void> {
       problem.value = undefined;
     expectedMode = undefined;
     uncertain.value = false;
+    return actual;
   } catch (error) {
     failures++;
     readFailure.value = asProblem(error);
@@ -119,6 +120,16 @@ async function refresh(): Promise<void> {
     refreshing.value = false;
     scheduleRefresh();
   }
+}
+
+function showModeConflict(): void {
+  problem.value = new AppProblem({
+    status: 412,
+    code: "VERSION_MISMATCH",
+    kind: "conflict",
+    retryable: false,
+    title: t("administration.maintenance.changedDuringConfirm"),
+  });
 }
 
 function actionBlocked(): boolean {
@@ -134,26 +145,36 @@ function actionBlocked(): boolean {
 async function changeMode(): Promise<void> {
   if (actionBlocked()) return;
   const { enabled, version } = props.state;
+  const preview = await refresh();
+  if (!preview || actionBlocked()) return;
+  if (preview.enabled !== enabled || preview.version !== version) {
+    showModeConflict();
+    return;
+  }
+  const impact =
+    preview.activeRuns !== undefined && preview.queuedRuns !== undefined
+      ? t("administration.maintenance.impact", {
+          active: preview.activeRuns,
+          queued: preview.queuedRuns,
+        })
+      : t("administration.maintenance.countsUnavailable");
   confirming.value = true;
   const agreed = await requestConfirmation({
     title: actionLabel.value,
-    message: t(
-      enabled
-        ? "administration.maintenance.resumeConfirm"
-        : "administration.maintenance.enableConfirm",
-    ),
+    message:
+      impact +
+      " " +
+      t(
+        enabled
+          ? "administration.maintenance.resumeConfirm"
+          : "administration.maintenance.enableConfirm",
+      ),
     confirmLabel: actionLabel.value,
   });
   confirming.value = false;
   if (!agreed || actionBlocked()) return;
   if (props.state.version !== version) {
-    problem.value = new AppProblem({
-      status: 412,
-      code: "VERSION_MISMATCH",
-      kind: "conflict",
-      retryable: false,
-      title: t("administration.maintenance.changedDuringConfirm"),
-    });
+    showModeConflict();
     return;
   }
 
@@ -248,7 +269,15 @@ onBeforeUnmount(() => {
         )
       }}
     </p>
-    <dl v-if="state.enabled && !needsCheck" aria-live="polite">
+    <dl
+      v-if="
+        !needsCheck &&
+        (state.enabled ||
+          state.activeRuns !== undefined ||
+          state.queuedRuns !== undefined)
+      "
+      aria-live="polite"
+    >
       <div>
         <dt>{{ $t("administration.maintenance.active") }}</dt>
         <dd>{{ state.activeRuns ?? "—" }}</dd>
@@ -257,7 +286,7 @@ onBeforeUnmount(() => {
         <dt>{{ $t("administration.maintenance.queued") }}</dt>
         <dd>{{ state.queuedRuns ?? "—" }}</dd>
       </div>
-      <div>
+      <div v-if="state.enabled">
         <dt>{{ $t("administration.maintenance.version") }}</dt>
         <dd class="maintenance-version-value">
           <code>{{ maintenanceVersion ?? "—" }}</code>
