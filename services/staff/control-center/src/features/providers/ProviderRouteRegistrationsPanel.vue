@@ -30,7 +30,7 @@ const titleId = useId();
       <button
         class="button button--secondary"
         type="button"
-        :aria-disabled="loading || undefined"
+        :disabled="loading"
         @click="emit('refresh')"
       >
         {{ $t("providers.registration.requests.refresh") }}
@@ -69,7 +69,7 @@ const titleId = useId();
           v-if="item.state === 'SUBMITTED'"
           class="button button--secondary"
           type="button"
-          :aria-disabled="Boolean(cancellingRef) || undefined"
+          :disabled="Boolean(cancellingRef)"
           @click="emit('cancel', item)"
         >
           {{ $t("providers.registration.requests.cancel") }}
@@ -80,7 +80,7 @@ const titleId = useId();
           type="button"
           @click="emit('verify', item)"
         >
-          {{ $t("providers.registration.requests.verify") }}
+          {{ $t("providers.registration.connectPublished") }}
         </button>
       </li>
     </ul>

@@ -4912,13 +4912,12 @@ const ru = {
         refresh: "Обновить заявки",
         empty: "Заявок на маршруты пока нет.",
         cancel: "Отменить заявку",
-        verify: "Проверить установленный маршрут",
         states: {
           SUBMITTED: "Ожидает решения оператора установки",
           CANCELLED: "Отменена",
-          APPROVED: "Одобрена к установке",
-          APPLYING: "Выполняется установка",
-          PUBLISHED: "Установка подтверждена",
+          APPROVED: "Одобрена. Маршрут ещё не опубликован",
+          APPLYING: "Идёт публикация маршрута",
+          PUBLISHED: "Маршрут опубликован",
           DECLINED: "Отклонена оператором",
           RECONCILIATION_REQUIRED:
             "Результат установки требует сверки оператором",
@@ -11162,13 +11161,12 @@ const en = {
         refresh: "Refresh requests",
         empty: "There are no route requests yet.",
         cancel: "Cancel request",
-        verify: "Check installed route",
         states: {
           SUBMITTED: "Waiting for the installation operator",
           CANCELLED: "Cancelled",
-          APPROVED: "Approved for installation",
-          APPLYING: "Installation in progress",
-          PUBLISHED: "Installation confirmed",
+          APPROVED: "Approved. The route is pending publication",
+          APPLYING: "Publishing route",
+          PUBLISHED: "Route published",
           DECLINED: "Declined by the operator",
           RECONCILIATION_REQUIRED:
             "The operator needs to verify the installation result",

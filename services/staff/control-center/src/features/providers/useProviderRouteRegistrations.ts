@@ -16,11 +16,14 @@ export function useProviderRouteRegistrations(
   const problem = shallowRef<AppProblem>();
   const cancelProblem = shallowRef<AppProblem>();
   const cancellingRef = ref<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let listRequest: AbortController | undefined;
   let cancelRequest: AbortController | undefined;
   let cancelAttempt: { ref: string; version: number; key: string } | undefined;
 
   function invalidateListing(): void {
+    clearTimeout(timer);
+    timer = undefined;
     listRequest?.abort();
     listRequest = undefined;
     loading.value = false;
@@ -39,6 +42,7 @@ export function useProviderRouteRegistrations(
 
   async function refresh(): Promise<void> {
     if (!enabled() || listRequest) return;
+    clearTimeout(timer);
     const request = new AbortController();
     listRequest = request;
     loading.value = true;
@@ -53,8 +57,29 @@ export function useProviderRouteRegistrations(
         problem.value = failure;
       }
     } finally {
-      if (listRequest === request) invalidateListing();
+      if (listRequest === request) {
+        invalidateListing();
+        scheduleReadback();
+      }
     }
+  }
+
+  function scheduleReadback(): void {
+    if (
+      !enabled() ||
+      !items.value.some((item) =>
+        ["SUBMITTED", "APPROVED", "APPLYING"].includes(item.state),
+      )
+    )
+      return;
+    timer = setTimeout(
+      () => {
+        if (typeof document !== "undefined" && document.hidden)
+          scheduleReadback();
+        else void refresh();
+      },
+      problem.value ? 30000 : 10000,
+    );
   }
 
   function accept(item: ProviderRouteRegistration): void {
@@ -66,6 +91,7 @@ export function useProviderRouteRegistrations(
       items.value = items.value.map((known) =>
         known.ref === item.ref ? item : known,
       );
+    scheduleReadback();
   }
 
   async function cancel(item: ProviderRouteRegistration): Promise<void> {

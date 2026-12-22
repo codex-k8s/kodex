@@ -440,10 +440,11 @@ function verifySubmittedRegistration(item: ProviderRouteRegistration): void {
     version: item.version,
     reference: { providerId: item.providerId, sha256: item.registrationSha256 },
   };
-  void checkRegistrationPublication();
+  void checkRegistrationPublication(true);
 }
 
-async function checkRegistrationPublication(): Promise<void> {
+async function checkRegistrationPublication(connect = false): Promise<void> {
+  const generation = createGeneration;
   const reference = publicationReference.value;
   if (!reference || !canPrepareRegistration.value || registrationChecking.value)
     return;
@@ -463,11 +464,13 @@ async function checkRegistrationPublication(): Promise<void> {
       providerRegistrationDefinitionKey(reference),
       controller.signal,
     );
-    if (isCurrent())
-      registrationStatus.value = providerRegistrationPublication(
-        reference,
-        definition,
-      );
+    if (!isCurrent()) return;
+    registrationStatus.value = providerRegistrationPublication(
+      reference,
+      definition,
+    );
+    if (connect && generation === createGeneration && !createOpen.value)
+      openPublishedRegistration();
   } catch {
     if (isCurrent()) registrationStatus.value = { state: "READ_FAILED" };
   } finally {
@@ -1065,7 +1068,7 @@ onBeforeUnmount(() => {
           class="button button--secondary"
           type="button"
           :disabled="registrationChecking"
-          @click="checkRegistrationPublication"
+          @click="checkRegistrationPublication()"
         >
           {{ $t("providers.registration.checkPublication") }}
         </button>

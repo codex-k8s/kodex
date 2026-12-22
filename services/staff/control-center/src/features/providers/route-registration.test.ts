@@ -37,6 +37,41 @@ describe("заявки на маршруты провайдеров", () => {
     ).toThrow();
   });
 
+  it("следит за публикацией до подтверждения и прекращает чтение при отзыве доступа", async () => {
+    vi.useFakeTimers();
+    const scope = effectScope();
+    try {
+      const enabled = ref(true);
+      api.listProviderRouteRegistrations
+        .mockReset()
+        .mockResolvedValueOnce([submitted])
+        .mockResolvedValueOnce([
+          { ...submitted, state: "APPROVED", version: 2 },
+        ])
+        .mockResolvedValueOnce([
+          { ...submitted, state: "PUBLISHED", version: 4 },
+        ]);
+      const state = scope.run(() =>
+        useProviderRouteRegistrations(
+          () => "owner",
+          () => enabled.value,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(state?.items.value[0]?.state).toBe("APPROVED");
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(state?.items.value[0]?.state).toBe("PUBLISHED");
+      state?.accept({ ...submitted, ref: "preg_other" });
+      enabled.value = false;
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(state?.items.value).toEqual([]);
+      expect(api.listProviderRouteRegistrations).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("отменяет чтение и не применяет старый снимок при смене организации", async () => {
     api.listProviderRouteRegistrations.mockReset();
     let response: ((items: (typeof submitted)[]) => void) | undefined;
