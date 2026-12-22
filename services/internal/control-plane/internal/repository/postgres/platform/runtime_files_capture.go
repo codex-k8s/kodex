@@ -142,9 +142,13 @@ func captureRuntimeFileCatalog(ctx context.Context, tx pgx.Tx, current scope, sn
 	if string(skillFiles) == "null" {
 		skillFiles = []byte("[]")
 	}
-	if _, err := tx.Exec(ctx, queryRuntimeFilesCaptureEntries, pgx.StrictNamedArgs{
-		"catalog_id": catalogID, "inputs": inputs, "skills": skillFiles,
-	}); err != nil {
+	err = withRuntimeFileCapturePlan(ctx, tx, func() error {
+		_, err := tx.Exec(ctx, queryRuntimeFilesCaptureEntries, pgx.StrictNamedArgs{
+			"catalog_id": catalogID, "inputs": inputs, "skills": skillFiles,
+		})
+		return err
+	})
+	if err != nil {
 		return errors.Join(errs.ErrUnavailable, err)
 	}
 	rows, err := tx.Query(ctx, queryRuntimeFilesCaptureDigests, pgx.StrictNamedArgs{"catalog_id": catalogID})
@@ -189,4 +193,17 @@ func captureRuntimeFileCatalog(ctx context.Context, tx pgx.Tx, current scope, sn
 	}
 	snapshot["fileCatalog"] = catalog
 	return nil
+}
+
+// withRuntimeFileCapturePlan limits join reordering and reuses the query plan across files
+// in one INSERT. Each file still passes the owner visibility and scan checks. Success restores
+// both planner settings before digest streaming. Failure requires the caller's rollback.
+// withRuntimeFileCapturePlan ограничивает перестановку соединений и повторно использует план
+// запроса для файлов одной вставки. Каждый файл проходит проверки видимости и сканирования.
+// При успехе обе настройки восстанавливаются до чтения дайджестов. При ошибке вызывающий
+// откатывает транзакцию.
+func withRuntimeFileCapturePlan(ctx context.Context, tx pgx.Tx, insert func() error) error {
+	return withWorkflowEvidenceGenericPlan(ctx, tx, func() error {
+		return withWorkflowReadPlan(ctx, tx, queryWorkflowSnapshotJoinRead, queryWorkflowSnapshotJoinSet, "1", insert)
+	})
 }
