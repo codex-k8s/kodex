@@ -1022,6 +1022,9 @@ def run(args, state):
 
 
 def failure_help(code):
+    if code == "WORK_DIRECTORY_IN_USE":
+        return ("В этом рабочем каталоге уже выполняется операция. "
+                "Дождитесь её завершения и сверьте результат перед повтором.")
     return DEPENDENCY_FAILURE_HELP.get(code) or CONNECTION_FILE_HELP.get(code) or {
         "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
         "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",

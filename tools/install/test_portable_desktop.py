@@ -63,6 +63,17 @@ class DesktopTest(unittest.TestCase):
                 desktop.execute("probe-storage", self.fields, review, "other")
             probe.assert_not_called()
 
+    def test_concurrent_window_reports_busy_directory_without_starting_a_second_check(self):
+        with patch.object(wizard, "preflight") as preflight:
+            with wizard.lock_directory(self.state):
+                with self.assertRaises(wizard.Rejected) as rejected:
+                    desktop.execute("preflight", self.fields)
+                preflight.assert_not_called()
+                self.assertIn("уже выполняется операция", wizard.failure_help(str(rejected.exception)))
+            preflight.return_value = self.receipt
+            desktop.execute("preflight", self.fields)
+            preflight.assert_called_once()
+
     def test_default_storage_and_failed_probe(self):
         self.receipt["preflight"] = {"storageClasses": [], "storageClassUIDs": {"standard": "uid"}}
         with patch.object(wizard, "preflight", return_value=self.receipt):
