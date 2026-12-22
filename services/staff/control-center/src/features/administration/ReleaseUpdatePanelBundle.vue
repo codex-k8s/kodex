@@ -1,0 +1,249 @@
+<script setup lang="ts">
+import {
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  watch,
+  useId,
+  useTemplateRef,
+} from "vue";
+import { useI18n } from "vue-i18n";
+import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
+import { documentRequestsResumed } from "@/shared/api/document-lifetime";
+import {
+  reportCandidate,
+  verifyReleaseBundle,
+  type BundleCheck,
+} from "./release-bundle";
+import ReleaseUpdatePanelEvidence from "./ReleaseUpdatePanelEvidence.vue";
+import { releaseBundleMessages } from "./release-bundle-messages";
+
+const props = defineProps<{ update: ReleaseUpdateStatus }>();
+const { t } = useI18n({ useScope: "local", messages: releaseBundleMessages });
+const id = useId();
+const files = useTemplateRef<HTMLInputElement>("files");
+const manualTag = ref("");
+const source = ref("");
+const candidate = ref(reportCandidate(props.update));
+const busy = ref(false);
+const result = ref<BundleCheck>();
+const changed = ref(false);
+let generation = 0;
+let expiry: number | undefined;
+let lifetime: AbortSignal | undefined;
+
+function invalidate() {
+  generation++;
+  result.value = undefined;
+  busy.value = false;
+  changed.value = false;
+}
+function reset() {
+  manualTag.value = "";
+  source.value = "";
+  if (files.value) files.value.value = "";
+  invalidate();
+}
+function refreshReport() {
+  const hadInput = Boolean(
+    manualTag.value ||
+    source.value ||
+    files.value?.files?.length ||
+    result.value,
+  );
+  reset();
+  changed.value = hadInput;
+  window.clearTimeout(expiry);
+  candidate.value = reportCandidate(props.update);
+  if (candidate.value)
+    expiry = window.setTimeout(
+      refreshReport,
+      candidate.value.expires - Date.now() + 1,
+    );
+}
+function bindLifetime() {
+  lifetime?.removeEventListener("abort", reset);
+  lifetime = ownerRequestSignal();
+  lifetime.addEventListener("abort", reset, { once: true });
+}
+onMounted(() => {
+  bindLifetime();
+  window.addEventListener(documentRequestsResumed, bindLifetime);
+  refreshReport();
+});
+onBeforeUnmount(() => {
+  window.clearTimeout(expiry);
+  lifetime?.removeEventListener("abort", reset);
+  window.removeEventListener(documentRequestsResumed, bindLifetime);
+  reset();
+});
+
+watch([manualTag, source], invalidate, { flush: "sync" });
+watch(
+  [
+    () => props.update.status,
+    () => props.update.channel,
+    () => props.update.checkedAt,
+    () => props.update.currentTag,
+    () => props.update.candidateTag,
+  ],
+  refreshReport,
+);
+
+function toggle(event: Event) {
+  if (
+    event.currentTarget instanceof HTMLDetailsElement &&
+    !event.currentTarget.open
+  )
+    reset();
+}
+async function check() {
+  if (busy.value || lifetime?.aborted) return;
+  if (candidate.value?.tag !== reportCandidate(props.update)?.tag) {
+    refreshReport();
+    return;
+  }
+  invalidate();
+  const attempt = generation;
+  busy.value = true;
+  const selection = files.value?.files;
+  const checked = await verifyReleaseBundle(
+    selection?.length === 3 ? Array.from(selection) : [],
+    candidate.value?.tag ?? manualTag.value,
+    source.value,
+  );
+  if (attempt !== generation) return;
+  if (candidate.value?.tag !== reportCandidate(props.update)?.tag) {
+    refreshReport();
+    return;
+  }
+  busy.value = false;
+  result.value = checked;
+}
+</script>
+
+<template>
+  <details class="release-bundle" @toggle="toggle">
+    <summary>{{ t("title") }}</summary>
+    <div class="bundle-fields">
+      <p>{{ t("intro") }}</p>
+      <p v-if="candidate">
+        {{ t("reportTag") }} <code dir="ltr">{{ candidate.tag }}</code>
+      </p>
+      <template v-else>
+        <p :id="id + '-tag'">{{ t("noReport") }}</p>
+        <label
+          >{{ t("manualTag") }}
+          <input
+            v-model="manualTag"
+            type="text"
+            dir="ltr"
+            spellcheck="false"
+            autocomplete="off"
+            :aria-describedby="id + '-tag'"
+            :disabled="busy"
+          />
+        </label>
+      </template>
+      <label
+        >{{ t("source") }}
+        <input
+          v-model="source"
+          type="text"
+          dir="ltr"
+          spellcheck="false"
+          autocomplete="off"
+          :aria-describedby="id + '-source'"
+          :disabled="busy"
+        />
+      </label>
+      <small :id="id + '-source'">{{ t("sourceHint") }}</small>
+      <label
+        >{{ t("files") }}
+        <input
+          ref="files"
+          type="file"
+          multiple
+          accept=".json,.sig"
+          :aria-describedby="id + '-files'"
+          :disabled="busy"
+          @change="invalidate"
+        />
+      </label>
+      <small :id="id + '-files'">{{ t("filesHint") }}</small>
+      <div class="bundle-actions">
+        <button
+          class="button button--primary"
+          type="button"
+          :disabled="busy"
+          @click="check"
+        >
+          {{ t("verify") }}
+        </button>
+        <button class="button" type="button" @click="reset">
+          {{ t(busy ? "cancel" : "clear") }}
+        </button>
+      </div>
+      <p v-if="changed" role="status">{{ t("changed") }}</p>
+      <p v-else-if="busy" role="status">{{ t("busy") }}</p>
+      <p v-else-if="result && !result.ok" role="alert">
+        {{ t("errors." + result.reason) }}
+      </p>
+      <ReleaseUpdatePanelEvidence
+        v-else-if="result?.ok"
+        :result="result"
+        :report-status="candidate ? update.status : undefined"
+      />
+    </div>
+  </details>
+</template>
+<style scoped>
+.release-bundle {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.bundle-fields,
+label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+summary,
+label {
+  line-height: 1.5;
+}
+summary + .bundle-fields {
+  margin-top: 12px;
+}
+p {
+  margin: 0;
+}
+small {
+  color: var(--muted);
+}
+input {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+input[type="text"] {
+  font-family: var(--font-mono);
+}
+.bundle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+[role="alert"] {
+  color: var(--danger);
+}
+</style>
