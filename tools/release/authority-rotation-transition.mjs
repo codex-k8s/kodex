@@ -19,7 +19,7 @@ import {readSourceMigrationReceipt} from './authority-source-migration-receipt.m
 import {workloadPods} from '../dev/component-manifest.mjs';
 import {catalogPolicyTransition, catalogPolicySource, validateCatalogPolicy, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
-import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {personalIntegrationsAuthorityTransition,planPersonalIntegrationsAuthorityRegistry,validatePersonalIntegrationsAuthorityRegistry} from './authority-personal-integrations-source.mjs';
 import {activeDeploymentPods,isProvenStoppedPod} from './stable-archive-transition.mjs';
 import {componentServingReady,readCombinedComponentServingScope,readComponentServingInventories,readComponentServingInventory} from './portable-component-migration.mjs';
@@ -320,6 +320,8 @@ export async function readRuntimeInspectionAuthorityTerminal(input,kube,io={}){r
 export async function readRuntimeWebReadAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeWebReadAuthorityTransition);}
 export async function readProviderRouteRegistrationAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,providerRouteRegistrationAuthorityTransition);}
 export async function readSearchAndRouteAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,searchAndRouteAuthorityTransition);}
+export async function readBackupAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,backupAuthorityTransition);}
+export async function readRouteBackupAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,routeBackupAuthorityTransition);}
 export async function readRouteDecisionAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,routeDecisionAuthorityTransition);}
 export async function readSearchServicesAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,searchServicesAuthorityTransition);}
 export async function readTelegramAuthorityDelivered(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition,'delivered');}
@@ -648,6 +650,8 @@ export async function main(args,io={}){
  };
 	 if(command==='apply'){
   const confirmation=profile===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-AUTHORITY'
+      :profile===backupAuthorityTransition?'APPLY-BACKUP-AUTHORITY'
+      :profile===routeBackupAuthorityTransition?'APPLY-ROUTES-AND-BACKUP-AUTHORITY'
       :profile===routeDecisionAuthorityTransition?'APPLY-ROUTE-DECISION-AUTHORITY'
       :profile===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-AUTHORITY'
       :profile===providerRouteRegistrationAuthorityTransition?'APPLY-PROVIDER-ROUTE-REGISTRATION-AUTHORITY'

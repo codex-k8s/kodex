@@ -149,7 +149,7 @@ class BackupTest(unittest.TestCase):
             )
             return json.dumps(value | changes).encode()
 
-        old, private, new = 20261218000200, 20261222000100, 20261222000200
+        old, private, routes, new = 20261218000200, 20261222000100, 20261222000200, 20261222000300
         for changes in [
             dict(publicSequenceSafe=1),
             dict(historySHA256=''),
@@ -162,8 +162,8 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(rehearsal.trial(query), str(new))
             query.assert_called_once()
         counts = b'1|2|3\n'
-        for start in [old, private]:
-            sequence = [start, private, new] if start == old else [private, new]
+        for sequence in [[old, private, routes, new], [private, routes, new], [routes, new]]:
+            start = sequence[0]
             answers = [proof(start), counts]
             for target in sequence[1:]:
                 answers.extend([b'', proof(target), counts])
@@ -172,7 +172,7 @@ class BackupTest(unittest.TestCase):
         with self.assertRaises(wizard.Rejected):
             rehearsal.check(proof(private, catalogSHA256='08bffdf824b061874208c1bf40f67b65c79b097eb3ba4bc1482515fa43f2fbf0'))
         with patch.object(
-            rehearsal, 'docker', side_effect=[proof(private), b'1|2|3\n', b'', proof(new), b'1|2|4\n']
+            rehearsal, 'docker', side_effect=[proof(routes), b'1|2|3\n', b'', proof(new), b'1|2|4\n']
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)

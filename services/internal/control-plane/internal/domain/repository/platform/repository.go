@@ -73,6 +73,7 @@ type Administration struct {
 // MaintenanceState contains the versioned installation admission and the queue snapshot before and after the pause.
 // MaintenanceState содержит версию допуска установки и снимок очереди до и после приостановки.
 type MaintenanceState struct {
+	Backup                           *InstallationBackupStatus
 	Enabled                          bool
 	Version                          int64
 	ChangedAt                        time.Time
@@ -1397,4 +1398,18 @@ type Repository interface {
 	// Ready проверяет необходимую готовность repository и схемы для обслуживания границы владельца;
 	// здоровье всех downstream-адаптеров, провайдеров и live-сценариев не утверждает.
 	Ready(context.Context) error
+}
+
+// InstallationBackupStatus contains only the operator offer and verifiable archive metadata.
+// InstallationBackupStatus содержит только предложение оператора и проверяемые сведения об архиве.
+type InstallationBackupStatus struct {
+	Version       int64
+	TargetSHA256  string
+	Step          string
+	OfferedUntil  time.Time
+	UpdatedAt     time.Time
+	Action        *string
+	Problem       *string
+	ArchiveSHA256 *string
+	ArchiveBytes  *int64
 }

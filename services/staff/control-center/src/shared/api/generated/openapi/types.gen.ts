@@ -6524,6 +6524,23 @@ export type SetArtifactScanningRequest = {
     scanTimeoutSeconds: number;
 };
 
+export type RequestInstallationBackupRequest = {
+    action: 'CREATE' | 'CREATE_AND_TEST';
+    targetSha256: string;
+};
+
+export type InstallationBackupStatus = {
+    version: number;
+    targetSha256: string;
+    step: 'READY' | 'REQUESTED' | 'CREATING' | 'VERIFYING' | 'TESTING' | 'SUCCEEDED' | 'FAILED' | 'UNCONFIRMED';
+    offeredUntil: Timestamp;
+    updatedAt: Timestamp;
+    action?: 'CREATE' | 'CREATE_AND_TEST';
+    problem?: 'AUTHORITY_EXPIRED' | 'TARGET_CHANGED' | 'STORAGE_LOW' | 'RECEIPT_REQUIRED' | 'TRIAL_FAILED' | 'SERVICE_UNAVAILABLE';
+    archiveSha256?: string;
+    archiveBytes?: number;
+};
+
 export type SetMaintenanceModeRequest = {
     enabled: boolean;
 };
@@ -6534,6 +6551,7 @@ export type MaintenanceState = {
     changedAt: Timestamp;
     activeRuns?: number;
     queuedRuns?: number;
+    backup?: InstallationBackupStatus;
     channelState?: 'IDLE' | 'PREPARING' | 'PROBE_REQUIRED' | 'UNAVAILABLE';
     /**
      * Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
@@ -16809,6 +16827,38 @@ export type GetAdministrationResponses = {
 };
 
 export type GetAdministrationResponse = GetAdministrationResponses[keyof GetAdministrationResponses];
+
+export type RequestInstallationBackupData = {
+    body: RequestInstallationBackupRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/backups';
+};
+
+export type RequestInstallationBackupErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RequestInstallationBackupError = RequestInstallationBackupErrors[keyof RequestInstallationBackupErrors];
+
+export type RequestInstallationBackupResponses = {
+    /**
+     * Версия принятой заявки
+     */
+    202: {
+        version: number;
+    };
+};
+
+export type RequestInstallationBackupResponse = RequestInstallationBackupResponses[keyof RequestInstallationBackupResponses];
 
 export type SetMaintenanceModeData = {
     body: SetMaintenanceModeRequest;

@@ -95,3 +95,36 @@ func TestMaintenancePublicProjection(t *testing.T) {
 		}
 	}
 }
+
+// TestBackupBoundary rejects attempts to specify executable options and verifies archive metadata on readback.
+// TestBackupBoundary отклоняет параметры запуска и проверяет сведения об архиве при повторном чтении.
+func TestBackupBoundary(t *testing.T) {
+	server := &Server{}
+	digest := strings.Repeat("a", 64)
+	for _, body := range []string{
+		`{"action":"RESTORE","targetSha256":"` + digest + `"}`,
+		`{"action":"CREATE","targetSha256":"` + digest + `","path":"local"}`,
+		`{"action":"CREATE_AND_TEST","targetSha256":"invalid"}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/administration/backups", strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+		server.RequestInstallationBackup(recorder, request, generated.RequestInstallationBackupParams{IfMatch: `"2"`, IdempotencyKey: "backup-request"})
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("invalid backup request returned %d", recorder.Code)
+		}
+	}
+	size := int64(2147483648)
+	action := "CREATE_AND_TEST"
+	now := timestamppb.Now()
+	backup := &cp.InstallationBackupStatus{Version: 8, Step: "SUCCEEDED", Action: &action, ArchiveBytes: &size, ArchiveSha256: &digest, TargetSha256: digest, OfferedUntil: now, UpdatedAt: now}
+	recorder := httptest.NewRecorder()
+	writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{Maintenance: &cp.MaintenanceState{Version: 1, ChangedAt: now, Backup: backup}}}, nil, "state", "")
+	var state generated.AdministrationState
+	if err := json.Unmarshal(recorder.Body.Bytes(), &state); err != nil || state.Maintenance == nil || state.Maintenance.Backup == nil {
+		t.Fatalf("missing backup readback: %v", err)
+	}
+	result := state.Maintenance.Backup
+	if result.ArchiveBytes == nil || *result.ArchiveBytes != size || result.ArchiveSha256 == nil || *result.ArchiveSha256 != digest || result.Action == nil || string(*result.Action) != action || result.Version != 8 {
+		t.Fatal("archive metadata changed")
+	}
+}

@@ -3,11 +3,15 @@ import { Copy } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import MaintenanceBackup from "./MaintenanceBackup.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 import MaintenanceChannel from "./MaintenanceChannel.vue";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
-import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  MaintenanceState,
+  RequestInstallationBackupRequest,
+} from "@/shared/api/generated/openapi/types.gen";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { requestConfirmation } from "@/shared/ui/confirmation";
@@ -33,6 +37,15 @@ const retryable = computed(() => {
 // Дополнительное чтение только во время явного наблюдения. При потере связи
 // прежний снимок скрыт. Проверка прав выполняется сервером при каждом чтении.
 const watchingServices = ref(false);
+const watchingBackup = ref(false);
+const monitoring = computed(
+  () =>
+    watchingServices.value ||
+    watchingBackup.value ||
+    ["REQUESTED", "CREATING", "VERIFYING", "TESTING"].includes(
+      props.state.backup?.step ?? "",
+    ),
+);
 const lastObservation = ref<Date>();
 let failures = 0;
 let scheduled = false;
@@ -87,8 +100,8 @@ function scheduleRefresh(): void {
     if (!retryable.value) return;
     delay = Math.min(30000, 2000 * 2 ** Math.min(failures - 1, 4));
   } else if (!refreshRequested) {
-    if (!props.state.enabled && !watchingServices.value) return;
-    delay = watchingServices.value ? 5000 : 10000;
+    if (!props.state.enabled && !monitoring.value) return;
+    delay = monitoring.value ? 5000 : 10000;
   }
   scheduled = true;
   refreshTimer = setTimeout(() => void refresh(), delay);
@@ -107,7 +120,12 @@ function observeServices(open: boolean): void {
   if (watchingServices.value === open) return;
   watchingServices.value = open;
   if (open) requestRefresh();
-  else if (!props.state.enabled && !readFailure.value && !refreshRequested) {
+  else if (
+    !monitoring.value &&
+    !props.state.enabled &&
+    !readFailure.value &&
+    !refreshRequested
+  ) {
     clearTimeout(refreshTimer);
     scheduled = false;
   }
@@ -121,6 +139,7 @@ async function refresh() {
   refreshing.value = true;
   try {
     const actual = await platform.refreshMaintenance();
+    if (!actual?.backup) watchingBackup.value = false;
     if (!actual?.services) observeServices(false);
     if (!actual) return;
     lastObservation.value = new Date();
@@ -158,6 +177,73 @@ function actionBlocked(): boolean {
     refreshing.value ||
     needsCheck.value
   );
+}
+
+async function createBackup(
+  action: RequestInstallationBackupRequest["action"],
+): Promise<void> {
+  if (actionBlocked()) return;
+  const previous = props.state.backup;
+  if (!previous) return;
+  const { version, targetSha256 } = previous;
+  const prefix = "administration.maintenance.backup.";
+  function matches(value?: MaintenanceState) {
+    const offer = value?.backup;
+    return (
+      !!offer &&
+      offer.version === version &&
+      offer.targetSha256 === targetSha256 &&
+      Number.isSafeInteger(version) &&
+      version > 0 &&
+      /^[a-f0-9]{64}$/.test(targetSha256) &&
+      ["READY", "SUCCEEDED", "FAILED"].includes(offer.step) &&
+      Date.parse(offer.offeredUntil) > Date.now()
+    );
+  }
+  function conflict() {
+    problem.value = new AppProblem({
+      status: 412,
+      code: "BACKUP_OFFER_CHANGED",
+      kind: "conflict",
+      retryable: false,
+      title: t(prefix + "changed"),
+    });
+  }
+  const preview = await refresh();
+  if (!preview || actionBlocked()) return;
+  if (!matches(preview)) return conflict();
+  confirming.value = true;
+  const agreed = await requestConfirmation({
+    title: t(prefix + action),
+    confirmLabel: t(prefix + action),
+    message:
+      t(prefix + "confirm", { target: targetSha256 }) +
+      " " +
+      t(prefix + (action === "CREATE_AND_TEST" ? "testImpact" : "skipImpact")),
+  });
+  confirming.value = false;
+  if (!agreed || !mounted || needsCheck.value) return;
+  if (refreshing.value || !matches(props.state)) return conflict();
+  saving.value = true;
+  problem.value = undefined;
+  try {
+    await platform.requestBackup({ action, targetSha256 }, version);
+  } catch (error) {
+    problem.value = asProblem(error);
+  } finally {
+    saving.value = false;
+  }
+  // После потери ответа сверяем новую версию. Повторный запуск требует нового подтверждения.
+  const current = (await refresh())?.backup;
+  if (!mounted || needsCheck.value) return;
+  if (
+    !current ||
+    current.targetSha256 !== targetSha256 ||
+    current.version <= version ||
+    current.action !== action
+  ) {
+    if (!problem.value) conflict();
+  } else if (problem.value?.retryable) problem.value = undefined;
 }
 
 async function changeMode(): Promise<void> {
@@ -335,6 +421,17 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
+    <MaintenanceBackup
+      v-if="!needsCheck && state.backup"
+      :value="state.backup"
+      :busy="saving || confirming || refreshing"
+      :open="watchingBackup"
+      @observe="
+        watchingBackup = $event;
+        if ($event) requestRefresh();
+      "
+      @request="createBackup"
+    />
     <MaintenanceServices
       v-if="!needsCheck && state.services"
       :services="state.services"
@@ -343,13 +440,23 @@ onBeforeUnmount(() => {
       @observe="observeServices"
     />
     <MaintenanceChannel
-      v-if="state.channelState && !saving && !uncertain && (!readFailure || retryable)"
+      v-if="
+        state.channelState &&
+        !saving &&
+        !uncertain &&
+        (!readFailure || retryable)
+      "
       :state="state"
       :disconnected="!!readFailure"
     />
     <ProblemNotice
       v-if="readFailure || problem"
       :problem="readFailure ?? problem"
+      :fallback-key="
+        !readFailure && problem?.code === 'BACKUP_OFFER_CHANGED'
+          ? 'administration.maintenance.backup.changed'
+          : undefined
+      "
       compact
     />
     <footer>

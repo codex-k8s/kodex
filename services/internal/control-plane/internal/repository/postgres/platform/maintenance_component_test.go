@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +152,7 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	}
 	projectScoped := change
 	projectScoped.Principal.ProjectRef = gateTestProjectID(t, ctx, repository, owner, project.Project.Ref)
+	testInstallationBackupReceipt(t, operator, service, owner, projectScoped.Principal.ProjectRef)
 	if _, err := service.Execute(ctx, projectScoped); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("project-scoped request changed installation admission: %v", err)
 	}
@@ -411,4 +413,61 @@ func (o *channelObservation) Fingerprint(_ context.Context, version int64) (stri
 // Services возвращает одно безопасное наблюдение для проверки чтения состояния установки.
 func (o *channelObservation) Services(context.Context) []platformrepo.MaintenanceServiceObservation {
 	return []platformrepo.MaintenanceServiceObservation{{Service: "control-plane", Status: "UNAVAILABLE"}}
+}
+
+// maintenanceBackupOffer simulates an installer offer in the isolated database.
+// maintenanceBackupOffer создаёт предложение установщика в изолированной базе.
+//
+//go:embed testdata/sql/installation_backup_offer.sql
+var maintenanceBackupOffer string
+
+// testInstallationBackupReceipt checks access, exact target, replay and the independence of mode and archive versions.
+// testInstallationBackupReceipt проверяет доступ, точность цели, повторы и независимость версий режима и архива.
+func testInstallationBackupReceipt(t *testing.T, operator *pgx.Conn, service *platformservice.Service, owner value.Principal, project string) {
+	t.Helper()
+	ctx := t.Context()
+	if result, err := operator.Exec(ctx, maintenanceBackupOffer); err != nil || result.RowsAffected() != 1 {
+		t.Fatalf("offer installation backup: %v", err)
+	}
+	state, err := service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Backup == nil || state.Maintenance.Backup.Step != "READY" {
+		t.Fatalf("missing backup offer: %v", err)
+	}
+	offer := state.Maintenance.Backup
+	owner.Permission = "platform.command.maintenance.backup"
+	request := command.Command{Kind: command.RequestInstallationBackup, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "maintenance-backup-request", ExpectedVersion: &offer.Version}, Payload: command.InstallationBackupInput{Action: "CREATE_AND_TEST", TargetSHA256: offer.TargetSHA256}}
+	bad := request
+	bad.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("b", 64)}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("wrong backup target: %v", err)
+	}
+	bad.Payload = command.InstallationBackupInput{Action: "RESTORE", TargetSHA256: offer.TargetSHA256}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("unsupported backup action: %v", err)
+	}
+	for range 2 {
+		receipt, err := service.Execute(ctx, request)
+		if err != nil || receipt.BackupVersion != offer.Version+1 {
+			t.Fatalf("request or replay backup: %d %v", receipt.BackupVersion, err)
+		}
+		bad = request
+		bad.Principal.Permission = "platform.command.maintenance.set"
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("unrelated permission replayed receipt: %v", err)
+		}
+		bad = request
+		bad.Principal.ProjectRef = project
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("project authority replayed receipt: %v", err)
+		}
+	}
+	bad = request
+	bad.Mutation.IdempotencyKey = "maintenance-backup-duplicate"
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale backup request: %v", err)
+	}
+	state, err = service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Version != 1 || state.Maintenance.Backup == nil || state.Maintenance.Backup.Step != "REQUESTED" || state.Maintenance.Backup.Version != offer.Version+1 {
+		t.Fatalf("backup receipt or maintenance mode changed: %v", err)
+	}
 }

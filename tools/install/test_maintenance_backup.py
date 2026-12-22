@@ -32,6 +32,8 @@ class MaintenanceBackupTest(unittest.TestCase):
     def local(self, action, fields, review):
         self.steps.append(action)
         directory = Path(fields['state'])
+        with wizard.lock_directory(directory):
+            pass
         if action == 'backup-plan':
             return backup.Review(self.fingerprint, 'закрыто', True)
         if action == 'backup-create':
@@ -115,3 +117,49 @@ class MaintenanceBackupTest(unittest.TestCase):
         folder.symlink_to(folder.with_name('before'))
         with self.assertRaises(wizard.Rejected):
             self.perform(observe=True)
+
+    def request(self, step='REQUESTED', expired=False):
+        import maintenance_backup_queue as queue
+
+        self.changes = []
+
+        def database(statement, **fields):
+            self.changes.append(statement)
+            return {'changed': fields['after'] != queue.database.sql_text(self.deny)}
+
+        return queue.Request(database, self.fingerprint, self.operation, 3, step, 'CREATE', expired)
+
+    def test_expired_request_and_revoked_owner_have_no_local_effect(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired):
+                request = self.request(expired=expired)
+                self.deny = 'CREATING'
+                request.process(self.fields)
+                self.assertEqual('FAILED', request.step)
+                self.assertFalse(self.steps)
+
+    def test_lost_create_reply_only_verifies_receipt_on_restart(self):
+        request = self.request()
+        self.lost = 'backup-create'
+        request.process(self.fields)
+        self.assertEqual(request.step, 'UNCONFIRMED')
+        request.process(self.fields)
+        self.assertEqual(request.step, 'SUCCEEDED')
+        self.assertEqual(self.steps.count('backup-create'), 1)
+        self.assertEqual(self.steps.count('backup-verify'), 1)
+
+    def test_lost_confirmed_trial_response_checks_local_proof(self):
+        self.perform('CREATE_AND_TEST')
+        request = self.request('TESTING')
+        request.action = 'CREATE_AND_TEST'
+        request.process(self.fields)
+        self.assertEqual(request.step, 'SUCCEEDED')
+        self.assertEqual(self.steps.count('backup-trial'), 1)
+        self.assertEqual(self.steps.count('backup-create'), 1)
+
+    def test_repeated_observation_does_not_change_version_on_failure(self):
+        request = self.request('UNCONFIRMED')
+        request.process(self.fields)
+        self.assertEqual(request.step, 'UNCONFIRMED')
+        self.assertEqual(request.version, 3)
+        self.assertNotIn('backup-create', self.steps)

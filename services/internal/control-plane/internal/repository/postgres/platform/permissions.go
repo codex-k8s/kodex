@@ -29,6 +29,9 @@ func (repository *Repository) authorizeCommand(ctx context.Context, tx pgx.Tx, c
 		input.Kind == command.ApproveProviderRouteRegistration || input.Kind == command.DeclineProviderRouteRegistration {
 		return repository.authorizeProviderRouteRegistration(ctx, tx, current, input)
 	}
+	if input.Kind == command.RequestInstallationBackup {
+		return repository.authorizeInstallationBackup(ctx, tx, current, input)
+	}
 	if input.Kind == command.SetMaintenanceMode {
 		return repository.authorizeMaintenanceChange(ctx, tx, current, input)
 	}

@@ -51,7 +51,10 @@ def execute(fields, operation, fingerprint, action, authorize, *, observe=False)
     directory = output(fields, operation)
     wizard.require(action in ACTIONS and wizard.HEX.fullmatch(fingerprint), INVALID)
     intent = dict(operation=operation, fingerprint=fingerprint, action=action)
-    with wizard.lock_directory(directory.parent):
+    guard = directory.parent / '.backup-worker'
+    guard.mkdir(mode=0o700, exist_ok=True)
+    wizard.private_directory(guard)
+    with wizard.lock_directory(guard):
         wizard.require(offer(fields) == fingerprint, INVALID)
         if observe:
             wizard.private_directory(directory)

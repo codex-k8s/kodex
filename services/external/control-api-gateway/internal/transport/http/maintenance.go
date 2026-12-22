@@ -35,3 +35,24 @@ func (server *Server) SetMaintenanceMode(w http.ResponseWriter, r *http.Request,
 	response, err := server.control.Command.SetMaintenanceMode(r.Context(), request)
 	writeRPCResult(w, http.StatusOK, response, err, "", "")
 }
+
+// RequestInstallationBackup accepts a versioned offer without allowing the browser to supply operator parameters.
+// RequestInstallationBackup принимает предложение с версией без передачи операторских параметров из браузера.
+func (server *Server) RequestInstallationBackup(w http.ResponseWriter, r *http.Request, parameters generated.RequestInstallationBackupParams) {
+	r.Body = http.MaxBytesReader(w, r.Body, maintenanceBodyBytes)
+	body, ok := decodeJSONWithLimit[generated.RequestInstallationBackupJSONRequestBody](w, r, maintenanceBodyBytes)
+	if !ok {
+		return
+	}
+	mutation, ok := requireMutation(w, parameters.IdempotencyKey, parameters.IfMatch)
+	if !ok {
+		return
+	}
+	if mutation.ExpectedVersion == nil || parameters.IdempotencyKey == "" || len(body.TargetSha256) != 64 || (body.Action != "CREATE" && body.Action != "CREATE_AND_TEST") {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
+	request := &controlplanev1.RequestInstallationBackupRequest{Mutation: mutation, Action: string(body.Action), TargetSha256: body.TargetSha256}
+	response, err := server.control.Command.RequestInstallationBackup(r.Context(), request)
+	writeRPCResult(w, http.StatusAccepted, response, err, "", "")
+}

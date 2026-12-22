@@ -1191,6 +1191,31 @@ export const serverTokenTranslations = {
   MEMORY_RECORD_CHANGED: ["Запись памяти изменена", "Memory record changed"],
   NEW_ASSISTANT_CONVERSATION: ["Новый диалог", "New conversation"],
   OIDC_USER_NAME: ["Пользователь", "User"],
+  INSTALLATION_BACKUP_REQUESTED: [
+    "Копия базы. Заявка принята",
+    "Database backup. Requested",
+  ],
+  INSTALLATION_BACKUP_CREATING: [
+    "Копия базы. Создаём архив",
+    "Database backup. Creating archive",
+  ],
+  INSTALLATION_BACKUP_VERIFYING: [
+    "Копия базы. Сверяем архив",
+    "Database backup. Checking archive",
+  ],
+  INSTALLATION_BACKUP_TESTING: [
+    "Копия базы. Проверяем восстановление",
+    "Database backup. Testing restore",
+  ],
+  INSTALLATION_BACKUP_SUCCEEDED: [
+    "Копия базы. Готово",
+    "Database backup. Complete",
+  ],
+  INSTALLATION_BACKUP_FAILED: ["Копия базы. Ошибка", "Database backup. Failed"],
+  INSTALLATION_BACKUP_UNCONFIRMED: [
+    "Копия базы. Требуется сверка",
+    "Database backup. Verification required",
+  ],
   INSTALLATION_MAINTENANCE_CHANGED: [
     "Изменён режим обслуживания",
     "Maintenance mode changed",

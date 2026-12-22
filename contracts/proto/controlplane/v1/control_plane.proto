@@ -343,6 +343,7 @@ service PlatformCommandService {
   rpc RejectManagedConfigurationGitWriteBack(RejectManagedConfigurationGitWriteBackRequest) returns (RejectManagedConfigurationGitWriteBackResponse);
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
+  rpc RequestInstallationBackup(RequestInstallationBackupRequest) returns (RequestInstallationBackupResponse);
   rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
   rpc SetSearchService(SetSearchServiceRequest) returns (SetSearchServiceResponse);
   rpc SetArtifactScanning(SetArtifactScanningRequest) returns (SetArtifactScanningResponse);
@@ -10951,6 +10952,31 @@ message UpdateBrandingResponse {
   int64 version = 1;
 }
 
+// RequestInstallationBackupRequest закрепляет действие и предложение исполнителя установки.
+message RequestInstallationBackupRequest {
+  MutationContext mutation = 1;
+  string target_sha256 = 2;
+  string action = 3;
+}
+
+// RequestInstallationBackupResponse подтверждает только приём заявки.
+message RequestInstallationBackupResponse {
+  int64 version = 1;
+}
+
+// InstallationBackupStatus не содержит путь, содержимое архива и реквизиты подключения.
+message InstallationBackupStatus {
+  int64 version = 1;
+  string target_sha256 = 2;
+  string step = 3;
+  google.protobuf.Timestamp offered_until = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  optional string action = 6;
+  optional string problem = 7;
+  optional string archive_sha256 = 8;
+  optional int64 archive_bytes = 9;
+}
+
 // SetMaintenanceModeRequest явно включает или выключает допуск с ожидаемой версией.
 message SetMaintenanceModeRequest {
   MutationContext mutation = 1;
@@ -10974,6 +11000,7 @@ message MaintenanceState {
   optional string channel_state = 6;
   optional string channel_fingerprint = 7;
   repeated MaintenanceServiceObservation services = 8;
+  InstallationBackupStatus backup = 9;
 }
 
 // ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.

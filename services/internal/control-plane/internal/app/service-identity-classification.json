@@ -548,6 +548,11 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.maintenance.backup",
+      "source_binding_sha256": "d71b136b9e4d5103481f714ff2d633c015189246e787a24717771aafcd27cfaf",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.maintenance.set",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
       "source_binding_sha256": "bcfcf583687687728f90f32c65a44608e3851e3c5b147c5b22d5635c36f83d52"

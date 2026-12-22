@@ -16,9 +16,9 @@ PROFILES = {
     "мастер": ("План, проверка, установка, продолжение, проба тома и перенос",
                "Оператор ОС и kubeconfig цели", "Установка и восстановление", "portable_wizard", "Настольный", "test_portable_desktop.py, test_portable_wizard.py"),
     "копия базы": ("Копия Control Plane, сверка и пробное восстановление",
-                   "Оператор k3d-kodex с get и pods/exec, приватный каталог, для пробы локальный Docker",
-                   "Настольный мастер → Копия базы", "portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
-                   "Настольный. Только локальный архив Control Plane", "test_portable_backup.py"),
+                   "Владелец установки. Подключает оператор k3d-kodex с get и pods/exec, приватный каталог, для пробы локальный Docker",
+                   "Администрирование → Резервная копия базы. Подключение каталога в мастере → Копия базы", "POST /api/v1/administration/backups, GET /api/v1/administration → portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
+                   "Веб. Только локальный архив Control Plane", "test_portable_backup.py, test_maintenance_backup.py, TestInstallationMaintenanceComponent"),
     "готовность": ("Проверка служб и увеличение минимального времени готовности",
                    "Для чтения в Control Center нужно organization.manage в организации установки. Для изменения оператору нужны get и patch Deployment в kodex-system",
                    "Администрирование → Режим обслуживания → Готовность к обновлению. Изменение в мастере → Доступность",
@@ -93,7 +93,7 @@ def profile(path):
         return "сборка образа"
     if path.startswith("deploy/k8s/base/") and path.endswith(".sh"):
         return "процесс"
-    if path.endswith(("/portable_backup.py", "/control-plane-pre-migration-backup.mjs")):
+    if path.endswith(("/portable_backup.py", "/maintenance_backup_service.py", "/control-plane-pre-migration-backup.mjs")):
         return "копия базы"
     if path.endswith("/portable_availability.py"):
         return "готовность"
@@ -140,7 +140,7 @@ def python_modes(source):
 
 
 DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
-                   "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/portable_policy.py"}
+                   "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py"}
 
 
 def surface(path, source):

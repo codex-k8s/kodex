@@ -15,6 +15,8 @@ ACTIONS = {'policy-plan': 'Подготовить шаг', 'policy-apply': 'Вы
 PROFILES = {
     'SEARCH_AND_ROUTE_DECISIONS_125_127': '125 → 127 · Поиск и маршруты',
     'PROVIDER_ROUTE_DECISION_126_127': '126 → 127 · Маршруты',
+    'ROUTES_AND_BACKUP_126_128': '126 → 128 · Маршруты и копия базы',
+    'INSTALLATION_BACKUP_127_128': '127 → 128 · Копия базы',
 }
 STEPS = {
     'status': 'Проверить состояние ротации',
@@ -112,7 +114,7 @@ def bind(target, root, config, connection, profile):
         and not invoke(['git', 'status', '--porcelain', '--untracked-files=no']),
         INVALID,
     )
-    directory = root / 'rpc-127'
+    directory = root / ('rpc-128' if profile.endswith('_128') else 'rpc-127')
     directory.mkdir(mode=0o700, exist_ok=True)
     wizard.private_directory(directory)
     stamp = dict(
@@ -198,11 +200,12 @@ class Transition:
             if mode != 'observe' or tool == PROJECTION:
                 args += ['--evidence', self.path(name, True)]
             if mode == 'apply':
-                code = (
-                    'SEARCH-AND-ROUTES'
-                    if self.profile == 'SEARCH_AND_ROUTE_DECISIONS_125_127'
-                    else 'ROUTE-DECISION'
-                )
+                code = {
+                    'SEARCH_AND_ROUTE_DECISIONS_125_127': 'SEARCH-AND-ROUTES',
+                    'PROVIDER_ROUTE_DECISION_126_127': 'ROUTE-DECISION',
+                    'ROUTES_AND_BACKUP_126_128': 'ROUTES-AND-BACKUP',
+                    'INSTALLATION_BACKUP_127_128': 'BACKUP',
+                }[self.profile]
                 args += ['--confirm', 'APPLY-' + code + ('-AUTHORITY' if tool == ROTATION else '-PROJECTION')]
         return list(map(str, args))
 

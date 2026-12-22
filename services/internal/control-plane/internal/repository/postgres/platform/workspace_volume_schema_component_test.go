@@ -77,6 +77,16 @@ const providerRouteDecisionFixtureVersion int64 = 20261222000200
 //go:embed testdata/provider_route_decisions_catalog.json
 var providerRouteDecisionCatalogJSON []byte
 
+// installationBackupFixtureVersion pins the first owner backup offer schema.
+// installationBackupFixtureVersion закрепляет первую схему предложений резервного копирования.
+const installationBackupFixtureVersion int64 = 20261222000300
+
+// installationBackupCatalogJSON includes the installer-only worker relations.
+// installationBackupCatalogJSON включает закрытые таблицы исполнителя установки.
+//
+//go:embed testdata/installation_backup_catalog.json
+var installationBackupCatalogJSON []byte
+
 // sessionDeliveryLimitsFixtureVersion requires one file limit for launches and streamed follow-ups.
 // sessionDeliveryLimitsFixtureVersion требует единый предел размера файла для запуска и потоковой досылки.
 const sessionDeliveryLimitsFixtureVersion int64 = 20261218000200
@@ -200,6 +210,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = resultPurgeCatalogPinJSON
 	case privateChatFixtureVersion:
 		raw = privateChatCatalogPinJSON
+	case installationBackupFixtureVersion:
+		raw = installationBackupCatalogJSON
 	case providerRouteDecisionFixtureVersion:
 		raw = providerRouteDecisionCatalogJSON
 	case sessionDeliveryLimitsFixtureVersion:
@@ -232,7 +244,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
-		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion
+		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

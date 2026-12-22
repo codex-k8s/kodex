@@ -168,6 +168,9 @@ func (repository *Repository) administrationMaintenance(ctx context.Context, cur
 	if err := tx.QueryRow(ctx, queryMaintenanceRunCounts).Scan(&state.ActiveRuns, &state.QueuedRuns); err != nil {
 		return nil, errs.ErrUnavailable
 	}
+	if state.Backup, err = readInstallationBackup(ctx, tx, current); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil || ctx.Err() != nil {
 		return nil, errs.ErrUnavailable
 	}

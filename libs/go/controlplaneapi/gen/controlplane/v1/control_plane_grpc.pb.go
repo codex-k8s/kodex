@@ -4619,6 +4619,7 @@ const (
 	PlatformCommandService_RejectManagedConfigurationGitWriteBack_FullMethodName     = "/controlplane.v1.PlatformCommandService/RejectManagedConfigurationGitWriteBack"
 	PlatformCommandService_CancelManagedConfigurationGitWriteBack_FullMethodName     = "/controlplane.v1.PlatformCommandService/CancelManagedConfigurationGitWriteBack"
 	PlatformCommandService_UpdateBranding_FullMethodName                             = "/controlplane.v1.PlatformCommandService/UpdateBranding"
+	PlatformCommandService_RequestInstallationBackup_FullMethodName                  = "/controlplane.v1.PlatformCommandService/RequestInstallationBackup"
 	PlatformCommandService_SetMaintenanceMode_FullMethodName                         = "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"
 	PlatformCommandService_SetSearchService_FullMethodName                           = "/controlplane.v1.PlatformCommandService/SetSearchService"
 	PlatformCommandService_SetArtifactScanning_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SetArtifactScanning"
@@ -4829,6 +4830,7 @@ type PlatformCommandServiceClient interface {
 	RejectManagedConfigurationGitWriteBack(ctx context.Context, in *RejectManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(ctx context.Context, in *CancelManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error)
+	RequestInstallationBackup(ctx context.Context, in *RequestInstallationBackupRequest, opts ...grpc.CallOption) (*RequestInstallationBackupResponse, error)
 	SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error)
 	SetSearchService(ctx context.Context, in *SetSearchServiceRequest, opts ...grpc.CallOption) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(ctx context.Context, in *SetArtifactScanningRequest, opts ...grpc.CallOption) (*SetArtifactScanningResponse, error)
@@ -6809,6 +6811,16 @@ func (c *platformCommandServiceClient) UpdateBranding(ctx context.Context, in *U
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) RequestInstallationBackup(ctx context.Context, in *RequestInstallationBackupRequest, opts ...grpc.CallOption) (*RequestInstallationBackupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestInstallationBackupResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RequestInstallationBackup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetMaintenanceModeResponse)
@@ -7044,6 +7056,7 @@ type PlatformCommandServiceServer interface {
 	RejectManagedConfigurationGitWriteBack(context.Context, *RejectManagedConfigurationGitWriteBackRequest) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error)
+	RequestInstallationBackup(context.Context, *RequestInstallationBackupRequest) (*RequestInstallationBackupResponse, error)
 	SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error)
 	SetSearchService(context.Context, *SetSearchServiceRequest) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(context.Context, *SetArtifactScanningRequest) (*SetArtifactScanningResponse, error)
@@ -7638,6 +7651,9 @@ func (UnimplementedPlatformCommandServiceServer) CancelManagedConfigurationGitWr
 }
 func (UnimplementedPlatformCommandServiceServer) UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateBranding not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RequestInstallationBackup(context.Context, *RequestInstallationBackupRequest) (*RequestInstallationBackupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestInstallationBackup not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetMaintenanceMode not implemented")
@@ -11115,6 +11131,24 @@ func _PlatformCommandService_UpdateBranding_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_RequestInstallationBackup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestInstallationBackupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RequestInstallationBackup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RequestInstallationBackup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RequestInstallationBackup(ctx, req.(*RequestInstallationBackupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_SetMaintenanceMode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetMaintenanceModeRequest)
 	if err := dec(in); err != nil {
@@ -11931,6 +11965,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateBranding",
 			Handler:    _PlatformCommandService_UpdateBranding_Handler,
+		},
+		{
+			MethodName: "RequestInstallationBackup",
+			Handler:    _PlatformCommandService_RequestInstallationBackup_Handler,
 		},
 		{
 			MethodName: "SetMaintenanceMode",

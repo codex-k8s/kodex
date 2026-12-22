@@ -974,3 +974,101 @@ test("администрирование восстанавливается по
   expect(writes).toBe(0);
   await page.unrouteAll({ behavior: "wait" });
 });
+
+test("копия базы требует свежего подтверждения и восстанавливает прогресс без повторной команды", async ({
+  page,
+}) => {
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  const targetSha256 = "a".repeat(64);
+  const archiveSha256 = "b".repeat(64);
+  let step = "READY",
+    version = 1,
+    authorized = true;
+  let writes = 0;
+  await page.route("**/api/v1/administration", (route) =>
+    route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: new Date().toISOString(),
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: false,
+          version: 7,
+          changedAt: new Date().toISOString(),
+          backup: authorized
+            ? {
+                version,
+                step,
+                targetSha256,
+                offeredUntil: new Date(Date.now() + 120000).toISOString(),
+                updatedAt: new Date().toISOString(),
+                action: step === "READY" ? undefined : "CREATE_AND_TEST",
+                ...(step === "SUCCEEDED"
+                  ? { archiveBytes: 123456, archiveSha256 }
+                  : {}),
+              }
+            : undefined,
+        },
+      },
+    }),
+  );
+  await page.route("**/api/v1/administration/backups", (route) => {
+    writes++;
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      action: "CREATE_AND_TEST",
+      targetSha256,
+    });
+    expect(route.request().headers()["if-match"]).toBe('"2"');
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    version++;
+    step = "CREATING";
+    return route.abort();
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel .backup");
+  await panel.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  const create = panel.getByRole("button", {
+    name: "Создать и проверить восстановление",
+  });
+  const dialog = page.getByRole("dialog");
+  await create.click();
+  await expect(dialog).toContainText(targetSha256);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  version++;
+  await create.click();
+  await expect(page.locator(".maintenance-panel")).toContainText(
+    "Предложение изменилось",
+  );
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toBe(0);
+  await create.click();
+  await dialog
+    .getByRole("button", { name: "Создать и проверить восстановление" })
+    .click();
+  await expect(panel).toContainText("Создаём архив");
+  await page.reload();
+  await expect(panel).toContainText("Создаём архив");
+  step = "SUCCEEDED";
+  version++;
+  await panel.locator("summary").click();
+  await expect(panel).toContainText(archiveSha256);
+  await expect(panel).toContainText("С пробным восстановлением");
+  authorized = false;
+  await create.click();
+  await expect(panel).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toBe(1);
+});

@@ -12,6 +12,7 @@ import portable_wizard as wizard
 import provider_catalog_service as routes
 import portable_availability as availability
 import portable_backup as backup
+import maintenance_backup_service as copies_service
 import portable_policy as policy
 
 
@@ -235,6 +236,11 @@ def main():
         copy_buttons[action]=button
         button.grid(row=2+index//2,column=index%2,padx=4,pady=8,sticky="ew")
 
+    for index,(action,label) in enumerate(copies_service.ACTIONS.items()):
+        button = ttk.Button(copies,text=label,command=lambda key=action:run(key))
+        copy_buttons[action]=button
+        button.grid(row=4,column=index,padx=4,pady=8,sticky="ew")
+
     rpc = tab("Политика RPC")
     field(rpc,"policy_profile","Обновление",options=policy.PROFILES)
     field(rpc,"policy_step","Шаг",options=policy.STEPS)
@@ -318,6 +324,13 @@ def main():
             "Настроить ожидание готовности", availability_review.summary +
             "\nИзменится только время ожидания. При прерывании снова проверьте службы.", default="cancel")):
             return
+        if action in copies_service.ACTIONS and action != "copies-status":
+            impact = ("Владелец установки сможет создавать копии и проверять восстановление из Control Center. "
+                      "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="copies-start" else (
+                      "Новые заявки обрабатываться не будут. Перед отключением дождитесь конца копирования.")
+            if not messagebox.askokcancel(copies_service.ACTIONS[action],
+                    f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
+                return
         if action in routes.ACTIONS and action != "routes-status":
             impact = ("Будут проверяться ожидающие заявки. После одобрения автоматически изменятся "
                       "сетевые адреса и настройки трёх служб.") if action=="routes-start" else (
@@ -345,6 +358,8 @@ def main():
                     value = backup.execute(action,fields,backup_review)
                 elif action in availability.ACTIONS:
                     value = availability.execute(action, fields, availability_review)
+                elif action in copies_service.ACTIONS:
+                    value = copies_service.service(action,fields)
                 elif action in routes.ACTIONS:
                     value = routes.service(action, fields)
                 else:
@@ -358,6 +373,7 @@ def main():
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
                     "REHEARSAL_FAILED": "Проверка прервана. Проверьте локальный Docker, образ PostgreSQL и память.",
                     "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
+                    "BACKUP_SERVICE_UNKNOWN": "Проверьте службу копирования и доступность пользовательского сеанса systemd.",
                     "BACKUP_TARGET_CHANGED": "Источник копии изменился. Проверьте установку перед повтором.",
                     "BACKUP_DATABASE_NOT_READY": "База данных недоступна. Проверьте состояние PostgreSQL.",
                     "BACKUP_RECEIPT_INVALID": "Не удалось подтвердить источник, права или целостность архива.",
@@ -388,7 +404,7 @@ def main():
         def poll():
             nonlocal reviewed, busy, availability_review, backup_review, policy_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS|copies_service.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
@@ -415,8 +431,8 @@ def main():
                                                       else "Все службы готовы. Изменения не требуются."))
                 toggle()
                 return
-            if action in routes.ACTIONS:
-                status.set(routes.ACTIONS[action]+" · "+str(value))
+            if action in routes.ACTIONS or action in copies_service.ACTIONS:
+                status.set((routes.ACTIONS|copies_service.ACTIONS)[action]+" · "+str(value))
                 toggle()
                 return
             if not ok:

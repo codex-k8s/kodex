@@ -132,6 +132,10 @@ const SetProjectIconOperation = "platform.command.projects.icon.set"
 // SetWorkflowIconOperation выбирает изменение иконки процесса в проекте-владельце.
 const SetWorkflowIconOperation = "platform.command.workflows.icon.set"
 
+// RequestInstallationBackupOperation permits confirming a single installation backup offer.
+// RequestInstallationBackupOperation разрешает подтверждение одного предложения копии установки.
+const RequestInstallationBackupOperation = "platform.command.maintenance.backup"
+
 // SetMaintenanceModeOperation identifies the installation administrator's versioned admission change.
 // SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
 const SetMaintenanceModeOperation = "platform.command.maintenance.set"
@@ -193,6 +197,7 @@ func ControlAPIGatewayOperations() map[string]string {
 		CancelWorkMessageOperation:                                controlplanev1.PlatformCommandService_CancelWorkMessage_FullMethodName,
 		SetProjectIconOperation:                                   controlplanev1.PlatformCommandService_SetProjectIcon_FullMethodName,
 		SetWorkflowIconOperation:                                  controlplanev1.PlatformCommandService_SetWorkflowIcon_FullMethodName,
+		RequestInstallationBackupOperation:                        controlplanev1.PlatformCommandService_RequestInstallationBackup_FullMethodName,
 		SetMaintenanceModeOperation:                               controlplanev1.PlatformCommandService_SetMaintenanceMode_FullMethodName,
 		ListSearchServicesOperation:                               controlplanev1.PlatformQueryService_ListSearchServices_FullMethodName,
 		SetSearchServiceOperation:                                 controlplanev1.PlatformCommandService_SetSearchService_FullMethodName,

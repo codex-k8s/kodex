@@ -2578,6 +2578,90 @@ func (e IncidentState) Valid() bool {
 	}
 }
 
+// Defines values for InstallationBackupStatusAction.
+const (
+	InstallationBackupStatusActionCREATE        InstallationBackupStatusAction = "CREATE"
+	InstallationBackupStatusActionCREATEANDTEST InstallationBackupStatusAction = "CREATE_AND_TEST"
+)
+
+// Valid indicates whether the value is a known member of the InstallationBackupStatusAction enum.
+func (e InstallationBackupStatusAction) Valid() bool {
+	switch e {
+	case InstallationBackupStatusActionCREATE:
+		return true
+	case InstallationBackupStatusActionCREATEANDTEST:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationBackupStatusProblem.
+const (
+	InstallationBackupStatusProblemAUTHORITYEXPIRED   InstallationBackupStatusProblem = "AUTHORITY_EXPIRED"
+	InstallationBackupStatusProblemRECEIPTREQUIRED    InstallationBackupStatusProblem = "RECEIPT_REQUIRED"
+	InstallationBackupStatusProblemSERVICEUNAVAILABLE InstallationBackupStatusProblem = "SERVICE_UNAVAILABLE"
+	InstallationBackupStatusProblemSTORAGELOW         InstallationBackupStatusProblem = "STORAGE_LOW"
+	InstallationBackupStatusProblemTARGETCHANGED      InstallationBackupStatusProblem = "TARGET_CHANGED"
+	InstallationBackupStatusProblemTRIALFAILED        InstallationBackupStatusProblem = "TRIAL_FAILED"
+)
+
+// Valid indicates whether the value is a known member of the InstallationBackupStatusProblem enum.
+func (e InstallationBackupStatusProblem) Valid() bool {
+	switch e {
+	case InstallationBackupStatusProblemAUTHORITYEXPIRED:
+		return true
+	case InstallationBackupStatusProblemRECEIPTREQUIRED:
+		return true
+	case InstallationBackupStatusProblemSERVICEUNAVAILABLE:
+		return true
+	case InstallationBackupStatusProblemSTORAGELOW:
+		return true
+	case InstallationBackupStatusProblemTARGETCHANGED:
+		return true
+	case InstallationBackupStatusProblemTRIALFAILED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstallationBackupStatusStep.
+const (
+	InstallationBackupStatusStepCREATING    InstallationBackupStatusStep = "CREATING"
+	InstallationBackupStatusStepFAILED      InstallationBackupStatusStep = "FAILED"
+	InstallationBackupStatusStepREADY       InstallationBackupStatusStep = "READY"
+	InstallationBackupStatusStepREQUESTED   InstallationBackupStatusStep = "REQUESTED"
+	InstallationBackupStatusStepSUCCEEDED   InstallationBackupStatusStep = "SUCCEEDED"
+	InstallationBackupStatusStepTESTING     InstallationBackupStatusStep = "TESTING"
+	InstallationBackupStatusStepUNCONFIRMED InstallationBackupStatusStep = "UNCONFIRMED"
+	InstallationBackupStatusStepVERIFYING   InstallationBackupStatusStep = "VERIFYING"
+)
+
+// Valid indicates whether the value is a known member of the InstallationBackupStatusStep enum.
+func (e InstallationBackupStatusStep) Valid() bool {
+	switch e {
+	case InstallationBackupStatusStepCREATING:
+		return true
+	case InstallationBackupStatusStepFAILED:
+		return true
+	case InstallationBackupStatusStepREADY:
+		return true
+	case InstallationBackupStatusStepREQUESTED:
+		return true
+	case InstallationBackupStatusStepSUCCEEDED:
+		return true
+	case InstallationBackupStatusStepTESTING:
+		return true
+	case InstallationBackupStatusStepUNCONFIRMED:
+		return true
+	case InstallationBackupStatusStepVERIFYING:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstructionCommandAction.
 const (
 	InstructionCommandActionPUBLISH  InstructionCommandAction = "PUBLISH"
@@ -8700,40 +8784,40 @@ func (e ReleaseUpdateStatusChannel) Valid() bool {
 
 // Defines values for ReleaseUpdateStatusStatus.
 const (
-	CHECKFAILED              ReleaseUpdateStatusStatus = "CHECK_FAILED"
-	INSTALLEDVERSIONUNKNOWN  ReleaseUpdateStatusStatus = "INSTALLED_VERSION_UNKNOWN"
-	NONEWERRELEASE           ReleaseUpdateStatusStatus = "NO_NEWER_RELEASE"
-	NORELEASETAGS            ReleaseUpdateStatusStatus = "NO_RELEASE_TAGS"
-	NOTCHECKED               ReleaseUpdateStatusStatus = "NOT_CHECKED"
-	PROFILEMISMATCH          ReleaseUpdateStatusStatus = "PROFILE_MISMATCH"
-	REPORTUNAVAILABLE        ReleaseUpdateStatusStatus = "REPORT_UNAVAILABLE"
-	SAMESCHEMACANDIDATE      ReleaseUpdateStatusStatus = "SAME_SCHEMA_CANDIDATE"
-	SCHEMACHANGEREQUIRESPLAN ReleaseUpdateStatusStatus = "SCHEMA_CHANGE_REQUIRES_PLAN"
-	STALECHECK               ReleaseUpdateStatusStatus = "STALE_CHECK"
+	ReleaseUpdateStatusStatusCHECKFAILED              ReleaseUpdateStatusStatus = "CHECK_FAILED"
+	ReleaseUpdateStatusStatusINSTALLEDVERSIONUNKNOWN  ReleaseUpdateStatusStatus = "INSTALLED_VERSION_UNKNOWN"
+	ReleaseUpdateStatusStatusNONEWERRELEASE           ReleaseUpdateStatusStatus = "NO_NEWER_RELEASE"
+	ReleaseUpdateStatusStatusNORELEASETAGS            ReleaseUpdateStatusStatus = "NO_RELEASE_TAGS"
+	ReleaseUpdateStatusStatusNOTCHECKED               ReleaseUpdateStatusStatus = "NOT_CHECKED"
+	ReleaseUpdateStatusStatusPROFILEMISMATCH          ReleaseUpdateStatusStatus = "PROFILE_MISMATCH"
+	ReleaseUpdateStatusStatusREPORTUNAVAILABLE        ReleaseUpdateStatusStatus = "REPORT_UNAVAILABLE"
+	ReleaseUpdateStatusStatusSAMESCHEMACANDIDATE      ReleaseUpdateStatusStatus = "SAME_SCHEMA_CANDIDATE"
+	ReleaseUpdateStatusStatusSCHEMACHANGEREQUIRESPLAN ReleaseUpdateStatusStatus = "SCHEMA_CHANGE_REQUIRES_PLAN"
+	ReleaseUpdateStatusStatusSTALECHECK               ReleaseUpdateStatusStatus = "STALE_CHECK"
 )
 
 // Valid indicates whether the value is a known member of the ReleaseUpdateStatusStatus enum.
 func (e ReleaseUpdateStatusStatus) Valid() bool {
 	switch e {
-	case CHECKFAILED:
+	case ReleaseUpdateStatusStatusCHECKFAILED:
 		return true
-	case INSTALLEDVERSIONUNKNOWN:
+	case ReleaseUpdateStatusStatusINSTALLEDVERSIONUNKNOWN:
 		return true
-	case NONEWERRELEASE:
+	case ReleaseUpdateStatusStatusNONEWERRELEASE:
 		return true
-	case NORELEASETAGS:
+	case ReleaseUpdateStatusStatusNORELEASETAGS:
 		return true
-	case NOTCHECKED:
+	case ReleaseUpdateStatusStatusNOTCHECKED:
 		return true
-	case PROFILEMISMATCH:
+	case ReleaseUpdateStatusStatusPROFILEMISMATCH:
 		return true
-	case REPORTUNAVAILABLE:
+	case ReleaseUpdateStatusStatusREPORTUNAVAILABLE:
 		return true
-	case SAMESCHEMACANDIDATE:
+	case ReleaseUpdateStatusStatusSAMESCHEMACANDIDATE:
 		return true
-	case SCHEMACHANGEREQUIRESPLAN:
+	case ReleaseUpdateStatusStatusSCHEMACHANGEREQUIRESPLAN:
 		return true
-	case STALECHECK:
+	case ReleaseUpdateStatusStatusSTALECHECK:
 		return true
 	default:
 		return false
@@ -8863,6 +8947,24 @@ func (e RepositoryBundlePublicationState) Valid() bool {
 	case RepositoryBundlePublicationStateUNKNOWNOUTCOME:
 		return true
 	case RepositoryBundlePublicationStateWAITINGAPPROVAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RequestInstallationBackupRequestAction.
+const (
+	CREATE        RequestInstallationBackupRequestAction = "CREATE"
+	CREATEANDTEST RequestInstallationBackupRequestAction = "CREATE_AND_TEST"
+)
+
+// Valid indicates whether the value is a known member of the RequestInstallationBackupRequestAction enum.
+func (e RequestInstallationBackupRequestAction) Valid() bool {
+	switch e {
+	case CREATE:
+		return true
+	case CREATEANDTEST:
 		return true
 	default:
 		return false
@@ -14499,16 +14601,16 @@ func (e ListProviderAccountsParamsState) Valid() bool {
 
 // Defines values for GetProviderAccountParamsUsagePurpose.
 const (
-	CONFIGURE GetProviderAccountParamsUsagePurpose = "CONFIGURE"
-	LAUNCH    GetProviderAccountParamsUsagePurpose = "LAUNCH"
+	GetProviderAccountParamsUsagePurposeCONFIGURE GetProviderAccountParamsUsagePurpose = "CONFIGURE"
+	GetProviderAccountParamsUsagePurposeLAUNCH    GetProviderAccountParamsUsagePurpose = "LAUNCH"
 )
 
 // Valid indicates whether the value is a known member of the GetProviderAccountParamsUsagePurpose enum.
 func (e GetProviderAccountParamsUsagePurpose) Valid() bool {
 	switch e {
-	case CONFIGURE:
+	case GetProviderAccountParamsUsagePurposeCONFIGURE:
 		return true
-	case LAUNCH:
+	case GetProviderAccountParamsUsagePurposeLAUNCH:
 		return true
 	default:
 		return false
@@ -14517,22 +14619,22 @@ func (e GetProviderAccountParamsUsagePurpose) Valid() bool {
 
 // Defines values for DeclineProviderRouteRegistrationJSONBodyReasonCode.
 const (
-	DeclineProviderRouteRegistrationJSONBodyReasonCodeBUSINESSPOLICY    DeclineProviderRouteRegistrationJSONBodyReasonCode = "BUSINESS_POLICY"
-	DeclineProviderRouteRegistrationJSONBodyReasonCodeDUPLICATEROUTE    DeclineProviderRouteRegistrationJSONBodyReasonCode = "DUPLICATE_ROUTE"
-	DeclineProviderRouteRegistrationJSONBodyReasonCodeNETWORKPOLICY     DeclineProviderRouteRegistrationJSONBodyReasonCode = "NETWORK_POLICY"
-	DeclineProviderRouteRegistrationJSONBodyReasonCodeUNSUPPORTEDMODELS DeclineProviderRouteRegistrationJSONBodyReasonCode = "UNSUPPORTED_MODELS"
+	BUSINESSPOLICY    DeclineProviderRouteRegistrationJSONBodyReasonCode = "BUSINESS_POLICY"
+	DUPLICATEROUTE    DeclineProviderRouteRegistrationJSONBodyReasonCode = "DUPLICATE_ROUTE"
+	NETWORKPOLICY     DeclineProviderRouteRegistrationJSONBodyReasonCode = "NETWORK_POLICY"
+	UNSUPPORTEDMODELS DeclineProviderRouteRegistrationJSONBodyReasonCode = "UNSUPPORTED_MODELS"
 )
 
 // Valid indicates whether the value is a known member of the DeclineProviderRouteRegistrationJSONBodyReasonCode enum.
 func (e DeclineProviderRouteRegistrationJSONBodyReasonCode) Valid() bool {
 	switch e {
-	case DeclineProviderRouteRegistrationJSONBodyReasonCodeBUSINESSPOLICY:
+	case BUSINESSPOLICY:
 		return true
-	case DeclineProviderRouteRegistrationJSONBodyReasonCodeDUPLICATEROUTE:
+	case DUPLICATEROUTE:
 		return true
-	case DeclineProviderRouteRegistrationJSONBodyReasonCodeNETWORKPOLICY:
+	case NETWORKPOLICY:
 		return true
-	case DeclineProviderRouteRegistrationJSONBodyReasonCodeUNSUPPORTEDMODELS:
+	case UNSUPPORTEDMODELS:
 		return true
 	default:
 		return false
@@ -16461,6 +16563,28 @@ type IncidentSeverity string
 // IncidentState defines model for Incident.State.
 type IncidentState string
 
+// InstallationBackupStatus defines model for InstallationBackupStatus.
+type InstallationBackupStatus struct {
+	Action        *InstallationBackupStatusAction  `json:"action,omitempty"`
+	ArchiveBytes  *int64                           `json:"archiveBytes,omitempty"`
+	ArchiveSha256 *string                          `json:"archiveSha256,omitempty"`
+	OfferedUntil  Timestamp                        `json:"offeredUntil"`
+	Problem       *InstallationBackupStatusProblem `json:"problem,omitempty"`
+	Step          InstallationBackupStatusStep     `json:"step"`
+	TargetSha256  string                           `json:"targetSha256"`
+	UpdatedAt     Timestamp                        `json:"updatedAt"`
+	Version       int64                            `json:"version"`
+}
+
+// InstallationBackupStatusAction defines model for InstallationBackupStatus.Action.
+type InstallationBackupStatusAction string
+
+// InstallationBackupStatusProblem defines model for InstallationBackupStatus.Problem.
+type InstallationBackupStatusProblem string
+
+// InstallationBackupStatusStep defines model for InstallationBackupStatus.Step.
+type InstallationBackupStatusStep string
+
 // InstructionCommand PUBLISH требует planRef и явный selectedItemRefs (пустой массив допустим); остальные действия не принимают эти поля.
 type InstructionCommand struct {
 	Action                  InstructionCommandAction `json:"action"`
@@ -17898,8 +18022,9 @@ type MaintenanceServiceObservationStatus string
 
 // MaintenanceState defines model for MaintenanceState.
 type MaintenanceState struct {
-	ActiveRuns *int64    `json:"activeRuns,omitempty"`
-	ChangedAt  Timestamp `json:"changedAt"`
+	ActiveRuns *int64                    `json:"activeRuns,omitempty"`
+	Backup     *InstallationBackupStatus `json:"backup,omitempty"`
+	ChangedAt  Timestamp                 `json:"changedAt"`
 
 	// ChannelFingerprint Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
 	ChannelFingerprint *string                          `json:"channelFingerprint,omitempty"`
@@ -19991,6 +20116,15 @@ type RepositoryBundlePublicationFailureCode string
 
 // RepositoryBundlePublicationState defines model for RepositoryBundlePublication.State.
 type RepositoryBundlePublicationState string
+
+// RequestInstallationBackupRequest defines model for RequestInstallationBackupRequest.
+type RequestInstallationBackupRequest struct {
+	Action       RequestInstallationBackupRequestAction `json:"action"`
+	TargetSha256 string                                 `json:"targetSha256"`
+}
+
+// RequestInstallationBackupRequestAction defines model for RequestInstallationBackupRequest.Action.
+type RequestInstallationBackupRequestAction string
 
 // RevisionImpactItem defines model for RevisionImpactItem.
 type RevisionImpactItem struct {
@@ -23304,6 +23438,13 @@ type SetArtifactScanningParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 }
 
+// RequestInstallationBackupParams defines parameters for RequestInstallationBackup.
+type RequestInstallationBackupParams struct {
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+}
+
 // SetFileLimitsParams defines parameters for SetFileLimits.
 type SetFileLimitsParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
@@ -26178,6 +26319,9 @@ type CreateAccessRoleVersionJSONRequestBody = AccessRoleInput
 // SetArtifactScanningJSONRequestBody defines body for SetArtifactScanning for application/json ContentType.
 type SetArtifactScanningJSONRequestBody = SetArtifactScanningRequest
 
+// RequestInstallationBackupJSONRequestBody defines body for RequestInstallationBackup for application/json ContentType.
+type RequestInstallationBackupJSONRequestBody = RequestInstallationBackupRequest
+
 // SetFileLimitsJSONRequestBody defines body for SetFileLimits for application/json ContentType.
 type SetFileLimitsJSONRequestBody = SetFileLimitsRequest
 
@@ -28308,6 +28452,9 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/administration/artifact-scanning)
 	SetArtifactScanning(w http.ResponseWriter, r *http.Request, params SetArtifactScanningParams)
+
+	// (POST /api/v1/administration/backups)
+	RequestInstallationBackup(w http.ResponseWriter, r *http.Request, params RequestInstallationBackupParams)
 
 	// (PUT /api/v1/administration/file-limits)
 	SetFileLimits(w http.ResponseWriter, r *http.Request, params SetFileLimitsParams)
@@ -30694,6 +30841,103 @@ func (siw *ServerInterfaceWrapper) SetArtifactScanning(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetArtifactScanning(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestInstallationBackup operation middleware
+func (siw *ServerInterfaceWrapper) RequestInstallationBackup(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RequestInstallationBackupParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestInstallationBackup(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -66077,6 +66321,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/access/roles/{roleRef}/versions", wrapper.CreateAccessRoleVersion)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/access/subjects", wrapper.ListAccessSubjects)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/artifact-scanning", wrapper.SetArtifactScanning)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/administration/backups", wrapper.RequestInstallationBackup)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/file-limits", wrapper.SetFileLimits)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/administration/maintenance", wrapper.SetMaintenanceMode)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/administration/members", wrapper.ListPlatformMemberships)

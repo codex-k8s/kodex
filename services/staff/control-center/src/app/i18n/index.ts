@@ -5209,6 +5209,46 @@ const ru = {
     },
     maintenance: {
       title: "Режим обслуживания",
+      backup: {
+        title: "Резервная копия базы",
+        description:
+          "Копия базы Control Plane останется в закрытом каталоге установки. Файлы проектов и настройки кластера в неё не входят. Запуски продолжат работу.",
+        trial: "Проверить восстановление в отдельной временной базе",
+        CREATE: "Создать копию",
+        CREATE_AND_TEST: "Создать и проверить восстановление",
+        withTrial: "С пробным восстановлением",
+        withoutTrial: "Только копия и сверка",
+        offline:
+          "Исполнитель не подтвердил готовность. Проверьте службу копирования на компьютере установки.",
+        changed:
+          "Предложение изменилось. Проверьте состояние копии и подтвердите действие заново.",
+        confirm:
+          "В закрытом каталоге появится новый архив с конфиденциальными данными. Существующие копии сохранятся. Отпечаток источника и места хранения — {target}.",
+        testImpact:
+          "После сверки архив будет восстановлен в одноразовой базе без доступа к сети. Рабочая база останется без изменений.",
+        skipImpact: "Будет проверена только контрольная сумма архива.",
+        steps: {
+          READY: "Можно создать",
+          REQUESTED: "Заявка принята",
+          CREATING: "Создаём архив",
+          VERIFYING: "Сверяем архив",
+          TESTING: "Проверяем восстановление",
+          SUCCEEDED: "Готово",
+          FAILED: "Ошибка",
+          UNCONFIRMED: "Требуется сверка",
+        },
+        problems: {
+          AUTHORITY_EXPIRED:
+            "Истёк срок заявки или изменились права владельца. Сверьте результат.",
+          TARGET_CHANGED: "Изменился источник. Сверьте настройки установки.",
+          STORAGE_LOW: "Освободите место в каталоге резервных копий.",
+          RECEIPT_REQUIRED:
+            "Результат не подтверждён. Проверьте квитанцию на компьютере установки. Повторно создавать копию не будем.",
+          TRIAL_FAILED:
+            "Не удалось подтвердить восстановление. Проверьте архив и временную базу.",
+          SERVICE_UNAVAILABLE: "Проверьте доступность службы копирования.",
+        },
+      },
       unverified: "Состояние не подтверждено",
       impact:
         "На момент проверки выполняется запусков — {active}, в очереди — {queued}.",
@@ -11500,6 +11540,46 @@ const en = {
     },
     maintenance: {
       title: "Maintenance mode",
+      backup: {
+        title: "Database backup",
+        description:
+          "The Control Plane database archive stays in the private installation directory. Project files and cluster configuration are excluded. Runs continue as usual.",
+        trial: "Test the restore in a separate temporary database",
+        CREATE: "Create backup",
+        CREATE_AND_TEST: "Create backup and test restore",
+        withTrial: "With restore test",
+        withoutTrial: "Backup and verification only",
+        offline:
+          "The operator has not confirmed readiness. Check the backup service on the installation host.",
+        changed:
+          "The offer has changed. Check backup status and confirm again.",
+        confirm:
+          "A new archive containing confidential data will be stored privately. Existing copies will be kept. Source and storage fingerprint is {target}.",
+        testImpact:
+          "The verified archive will be restored in an isolated offline database. The live database will remain unchanged.",
+        skipImpact: "Only the archive checksum will be verified.",
+        steps: {
+          READY: "Ready",
+          REQUESTED: "Requested",
+          CREATING: "Creating archive",
+          VERIFYING: "Checking archive",
+          TESTING: "Testing restore",
+          SUCCEEDED: "Complete",
+          FAILED: "Failed",
+          UNCONFIRMED: "Verification required",
+        },
+        problems: {
+          AUTHORITY_EXPIRED:
+            "The request expired or owner permissions changed. Verify the result.",
+          TARGET_CHANGED: "Source changed. Check the installation settings.",
+          STORAGE_LOW: "Free space in the backup directory.",
+          RECEIPT_REQUIRED:
+            "The result is unknown. Check the receipt on the installation host. No backup will be repeated.",
+          TRIAL_FAILED:
+            "Restore could not be verified. Check the archive and temporary database.",
+          SERVICE_UNAVAILABLE: "Check the backup service.",
+        },
+      },
       unverified: "Status unconfirmed",
       impact:
         "At the last check, {active} runs were active and {queued} were queued.",

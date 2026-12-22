@@ -3,7 +3,7 @@ import {authorityReadbackContract} from './authority-readback-targets.mjs';
 import {requireAuthorityAPIScope,requireWorkChatAuthorityScope} from './authority-api-scope.mjs';
 import {telegramPolicyTransition,telegramPolicyTargets,telegramPolicySource,validateTelegramPolicy,telegramAuthorityReadbackContract,telegramRegistrySource} from './authority-telegram-transition.mjs';
 import {personalIntegrationsAuthorityTransition,personalIntegrationsAuthorityReadbackContract,verifyPersonalIntegrationsAuthorityPolicy,validatePersonalIntegrationsAuthorityPolicy} from './authority-personal-integrations-source.mjs';
-import {workChatAuthorityTransition,runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityReadbackContract,workChatPolicySource,validateWorkChatPolicy} from './authority-work-chat-transition.mjs';
+import {workChatAuthorityTransition,runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityReadbackContract,workChatPolicySource,validateWorkChatPolicy} from './authority-work-chat-transition.mjs';
 import { constants, openSync, closeSync, fstatSync, readFileSync, writeFileSync, fsyncSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
@@ -49,6 +49,8 @@ export function authorityPolicyTransitionConfiguration(profile){
  if(profile===runtimeWebReadAuthorityTransition)return {profile,predecessorRevision:123,desiredRevision:124,registeredReadbackCount:18};
  if(profile===providerRouteRegistrationAuthorityTransition)return {profile,predecessorRevision:124,desiredRevision:125,registeredReadbackCount:18};
  if(profile===searchAndRouteAuthorityTransition)return {profile,predecessorRevision:125,desiredRevision:127,registeredReadbackCount:18};
+ if(profile===backupAuthorityTransition)return {profile,predecessorRevision:127,desiredRevision:128,registeredReadbackCount:18};
+ if(profile===routeBackupAuthorityTransition)return {profile,predecessorRevision:126,desiredRevision:128,registeredReadbackCount:18};
  if(profile===routeDecisionAuthorityTransition)return {profile,predecessorRevision:126,desiredRevision:127,registeredReadbackCount:18};
  if(profile===searchServicesAuthorityTransition)return {profile,predecessorRevision:125,desiredRevision:126,registeredReadbackCount:18};
  throw Error('CATALOG_POLICY_TRANSITION_REQUIRED');

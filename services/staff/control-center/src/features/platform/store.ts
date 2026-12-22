@@ -86,6 +86,7 @@ import {
   updateAgent,
   updateBranding,
   setMaintenanceMode,
+  requestInstallationBackup,
   updateIntegrationConnection,
   updateProject,
   updateRoleImageRecipe,
@@ -115,6 +116,7 @@ import type {
   IntegrationDefinition,
   InstructionVersion,
   MaintenanceState,
+  RequestInstallationBackupRequest,
   ManagedConfigurationSummary,
   Membership,
   NextAction,
@@ -1713,6 +1715,25 @@ export const usePlatformStore = defineStore("platform", () => {
       };
     }
     return administration.value?.maintenance;
+  }
+
+  async function requestBackup(
+    body: RequestInstallationBackupRequest,
+    version: number,
+  ): Promise<void> {
+    const signal = ownerRequestSignal();
+    const { data } = await mutate(
+      (headers) =>
+        requestInstallationBackup({
+          body,
+          headers: versionedHeaders(headers),
+          signal: requestSignal(signal),
+        }),
+      version,
+    );
+    assertOwnerRequest(signal);
+    if (data.version !== version + 1)
+      throw new Error("Installation backup receipt version mismatch");
   }
 
   async function saveMaintenance(
@@ -3570,6 +3591,7 @@ export const usePlatformStore = defineStore("platform", () => {
     loadAdministration,
     refreshMaintenance,
     saveMaintenance,
+    requestBackup,
     loadBranding,
     saveBranding,
     loadAudit,
