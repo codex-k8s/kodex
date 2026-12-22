@@ -1,4 +1,4 @@
-import { currentMaintenanceRead } from "@/shared/api/maintenance-observation";
+import { acceptMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
@@ -1687,7 +1687,7 @@ export const usePlatformStore = defineStore("platform", () => {
     const previous = administration.value?.maintenance;
     if (sequence < appliedMaintenanceRead) return previous;
     appliedMaintenanceRead = sequence;
-    if (!currentMaintenanceRead(previous, current))
+    if (!acceptMaintenanceRead(previous, current))
       throw new AppProblem({
         status: 0,
         code: "MAINTENANCE_READ_MISMATCH",

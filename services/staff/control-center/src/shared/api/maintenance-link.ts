@@ -1,7 +1,9 @@
+import type { MaintenanceState } from "./generated/openapi/types.gen";
 import { documentFetch } from "./document-lifetime";
 
 // Только открытый отпечаток проверочного файла для той же вкладки. Не подтверждает полномочия.
 const key = "kodex.maintenance.check";
+const versionsKey = "kodex.maintenance.versions";
 const preferredKey = "kodex.maintenance.preferred";
 const lifetime = 10 * 60 * 1000;
 
@@ -12,6 +14,7 @@ export function rememberMaintenanceLink(proof?: string): void {
     else {
       window.sessionStorage.removeItem(key);
       window.sessionStorage.removeItem(preferredKey);
+      window.sessionStorage.removeItem(versionsKey);
     }
   } catch {
     // Вкладка без хранилища продолжает текущую проверку до перезагрузки.
@@ -86,4 +89,42 @@ export async function verifyMaintenanceLink(
     return (await response.text()) === expected && !signal.aborted;
   await response.body?.cancel();
   return false;
+}
+
+// После перезагрузки старый ответ не должен вернуть кнопку создания копии.
+// Храним только открытый отпечаток окна и три счётчика. Отметка может лишь
+// отклонить чтение. Отдельная проверка сеанса и прав остаётся обязательной.
+export function acceptMaintenanceVersions(state: MaintenanceState): boolean {
+  const proof = recentMaintenanceLink();
+  if (!proof || proof !== state.channelFingerprint || !state.enabled)
+    return true;
+  try {
+    const stored = window.sessionStorage
+      .getItem(versionsKey)
+      ?.match(/^([a-f0-9]{64})\.(\d{1,16})\.(\d{1,16})\.(\d{1,16})$/);
+    const mode = state.version;
+    const backup = state.backup?.version;
+    const preparation = state.availability?.version;
+    let lastBackup = 0;
+    let lastPreparation = 0;
+    if (stored?.[1] === proof) {
+      lastBackup = Number(stored[3]);
+      lastPreparation = Number(stored[4]);
+      if (
+        mode !== Number(stored[2]) ||
+        (backup !== undefined && backup < lastBackup) ||
+        (preparation !== undefined && preparation < lastPreparation)
+      )
+        return false;
+    }
+    window.sessionStorage.setItem(
+      versionsKey,
+      [proof, mode, backup ?? lastBackup, preparation ?? lastPreparation].join(
+        ".",
+      ),
+    );
+  } catch {
+    // Без хранилища доступна только сверка снимков текущего документа.
+  }
+  return true;
 }

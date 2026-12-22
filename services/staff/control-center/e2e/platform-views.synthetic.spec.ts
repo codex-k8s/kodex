@@ -1297,6 +1297,7 @@ test("обслуживание через отдельный сервис про
   let writes = 0;
   let reads = 0;
   let completed = false;
+  let backupVersion = 1;
   const archive = "a".repeat(64);
   await page.route("**/maintenance/v1/check", (route) =>
     route.fulfill({
@@ -1332,7 +1333,7 @@ test("обслуживание через отдельный сервис про
           changedAt: now,
           backup: allowed
             ? {
-                version: 1 + writes,
+                version: backupVersion,
                 step: completed ? "SUCCEEDED" : writes ? "CREATING" : "READY",
                 archiveSha256: completed ? archive : undefined,
                 archiveBytes: completed ? 93123 : undefined,
@@ -1361,7 +1362,7 @@ test("обслуживание через отдельный сервис про
       "/maintenance/api/v1/administration/backups",
     );
     expect(route.request().headers()["if-match"]).toBe(
-      '"' + String(writes) + '"',
+      '"' + String(backupVersion++) + '"',
     );
     expect(route.request().postDataJSON()).toEqual({
       action: writes === 1 ? "CREATE_AND_TEST" : "TEST_LATEST",
@@ -1508,6 +1509,7 @@ test("обслуживание через отдельный сервис про
   ).toBeLessThanOrEqual(390);
   await page.clock.fastForward(7000);
   await expect(recovery).toContainText("Создаём архив");
+  backupVersion++;
   completed = true;
   await page.clock.fastForward(5000);
   const retry = recovery.getByRole("button", {
@@ -1542,6 +1544,7 @@ test("обслуживание через отдельный сервис про
     )
     .toBeNull();
   expect(writes).toBe(2);
+  backupVersion++;
   completed = false;
   bootOffline = false;
   relayStatus = 200;
@@ -1814,4 +1817,92 @@ test("готовность служб требует подтверждения 
   await refresh.click();
   await expect(services.locator(".preparation")).toHaveCount(0);
   expect(writes).toBe(1);
+});
+test("окно обслуживания отклоняет устаревшие сведения после разрыва и перезагрузки", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installViews(page, false);
+  const proof = "b".repeat(64);
+  const now = new Date().toISOString();
+  let version = 4;
+  let disconnected = false;
+  let writes = 0;
+  let reads = 0;
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  await page.route("**/maintenance/v1/check", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: proof,
+      headers: { "content-length": "64" },
+    }),
+  );
+  await page.route("**/api/v1/administration/backups", (route) => {
+    writes++;
+    return route.abort();
+  });
+  await page.route("**/api/v1/administration", (route) => {
+    reads++;
+    if (disconnected)
+      return route.fulfill({ status: 502, body: "Bad Gateway" });
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: now,
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: true,
+          channelState: "PROBE_REQUIRED",
+          channelFingerprint: proof,
+          version: 19,
+          changedAt: now,
+          backup: {
+            version,
+            step: version < 4 ? "READY" : "CREATING",
+            action: version < 4 ? undefined : "CREATE_AND_TEST",
+            targetSha256: "e".repeat(64),
+            offeredUntil: new Date(Date.now() + 120000).toISOString(),
+            updatedAt: now,
+          },
+        },
+      },
+    });
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel");
+  await panel
+    .getByRole("button", { name: "Перейти на сервис обслуживания" })
+    .click();
+  await expect(
+    panel.getByRole("button", { name: "Вернуться на основной канал" }),
+  ).toBeVisible();
+  await expect(panel.locator(".backup summary")).toContainText("Создаём архив");
+  disconnected = true;
+  await page.reload();
+  const unavailable = page.getByText(/До проверки сеанса команды недоступны/);
+  await expect(unavailable).toBeVisible();
+  const attempts = reads;
+  version = 3;
+  disconnected = false;
+  await page.reload();
+  await expect.poll(() => reads).toBeGreaterThan(attempts);
+  await expect(unavailable).toBeVisible({ timeout: 3500 });
+  await expect(
+    page.getByRole("button", { name: "Создать и проверить восстановление" }),
+  ).toHaveCount(0);
+  version = 4;
+  await page.clock.fastForward(11000);
+  await expect(page.locator(".auth-gate .recovery")).toContainText(
+    "Создаём архив",
+  );
+  expect(writes).toBe(0);
 });

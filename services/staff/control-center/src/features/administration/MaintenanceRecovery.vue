@@ -14,7 +14,7 @@ import {
   rememberMaintenanceLink,
   verifyMaintenanceLink,
 } from "@/shared/api/maintenance-link";
-import { currentMaintenanceRead } from "@/shared/api/maintenance-observation";
+import { acceptMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { asProblem } from "@/shared/api/problem";
 import {
   requestConfirmation,
@@ -117,7 +117,7 @@ async function observe(probe = false) {
       clear();
       return;
     }
-    if (!currentMaintenanceRead(snapshot.value, state)) {
+    if (!acceptMaintenanceRead(snapshot.value, state)) {
       clear();
       return;
     }
@@ -171,7 +171,7 @@ async function verifyReturn(): Promise<boolean> {
     )
       return false;
     const main = data.maintenance;
-    if (!currentMaintenanceRead(snapshot.value, main)) return false;
+    if (!acceptMaintenanceRead(snapshot.value, main)) return false;
     if (!main || !main.enabled || main.version > previous.version) {
       // Права отозваны или окно уже закрыто. Старые операции больше не доступны.
       if (main && main.version <= previous.version) return false;

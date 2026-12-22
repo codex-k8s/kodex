@@ -1,13 +1,21 @@
+import { acceptMaintenanceVersions } from "./maintenance-link";
 import type { MaintenanceState } from "./generated/openapi/types.gen";
 
 // Режим, копия и подготовка служб меняются независимо. Продление предложения
 // не меняет версию операции. Отзыв прав убирает недоступные секции целиком.
-export function currentMaintenanceRead(
+function currentMaintenanceRead(
   before: MaintenanceState | undefined,
   next: MaintenanceState | undefined,
 ): boolean {
   if (!next) return true;
   if (!Number.isSafeInteger(next.version) || next.version < 1) return false;
+  if (
+    [next.backup, next.availability].some(
+      (entry) =>
+        entry && (!Number.isSafeInteger(entry.version) || entry.version < 1),
+    )
+  )
+    return false;
   if (!before) return true;
   if (next.version < before.version) return false;
   if (
@@ -59,4 +67,14 @@ export function currentMaintenanceRead(
   )
     return false;
   return true;
+}
+
+// Сначала проверяем согласованность полей, затем обновляем отметку вкладки.
+// Скрытая сервером секция не сохраняет доступ к предыдущему ответу.
+export function acceptMaintenanceRead(
+  before: MaintenanceState | undefined,
+  next: MaintenanceState | undefined,
+): boolean {
+  if (!currentMaintenanceRead(before, next)) return false;
+  return !next || acceptMaintenanceVersions(next);
 }
