@@ -455,31 +455,23 @@ class ImageUpgradeTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                 upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
 
-    def test_installation_backup_requires_the_proved_route_decision_predecessor(self):
-        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
-        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
-        forward['schema'] = upgrade.SCHEMA
-        for mode in ('plain', 'backup'):
-            with self.subTest(mode=mode):
-                forward['schema_profile'] = mode
-                forward['from_schema_heads']['control-plane'] = upgrade.ROUTE_DECISION_IMAGE_SCHEMA
-                self.assertEqual(upgrade.validate(forward), forward)
-                forward['from_schema_heads']['control-plane'] = upgrade.PRIVATE_CHAT_IMAGE_SCHEMA
-                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
-                    upgrade.validate(forward)
-
-    def test_route_decision_requires_the_proved_private_chat_predecessor(self):
-        _, _, _, _, profile, _, _ = self.prepared(upgrade.ROUTE_DECISION_IMAGE_SCHEMA)
-        forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
-        forward['schema'] = upgrade.SCHEMA
-        for mode in ('plain', 'backup'):
-            with self.subTest(mode=mode):
-                forward['schema_profile'] = mode
-                forward['from_schema_heads']['control-plane'] = upgrade.PRIVATE_CHAT_IMAGE_SCHEMA
-                self.assertEqual(upgrade.validate(forward), forward)
-                forward['from_schema_heads']['control-plane'] = upgrade.DELIVERY_LIMITS_IMAGE_SCHEMA
-                with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
-                    upgrade.validate(forward)
+    def test_each_schema_requires_its_proved_predecessor(self):
+        for target, predecessor, skipped in (
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA),
+            (upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA, upgrade.PRIVATE_CHAT_IMAGE_SCHEMA),
+            (upgrade.ROUTE_DECISION_IMAGE_SCHEMA, upgrade.PRIVATE_CHAT_IMAGE_SCHEMA, upgrade.DELIVERY_LIMITS_IMAGE_SCHEMA),
+        ):
+            _, _, _, _, profile, _, _ = self.prepared(target)
+            forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+            forward['schema'] = upgrade.SCHEMA
+            for mode in ('plain', 'backup'):
+                with self.subTest(target=target, mode=mode):
+                    forward['schema_profile'] = mode
+                    forward['from_schema_heads']['control-plane'] = predecessor
+                    self.assertEqual(upgrade.validate(forward), forward)
+                    forward['from_schema_heads']['control-plane'] = skipped
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                        upgrade.validate(forward)
 
     def test_private_chat_requires_the_proved_session_delivery_predecessor(self):
         _, _, _, _, profile, _, _ = self.prepared(upgrade.PRIVATE_CHAT_IMAGE_SCHEMA)
