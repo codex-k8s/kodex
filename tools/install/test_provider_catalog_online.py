@@ -1,8 +1,10 @@
 """Доступность старого каталога при выпуске нового и восстановление после потери подтверждения."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
+from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +12,7 @@ from unittest.mock import patch
 from deployment_profile import Rejected
 import provider_catalog_online as online
 import provider_catalog_rollout as rollout
+import provider_catalog_service as service
 from test_provider_catalog_rollout import CLUSTER, FakeFence, FakeInstallation, FakeRequestOwner, setup_publication
 
 
@@ -404,3 +407,159 @@ class OnlinePublicationTests(unittest.TestCase):
         self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
         self.assertEqual(self.state.actions, ['catalog', 'egress-gateway'])
         self.assertFalse(self.owner.actions)
+
+
+class OnlineApprovalTests(unittest.TestCase):
+    """Между проверкой и решением могут смениться версия обработчика и Pod той же базы."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as work:
+            cls.fixture = setup_publication(Path(work))
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.plan, deployments, initial, policy = deepcopy(self.fixture)
+        self.state = FakeInstallation(deployments, initial, policy)
+        self.folder = base / ('provider-routes-' + service.wizard.checksum(self.state.context.encode())[:16])
+        self.folder.mkdir(mode=0o700)
+        self.plan['postgres'] = {
+            'podUID': '00000000-0000-0000-0000-000000000101',
+            'statefulSetUID': '00000000-0000-0000-0000-000000000102',
+            'backend': {'system': '234', 'database': 16384},
+        }
+        self.plan['reviewAttemptSha256'] = 'e' * 64
+        self.binding = self.plan['postgres'].copy()
+        self.source = self.plan['sourceSha']
+        self.raw = rollout.compact(self.plan)
+        self.sha = rollout.digest(self.raw)
+        self.file = self.folder / (self.sha + '.json')
+        rollout.write_durable(self.file, self.raw)
+        self.item = dict(ref=self.plan['requestRef'], state='APPROVED', version=self.plan['requestVersion'] + 1,
+                         registrationSha256=self.plan['registrationSha256'], **online.requests.pins(self.plan, self.sha))
+        self.head = dict(ref=self.item['ref'], sha=self.sha, expired=False)
+        stack.enter_context(patch.object(rollout, 'source_identity'))
+        stack.enter_context(patch.object(rollout, 'target', return_value=CLUSTER))
+        stack.enter_context(patch.object(rollout, 'postgres_binding', return_value=self.binding))
+        stack.enter_context(patch.object(online, 'next_publication', return_value=self.head))
+        self.read = stack.enter_context(patch.object(online.requests, 'read_request', side_effect=self.read_owner))
+        self.write = stack.enter_context(patch.object(online.requests, 'execute', side_effect=self.invalidate))
+        self.check = stack.enter_context(patch.object(online.review, 'check_next', return_value={'step': 'CHECKING'}))
+        self.begin = stack.enter_context(patch.object(online, 'begin', return_value={'state': 'APPLYING'}))
+        self.update = stack.enter_context(patch.object(online, 'update'))
+        fence = stack.enter_context(patch.object(online, 'PublicationFence'))
+        self.fence = fence.return_value.__enter__.return_value
+        self.fence.line.return_value = rollout.compact(self.binding['backend'])
+
+    def read_owner(self, state, binding, ref):
+        self.assertEqual(binding, self.binding)
+        self.assertEqual(ref, self.item['ref'])
+        return self.item.copy(), None
+
+    def invalidate(self, state, binding, sql):
+        self.assertEqual(binding, self.binding)
+        self.assertIn('transition_model_provider_route_registration', sql)
+        self.assertIn(online.requests.sql_text('invalidate'), sql)
+        self.assertIn(online.requests.sql_text(self.sha), sql)
+        self.item.update(state='SUBMITTED', version=self.item['version'] + 1,
+                         **dict.fromkeys(online.requests.PIN_FIELDS))
+        self.head.clear()
+        # Ответ потерян после фиксации. Повторная команда недопустима.
+        raise TimeoutError
+
+    def cycle(self):
+        return online.cycle(self.state, self.source, self.folder)['step']
+
+    def require_recheck(self):
+        self.assertEqual(self.cycle(), 'SUBMITTED')
+        self.assertEqual(self.cycle(), 'CHECKING')
+        self.write.assert_called_once()
+        self.fence.before_write.assert_called_once()
+        self.check.assert_called_once()
+        self.begin.assert_not_called()
+        self.update.assert_not_called()
+        self.assertFalse(self.state.actions)
+        self.assertEqual(self.file.read_bytes(), self.raw)
+
+    def test_new_source_requires_new_review(self):
+        self.source = 'a' * 40
+        self.require_recheck()
+
+    def test_restarted_database_requires_new_review_even_after_expiry(self):
+        self.binding['podUID'] = '00000000-0000-0000-0000-000000000103'
+        self.head['expired'] = True
+        self.require_recheck()
+
+    def test_unchanged_approval_uses_normal_preflight(self):
+        self.assertEqual(self.cycle(), 'APPLYING')
+        self.begin.assert_called_once()
+        self.write.assert_not_called()
+
+    def test_changed_source_does_not_replace_active_or_unrelated_work(self):
+        self.source = 'a' * 40
+        original = self.item.copy()
+        for change in (
+            {'state': 'APPLYING'}, {'state': 'RECONCILIATION_REQUIRED'}, {'state': 'PUBLISHED'},
+            {'version': 3}, {'registrationSha256': 'c' * 64}, {'planSha256': 'd' * 64},
+            {'catalogSha256': 'a' * 64}, {'namespaceUID': CLUSTER['clusterUID']},
+        ):
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                self.item = original | change
+                self.cycle()
+        self.item = original
+        for change in (
+            {'statefulSetUID': self.binding['podUID']},
+            {'backend': self.binding['backend'] | {'database': 123}},
+            {'backend': self.binding['backend'] | {'system': '345'}},
+        ):
+            with self.subTest(change=change), self.assertRaises(Rejected):
+                self.binding.update(self.plan['postgres'] | change)
+                self.cycle()
+        self.write.assert_not_called()
+        self.update.assert_not_called()
+        self.begin.assert_not_called()
+
+    def test_decision_is_read_again_after_taking_the_publication_lock(self):
+        self.source = 'a' * 40
+        self.fence.before_write.side_effect = lambda: self.item.update(state='APPLYING', version=3)
+        with self.assertRaisesRegex(Rejected, 'REQUEST_DRIFT'):
+            self.cycle()
+        self.assertEqual(self.read.call_count, 2)
+        self.write.assert_not_called()
+        self.update.assert_not_called()
+
+    def test_journal_or_changed_plan_blocks_reset(self):
+        self.source = 'a' * 40
+        progress = self.folder / (self.sha + '.progress.json')
+        rollout.write_durable(progress, b'{}')
+        with self.assertRaisesRegex(Rejected, 'JOURNAL_DRIFT'):
+            self.cycle()
+        progress.unlink()
+        progress.symlink_to(self.folder / 'missing')
+        with self.assertRaisesRegex(Rejected, 'JOURNAL_DRIFT'):
+            self.cycle()
+        progress.unlink()
+        self.file.write_bytes(self.raw + b' ')
+        with self.assertRaisesRegex(Rejected, 'DIGEST_MISMATCH'):
+            self.cycle()
+        self.write.assert_not_called()
+
+    def test_alternate_connection_never_starts_publication(self):
+        with self.assertRaisesRegex(Rejected, 'TRANSITION_INVALID'):
+            online.requests.transition(self.state, self.plan, self.sha, self.item, 'begin',
+                                       invalidation_binding=self.binding)
+        self.write.assert_not_called()
+
+    def test_new_service_can_start_to_reset_old_approval_without_writing(self):
+        fields = dict(context=self.state.context, kubeconfig=str(self.state.kubeconfig), state=str(self.folder.parent))
+        source = subprocess.CompletedProcess([], 0, stdout=b'a' * 40)
+        with (
+            patch.object(service, 'command', return_value=source) as run,
+            patch.object(service.wizard, 'sealed_connection', return_value=nullcontext((fields, {}))),
+            patch.object(rollout, 'State', return_value=self.state),
+        ):
+            service.service('routes-start', fields)
+            self.assertEqual(run.call_args.args[0][0], 'systemd-run')
+        self.write.assert_not_called()

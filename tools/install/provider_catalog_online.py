@@ -348,6 +348,23 @@ def update(state, plan, sha, path, request, fence):
     return {'step': STEPS[step]}
 
 
+def publication_plan(state, source, directory, binding, head):
+    """Проверяет план для запуска службы и цикла. Устаревший план годится только для сброса решения."""
+    sha = head['sha']
+    plan = rollout.load_plan(directory / (sha + '.json'), sha, state)
+    require(plan['requestRef'] == head['ref'] and isinstance(plan['sourceSha'], str)
+            and rollout.SOURCE.fullmatch(plan['sourceSha']),
+            'PROVIDER_PUBLICATION_REQUEST_DRIFT')
+    if plan['sourceSha'] == source and plan['postgres'] == binding:
+        return plan, None
+    try:
+        (directory / (sha + '.progress.json')).lstat()
+    except FileNotFoundError:
+        approval = requests.request_for_plan(state, plan, sha, invalidation_binding=binding)
+        return plan, approval
+    raise Rejected(JOURNAL_DRIFT)
+
+
 def publish_next(state, source, directory):
     """Ограничивает запись одновременно локальным журналом, блокировкой установки и версией владельца."""
     rollout.source_identity(source)
@@ -361,15 +378,17 @@ def publish_next(state, source, directory):
         if not head:
             return {'step': 'IDLE'}
         sha = head['sha']
-        plan = rollout.load_plan(directory / (sha + '.json'), sha, state)
-        require(
-            plan['requestRef'] == head['ref'] and plan['sourceSha'] == source and plan['postgres'] == binding,
-            'PROVIDER_PUBLICATION_REQUEST_DRIFT',
-        )
+        plan, obsolete = publication_plan(state, source, directory, binding, head)
         with PublicationFence(postgres_command(state)) as fence:
             with fence.io_lock:
                 fence.send(POSTGRES_IDENTITY_SQL)
                 require(json.loads(fence.line()) == binding['backend'], 'PROVIDER_PROFILE_POSTGRES_IDENTITY_DRIFT')
+            if obsolete is not None:
+                # Под блокировкой повторно читаем версию перед штатным переходом
+                # с аудитом. Для публикации потребуется новый план и новое решение.
+                fence.before_write()
+                result = rollout.transition(state, plan, sha, obsolete, 'invalidate', invalidation_binding=binding)
+                return {'step': result['state']}
             request = rollout.request_for_plan(state, plan, sha)
             if request['state'] == 'PUBLISHED':
                 return {'step': 'PUBLISHED'}

@@ -17,6 +17,7 @@ HELP = {
     'RETRY': 'Сверка не завершена. Проверьте подключение и доступность служб. Повтор через 30 секунд.',
     'CHECK_FAILED': 'Не пройдена проверка. Причина доступна в заявке.',
     'RECOVERY_REQUIRED': 'Требуется сверка результата изменения.',
+    'SUBMITTED': 'Прежний план утратил силу. После новой проверки потребуется повторное решение.',
     'PUBLISHED': 'Маршрут опубликован.',
     'VERIFIED': 'Заявка готова к рассмотрению.',
     'AWAITING_READBACK': 'Ожидание подтверждения от служб.',
@@ -64,7 +65,7 @@ def service(action, fields):
         return HELP.get(record['step'], 'Выполняется поэтапное обновление каталога.')
     import provider_catalog_rollout as rollout
     from deployment_profile import Rejected
-    from provider_catalog_online import next_publication, require_rolling
+    from provider_catalog_online import next_publication, publication_plan, require_rolling
 
     config = dict(context=context, kubeconfig=fields['kubeconfig'])
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -77,13 +78,13 @@ def service(action, fields):
             identity = {'context': context, **rollout.target(state)}
             if (folder / 'installation.json').exists():
                 wizard.require(wizard.read_json(folder / 'installation.json') == identity, 'ROUTE_TARGET_CHANGED')
-            active = next_publication(state, rollout.postgres_binding(state))
+            binding = rollout.postgres_binding(state)
+            active = next_publication(state, binding)
             if not active:
                 for deployment in rollout.snapshot(state)[0].values():
                     require_rolling(deployment)
             else:
-                plan = rollout.load_plan(folder / (active['sha'] + '.json'), active['sha'], state)
-                wizard.require(plan['sourceSha'] == source, 'ROUTE_TARGET_CHANGED')
+                publication_plan(state, source, folder, binding, active)
             if not (folder / 'installation.json').exists():
                 rollout.write_durable(folder / 'installation.json', rollout.compact(identity))
     except (Rejected, OSError, ValueError, subprocess.SubprocessError):
