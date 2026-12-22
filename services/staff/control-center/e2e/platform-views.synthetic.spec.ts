@@ -1532,7 +1532,9 @@ test("обслуживание через отдельный сервис про
   await expect(dialog).toHaveCount(0);
   await expect(recovery).toHaveCount(0);
   await expect(
-    page.getByText(/Не удалось подтвердить доступ к операциям/),
+    page.getByText(
+      /Не удалось подтвердить доступ к операциям. До проверки сеанса команды недоступны/,
+    ),
   ).toBeVisible();
   await expect
     .poll(() =>

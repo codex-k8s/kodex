@@ -632,6 +632,17 @@ function retry(key: string): void {
   if (!cannotAdd.value) queue.retry(key);
 }
 
+function selectionLabel(
+  item: { name: string; size: number },
+  state?: AttachmentUploadQueueItem["state"],
+): string {
+  if (chat.value && !chatFileSupported(item))
+    return t(item.size === 0 ? "attachments.empty" : "attachments.unsupported");
+  if (!state) return t("attachments.existing.attached");
+  if (state === "QUEUED" && blocked.value) return t("attachments.limitBlocked");
+  return t(`attachments.states.${state}`);
+}
+
 function removalLabel(item: AttachmentUploadQueueItem): string {
   const name = item.relativePath || item.name;
   return item.state === "UPLOADED"
@@ -914,7 +925,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           />
           <small>
             {{ formatAttachmentSize(item.size, locale) }} ·
-            {{ t("attachments.existing.attached") }}
+            {{ selectionLabel(item) }}
           </small>
         </span>
         <span class="attachment-composer__detach-hint">
@@ -955,11 +966,7 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
           />
           <small>
             {{ formatAttachmentSize(item.size, locale) }} ·
-            {{
-              state.overLimit && item.state === "QUEUED"
-                ? t("attachments.limitBlocked")
-                : t(`attachments.states.${item.state}`)
-            }}
+            {{ selectionLabel(item, item.state) }}
           </small>
           <span v-if="item.error" class="attachment-composer__error">
             {{ item.error }}
@@ -1044,10 +1051,15 @@ defineExpose<AttachmentComposerHandle>({ clear, finalize });
     </p>
     <p v-if="invalidFile" class="attachment-composer__limit" role="alert">
       {{
-        t("attachments.invalidFile", {
-          name: invalidFile.name,
-          formats: t("attachments.formats"),
-        })
+        t(
+          invalidFile.size === 0
+            ? "attachments.emptyFile"
+            : "attachments.invalidFile",
+          {
+            name: invalidFile.name,
+            formats: t("attachments.formats"),
+          },
+        )
       }}
     </p>
     <p v-if="!scopeAvailable" class="attachment-composer__limit" role="status">

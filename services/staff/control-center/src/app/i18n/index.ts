@@ -1388,7 +1388,7 @@ const ru = {
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
     maintenanceService: "Сервис обслуживания",
     maintenanceNoAccess:
-      "Не удалось подтвердить доступ к операциям. Для проверки сеанса вернитесь на основной канал. Повторно отправлять команды не нужно.",
+      "Не удалось подтвердить доступ к операциям. До проверки сеанса команды недоступны.",
     maintenanceUnconfirmed:
       "Заявка не подтверждена. Сверьте состояние копии перед новой отправкой.",
     waitingTitle: "Восстанавливаем связь с Kodex",
@@ -5510,8 +5510,11 @@ const ru = {
       "К сообщению можно приложить до 8 файлов общим объёмом до 512 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
     uploadTimeout:
       "Время ожидания загрузки истекло. Проверьте, появился ли файл, прежде чем отправлять его снова.",
+    empty: "Пустой файл",
+    unsupported: "Формат не поддерживается",
+    emptyFile: "Файл «{name}» пуст. Уберите его или выберите непустой файл.",
     invalidFile:
-      "Проверьте размер и формат файла «{name}». Поддерживаются непустые файлы {formats}.",
+      "Уберите файл «{name}» или выберите другой формат. В чате доступны {formats}.",
     uploadAccess: "Не удалось подтвердить право на загрузку файлов.",
     drop: "Отпустите файлы для загрузки",
     remove: "Убрать загруженный файл «{name}» из вложений",
@@ -7971,7 +7974,7 @@ const en = {
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
     maintenanceService: "Maintenance service",
     maintenanceNoAccess:
-      "Could not verify access to operations. Return to the main connection to check your session. Do not resubmit commands.",
+      "Could not verify access to operations. Commands are unavailable until the session is verified.",
     maintenanceUnconfirmed:
       "Request not confirmed. Check the backup status before submitting again.",
     waitingTitle: "Reconnecting to Kodex",
@@ -11908,8 +11911,11 @@ const en = {
       "Attach up to 8 files, 512 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
     uploadTimeout:
       "The upload timed out. Check whether the file appeared before sending it again.",
+    empty: "Empty file",
+    unsupported: "Unsupported format",
+    emptyFile: "“{name}” is empty. Remove it or select a non-empty file.",
     invalidFile:
-      "Check the size and format of “{name}”. Supported non-empty files include {formats}.",
+      "Remove “{name}” or choose another format. Chat supports {formats}.",
     uploadAccess: "Unable to verify permission to upload files.",
     drop: "Drop files to upload",
     remove: "Remove uploaded file “{name}” from attachments",

@@ -34,6 +34,17 @@ async function render(content: string): Promise<string> {
 }
 
 describe("SafeMarkdown", () => {
+  it("оставляет имя инструмента в сообщении и скрывает похожие идентификаторы", async () => {
+    const html = await render(
+      "Вызови run_workspace_tool или `run_workspace_tool`. run_workspace_tool_other run_workspace_tool-1",
+    );
+    expect(html.match(/run_workspace_tool/g)).toHaveLength(2);
+    expect(html).toContain("Вызови run_workspace_tool");
+    expect(html).toContain(">run_workspace_tool</code>");
+    expect(html).not.toContain("tool_other");
+    expect(html).not.toContain("tool-1");
+  });
+
   it.each([
     ["заголовке", (text: string) => `# ${text}`],
     ["абзаце", (text: string) => text],
