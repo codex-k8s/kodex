@@ -2529,12 +2529,12 @@ func validIntegrationActionBinding(eventType, summary, ref string) bool {
 // emitRunEventWithBinding validates explicit integration binding, closes terminal tool activity
 // and advances root event/graph sequences before authoritative delta readback. It binds
 // execution/actor/message provenance, derives current run/node state, stores the full run event
-// and ordered run outbox envelope, then emits a limited organization RUN_CHANGED invalidation.
+// and ordered run outbox envelope. Tool activity alone does not invalidate the organization catalog.
 // Caller message source is forced to ORDINARY; no commit or direct broker publish occurs.
 // emitRunEventWithBinding проверяет явную integration binding, закрывает terminal tool activity и
 // продвигает root event/graph sequences до authoritative delta readback. Связывает
 // execution/actor/message provenance, выводит текущие run/node state, сохраняет полный run event и
-// ordered run outbox envelope, затем создаёт ограниченную organization RUN_CHANGED invalidation.
+// упорядоченное сообщение запуска. Отдельная запись инструмента не меняет каталог организации.
 // Caller message source принудительно ORDINARY; commit либо direct broker publish отсутствуют.
 func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pgx.Tx, scope scope, projectID, rootRunID, aggregateRef, eventType, nodeRef, edgeRef, gateRef, artifactRef string, incident *entity.Incident, message *entity.RunMessage, summary, runState, nodeState, integrationInvocationRef string, evidence ...runEventEvidence) (entity.RunEvent, error) {
 	if len(evidence) > 1 || len(evidence) == 1 && !evidence[0].valid(eventType, message, integrationInvocationRef) {
@@ -2670,6 +2670,13 @@ func (repository *Repository) emitRunEventWithBinding(ctx context.Context, tx pg
 	subject := "control_plane.run." + scope.organizationRef + "." + rootRef + ".events"
 	if _, err := tx.Exec(ctx, queryCommandsEmitruneventInsertOutboxEventsEventIdOrderingKeyPayload, eventID, subject, "run:"+rootRef, sequence, asJSON(payload)); err != nil {
 		return entity.RunEvent{}, serializableTransactionError(err, errs.ErrUnavailable)
+	}
+	// Подписчики корня уже получают каждую ревизию вызова через журнал
+	// запуска. Изменение его курсора само по себе не меняет состояние,
+	// состав участников, решения или файлы в обзоре организации.
+	if eventType == "TOOL_CALL_RECORDED" && nodeRef != "" && edgeRef == "" && gateRef == "" &&
+		artifactRef == "" && incident == nil && message == nil && len(evidence) == 0 && integrationInvocationRef == "" {
+		return event, nil
 	}
 	// Org-wide stream получает только безопасный invalidation-сигнал. Полная
 	// delta остаётся в авторитетном run event store и защищённом run stream.
