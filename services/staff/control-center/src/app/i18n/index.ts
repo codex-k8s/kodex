@@ -5228,6 +5228,8 @@ const ru = {
         testImpact:
           "После сверки архив будет восстановлен в одноразовой базе без доступа к сети. Рабочая база останется без изменений.",
         skipImpact: "Будет проверена только контрольная сумма архива.",
+        expiredCheck:
+          "Срок сверки истёк. Архив мог сохраниться. Проверьте прежнюю копию на компьютере установки. Подтверждение создаст отдельную копию.",
         steps: {
           READY: "Можно создать",
           REQUESTED: "Заявка принята",
@@ -5244,7 +5246,7 @@ const ru = {
           TARGET_CHANGED: "Изменился источник. Сверьте настройки установки.",
           STORAGE_LOW: "Освободите место в каталоге резервных копий.",
           RECEIPT_REQUIRED:
-            "Результат не подтверждён. Проверьте квитанцию на компьютере установки. Повторно создавать копию не будем.",
+            "Проверяем квитанцию на компьютере установки. Сверка длится до 40 минут с начала задания. Повторной выгрузки не будет.",
           TRIAL_FAILED:
             "Не удалось подтвердить восстановление. Проверьте архив и временную базу.",
           SERVICE_UNAVAILABLE: "Проверьте доступность службы копирования.",
@@ -11561,6 +11563,8 @@ const en = {
         testImpact:
           "The verified archive will be restored in an isolated offline database. The live database will remain unchanged.",
         skipImpact: "Only the archive checksum will be verified.",
+        expiredCheck:
+          "Verification timed out. An archive may already exist. Check the previous copy on the installation host. Confirming will create a separate backup.",
         steps: {
           READY: "Ready",
           REQUESTED: "Requested",
@@ -11577,7 +11581,7 @@ const en = {
           TARGET_CHANGED: "Source changed. Check the installation settings.",
           STORAGE_LOW: "Free space in the backup directory.",
           RECEIPT_REQUIRED:
-            "The result is unknown. Check the receipt on the installation host. No backup will be repeated.",
+            "Checking the receipt on the installation host for up to 40 minutes from the start of the operation. The export will not be repeated.",
           TRIAL_FAILED:
             "Restore could not be verified. Check the archive and temporary database.",
           SERVICE_UNAVAILABLE: "Check the backup service.",

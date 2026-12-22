@@ -164,6 +164,40 @@ class MaintenanceBackupTest(unittest.TestCase):
         self.assertEqual(request.version, 3)
         self.assertNotIn('backup-create', self.steps)
 
+    def test_expired_unknown_result_releases_only_the_failed_request(self):
+        for started in (False, True):
+            with self.subTest(started=started):
+                directory = worker.output(self.fields, self.operation)
+                if started:
+                    self.perform()
+                    marker = directory / 'intent.json'
+                    before = marker.read_bytes()
+                request = self.request('UNCONFIRMED', expired=True)
+                self.steps.clear()
+                request.process(self.fields)
+                self.assertEqual(request.step, 'FAILED')
+                self.assertEqual(request.version, 4)
+                self.assertEqual(self.steps, ['backup-plan'])
+                if started:
+                    self.assertEqual(marker.read_bytes(), before)
+                else:
+                    self.assertFalse(directory.exists())
+
+    def test_expiry_respects_competing_worker_target_and_version(self):
+        self.perform()
+        directory = worker.output(self.fields, self.operation)
+        request = self.request('UNCONFIRMED', expired=True)
+        for lock in (worker.worker_guard(directory), wizard.lock_directory(directory)):
+            with lock, self.assertRaisesRegex(wizard.Rejected, 'WORK_DIRECTORY_IN_USE'):
+                request.process(self.fields)
+        with patch.object(worker, 'offer', return_value='4' * 64), self.assertRaises(wizard.Rejected):
+            request.process(self.fields)
+        self.assertFalse(self.changes)
+        self.deny = 'FAILED'
+        request.process(self.fields)
+        self.assertEqual(request.step, 'UNCONFIRMED')
+        self.assertEqual(request.version, 3)
+
     def test_missing_node_prevents_offer_and_does_not_claim_success(self):
         import maintenance_backup_service as service
 

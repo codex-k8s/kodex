@@ -42,7 +42,7 @@ const monitoring = computed(
   () =>
     watchingServices.value ||
     watchingBackup.value ||
-    ["REQUESTED", "CREATING", "VERIFYING", "TESTING"].includes(
+    ["REQUESTED", "CREATING", "VERIFYING", "TESTING", "UNCONFIRMED"].includes(
       props.state.backup?.step ?? "",
     ),
 );
@@ -217,6 +217,9 @@ async function createBackup(
     title: t(prefix + action),
     confirmLabel: t(prefix + action),
     message:
+      (previous.step === "FAILED" && previous.problem === "RECEIPT_REQUIRED"
+        ? t(prefix + "expiredCheck") + " "
+        : "") +
       t(prefix + "confirm", { target: targetSha256 }) +
       " " +
       t(prefix + (action === "CREATE_AND_TEST" ? "testImpact" : "skipImpact")),

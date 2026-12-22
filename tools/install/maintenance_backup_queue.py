@@ -47,6 +47,8 @@ TRANSITION = LOCKED + """
    problem={problem}, archive_sha256={digest}, archive_bytes={size}
  FROM original a WHERE b.organization_id=a.organization_id AND b.version=a.version
  AND ({after} IN ('UNCONFIRMED','FAILED') OR EXISTS (SELECT FROM eligible))
+ AND (a.step<>'UNCONFIRMED' OR {after}<>'FAILED'
+      OR (a.expires_at<=clock_timestamp() AND {problem}='RECEIPT_REQUIRED'))
  RETURNING b.*
 ), logged AS (
  INSERT INTO control_plane.audit_events (
@@ -67,7 +69,7 @@ NEXT = {
     'CREATING': ('CREATING', 'VERIFYING', 'UNCONFIRMED', 'FAILED'),
     'VERIFYING': ('VERIFYING', 'TESTING', 'SUCCEEDED', 'UNCONFIRMED'),
     'TESTING': ('TESTING', 'SUCCEEDED', 'UNCONFIRMED', 'FAILED'),
-    'UNCONFIRMED': ('UNCONFIRMED', 'SUCCEEDED'),
+    'UNCONFIRMED': ('UNCONFIRMED', 'SUCCEEDED', 'FAILED'),
 }
 
 
@@ -119,13 +121,29 @@ class Request:
         self.version += 1
         return True
 
+    def expire_unconfirmed(self, fields):
+        # Завершаем только ожидание подтверждения. Содержимое копии не трогаем.
+        wizard.require(self.expired and self.step == 'UNCONFIRMED', worker.INVALID)
+        directory = worker.output(fields, self.operation)
+        with worker.worker_guard(directory):
+            wizard.require(worker.offer(fields) == self.target, worker.INVALID)
+            try:
+                wizard.private_directory(directory)
+            except FileNotFoundError:
+                self.change('FAILED', problem='RECEIPT_REQUIRED')
+                return
+            with wizard.lock_directory(directory):
+                self.change('FAILED', problem='RECEIPT_REQUIRED')
+
     def process(self, fields):
         # Только переход REQUESTED → CREATING разрешает внешнее действие. После перезапуска только сверка.
         observe = self.step != 'REQUESTED'
         if self.expired:
             if not observe:
                 self.change('FAILED', problem='AUTHORITY_EXPIRED')
-            elif self.step != 'UNCONFIRMED':
+            elif self.step == 'UNCONFIRMED':
+                self.expire_unconfirmed(fields)
+            else:
                 self.change('UNCONFIRMED', problem='RECEIPT_REQUIRED')
             return
         if not observe and not self.change('CREATING'):
@@ -174,6 +192,7 @@ def cycle(state, fields, target, binding):
         # Не перезаписываем недостоверный результат, пока нет локальной квитанции.
         if (
             request.step == 'UNCONFIRMED'
+            and not request.expired
             and not (Path(fields['state']) / ('backup-' + request.operation) / 'intent.json').exists()
         ):
             return request.step

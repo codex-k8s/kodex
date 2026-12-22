@@ -1025,6 +1025,9 @@ test("копия базы требует свежего подтверждени
                 step,
                 targetSha256,
                 offeredUntil: offerDeadline,
+                problem: ["UNCONFIRMED", "FAILED"].includes(step)
+                  ? "RECEIPT_REQUIRED"
+                  : undefined,
                 updatedAt: new Date().toISOString(),
                 action: step === "READY" ? undefined : "CREATE_AND_TEST",
                 ...(step === "SUCCEEDED"
@@ -1084,6 +1087,22 @@ test("копия базы требует свежего подтверждени
   await panel.locator("summary").click();
   await expect(panel).toContainText(archiveSha256);
   await expect(panel).toContainText("С пробным восстановлением");
+  const checkBackup = page
+    .locator(".maintenance-panel")
+    .getByRole("button", { name: "Проверить состояние", exact: true });
+  step = "UNCONFIRMED";
+  version++;
+  await checkBackup.click();
+  await expect(panel).toContainText("Требуется сверка");
+  await expect(create).toHaveCount(0);
+  step = "FAILED";
+  version++;
+  await checkBackup.click();
+  await expect(panel).toContainText("Срок сверки истёк");
+  await create.click();
+  await expect(dialog).toContainText("Архив мог сохраниться");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
   await page.clock.fastForward(121000);
   await expect(panel).toContainText("Исполнитель не подтвердил готовность");
   await expect(create).toHaveCount(0);

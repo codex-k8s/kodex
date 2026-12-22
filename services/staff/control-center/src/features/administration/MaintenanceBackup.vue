@@ -67,7 +67,11 @@ function toggle(event: Event) {
         }}</time>
       </p>
       <p v-if="value.problem" role="alert">
-        {{ t(prefix + "problems." + value.problem) }}
+        {{
+          value.problem === "RECEIPT_REQUIRED" && value.step === "FAILED"
+            ? t(prefix + "expiredCheck")
+            : t(prefix + "problems." + value.problem)
+        }}
       </p>
       <p v-if="value.archiveSha256 && value.archiveBytes">
         {{ formatFileSize(value.archiveBytes, locale) }} · SHA-256

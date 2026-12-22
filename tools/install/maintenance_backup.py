@@ -46,15 +46,19 @@ def archive(fields):
     return reviewed, (path.parent / 'control-plane.dump').stat().st_size
 
 
+def worker_guard(directory):
+    guard = directory.parent / '.backup-worker'
+    guard.mkdir(mode=0o700, exist_ok=True)
+    wizard.private_directory(guard)
+    return wizard.lock_directory(guard)
+
+
 def execute(fields, operation, fingerprint, action, authorize, *, observe=False):
     """При неизвестном результате повторно проверяет квитанцию. Создание и проба не повторяются."""
     directory = output(fields, operation)
     wizard.require(action in ACTIONS and wizard.HEX.fullmatch(fingerprint), INVALID)
     intent = dict(operation=operation, fingerprint=fingerprint, action=action)
-    guard = directory.parent / '.backup-worker'
-    guard.mkdir(mode=0o700, exist_ok=True)
-    wizard.private_directory(guard)
-    with wizard.lock_directory(guard):
+    with worker_guard(directory):
         wizard.require(offer(fields) == fingerprint, INVALID)
         if observe:
             wizard.private_directory(directory)
