@@ -5,6 +5,13 @@ import {
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
+import ReleaseUpdatePanelImages from "./ReleaseUpdatePanelImages.vue";
+import ReleaseUpdatePanelHandoff from "./ReleaseUpdatePanelHandoff.vue";
+import {
+  compareImages,
+  verifyOutputLock,
+  verifyPreviousRelease,
+} from "./ReleaseUpdatePanelHandoff";
 import ReleaseUpdatePanelComparisonResult from "./ReleaseUpdatePanelComparisonResult.vue";
 import ReleaseUpdatePanelInstallation from "./ReleaseUpdatePanelInstallation.vue";
 import ReleaseUpdatePanelEvidence from "./ReleaseUpdatePanelEvidence.vue";
@@ -123,6 +130,7 @@ async function cliVerify(
   files: readonly File[],
   installed = JSON.stringify({ tag: "v1.2.2", profile, schemaHeads: heads }),
   stage?: StageOptions,
+  expectedTag = tag,
 ) {
   const directory = mkdtempSync(join(tmpdir(), "kodex-bundle-check-"));
   function write(name: string, bytes: string | Uint8Array) {
@@ -160,7 +168,7 @@ async function cliVerify(
       : [
           "verify",
           "--tag",
-          tag,
+          expectedTag,
           "--source-sha",
           source,
           "--manifest",
@@ -188,6 +196,13 @@ async function cliVerify(
       const output = join(directory, "verified-lock.json");
       if (response.status === 0) {
         expect(statSync(output).mode & 0o777).toBe(0o600);
+        const artifact = new File(
+          [new Uint8Array(readFileSync(output))],
+          "operator-output.lock",
+        );
+        expect(await verifyOutputLock(artifact, stage.lockSHA256)).toBe(
+          "matched",
+        );
         expect(readFileSync(output)).toEqual(
           readFileSync(join(directory, "release-lock.json")),
         );
@@ -233,7 +248,14 @@ describe("проверка комплекта релиза", () => {
       status: string;
     };
     expect(output.status).toBe("SAME_SCHEMA_CANDIDATE");
-    expect(checked).toEqual({
+    if (!checked.ok) throw new Error("Rejected signed fixture");
+    const { images, ...details } = checked;
+    expect(images.map((image) => image.component)).toEqual([
+      ...components,
+      "admission-tools",
+      "role-image-inputs",
+    ]);
+    expect(details).toEqual({
       ok: true,
       manifest: output.candidate,
       manifestSHA256: sha(await files[1].text()),
@@ -810,5 +832,190 @@ describe("сверка со снимком установки и квитанц�
         await checkInstallation({ ...selection, file: snapshot(text) }),
       ).toEqual({ ok: false, reason: "snapshot" });
     }
+  });
+});
+
+describe("сравнение подписанных выпусков и файла для рендера", () => {
+  async function previousFixture(lock: unknown = imageLock()) {
+    const current = await stageFixture();
+    const inspected = await checkInstallation(current.request);
+    if (!inspected.ok) throw new Error("Rejected installation fixture");
+    const files = bundle(lock, (text) =>
+      text.replace(tag, current.receipt.currentTag),
+    );
+    const input = {
+      candidate: current.request.bundle,
+      snapshot: inspected.snapshot,
+      files: [...files],
+      sourceSHA: source,
+      lockSHA256: sha(await files[0].text()),
+    };
+    return { current, inspected, input };
+  }
+
+  it("использует тот же подписанный набор, что и CLI, без отображения дополнительных полей", async () => {
+    const lock = imageLock();
+    const nextDigest = "sha256:" + "4".repeat(64);
+    const changed = lock.images.find(
+      (item) => item.component === "control-plane",
+    );
+    if (!changed) throw new Error("Missing image");
+    changed.digest = nextDigest;
+    changed.pull_ref = changed.pull_ref.replace(digest, nextDigest);
+    const tools = lock.external_images[0];
+    if (!tools) throw new Error("Missing tools");
+    tools.pull_ref = "second.invalid/tools@" + digest;
+    lock.role_image_input.payload_sha256 = "b".repeat(64);
+    const { input, current } = await previousFixture({
+      ...lock,
+      metadata: "unverified-field",
+    });
+    const verified = await verifyPreviousRelease(input);
+    if (!verified.ok) throw new Error("Rejected previous fixture");
+    expect(JSON.stringify(verified)).not.toContain("unverified-field");
+    const result = await cliVerify(
+      input.files,
+      current.installed,
+      undefined,
+      current.receipt.currentTag,
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout) as unknown).toMatchObject({
+      candidate: { releaseLockSHA256: input.lockSHA256 },
+      status: "NO_NEWER_RELEASE",
+    });
+    const delta = compareImages(input.candidate.images, verified.images);
+    expect(
+      delta
+        .filter((row) => row.change !== "unchanged")
+        .map((row) => [row.release.component, row.change]),
+    ).toEqual([
+      ["control-plane", "digestChanged"],
+      ["admission-tools", "refChanged"],
+      ["role-image-inputs", "inputsChanged"],
+    ]);
+    for (const locale of ["ru", "en"] as const) {
+      const app = createSSRApp({
+        render: () =>
+          h(ReleaseUpdatePanelImages, {
+            release: input.candidate,
+            previous: verified,
+          }),
+      });
+      app.use(createI18n({ legacy: false, locale }));
+      const html = await renderToString(app);
+      expect(html).toContain(
+        locale === "ru"
+          ? "Различия между выпусками (3 из 26)"
+          : "Differences between releases (3 of 26)",
+      );
+      expect(html).toContain(changed.pull_ref);
+      expect(html).toContain(
+        input.candidate.images.find(
+          (image) => image.component === "control-plane",
+        )?.pullRef,
+      );
+      expect(html).toContain("role-image-inputs");
+      expect(html).toContain(lock.role_image_input.payload_sha256);
+      expect(html).toContain("second.invalid");
+      expect(html).not.toContain("agent-runner");
+    }
+  });
+
+  it("отклоняет чужую подпись, подмену предыдущего тега, коммита, lock, профиля и схем", async () => {
+    const { input } = await previousFixture();
+    const [lock, manifest] = input.files;
+    if (!lock || !manifest) throw new Error("Missing test bundle");
+    for (const [delta, reason] of [
+      [{ snapshot: { ...input.snapshot, tag: null } }, "previousSnapshot"],
+      [{ snapshot: { ...input.snapshot, tag: "v1.1.1" } }, "mismatch"],
+      [
+        {
+          files: [
+            lock,
+            manifest,
+            new File([new Uint8Array(64)], "release-manifest.sig"),
+          ],
+        },
+        "signature",
+      ],
+      [{ sourceSHA: "9".repeat(40) }, "mismatch"],
+      [{ lockSHA256: "8".repeat(64) }, "previousPin"],
+      [
+        { snapshot: { ...input.snapshot, profile: "web-with-mattermost" } },
+        "previousSnapshot",
+      ],
+      [
+        {
+          snapshot: {
+            ...input.snapshot,
+            schemaHeads: { ...heads, "control-plane": 11 },
+          },
+        },
+        "previousSnapshot",
+      ],
+    ] as const) {
+      expect(await verifyPreviousRelease({ ...input, ...delta })).toEqual({
+        ok: false,
+        reason,
+      });
+    }
+    const changed = await previousFixture({
+      ...imageLock(),
+      build_run_id: "13",
+    });
+    const candidate = await verifyReleaseBundle(bundle(), tag, source);
+    if (!candidate.ok) throw new Error("Rejected signed fixture");
+    const changedFiles = bundle({ ...imageLock(), build_run_id: "13" });
+    expect(
+      await verifyPreviousRelease({
+        ...changed.input,
+        files: [...changedFiles],
+        snapshot: { ...changed.input.snapshot, tag },
+        candidate,
+      }),
+    ).toEqual({ ok: false, reason: "sameTag" });
+  });
+
+  it("показывает переход к сверке выхода только после совпадения квитанции", async () => {
+    const { input, inspected } = await previousFixture();
+    for (const stagedAt of [undefined, inspected.stagedAt]) {
+      const app = createSSRApp({
+        render: () =>
+          h(ReleaseUpdatePanelHandoff, {
+            checked: { ...inspected, stagedAt },
+            release: input.candidate,
+          }),
+      });
+      app.use(createI18n({ legacy: false, locale: "ru" }));
+      const html = await renderToString(app);
+      expect(html).toContain("Сравнить образы с предыдущим выпуском");
+      expect(html).toContain(input.snapshot.tag);
+      expect(html.includes("Сверить файл для рендера")).toBe(Boolean(stagedAt));
+    }
+  });
+
+  it("сверяет точные байты lock при произвольном имени выходного файла", async () => {
+    const { request, files } = await stageFixture();
+    const digest = request.bundle.manifest.releaseLockSHA256;
+    const raw = await files[0].text();
+    expect(await verifyOutputLock(new File([raw], "custom.lock"), digest)).toBe(
+      "matched",
+    );
+    expect(
+      await verifyOutputLock(
+        new File([raw + "\n"], "verified-lock.json"),
+        digest,
+      ),
+    ).toBe("outputMismatch");
+    const large = new File([new Uint8Array(262145)], "oversize");
+    const read = vi.spyOn(large, "arrayBuffer");
+    expect(await verifyOutputLock(large, digest)).toBe("outputSize");
+    expect(read).not.toHaveBeenCalled();
+    const inaccessible = new File([raw], "unavailable");
+    vi.spyOn(inaccessible, "arrayBuffer").mockRejectedValue(
+      new Error("Denied"),
+    );
+    expect(await verifyOutputLock(inaccessible, digest)).toBe("read");
   });
 });

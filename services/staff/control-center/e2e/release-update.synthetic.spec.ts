@@ -205,6 +205,7 @@ test("подпись проверяется локально, отчёт и пр
   await selection.setInputFiles(files);
   await check.click();
   await expect(alert).toContainText("Подпись издателя не подтверждена");
+  await expect(panel.locator(".release-images")).toHaveCount(0);
   await page.setViewportSize({ width: 360, height: 800 });
   await expect
     .poll(() =>
@@ -369,6 +370,9 @@ test("снимок установки читается локально и пе�
   await expect(comparison).toContainText("SHA-256 снимка совпал");
   await expect(table).toContainText("v1.2.2");
   await expect(table).toContainText(String(syntheticHead));
+  await expect(panel.locator(".release-previous, .release-output")).toHaveCount(
+    0,
+  );
   await expect(comparison.locator("code")).toHaveText(
     createHash("sha256").update(installed.buffer).digest("hex"),
   );

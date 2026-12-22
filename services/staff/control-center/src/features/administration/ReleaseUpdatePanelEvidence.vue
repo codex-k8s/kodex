@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
 import { schemaNames, type BundleCheck } from "./release-bundle";
+import ReleaseUpdatePanelImages from "./ReleaseUpdatePanelImages.vue";
 import { components } from "./release-bundle-policy";
 import { releaseBundleMessages } from "./release-bundle-messages";
 
@@ -50,6 +51,7 @@ const checksums = computed(() =>
         <pre dir="ltr">{{ checksums }}</pre>
       </dd>
     </dl>
+    <ReleaseUpdatePanelImages :release="result" />
     <p v-if="reportStatus && reportStatus !== 'SAME_SCHEMA_CANDIDATE'">
       {{ t("blocked") }}
     </p>

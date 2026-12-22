@@ -8,9 +8,11 @@ import {
   isSHA256,
   isSourceSHA,
   publisher,
-  validImageLock,
+  verifiedImages,
+  type ReleaseImage,
 } from "./release-bundle-policy";
 
+export const releaseLockLimit = 262144;
 export const schemaNames = [
   "control-plane",
   "internal-rpc-authority",
@@ -42,6 +44,7 @@ export type BundleCheck =
   | {
       ok: true;
       manifest: Manifest;
+      images: readonly ReleaseImage[];
       manifestSHA256: string;
       signatureSHA256: string;
     };
@@ -134,19 +137,21 @@ function validManifest(value: unknown): value is Manifest {
     isSHA256(value.releaseLockSHA256)
   );
 }
-function lockMatches(lock: unknown, manifest: Manifest): boolean {
+export function matchingSchemas(left: SchemaHeads, right: SchemaHeads) {
+  return schemaNames.every((name) => left[name] === right[name]);
+}
+
+function releaseImages(lock: unknown, manifest: Manifest) {
   if (
     !isRecord(lock) ||
     lock.source_sha !== manifest.sourceSHA ||
     lock.profile !== manifest.profile
   )
-    return false;
+    return;
   const heads = lock.schema_heads;
-  return (
-    validHeads(heads) &&
-    schemaNames.every((name) => heads[name] === manifest.schemaHeads[name]) &&
-    validImageLock(lock, manifest.sourceSHA)
-  );
+  if (!validHeads(heads) || !matchingSchemas(heads, manifest.schemaHeads))
+    return;
+  return verifiedImages(lock, manifest.sourceSHA);
 }
 export async function sha256(bytes: ArrayBuffer) {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
@@ -178,7 +183,7 @@ export async function verifyReleaseBundle(
     manifestFile.size > 8192 ||
     signatureFile.size !== 64 ||
     lockFile.size === 0 ||
-    lockFile.size > 262144
+    lockFile.size > releaseLockLimit
   )
     return { ok: false, reason: "files" };
 
@@ -224,11 +229,15 @@ export async function verifyReleaseBundle(
       return { ok: false, reason: "mismatch" };
     if ((await sha256(lockBytes)) !== manifest.releaseLockSHA256)
       return { ok: false, reason: "digest" };
-    if (!lockMatches(decodeReleaseJSON(lockBytes, "lock"), manifest))
-      return { ok: false, reason: "lock" };
+    const images = releaseImages(
+      decodeReleaseJSON(lockBytes, "lock"),
+      manifest,
+    );
+    if (!images) return { ok: false, reason: "lock" };
     return {
       ok: true,
       manifest,
+      images,
       manifestSHA256: await sha256(manifestBytes),
       signatureSHA256: await sha256(signature),
     };

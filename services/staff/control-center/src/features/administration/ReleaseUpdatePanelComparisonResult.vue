@@ -70,7 +70,15 @@ const comparison = computed(() => {
     {{ t("staged", { time: result.stagedAt }) }}
   </p>
   <p>{{ t(report ? "report" : "local") }}</p>
-  <small v-if="bundle">{{ t("next") }}</small>
+  <small v-if="bundle">{{
+    t(
+      result.stagedAt
+        ? "next"
+        : result.outcome === "SAME_SCHEMA_CANDIDATE"
+          ? "prepare"
+          : "stop",
+    )
+  }}</small>
 </template>
 <style scoped>
 small {

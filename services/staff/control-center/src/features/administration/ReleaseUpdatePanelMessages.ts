@@ -38,7 +38,10 @@ export const installationMessages = {
     report:
       "Сверены доступные поля отчёта. В нём нет контрольных сумм файлов и версий отдельных схем.",
     local: "Сверка выполнена без актуального отчёта о кандидате.",
-    next: "Перед обновлением оператор повторно сверяет снимок с установкой и запускает verify-stage. Эта проверка не выдаёт допуск и не создаёт файл для установки.",
+    prepare:
+      "Передайте оператору тег, коммит и SHA-256 файла release-lock.json. После сверки с актуальной установкой и свежим отчётом оператор запустит stage. Полученную квитанцию можно проверить здесь.",
+    next: "Перед рендером оператор повторно сверяет снимок с установкой и запускает verify-stage. Эта проверка не выдаёт допуск и не создаёт файл для установки.",
+    stop: "Подготовка этого обновления требует отдельного решения оператора. Проверьте снимок и согласуйте дальнейшие действия.",
     outcome: {
       PROFILE_MISMATCH: "Профиль релиза отличается от профиля установки.",
       INSTALLED_VERSION_UNKNOWN:
@@ -105,7 +108,10 @@ export const installationMessages = {
     report:
       "Compared the available report fields. The report contains no file checksums or individual schema versions.",
     local: "Compared without a current candidate report.",
-    next: "Before upgrading, the operator must compare the snapshot with the installation again and run verify-stage. This check does not authorize an upgrade or write an installation file.",
+    prepare:
+      "Give the operator the tag, commit and SHA-256 of release-lock.json. After reviewing the live installation and current report, the operator will run stage. You can check the receipt here.",
+    next: "Before rendering, the operator must compare the snapshot with the installation again and run verify-stage. This check does not authorize an upgrade or write an installation file.",
+    stop: "This update requires an operator decision. Review the snapshot and agree on the next step.",
     outcome: {
       PROFILE_MISMATCH:
         "The release profile differs from the installation profile.",

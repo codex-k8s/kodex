@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref, useId, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
+import ReleaseUpdatePanelHandoff from "./ReleaseUpdatePanelHandoff.vue";
 import ReleaseUpdatePanelComparisonResult from "./ReleaseUpdatePanelComparisonResult.vue";
 import {
   checkInstallation,
@@ -200,12 +201,19 @@ async function inspect() {
       <p v-else-if="result && !result.ok" role="alert">
         {{ t("errors." + result.reason) }}
       </p>
-      <ReleaseUpdatePanelComparisonResult
-        v-else-if="result?.ok"
-        :result="result"
-        :bundle="bundle"
-        :report="report"
-      />
+      <template v-else-if="result?.ok">
+        <ReleaseUpdatePanelComparisonResult
+          :result="result"
+          :bundle="bundle"
+          :report="report"
+        />
+        <ReleaseUpdatePanelHandoff
+          v-if="bundle"
+          :release="bundle"
+          :checked="result"
+          :lifetime="lifetime"
+        />
+      </template>
     </div>
   </details>
 </template>

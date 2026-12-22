@@ -73,12 +73,25 @@ function validBuildRecipe(recipe: unknown, source: string): boolean {
   );
 }
 
+// Передаём в карточку только поля, которые прошли проверку ниже.
+// Дополнительные поля из файла и служебные сведения сборки остаются за её пределами.
+export type ReleaseImage = {
+  component:
+    | (typeof components)[number]
+    | "admission-tools"
+    | "role-image-inputs";
+  digest: string;
+  pullRef: string;
+  payloadSHA256?: string;
+  sourceSHA256?: string;
+};
+
 // Локальная сверка по validate-release-lock.sh для состава этой поставки.
 // Самостоятельный допуск образов и политики узлов остаётся у оператора.
-export function validImageLock(
+export function verifiedImages(
   lock: Record<string, unknown>,
   source: string,
-): boolean {
+): ReleaseImage[] | undefined {
   if (
     lock.schema_version !== 2 ||
     ("build_recipe" in lock && !validBuildRecipe(lock.build_recipe, source)) ||
@@ -88,7 +101,7 @@ export function validImageLock(
     !/^(?:local|[0-9]+)$/u.test(lock.build_run_id) ||
     !isRecord(lock.registry)
   )
-    return false;
+    return;
   const { push, node_pull: pull, repository_prefix: prefix } = lock.registry;
   if (
     !registryPath(push) ||
@@ -97,13 +110,13 @@ export function validImageLock(
     !/^[a-z0-9][a-z0-9._/-]*$/u.test(prefix) ||
     prefix.endsWith("/")
   )
-    return false;
+    return;
   const host = push.split("/")[0] ?? "";
   if (
     !host.includes(".") ||
     !/^[a-z0-9][a-z0-9.-]*[a-z0-9](?::443)?$/u.test(host)
   )
-    return false;
+    return;
   const { images, external_images: external, role_image_input: role } = lock;
   if (
     !Array.isArray(images) ||
@@ -111,7 +124,8 @@ export function validImageLock(
     !Array.isArray(external) ||
     external.length !== 1
   )
-    return false;
+    return;
+  const result: ReleaseImage[] = [];
   for (const [index, component] of components.entries()) {
     const image: unknown = images[index];
     const repository = prefix + "/" + component;
@@ -124,21 +138,41 @@ export function validImageLock(
       image.pull_ref.includes(":latest") ||
       image.pull_ref.includes("placeholder")
     )
-      return false;
+      return;
+    result.push({ component, digest: image.digest, pullRef: image.pull_ref });
   }
   const tools: unknown = external[0];
-  return (
-    isRecord(tools) &&
-    tools.component === "admission-tools" &&
-    digest(tools.digest) &&
-    typeof tools.pull_ref === "string" &&
-    /^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/u.test(tools.pull_ref) &&
-    tools.pull_ref.endsWith("@" + tools.digest) &&
-    isRecord(role) &&
-    role.repository === prefix + "/role-image-inputs" &&
-    digest(role.manifest_digest) &&
-    isSHA256(role.payload_sha256) &&
-    isSHA256(role.source_sha256) &&
-    role.pull_ref === pull + "/" + role.repository + "@" + role.manifest_digest
+  if (
+    !(
+      isRecord(tools) &&
+      tools.component === "admission-tools" &&
+      digest(tools.digest) &&
+      typeof tools.pull_ref === "string" &&
+      /^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/u.test(tools.pull_ref) &&
+      tools.pull_ref.endsWith("@" + tools.digest) &&
+      isRecord(role) &&
+      role.repository === prefix + "/role-image-inputs" &&
+      digest(role.manifest_digest) &&
+      isSHA256(role.payload_sha256) &&
+      isSHA256(role.source_sha256) &&
+      role.pull_ref ===
+        pull + "/" + role.repository + "@" + role.manifest_digest
+    )
+  )
+    return;
+  result.push(
+    {
+      component: tools.component,
+      digest: tools.digest,
+      pullRef: tools.pull_ref,
+    },
+    {
+      component: "role-image-inputs",
+      digest: role.manifest_digest,
+      pullRef: role.pull_ref,
+      payloadSHA256: role.payload_sha256,
+      sourceSHA256: role.source_sha256,
+    },
   );
+  return result;
 }

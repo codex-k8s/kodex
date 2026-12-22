@@ -7,7 +7,7 @@ import {
 import {
   decodeReleaseJSON,
   reportCandidate,
-  schemaNames,
+  matchingSchemas,
   sha256,
   validHeads,
   type BundleCheck,
@@ -110,11 +110,7 @@ function assess(
       return "NO_NEWER_RELEASE";
   }
   if (snapshot.profile !== candidate.profile) return "PROFILE_MISMATCH";
-  if (
-    schemaNames.some(
-      (name) => snapshot.schemaHeads[name] !== candidate.schemaHeads[name],
-    )
-  )
+  if (!matchingSchemas(snapshot.schemaHeads, candidate.schemaHeads))
     return "SCHEMA_CHANGE_REQUIRES_PLAN";
   return "SAME_SCHEMA_CANDIDATE";
 }
