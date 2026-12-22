@@ -197,29 +197,57 @@ func (server *Server) projectPlatformSnapshot(ctx context.Context, kind, project
 // projectPlatformSnapshotPage composes one kind's fresh typed owner reads, preserving explicit project context and separate organizational catalogs/cursors. It adds overview/gates, access registries, assistant/bootstrap and runtime/provider data only in their declared branches; financial summary is mandatory even when the typed provider-catalog size outcome permits a reduced catalog. Managed configurations keep four kind-specific page records. Optional denied/not-found parts are handled only at their existing branches; other failures abort this kind without inventing data. It returns projections, not authority or durable state.
 // projectPlatformSnapshotPage объединяет свежие типизированные чтения одного вида у владельцев, сохраняя явный контекст проекта и отдельные организационные каталоги с курсорами. Обзор, подтверждения, реестры доступа, помощник, bootstrap, runtime и provider добавляются только в своих ветвях; финансовая сводка обязательна даже при допустимом сокращении каталога по типизированному исходу размера. Управляемые конфигурации сохраняют четыре записи страниц по видам. Необязательные отказанные или отсутствующие части обрабатываются только в прежних ветвях; другие ошибки прерывают этот вид без выдуманных данных. Результат — проекции, а не полномочия или устойчивое состояние.
 func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, projectRef string, localize func(string) string, pageSize int32) (map[string]any, error) {
+	snapshot, err := server.projectPlatformCatalog(ctx, kind, projectRef, localize, pageSize)
+	if err != nil || !needsPlatformOverview(kind, snapshot) {
+		return snapshot, err
+	}
+	overview, err := server.projectPlatformOverview(ctx, kind, projectRef, localize)
+	if err != nil {
+		return nil, err
+	}
+	snapshot["overview"] = overview
+	return snapshot, nil
+}
+
+// needsPlatformOverview identifies only catalogs with a required scoped overview. A hidden selected project already has a separate organization-wide projection.
+// needsPlatformOverview выбирает каталоги с обязательным обзором их области. Скрытый выбранный проект уже получил отдельный обзор организации.
+func needsPlatformOverview(kind string, snapshot map[string]any) bool {
+	switch kind {
+	case "PROJECT", "AGENT", "INSTRUCTIONS", "RUN", "ARTIFACT":
+		return snapshot["overview"] == nil
+	default:
+		return false
+	}
+}
+
+// projectPlatformOverview resolves the selected project at the owner and preserves the RUN read stage for diagnostics.
+// projectPlatformOverview разрешает выбранный проект у владельца и сохраняет этап чтения RUN для диагностики.
+func (server *Server) projectPlatformOverview(ctx context.Context, kind, projectRef string, localize func(string) string) (map[string]any, error) {
 	scoped, err := scopedProjectContext(ctx, projectRef)
 	if err != nil {
 		return nil, err
 	}
-	withOverview := func(snapshot map[string]any) (map[string]any, error) {
-		overview, readErr := server.query.GetOverview(scoped, &controlplanev1.GetOverviewRequest{ProjectRef: projectRef})
-		if readErr != nil {
-			if kind == "RUN" {
-				return nil, withPlatformSnapshotReadStage(platformSnapshotOverviewGetStage, readErr)
-			}
-			return nil, readErr
+	overview, err := server.query.GetOverview(scoped, &controlplanev1.GetOverviewRequest{ProjectRef: projectRef})
+	if err != nil {
+		if kind == "RUN" {
+			return nil, withPlatformSnapshotReadStage(platformSnapshotOverviewGetStage, err)
 		}
-		projected, projectErr := projectSnapshotPart(overview, localize)
-		if projectErr != nil {
-			if kind == "RUN" {
-				return nil, withPlatformSnapshotReadStage(platformSnapshotRunProjectStage, projectErr)
-			}
-			return nil, projectErr
-		}
-		snapshot["overview"] = projected
-		return snapshot, nil
+		return nil, err
 	}
+	projected, err := projectSnapshotPart(overview, localize)
+	if err != nil && kind == "RUN" {
+		return nil, withPlatformSnapshotReadStage(platformSnapshotRunProjectStage, err)
+	}
+	return projected, err
+}
 
+// projectPlatformCatalog reads one independently authorized catalog. Its caller must add any required overview before validating and sending the envelope.
+// projectPlatformCatalog независимо проверяет доступ и читает один каталог. До проверки и отправки конверта вызывающий код добавляет обязательный для вида обзор.
+func (server *Server) projectPlatformCatalog(ctx context.Context, kind, projectRef string, localize func(string) string, pageSize int32) (map[string]any, error) {
+	scoped, err := scopedProjectContext(ctx, projectRef)
+	if err != nil {
+		return nil, err
+	}
 	switch kind {
 	case "PROJECT":
 		response, readErr := server.query.ListProjects(ctx, &controlplanev1.ListProjectsRequest{Page: platformPage()})
@@ -265,17 +293,13 @@ func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, pro
 			}
 			snapshot["selectedProject"] = selectedProjection
 		}
-		return withOverview(snapshot)
+		return snapshot, nil
 	case "AGENT", "INSTRUCTIONS":
 		response, readErr := server.query.ListAgents(scoped, &controlplanev1.ListAgentsRequest{ProjectRef: projectRef, Page: platformPage()})
 		if readErr != nil {
 			return nil, readErr
 		}
-		snapshot, projectErr := snapshotWithCatalog(response, localize)
-		if projectErr != nil {
-			return nil, projectErr
-		}
-		return withOverview(snapshot)
+		return snapshotWithCatalog(response, localize)
 	case "WORKFLOW":
 		response, readErr := server.query.ListWorkflows(scoped, &controlplanev1.ListWorkflowsRequest{ProjectRef: projectRef, Page: platformPage()})
 		if readErr != nil {
@@ -302,17 +326,13 @@ func (server *Server) projectPlatformSnapshotPage(ctx context.Context, kind, pro
 		catalog["gates"] = gateCatalog["gates"]
 		catalog["gatesPage"] = gateCatalog["page"]
 		snapshot := map[string]any{"catalog": catalog}
-		return withOverview(snapshot)
+		return snapshot, nil
 	case "ARTIFACT":
 		response, readErr := server.query.ListArtifacts(scoped, &controlplanev1.ListArtifactsRequest{ProjectRef: projectRef, Page: platformPage()})
 		if readErr != nil {
 			return nil, readErr
 		}
-		snapshot, projectErr := snapshotWithCatalog(response, localize)
-		if projectErr != nil {
-			return nil, projectErr
-		}
-		return withOverview(snapshot)
+		return snapshotWithCatalog(response, localize)
 	case "SCHEDULE":
 		response, readErr := server.query.ListSchedules(scoped, &controlplanev1.ListSchedulesRequest{ProjectRef: projectRef, Page: platformPage()})
 		if readErr != nil {
@@ -627,6 +647,19 @@ func (multiplexer *sessionMultiplexer) boundedPlatformSnapshot(envelope generate
 // boundedPlatformSnapshotWithin freshly reads/projects and measures the entire envelope against maximumFrameBytes under the supplied context. Assistant, provider and integration kinds halve whole owner pages to one, keeping owner-issued pagination. Provider overflow may retain the verified financial summary with an unavailable-catalog flag. A successful live assistant read remembers only its scoped page size. Denials/errors are not retried as size failures, content is never truncated, and this method does not enqueue or advance a cursor.
 // boundedPlatformSnapshotWithin заново читает, проецирует и измеряет полный конверт относительно maximumFrameBytes в переданном контексте. Виды помощника, провайдера и интеграций уменьшают размер запрашиваемых страниц до единицы, сохраняя выданную владельцем пагинацию. Переполнение провайдера может сохранить проверенную финансовую сводку с признаком недоступного каталога. Успешное активное чтение помощника запоминает только размер страницы своей области. Отказы и ошибки не повторяются как ошибки размера, содержимое не усекается, очередь и курсор этот метод не меняет.
 func (multiplexer *sessionMultiplexer) boundedPlatformSnapshotWithin(ctx context.Context, envelope generated.PlatformSnapshotEnvelope) (generated.PlatformSnapshotEnvelope, error) {
+	return multiplexer.boundedPlatformPage(ctx, envelope, nil)
+}
+
+// observePlatformSnapshotSizeFailure reports an oversized projection or envelope without including catalog contents.
+// observePlatformSnapshotSizeFailure сообщает о превышении размера проекции или конверта без вывода содержимого каталога.
+func observePlatformSnapshotSizeFailure(kind string, size int) {
+	slog.Error(platformSnapshotSizeFailure, platformSnapshotDiagnosticKindKey, kind,
+		runSnapshotDiagnosticErrorClassKey, "frame_size", "frame_bytes", size)
+}
+
+// boundedPlatformPage checks the typed payload and byte budget even for an already assembled, non-paginating bootstrap page. Adaptive kinds always reread their own pages.
+// boundedPlatformPage проверяет типы и размер даже для уже собранной начальной страницы фиксированного размера. Виды с адаптивным размером всегда перечитывают свои страницы.
+func (multiplexer *sessionMultiplexer) boundedPlatformPage(ctx context.Context, envelope generated.PlatformSnapshotEnvelope, prepared map[string]any) (generated.PlatformSnapshotEnvelope, error) {
 	initialPageSize := int32(platformSnapshotPageSize)
 	if envelope.Kind == generated.PlatformResourceKindSystemAssistant {
 		initialPageSize = multiplexer.assistantSnapshotInitialPageSize()
@@ -638,7 +671,11 @@ func (multiplexer *sessionMultiplexer) boundedPlatformSnapshotWithin(ctx context
 	for attempt, pageSize := 1, initialPageSize; ; attempt, pageSize = attempt+1, max(1, pageSize/2) {
 		started := time.Now()
 		parentBudget := runSnapshotParentBudget(ctx, started)
-		rawSnapshot, err := multiplexer.server.projectPlatformSnapshotPage(ctx, string(envelope.Kind), multiplexer.projectRef, multiplexer.localize, pageSize)
+		rawSnapshot := prepared
+		var err error
+		if rawSnapshot == nil || canReducePage {
+			rawSnapshot, err = multiplexer.server.projectPlatformSnapshotPage(ctx, string(envelope.Kind), multiplexer.projectRef, multiplexer.localize, pageSize)
+		}
 		if err != nil {
 			// Only the access and provider catalog owners hide missing read grants with NotFound.
 			// Discard the whole projection and reuse the normal stream revocation path.
@@ -690,7 +727,7 @@ func (multiplexer *sessionMultiplexer) boundedPlatformSnapshotWithin(ctx context
 			}
 		}
 		if !canReducePage || pageSize == 1 {
-			slog.Error(platformSnapshotSizeFailure, "kind", envelope.Kind, "error_class", "frame_size", "frame_bytes", len(encoded))
+			observePlatformSnapshotSizeFailure(string(envelope.Kind), len(encoded))
 			return generated.PlatformSnapshotEnvelope{}, errPlatformSnapshotSize
 		}
 	}
@@ -711,8 +748,21 @@ func (multiplexer *sessionMultiplexer) assistantSnapshotInitialPageSize() int32 
 // sendPlatformBootstrap reads and enqueues kinds in fixed order, skipping permission-denied kinds and returning admitted kinds. Other read failure marks the platform unavailable; queue overflow fails immediately. Earlier queued kinds are not rolled back, so this is not an atomic all-kinds bundle.
 // sendPlatformBootstrap читает и ставит виды в очередь в фиксированном порядке, пропускает запрещённые виды и возвращает допущенные. Другой отказ чтения отмечает недоступность платформы; переполнение очереди немедленно прерывает работу. Уже поставленные виды не откатываются, это не атомарный набор всех видов.
 func (multiplexer *sessionMultiplexer) sendPlatformBootstrap() ([]generated.PlatformResourceKind, error) {
+	prepared, err := multiplexer.prepareBootstrapCatalogs()
+	if err != nil {
+		multiplexer.platformAvailable = false
+		return nil, err
+	}
 	available := make([]generated.PlatformResourceKind, 0, len(platformBootstrapKinds))
 	for _, kind := range platformBootstrapKinds {
+		if err := multiplexer.ctx.Err(); err != nil {
+			return nil, err
+		}
+		page, ready := prepared[kind]
+		if ready && page == nil {
+			continue
+		}
+		delete(prepared, kind)
 		envelope := generated.PlatformSnapshotEnvelope{
 			Type: "PLATFORM_SNAPSHOT", RequestRef: multiplexer.platformRequestRef,
 			StreamKind: "PLATFORM", StreamRef: platformStreamRef, Cursor: multiplexer.platformCursor,
@@ -722,7 +772,7 @@ func (multiplexer *sessionMultiplexer) sendPlatformBootstrap() ([]generated.Plat
 		if multiplexer.projectRef != "" {
 			envelope.ProjectRef = &multiplexer.projectRef
 		}
-		envelope, err := multiplexer.boundedPlatformSnapshot(envelope)
+		envelope, err := multiplexer.boundedPlatformPage(multiplexer.ctx, envelope, page)
 		if err != nil {
 			if status.Code(err) == codes.PermissionDenied {
 				continue

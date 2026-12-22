@@ -1,0 +1,86 @@
+package websockettransport
+
+import (
+	"encoding/json"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// prepareBootstrapCatalogs reads only the fixed opening group of one socket's initial snapshot. Each catalog retains its owner checks. Read the common overview last, then verify the owner cursor before releasing anything. On a concurrent change, discard the group and use the ordinary independent reads exactly once. A nil page denotes a denied catalog.
+// prepareBootstrapCatalogs собирает только начальную группу одного сокета. У каждого каталога остаются проверки владельца. Общий обзор читается последним, до выдачи сверяется курсор владельца. При одновременном изменении группа отбрасывается и один раз выполняются обычные независимые чтения. Страница nil означает отказ в доступе.
+func (multiplexer *sessionMultiplexer) prepareBootstrapCatalogs() (map[string]map[string]any, error) {
+	// Do not speculate when signals are already queued. Their contents are not evidence of access or freshness.
+	// При непустой очереди сразу выполняем обычные чтения. Содержимое сигналов не подтверждает права или актуальность.
+	if len(multiplexer.platformSignals) != 0 {
+		return nil, nil
+	}
+	ctx := multiplexer.ctx
+	pages := make(map[string]map[string]any)
+	var recipients []string
+	hasPage := false
+	for _, kind := range platformBootstrapKinds {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		started := time.Now()
+		page, err := multiplexer.server.projectPlatformCatalog(ctx, kind, multiplexer.projectRef, multiplexer.localize, platformSnapshotPageSize)
+		if status.Code(err) == codes.PermissionDenied {
+			page = nil
+		} else if err != nil {
+			observePlatformSnapshotReadFailure(ctx, started, runSnapshotParentBudget(ctx, started), kind, err, 1, platformSnapshotPageSize)
+			return nil, err
+		} else {
+			// Limit retained data before adding the overview. The complete envelope is measured separately.
+			// Ограничиваем объём удерживаемых данных до добавления обзора. Полный конверт измеряется отдельно.
+			encoded, err := json.Marshal(page)
+			if err != nil {
+				return nil, errPlatformSnapshotInvalid
+			}
+			if len(encoded) > maximumFrameBytes {
+				// Only the authorized, typed envelope can fail the frame size check.
+				// Превышение размера кадра проверяем только на разрешённом типизированном конверте.
+				return nil, nil
+			}
+			hasPage = true
+			if needsPlatformOverview(kind, page) {
+				recipients = append(recipients, kind)
+			}
+		}
+		pages[kind] = page
+		if kind == "ARTIFACT" {
+			break
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !hasPage {
+		return pages, nil
+	}
+	if len(recipients) != 0 {
+		started := time.Now()
+		kind := recipients[0]
+		overview, err := multiplexer.server.projectPlatformOverview(ctx, kind, multiplexer.projectRef, multiplexer.localize)
+		if err != nil && status.Code(err) != codes.PermissionDenied {
+			observePlatformSnapshotReadFailure(ctx, started, runSnapshotParentBudget(ctx, started), kind, err, 1, platformSnapshotPageSize)
+			return nil, err
+		}
+		for _, recipient := range recipients {
+			if err != nil {
+				pages[recipient] = nil
+			} else {
+				pages[recipient]["overview"] = overview
+			}
+		}
+	}
+	cursor, err := multiplexer.readPlatformCursor(ctx, 0)
+	if err != nil {
+		return nil, err
+	}
+	if cursor.GetCurrentSequence() != multiplexer.platformCursor {
+		return nil, nil
+	}
+	return pages, nil
+}

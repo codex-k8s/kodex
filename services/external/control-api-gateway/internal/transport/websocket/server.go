@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"sort"
@@ -524,7 +525,7 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 				return
 			}
 		case signal := <-multiplexer.platformSignals:
-			if !multiplexer.applyPlatformSignal(signal) {
+			if !multiplexer.dispatchPlatformSignal(signal) {
 				return
 			}
 		case runRef := <-multiplexer.runSignals:
@@ -585,12 +586,46 @@ func (multiplexer *sessionMultiplexer) flushSubscription() error {
 	return multiplexer.server.nats.FlushWithContext(ctx)
 }
 
+// readPlatformCursor verifies the organization and both monotone floors before accepting an owner cursor. A closed diagnostic distinguishes a dependency failure from a boundary mismatch without logging identifiers, positions or owner error text.
+// readPlatformCursor проверяет организацию и обе нижние границы перед приёмом курсора владельца. Закрытая диагностика различает сбой зависимости и несовпадение границ без вывода идентификаторов, позиций или текста ошибки владельца.
+func (multiplexer *sessionMultiplexer) readPlatformCursor(ctx context.Context, floor int64) (*controlplanev1.GetPlatformEventCursorResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	started := time.Now()
+	cursor, err := multiplexer.server.query.GetPlatformEventCursor(ctx, &controlplanev1.GetPlatformEventCursorRequest{})
+	if multiplexer.ctx.Err() != nil {
+		return nil, multiplexer.ctx.Err()
+	}
+	var reason string
+	switch {
+	case err != nil:
+		reason = "dependency"
+	case !safeRef.MatchString(cursor.GetOrganizationRef()) ||
+		multiplexer.organizationRef != "" && cursor.GetOrganizationRef() != multiplexer.organizationRef:
+		reason = "organization"
+	case cursor.GetCurrentSequence() < multiplexer.platformCursor:
+		reason = "rollback"
+	case cursor.GetCurrentSequence() < floor:
+		reason = "below_floor"
+	default:
+		return cursor, nil
+	}
+	slog.WarnContext(ctx, "platform cursor check failed",
+		runSnapshotDiagnosticStageKey, "PLATFORM_CURSOR_GET",
+		runSnapshotDiagnosticErrorClassKey, reason,
+		runSnapshotDiagnosticGRPCCodeKey, snapshotDiagnosticGRPCCode(err).String(),
+		runSnapshotDiagnosticElapsedKey, time.Since(started).Milliseconds(),
+		runSnapshotDiagnosticParentStateKey, runSnapshotContextState(ctx))
+	return nil, errors.New("platform cursor is unavailable")
+}
+
 // initializePlatform obtains the organization/cursor from the owner, installs and flushes its wake subscription, then rereads the cursor to close the subscription race. It optionally queues bootstrap and always emits PLATFORM_READY with availability presence reflecting bootstrap versus exact cached resume; wake payloads do not establish authority.
 // initializePlatform получает организацию и курсор владельца, устанавливает и flush-подтверждает подписку сигналов, затем перечитывает курсор против гонки. При необходимости ставится bootstrap, затем PLATFORM_READY с различием наличия availability для bootstrap и точного cache resume; payload полномочия не задаёт.
 func (multiplexer *sessionMultiplexer) initializePlatform(after int64, snapshotRequired bool) error {
-	cursor, err := multiplexer.server.query.GetPlatformEventCursor(multiplexer.ctx, &controlplanev1.GetPlatformEventCursorRequest{})
-	if err != nil || !safeRef.MatchString(cursor.GetOrganizationRef()) || cursor.GetCurrentSequence() < 0 {
-		return errors.New("platform cursor is unavailable")
+	cursor, err := multiplexer.readPlatformCursor(multiplexer.ctx, 0)
+	if err != nil {
+		return err
 	}
 	multiplexer.organizationRef = cursor.GetOrganizationRef()
 	multiplexer.platformSub, err = multiplexer.server.nats.Subscribe("control_plane.platform."+multiplexer.organizationRef+".events", func(message *nats.Msg) {
@@ -603,9 +638,9 @@ func (multiplexer *sessionMultiplexer) initializePlatform(after int64, snapshotR
 	if err != nil || multiplexer.flushSubscription() != nil {
 		return errors.New("platform wake subscription is unavailable")
 	}
-	cursor, err = multiplexer.server.query.GetPlatformEventCursor(multiplexer.ctx, &controlplanev1.GetPlatformEventCursorRequest{})
-	if err != nil || cursor.GetOrganizationRef() != multiplexer.organizationRef || cursor.GetCurrentSequence() < 0 {
-		return errors.New("platform cursor changed during subscription")
+	cursor, err = multiplexer.readPlatformCursor(multiplexer.ctx, cursor.GetCurrentSequence())
+	if err != nil {
+		return err
 	}
 	multiplexer.platformCursor = cursor.GetCurrentSequence()
 	multiplexer.platformAvailable = true
@@ -984,8 +1019,8 @@ func (multiplexer *sessionMultiplexer) synchronizePlatformWithRefresh(ctx contex
 // synchronizePlatformWithFloor rejects owner/rollback/minimum-cursor mismatch, otherwise accepts equal state or verified queued coverage when no floor is required. A real gap/floor emits AUTHORITATIVE_READ_REQUIRED, updates the local cursor and refreshes registered runs; this requests browser rejoin rather than rereading every platform catalog here.
 // synchronizePlatformWithFloor отвергает несовпадение владельца, откат или меньший обязательный курсор, иначе принимает равное состояние либо проверенное покрытие очереди без floor. Разрыв или floor выдаёт AUTHORITATIVE_READ_REQUIRED, меняет локальный курсор и обновляет запуски; это запрос browser rejoin, а не перечитывание всех каталогов здесь.
 func (multiplexer *sessionMultiplexer) synchronizePlatformWithFloor(ctx context.Context, refresh func(context.Context) bool, minimumCursor int64) bool {
-	cursor, err := multiplexer.server.query.GetPlatformEventCursor(ctx, &controlplanev1.GetPlatformEventCursorRequest{})
-	if err != nil || cursor.GetOrganizationRef() != multiplexer.organizationRef || cursor.GetCurrentSequence() < multiplexer.platformCursor || cursor.GetCurrentSequence() < minimumCursor {
+	cursor, err := multiplexer.readPlatformCursor(ctx, minimumCursor)
+	if err != nil {
 		multiplexer.platformAvailable = false
 		return multiplexer.sendStreamProblem(multiplexer.platformRequestRef, "PLATFORM", platformStreamRef, multiplexer.platformCursor, "PLATFORM_UNAVAILABLE")
 	}
@@ -1024,37 +1059,76 @@ func (multiplexer *sessionMultiplexer) enqueuePlatformSignal(signal platformSign
 	}
 }
 
-// queuedPlatformWakesCoverCursor temporarily drains and restores the current FIFO under the enqueue mutex, checking contiguous coverage through the owner cursor while tolerating duplicates/future tail. Only the multiplexer may consume this queue; inspection neither advances state nor proves resource eligibility.
-// queuedPlatformWakesCoverCursor временно извлекает и возвращает FIFO под mutex, проверяя непрерывное покрытие курсора владельца с допустимыми дубликатами и будущим хвостом. Только multiplexer потребляет очередь; проверка не продвигает состояние и не доказывает допуск ресурса.
-func (multiplexer *sessionMultiplexer) queuedPlatformWakesCoverCursor(current int64) bool {
+// queuedPlatformSignals inspects the bounded FIFO under the enqueue mutex and restores its order before any owner read. Only the multiplexer consumes this queue.
+// queuedPlatformSignals просматривает ограниченную очередь под блокировкой приёма и восстанавливает порядок до чтения владельца. Очередь потребляет только мультиплексор.
+func (multiplexer *sessionMultiplexer) queuedPlatformSignals() []platformSignal {
 	multiplexer.platformQueueMu.Lock()
 	defer multiplexer.platformQueueMu.Unlock()
 	signals := make([]platformSignal, len(multiplexer.platformSignals))
 	for index := range signals {
 		signals[index] = <-multiplexer.platformSignals
+		multiplexer.platformSignals <- signals[index]
 	}
+	return signals
+}
+
+// queuedPlatformWakesCoverCursor checks contiguous coverage through the owner cursor, tolerating duplicates and later arrivals. Inspection neither advances the cursor nor proves access.
+// queuedPlatformWakesCoverCursor проверяет непрерывное покрытие до курсора владельца, допуская дубликаты и последующие поступления. Просмотр не продвигает курсор и не доказывает доступ.
+func (multiplexer *sessionMultiplexer) queuedPlatformWakesCoverCursor(current int64) bool {
 	expected := multiplexer.platformCursor
-	valid := true
-	for _, signal := range signals {
-		multiplexer.platformSignals <- signal
-		if !valid || expected == current || signal.Sequence <= expected {
+	for _, signal := range multiplexer.queuedPlatformSignals() {
+		if expected == current || signal.Sequence <= expected {
 			continue
 		}
 		if signal.Sequence != expected+1 {
-			valid = false
-			continue
+			return false
 		}
 		expected = signal.Sequence
 	}
-	return valid && expected == current
+	return expected == current
 }
 
-// drainHeartbeatWakes captures at most four existing wakes within an eight-second aggregate context, giving each fresh catalog a bounded child context. It reuses a successful RUN catalog only within a contiguous exact-scope prefix, remeasuring every envelope, and coalesces required full-run refresh into a separate deferred budget. Cancellation, overflow, authority/kind/scope changes and failed reads retain their closed paths; arrivals cannot extend the initial prefix.
-// drainHeartbeatWakes берёт не более четырёх готовых сигналов в восьмисекундном контексте с отдельным ограниченным чтением каждого свежего каталога. Успешный RUN-каталог переиспользуется лишь внутри непрерывного префикса точной области с измерением каждого конверта, а полное обновление запусков объединяется в отдельный отложенный бюджет. Отмена, перегрузка, смена полномочий, вида и области и отказы сохраняют закрытые пути; новые поступления префикс не продлевают.
+// batchableCatalog limits shared reads to complete RUN and ARTIFACT catalogs selected by their exact event names. Permission and lifecycle changes always use their independent paths.
+// batchableCatalog разрешает общее чтение только полных каталогов RUN и ARTIFACT по точному имени события. Изменения доступа и жизненного цикла всегда проходят отдельно.
+func batchableCatalog(signal platformSignal) bool {
+	return signal.Kind == "RUN" && signal.EventName == "RUN_CHANGED" ||
+		signal.Kind == "ARTIFACT" && signal.EventName == "ARTIFACT_CHANGED"
+}
+
+// dispatchPlatformSignal handles the wake selected by the socket loop. Only consecutive same-scope wakes already queued before the owner read can join it. No timer delays the first read or shortens its normal deadline.
+// dispatchPlatformSignal обрабатывает сигнал из цикла сокета. Присоединяются только последовательные сигналы той же области, уже поступившие до чтения у владельца. Таймер не задерживает первое чтение и не сокращает его обычный срок.
+func (multiplexer *sessionMultiplexer) dispatchPlatformSignal(first platformSignal) bool {
+	if !batchableCatalog(first) || first.Sequence != multiplexer.platformCursor+1 ||
+		platformSignalOutsideScope(first, multiplexer.projectRef) || len(multiplexer.platformSignals) == 0 {
+		return multiplexer.applyPlatformSignal(first)
+	}
+	count := 1
+	for _, signal := range multiplexer.queuedPlatformSignals() {
+		if count == maximumHeartbeatWakes || signal.Kind != first.Kind || signal.EventName != first.EventName ||
+			signal.ProjectRef != first.ProjectRef || signal.Sequence != first.Sequence+int64(count) {
+			break
+		}
+		count++
+	}
+	if count == 1 {
+		return multiplexer.applyPlatformSignal(first)
+	}
+	_, ok := multiplexer.drainPlatformWakes(multiplexer.ctx, &first, count)
+	return ok
+}
+
+// drainHeartbeatWakes captures at most four existing wakes within an eight-second aggregate context, giving each fresh catalog a bounded child context. It reuses a successful RUN or ARTIFACT catalog only within a contiguous exact-scope prefix, remeasuring every envelope, and coalesces required full-run refresh into a separate deferred budget. Cancellation, overflow, authority/kind/scope changes and failed reads retain their closed paths; arrivals cannot extend the initial prefix.
+// drainHeartbeatWakes берёт не более четырёх готовых сигналов в восьмисекундном контексте с отдельным ограниченным чтением каждого свежего каталога. Каталог RUN или ARTIFACT после успешного чтения переиспользуется лишь внутри непрерывного префикса точной области с измерением каждого конверта, а полное обновление запусков объединяется в отдельный отложенный бюджет. Отмена, перегрузка, смена полномочий, вида и области и отказы сохраняют закрытые пути; новые поступления префикс не продлевают.
 func (multiplexer *sessionMultiplexer) drainHeartbeatWakes() (available, ok bool) {
 	count := min(len(multiplexer.platformSignals), maximumHeartbeatWakes)
 	ctx, cancel := context.WithTimeout(multiplexer.ctx, heartbeatWakeDrainTimeout)
 	defer cancel()
+	return multiplexer.drainPlatformWakes(ctx, nil, count)
+}
+
+// drainPlatformWakes processes a fixed prefix, optionally starting with a signal already removed from the FIFO. Each cursor and frame is admitted independently. A later arrival never inherits a previously read catalog.
+// drainPlatformWakes разбирает фиксированный префикс, начиная при необходимости с уже извлечённого сигнала. Каждый курсор и кадр допускается отдельно. Более поздние поступления не получают ранее прочитанный каталог.
+func (multiplexer *sessionMultiplexer) drainPlatformWakes(ctx context.Context, first *platformSignal, count int) (available, ok bool) {
 	refreshRequired := false
 	defer func() {
 		if !refreshRequired || !ok {
@@ -1080,26 +1154,26 @@ func (multiplexer *sessionMultiplexer) drainHeartbeatWakes() (available, ok bool
 		}
 		return true
 	}
-	var runCatalog *generated.PlatformSnapshotPayload
-	catalogProject := ""
+	var catalog *generated.PlatformSnapshotPayload
+	var catalogSignal platformSignal
 	readCatalog := func(ctx context.Context, envelope generated.PlatformSnapshotEnvelope) (generated.PlatformSnapshotEnvelope, error) {
 		if err := ctx.Err(); err != nil {
 			return generated.PlatformSnapshotEnvelope{}, status.FromContextError(err).Err()
 		}
-		runChanged := envelope.Kind == generated.PlatformResourceKindRun && envelope.EventName != nil && *envelope.EventName == "RUN_CHANGED"
-		if !runChanged || runCatalog == nil {
+		if catalog == nil {
 			value, err := multiplexer.boundedPlatformSnapshotWithin(ctx, envelope)
-			if err == nil && runChanged {
-				runCatalog = &value.Snapshot
+			if err == nil && batchableCatalog(catalogSignal) {
+				catalog = &value.Snapshot
 			}
 			return value, err
 		}
-		envelope.Snapshot = *runCatalog
+		envelope.Snapshot = *catalog
 		encoded, err := json.Marshal(envelope)
 		if err != nil {
 			return generated.PlatformSnapshotEnvelope{}, errPlatformSnapshotInvalid
 		}
 		if len(encoded) > maximumFrameBytes {
+			observePlatformSnapshotSizeFailure(string(envelope.Kind), len(encoded))
 			return generated.PlatformSnapshotEnvelope{}, errPlatformSnapshotSize
 		}
 		return envelope, nil
@@ -1116,37 +1190,45 @@ func (multiplexer *sessionMultiplexer) drainHeartbeatWakes() (available, ok bool
 			return true, true
 		}
 		if ctx.Err() != nil {
+			slog.WarnContext(ctx, "platform wake drain interrupted",
+				runSnapshotDiagnosticParentStateKey, runSnapshotContextState(ctx))
 			multiplexer.platformAvailable = false
 			return false, multiplexer.sendStreamProblem(multiplexer.platformRequestRef, "PLATFORM", platformStreamRef, multiplexer.platformCursor, "PLATFORM_UNAVAILABLE")
 		}
-		select {
-		case signal := <-multiplexer.platformSignals:
-			// The bundle belongs only to the contiguous RUN prefix of the exact scope.
-			// Набор принадлежит только непрерывному RUN-префиксу точной области.
-			if signal.Kind != "RUN" || signal.EventName != "RUN_CHANGED" || signal.ProjectRef != catalogProject ||
-				(signal.Sequence > multiplexer.platformCursor && signal.Sequence != multiplexer.platformCursor+1) {
-				runCatalog = nil
+		var signal platformSignal
+		if index == 0 && first != nil {
+			signal = *first
+		} else {
+			select {
+			case signal = <-multiplexer.platformSignals:
+			default:
+				return true, true
 			}
-			catalogProject = signal.ProjectRef
-			// Each owner read retains its full child budget; the fixed prefix has a separate aggregate bound.
-			// Каждое чтение владельца сохраняет полный дочерний бюджет; фиксированный префикс имеет отдельное общее ограничение.
-			wakeCtx, cancelWake := context.WithTimeout(ctx, heartbeatWakeTimeout)
-			applied := multiplexer.applyPlatformSignalWithReaders(wakeCtx, signal, deferRunRefresh, readCatalog)
-			cancelWake()
-			if !applied {
-				if len(multiplexer.overflow) > 0 {
-					multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
-				}
-				return false, false
+		}
+		if !batchableCatalog(signal) || signal.Kind != catalogSignal.Kind || signal.ProjectRef != catalogSignal.ProjectRef ||
+			(signal.Sequence > multiplexer.platformCursor && signal.Sequence != multiplexer.platformCursor+1) {
+			catalog = nil
+		}
+		catalogSignal = signal
+		var applied bool
+		if first == nil {
+			wakeCtx, cancel := context.WithTimeout(ctx, heartbeatWakeTimeout)
+			applied = multiplexer.applyPlatformSignalWithReaders(wakeCtx, signal, deferRunRefresh, readCatalog)
+			cancel()
+		} else {
+			applied = multiplexer.applyPlatformSignalWithReaders(ctx, signal, deferRunRefresh, readCatalog)
+		}
+		if !applied {
+			if len(multiplexer.overflow) > 0 {
+				multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
 			}
-			if multiplexer.ctx.Err() != nil {
-				return false, false
-			}
-			if !multiplexer.platformAvailable {
-				return false, true
-			}
-		default:
-			return true, true
+			return false, false
+		}
+		if multiplexer.ctx.Err() != nil {
+			return false, false
+		}
+		if !multiplexer.platformAvailable {
+			return false, true
 		}
 	}
 }
