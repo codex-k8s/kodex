@@ -96180,6 +96180,8 @@ type ListModelDiscoveryRequest struct {
 	Reasoning            string                 `protobuf:"bytes,9,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
 	Cache                string                 `protobuf:"bytes,10,opt,name=cache,proto3" json:"cache,omitempty"`
 	GroupBy              string                 `protobuf:"bytes,11,opt,name=group_by,json=groupBy,proto3" json:"group_by,omitempty"`
+	ModelId              string                 `protobuf:"bytes,12,opt,name=model_id,json=modelId,proto3" json:"model_id,omitempty"`
+	SearchScope          string                 `protobuf:"bytes,13,opt,name=search_scope,json=searchScope,proto3" json:"search_scope,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -96287,6 +96289,20 @@ func (x *ListModelDiscoveryRequest) GetCache() string {
 func (x *ListModelDiscoveryRequest) GetGroupBy() string {
 	if x != nil {
 		return x.GroupBy
+	}
+	return ""
+}
+
+func (x *ListModelDiscoveryRequest) GetModelId() string {
+	if x != nil {
+		return x.ModelId
+	}
+	return ""
+}
+
+func (x *ListModelDiscoveryRequest) GetSearchScope() string {
+	if x != nil {
+		return x.SearchScope
 	}
 	return ""
 }
@@ -109885,7 +109901,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x04spec\x18\x04 \x01(\v2'.controlplane.v1.ProviderModelOfferSpecR\x04spec\x12\x1a\n" +
 	"\barchived\x18\x05 \x01(\bR\barchived\"]\n" +
 	" UpdateProviderModelOfferResponse\x129\n" +
-	"\x05offer\x18\x01 \x01(\v2#.controlplane.v1.ProviderModelOfferR\x05offer\"\x87\x03\n" +
+	"\x05offer\x18\x01 \x01(\v2#.controlplane.v1.ProviderModelOfferR\x05offer\"\xc5\x03\n" +
 	"\x19ListModelDiscoveryRequest\x120\n" +
 	"\x04page\x18\x01 \x01(\v2\x1c.controlplane.v1.PageRequestR\x04page\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x1f\n" +
@@ -109899,7 +109915,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\treasoning\x18\t \x01(\tR\treasoning\x12\x14\n" +
 	"\x05cache\x18\n" +
 	" \x01(\tR\x05cache\x12\x19\n" +
-	"\bgroup_by\x18\v \x01(\tR\agroupBy\"\xf9\x01\n" +
+	"\bgroup_by\x18\v \x01(\tR\agroupBy\x12\x19\n" +
+	"\bmodel_id\x18\f \x01(\tR\amodelId\x12!\n" +
+	"\fsearch_scope\x18\r \x01(\tR\vsearchScope\"\xf9\x01\n" +
 	"\x1aListModelDiscoveryResponse\x12<\n" +
 	"\x06models\x18\x01 \x03(\v2$.controlplane.v1.ModelDiscoveryModelR\x06models\x12-\n" +
 	"\x04page\x18\x02 \x01(\v2\x19.controlplane.v1.PageInfoR\x04page\x12=\n" +

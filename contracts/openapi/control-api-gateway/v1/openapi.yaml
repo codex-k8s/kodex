@@ -1575,6 +1575,14 @@ paths:
         - name: providerId
           in: query
           schema: { type: string, maxLength: 128 }
+        - name: modelId
+          in: query
+          description: Точная модель выбранного провайдера. Требует providerId.
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - name: searchScope
+          in: query
+          description: Для PROVIDER возвращается одна запись на провайдера. MODEL ищет по названию и коду модели. Без параметра поиск охватывает также провайдера и семейство.
+          schema: { type: string, enum: [PROVIDER, MODEL] }
         - name: family
           in: query
           schema: { type: string, maxLength: 128 }

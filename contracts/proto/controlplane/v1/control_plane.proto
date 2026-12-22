@@ -10669,6 +10669,8 @@ message ListModelDiscoveryRequest {
   string reasoning = 9;
   string cache = 10;
   string group_by = 11;
+  string model_id = 12;
+  string search_scope = 13;
 }
 message ListModelDiscoveryResponse {
   repeated ModelDiscoveryModel models = 1;

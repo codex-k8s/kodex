@@ -12,6 +12,9 @@ import (
 // validateFilter rejects unknown selectors, unsupported grouping and bounds before pagination; the closed status vocabulary retains UNKNOWN as a distinct filter value.
 // validateFilter отклоняет неизвестные selectors, grouping и превышение bounds до пагинации; закрытый словарь статусов сохраняет UNKNOWN как отдельное значение фильтра.
 func validateFilter(filter query.ModelDiscoveryFilter) error {
+	if !slices.Contains([]string{"", "MODEL", "PROVIDER"}, filter.SearchScope) || filter.ModelID != "" && (filter.ProviderID == "" || filter.SearchScope == "PROVIDER" || len(filter.ModelID) > 512 || !utf8.ValidString(filter.ModelID) || strings.ContainsAny(filter.ModelID, "\x00\r\n\t")) {
+		return ErrQuery
+	}
 	for _, value := range []string{filter.ProviderID, filter.Family, filter.InputModality, filter.OutputModality} {
 		if len(value) > 128 || !utf8.ValidString(value) || strings.ContainsAny(value, "\x00\r\n\t") {
 			return ErrQuery
@@ -40,7 +43,7 @@ func matchesModality(values []string, wanted string) bool {
 // matchesFilters combines informational predicates before totals and cursor offsets, including declared cache kinds rather than a runtime cache guarantee.
 // matchesFilters объединяет справочные predicates до total и cursor offsets, включая declared cache kinds без обещания runtime cache guarantees.
 func matchesFilters(record entity.ModelDiscoveryRecord, filter query.ModelDiscoveryFilter) bool {
-	if filter.ProviderID != "" && record.ProviderID != filter.ProviderID || filter.Family != "" && record.Family != filter.Family || filter.MinimumContextTokens > 0 && (!record.ContextKnown || record.ContextTokens < filter.MinimumContextTokens) || filter.Tools != "" && record.Tools != filter.Tools || filter.Reasoning != "" && record.Reasoning != filter.Reasoning || !matchesModality(record.InputModalities, filter.InputModality) || !matchesModality(record.OutputModalities, filter.OutputModality) {
+	if filter.ModelID != "" && record.ModelID != filter.ModelID || filter.ProviderID != "" && record.ProviderID != filter.ProviderID || filter.Family != "" && record.Family != filter.Family || filter.MinimumContextTokens > 0 && (!record.ContextKnown || record.ContextTokens < filter.MinimumContextTokens) || filter.Tools != "" && record.Tools != filter.Tools || filter.Reasoning != "" && record.Reasoning != filter.Reasoning || !matchesModality(record.InputModalities, filter.InputModality) || !matchesModality(record.OutputModalities, filter.OutputModality) {
 		return false
 	}
 	switch filter.Cache {
@@ -62,4 +65,22 @@ func groupKey(record entity.ModelDiscoveryRecord, group string) string {
 		key = record.Family + "\x00" + key
 	}
 	return key
+}
+
+// matchesDiscoveryText restricts picker matches to the requested identity, keeping full text search for ordinary catalog reads.
+// matchesDiscoveryText ограничивает поиск подсказок выбранным типом, сохраняя общий поиск по каталогу.
+func matchesDiscoveryText(record entity.ModelDiscoveryRecord, scope, text string) bool {
+	if text == "" {
+		return true
+	}
+	var fields string
+	switch scope {
+	case "PROVIDER":
+		fields = record.ProviderID + " " + record.ProviderName
+	case "MODEL":
+		fields = record.ModelID + " " + record.Name
+	default:
+		fields = record.ProviderID + " " + record.ProviderName + " " + record.ModelID + " " + record.Name + " " + record.Family
+	}
+	return strings.Contains(strings.ToLower(fields), text)
 }

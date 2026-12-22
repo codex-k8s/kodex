@@ -33,11 +33,14 @@ func (server *Server) ListModelDiscovery(w http.ResponseWriter, r *http.Request,
 			valid = false
 		}
 	}
+	if p.SearchScope != nil && !p.SearchScope.Valid() || p.ModelId != nil && (!boundedModelText(*p.ModelId, 512) || strings.Contains(*p.ModelId, "\t") || stringValue(p.ProviderId) == "" || stringValue(p.SearchScope) == "PROVIDER") {
+		valid = false
+	}
 	if !valid {
 		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}
-	response, err := server.control.Query.ListModelDiscovery(r.Context(), &cp.ListModelDiscoveryRequest{Query: stringValue(p.Query), ProviderId: stringValue(p.ProviderId), Page: page(p.PageSize, p.PageToken), Family: stringValue(p.Family), MinimumContextTokens: minimumContext, InputModality: stringValue(p.InputModality), OutputModality: stringValue(p.OutputModality), Tools: stringValue(p.Tools), Reasoning: stringValue(p.Reasoning), Cache: stringValue(p.Cache), GroupBy: stringValue(p.GroupBy)})
+	response, err := server.control.Query.ListModelDiscovery(r.Context(), &cp.ListModelDiscoveryRequest{Query: stringValue(p.Query), ProviderId: stringValue(p.ProviderId), ModelId: stringValue(p.ModelId), SearchScope: stringValue(p.SearchScope), Page: page(p.PageSize, p.PageToken), Family: stringValue(p.Family), MinimumContextTokens: minimumContext, InputModality: stringValue(p.InputModality), OutputModality: stringValue(p.OutputModality), Tools: stringValue(p.Tools), Reasoning: stringValue(p.Reasoning), Cache: stringValue(p.Cache), GroupBy: stringValue(p.GroupBy)})
 	if err != nil {
 		writeRPCProblem(w, err)
 		return
@@ -55,7 +58,7 @@ func (server *Server) ListModelDiscovery(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	for _, model := range response.Models {
-		if stringValue(p.ProviderId) != "" && model.ProviderId != stringValue(p.ProviderId) || stringValue(p.Family) != "" && model.Family != stringValue(p.Family) || minimumContext > 0 && (!model.ContextKnown || model.ContextTokens < minimumContext) || stringValue(p.Tools) != "" && model.Tools != stringValue(p.Tools) || stringValue(p.Reasoning) != "" && model.Reasoning != stringValue(p.Reasoning) || !discoveryModalityMatches(model.InputModalities, stringValue(p.InputModality)) || !discoveryModalityMatches(model.OutputModalities, stringValue(p.OutputModality)) {
+		if p.ModelId != nil && model.ModelId != *p.ModelId || stringValue(p.ProviderId) != "" && model.ProviderId != stringValue(p.ProviderId) || stringValue(p.Family) != "" && model.Family != stringValue(p.Family) || minimumContext > 0 && (!model.ContextKnown || model.ContextTokens < minimumContext) || stringValue(p.Tools) != "" && model.Tools != stringValue(p.Tools) || stringValue(p.Reasoning) != "" && model.Reasoning != stringValue(p.Reasoning) || !discoveryModalityMatches(model.InputModalities, stringValue(p.InputModality)) || !discoveryModalityMatches(model.OutputModalities, stringValue(p.OutputModality)) {
 			writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
 			return
 		}

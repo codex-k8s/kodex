@@ -13,7 +13,7 @@ import (
 // ListModelDiscovery выдаёт ограниченные статические metadata после аутентификации точного метода и owner authorization; request fields задают фильтры, а не actor или account authority.
 func (server *Server) ListModelDiscovery(ctx context.Context, request *cp.ListModelDiscoveryRequest) (*cp.ListModelDiscoveryResponse, error) {
 	return queryResponse(ctx, cp.PlatformQueryService_ListModelDiscovery_FullMethodName, func(principal value.Principal) (*cp.ListModelDiscoveryResponse, error) {
-		result, err := server.service.ListModelDiscovery(ctx, principal, query.Filter{Query: request.GetQuery(), Page: page(request.GetPage())}, query.ModelDiscoveryFilter{ProviderID: request.GetProviderId(), Family: request.GetFamily(), MinimumContextTokens: request.GetMinimumContextTokens(), InputModality: request.GetInputModality(), OutputModality: request.GetOutputModality(), Tools: request.GetTools(), Reasoning: request.GetReasoning(), Cache: request.GetCache(), GroupBy: request.GetGroupBy()})
+		result, err := server.service.ListModelDiscovery(ctx, principal, query.Filter{Query: request.GetQuery(), Page: page(request.GetPage())}, query.ModelDiscoveryFilter{ProviderID: request.GetProviderId(), ModelID: request.GetModelId(), SearchScope: request.GetSearchScope(), Family: request.GetFamily(), MinimumContextTokens: request.GetMinimumContextTokens(), InputModality: request.GetInputModality(), OutputModality: request.GetOutputModality(), Tools: request.GetTools(), Reasoning: request.GetReasoning(), Cache: request.GetCache(), GroupBy: request.GetGroupBy()})
 		if err != nil {
 			return nil, err
 		}

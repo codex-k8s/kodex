@@ -13750,6 +13750,24 @@ func (e ListManagedConfigurationsParamsKind) Valid() bool {
 	}
 }
 
+// Defines values for ListModelDiscoveryParamsSearchScope.
+const (
+	ListModelDiscoveryParamsSearchScopeMODEL    ListModelDiscoveryParamsSearchScope = "MODEL"
+	ListModelDiscoveryParamsSearchScopePROVIDER ListModelDiscoveryParamsSearchScope = "PROVIDER"
+)
+
+// Valid indicates whether the value is a known member of the ListModelDiscoveryParamsSearchScope enum.
+func (e ListModelDiscoveryParamsSearchScope) Valid() bool {
+	switch e {
+	case ListModelDiscoveryParamsSearchScopeMODEL:
+		return true
+	case ListModelDiscoveryParamsSearchScopePROVIDER:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListModelDiscoveryParamsTools.
 const (
 	ListModelDiscoveryParamsToolsSUPPORTED   ListModelDiscoveryParamsTools = "SUPPORTED"
@@ -13821,16 +13839,16 @@ func (e ListModelDiscoveryParamsCache) Valid() bool {
 
 // Defines values for ListModelDiscoveryParamsGroupBy.
 const (
-	FAMILY   ListModelDiscoveryParamsGroupBy = "FAMILY"
-	PROVIDER ListModelDiscoveryParamsGroupBy = "PROVIDER"
+	ListModelDiscoveryParamsGroupByFAMILY   ListModelDiscoveryParamsGroupBy = "FAMILY"
+	ListModelDiscoveryParamsGroupByPROVIDER ListModelDiscoveryParamsGroupBy = "PROVIDER"
 )
 
 // Valid indicates whether the value is a known member of the ListModelDiscoveryParamsGroupBy enum.
 func (e ListModelDiscoveryParamsGroupBy) Valid() bool {
 	switch e {
-	case FAMILY:
+	case ListModelDiscoveryParamsGroupByFAMILY:
 		return true
-	case PROVIDER:
+	case ListModelDiscoveryParamsGroupByPROVIDER:
 		return true
 	default:
 		return false
@@ -24261,19 +24279,28 @@ type ListModelCapabilitiesParams struct {
 
 // ListModelDiscoveryParams defines parameters for ListModelDiscovery.
 type ListModelDiscoveryParams struct {
-	Query                *Query                             `form:"query,omitempty" json:"query,omitempty"`
-	PageSize             *PageSize                          `form:"pageSize,omitempty" json:"pageSize,omitempty"`
-	PageToken            *PageToken                         `form:"pageToken,omitempty" json:"pageToken,omitempty"`
-	ProviderId           *string                            `form:"providerId,omitempty" json:"providerId,omitempty"`
-	Family               *string                            `form:"family,omitempty" json:"family,omitempty"`
-	MinimumContextTokens *int64                             `form:"minimumContextTokens,omitempty" json:"minimumContextTokens,omitempty"`
-	InputModality        *string                            `form:"inputModality,omitempty" json:"inputModality,omitempty"`
-	OutputModality       *string                            `form:"outputModality,omitempty" json:"outputModality,omitempty"`
-	Tools                *ListModelDiscoveryParamsTools     `form:"tools,omitempty" json:"tools,omitempty"`
-	Reasoning            *ListModelDiscoveryParamsReasoning `form:"reasoning,omitempty" json:"reasoning,omitempty"`
-	Cache                *ListModelDiscoveryParamsCache     `form:"cache,omitempty" json:"cache,omitempty"`
-	GroupBy              *ListModelDiscoveryParamsGroupBy   `form:"groupBy,omitempty" json:"groupBy,omitempty"`
+	Query      *Query     `form:"query,omitempty" json:"query,omitempty"`
+	PageSize   *PageSize  `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+	PageToken  *PageToken `form:"pageToken,omitempty" json:"pageToken,omitempty"`
+	ProviderId *string    `form:"providerId,omitempty" json:"providerId,omitempty"`
+
+	// ModelId Точная модель выбранного провайдера. Требует providerId.
+	ModelId *string `form:"modelId,omitempty" json:"modelId,omitempty"`
+
+	// SearchScope Для PROVIDER возвращается одна запись на провайдера. MODEL ищет по названию и коду модели. Без параметра поиск охватывает также провайдера и семейство.
+	SearchScope          *ListModelDiscoveryParamsSearchScope `form:"searchScope,omitempty" json:"searchScope,omitempty"`
+	Family               *string                              `form:"family,omitempty" json:"family,omitempty"`
+	MinimumContextTokens *int64                               `form:"minimumContextTokens,omitempty" json:"minimumContextTokens,omitempty"`
+	InputModality        *string                              `form:"inputModality,omitempty" json:"inputModality,omitempty"`
+	OutputModality       *string                              `form:"outputModality,omitempty" json:"outputModality,omitempty"`
+	Tools                *ListModelDiscoveryParamsTools       `form:"tools,omitempty" json:"tools,omitempty"`
+	Reasoning            *ListModelDiscoveryParamsReasoning   `form:"reasoning,omitempty" json:"reasoning,omitempty"`
+	Cache                *ListModelDiscoveryParamsCache       `form:"cache,omitempty" json:"cache,omitempty"`
+	GroupBy              *ListModelDiscoveryParamsGroupBy     `form:"groupBy,omitempty" json:"groupBy,omitempty"`
 }
+
+// ListModelDiscoveryParamsSearchScope defines parameters for ListModelDiscovery.
+type ListModelDiscoveryParamsSearchScope string
 
 // ListModelDiscoveryParamsTools defines parameters for ListModelDiscovery.
 type ListModelDiscoveryParamsTools string
@@ -45881,6 +45908,32 @@ func (siw *ServerInterfaceWrapper) ListModelDiscovery(w http.ResponseWriter, r *
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "providerId"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "providerId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "modelId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "modelId", r.URL.Query(), &params.ModelId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "modelId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "modelId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "searchScope" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "searchScope", r.URL.Query(), &params.SearchScope, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "searchScope"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "searchScope", Err: err})
 		}
 		return
 	}
