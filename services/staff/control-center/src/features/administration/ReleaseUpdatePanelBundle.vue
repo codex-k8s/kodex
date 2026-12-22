@@ -19,10 +19,9 @@ import {
 } from "./release-bundle";
 import ReleaseUpdatePanelInstallation from "./ReleaseUpdatePanelInstallation.vue";
 import ReleaseUpdatePanelEvidence from "./ReleaseUpdatePanelEvidence.vue";
-import { releaseBundleMessages } from "./release-bundle-messages";
 
 const props = defineProps<{ update: ReleaseUpdateStatus }>();
-const { t } = useI18n({ useScope: "local", messages: releaseBundleMessages });
+const { t } = useI18n();
 const id = useId();
 const files = useTemplateRef<HTMLInputElement>("files");
 const snapshotRevision = ref(0);
@@ -136,16 +135,19 @@ async function check() {
 
 <template>
   <details class="release-bundle" @toggle="toggle">
-    <summary>{{ t("title") }}</summary>
+    <summary>{{ t("administration.releaseUpdate.bundle.title") }}</summary>
     <div class="bundle-fields">
-      <p>{{ t("intro") }}</p>
+      <p>{{ t("administration.releaseUpdate.bundle.intro") }}</p>
       <p v-if="candidate">
-        {{ t("reportTag") }} <code dir="ltr">{{ candidate.tag }}</code>
+        {{ t("administration.releaseUpdate.bundle.reportTag") }}
+        <code dir="ltr">{{ candidate.tag }}</code>
       </p>
       <template v-else>
-        <p :id="id + '-tag'">{{ t("noReport") }}</p>
+        <p :id="id + '-tag'">
+          {{ t("administration.releaseUpdate.bundle.noReport") }}
+        </p>
         <label
-          >{{ t("manualTag") }}
+          >{{ t("administration.releaseUpdate.bundle.manualTag") }}
           <input
             v-model="manualTag"
             type="text"
@@ -158,7 +160,7 @@ async function check() {
         </label>
       </template>
       <label
-        >{{ t("source") }}
+        >{{ t("administration.releaseUpdate.bundle.source") }}
         <input
           v-model="source"
           type="text"
@@ -169,9 +171,11 @@ async function check() {
           :disabled="busy"
         />
       </label>
-      <small :id="id + '-source'">{{ t("sourceHint") }}</small>
+      <small :id="id + '-source'">{{
+        t("administration.releaseUpdate.bundle.sourceHint")
+      }}</small>
       <label
-        >{{ t("files") }}
+        >{{ t("administration.releaseUpdate.bundle.files") }}
         <input
           ref="files"
           type="file"
@@ -182,7 +186,9 @@ async function check() {
           @change="invalidate"
         />
       </label>
-      <small :id="id + '-files'">{{ t("filesHint") }}</small>
+      <small :id="id + '-files'">{{
+        t("administration.releaseUpdate.bundle.filesHint")
+      }}</small>
       <div class="bundle-actions">
         <button
           class="button button--primary"
@@ -190,16 +196,26 @@ async function check() {
           :disabled="busy"
           @click="check"
         >
-          {{ t("verify") }}
+          {{ t("administration.releaseUpdate.bundle.verify") }}
         </button>
         <button class="button" type="button" @click="reset">
-          {{ t(busy ? "cancel" : "clear") }}
+          {{
+            t(
+              busy
+                ? "administration.releaseUpdate.bundle.cancel"
+                : "administration.releaseUpdate.bundle.clear",
+            )
+          }}
         </button>
       </div>
-      <p v-if="changed" role="status">{{ t("changed") }}</p>
-      <p v-else-if="busy" role="status">{{ t("busy") }}</p>
+      <p v-if="changed" role="status">
+        {{ t("administration.releaseUpdate.bundle.changed") }}
+      </p>
+      <p v-else-if="busy" role="status">
+        {{ t("administration.releaseUpdate.bundle.busy") }}
+      </p>
       <p v-else-if="result && !result.ok" role="alert">
-        {{ t("errors." + result.reason) }}
+        {{ t("administration.releaseUpdate.bundle.errors." + result.reason) }}
       </p>
       <ReleaseUpdatePanelEvidence
         v-else-if="result?.ok"

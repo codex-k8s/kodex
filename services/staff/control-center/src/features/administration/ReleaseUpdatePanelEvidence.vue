@@ -5,13 +5,12 @@ import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.g
 import { schemaNames, type BundleCheck } from "./release-bundle";
 import ReleaseUpdatePanelImages from "./ReleaseUpdatePanelImages.vue";
 import { components } from "./release-bundle-policy";
-import { releaseBundleMessages } from "./release-bundle-messages";
 
 const props = defineProps<{
   result: Extract<BundleCheck, { ok: true }>;
   reportStatus?: ReleaseUpdateStatus["status"];
 }>();
-const { t } = useI18n({ useScope: "local", messages: releaseBundleMessages });
+const { t } = useI18n();
 
 // Три строки в формате sha256sum. Имена фиксированы и не берутся из ввода.
 const checksums = computed(() =>
@@ -25,37 +24,41 @@ const checksums = computed(() =>
 <template>
   <section class="bundle-evidence">
     <strong role="status">{{
-      t(reportStatus ? "matched" : "standalone")
+      t(
+        reportStatus
+          ? "administration.releaseUpdate.bundle.matched"
+          : "administration.releaseUpdate.bundle.standalone",
+      )
     }}</strong>
     <dl>
-      <dt>{{ t("tag") }}</dt>
+      <dt>{{ t("administration.releaseUpdate.bundle.tag") }}</dt>
       <dd>
         <code dir="ltr">{{ result.manifest.tag }}</code>
       </dd>
-      <dt>{{ t("source") }}</dt>
+      <dt>{{ t("administration.releaseUpdate.bundle.source") }}</dt>
       <dd>
         <code dir="ltr">{{ result.manifest.sourceSHA }}</code>
       </dd>
-      <dt>{{ t("profile") }}</dt>
+      <dt>{{ t("administration.releaseUpdate.bundle.profile") }}</dt>
       <dd>{{ result.manifest.profile }}</dd>
-      <dt>{{ t("images") }}</dt>
+      <dt>{{ t("administration.releaseUpdate.bundle.images") }}</dt>
       <dd>{{ components.length }}</dd>
-      <dt>{{ t("schemas") }}</dt>
+      <dt>{{ t("administration.releaseUpdate.bundle.schemas") }}</dt>
       <dd>
         <div v-for="name in schemaNames" :key="name" dir="ltr">
           {{ name }} {{ result.manifest.schemaHeads[name] }}
         </div>
       </dd>
-      <dt>{{ t("checksums") }}</dt>
+      <dt>{{ t("administration.releaseUpdate.bundle.checksums") }}</dt>
       <dd>
         <pre dir="ltr">{{ checksums }}</pre>
       </dd>
     </dl>
     <ReleaseUpdatePanelImages :release="result" />
     <p v-if="reportStatus && reportStatus !== 'SAME_SCHEMA_CANDIDATE'">
-      {{ t("blocked") }}
+      {{ t("administration.releaseUpdate.bundle.blocked") }}
     </p>
-    <p>{{ t("next") }}</p>
+    <p>{{ t("administration.releaseUpdate.bundle.next") }}</p>
   </section>
 </template>
 <style scoped>

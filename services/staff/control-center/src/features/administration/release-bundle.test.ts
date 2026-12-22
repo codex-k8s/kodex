@@ -5,6 +5,7 @@ import {
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
+import { i18n } from "@/app/i18n";
 import ReleaseUpdatePanelImages from "./ReleaseUpdatePanelImages.vue";
 import ReleaseUpdatePanelHandoff from "./ReleaseUpdatePanelHandoff.vue";
 import {
@@ -35,6 +36,16 @@ import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { reportCandidate, verifyReleaseBundle } from "./release-bundle";
 import { publisher, components } from "./release-bundle-policy";
+
+vi.mock("@/shared/locale", () => ({ currentLocale: () => "ru" }));
+
+function panelI18n(locale: "ru" | "en") {
+  return createI18n({
+    legacy: false,
+    locale,
+    messages: { [locale]: i18n.global.getLocaleMessage(locale) },
+  });
+}
 
 const release = resolve("../../../tools/release");
 const cli = join(release, "check-update.mjs");
@@ -272,7 +283,7 @@ describe("проверка комплекта релиза", () => {
         render: () =>
           h(ReleaseUpdatePanelEvidence, { result, reportStatus: status }),
       });
-      app.use(createI18n({ legacy: false, locale }));
+      app.use(panelI18n(locale));
       const html = await renderToString(app);
       expect(html).toContain(result.manifest.tag);
       expect(html).toContain(result.manifest.sourceSHA);
@@ -572,7 +583,7 @@ describe("сверка со снимком установки и квитанц�
               report: request.report,
             }),
         });
-        app.use(createI18n({ legacy: false, locale }));
+        app.use(panelI18n(locale));
         const html = await renderToString(app);
         expect(html).toContain("installation-release.json");
         expect(html).toContain(
@@ -610,7 +621,7 @@ describe("сверка со снимком установки и квитанц�
             result,
           }),
       });
-      app.use(createI18n({ legacy: false, locale }));
+      app.use(panelI18n(locale));
       const html = await renderToString(app);
       expect(html).toContain(request.bundle.manifest.tag);
       expect(html).toContain(receipt.currentTag);
@@ -902,7 +913,7 @@ describe("сравнение подписанных выпусков и файл
             previous: verified,
           }),
       });
-      app.use(createI18n({ legacy: false, locale }));
+      app.use(panelI18n(locale));
       const html = await renderToString(app);
       expect(html).toContain(
         locale === "ru"
@@ -987,7 +998,7 @@ describe("сравнение подписанных выпусков и файл
             release: input.candidate,
           }),
       });
-      app.use(createI18n({ legacy: false, locale: "ru" }));
+      app.use(panelI18n("ru"));
       const html = await renderToString(app);
       expect(html).toContain("Сравнить образы с предыдущим выпуском");
       expect(html).toContain(input.snapshot.tag);

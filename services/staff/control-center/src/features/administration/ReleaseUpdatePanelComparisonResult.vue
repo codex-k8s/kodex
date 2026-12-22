@@ -7,25 +7,25 @@ import type {
   InstallationCheck,
   VerifiedBundle,
 } from "./ReleaseUpdatePanelComparison";
-import { installationMessages } from "./ReleaseUpdatePanelMessages";
 
 const props = defineProps<{
   result: Extract<InstallationCheck, { ok: true }>;
   bundle?: VerifiedBundle;
   report?: ReleaseUpdateStatus;
 }>();
-const { t } = useI18n({ useScope: "local", messages: installationMessages });
+const { t } = useI18n();
 const comparison = computed(() => {
   const { snapshot } = props.result;
   const release = props.bundle?.manifest;
   return [
     {
-      label: t("tag"),
-      installed: snapshot.tag ?? t("unknown"),
+      label: t("administration.releaseUpdate.installation.tag"),
+      installed:
+        snapshot.tag ?? t("administration.releaseUpdate.installation.unknown"),
       candidate: release?.tag,
     },
     {
-      label: t("profile"),
+      label: t("administration.releaseUpdate.installation.profile"),
       installed: snapshot.profile,
       candidate: release?.profile,
     },
@@ -39,14 +39,24 @@ const comparison = computed(() => {
 </script>
 <template>
   <strong role="status">{{
-    t(result.outcome ? "outcome." + result.outcome : "loaded")
+    t(
+      result.outcome
+        ? "administration.releaseUpdate.installation.outcome." + result.outcome
+        : "administration.releaseUpdate.installation.loaded",
+    )
   }}</strong>
-  <table :aria-label="t('table')">
+  <table :aria-label="t('administration.releaseUpdate.installation.table')">
     <thead>
       <tr>
-        <th scope="col">{{ t("label") }}</th>
-        <th scope="col">{{ t("snapshot") }}</th>
-        <th v-if="bundle" scope="col">{{ t("release") }}</th>
+        <th scope="col">
+          {{ t("administration.releaseUpdate.installation.label") }}
+        </th>
+        <th scope="col">
+          {{ t("administration.releaseUpdate.installation.snapshot") }}
+        </th>
+        <th v-if="bundle" scope="col">
+          {{ t("administration.releaseUpdate.installation.release") }}
+        </th>
       </tr>
     </thead>
     <tbody>
@@ -63,20 +73,35 @@ const comparison = computed(() => {
     </tbody>
   </table>
   <p>
-    {{ t("sha") }} <code dir="ltr">{{ result.snapshotSHA256 }}</code>
+    {{ t("administration.releaseUpdate.installation.sha") }}
+    <code dir="ltr">{{ result.snapshotSHA256 }}</code>
   </p>
-  <p v-if="result.matched">{{ t("matched") }}</p>
+  <p v-if="result.matched">
+    {{ t("administration.releaseUpdate.installation.matched") }}
+  </p>
   <p v-if="result.stagedAt">
-    {{ t("staged", { time: result.stagedAt }) }}
+    {{
+      t("administration.releaseUpdate.installation.staged", {
+        time: result.stagedAt,
+      })
+    }}
   </p>
-  <p>{{ t(report ? "report" : "local") }}</p>
+  <p>
+    {{
+      t(
+        report
+          ? "administration.releaseUpdate.installation.report"
+          : "administration.releaseUpdate.installation.local",
+      )
+    }}
+  </p>
   <small v-if="bundle">{{
     t(
       result.stagedAt
-        ? "next"
+        ? "administration.releaseUpdate.installation.next"
         : result.outcome === "SAME_SCHEMA_CANDIDATE"
-          ? "prepare"
-          : "stop",
+          ? "administration.releaseUpdate.installation.prepare"
+          : "administration.releaseUpdate.installation.stop",
     )
   }}</small>
 </template>

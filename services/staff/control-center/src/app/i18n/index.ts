@@ -1,3 +1,7 @@
+import { releaseBundleMessages } from "@/features/administration/release-bundle-messages";
+import { handoffMessages } from "@/features/administration/ReleaseUpdatePanelHandoffMessages";
+import { installationMessages } from "@/features/administration/ReleaseUpdatePanelMessages";
+import { reconnectMessages } from "@/features/administration/release-reconnect-messages";
 import { podStartupMessages } from "@/features/runtime/pod-startup-messages";
 import { launchImageMessages } from "@/features/new-run/launch-image-messages";
 import { packageFileMessages } from "@/features/managed-configurations/package-file-messages";
@@ -5391,6 +5395,10 @@ const ru = {
     },
     releaseUpdate: {
       title: "Обновления",
+      bundle: releaseBundleMessages.ru,
+      handoff: handoffMessages.ru,
+      installation: installationMessages.ru,
+      reconnect: reconnectMessages.ru,
       channel: "Канал",
       channels: { stable: "Стабильный", rc: "С релиз-кандидатами" },
       current: "Установленная версия",
@@ -11797,6 +11805,10 @@ const en = {
     },
     releaseUpdate: {
       title: "Updates",
+      bundle: releaseBundleMessages.en,
+      handoff: handoffMessages.en,
+      installation: installationMessages.en,
+      reconnect: reconnectMessages.en,
       channel: "Channel",
       channels: { stable: "Stable", rc: "Including release candidates" },
       current: "Installed version",

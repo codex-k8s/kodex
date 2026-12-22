@@ -10,7 +10,6 @@ import {
   type VerifiedBundle,
   type Channel,
 } from "./ReleaseUpdatePanelComparison";
-import { installationMessages } from "./ReleaseUpdatePanelMessages";
 
 const props = defineProps<{
   bundle?: VerifiedBundle;
@@ -18,7 +17,7 @@ const props = defineProps<{
   lifetime?: AbortSignal;
 }>();
 const emit = defineEmits<{ selected: [present: boolean] }>();
-const { t } = useI18n({ useScope: "local", messages: installationMessages });
+const { t } = useI18n();
 const id = useId();
 const snapshot = useTemplateRef<HTMLInputElement>("snapshot");
 const receipt = useTemplateRef<HTMLInputElement>("receipt");
@@ -106,11 +105,15 @@ async function inspect() {
 </script>
 <template>
   <details class="installation-check" @toggle="toggle">
-    <summary>{{ t("title") }}</summary>
+    <summary>
+      {{ t("administration.releaseUpdate.installation.title") }}
+    </summary>
     <div class="inputs">
-      <small :id="id + '-help'">{{ t("help") }}</small>
+      <small :id="id + '-help'">{{
+        t("administration.releaseUpdate.installation.help")
+      }}</small>
       <label
-        >{{ t("snapshot") }}
+        >{{ t("administration.releaseUpdate.installation.snapshot") }}
         <input
           ref="snapshot"
           type="file"
@@ -121,7 +124,7 @@ async function inspect() {
         />
       </label>
       <label
-        >{{ t("expected") }}
+        >{{ t("administration.releaseUpdate.installation.expected") }}
         <input
           v-model="expectedSHA256"
           type="text"
@@ -132,30 +135,40 @@ async function inspect() {
           :disabled="busy"
         />
       </label>
-      <small :id="id + '-expected'">{{ t("expectedHint") }}</small>
+      <small :id="id + '-expected'">{{
+        t("administration.releaseUpdate.installation.expectedHint")
+      }}</small>
       <template v-if="bundle">
         <label
-          >{{ t("channel") }}
+          >{{ t("administration.releaseUpdate.installation.channel") }}
           <select v-model="channel" :disabled="busy || !!report">
-            <option value="stable">{{ t("stable") }}</option>
-            <option value="rc">{{ t("rc") }}</option>
+            <option value="stable">
+              {{ t("administration.releaseUpdate.installation.stable") }}
+            </option>
+            <option value="rc">
+              {{ t("administration.releaseUpdate.installation.rc") }}
+            </option>
           </select>
         </label>
         <label class="choice"
           ><input type="checkbox" v-model="exact" :disabled="busy" />{{
-            t("exact")
+            t("administration.releaseUpdate.installation.exact")
           }}</label
         >
-        <small v-if="exact">{{ t("exactHint") }}</small>
+        <small v-if="exact">{{
+          t("administration.releaseUpdate.installation.exactHint")
+        }}</small>
         <label class="choice"
           ><input type="checkbox" v-model="staged" :disabled="busy" />{{
-            t("stage")
+            t("administration.releaseUpdate.installation.stage")
           }}</label
         >
         <template v-if="staged">
-          <small :id="id + '-hint'">{{ t("stageHint") }}</small>
+          <small :id="id + '-hint'">{{
+            t("administration.releaseUpdate.installation.stageHint")
+          }}</small>
           <label
-            >{{ t("stageFile") }}
+            >{{ t("administration.releaseUpdate.installation.stageFile") }}
             <input
               ref="receipt"
               type="file"
@@ -166,7 +179,7 @@ async function inspect() {
             />
           </label>
           <label
-            >{{ t("receiptDigest") }}
+            >{{ t("administration.releaseUpdate.installation.receiptDigest") }}
             <input
               v-model="receiptSHA256"
               type="text"
@@ -177,7 +190,7 @@ async function inspect() {
             />
           </label>
           <label
-            >{{ t("lockDigest") }}
+            >{{ t("administration.releaseUpdate.installation.lockDigest") }}
             <input
               v-model="lockSHA256"
               type="text"
@@ -191,15 +204,31 @@ async function inspect() {
       </template>
       <div class="actions">
         <button type="button" class="button" :disabled="busy" @click="inspect">
-          {{ t(bundle ? "compare" : "inspect") }}
+          {{
+            t(
+              bundle
+                ? "administration.releaseUpdate.installation.compare"
+                : "administration.releaseUpdate.installation.inspect",
+            )
+          }}
         </button>
         <button type="button" class="button" @click="reset">
-          {{ t(busy ? "cancel" : "clear") }}
+          {{
+            t(
+              busy
+                ? "administration.releaseUpdate.installation.cancel"
+                : "administration.releaseUpdate.installation.clear",
+            )
+          }}
         </button>
       </div>
-      <p v-if="busy" role="status">{{ t("working") }}</p>
+      <p v-if="busy" role="status">
+        {{ t("administration.releaseUpdate.installation.working") }}
+      </p>
       <p v-else-if="result && !result.ok" role="alert">
-        {{ t("errors." + result.reason) }}
+        {{
+          t("administration.releaseUpdate.installation.errors." + result.reason)
+        }}
       </p>
       <template v-else-if="result?.ok">
         <ReleaseUpdatePanelComparisonResult

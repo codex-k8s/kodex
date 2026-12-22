@@ -8,7 +8,6 @@ import {
   type InspectedSnapshot,
   type PreviousCheck,
 } from "./ReleaseUpdatePanelHandoff";
-import { handoffMessages } from "./ReleaseUpdatePanelHandoffMessages";
 import ReleaseUpdatePanelImages from "./ReleaseUpdatePanelImages.vue";
 
 const props = defineProps<{
@@ -16,7 +15,7 @@ const props = defineProps<{
   checked: InspectedSnapshot;
   lifetime?: AbortSignal;
 }>();
-const { t } = useI18n({ useScope: "local", messages: handoffMessages });
+const { t } = useI18n();
 const id = useId();
 const previousFiles = useTemplateRef<HTMLInputElement>("previousFiles");
 const outputFile = useTemplateRef<HTMLInputElement>("outputFile");
@@ -97,15 +96,21 @@ async function inspectOutput() {
 }
 </script>
 <template>
-  <small v-if="!checked.snapshot.tag">{{ t("needTag") }}</small>
+  <small v-if="!checked.snapshot.tag">{{
+    t("administration.releaseUpdate.handoff.needTag")
+  }}</small>
   <details v-else class="release-previous" @toggle="close($event, 'previous')">
-    <summary>{{ t("previousTitle") }}</summary>
+    <summary>
+      {{ t("administration.releaseUpdate.handoff.previousTitle") }}
+    </summary>
     <div class="fields">
       <small :id="id + '-previous'">{{
-        t("previousHint", { tag: checked.snapshot.tag })
+        t("administration.releaseUpdate.handoff.previousHint", {
+          tag: checked.snapshot.tag,
+        })
       }}</small>
       <label
-        >{{ t("previousSource")
+        >{{ t("administration.releaseUpdate.handoff.previousSource")
         }}<input
           v-model="source"
           type="text"
@@ -116,7 +121,7 @@ async function inspectOutput() {
           :aria-describedby="id + '-previous'"
       /></label>
       <label
-        >{{ t("previousLock")
+        >{{ t("administration.releaseUpdate.handoff.previousLock")
         }}<input
           v-model="lockSHA256"
           type="text"
@@ -127,7 +132,7 @@ async function inspectOutput() {
           :aria-describedby="id + '-previous'"
       /></label>
       <label
-        >{{ t("previousFiles")
+        >{{ t("administration.releaseUpdate.handoff.previousFiles")
         }}<input
           ref="previousFiles"
           type="file"
@@ -144,18 +149,30 @@ async function inspectOutput() {
           :disabled="!!busy"
           @click="compare"
         >
-          {{ t("previousButton") }}
+          {{ t("administration.releaseUpdate.handoff.previousButton") }}
         </button>
         <button type="button" class="button" @click="reset('previous')">
-          {{ t(busy === "previous" ? "cancel" : "clear") }}
+          {{
+            t(
+              busy === "administration.releaseUpdate.handoff.previous"
+                ? "administration.releaseUpdate.handoff.cancel"
+                : "administration.releaseUpdate.handoff.clear",
+            )
+          }}
         </button>
       </div>
-      <p v-if="busy === 'previous'" role="status">{{ t("busy") }}</p>
+      <p v-if="busy === 'previous'" role="status">
+        {{ t("administration.releaseUpdate.handoff.busy") }}
+      </p>
       <p v-else-if="previous && !previous.ok" role="alert">
-        {{ t("errors." + previous.reason) }}
+        {{
+          t("administration.releaseUpdate.handoff.errors." + previous.reason)
+        }}
       </p>
       <template v-else-if="previous?.ok">
-        <p role="status">{{ t("previousDone") }}</p>
+        <p role="status">
+          {{ t("administration.releaseUpdate.handoff.previousDone") }}
+        </p>
         <ReleaseUpdatePanelImages :previous="previous" :release="release" />
       </template>
     </div>
@@ -165,11 +182,15 @@ async function inspectOutput() {
     class="release-output"
     @toggle="close($event, 'output')"
   >
-    <summary>{{ t("outputTitle") }}</summary>
+    <summary>
+      {{ t("administration.releaseUpdate.handoff.outputTitle") }}
+    </summary>
     <div class="fields">
-      <small :id="id + '-output'">{{ t("outputHint") }}</small>
+      <small :id="id + '-output'">{{
+        t("administration.releaseUpdate.handoff.outputHint")
+      }}</small>
       <label
-        >{{ t("outputFile")
+        >{{ t("administration.releaseUpdate.handoff.outputFile")
         }}<input
           ref="outputFile"
           type="file"
@@ -184,18 +205,30 @@ async function inspectOutput() {
           :disabled="!!busy"
           @click="inspectOutput"
         >
-          {{ t("outputButton") }}
+          {{ t("administration.releaseUpdate.handoff.outputButton") }}
         </button>
         <button type="button" class="button" @click="reset('output')">
-          {{ t(busy === "output" ? "cancel" : "clear") }}
+          {{
+            t(
+              busy === "administration.releaseUpdate.handoff.output"
+                ? "administration.releaseUpdate.handoff.cancel"
+                : "administration.releaseUpdate.handoff.clear",
+            )
+          }}
         </button>
       </div>
-      <p v-if="busy === 'output'" role="status">{{ t("busy") }}</p>
+      <p v-if="busy === 'output'" role="status">
+        {{ t("administration.releaseUpdate.handoff.busy") }}
+      </p>
       <template v-else-if="output === 'matched'">
-        <p role="status">{{ t("outputDone") }}</p>
+        <p role="status">
+          {{ t("administration.releaseUpdate.handoff.outputDone") }}
+        </p>
         <code dir="ltr">{{ release.manifest.releaseLockSHA256 }}</code>
       </template>
-      <p v-else-if="output" role="alert">{{ t("errors." + output) }}</p>
+      <p v-else-if="output" role="alert">
+        {{ t("administration.releaseUpdate.handoff.errors." + output) }}
+      </p>
     </div>
   </details>
 </template>

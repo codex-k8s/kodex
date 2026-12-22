@@ -3,13 +3,12 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { VerifiedBundle } from "./ReleaseUpdatePanelComparison";
 import { compareImages } from "./ReleaseUpdatePanelHandoff";
-import { handoffMessages } from "./ReleaseUpdatePanelHandoffMessages";
 
 const props = defineProps<{
   release: VerifiedBundle;
   previous?: VerifiedBundle;
 }>();
-const { t } = useI18n({ useScope: "local", messages: handoffMessages });
+const { t } = useI18n();
 const includeAll = ref(false);
 const rows = computed(() =>
   compareImages(props.release.images, props.previous?.images),
@@ -24,14 +23,21 @@ const visible = computed(() => (includeAll.value ? rows.value : changed.value));
     <summary>
       {{
         previous
-          ? t("changes", { count: changed.length, total: rows.length })
-          : t("list", { total: rows.length })
+          ? t("administration.releaseUpdate.handoff.changes", {
+              count: changed.length,
+              total: rows.length,
+            })
+          : t("administration.releaseUpdate.handoff.list", {
+              total: rows.length,
+            })
       }}
     </summary>
     <template v-if="previous">
-      <small>{{ t("compareHint") }}</small>
+      <small>{{ t("administration.releaseUpdate.handoff.compareHint") }}</small>
       <label v-if="changed.length && changed.length !== rows.length">
-        <input type="checkbox" v-model="includeAll" />{{ t("all") }}
+        <input type="checkbox" v-model="includeAll" />{{
+          t("administration.releaseUpdate.handoff.all")
+        }}
       </label>
     </template>
     <details
@@ -40,7 +46,9 @@ const visible = computed(() => (includeAll.value ? rows.value : changed.value));
     >
       <summary>
         <code dir="ltr">{{ row.release.component }}</code>
-        <span v-if="previous">{{ t(row.change) }}</span>
+        <span v-if="previous">{{
+          t("administration.releaseUpdate.handoff." + row.change)
+        }}</span>
       </summary>
       <dl>
         <template
@@ -48,16 +56,24 @@ const visible = computed(() => (includeAll.value ? rows.value : changed.value));
           :key="index"
         >
           <template v-if="image">
-            <dt>{{ t(index === 0 ? "before" : "after") }}</dt>
+            <dt>
+              {{
+                t(
+                  index === 0
+                    ? "administration.releaseUpdate.handoff.before"
+                    : "administration.releaseUpdate.handoff.after",
+                )
+              }}
+            </dt>
             <dd>
               <code dir="ltr">{{ image.pullRef }}</code>
             </dd>
             <template v-if="image.payloadSHA256">
-              <dt>{{ t("payload") }}</dt>
+              <dt>{{ t("administration.releaseUpdate.handoff.payload") }}</dt>
               <dd>
                 <code dir="ltr">{{ image.payloadSHA256 }}</code>
               </dd>
-              <dt>{{ t("source") }}</dt>
+              <dt>{{ t("administration.releaseUpdate.handoff.source") }}</dt>
               <dd>
                 <code dir="ltr">{{ image.sourceSHA256 }}</code>
               </dd>
