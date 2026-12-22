@@ -71,7 +71,7 @@ export function reportCandidate(report: ReleaseUpdateStatus, now = Date.now()) {
   if (checked <= now && now <= expires) return { tag: candidateTag, expires };
 }
 
-function validHeads(value: unknown): value is SchemaHeads {
+export function validHeads(value: unknown): value is SchemaHeads {
   return (
     isRecord(value) &&
     hasExactKeys(value, schemaNames) &&
@@ -84,7 +84,10 @@ function validHeads(value: unknown): value is SchemaHeads {
   );
 }
 
-function decode(bytes: ArrayBuffer, format: "manifest" | "lock"): unknown {
+export function decodeReleaseJSON(
+  bytes: ArrayBuffer,
+  format: "manifest" | "lock" | "snapshot" | "receipt",
+): unknown {
   try {
     const text = new TextDecoder("utf-8", {
       fatal: true,
@@ -92,12 +95,14 @@ function decode(bytes: ArrayBuffer, format: "manifest" | "lock"): unknown {
     }).decode(bytes);
     const parsed: unknown = JSON.parse(text);
     const encoded = JSON.stringify(parsed);
-    if (format === "manifest") {
+    if (format === "receipt") {
+      if (text !== encoded + "\n") return;
+    } else if (format === "manifest") {
       if (text !== encoded && text !== encoded + "\n") return;
     } else {
       // Как при подготовке выпуска в check-update.mjs, исключаем повторные
-      // ключи lock и допускаем отступы только вне строк. Хеш уже проверен
-      // по исходным байтам до каких-либо преобразований.
+      // ключи и допускаем отступы только вне строк. Для хешей используются
+      // исходные байты, без преобразований.
       const compact = text.replace(/"(?:[^"\\]|\\.)*"|[ \t\r\n]+/gu, (part) =>
         part.startsWith('"') ? part : "",
       );
@@ -143,7 +148,7 @@ function lockMatches(lock: unknown, manifest: Manifest): boolean {
     validImageLock(lock, manifest.sourceSHA)
   );
 }
-async function sha256(bytes: ArrayBuffer) {
+export async function sha256(bytes: ArrayBuffer) {
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(hash), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -213,13 +218,13 @@ export async function verifyReleaseBundle(
       return { ok: false, reason: "signature" };
 
     // Разбор только после проверки подписи и хеша соответствующих байтов.
-    const manifest = decode(manifestBytes, "manifest");
+    const manifest = decodeReleaseJSON(manifestBytes, "manifest");
     if (!validManifest(manifest)) return { ok: false, reason: "manifest" };
     if (manifest.tag !== tag || manifest.sourceSHA !== sourceSHA)
       return { ok: false, reason: "mismatch" };
     if ((await sha256(lockBytes)) !== manifest.releaseLockSHA256)
       return { ok: false, reason: "digest" };
-    if (!lockMatches(decode(lockBytes, "lock"), manifest))
+    if (!lockMatches(decodeReleaseJSON(lockBytes, "lock"), manifest))
       return { ok: false, reason: "lock" };
     return {
       ok: true,

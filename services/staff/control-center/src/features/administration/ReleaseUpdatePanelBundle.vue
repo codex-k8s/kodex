@@ -3,6 +3,7 @@ import {
   onMounted,
   onBeforeUnmount,
   ref,
+  shallowRef,
   watch,
   useId,
   useTemplateRef,
@@ -16,6 +17,7 @@ import {
   verifyReleaseBundle,
   type BundleCheck,
 } from "./release-bundle";
+import ReleaseUpdatePanelInstallation from "./ReleaseUpdatePanelInstallation.vue";
 import ReleaseUpdatePanelEvidence from "./ReleaseUpdatePanelEvidence.vue";
 import { releaseBundleMessages } from "./release-bundle-messages";
 
@@ -23,6 +25,8 @@ const props = defineProps<{ update: ReleaseUpdateStatus }>();
 const { t } = useI18n({ useScope: "local", messages: releaseBundleMessages });
 const id = useId();
 const files = useTemplateRef<HTMLInputElement>("files");
+const snapshotRevision = ref(0);
+const snapshotSelected = ref(false);
 const manualTag = ref("");
 const source = ref("");
 const candidate = ref(reportCandidate(props.update));
@@ -31,7 +35,7 @@ const result = ref<BundleCheck>();
 const changed = ref(false);
 let generation = 0;
 let expiry: number | undefined;
-let lifetime: AbortSignal | undefined;
+const lifetime = shallowRef<AbortSignal>();
 
 function invalidate() {
   generation++;
@@ -40,13 +44,20 @@ function invalidate() {
   changed.value = false;
 }
 function reset() {
+  snapshotRevision.value++;
+  snapshotSelected.value = false;
   manualTag.value = "";
   source.value = "";
   if (files.value) files.value.value = "";
   invalidate();
 }
+function snapshotChanged(present: boolean) {
+  snapshotSelected.value = present;
+  if (present) changed.value = false;
+}
 function refreshReport() {
   const hadInput = Boolean(
+    snapshotSelected.value ||
     manualTag.value ||
     source.value ||
     files.value?.files?.length ||
@@ -63,9 +74,9 @@ function refreshReport() {
     );
 }
 function bindLifetime() {
-  lifetime?.removeEventListener("abort", reset);
-  lifetime = ownerRequestSignal();
-  lifetime.addEventListener("abort", reset, { once: true });
+  lifetime.value?.removeEventListener("abort", reset);
+  lifetime.value = ownerRequestSignal();
+  lifetime.value.addEventListener("abort", reset, { once: true });
 }
 onMounted(() => {
   bindLifetime();
@@ -74,7 +85,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   window.clearTimeout(expiry);
-  lifetime?.removeEventListener("abort", reset);
+  lifetime.value?.removeEventListener("abort", reset);
   window.removeEventListener(documentRequestsResumed, bindLifetime);
   reset();
 });
@@ -99,7 +110,7 @@ function toggle(event: Event) {
     reset();
 }
 async function check() {
-  if (busy.value || lifetime?.aborted) return;
+  if (busy.value || lifetime.value?.aborted) return;
   if (candidate.value?.tag !== reportCandidate(props.update)?.tag) {
     refreshReport();
     return;
@@ -194,6 +205,13 @@ async function check() {
         v-else-if="result?.ok"
         :result="result"
         :report-status="candidate ? update.status : undefined"
+      />
+      <ReleaseUpdatePanelInstallation
+        :key="snapshotRevision"
+        :bundle="result?.ok ? result : undefined"
+        :report="candidate ? update : undefined"
+        :lifetime="lifetime"
+        @selected="snapshotChanged"
       />
     </div>
   </details>

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type {
   BootstrapState,
@@ -15,6 +16,8 @@ import {
 const sourceSHA = "a".repeat(40);
 const marker = "synthetic-local-bundle-only";
 const tag = "v1.2.3";
+// Метка локального файла в этом тесте не зависит от версии миграции поставки.
+const syntheticHead = 20000101000100;
 const files = [
   {
     name: "release-manifest.json",
@@ -90,7 +93,10 @@ async function install(page: Page, allowed = true) {
     if (
       data.includes(marker) ||
       data.includes(sourceSHA) ||
-      data.includes("release-manifest.json")
+      data.includes("release-manifest.json") ||
+      data.includes("installation-release.json") ||
+      data.includes(String(syntheticHead)) ||
+      data.includes("e".repeat(64))
     )
       failures.push("Unexpected release data");
   }
@@ -241,6 +247,38 @@ test("нет проверки и подписки без права управл
   expect(failures).toEqual([]);
 });
 
+// WebKit может выдать другой объект File при повторном обращении к FileList.
+// Задерживаем только первое чтение синтетического файла до действия пользователя.
+async function delayRead(page: Page, name: string, fail: boolean) {
+  await page.evaluate(
+    ({ name, fail }) => {
+      let firstRead = true;
+      File.prototype.arrayBuffer = function (this: File) {
+        if (!firstRead || this.name !== name)
+          return Blob.prototype.arrayBuffer.call(this);
+        firstRead = false;
+        return new Promise<ArrayBuffer>((resolve, reject) => {
+          window.addEventListener(
+            "release-test-read",
+            () => {
+              if (fail) reject(new Error("Late file failure"));
+              else resolve(Blob.prototype.arrayBuffer.call(this));
+            },
+            { once: true },
+          );
+        });
+      };
+    },
+    { name, fail },
+  );
+}
+async function completeRead(page: Page) {
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event("release-test-read"));
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+  });
+}
+
 test("отмена исключает возврат запоздалой ошибки и разрешает повторную проверку", async ({
   page,
 }) => {
@@ -248,28 +286,12 @@ test("отмена исключает возврат запоздалой оши
   await page.goto("/administration");
   await expect.poll(watching).toBe(true);
   const panel = page.locator(".release-bundle");
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   const sha = panel.getByLabel("Коммит тега");
   const selection = panel.getByLabel("Три файла релиза");
   await sha.fill(sourceSHA);
   await selection.setInputFiles(files);
-  // Задерживаем чтение одного синтетического файла до действия пользователя.
-  await page.evaluate(() => {
-    // WebKit может выдать другой объект File при повторном обращении к FileList.
-    let firstRead = true;
-    File.prototype.arrayBuffer = function (this: File) {
-      if (!firstRead || this.name !== "release-manifest.json")
-        return Blob.prototype.arrayBuffer.call(this);
-      firstRead = false;
-      return new Promise<ArrayBuffer>((_, reject) => {
-        window.addEventListener(
-          "release-test-read",
-          () => reject(new Error("Late file failure")),
-          { once: true },
-        );
-      });
-    };
-  });
+  await delayRead(page, "release-manifest.json", true);
   const button = panel.getByRole("button", {
     name: "Проверить подпись и файлы",
   });
@@ -278,10 +300,7 @@ test("отмена исключает возврат запоздалой оши
   const cancel = panel.getByRole("button", { name: "Отменить" });
   await expect(cancel).toBeVisible();
   await cancel.click();
-  await page.evaluate(async () => {
-    window.dispatchEvent(new Event("release-test-read"));
-    await new Promise((resolve) => window.setTimeout(resolve, 0));
-  });
+  await completeRead(page);
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(sha).toHaveValue("");
   await expect(selection).toHaveValue("");
@@ -291,8 +310,107 @@ test("отмена исключает возврат запоздалой оши
   await expect(panel.getByRole("alert")).toContainText(
     "Подпись издателя не подтверждена",
   );
-  await panel.locator("summary").click();
+  await panel.locator(":scope > summary").click();
   await expect(selection).toHaveValue("");
   await expect(sha).toHaveValue("");
+  expect(failures).toEqual([]);
+});
+
+test("снимок установки читается локально и перестаёт действовать при смене отчёта", async ({
+  page,
+}) => {
+  const { failures, send, watching } = await install(page);
+  await page.goto("/administration");
+  await expect.poll(watching).toBe(true);
+  const panel = page.locator(".release-bundle");
+  await panel.getByText("Проверить файлы релиза", { exact: true }).click();
+  const comparison = panel.locator(".installation-check");
+  const open = comparison.locator("summary");
+  await open.click();
+  const input = comparison.getByLabel("Снимок установки", { exact: true });
+  const read = comparison.getByRole("button", { name: "Прочитать снимок" });
+  const table = comparison.getByRole("table");
+  const error = comparison.getByRole("alert");
+  const file = (current: string | null) => ({
+    name: "installation-release.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify(
+        {
+          profile: "web-only",
+          tag: current,
+          schemaHeads: {
+            "control-plane": syntheticHead,
+            "internal-rpc-authority": 11,
+            "email-bridge": 3,
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+    ),
+  });
+  await read.click();
+  await expect(error).toContainText("Проверьте имя и формат");
+  await input.setInputFiles(file("v1.2.1"));
+  await read.click();
+  await expect(error).toContainText("расходятся с отчётом");
+  const installed = file("v1.2.2");
+  await input.setInputFiles(installed);
+  const expected = comparison.getByLabel("Ожидаемый SHA-256 снимка");
+  await expected.fill("e".repeat(64));
+  await read.click();
+  await expect(error).toContainText("отличается от ожидаемого");
+  await expect(table).toHaveCount(0);
+  await expected.fill(
+    createHash("sha256").update(installed.buffer).digest("hex"),
+  );
+  await read.click();
+  await expect(comparison).toContainText("SHA-256 снимка совпал");
+  await expect(table).toContainText("v1.2.2");
+  await expect(table).toContainText(String(syntheticHead));
+  await expect(comparison.locator("code")).toHaveText(
+    createHash("sha256").update(installed.buffer).digest("hex"),
+  );
+  await expect(comparison.getByRole("status")).toContainText(
+    "Прочитан локальный снимок",
+  );
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect
+    .poll(() =>
+      comparison.evaluate(
+        (element) => element.scrollWidth - element.clientWidth,
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+  send({ status: "NOT_CHECKED" });
+  await expect(panel.getByRole("status")).toContainText("Отчёт изменился");
+  await expect(table).toHaveCount(0);
+  await open.click();
+  await expect(input).toHaveValue("");
+  await expect(expected).toHaveValue("");
+  await input.setInputFiles(file(null));
+  await expect(
+    panel.getByText("Отчёт изменился", { exact: false }),
+  ).toHaveCount(0);
+  await read.click();
+  await expect(table).toContainText("Неизвестен");
+  await expect(comparison).toContainText("без актуального отчёта");
+  await comparison.getByRole("button", { name: "Очистить снимок" }).click();
+  await expect(input).toHaveValue("");
+  await expect(table).toHaveCount(0);
+  await delayRead(page, installed.name, false);
+  await input.setInputFiles(installed);
+  await read.click();
+  await expect(read).toBeDisabled();
+  await comparison.getByRole("button", { name: "Отменить сверку" }).click();
+  await completeRead(page);
+  await expect(table).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  await input.setInputFiles(installed);
+  await read.click();
+  await expect(table).toBeVisible();
+  send(null);
+  await expect(panel).toHaveCount(0);
   expect(failures).toEqual([]);
 });

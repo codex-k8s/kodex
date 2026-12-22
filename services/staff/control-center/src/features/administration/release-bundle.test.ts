@@ -1,6 +1,12 @@
+import {
+  checkInstallation,
+  type Channel,
+} from "./ReleaseUpdatePanelComparison";
 import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { createI18n } from "vue-i18n";
+import ReleaseUpdatePanelComparisonResult from "./ReleaseUpdatePanelComparisonResult.vue";
+import ReleaseUpdatePanelInstallation from "./ReleaseUpdatePanelInstallation.vue";
 import ReleaseUpdatePanelEvidence from "./ReleaseUpdatePanelEvidence.vue";
 import { spawnSync } from "node:child_process";
 import {
@@ -9,7 +15,14 @@ import {
   generateKeyPairSync,
   sign,
 } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  statSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -98,7 +111,19 @@ function bundle(lock: unknown = imageLock(), change = (text: string) => text) {
   ] as const;
 }
 
-async function cliVerify(files: readonly File[]) {
+type StageOptions = {
+  file: File;
+  channel: Channel;
+  exact: boolean;
+  candidateTag: string;
+  receiptSHA256: string;
+  lockSHA256: string;
+};
+async function cliVerify(
+  files: readonly File[],
+  installed = JSON.stringify({ tag: "v1.2.2", profile, schemaHeads: heads }),
+  stage?: StageOptions,
+) {
   const directory = mkdtempSync(join(tmpdir(), "kodex-bundle-check-"));
   function write(name: string, bytes: string | Uint8Array) {
     const path = join(directory, name);
@@ -108,26 +133,50 @@ async function cliVerify(files: readonly File[]) {
   try {
     for (const file of files)
       write(file.name, new Uint8Array(await file.arrayBuffer()));
-    return spawnSync(
+    if (stage)
+      write(
+        "stage-receipt.json",
+        new Uint8Array(await stage.file.arrayBuffer()),
+      );
+    const args = stage
+      ? [
+          "verify-stage",
+          "--directory",
+          directory,
+          "--stage-sha256",
+          stage.receiptSHA256,
+          "--channel",
+          stage.channel,
+          ...(stage.exact ? ["--tag", stage.candidateTag] : []),
+          "--candidate-tag",
+          stage.candidateTag,
+          "--candidate-source-sha",
+          source,
+          "--candidate-lock-sha256",
+          stage.lockSHA256,
+          "--output-lock",
+          join(directory, "verified-lock.json"),
+        ]
+      : [
+          "verify",
+          "--tag",
+          tag,
+          "--source-sha",
+          source,
+          "--manifest",
+          join(directory, "release-manifest.json"),
+          "--signature",
+          join(directory, "release-manifest.sig"),
+          "--release-lock",
+          join(directory, "release-lock.json"),
+        ];
+    const response = spawnSync(
       process.execPath,
       [
         cli,
-        "verify",
-        "--tag",
-        tag,
-        "--source-sha",
-        source,
-        "--manifest",
-        join(directory, "release-manifest.json"),
-        "--signature",
-        join(directory, "release-manifest.sig"),
-        "--release-lock",
-        join(directory, "release-lock.json"),
+        ...args,
         "--installed",
-        write(
-          "installation.json",
-          JSON.stringify({ tag: "v1.2.2", profile, schemaHeads: heads }),
-        ),
+        write("installation-release.json", installed),
         "--public-key",
         write("test.pem", publicKey.export({ format: "pem", type: "spki" })),
         "--signer-sha256",
@@ -135,6 +184,16 @@ async function cliVerify(files: readonly File[]) {
       ],
       { env: { PATH: process.env.PATH }, encoding: "utf8", timeout: 8000 },
     );
+    if (stage) {
+      const output = join(directory, "verified-lock.json");
+      if (response.status === 0) {
+        expect(statSync(output).mode & 0o777).toBe(0o600);
+        expect(readFileSync(output)).toEqual(
+          readFileSync(join(directory, "release-lock.json")),
+        );
+      } else expect(existsSync(output)).toBe(false);
+    }
+    return response;
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -419,5 +478,337 @@ describe("проверка комплекта релиза", () => {
     expect(
       reportCandidate({ ...report, status: "STALE_CHECK" }, now),
     ).toBeUndefined();
+  });
+});
+
+const installationName = "installation-release.json";
+const receiptName = "stage-receipt.json";
+const snapshot = (text: string) => new File([text], installationName);
+const selection = { channel: "stable", exact: false } as const;
+
+async function stageFixture(
+  candidateTag = tag,
+  channel: Channel = "stable",
+  exact = false,
+) {
+  const files = bundle(imageLock(), (text) => text.replace(tag, candidateTag));
+  const signed = await verifyReleaseBundle(files, candidateTag, source);
+  if (!signed.ok) throw new Error("Rejected signed fixture");
+  const checkedAt = new Date(Date.now() - 10000).toISOString();
+  const installed =
+    JSON.stringify({ tag: "v1.2.2", profile, schemaHeads: heads }, null, 2) +
+    "\n";
+  const lockSHA256 = signed.manifest.releaseLockSHA256;
+  const receipt = {
+    schema: "kodex.update-stage/v1",
+    checkedAt,
+    channel,
+    signerSHA256: publisher.sha256,
+    installationSHA256: sha(installed),
+    currentTag: "v1.2.2",
+    ...(exact ? { selectedTag: candidateTag } : {}),
+    candidate: {
+      tag: candidateTag,
+      sourceSHA: source,
+      releaseLockSHA256: lockSHA256,
+    },
+    manifestSHA256: signed.manifestSHA256,
+    signatureSHA256: signed.signatureSHA256,
+  };
+  const makeStage = (raw: string) => ({
+    file: new File([raw], receiptName),
+    receiptSHA256: sha(raw),
+    lockSHA256,
+  });
+  const report = {
+    checkedAt,
+    status: "SAME_SCHEMA_CANDIDATE",
+    channel,
+    currentTag: receipt.currentTag,
+    candidateTag,
+  } as const;
+  const request = {
+    channel,
+    exact,
+    file: snapshot(installed),
+    bundle: signed,
+    report,
+    stage: makeStage(JSON.stringify(receipt) + "\n"),
+  };
+  return { installed, files, receipt, request, makeStage };
+}
+
+describe("сверка со снимком установки и квитанцией подготовки", () => {
+  it("предлагает сверку квитанции только после проверки подписи, на обоих языках", async () => {
+    const { request } = await stageFixture();
+    for (const locale of ["ru", "en"] as const) {
+      for (const signed of [false, true]) {
+        const app = createSSRApp({
+          render: () =>
+            h(ReleaseUpdatePanelInstallation, {
+              bundle: signed ? request.bundle : undefined,
+              report: request.report,
+            }),
+        });
+        app.use(createI18n({ legacy: false, locale }));
+        const html = await renderToString(app);
+        expect(html).toContain("installation-release.json");
+        expect(html).toContain(
+          locale === "ru"
+            ? "Сверить снимок установки"
+            : "Check installation snapshot",
+        );
+        const title =
+          locale === "ru"
+            ? "Сверить квитанцию подготовки"
+            : "Check staging receipt";
+        expect(html.includes(title)).toBe(signed);
+        if (signed) expect(html).toMatch(/<select[^>]*disabled/u);
+      }
+    }
+  });
+  it("сверяет независимый хеш снимка и показывает границы совпадения квитанции", async () => {
+    const { request, installed, receipt } = await stageFixture();
+    for (const expectedSHA256 of [" ", "d".repeat(64), sha(installed + "\n")])
+      expect(await checkInstallation({ ...request, expectedSHA256 })).toEqual({
+        ok: false,
+        reason: "digest",
+      });
+    const result = await checkInstallation({
+      ...request,
+      expectedSHA256: sha(installed),
+    });
+    if (!result.ok) throw new Error("Rejected staged fixture");
+    for (const locale of ["ru", "en"] as const) {
+      const app = createSSRApp({
+        render: () =>
+          h(ReleaseUpdatePanelComparisonResult, {
+            bundle: request.bundle,
+            report: request.report,
+            result,
+          }),
+      });
+      app.use(createI18n({ legacy: false, locale }));
+      const html = await renderToString(app);
+      expect(html).toContain(request.bundle.manifest.tag);
+      expect(html).toContain(receipt.currentTag);
+      expect(html).toContain(receipt.checkedAt);
+      expect(html).toContain(receipt.installationSHA256);
+      expect(html).toContain(
+        locale === "ru"
+          ? "SHA-256 снимка совпал"
+          : "The snapshot SHA-256 matches",
+      );
+      expect(html).toContain(
+        locale === "ru"
+          ? "Профиль и версии трёх схем совпадают"
+          : "The profile and all three schema versions match",
+      );
+      expect(html).toContain(
+        locale === "ru" ? "не выдаёт допуск" : "does not authorize an upgrade",
+      );
+      expect(html).toContain("verify-stage");
+    }
+  });
+  it("повторяет все исходы сравнения CLI verify", async () => {
+    const files = bundle();
+    const verified = await verifyReleaseBundle(files, tag, source);
+    if (!verified.ok) throw new Error("Rejected signed fixture");
+    const current = { tag: "v1.2.2", profile, schemaHeads: heads };
+    for (const [changes, status] of [
+      [{ tag: null }, "INSTALLED_VERSION_UNKNOWN"],
+      [{ tag: "v1.2.3-rc.11111111111111111111111" }, "SAME_SCHEMA_CANDIDATE"],
+      [{ tag: "v999999999999999999999999.0.0" }, "NO_NEWER_RELEASE"],
+      [{ tag }, "NO_NEWER_RELEASE"],
+      [{ profile: "web-with-mattermost" }, "PROFILE_MISMATCH"],
+      [
+        { schemaHeads: { ...heads, "control-plane": 9 } },
+        "SCHEMA_CHANGE_REQUIRES_PLAN",
+      ],
+    ] as const) {
+      const installed = JSON.stringify({ ...current, ...changes });
+      const local = await checkInstallation({
+        ...selection,
+        file: snapshot(installed),
+        bundle: verified,
+      });
+      const result = await cliVerify(files, installed);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout) as unknown).toMatchObject({ status });
+      expect(local).toMatchObject({
+        ok: true,
+        outcome: status,
+        snapshotSHA256: sha(installed),
+      });
+    }
+  });
+  it.each([
+    [tag, "stable", false],
+    ["v1.2.4-rc.1", "rc", false],
+    ["release/test", "rc", true],
+    ["v1.2.1", "stable", true],
+  ] as const)(
+    "сравнивает квитанцию %s со штатным verify-stage",
+    async (candidateTag, channel, exact) => {
+      const { files, installed, request, receipt } = await stageFixture(
+        candidateTag,
+        channel,
+        exact,
+      );
+      const result = await cliVerify(files, installed, {
+        candidateTag,
+        channel,
+        exact,
+        ...request.stage,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout) as unknown).toMatchObject({
+        status: "UPDATE_STAGE_VERIFIED",
+        tag: candidateTag,
+      });
+      expect(await checkInstallation(request)).toMatchObject({
+        ok: true,
+        stagedAt: receipt.checkedAt,
+        outcome: "SAME_SCHEMA_CANDIDATE",
+      });
+    },
+  );
+  it("не принимает чужую квитанцию даже с заново рассчитанным хешем", async () => {
+    const { files, installed, receipt, request, makeStage } =
+      await stageFixture();
+    for (const delta of [
+      { channel: "rc" },
+      { candidate: { ...receipt.candidate, sourceSHA: "e".repeat(40) } },
+      { manifestSHA256: "c".repeat(64) },
+      { signatureSHA256: "e".repeat(64) },
+      { currentTag: "v1.2.1" },
+      { selectedTag: tag },
+      { signerSHA256: "d".repeat(64) },
+      { installationSHA256: "f".repeat(64) },
+      { extra: true },
+      { checkedAt: new Date(Date.now() + 3600000).toISOString() },
+    ]) {
+      const stage = makeStage(JSON.stringify({ ...receipt, ...delta }) + "\n");
+      expect(await checkInstallation({ ...request, stage })).toEqual({
+        ok: false,
+        reason: "receipt",
+      });
+    }
+    const differentSnapshot = installed + "\n";
+    const cliResult = await cliVerify(files, differentSnapshot, {
+      candidateTag: tag,
+      ...selection,
+      ...request.stage,
+    });
+    expect(cliResult.status).toBe(1);
+    expect(cliResult.stderr).toContain("UPDATE_STAGE_RECEIPT_MISMATCH");
+    expect(
+      await checkInstallation({
+        ...request,
+        file: snapshot(differentSnapshot),
+      }),
+    ).toEqual({ ok: false, reason: "receipt" });
+    const duplicate =
+      JSON.stringify(receipt).replace("{", '{"channel":"stable",') + "\n";
+    for (const raw of [duplicate, JSON.stringify(receipt)])
+      expect(
+        await checkInstallation({ ...request, stage: makeStage(raw) }),
+      ).toEqual({ ok: false, reason: "receipt" });
+  });
+  it("привязывает контрольные суммы, отчёт, канал и повторное чтение файла", async () => {
+    const { request, installed } = await stageFixture();
+    const { stage, report } = request;
+    for (const [change, reason] of [
+      [{ stage: { ...stage, lockSHA256: "d".repeat(64) } }, "lock"],
+      [{ stage: { ...stage, receiptSHA256: "d".repeat(64) } }, "receipt"],
+      [{ report: { ...report, currentTag: "v1.2.1" } }, "report"],
+      [
+        {
+          report: {
+            ...report,
+            checkedAt: new Date(Date.now() - 5000).toISOString(),
+          },
+        },
+        "report",
+      ],
+      [{ report: { ...report, status: "PROFILE_MISMATCH" } }, "report"],
+      [
+        {
+          report: {
+            ...report,
+            checkedAt: new Date(Date.now() - 7200001).toISOString(),
+          },
+        },
+        "report",
+      ],
+      [{ bundle: undefined }, "selection"],
+    ] as const)
+      expect(await checkInstallation({ ...request, ...change })).toEqual({
+        ok: false,
+        reason,
+      });
+    const rc = await stageFixture("v1.2.4-rc.1", "rc");
+    expect(
+      await checkInstallation({
+        ...rc.request,
+        channel: "stable",
+        report: undefined,
+      }),
+    ).toEqual({ ok: false, reason: "channel" });
+    vi.spyOn(request.file, "arrayBuffer")
+      .mockResolvedValueOnce(await snapshot(installed).arrayBuffer())
+      .mockResolvedValueOnce(await snapshot(installed + "\n").arrayBuffer());
+    expect(await checkInstallation(request)).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+  });
+  it("повторяет проверку срока отчёта после последнего чтения снимка", async () => {
+    const { request } = await stageFixture();
+    const original = await request.file.arrayBuffer();
+    const late = Date.parse(request.report.checkedAt) + 7200001;
+    const time = vi.spyOn(Date, "now");
+    try {
+      vi.spyOn(request.file, "arrayBuffer")
+        .mockResolvedValueOnce(original)
+        .mockImplementationOnce(() => {
+          time.mockReturnValue(late);
+          return Promise.resolve(original);
+        });
+      expect(await checkInstallation(request)).toEqual({
+        ok: false,
+        reason: "report",
+      });
+    } finally {
+      time.mockRestore();
+    }
+  });
+  it("до чтения отсекает посторонние и слишком большие файлы", async () => {
+    const raw = JSON.stringify({ profile, schemaHeads: heads });
+    const valid = snapshot(raw);
+    expect(
+      await checkInstallation({ ...selection, file: valid }),
+    ).toMatchObject({ ok: true, snapshot: { tag: null } });
+    for (const file of [
+      new File([raw], "other.json"),
+      snapshot(" ".repeat(8193)),
+      snapshot(""),
+    ]) {
+      const read = vi.spyOn(file, "arrayBuffer");
+      expect(await checkInstallation({ ...selection, file })).toEqual({
+        ok: false,
+        reason: "snapshot",
+      });
+      expect(read).not.toHaveBeenCalled();
+    }
+    for (const text of [
+      raw.replace("{", '{"profile":"web-only",'),
+      raw.replace("{", '{"extra":true,'),
+      raw.replace('"control-plane":10', '"control-plane":0'),
+    ]) {
+      expect(
+        await checkInstallation({ ...selection, file: snapshot(text) }),
+      ).toEqual({ ok: false, reason: "snapshot" });
+    }
   });
 });
