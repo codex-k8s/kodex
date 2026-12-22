@@ -23,7 +23,7 @@ type Label = (kind: Kind) => string;
 function option(
   row: ModelDiscoveryModel,
   kind: Kind,
-  label: Label,
+  label?: Label,
 ): Suggestion {
   const provider = {
     ref: row.providerId,
@@ -43,7 +43,7 @@ function option(
   const entry = model ?? provider;
   return {
     ...entry,
-    title: label(kind) + " · " + entry.title,
+    title: label ? label(kind) + " · " + entry.title : entry.title,
     provider,
     model,
     modelId: model ? row.modelId : undefined,
@@ -102,7 +102,8 @@ export function discoveryLoader(
     ) {
       for (const { kind, page } of pages) {
         const row = page.items[i];
-        if (row) items.push(option(row, kind, label));
+        if (row)
+          items.push(option(row, kind, field === "search" ? label : undefined));
       }
     }
     return {

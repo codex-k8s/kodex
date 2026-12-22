@@ -65,7 +65,8 @@ describe("Подсказки справочного каталога", () => {
     const load = discoveryLoader("model", () => filters.providerId, label);
     const a = await load("chat", undefined, signal);
     if (!a.items[0]) throw new Error("Missing model");
-    state.choose("search", a.items[0]);
+    expect(a.items[0].title).toBe("Chat");
+    state.choose("model", a.items[0]);
     expect(filters).toMatchObject({ providerId: "a", modelId: "org/chat" });
     expect(query.value).toBe("");
     expect(state.options.value.model?.title).toBe("Chat");

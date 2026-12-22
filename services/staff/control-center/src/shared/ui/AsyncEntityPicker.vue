@@ -294,7 +294,9 @@ watch(items, (nextItems, previousItems) => {
 watch(
   () => props.searchText,
   (value) => {
-    if (value !== undefined && value !== query.value) query.value = value;
+    if (value === undefined || value === query.value) return;
+    query.value = value;
+    if (!inline && !open.value) cancel();
   },
   { immediate: true },
 );
