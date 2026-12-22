@@ -183,6 +183,10 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 	assertCatalogParity := func(actor value.Principal, project string) platformrepo.Overview {
 		t.Helper()
 		result := overview(actor, project)
+		files, _, _, err := service.ListArtifacts(ctx, actor, query.Filter{ProjectRef: project, Page: query.Page{Size: 20}})
+		if err != nil || !reflect.DeepEqual(files, result.RecentArtifacts) {
+			t.Fatalf("overview files differ from the current catalog: %v", err)
+		}
 		if project == "" {
 			assertProjectReadParity(t, ctx, r, actor, result.ProjectCount, a.Ref, b.Ref)
 		}
@@ -234,8 +238,15 @@ func TestOverviewEligibilityComponent(t *testing.T) {
 		t.Fatal("overview accepted foreign tenant")
 	}
 
+	private := execute(command.LaunchRun, "private", nil, command.LaunchRunInput{ProjectRef: a.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agentA.Ref}, Task: "Personal task."}).Run
+	if result := assertCatalogParity(reader, a.Ref); result.ActiveRunCount != 0 || len(result.ActiveRuns) != 0 {
+		t.Fatal("project reader saw another user's private chat in the overview")
+	}
+	if result := assertCatalogParity(owner, a.Ref); result.ActiveRunCount != 1 || len(result.ActiveRuns) != 1 || result.ActiveRuns[0].Ref != private.Ref {
+		t.Fatal("initiator lost the private chat in the overview")
+	}
 	launch := func(key string) *entity.Run {
-		return execute(command.LaunchRun, key, nil, command.LaunchRunInput{ProjectRef: a.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agentA.Ref}, Task: "A bounded queued overview task."}).Run
+		return execute(command.LaunchRun, key, nil, command.LaunchRunInput{ProjectRef: a.Ref, Source: "SYSTEM_ASSISTANT", Target: entity.RunTarget{Type: "AGENT", Ref: agentA.Ref}, Task: "A bounded queued overview task."}).Run
 	}
 	old := launch("old-active")
 	for index := range 21 {

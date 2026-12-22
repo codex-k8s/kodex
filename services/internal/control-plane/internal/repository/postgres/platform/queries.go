@@ -118,7 +118,7 @@ func (repository *Repository) GetOverview(ctx context.Context, principal value.P
 	if err != nil {
 		return platformrepo.Overview{}, err
 	}
-	artifacts, _, _, err := repository.ListArtifacts(ctx, principal, filter)
+	artifacts, _, _, err := repository.listArtifactPage(ctx, principal, filter, false)
 	if err != nil {
 		return platformrepo.Overview{}, err
 	}
@@ -2231,6 +2231,14 @@ func (repository *Repository) GetOwnerGate(ctx context.Context, principal value.
 // применяет текущие действия и видимые bindings. Неверные фильтры и ошибки чтения исключают
 // страницу.
 func (repository *Repository) ListArtifacts(ctx context.Context, principal value.Principal, filter query.Filter) ([]entity.Artifact, int64, string, error) {
+	return repository.listArtifactPage(ctx, principal, filter, true)
+}
+
+// listArtifactPage preserves the same eligibility, snapshot time and bindings for the catalog and
+// the overview. The overview discards totals, so it avoids evaluating every older file's ACL.
+// listArtifactPage сохраняет одинаковые проверки прав, время снимка и привязки в каталоге и обзоре.
+// Обзор не показывает общее количество и пропускает проверку прав на всю историю ради счётчика.
+func (repository *Repository) listArtifactPage(ctx context.Context, principal value.Principal, filter query.Filter, includeTotal bool) ([]entity.Artifact, int64, string, error) {
 	scope, err := repository.resolveScope(ctx, principal)
 	if err != nil {
 		return nil, 0, "", err
@@ -2314,6 +2322,9 @@ func (repository *Repository) ListArtifacts(ctx context.Context, principal value
 			item.NextActions = permittedArtifactActions(item.ScanState, item.LifecycleState, allowed)
 			return projectArtifactBindingRefs(ctx, tx, scope, item)
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
+			if !includeTotal {
+				return 0, nil
+			}
 			var total int64
 			err := tx.QueryRow(ctx, queryCatalogArtifactsCount, pgx.StrictNamedArgs{
 				"authority_project": scope.authorityProjectID, "organization_id": scope.organizationID,

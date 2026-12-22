@@ -32,6 +32,13 @@ const diagnosticFixtureRequestRef = "request_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 // исполнения, повтор финансовых данных и историю начала и завершения инструментов, отклоняя
 // активность после закрытия аренды.
 func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
+	t.Run("private", func(t *testing.T) { verifyRuntimeActivity(t, "") })
+	t.Run("shared", func(t *testing.T) { verifyRuntimeActivity(t, "SYSTEM_ASSISTANT") })
+}
+
+// verifyRuntimeActivity runs the same tool and model history in an isolated personal or delegated chat.
+// verifyRuntimeActivity проверяет одинаковую историю инструментов и модели в отдельном личном или делегированном чате.
+func verifyRuntimeActivity(t *testing.T, source string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -62,7 +69,7 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Activity isolation", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "activity-agent", "Activity operator")
-	run := execute(command.LaunchRun, owner, "run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Owner input must remain visible.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+	run := execute(command.LaunchRun, owner, "run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Source: source, Task: "Owner input must remain visible.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 	claims := execute(command.ClaimExecution, worker, "claim", nil, command.LeaseInput{WorkloadInstance: "activity-runtime", Limit: 1}).RuntimeItems
 	if len(claims) != 1 {
 		t.Fatal("execution missing")
@@ -152,7 +159,7 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}) {
 		t.Fatal("initiator lost command output", err)
 	}
-	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref)
+	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref, source == "")
 	message := entity.RunMessage{Ref: "msg_activity_commentary", Phase: "COMMENTARY", Revision: 1, Text: "Проверяю текущую задачу.\n" + strings.Repeat("Длинный опубликованный текст. ", 200), Source: entity.MessageSource{Origin: "CALLBACK_CONTINUATION"}}
 	lease.Message = &message
 	first := execute(command.ReportExecutionProgress, progress, "message", nil, lease).Event
@@ -311,7 +318,7 @@ func verifyDiagnosticModelInput(t *testing.T, ctx context.Context, service *serv
 // downgrade, ensuring ordinary run visibility does not grant model-input or debug history reads.
 // verifyDiagnosticRoleChange проверяет одного интерактивного субъекта до и после понижения роли.
 // Доступ к обычной истории запуска сохраняется, а диагностическая лента и вход модели закрываются.
-func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, projectRef, runRef string) {
+func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, projectRef, runRef string, private bool) {
 	t.Helper()
 	input := port.ProofPrincipalInput{
 		ExternalActorID: "20000000-0000-4000-8000-000000009261", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
@@ -342,6 +349,17 @@ func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *R
 	operator.CredentialACR = "component-interactive"
 	operator.CredentialAMR = []string{"pwd"}
 	filter := query.ModelInputFilter{RunRef: runRef, RequestRef: diagnosticFixtureRequestRef}
+	if private {
+		if snapshot, err := service.GetRunModelInputs(ctx, operator, filter); !errors.Is(err, errs.ErrNotFound) || snapshot.Selected != nil || len(snapshot.Part) != 0 {
+			t.Fatal("administrator obtained model input from another user's private chat", err)
+		}
+		for _, debug := range []bool{false, true} {
+			if events, _, _, err := service.ListRunEvents(ctx, operator, query.Filter{ResourceRef: runRef, Debug: debug}); !errors.Is(err, errs.ErrNotFound) || len(events) != 0 {
+				t.Fatal("administrator obtained events from another user's private chat", err)
+			}
+		}
+		return
+	}
 	if snapshot, err := service.GetRunModelInputs(ctx, operator, filter); err != nil || snapshot.Selected == nil || snapshot.Selected.Status != "CAPTURED" || len(snapshot.Part) == 0 {
 		t.Fatal("scoped administrator could not read the captured snapshot", err)
 	}

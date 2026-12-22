@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,14 @@ func seedWorkflowArtifactBoundaryCatalog(t *testing.T, ctx context.Context, pool
 		t.Fatal("analyze exact isolated catalog")
 	}
 	t.Log("unrelated native catalog ready: runs=220 artifacts=320 agents=15")
+	recent, total, next, err := service.ListArtifacts(ctx, owner, query.Filter{ProjectRef: projectRef, Page: query.Page{Size: 20}})
+	if err != nil || len(recent) != 20 || total != 320 || next == "" {
+		t.Fatalf("unexpected first file page: size=%d total=%d err=%v", len(recent), total, err)
+	}
+	overview, err := service.GetOverview(ctx, owner, projectRef)
+	if err != nil || !reflect.DeepEqual(recent, overview.RecentArtifacts) {
+		t.Fatalf("recent files differ from the authorized catalog: %v", err)
+	}
 	for _, sample := range []struct {
 		ref   string
 		count int
