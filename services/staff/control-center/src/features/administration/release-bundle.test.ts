@@ -78,7 +78,7 @@ function imageLock() {
 }
 
 function bundle(lock: unknown = imageLock(), change = (text: string) => text) {
-  const lockText = JSON.stringify(lock);
+  const lockText = typeof lock === "string" ? lock : JSON.stringify(lock);
   const manifest = change(
     JSON.stringify({
       schema: "kodex.update-manifest/v1",
@@ -318,6 +318,21 @@ describe("проверка комплекта релиза", () => {
       expect(
         await verifyReleaseBundle(files, expectedTag, expectedSource),
       ).toEqual({ ok: false, reason });
+  });
+  it("допускает отступы и пробелы в строках lock, исключает повтор ключа как при подготовке выпуска", async () => {
+    const pretty =
+      JSON.stringify({ ...imageLock(), note: 'a  "b c"  d' }, null, 2) + "\n";
+    const files = bundle(pretty);
+    expect(await verifyReleaseBundle(files, tag, source)).toMatchObject({
+      ok: true,
+    });
+    const cliResult = await cliVerify(files);
+    expect(cliResult.status, cliResult.stderr).toBe(0);
+    const duplicate = pretty.replace("{", '{"profile":"web-only",');
+    expect(await verifyReleaseBundle(bundle(duplicate), tag, source)).toEqual({
+      ok: false,
+      reason: "lock",
+    });
   });
   it("не разбирает неоднозначный манифест даже с верной подписью", async () => {
     for (const prefix of [" ", "\uFEFF", '{"tag":"v1.2.3",', '{"extra":1,']) {

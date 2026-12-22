@@ -84,16 +84,24 @@ function validHeads(value: unknown): value is SchemaHeads {
   );
 }
 
-function decode(bytes: ArrayBuffer, compact = false): unknown {
+function decode(bytes: ArrayBuffer, format: "manifest" | "lock"): unknown {
   try {
     const text = new TextDecoder("utf-8", {
       fatal: true,
       ignoreBOM: true,
     }).decode(bytes);
     const parsed: unknown = JSON.parse(text);
-    if (compact) {
-      const encoded = JSON.stringify(parsed);
+    const encoded = JSON.stringify(parsed);
+    if (format === "manifest") {
       if (text !== encoded && text !== encoded + "\n") return;
+    } else {
+      // Как при подготовке выпуска в check-update.mjs, исключаем повторные
+      // ключи lock и допускаем отступы только вне строк. Хеш уже проверен
+      // по исходным байтам до каких-либо преобразований.
+      const compact = text.replace(/"(?:[^"\\]|\\.)*"|[ \t\r\n]+/gu, (part) =>
+        part.startsWith('"') ? part : "",
+      );
+      if (compact !== encoded) return;
     }
     return parsed;
   } catch {
@@ -205,13 +213,13 @@ export async function verifyReleaseBundle(
       return { ok: false, reason: "signature" };
 
     // Разбор только после проверки подписи и хеша соответствующих байтов.
-    const manifest = decode(manifestBytes, true);
+    const manifest = decode(manifestBytes, "manifest");
     if (!validManifest(manifest)) return { ok: false, reason: "manifest" };
     if (manifest.tag !== tag || manifest.sourceSHA !== sourceSHA)
       return { ok: false, reason: "mismatch" };
     if ((await sha256(lockBytes)) !== manifest.releaseLockSHA256)
       return { ok: false, reason: "digest" };
-    if (!lockMatches(decode(lockBytes), manifest))
+    if (!lockMatches(decode(lockBytes, "lock"), manifest))
       return { ok: false, reason: "lock" };
     return {
       ok: true,
