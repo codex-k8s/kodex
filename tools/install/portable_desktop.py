@@ -14,6 +14,7 @@ import portable_availability as availability
 import portable_backup as backup
 import maintenance_backup_service as copies_service
 import portable_policy as policy
+import portable_restore_targets as targets
 
 
 @dataclass(frozen=True)
@@ -142,6 +143,8 @@ def main():
     reviewed = None
     availability_review = None
     backup_review = None
+    targets_review = None
+    targets_digest = tk.StringVar()
     policy_review = None
     busy = False
     result = queue.Queue()
@@ -250,6 +253,30 @@ def main():
         copy_buttons[action]=button
         button.grid(row=4,column=index,padx=4,pady=8,sticky="ew")
 
+    recovery = tab("Цели пробы")
+    field(recovery, "targets_environment", "Среда", options=targets.ENVIRONMENTS)
+    field(recovery, "targets_file", "Цели · targets.json", path=True)
+    field(recovery, "targets_approval", "Допуск · approval.json", path=True)
+    field(recovery, "targets_backup_id", "ID копии")
+    field(recovery, "targets_restore_id", "ID пробы")
+    field(recovery, "targets_approval_id", "ID допуска")
+    ttk.Label(recovery, text=(
+        "Для отпечатка достаточно среды и файла целей. Для сверки с допуском дополнительно выберите "
+        "его файл и укажите три идентификатора из плана. Нужны ваши файлы 0400 в каталоге 0700, "
+        "Go и локальный кеш зависимостей. Доступ к кластеру не нужен."
+    ), wraplength=625, justify="left").grid(row=6, column=0, columnspan=3, sticky="w", pady=6)
+    target_actions = ttk.Frame(recovery)
+    target_actions.grid(row=7, column=0, columnspan=3, sticky="ew", pady=4)
+    targets_buttons = {}
+    for index, (action, label) in enumerate(targets.ACTIONS.items()):
+        button = ttk.Button(target_actions, text=label, command=lambda key=action: run(key))
+        targets_buttons[action] = button
+        target_actions.columnconfigure(index, weight=1)
+        button.grid(row=0, column=index, padx=4, sticky="ew")
+    ttk.Label(recovery, text="Отпечаток целей").grid(row=8, column=0, sticky="w")
+    ttk.Entry(recovery, textvariable=targets_digest, state="readonly", width=58).grid(
+        row=8, column=1, columnspan=2, sticky="ew", padx=6, pady=4)
+
     rpc = tab("Политика RPC")
     field(rpc,"policy_profile","Обновление",options=policy.PROFILES)
     field(rpc,"policy_step","Шаг",options=policy.STEPS)
@@ -266,6 +293,9 @@ def main():
         button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
 
     def toggle():
+        for key, button in targets_buttons.items():
+            disabled = busy or (key == "targets-save" and not targets_review)
+            button.state(["disabled" if disabled else "!disabled"])
         for key,button in policy_buttons.items():
             disabled=busy or (key=="policy-apply" and not policy_review)
             button.state(["disabled" if disabled else "!disabled"])
@@ -285,22 +315,63 @@ def main():
             control.state(["disabled" if busy else "!disabled"])
 
     def change(*_):
-        nonlocal reviewed, availability_review, backup_review, policy_review
+        nonlocal reviewed, availability_review, backup_review, policy_review, targets_review
         reviewed = None
         availability_review = None
         backup_review = None
+        targets_review = None
+        targets_digest.set("")
         policy_review = None
         summary.set("")
         storage.set("")
+        if tabs.select() == str(recovery):
+            status.set("Проверьте выбранные файлы заново. Восстановление не запускалось.")
         toggle()
+
+    def expire_targets(review):
+        nonlocal targets_review
+        if targets_review is not review:
+            return
+        try:
+            review.fresh()
+        except wizard.Rejected:
+            targets_review = None
+            targets_digest.set("")
+            if tabs.select() == str(recovery):
+                summary.set("")
+                status.set(targets.HELP["TARGETS_EXPIRY"])
+            toggle()
+            return
+        root.after(1000, expire_targets, review)
 
     def run(action):
         nonlocal busy
         if busy:
             return
-        fields = {key: value.get().strip() for key, value in values.items()}
+        fields = {key: value.get() if key.startswith("targets_") else value.get().strip()
+                  for key, value in values.items()}
         for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
+        previous_targets = targets_review
+        if action in targets.ACTIONS:
+            fields["targets_environment"] = next(key for key, label in targets.ENVIRONMENTS.items()
+                                                 if label == fields["targets_environment"])
+            if action == "targets-save":
+                if not previous_targets:
+                    return
+                fields["targets_directory"] = filedialog.askdirectory(title="Каталог для отчёта (0700)", mustexist=True)
+                if not fields["targets_directory"] or not messagebox.askokcancel(
+                        targets.ACTIONS[action], previous_targets.summary +
+                        "\nНовый отчёт сохранит отпечаток и сверенные идентификаторы без реквизитов доступа."
+                        "\nКаталог · " + fields["targets_directory"], default="cancel"):
+                    return
+            if action == "targets-readback":
+                fields["targets_report"] = filedialog.askopenfilename(
+                    title="Выберите локальный отчёт", filetypes=[("Отчёт", "report.json")])
+                if not fields["targets_report"]:
+                    return
+            targets_digest.set("")
+            summary.set("")
         if action in policy.ACTIONS:
             for name,options in (("policy_profile",policy.PROFILES),("policy_step",policy.STEPS)):
                 fields[name]=next(k for k,v in options.items() if v==fields[name])
@@ -370,6 +441,8 @@ def main():
             try:
                 if action in policy.ACTIONS:
                     value=policy.execute(action,fields,policy_review)
+                elif action in targets.ACTIONS:
+                    value = targets.execute(action, fields, previous_targets)
                 elif action in backup.ACTIONS:
                     value = backup.execute(action,fields,backup_review)
                 elif action in availability.ACTIONS:
@@ -383,7 +456,7 @@ def main():
                 result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
-                result.put((False, wizard.failure_help(code) or {
+                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or {
                     "POLICY_PLAN_CHANGED": "Проверьте версию исходников, установку и каталог сохранённого плана.",
                     "POLICY_OUTCOME_UNKNOWN": "Шаг не подтверждён. Сверьте журнал и состояние перед продолжением.",
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
@@ -419,14 +492,23 @@ def main():
                 result.put((False, "Операция прервана. Сверьте состояние перед повтором."))
 
         def poll():
-            nonlocal reviewed, busy, availability_review, backup_review, policy_review
+            nonlocal reviewed, busy, availability_review, backup_review, policy_review, targets_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS|targets.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action in targets.ACTIONS:
+                targets_review, note = value if ok else (None, str(value))
+                targets_digest.set(targets_review.digest if targets_review else "")
+                summary.set(targets_review.summary if targets_review else "")
+                status.set(note)
+                if targets_review and targets_review.expires:
+                    expire_targets(targets_review)
+                toggle()
+                return
             if action in policy.ACTIONS:
                 policy_review=value if ok else None
                 summary.set(value.summary if ok else "")
@@ -480,6 +562,10 @@ def main():
             area.pack_forget()
             summary.set(policy_review.summary if policy_review else "")
             status.set("Проверьте контекст и приватный каталог на вкладке «Установка».")
+        elif tabs.select() == str(recovery):
+            area.pack_forget()
+            summary.set(targets_review.summary if targets_review else "")
+            status.set("Проверка локальных файлов не выдаёт допуск и не запускает восстановление.")
         elif tabs.select() == str(copies):
             area.pack_forget()
             summary.set(backup_review.summary if backup_review else "")

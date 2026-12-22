@@ -117,3 +117,101 @@ class DesktopTest(unittest.TestCase):
                 with self.assertRaises(wizard.Rejected):
                     routes.service(action, dict(self.fields, context='../wrong'))
             command.assert_not_called()
+
+
+class RestoreTargetsDesktopTest(unittest.TestCase):
+    def test_hidden_tab_cancel_save_readback_and_invalidated_input(self):
+        import os
+        import time
+
+        try:
+            import tkinter as tk
+            from tkinter import filedialog, messagebox, ttk
+        except ImportError:
+            self.skipTest("Tk is unavailable")
+        import test_portable_restore_targets as fixtures
+
+        original_init = tk.Tk.__init__
+
+        def hidden(root, *args, **kwargs):
+            try:
+                original_init(root, *args, **kwargs)
+            except tk.TclError as error:
+                if 'display' in str(error):
+                    self.skipTest("Tk display is unavailable")
+                raise
+            root.withdraw()
+            self.addCleanup(root.destroy)
+
+        def children(widget):
+            for item in widget.winfo_children():
+                yield item
+                yield from children(item)
+
+        def loop(root):
+            self.assertEqual(root.state(), 'withdrawn')
+            root.update()
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            page = next(item for item in tabs.winfo_children() if tabs.tab(item, 'text') == 'Цели пробы')
+            tabs.select(page)
+            root.update()
+            entries = {item.grid_info()['row']: item for item in children(page) if isinstance(item, ttk.Entry)}
+            buttons = {item.cget('text'): item for item in children(page) if isinstance(item, ttk.Button)}
+            save = buttons['Сохранить отчёт']
+            verify = buttons['Проверить цели']
+            digest = entries[8]
+
+            def click(button):
+                self.assertNotIn('disabled', button.state())
+                button.invoke()
+                deadline = time.monotonic() + 4
+                while 'disabled' in verify.state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertNotIn('disabled', verify.state())
+
+            self.assertIn('disabled', save.state())
+            entries[1].insert(0, str(folder / 'targets.json'))
+            click(verify)
+            self.assertEqual(digest.get(), fixtures.DIGEST)
+            self.assertIn('readonly', digest.state())
+            for row, value in enumerate((str(folder / 'approval.json'), fixtures.BACKUP, 'trial', 'approval'), start=2):
+                entries[row].insert(0, value)
+            self.assertEqual(digest.get(), '')
+            self.assertIn('disabled', save.state())
+            click(verify)
+            self.assertEqual(digest.get(), fixtures.DIGEST)
+            with patch.object(filedialog, 'askdirectory', return_value=str(folder)), patch.object(
+                    messagebox, 'askokcancel', side_effect=[False, True]):
+                click(save)
+                self.assertFalse(list(folder.glob('restore-check-*')))
+                click(save)
+            report, = folder.glob('restore-check-*/report.json')
+            with patch.object(filedialog, 'askopenfilename', return_value=str(report)):
+                click(buttons['Сверить отчёт'])
+            self.assertEqual(digest.get(), fixtures.DIGEST)
+            labels = [str(item.cget('text')) for item in children(root) if isinstance(item, ttk.Label)]
+            self.assertTrue(any('Отчёт совпал' in label for label in labels))
+            self.assertTrue(any('Восстановление не запускалось' in label for label in labels))
+            entries[4].insert('end', '-wrong')
+            self.assertTrue(any(isinstance(item, ttk.Label) and 'Проверьте выбранные файлы заново' in item.cget('text')
+                                for item in children(root)))
+            click(verify)
+            self.assertEqual(digest.get(), '')
+            self.assertIn('disabled', save.state())
+            self.assertTrue(any(isinstance(item, ttk.Label) and 'Проверьте формат approval.json' in item.cget('text')
+                                for item in children(root)))
+            self.assertEqual(root.state(), 'withdrawn')
+
+        with TemporaryDirectory() as work:
+            folder = Path(work).resolve()
+            fixtures.input_file(folder / 'targets.json', fixtures.specification())
+            fixtures.input_file(folder / 'approval.json', dict(
+                schemaVersion=1, backupId=fixtures.BACKUP, restoreId='trial', approvalId='approval',
+                targetSetSha256=fixtures.DIGEST, expiresAt=fixtures.instant(300)))
+            previous = os.umask(0o077)
+            self.addCleanup(os.umask, previous)
+            with patch.object(tk.Tk, '__init__', hidden), patch.object(tk.Tk, 'mainloop', loop), patch.object(
+                    desktop.targets, 'fingerprint', return_value=fixtures.DIGEST), patch.object(
+                    desktop.backup, 'execute', side_effect=AssertionError('unexpected restore')):
+                desktop.main()
