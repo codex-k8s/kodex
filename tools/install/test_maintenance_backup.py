@@ -163,3 +163,30 @@ class MaintenanceBackupTest(unittest.TestCase):
         self.assertEqual(request.step, 'UNCONFIRMED')
         self.assertEqual(request.version, 3)
         self.assertNotIn('backup-create', self.steps)
+
+    def test_missing_node_prevents_offer_and_does_not_claim_success(self):
+        import maintenance_backup_service as service
+
+        with patch.object(service.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_NODE_REQUIRED'):
+                service.backup_node()
+        with self.assertRaisesRegex(wizard.Rejected, 'BACKUP_NODE_REQUIRED'):
+            service.backup_node('node')
+        request = self.request()
+        with patch.object(worker, 'execute', side_effect=wizard.Rejected('BACKUP_NODE_REQUIRED')):
+            request.process(self.fields)
+        self.assertEqual('FAILED', request.step)
+        with patch.object(worker, 'execute') as execute:
+            self.request('UNCONFIRMED').process(self.fields)
+            self.assertTrue(execute.call_args.kwargs['observe'])
+
+    def test_worker_validates_the_operator_executable_without_path_lookup(self):
+        import maintenance_backup_service as service
+
+        executable = Path(self.fields['state']) / 'node'
+        executable.touch(mode=0o700)
+        with patch.object(service, 'command') as run, patch.object(service.shutil, 'which', return_value=None):
+            run.return_value.returncode = 0
+            run.return_value.stdout = b'v24.0.0'
+            self.assertEqual(service.backup_node(str(executable)), str(executable))
+            run.assert_called_once_with([str(executable), '--version'])

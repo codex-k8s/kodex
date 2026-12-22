@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -32,6 +33,21 @@ def target(fields):
     return folder, dict(state=str(folder), context=fields['context'], kubeconfig=fields['kubeconfig'])
 
 
+def backup_node(path=None):
+    """Фиксирует Node.js оператора даже при другом PATH у пользовательской службы."""
+    if path is None:
+        path = shutil.which('node')
+    wizard.require(path and os.path.isabs(path), 'BACKUP_NODE_REQUIRED')
+    node = Path(path).resolve()
+    wizard.require(node.is_file() and os.access(node, os.X_OK), 'BACKUP_NODE_REQUIRED')
+    try:
+        version = command([str(node), '--version'])
+    except wizard.Rejected:
+        raise wizard.Rejected('BACKUP_NODE_REQUIRED') from None
+    wizard.require(version.returncode == 0 and version.stdout.startswith(b'v'), 'BACKUP_NODE_REQUIRED')
+    return str(node)
+
+
 def service(action, fields):
     wizard.require(action in ACTIONS, 'UNKNOWN_OPERATION')
     folder, config = target(fields)
@@ -51,6 +67,7 @@ def service(action, fields):
             if record.get('ready') and 0 <= time.time() - record['updated'] < 120:
                 return 'Подключено. Откройте раздел «Администрирование» в Control Center.'
         return 'Служба запущена. Проверьте состояние заявки в Control Center.'
+    node = backup_node()
     source = command(['git', '-C', str(wizard.ROOT), 'rev-parse', 'HEAD']).stdout.decode().strip()
     rollout.source_identity(source)
     with wizard.sealed_connection(config) as (pinned, _):
@@ -73,6 +90,8 @@ def service(action, fields):
             sys.executable,
             '-B',
             str(Path(__file__).resolve()),
+            '--node',
+            node,
             '--source-sha',
             source,
             '--kubeconfig',
@@ -96,9 +115,11 @@ def serve(args):
     with wizard.sealed_connection(config) as (pinned, _):
         state = rollout.State(pinned['context'], pinned['kubeconfig'])
         wizard.require(worker.offer(pinned) == args.target, worker.INVALID)
+        pinned['backup_node'] = backup_node(args.node)
         binding = rollout.postgres_binding(state)
         while True:
             try:
+                wizard.require(os.access(pinned['backup_node'], os.X_OK), 'BACKUP_NODE_REQUIRED')
                 current = rollout.postgres_binding(state)
                 wizard.require(
                     current['backend'] == binding['backend']
@@ -123,7 +144,7 @@ def serve(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    for flag in ('--kubeconfig', '--state-directory', '--target', '--source-sha'):
+    for flag in ('--kubeconfig', '--state-directory', '--target', '--source-sha', '--node'):
         parser.add_argument(flag, required=True)
     try:
         serve(parser.parse_args())

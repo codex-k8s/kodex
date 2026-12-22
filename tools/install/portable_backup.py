@@ -121,7 +121,7 @@ def execute(action, fields, review):
             return verify(base, binding, wizard.path_of(fields['backup_receipt']))
         wizard.require(proposed == review, 'BACKUP_TARGET_CHANGED')
         args = [
-            'node',
+            fields.get('backup_node', 'node'),
             str(wizard.ROOT / 'tools/deploy/control-plane-pre-migration-backup.mjs'),
             '--context',
             state.context,
@@ -138,6 +138,9 @@ def execute(action, fields, review):
             result = subprocess.run(
                 args, cwd=wizard.ROOT, timeout=850, stdin=subprocess.DEVNULL, capture_output=True, check=True
             )
+        except (FileNotFoundError, PermissionError):
+            # До старта процесса нет внешнего эффекта. Ненулевой код или тайм-аут требуют сверки.
+            raise wizard.Rejected('BACKUP_NODE_REQUIRED') from None
         except (OSError, subprocess.SubprocessError):
             raise wizard.Rejected('BACKUP_UNCONFIRMED') from None
         receipt = rollout.exact_json(result.stdout)

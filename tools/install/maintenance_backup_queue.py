@@ -143,7 +143,9 @@ class Request:
             if self.step == 'UNCONFIRMED':
                 return
             reason = str(error)
-            if reason == 'BACKUP_STORAGE_LOW' and not observe:
+            if reason == 'BACKUP_NODE_REQUIRED' and self.step == 'CREATING' and not observe:
+                self.change('FAILED', problem='SERVICE_UNAVAILABLE')
+            elif reason == 'BACKUP_STORAGE_LOW' and not observe:
                 self.change('FAILED', problem='STORAGE_LOW')
             elif (
                 self.step == 'TESTING'

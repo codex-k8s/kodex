@@ -66,6 +66,13 @@ class BackupTest(unittest.TestCase):
         self.assertTrue(args[1].endswith('control-plane-pre-migration-backup.mjs'))
         self.assertEqual(args[-2:], ['--output-directory', str(self.directory)])
 
+    def test_pinned_node_executable_missing_before_spawn(self):
+        self.command.side_effect = FileNotFoundError()
+        fields = dict(self.fields, backup_node='/trusted/node')
+        with self.assertRaisesRegex(wizard.Rejected, '^BACKUP_NODE_REQUIRED$'):
+            backup.execute('backup-create', fields, self.review)
+        self.assertEqual(self.command.call_args.args[0][0], fields['backup_node'])
+
     def test_changed_source_or_wrong_role(self):
         with self.assertRaises(wizard.Rejected):
             backup.execute('backup-create', self.fields, None)

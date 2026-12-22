@@ -373,6 +373,7 @@ def main():
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
                     "REHEARSAL_FAILED": "Проверка прервана. Проверьте локальный Docker, образ PostgreSQL и память.",
                     "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
+                    "BACKUP_NODE_REQUIRED": "Установите Node.js и запустите мастер из сеанса, в котором доступна команда node.",
                     "BACKUP_SERVICE_UNKNOWN": "Проверьте службу копирования и доступность пользовательского сеанса systemd.",
                     "BACKUP_TARGET_CHANGED": "Источник копии изменился. Проверьте установку перед повтором.",
                     "BACKUP_DATABASE_NOT_READY": "База данных недоступна. Проверьте состояние PostgreSQL.",

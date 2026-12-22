@@ -11,8 +11,8 @@ import portable_wizard as wizard
 ACTIONS = ('CREATE', 'CREATE_AND_TEST')
 INVALID = 'BACKUP_PLAN_CHANGED'
 UNKNOWN = 'BACKUP_RECEIPT_REQUIRED'
-# Верхняя граница дампа в control-plane-pre-migration-backup.mjs и запас для работы хоста.
-RESERVE = 3 * 1024**3
+# Минимум свободного места соответствует проверке в control-plane-pre-migration-backup.mjs.
+RESERVE = 4 * 1024**3
 
 
 @dataclass(frozen=True)
