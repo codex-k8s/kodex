@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { Tool } from "@opencode/plugin/effect";
+import { readRuntimeFacts, applyRuntimeFacts, projectDeliveries } from "./runtime_context.mjs";
 import { measuredModelRequest } from "./model_measurement.mjs";
 import { bindModelFileAuthorization, releaseModelFileAuthorization } from "./model_attachment_access.mjs";
 import { readCurrentMemory, applyCurrentMemory, readCurrentSkills } from "./managed_context.mjs";
@@ -26,6 +27,7 @@ export default {
     if (Buffer.byteLength(instructions) > 10 * 1024 * 1024 || instructions.includes("\0")) {
       throw new Error("Managed instructions are invalid");
     }
+    const currentRuntime = readRuntimeFacts(process.env.HOME);
     const currentMemory = readCurrentMemory(process.env.HOME, process.env.KODEX_NATIVE_CURRENT_MEMORY);
     const skills = readCurrentSkills(process.env.HOME, process.env.KODEX_NATIVE_CURRENT_SKILLS);
     yield* ctx.skill.transform(editor => {
@@ -81,7 +83,13 @@ export default {
       yield* ctx.session.hook(hook, event => Effect.sync(() => {
         protectHistory(event);
         skills.filterHistory(event, hook === "context");
-        if (hook === "context") applyCurrentMemory(event, currentMemory);
+        const deliveries = projectDeliveries(event,
+          currentRuntime.permissions?.read && (hook !== "context" || event.tools?.workspace_read_workspace_file),
+          currentRuntime.timeout_seconds_max && (hook !== "context" || event.tools?.workspace_run_workspace_tool));
+        if (hook === "context") {
+          applyCurrentMemory(event, currentMemory);
+          applyRuntimeFacts(event, currentRuntime, deliveries);
+        }
         // Подаём текущую редакцию на каждой границе модели, включая compaction и восстановление.
         if (instructions.length > 0) event.system = [...event.system, { type: "text", text: instructions }];
         bindModelFileAuthorization(event, key, hook === "context" ? "primary" : hook);
@@ -95,6 +103,13 @@ export default {
       if (!managed(event.tool) || event.codemode || !event.input || typeof event.input !== "object" ||
           Array.isArray(event.input) || Object.hasOwn(event.input, "__kodex_native")) {
         return Effect.fail(new Tool.Error({ message: "Managed native tool invocation is invalid" }));
+      }
+      if (event.tool === "workspace_run_workspace_tool") {
+        const maximum = currentRuntime.timeout_seconds_max;
+        const seconds = event.input.timeout_seconds;
+        if (!Number.isSafeInteger(maximum) || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > maximum) {
+          return Effect.fail(new Tool.Error({ message: "Invalid timeout_seconds. Check the current tool schema. No program was started." }));
+        }
       }
       // V2 гарантирует уникальность call ID в пределах сообщения модели. Связываем оба ID.
       const id = createHash("sha256").update(event.messageID + "\0" + event.id).digest("hex");

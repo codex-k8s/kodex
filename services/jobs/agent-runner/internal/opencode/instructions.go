@@ -24,6 +24,12 @@ func InstallCurrentMemory(home, contextText string) (string, error) {
 	return installCurrentText(home, "current-memory.txt", contextText)
 }
 
+// InstallCurrentRuntime keeps the active policy projection in the private, per-process HOME.
+// InstallCurrentRuntime хранит проекцию действующих прав в приватном HOME одного процесса.
+func InstallCurrentRuntime(home, facts string) (string, error) {
+	return installCurrentText(home, "current-runtime.json", facts)
+}
+
 // InstallCurrentSkills registers only verified bundles from the turn's own revision.
 // InstallCurrentSkills регистрирует проверенные наборы навыков из ревизии текущего хода.
 func InstallCurrentSkills(home, catalog string) (string, error) {

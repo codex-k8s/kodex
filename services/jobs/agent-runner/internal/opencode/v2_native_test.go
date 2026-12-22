@@ -93,6 +93,11 @@ func startV2FixtureWithEnvironment(t *testing.T, binary, home, location, dataRoo
 			t.Fatal(err)
 		}
 	}
+	if _, err := os.Lstat(filepath.Join(home, "current-runtime.json")); os.IsNotExist(err) {
+		if _, err := InstallCurrentRuntime(home, "{}"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pluginHome := t.TempDir()
 	if err := os.Chmod(pluginHome, 0o700); err != nil {
 		t.Fatal(err)
@@ -843,7 +848,8 @@ func TestNativeV2CompactionKeepsHistory(t *testing.T) {
 	} {
 		select {
 		case snapshot := <-snapshots:
-			if snapshot.Phase != step.phase || snapshot.Status != "CAPTURED" || !strings.Contains(string(snapshot.Content), step.marker) {
+			if snapshot.Phase != step.phase || snapshot.Status != "CAPTURED" || !strings.Contains(string(snapshot.Content), step.marker) ||
+				strings.Contains(string(snapshot.Content), "kodex_current_runtime") != (step.phase == "NORMAL") {
 				t.Fatalf("unexpected input snapshot for %s", step.phase)
 			}
 		case <-ctx.Done():

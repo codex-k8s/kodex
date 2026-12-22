@@ -37,6 +37,8 @@ func workspaceActivity(name string, count int, arguments json.RawMessage, value 
 	}
 	if err != nil {
 		switch {
+		case err == errMissing, err == errAccess, err == errReadContent, err == errInvalidPath:
+			detail["error"] = err.Error()
 		case errors.Is(err, errReadRange):
 			fields["error"] = "INVALID_RANGE"
 			detail["error"] = errReadRange.Error()

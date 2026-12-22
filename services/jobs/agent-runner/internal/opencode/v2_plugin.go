@@ -40,6 +40,12 @@ var v2ModelAttachmentAccess []byte
 //go:embed managed_context.mjs
 var v2ManagedContext []byte
 
+// v2RuntimeContext projects current permissions against the native tool set at each inference.
+// v2RuntimeContext сопоставляет текущие права и нативный каталог при каждом запросе модели.
+//
+//go:embed runtime_context.mjs
+var v2RuntimeContext []byte
+
 // InstallV2Plugin writes a local V2 plugin package into a private, runner-owned HOME.
 // OpenCode requires its configured plugin target to be a directory.
 // InstallV2Plugin записывает локальный пакет V2 в приватный HOME. OpenCode требует каталог плагина.
@@ -56,6 +62,7 @@ func InstallV2Plugin(home string) (string, error) {
 		os.WriteFile(filepath.Join(directory, "index.js"), v2ManagedPlugin, 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "model_measurement.mjs"), v2Measurement, 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "model_input_snapshot.mjs"), v2ModelInputSnapshot, 0o400) != nil ||
+		os.WriteFile(filepath.Join(directory, "runtime_context.mjs"), v2RuntimeContext, 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "managed_context.mjs"), v2ManagedContext, 0o400) != nil ||
 		os.WriteFile(filepath.Join(directory, "model_attachment_access.mjs"), v2ModelAttachmentAccess, 0o400) != nil {
 		return "", ErrProtocol

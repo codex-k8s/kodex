@@ -96,6 +96,21 @@ func (store *fileStore) lock(ctx context.Context, selector string) (*os.File, *o
 	return lock, os.NewFile(uintptr(fd), "managed-workspace-base"), relative, nil
 }
 
+// confinedPathError distinguishes selector failures without returning raw OS errors or paths.
+// confinedPathError различает причины отказа без передачи системных ошибок и путей.
+func confinedPathError(err error) error {
+	switch err {
+	case unix.ENOENT:
+		return errMissing
+	case unix.ENOTDIR, unix.ENAMETOOLONG:
+		return errInvalidPath
+	case unix.EACCES, unix.EPERM, unix.ELOOP, unix.EXDEV:
+		return errAccess
+	default:
+		return errFiles
+	}
+}
+
 // openDirectory rejects links and mount changes in the kernel, then checks the trusted shared
 // UID/GID boundary. Selectors are validated separately; names are never included in errors.
 // openDirectory отклоняет ссылки и mount changes ядром и проверяет доверенные UID/GID.
@@ -103,7 +118,7 @@ func (store *fileStore) lock(ctx context.Context, selector string) (*os.File, *o
 func (store *fileStore) openDirectory(parent int, relative string) (int, error) {
 	fd, err := unix.Openat2(parent, relative, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
-		return -1, errFiles
+		return -1, confinedPathError(err)
 	}
 	var info unix.Stat_t
 	if unix.Fstat(fd, &info) != nil || info.Gid != store.group || (info.Uid != store.runnerUID && info.Uid != store.writerUID) || info.Mode&0o002 != 0 {
@@ -120,7 +135,7 @@ func (store *fileStore) openDirectory(parent int, relative string) (int, error) 
 func (store *fileStore) readAt(parent int, name string) ([]byte, error) {
 	fd, err := unix.Openat2(parent, name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
-		return nil, errFiles
+		return nil, confinedPathError(err)
 	}
 	file := os.NewFile(uintptr(fd), "managed-workspace-file")
 	defer file.Close()
@@ -152,11 +167,14 @@ func (store *fileStore) read(ctx context.Context, selector string, offset, maxim
 	defer lock.Close()
 	defer base.Close()
 	if relative == "" {
-		return FileRead{}, errFiles
+		return FileRead{}, errInvalidPath
 	}
 	data, err := store.readAt(int(base.Fd()), relative)
-	if err != nil || len(data) > maximumFileBytes || !utf8.Valid(data) || offset > int64(len(data)) || (offset < int64(len(data)) && !utf8.RuneStart(data[offset])) {
-		return FileRead{}, errFiles
+	if err != nil {
+		return FileRead{}, err
+	}
+	if len(data) > maximumFileBytes || !utf8.Valid(data) || offset > int64(len(data)) || (offset < int64(len(data)) && !utf8.RuneStart(data[offset])) {
+		return FileRead{}, errReadContent
 	}
 	end := min(offset+maximum, int64(len(data)))
 	for end < int64(len(data)) && end > offset && !utf8.RuneStart(data[end]) {
@@ -368,10 +386,10 @@ func (store *fileStore) writeUnderLock(ctx context.Context, lock, base *os.File,
 	p := store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions()
 	if strings.HasPrefix(selector, "outbox/") {
 		if !p.PublishFiles {
-			return "", errFiles
+			return "", errAccess
 		}
 	} else if expected == "ABSENT" && !p.Create || expected != "ABSENT" && !p.Update {
-		return "", errFiles
+		return "", errAccess
 	}
 	if relative == "" {
 		return "", errFiles
@@ -578,11 +596,11 @@ func (store *fileStore) stageResult(ctx context.Context, source, target, expecte
 	work := int(base.Fd())
 	before, err := resultMetadata(work, relative)
 	if err != nil {
-		return "", errFiles
+		return "", confinedPathError(err)
 	}
 	if before.Mode&unix.S_IFMT == unix.S_IFDIR {
 		if !store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().PublishFolders {
-			return "", errFiles
+			return "", errAccess
 		}
 		return store.stageFolder(ctx, int(lock.Fd()), work, relative, path.Base(target), explanation, before)
 	}

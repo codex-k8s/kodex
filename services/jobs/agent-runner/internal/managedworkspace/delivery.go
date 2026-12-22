@@ -76,6 +76,9 @@ func (handler *Handler) PrepareSessionDelivery(ctx context.Context, intent runti
 	if err != nil || input.SessionRef == "" || input.SessionRef != intent.SessionRef || authorize == nil || open == nil {
 		return unavailable, nil
 	}
+	if !input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Read {
+		return "ATTACHMENT_ACCESS_DENIED", nil
+	}
 	for i, file := range files {
 		path, ok := runtimecontract.ManagedWorkspacePath(input, file.Path)
 		binding := runtimecontract.SessionDeliveryArtifactBinding{DeliveryRef: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, Attachment: intent.Attachments[i]}

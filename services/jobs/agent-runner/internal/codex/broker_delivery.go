@@ -291,6 +291,7 @@ func nativeWorkMessageInput(intent runtimecontract.SessionDeliveryIntent) (nativ
 			return native.Input{}, native.ErrUnsupportedAttachment
 		}
 		input.Text += "\n\n" + string(manifest)
+		input.WorkManifest = true
 	}
 	return input, nil
 }

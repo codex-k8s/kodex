@@ -60,7 +60,7 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": textSchema(1024), "expected_sha256": textSchema(64)})
 			output = objectSchema([]string{"path"}, map[string]any{"path": textSchema(1024)})
 		case runtimecontract.WorkspaceToolWrite:
-			description = "With source_path always supply explanation describing the purpose of the file or folder. Include only nonempty files and folders, no links. Explain the result to the user in your final answer. STAGED confirms the local snapshot only. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
+			description = "With source_path always supply explanation describing the purpose of the file or folder. Include only nonempty files and folders, no links. STAGED confirms the local snapshot only. Outbox files are submitted for publication at completion. expected_sha256 must be the complete previous hash from read_workspace_file, or ABSENT to create a new file. A local write is not a publication receipt."
 			arguments = objectSchema([]string{"path", "expected_sha256"}, map[string]any{"path": workspacePathSchema(), "source_path": workspacePathSchema(), "explanation": textSchema(2048), "text": textSchema(maximumFileBytes), "expected_sha256": textSchema(64)})
 			sources := "text (UTF-8) or source_path (existing file or folder under work, copied to outbox/name with ABSENT)"
 			description = "Supply exactly one of " + sources + ". " + description
@@ -88,7 +88,7 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 			arguments = objectSchema([]string{"ecosystem", "name", "version", "path"}, properties)
 			output = arguments
 		case runtimecontract.WorkspaceToolExecute:
-			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No personal Git/API/model tokens are supplied. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."
+			description = "Run exactly one environment-selected command with separate arguments in work, inside a secret-free container. No direct Internet access or personal Git/API/model tokens. Service messages and skip markers are invalid. Timeout or unknown outcome must not be automatically retried. This result is local execution, not external CI evidence."
 			directory := textSchema(1024)
 			directory["description"] = "Canonical relative directory: work for /workspace/work, or work/subdirectory. No absolute paths, trailing slashes, dot or parent components in directory. Programs see the work mount, never /workspace/input. For attached files use command_path when present, otherwise the working_copy_path under /workspace/work. Program arguments may also use paths relative to this directory."
 			selector := map[string]any{"type": "string", "enum": runtimecontract.RuntimeWorkspaceSelectedCommands(input)}
@@ -97,7 +97,7 @@ func Tools(input runtimecontract.RunnerInput) []map[string]any {
 				if len(policy.DeniedCommands) > 0 {
 					selector["not"] = map[string]any{"enum": policy.DeniedCommands}
 				}
-				description = "Run one installed image program by exact name with separate arguments in work. Run scripts in work via bash or python3. Keep caches in /tmp. Use python3 -m venv --symlinks /tmp/env and /tmp/env/bin/python -m pip via bash. Install only verified local wheels or npm archives offline without scripts. Keep symlinks out of work. Check get_workspace_policy for direct-call restrictions and quotas. No provider credentials or direct Internet access. Never replay a timeout or unknown outcome automatically."
+				description = "Run one installed image program by exact name with separate arguments in work. Service messages and skip markers are invalid. Keep caches and symlinks out of work. Check get_workspace_policy for direct-call restrictions and quotas. No provider credentials or direct Internet access. Never replay a timeout or unknown outcome automatically."
 			}
 			arguments = objectSchema([]string{"command", "arguments", "directory", "timeout_seconds"}, map[string]any{"command": selector, "arguments": map[string]any{"type": "array", "maxItems": 64, "items": textSchema(8192)}, "directory": directory, "timeout_seconds": integerSchema(1, int64(input.EnvironmentPolicy.Resources.CommandTimeoutSeconds()))})
 			output = objectSchema([]string{"status", "exit_code", "output", "truncated"}, map[string]any{"status": map[string]any{"type": "string", "enum": []string{"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED", "UNKNOWN"}}, "exit_code": integerSchema(-1, 255), "output": textSchema(maximumCommandOutput), "truncated": map[string]any{"type": "boolean"}})

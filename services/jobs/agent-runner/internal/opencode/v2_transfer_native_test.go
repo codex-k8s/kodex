@@ -86,6 +86,9 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 		}
 		wire := string(raw)
 		sequence := requests.Add(1)
+		if strings.Count(wire, "kodex_current_runtime") != 1 || !strings.Contains(wire, `\"tools\":[\"kodex_read_fixture\"]`) {
+			t.Error("model request does not match the current runtime and tool scope")
+		}
 		switch sequence {
 		case 1, 3:
 			if strings.Contains(wire, "current-memory-marker") != (sequence == 1) {
@@ -158,7 +161,7 @@ func TestNativeV2TransferRejoinsCurrentWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(parentTranscript), "current-memory-marker") {
+	if strings.Contains(string(parentTranscript), "current-memory-marker") || strings.Contains(string(parentTranscript), "kodex_current_runtime") {
 		t.Fatal("current memory was written to native transfer history")
 	}
 	childTranscript, err := first.Client.ExportV2Transcript(ctx, child)

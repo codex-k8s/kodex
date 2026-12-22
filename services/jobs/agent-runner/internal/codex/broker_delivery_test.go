@@ -135,7 +135,7 @@ func TestBrokerAttachmentsRequireCapabilityAndExactText(t *testing.T) {
 		t.Fatal("authorized attachment metadata rejected with capability")
 	}
 	turn, err := nativeWorkMessageInput(intent)
-	if err != nil || len(turn.Files) != 0 || !turn.WorkDelivery || !strings.Contains(turn.Text, "work/delivery-"+intent.NativeID+"/fixture.md") || !strings.Contains(turn.Text, intent.Attachments[0].SHA256) || strings.Contains(turn.Text, string(content)) {
+	if err != nil || len(turn.Files) != 0 || !turn.WorkDelivery || !turn.WorkManifest || !strings.Contains(turn.Text, "work/delivery-"+intent.NativeID+"/fixture.md") || !strings.Contains(turn.Text, intent.Attachments[0].SHA256) || strings.Contains(turn.Text, string(content)) {
 		t.Fatal("model input did not preserve the path-only delivery")
 	}
 }

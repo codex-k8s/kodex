@@ -222,6 +222,13 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	if err != nil {
 		return Result{}, err
 	}
+	facts, err := currentRuntimeFacts(input)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := native.InstallCurrentRuntime(home, facts); err != nil {
+		return Result{}, err
+	}
 	plugin, err := native.InstallV2Plugin(home)
 	if err != nil {
 		return Result{}, err
