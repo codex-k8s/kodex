@@ -201,6 +201,7 @@ class OnlinePublicationTests(unittest.TestCase):
         self.network.side_effect = Rejected('PROVIDER_TLS_PROOF_HANDSHAKE_FAILED')
         self.assertEqual(self.apply(), 'AWAITING_READBACK')
         self.assertEqual(self.steps[-1], ('VERIFYING', 'TLS_FAILED'))
+        self.assertNotIn(('VERIFYING',), self.steps)
         self.assertEqual(self.owner.item['state'], 'APPLYING')
         self.network.side_effect = None
         self.assertEqual(self.apply(), 'PUBLISHED')
@@ -301,6 +302,7 @@ class OnlinePublicationTests(unittest.TestCase):
         self.network.side_effect = lambda _: self.unavailable.add('control-plane')
         self.assertEqual(self.apply(), 'AWAITING_READBACK')
         self.network.assert_called_once()
+        self.assertNotIn(('VERIFYING',), self.steps)
         self.network.side_effect = None
         self.unavailable.clear()
         self.assertEqual(self.steps[-1], ('VERIFYING', 'COMPONENT_UNAVAILABLE'))
@@ -321,6 +323,7 @@ class OnlinePublicationTests(unittest.TestCase):
         self.network.side_effect = replace_same_bytes
         with self.assertRaisesRegex(Rejected, 'CATALOG_DRIFT'):
             self.apply()
+        self.assertNotIn(('VERIFYING',), self.steps)
         self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
         self.assertFalse(self.owner.actions)
         self.assertEqual(self.state.actions, list(online.STEPS))

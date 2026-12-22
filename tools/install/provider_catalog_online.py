@@ -276,16 +276,20 @@ def update(state, plan, sha, path, request, fence):
             progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
             return {'step': 'AWAITING_READBACK'}
         require(log['intent'] is None and not recovering, JOURNAL_DRIFT)
-        progress(state, plan, sha, request, 'VERIFYING')
         try:
             verify_network(plan)
         except (Rejected, OSError, subprocess.SubprocessError) as error:
             progress(state, plan, sha, request, 'VERIFYING', review.failure(error))
             return {'step': 'AWAITING_READBACK'}
-        _, verified = observe_publication(state, plan, sha, path, request, log)
-        if verified['state'] != 'PUBLISHED':
-            progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
-            return {'step': 'AWAITING_READBACK'}
+        # VERIFYING без причины входит в условие активации PostgreSQL. Его можно записать только
+        # после проверки TLS и всех реплик. Во время записи служба могла потерять готовность.
+        for recorded in (False, True):
+            _, verified = observe_publication(state, plan, sha, path, request, log)
+            if verified['state'] != 'PUBLISHED':
+                progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
+                return {'step': 'AWAITING_READBACK'}
+            if not recorded:
+                progress(state, plan, sha, request, 'VERIFYING')
         fence.before_write()
         return {'step': rollout.transition(state, plan, sha, request, 'publish', route(plan))['state']}
 
