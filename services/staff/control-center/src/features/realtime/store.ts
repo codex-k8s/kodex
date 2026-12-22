@@ -86,7 +86,9 @@ interface TelegramChannelWatch {
 }
 
 interface ReleaseUpdateWatch {
-  notify: (report: ReleaseUpdateStatus | null) => void;
+  notify: (report: ReleaseUpdateStatus | null, reason?: "INTERRUPTED") => void;
+  interrupted?: boolean;
+  expiresAt?: number;
   socket?: WebSocket;
   requestRef?: string;
   expiryTimer?: number;
@@ -126,6 +128,9 @@ export const sessionResumeTimeoutMs = 30_000;
 // Шлюз отправляет heartbeat каждые 15 с. Оставляем запас на чтение
 // каталогов и графов даже при нескольких одновременных подписках.
 const heartbeatTimeoutMs = 60_000;
+// На время разрыва форма скрыта. Восстановление возможно только в пределах
+// исходного допуска и короткого ожидания нового защищённого ответа.
+const releaseUpdatePauseMs = 30_000;
 
 export type PlatformSequenceOutcome =
   | "applied"
@@ -292,7 +297,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.handshakeTimer = undefined;
   }
 
-  function releaseSocket(): WebSocket | undefined {
+  function releaseSocket(transient = false): WebSocket | undefined {
     const socket = session.socket;
     session.socket = undefined;
     session.requestRef = undefined;
@@ -304,7 +309,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (session.responseTimer !== undefined)
       window.clearTimeout(session.responseTimer);
     session.responseTimer = undefined;
-    if (socket) releaseUpdateDisconnected(socket);
+    releaseUpdateDisconnected(socket, transient);
     return socket;
   }
 
@@ -323,7 +328,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       window.clearTimeout(session.responseTimer);
     const timer = window.setTimeout(() => {
       if (session.responseTimer !== timer || !activeSocket(socket)) return;
-      releaseSocket();
+      releaseSocket(true);
       retireWebSocket(
         socket,
         deadline === undefined
@@ -479,6 +484,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
   function clearReleaseUpdateExpiry(watch: ReleaseUpdateWatch): void {
     if (watch.expiryTimer !== undefined) window.clearTimeout(watch.expiryTimer);
     watch.expiryTimer = undefined;
+    watch.expiresAt = undefined;
+    watch.interrupted = false;
   }
 
   function watchReleaseUpdate(
@@ -497,13 +504,39 @@ export const useRealtimeStore = defineStore("realtime", () => {
     };
   }
 
-  function releaseUpdateDisconnected(socket: WebSocket): void {
-    const watch = releaseUpdate;
-    if (!watch || watch.socket !== socket) return;
+  function clearReleaseUpdate(watch: ReleaseUpdateWatch): void {
     clearReleaseUpdateExpiry(watch);
+    watch.notify(null);
+  }
+
+  function releaseUpdateDisconnected(
+    socket: WebSocket | undefined,
+    transient: boolean,
+  ): void {
+    const watch = releaseUpdate;
+    if (!watch || (!watch.interrupted && (!socket || watch.socket !== socket)))
+      return;
     watch.socket = undefined;
     watch.requestRef = undefined;
-    watch.notify(null);
+    if (transient) interruptReleaseUpdate(watch);
+    else clearReleaseUpdate(watch);
+  }
+
+  function interruptReleaseUpdate(watch: ReleaseUpdateWatch): void {
+    if (watch.interrupted) return;
+    const now = Date.now();
+    const deadline = Math.min(
+      watch.expiresAt ?? Infinity,
+      now + releaseUpdatePauseMs,
+    );
+    if (deadline <= now) {
+      clearReleaseUpdate(watch);
+      return;
+    }
+    clearReleaseUpdateExpiry(watch);
+    watch.interrupted = true;
+    watch.notify(null, "INTERRUPTED");
+    expireReleaseUpdate(watch, deadline);
   }
 
   function expireReleaseUpdate(
@@ -512,16 +545,20 @@ export const useRealtimeStore = defineStore("realtime", () => {
   ): void {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      watch.notify(null);
+      clearReleaseUpdate(watch);
       return;
     }
-    watch.expiryTimer = window.setTimeout(
+    watch.expiresAt = deadline;
+    // Отсчёт продолжается и при потере сокета. Поздний таймер предыдущего
+    // ответа не должен отозвать новый результат той же подписки.
+    const timer = window.setTimeout(
       () => {
-        if (releaseUpdate === watch && watch.socket === session.socket)
+        if (releaseUpdate === watch && watch.expiryTimer === timer)
           expireReleaseUpdate(watch, deadline);
       },
       Math.min(remaining, 2_147_483_647),
     );
+    watch.expiryTimer = timer;
   }
 
   function applyReleaseUpdateEnvelope(
@@ -540,17 +577,26 @@ export const useRealtimeStore = defineStore("realtime", () => {
       failProtocol(socket, "INVALID_RELEASE_UPDATE_WATCH_STATUS");
       return;
     }
-    if (observation.outcome === "UNSUPPORTED") return;
-    clearReleaseUpdateExpiry(watch);
+    if (observation.outcome === "UNSUPPORTED" && !watch.interrupted) return;
+    if (observation.outcome === "UNAVAILABLE") {
+      interruptReleaseUpdate(watch);
+      return;
+    }
     if (observation.outcome !== "READY") {
-      watch.notify(null);
+      clearReleaseUpdate(watch);
       return;
     }
+    const now = Date.now();
     const deadline = observation.validUntil;
-    if (deadline !== undefined && deadline <= Date.now()) {
-      watch.notify(null);
+    if (deadline !== undefined && deadline <= now) {
+      clearReleaseUpdate(watch);
       return;
     }
+    // Фоновая вкладка могла задержать таймер. Старые поля истекли даже
+    // тогда, когда пришёл новый разрешённый ответ с тем же содержимым.
+    if (watch.expiresAt !== undefined && watch.expiresAt <= now)
+      clearReleaseUpdate(watch);
+    else clearReleaseUpdateExpiry(watch);
     watch.notify(observation.report);
     if (deadline !== undefined) expireReleaseUpdate(watch, deadline);
   }
@@ -1082,7 +1128,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       // Шлюз отправляет полный набор каталогов только при SESSION_RESUME.
       // После ошибки курсора следующий heartbeat не восстанавливает снимок.
       if (envelope.retryable && envelope.code === "PLATFORM_UNAVAILABLE") {
-        const socket = releaseSocket();
+        const socket = releaseSocket(true);
         if (socket) retireWebSocket(socket, "PLATFORM_UNAVAILABLE");
         scheduleReconnect(true);
       }
@@ -1173,6 +1219,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
           envelope.telegramChannelWatch === true;
         session.releaseUpdateWatchSupported =
           envelope.releaseUpdateWatch === true;
+        if (!session.releaseUpdateWatchSupported && releaseUpdate?.interrupted)
+          clearReleaseUpdate(releaseUpdate);
         session.resumeRunRefs = undefined;
         completeSessionResume();
       }
@@ -1353,11 +1401,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
     });
     socket.addEventListener("close", (event) => {
       if (session.socket !== socket) return;
-      releaseSocket();
+      const transient = [1006, 1011, 1012, 1013].includes(event.code);
+      releaseSocket(transient);
       // После потери транспорта или перезапуска шлюза сохраняем редкие
       // попытки. Для нарушений протокола остаётся ограниченная серия.
-      if (!session.stopped && hasConsumers())
-        scheduleReconnect([1006, 1011, 1012, 1013].includes(event.code));
+      if (!session.stopped && hasConsumers()) scheduleReconnect(transient);
     });
     socket.addEventListener("error", () => {
       if (activeSocket(socket)) socket.close();
@@ -1365,7 +1413,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.handshakeTimer = window.setTimeout(() => {
       if (!activeSocket(socket) || socket.readyState !== WebSocket.CONNECTING)
         return;
-      releaseSocket();
+      releaseSocket(true);
       retireWebSocket(socket, "HANDSHAKE_TIMEOUT");
       scheduleReconnect(true);
     }, webSocketHandshakeTimeoutMs);
@@ -1454,7 +1502,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
     session.attempt = 0;
-    const socket = releaseSocket();
+    const socket = releaseSocket(reason === "SESSION_RENEWED");
     if (socket) retireWebSocket(socket, reason);
   }
 

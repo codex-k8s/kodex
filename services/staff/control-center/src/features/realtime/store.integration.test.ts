@@ -271,40 +271,42 @@ function fullRun(ref: string, sequence: number): Run {
   };
 }
 
+async function readyRelease(socket: FakeWebSocket, capable: boolean) {
+  socket.open();
+  socket.message({
+    type: "PLATFORM_READY",
+    requestRef: requestRef(socket),
+    streamKind: "PLATFORM",
+    streamRef: "PLATFORM",
+    cursor: 0,
+    availableKinds: [],
+  });
+  socket.message({
+    type: "SESSION_READY",
+    requestRef: requestRef(socket),
+    ...(capable ? { releaseUpdateWatch: true } : {}),
+    streams: [{ streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 }],
+  });
+  await flushProcessing();
+}
+
 describe("browser-session realtime multiplexer", () => {
   it("обновляет защищённую карточку релиза в текущем сокете, закрывает просроченный снимок и пересоединяет наблюдение", async () => {
     const store = useRealtimeStore();
     const changed = vi.fn();
     store.openPlatform();
     const stop = store.watchReleaseUpdate(changed);
-    async function ready(socket: FakeWebSocket, capable: boolean) {
-      socket.open();
-      socket.message({
-        type: "PLATFORM_READY",
-        requestRef: requestRef(socket),
-        streamKind: "PLATFORM",
-        streamRef: "PLATFORM",
-        cursor: 0,
-        availableKinds: [],
-      });
-      socket.message({
-        type: "SESSION_READY",
-        requestRef: requestRef(socket),
-        ...(capable ? { releaseUpdateWatch: true } : {}),
-        streams: [{ streamKind: "PLATFORM", streamRef: "PLATFORM", cursor: 0 }],
-      });
-      await flushProcessing();
-    }
+
     await flushProcessing();
     const legacy = socketAt(0);
-    await ready(legacy, false);
+    await readyRelease(legacy, false);
     expect(legacy.sent).toHaveLength(1);
     expect(changed).not.toHaveBeenCalled();
 
     store.refreshSession();
     await flushProcessing();
     const socket = socketAt(1);
-    await ready(socket, true);
+    await readyRelease(socket, true);
     const current = sent(socket, 1);
     expect(current).toEqual({
       type: "WATCH_RELEASE_UPDATE",
@@ -355,10 +357,10 @@ describe("browser-session realtime multiplexer", () => {
     await flushProcessing();
     expect(changed).toHaveBeenLastCalledWith({ ...report, channel: "rc" });
     store.refreshSession();
-    expect(changed).toHaveBeenLastCalledWith(null);
+    expect(changed).toHaveBeenLastCalledWith(null, "INTERRUPTED");
     await flushProcessing();
     const rejoined = socketAt(2);
-    await ready(rejoined, true);
+    await readyRelease(rejoined, true);
     const latest = sent(rejoined, 1);
     expect(latest.requestRef).not.toBe(current.requestRef);
     rejoined.message({
@@ -390,6 +392,94 @@ describe("browser-session realtime multiplexer", () => {
     await flushProcessing();
     expect(changed).toHaveBeenLastCalledWith(null);
     expect(rejoined.readyState).toBe(FakeWebSocket.OPEN);
+    store.closeAll();
+  });
+
+  it("ограничивает паузу в наблюдении релиза исходным допуском и не продлевает её повторами", async () => {
+    const store = useRealtimeStore();
+    const changed = vi.fn();
+    store.openPlatform();
+    store.watchReleaseUpdate(changed);
+    await flushProcessing();
+    const socket = socketAt(0);
+    await readyRelease(socket, true);
+    const envelope = {
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: sent(socket, 1).requestRef,
+    };
+    const report = { status: "NOT_CHECKED" };
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      socket.message({
+        ...envelope,
+        outcome: "READY",
+        report,
+        validUntil: new Date(start + 1337).toISOString(),
+      });
+      await flushProcessing();
+      socket.message({ ...envelope, outcome: "UNAVAILABLE" });
+      await flushProcessing();
+      expect(changed).toHaveBeenLastCalledWith(null, "INTERRUPTED");
+      const original = [...scheduled.values()].find(
+        (timer) => timer.delay === 1337,
+      );
+      expect(original).toBeDefined();
+      now.mockReturnValue(start + 1000);
+      socket.message({ ...envelope, outcome: "UNAVAILABLE" });
+      await flushProcessing();
+      expect(changed).toHaveBeenCalledTimes(2);
+      now.mockReturnValue(start + 1337);
+      original?.callback();
+      expect(changed).toHaveBeenLastCalledWith(null);
+      socket.message({ ...envelope, outcome: "READY", report });
+      await flushProcessing();
+      socket.message({ ...envelope, outcome: "UNAVAILABLE" });
+      await flushProcessing();
+      const pause = [...scheduled.values()].find(
+        (timer) => timer.delay === 30000,
+      );
+      expect(pause).toBeDefined();
+      // Приостанавливаем таймер, как в фоновой вкладке. Поздний READY
+      // всё равно должен сначала удалить прежнюю форму.
+      now.mockReturnValue(start + 40000);
+      socket.message({ ...envelope, outcome: "READY", report });
+      await flushProcessing();
+      expect(changed.mock.calls.slice(-2)).toEqual([[null], [report]]);
+      pause?.callback();
+      expect(changed).toHaveBeenLastCalledWith(report);
+      socket.message({ ...envelope, outcome: "UNAVAILABLE" });
+      socket.message({ ...envelope, outcome: "FORBIDDEN" });
+      await flushProcessing();
+      expect(changed.mock.calls.slice(-2)).toEqual([
+        [null, "INTERRUPTED"],
+        [null],
+      ]);
+    } finally {
+      now.mockRestore();
+      store.closeAll();
+    }
+  });
+
+  it("скрывает карточку после разрыва и удаляет отложенную форму при смене области до переподключения", async () => {
+    const store = useRealtimeStore();
+    const changed = vi.fn();
+    store.openPlatform();
+    store.watchReleaseUpdate(changed);
+    await flushProcessing();
+    const socket = socketAt(0);
+    await readyRelease(socket, true);
+    socket.message({
+      type: "RELEASE_UPDATE_WATCH_STATUS",
+      requestRef: sent(socket, 1).requestRef,
+      outcome: "READY",
+      report: { status: "NOT_CHECKED" },
+    });
+    await flushProcessing();
+    socket.receiveClose(1012, "SERVER_RESTART");
+    expect(changed).toHaveBeenLastCalledWith(null, "INTERRUPTED");
+    store.changeProjectScope();
+    expect(changed).toHaveBeenLastCalledWith(null);
     store.closeAll();
   });
 

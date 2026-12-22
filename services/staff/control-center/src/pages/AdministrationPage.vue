@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import RuntimeTimeoutOverview from "@/features/runtime/RuntimeTimeoutOverview.vue";
 import "@/shared/ui/settings-table.css";
+import ReleaseUpdatePanelReconnect from "@/features/administration/ReleaseUpdatePanelReconnect.vue";
 import ReleaseUpdatePanel from "@/features/administration/ReleaseUpdatePanel.vue";
 import ArtifactScanningPanel from "@/features/administration/ArtifactScanningPanel.vue";
 import FileLimitsPanel from "@/features/administration/FileLimitsPanel.vue";
@@ -27,6 +28,9 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const platform = usePlatformStore();
 const realtime = useRealtimeStore();
 const observedReleaseUpdate = ref<ReleaseUpdateStatus | null>();
+const releaseInterrupted = ref(false);
+const retainManualRelease = ref(false);
+const releaseRevision = ref(0);
 const canManage = computed(() =>
   platform.bootstrap?.nextActions.includes("EDIT"),
 );
@@ -47,6 +51,23 @@ const releaseUpdate = computed(() =>
     ? state.value?.releaseUpdate
     : observedReleaseUpdate.value,
 );
+// При сбое канала убираем карточку из DOM. Возвращать можно только ручной
+// ввод в форме без тегов из отчёта. Отказ, истечение допуска и смена владельца
+// уничтожают и этот экземпляр, даже при следующем READY в том же цикле Vue.
+function receiveReleaseUpdate(
+  report: ReleaseUpdateStatus | null,
+  reason?: "INTERRUPTED",
+) {
+  const previous = releaseUpdate.value;
+  releaseInterrupted.value = reason === "INTERRUPTED" && !!previous;
+  retainManualRelease.value =
+    releaseInterrupted.value &&
+    previous?.currentTag === undefined &&
+    previous?.candidateTag === undefined;
+  if (!report && !retainManualRelease.value) releaseRevision.value++;
+  observedReleaseUpdate.value = report;
+}
+
 const currentAssistant = computed(() =>
   state.value
     ? latestAssistantSnapshot(state.value.assistant, platform.assistant)
@@ -82,18 +103,19 @@ async function save(): Promise<void> {
 }
 
 watch(
-  canManage,
-  (allowed, _, onCleanup) => {
+  [
+    canManage,
+    () => platform.bootstrap?.organizationRef,
+    () => platform.bootstrap?.currentUser.ref,
+  ],
+  ([allowed], _, onCleanup) => {
+    receiveReleaseUpdate(null);
+    observedReleaseUpdate.value = undefined;
     if (!allowed) {
-      observedReleaseUpdate.value = undefined;
       reset(undefined);
       return;
     }
-    onCleanup(
-      realtime.watchReleaseUpdate((report) => {
-        observedReleaseUpdate.value = report;
-      }),
-    );
+    onCleanup(realtime.watchReleaseUpdate(receiveReleaseUpdate));
     void load();
   },
   { immediate: true },
@@ -157,10 +179,20 @@ watch(
           </article>
         </div>
         <div class="administration-grid">
-          <ReleaseUpdatePanel
-            v-if="releaseUpdate"
+          <KeepAlive
+            v-if="releaseUpdate || retainManualRelease"
+            :key="releaseRevision"
+          >
+            <ReleaseUpdatePanel
+              v-if="releaseUpdate"
+              class="administration-release-update"
+              :update="releaseUpdate"
+            />
+          </KeepAlive>
+          <ReleaseUpdatePanelReconnect
+            v-if="releaseInterrupted"
             class="administration-release-update"
-            :update="releaseUpdate"
+            :retained="retainManualRelease"
           />
           <MaintenancePanel
             v-if="state.maintenance"

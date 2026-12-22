@@ -67,6 +67,8 @@ async function install(page: Page, allowed = true) {
   };
   const failures: string[] = [];
   let watch: { socket: WebSocketRoute; requestRef: string } | undefined;
+  let latest = report;
+  let subscriptions = 0;
   const reads: Record<string, unknown> = {
     "/branding": { version: 1 },
     "/session": syntheticBrowserSession(),
@@ -162,23 +164,39 @@ async function install(page: Page, allowed = true) {
       if (type === "WATCH_RELEASE_UPDATE") {
         if (!allowed) failures.push("Unexpected release subscription");
         watch = { socket, requestRef };
-        send(report);
+        subscriptions++;
+        send(latest);
       }
     });
   });
-  function send(next: ReleaseUpdateStatus | null) {
+  function send(next: ReleaseUpdateStatus | "UNAVAILABLE" | null) {
     if (!watch) throw new Error("Missing release subscription");
+    if (next && next !== "UNAVAILABLE") latest = next;
     watch.socket.send(
       JSON.stringify({
         type: "RELEASE_UPDATE_WATCH_STATUS",
         requestRef: watch.requestRef,
-        ...(next
+        ...(next && next !== "UNAVAILABLE"
           ? { outcome: "READY", report: next }
-          : { outcome: "FORBIDDEN" }),
+          : { outcome: next ?? "FORBIDDEN" }),
       }),
     );
   }
-  return { failures, send, watching: () => Boolean(watch) };
+  async function restart() {
+    if (!watch) throw new Error("Missing release subscription");
+    await watch.socket.close({
+      code: 1012,
+      reason: "SYNTHETIC_SERVER_RESTART",
+    });
+  }
+  return {
+    failures,
+    send,
+    watching: () => Boolean(watch),
+    restart,
+    subscriptions: () => subscriptions,
+    report,
+  };
 }
 
 test("подпись проверяется локально, отчёт и права обновляются в открытой вкладке", async ({
@@ -416,5 +434,107 @@ test("снимок установки читается локально и пе�
   await expect(table).toBeVisible();
   send(null);
   await expect(panel).toHaveCount(0);
+  expect(failures).toEqual([]);
+});
+
+test("ручной выбор скрыт при обрыве связи, возвращается после разрешённого ответа и стирается при отзыве", async ({
+  page,
+}) => {
+  const { watching, failures, send, subscriptions, restart } =
+    await install(page);
+  await page.goto("/administration");
+  await expect.poll(watching).toBe(true);
+  const local = { status: "NOT_CHECKED" } as const;
+  send(local);
+  const panel = page.locator(".release-bundle");
+  await panel.locator(":scope > summary").click();
+  const manual = panel.getByLabel("Ожидаемый тег");
+  const source = panel.getByLabel("Коммит тега");
+  const selected = panel.getByLabel("Три файла релиза");
+  const snapshot = panel.locator(".installation-check");
+  const snapshotFile = snapshot.getByLabel("Снимок установки", { exact: true });
+  await manual.fill("prealpha.7");
+  await source.fill(sourceSHA);
+  await selected.setInputFiles(files);
+  await snapshot.locator("summary").click();
+  await snapshotFile.setInputFiles({
+    name: "installation-release.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        profile: "web-only",
+        tag: null,
+        schemaHeads: {
+          "control-plane": syntheticHead,
+          "internal-rpc-authority": 11,
+          "email-bridge": 3,
+        },
+      }),
+    ),
+  });
+  await snapshot.getByRole("button", { name: "Прочитать снимок" }).click();
+  await expect(snapshot.getByRole("table")).toContainText(
+    String(syntheticHead),
+  );
+  async function retained() {
+    await expect(manual).toBeVisible();
+    await expect(manual).toHaveValue("prealpha.7");
+    await expect(source).toHaveValue(sourceSHA);
+    await expect(selected).toHaveValue(/release-manifest\.json$/u);
+    await expect(snapshotFile).toHaveValue(/installation-release\.json$/u);
+    await expect(snapshot.getByRole("table")).toContainText(
+      String(syntheticHead),
+    );
+  }
+  const pause = page.getByText("Данные скрыты до повторной проверки доступа", {
+    exact: false,
+  });
+  send("UNAVAILABLE");
+  await expect(pause).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByText(String(syntheticHead))).toHaveCount(0);
+  send(local);
+  await retained();
+  await restart();
+  await expect.poll(subscriptions, { timeout: 10000 }).toBe(2);
+  await retained();
+  send("UNAVAILABLE");
+  await expect(pause).toBeVisible();
+  send(null);
+  await expect(pause).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  send(local);
+  await panel.locator(":scope > summary").click();
+  await expect(manual).toHaveValue("");
+  await expect(source).toHaveValue("");
+  await expect(selected).toHaveValue("");
+  await snapshot.locator("summary").click();
+  await expect(snapshotFile).toHaveValue("");
+  await expect(snapshot.getByRole("table")).toHaveCount(0);
+  expect(failures).toEqual([]);
+});
+
+test("нет возврата полей из защищённого отчёта после временной недоступности", async ({
+  page,
+}) => {
+  const { watching, failures, send, report } = await install(page);
+  await page.goto("/administration");
+  await expect.poll(watching).toBe(true);
+  const panel = page.locator(".release-bundle");
+  const toggle = panel.locator(":scope > summary");
+  await toggle.click();
+  const source = panel.getByLabel("Коммит тега");
+  await expect(panel.getByText(tag, { exact: true })).toBeVisible();
+  await source.fill(sourceSHA);
+  send("UNAVAILABLE");
+  await expect(
+    page.getByText("Когда появится новый отчёт", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText(tag, { exact: true })).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  send(report);
+  await toggle.click();
+  await expect(source).toHaveValue("");
+  await expect(panel.getByText(tag, { exact: true })).toBeVisible();
   expect(failures).toEqual([]);
 });
