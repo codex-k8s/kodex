@@ -86,6 +86,40 @@ describe("Ошибки поисковых систем в истории выз�
     expect(output).not.toMatch(/ACCESS_DENIED|RATE_LIMITED|PARSE_ERROR/);
     expect(searchOutput(fields, "en")).toContain("Bing · CAPTCHA required");
   });
+  it("различает пустую выдачу, отказ и результат запасного источника", () => {
+    const failures = {
+      "bing images": "TIMEOUT",
+      "yandex images": "PROXY_ERROR",
+    };
+    const unavailable = {
+      searchStatus: "UNAVAILABLE",
+      unresponsiveCount: 2,
+      engineFailures: failures,
+    };
+    expect(searchOutput(unavailable)).toContain("Источники недоступны");
+    expect(searchOutput(unavailable)).toContain(
+      "Bing Images · Истекло время ожидания",
+    );
+    expect(searchOutput(unavailable)).toContain(
+      "Yandex Images · Ошибка прокси",
+    );
+    expect(searchOutput(unavailable, "en")).toContain(
+      "Bing Images · Timed out",
+    );
+    expect(searchOutput({ ...unavailable, resultCount: 1 })).not.toContain(
+      "Источники недоступны",
+    );
+    expect(searchOutput({ searchStatus: "PARTIAL", resultCount: 1 })).toContain(
+      "Ответили не все источники",
+    );
+    expect(
+      searchOutput({ searchStatus: "NO_MATCH", unresponsiveCount: 0 }),
+    ).toContain("Подходящих результатов нет");
+    expect(searchOutput({ searchStatus: "NO_MATCH" })).not.toContain(
+      "Подходящих результатов нет",
+    );
+    expect(searchOutput({ searchStatus: "NEVER" })).not.toContain("NEVER");
+  });
   it("скрывает подменённую разбивку и не приписывает причину пустой выдаче", () => {
     for (const fields of [
       {},
