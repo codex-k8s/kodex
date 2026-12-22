@@ -78,6 +78,14 @@ type MaintenanceState struct {
 	ChangedAt                        time.Time
 	ActiveRuns, QueuedRuns           int64
 	ChannelState, ChannelFingerprint string
+	Services                         []MaintenanceServiceObservation
+}
+
+// MaintenanceServiceObservation carries rollout counters without the underlying workload configuration.
+// MaintenanceServiceObservation передаёт показатели выпуска без внутренней конфигурации службы.
+type MaintenanceServiceObservation struct {
+	Service, Status                     string
+	Desired, Available, MinReadySeconds *int32
 }
 
 // ReleaseUpdate contains the safe, installation-level observation available to organization administrators.

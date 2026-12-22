@@ -6539,6 +6539,15 @@ export type MaintenanceState = {
      * Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
      */
     channelFingerprint?: string;
+    services?: Array<MaintenanceServiceObservation>;
+};
+
+export type MaintenanceServiceObservation = {
+    service: 'control-api-gateway' | 'control-plane' | 'secret-broker' | 'egress-gateway' | 'staff-control-center';
+    status: 'READY' | 'UNAVAILABLE' | 'UNSTABLE' | 'STRATEGY' | 'INTERVAL';
+    desired?: number;
+    available?: number;
+    minReadySeconds?: number;
 };
 
 export type ReleaseUpdateStatus = {

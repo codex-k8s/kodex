@@ -42,13 +42,14 @@ func TestSetMaintenanceModeRejectsIncompleteCommand(t *testing.T) {
 // TestMaintenancePublicProjection сохраняет необязательные числа, включая подтверждённый ноль, при преобразовании ответа шлюзом.
 func TestMaintenancePublicProjection(t *testing.T) {
 	changedAt := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	zero := int32(0)
 	channel, proof := "PROBE_REQUIRED", strings.Repeat("a", 64)
 	active, queued := int64(0), int64(3)
 	for _, state := range []*cp.MaintenanceState{
 		nil,
 		{Version: 1, ChangedAt: timestamppb.New(changedAt)},
 		{Version: 1, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
-		{Enabled: true, Version: 2, ChannelState: &channel, ChannelFingerprint: &proof, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
+		{Enabled: true, Version: 2, Services: []*cp.MaintenanceServiceObservation{{Service: "control-plane", Status: "UNSTABLE", Available: &zero}, {Service: "egress-gateway", Status: "UNAVAILABLE"}}, ChannelState: &channel, ChannelFingerprint: &proof, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
 	} {
 		recorder := httptest.NewRecorder()
 		writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{
@@ -79,6 +80,9 @@ func TestMaintenancePublicProjection(t *testing.T) {
 		view := public.Maintenance
 		if view == nil || view.Enabled != state.Enabled || view.Version != state.Version || !view.ChangedAt.Equal(changedAt) {
 			t.Fatal("maintenance mode and version were not preserved")
+		}
+		if len(state.Services) > 0 && (view.Services == nil || len(*view.Services) != 2 || (*view.Services)[0].Available == nil || *(*view.Services)[0].Available != 0 || (*view.Services)[1].Available != nil) {
+			t.Fatal("zero and unobserved availability must be distinct")
 		}
 		if state.ChannelState == nil && (view.ChannelState != nil || view.ChannelFingerprint != nil) || state.ChannelState != nil && (view.ChannelState == nil || string(*view.ChannelState) != channel || view.ChannelFingerprint == nil || *view.ChannelFingerprint != proof) {
 			t.Fatal("maintenance check binding changed")

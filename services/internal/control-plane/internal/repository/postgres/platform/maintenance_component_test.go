@@ -215,7 +215,7 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if err != nil || state == nil || !state.Enabled || state.Version != 2 || state.ActiveRuns != 1 || state.QueuedRuns != 1 {
 		t.Fatalf("read persisted maintenance and queue: %v %v", state, err)
 	}
-	if state.ChannelState != "PROBE_REQUIRED" || state.ChannelFingerprint == "" {
+	if len(state.Services) != 1 || state.ChannelState != "PROBE_REQUIRED" || state.ChannelFingerprint == "" {
 		t.Fatalf("missing channel proof: %v", state)
 	}
 	channel.failed = true
@@ -405,4 +405,10 @@ func (o *channelObservation) Fingerprint(_ context.Context, version int64) (stri
 		return "", errs.ErrUnavailable
 	}
 	return "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", nil
+}
+
+// Services returns a single safe observation for the installation read test.
+// Services возвращает одно безопасное наблюдение для проверки чтения состояния установки.
+func (o *channelObservation) Services(context.Context) []platformrepo.MaintenanceServiceObservation {
+	return []platformrepo.MaintenanceServiceObservation{{Service: "control-plane", Status: "UNAVAILABLE"}}
 }

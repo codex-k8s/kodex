@@ -4,7 +4,7 @@ metadata: {name: control-maintenance}
 rules:
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [control-maintenance]
+    resourceNames: [control-maintenance, control-api-gateway, control-plane, secret-broker, egress-gateway, staff-control-center]
     verbs: [get]
   - apiGroups: [apps]
     resources: [deployments/scale]

@@ -5227,6 +5227,26 @@ const ru = {
       version: "Версия режима для сверки очереди",
       copyVersion: "Скопировать версию режима обслуживания",
       versionCopied: "Версия скопирована",
+      services: {
+        title: "Готовность к обновлению · {ready} из {total}",
+        hint: "Проверяем число реплик и настройки поэтапного обновления. Перед выпуском нажмите «Проверить состояние», чтобы получить свежие данные.",
+        counts:
+          "Доступно реплик {available} из {desired} · Время устойчивой готовности {seconds} с",
+        names: {
+          "control-api-gateway": "Шлюз API",
+          "control-plane": "Управление платформой",
+          "secret-broker": "Сервис секретов",
+          "egress-gateway": "Сетевой шлюз",
+          "staff-control-center": "Интерфейс Control Center",
+        },
+        states: {
+          READY: "Готово",
+          UNAVAILABLE: "Нет сведений",
+          UNSTABLE: "Проверьте реплики",
+          STRATEGY: "Проверьте стратегию выпуска",
+          INTERVAL: "Требуется не менее 10 с",
+        },
+      },
       channel: "Сервис обслуживания",
       link: {
         idle: "При включении обслуживания запустится отдельная проверка связи.",
@@ -11494,6 +11514,26 @@ const en = {
       version: "Maintenance version for queue verification",
       copyVersion: "Copy maintenance version",
       versionCopied: "Version copied",
+      services: {
+        title: "Ready for update · {ready} of {total}",
+        hint: "Checks replica counts and rolling update settings. Select Check status before an update to refresh this information.",
+        counts:
+          "Available replicas {available} of {desired} · Minimum ready time {seconds} s",
+        names: {
+          "control-api-gateway": "API gateway",
+          "control-plane": "Control plane",
+          "secret-broker": "Secret broker",
+          "egress-gateway": "Egress gateway",
+          "staff-control-center": "Control Center",
+        },
+        states: {
+          READY: "Ready",
+          UNAVAILABLE: "Unknown",
+          UNSTABLE: "Check replicas",
+          STRATEGY: "Check rollout strategy",
+          INTERVAL: "At least 10 s required",
+        },
+      },
       channel: "Maintenance service",
       link: {
         idle: "Enabling maintenance starts a separate connectivity check.",

@@ -56,7 +56,18 @@ class MaintenanceChannel(unittest.TestCase):
         self.assertEqual(
             [(r['resources'], r['resourceNames'], r['verbs']) for r in role['rules']],
             [
-                (['deployments'], [NAME], ['get']),
+                (
+                    ['deployments'],
+                    [
+                        NAME,
+                        'control-api-gateway',
+                        'control-plane',
+                        'secret-broker',
+                        'egress-gateway',
+                        'staff-control-center',
+                    ],
+                    ['get'],
+                ),
                 (['deployments/scale'], [NAME], ['update']),
                 (['configmaps'], [NAME + '-window'], ['get', 'update']),
             ],

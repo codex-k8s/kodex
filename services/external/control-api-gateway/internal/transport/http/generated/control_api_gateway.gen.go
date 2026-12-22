@@ -4747,6 +4747,60 @@ func (e LogicalWorkRunState) Valid() bool {
 	}
 }
 
+// Defines values for MaintenanceServiceObservationService.
+const (
+	ControlApiGateway  MaintenanceServiceObservationService = "control-api-gateway"
+	ControlPlane       MaintenanceServiceObservationService = "control-plane"
+	EgressGateway      MaintenanceServiceObservationService = "egress-gateway"
+	SecretBroker       MaintenanceServiceObservationService = "secret-broker"
+	StaffControlCenter MaintenanceServiceObservationService = "staff-control-center"
+)
+
+// Valid indicates whether the value is a known member of the MaintenanceServiceObservationService enum.
+func (e MaintenanceServiceObservationService) Valid() bool {
+	switch e {
+	case ControlApiGateway:
+		return true
+	case ControlPlane:
+		return true
+	case EgressGateway:
+		return true
+	case SecretBroker:
+		return true
+	case StaffControlCenter:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MaintenanceServiceObservationStatus.
+const (
+	MaintenanceServiceObservationStatusINTERVAL    MaintenanceServiceObservationStatus = "INTERVAL"
+	MaintenanceServiceObservationStatusREADY       MaintenanceServiceObservationStatus = "READY"
+	MaintenanceServiceObservationStatusSTRATEGY    MaintenanceServiceObservationStatus = "STRATEGY"
+	MaintenanceServiceObservationStatusUNAVAILABLE MaintenanceServiceObservationStatus = "UNAVAILABLE"
+	MaintenanceServiceObservationStatusUNSTABLE    MaintenanceServiceObservationStatus = "UNSTABLE"
+)
+
+// Valid indicates whether the value is a known member of the MaintenanceServiceObservationStatus enum.
+func (e MaintenanceServiceObservationStatus) Valid() bool {
+	switch e {
+	case MaintenanceServiceObservationStatusINTERVAL:
+		return true
+	case MaintenanceServiceObservationStatusREADY:
+		return true
+	case MaintenanceServiceObservationStatusSTRATEGY:
+		return true
+	case MaintenanceServiceObservationStatusUNAVAILABLE:
+		return true
+	case MaintenanceServiceObservationStatusUNSTABLE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MaintenanceStateChannelState.
 const (
 	MaintenanceStateChannelStateIDLE          MaintenanceStateChannelState = "IDLE"
@@ -14571,16 +14625,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	DELETED SearchVFSParamsLifecycleState = "DELETED"
+	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case ACTIVE:
+	case SearchVFSParamsLifecycleStateACTIVE:
 		return true
-	case DELETED:
+	case SearchVFSParamsLifecycleStateDELETED:
 		return true
 	default:
 		return false
@@ -17827,17 +17881,33 @@ type LogicalWorkSession struct {
 	Title         string              `json:"title"`
 }
 
+// MaintenanceServiceObservation defines model for MaintenanceServiceObservation.
+type MaintenanceServiceObservation struct {
+	Available       *int32                               `json:"available,omitempty"`
+	Desired         *int32                               `json:"desired,omitempty"`
+	MinReadySeconds *int32                               `json:"minReadySeconds,omitempty"`
+	Service         MaintenanceServiceObservationService `json:"service"`
+	Status          MaintenanceServiceObservationStatus  `json:"status"`
+}
+
+// MaintenanceServiceObservationService defines model for MaintenanceServiceObservation.Service.
+type MaintenanceServiceObservationService string
+
+// MaintenanceServiceObservationStatus defines model for MaintenanceServiceObservation.Status.
+type MaintenanceServiceObservationStatus string
+
 // MaintenanceState defines model for MaintenanceState.
 type MaintenanceState struct {
 	ActiveRuns *int64    `json:"activeRuns,omitempty"`
 	ChangedAt  Timestamp `json:"changedAt"`
 
 	// ChannelFingerprint Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
-	ChannelFingerprint *string                       `json:"channelFingerprint,omitempty"`
-	ChannelState       *MaintenanceStateChannelState `json:"channelState,omitempty"`
-	Enabled            bool                          `json:"enabled"`
-	QueuedRuns         *int64                        `json:"queuedRuns,omitempty"`
-	Version            int64                         `json:"version"`
+	ChannelFingerprint *string                          `json:"channelFingerprint,omitempty"`
+	ChannelState       *MaintenanceStateChannelState    `json:"channelState,omitempty"`
+	Enabled            bool                             `json:"enabled"`
+	QueuedRuns         *int64                           `json:"queuedRuns,omitempty"`
+	Services           *[]MaintenanceServiceObservation `json:"services,omitempty"`
+	Version            int64                            `json:"version"`
 }
 
 // MaintenanceStateChannelState defines model for MaintenanceState.ChannelState.

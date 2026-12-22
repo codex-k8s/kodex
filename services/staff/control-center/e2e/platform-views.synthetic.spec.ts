@@ -674,6 +674,37 @@ test("обслуживание сверяет отдельный канал пр
               changedAt: new Date().toISOString(),
               activeRuns: 0,
               queuedRuns: 0,
+              services: [
+                {
+                  service: "control-api-gateway",
+                  status: "READY",
+                  desired: 3,
+                  available: 3,
+                  minReadySeconds: 10,
+                },
+                {
+                  service: "control-plane",
+                  status: "UNSTABLE",
+                  desired: 2,
+                  available: 0,
+                  minReadySeconds: 10,
+                },
+                { service: "secret-broker", status: "UNAVAILABLE" },
+                {
+                  service: "egress-gateway",
+                  status: "INTERVAL",
+                  desired: 2,
+                  available: 2,
+                  minReadySeconds: 0,
+                },
+                {
+                  service: "staff-control-center",
+                  status: "STRATEGY",
+                  desired: 1,
+                  available: 1,
+                  minReadySeconds: 10,
+                },
+              ],
               channelState: "PROBE_REQUIRED",
               channelFingerprint: version === 2 ? proof : "c".repeat(64),
             }
@@ -685,12 +716,21 @@ test("обслуживание сверяет отдельный канал пр
   const panel = page.locator(".maintenance-panel");
   const refresh = panel.getByRole("button", { name: "Проверить состояние" });
   await expect(panel).toContainText("Связь с сервисом не подтверждена");
+  const services = panel.locator(".services");
+  await services.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(services).toContainText("Готовность к обновлению · 1 из 5");
+  await expect(services.getByText("Нет сведений")).toBeVisible();
+  await expect(services).toContainText("Доступно реплик 0 из 2");
+  await expect(services).toContainText("Требуется не менее 10 с");
+  await expect(services).toContainText("Проверьте стратегию выпуска");
   stamp = proof;
   await expect(panel).toContainText("Связь подтверждена", { timeout: 9000 });
   reachable = false;
   await refresh.click();
   await expect(panel).toContainText("Сервис отвечает. Основной API недоступен");
   await expect(panel.locator("code")).toHaveCount(0);
+  await expect(services).toHaveCount(0);
   reachable = true;
   version = 4;
   await refresh.click();

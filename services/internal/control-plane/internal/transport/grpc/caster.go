@@ -1269,6 +1269,9 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 			Enabled: maintenance.Enabled, Version: maintenance.Version, ChangedAt: timestamp(maintenance.ChangedAt),
 			ActiveRuns: &maintenance.ActiveRuns, QueuedRuns: &maintenance.QueuedRuns,
 		}
+		for _, item := range maintenance.Services {
+			result.Maintenance.Services = append(result.Maintenance.Services, &controlplanev1.MaintenanceServiceObservation{Service: item.Service, Status: item.Status, Desired: item.Desired, Available: item.Available, MinReadySeconds: item.MinReadySeconds})
+		}
 		if maintenance.ChannelState != "" {
 			result.Maintenance.ChannelState = &maintenance.ChannelState
 			if maintenance.ChannelFingerprint != "" {

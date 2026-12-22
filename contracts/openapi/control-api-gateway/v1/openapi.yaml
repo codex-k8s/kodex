@@ -25743,6 +25743,22 @@ components:
         channelState: { type: string, enum: [IDLE, PREPARING, PROBE_REQUIRED, UNAVAILABLE] }
         channelFingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: 'Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.' }
 
+        services:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/MaintenanceServiceObservation" }
+
+    MaintenanceServiceObservation:
+      type: object
+      additionalProperties: false
+      required: [service, status]
+      properties:
+        service: { type: string, enum: [control-api-gateway, control-plane, secret-broker, egress-gateway, staff-control-center] }
+        status: { type: string, enum: [READY, UNAVAILABLE, UNSTABLE, STRATEGY, INTERVAL] }
+        desired: { type: integer, format: int32, minimum: 0 }
+        available: { type: integer, format: int32, minimum: 0 }
+        minReadySeconds: { type: integer, format: int32, minimum: 0 }
+
     ReleaseUpdateStatus:
       type: object
       additionalProperties: false

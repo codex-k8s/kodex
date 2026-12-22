@@ -10973,6 +10973,7 @@ message MaintenanceState {
   // Метка канала сверяет путь до службы и не даёт прав на команды.
   optional string channel_state = 6;
   optional string channel_fingerprint = 7;
+  repeated MaintenanceServiceObservation services = 8;
 }
 
 // ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.
@@ -11296,4 +11297,13 @@ message RuntimeWorkspacePackages {
   string python_index_url = 2;
   string node_registry_url = 3;
   repeated string artifact_domains = 4;
+}
+
+// MaintenanceServiceObservation содержит только результат проверки поэтапного выпуска без конфигурации Pod.
+message MaintenanceServiceObservation {
+  string service = 1;
+  string status = 2;
+  optional int32 desired = 3;
+  optional int32 available = 4;
+  optional int32 min_ready_seconds = 5;
 }

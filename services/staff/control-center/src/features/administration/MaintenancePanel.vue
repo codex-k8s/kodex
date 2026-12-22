@@ -3,6 +3,7 @@ import { Copy } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import MaintenanceServices from "./MaintenanceServices.vue";
 import MaintenanceChannel from "./MaintenanceChannel.vue";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
@@ -317,6 +318,10 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
+    <MaintenanceServices
+      v-if="!needsCheck && state.services"
+      :services="state.services"
+    />
     <MaintenanceChannel
       v-if="state.channelState && !saving && !uncertain && (!readFailure || retryable)"
       :state="state"

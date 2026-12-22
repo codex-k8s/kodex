@@ -20,6 +20,7 @@ var queryMaintenanceChannelLock string
 // maintenanceChannelStore only projects committed mode versions and observes their readiness.
 // maintenanceChannelStore проецирует только зафиксированные версии режима и проверяет готовность.
 type maintenanceChannelStore interface {
+	Services(context.Context) []platformrepo.MaintenanceServiceObservation
 	Fingerprint(context.Context, int64) (string, error)
 	Reconcile(context.Context, bool, int64) error
 }
@@ -33,16 +34,22 @@ func (r *Repository) ConfigureMaintenanceChannel(store maintenanceChannelStore) 
 // observeChannel checks authority again after external I/O and never attaches proof to a newer mode.
 // observeChannel перепроверяет права после внешнего чтения и не переносит свидетельство в другой режим.
 func (r *Repository) observeChannel(ctx context.Context, current scope, state *platformrepo.MaintenanceState) (*platformrepo.MaintenanceState, error) {
-	if !state.Enabled {
-		state.ChannelState = "IDLE"
-		return state, nil
+	var stamp string
+	var probeErr error
+	if state.Enabled {
+		probe, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
+		stamp, probeErr = r.maintenanceChannel.Fingerprint(probe, state.Version)
+		cancel()
 	}
-	probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	stamp, probeErr := r.maintenanceChannel.Fingerprint(probe, state.Version)
+	probe, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
+	services := r.maintenanceChannel.Services(probe)
 	cancel()
 	latest, err := r.administrationMaintenance(ctx, current)
 	if err != nil || latest == nil {
 		return nil, err
+	}
+	if latest.Version == state.Version {
+		latest.Services = services
 	}
 	switch {
 	case !latest.Enabled:
