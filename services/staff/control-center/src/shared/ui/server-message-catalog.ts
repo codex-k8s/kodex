@@ -1265,6 +1265,14 @@ export const serverTokenTranslations = {
     "Заявка на модельный маршрут отправлена",
     "Model provider route request submitted",
   ],
+  MODEL_PROVIDER_ROUTE_REGISTRATION_APPROVED: [
+    "Заявка на модельный маршрут одобрена",
+    "Model provider route request approved",
+  ],
+  MODEL_PROVIDER_ROUTE_REGISTRATION_DECLINED: [
+    "Заявка на модельный маршрут отклонена",
+    "Model provider route request declined",
+  ],
   MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED: [
     "Заявка на модельный маршрут отозвана",
     "Model provider route request withdrawn",
