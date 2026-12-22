@@ -4,6 +4,7 @@
 import argparse
 import copy
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -435,9 +436,32 @@ def egress_policy_matches(response, desired_catalog, desired_base):
     raw = response.read(4097)
     if len(raw) > 4096:
         return False
-    value = exact_json(raw)
-    return (value.get('modelProviderCatalogDigest') == desired_catalog and value.get('digest') == desired_base and
-            value.get('policyState') == 'ACTIVE' and value.get('processState') == 'READY' and value.get('resolverState') == 'CONFIGURED')
+    try:
+        value = exact_json(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(value, dict)
+        and value.get('modelProviderCatalogDigest') == desired_catalog
+        and value.get('digest') == desired_base
+        and value.get('policyState') == 'ACTIVE'
+        and value.get('processState') == 'READY'
+        and value.get('resolverState') == 'CONFIGURED'
+    )
+
+
+def consumer_ready(state, name, pods, catalog_digest, base_digest):
+    """Проверяет обслуживаемую политику либо готовность каждой реплики между двумя чтениями состава группы."""
+    require(name in COMPONENTS and pods, 'PROVIDER_PUBLICATION_COHORT_DRIFT')
+    try:
+        if name == 'egress-gateway':
+            return all(technical_pod_readback(
+                state, pod, '/policy', lambda response: egress_policy_matches(response, catalog_digest, base_digest)
+            ) for pod in pods)
+        return all(technical_pod_readback(state, pod, '/readyz', lambda response: response.status == 204)
+                   for pod in pods)
+    except (OSError, http.client.HTTPException, subprocess.SubprocessError):
+        return False
 
 
 def owner_definition_ready(state, plan, provider, *, staged=False):
@@ -457,7 +481,7 @@ def owner_definition_ready(state, plan, provider, *, staged=False):
     return result.stdout.strip() == b't' and postgres_binding(state) == plan['postgres']
 
 
-def observed_catalog(state, plan, plan_sha, *, broker_resume=None, staged=False):
+def observed_catalog(state, plan, plan_sha, *, broker_resume=None, staged=False, online=False):
     """Сверяет exact mounted bytes и живой cohort до terminal PUBLISHED."""
     prior = plan['priorCatalog']
     prior_resource, prior_raw, previous = live_catalog(state, prior['name'])
@@ -513,13 +537,9 @@ def observed_catalog(state, plan, plan_sha, *, broker_resume=None, staged=False)
             require(cohort[name][:2] == (deployment['metadata']['uid'], deployment['metadata']['resourceVersion']),
                     'PROVIDER_PUBLICATION_COHORT_DRIFT')
             pods = cohort[name][3]
-            if name == 'egress-gateway':
-                require(all(technical_pod_readback(state, pod, '/policy',
-                            lambda response: egress_policy_matches(response, catalog_digest, base['digest']))
-                            for pod in pods), 'PROVIDER_PUBLICATION_EGRESS_NOT_READY')
-            if name == 'secret-broker':
-                require(all(technical_pod_readback(state, pod, '/readyz', lambda response: response.status == 204)
-                            for pod in pods), 'PROVIDER_PUBLICATION_BROKER_NOT_READY')
+            if online or name != 'control-plane':
+                require(consumer_ready(state, name, pods, catalog_digest, base['digest']),
+                        'PROVIDER_PUBLICATION_COMPONENT_NOT_READY')
             if name == 'control-plane':
                 require(owner_definition_ready(state, plan, provider, staged=staged), 'PROVIDER_PUBLICATION_DEFINITION_NOT_READY')
         require(read_cohort(state, eligible) == cohort and target(state) ==

@@ -1,6 +1,7 @@
 """Доступность старого каталога при выпуске нового и восстановление после потери подтверждения."""
 
 from contextlib import ExitStack
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -25,7 +26,8 @@ class OnlinePublicationTests(unittest.TestCase):
         self.steps = []
         self.sha = 'd' * 64
         stack.enter_context(patch.object(rollout, 'target', return_value=CLUSTER))
-        stack.enter_context(patch.object(rollout, 'technical_pod_readback', side_effect=self.state.technical))
+        self.unavailable = set()
+        stack.enter_context(patch.object(rollout, 'technical_pod_readback', side_effect=self.technical))
         self.definition = stack.enter_context(patch.object(rollout, 'owner_definition_ready', return_value=True))
         stack.enter_context(patch.object(rollout, 'request_for_plan', side_effect=self.owner.read))
         stack.enter_context(patch.object(rollout, 'transition', side_effect=self.owner.transition))
@@ -42,6 +44,27 @@ class OnlinePublicationTests(unittest.TestCase):
         self.plan['catalog'], self.plan['deployments'] = rollout.desired_rollout(
             self.state.deployments, base, candidate, directory
         )
+
+    def technical(self, state, pod, path, verify):
+        """Отвечает от имени точного Pod независимо от статуса Ready в модели Kubernetes."""
+        name = pod.removesuffix('-synthetic')
+        self.assertIn(name, rollout.COMPONENTS)
+        if name == 'egress-gateway':
+            self.assertEqual(path, '/policy')
+            mount = rollout.catalog_mount(state.deployments[name], name)[0]
+            raw = state.configmaps[mount]['data']['provider.json']
+            response = BytesIO(rollout.compact({
+                'modelProviderCatalogDigest': rollout.digest(raw.encode()), 'digest': self.plan['basePolicy']['digest'],
+                'policyState': 'ACTIVE', 'processState': 'READY', 'resolverState': 'CONFIGURED',
+            }))
+            response.status = 200
+        else:
+            self.assertEqual(path, '/readyz')
+            response = BytesIO()
+            response.status = 204
+        if name in self.unavailable or not state.technical(state, pod, path, verify):
+            response.status = 503
+        return verify(response)
 
     def before_write(self):
         self.assertEqual(self.owner.item['state'], 'APPLYING')
@@ -213,3 +236,168 @@ class OnlinePublicationTests(unittest.TestCase):
         self.assertEqual(self.apply(), 'PUBLISHED')
         self.assertEqual(self.state.actions, list(online.STEPS))
         self.assertEqual(self.owner.actions, ['publish'])
+
+    def test_direct_unavailability_with_stale_green_pods_prevents_first_effect(self):
+        for name in rollout.COMPONENTS:
+            with self.subTest(component=name):
+                self.unavailable.add(name)
+                self.assertFalse(online.ready_for_write(self.state, self.plan, []))
+                self.assertEqual(self.apply(), 'AWAITING_READBACK')
+                self.unavailable.remove(name)
+                self.assertEqual(self.steps[-1], ('CATALOG', 'COMPONENT_UNAVAILABLE'))
+                self.assertFalse(self.state.actions)
+                self.assertFalse(self.path.exists())
+        self.assertEqual(self.apply(), 'CATALOG')
+
+    def test_unavailable_first_consumer_cannot_confirm_lost_write(self):
+        for expected in ('CATALOG', 'OBSERVED'):
+            self.assertEqual(self.apply(), expected)
+        self.state.unknown = True
+        self.assertEqual(self.apply(), 'RECOVERY_REQUIRED')
+        pending = self.path.read_bytes()
+        with patch.object(rollout, 'technical_pod_readback', return_value=False):
+            for _ in range(2):
+                self.assertEqual(self.apply(), 'AWAITING_READBACK')
+                self.assertEqual(self.path.read_bytes(), pending)
+                self.assertEqual(self.owner.item['state'], 'RECONCILIATION_REQUIRED')
+                self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'COMPONENT_UNAVAILABLE'))
+        self.assertEqual(self.state.actions, ['catalog', 'egress-gateway'])
+        for expected in ('OBSERVED', 'BROKER', 'OBSERVED', 'CONTROL_PLANE', 'OBSERVED', 'PUBLISHED'):
+            self.assertEqual(self.apply(), expected)
+        self.assertEqual(self.state.actions, list(online.STEPS))
+        self.assertEqual(self.owner.actions, ['reconcile', 'resume', 'publish'])
+
+    def test_lost_reply_without_effect_cannot_resume_during_outage(self):
+        self.state.unknown = True
+        self.state.applied_before_unknown = False
+        self.assertEqual(self.apply(), 'RECOVERY_REQUIRED')
+        pending = self.path.read_bytes()
+        self.state.broker_ready = False
+        self.state.unknown = False
+        self.assertEqual(self.apply(), 'AWAITING_READBACK')
+        self.assertEqual(self.owner.item['state'], 'RECONCILIATION_REQUIRED')
+        self.assertEqual(self.owner.actions, ['reconcile'])
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'COMPONENT_UNAVAILABLE'))
+        self.assertEqual(self.state.actions, ['catalog'])
+        self.assertEqual(self.path.read_bytes(), pending)
+        self.state.broker_ready = True
+        self.assertEqual(self.apply(), 'CATALOG')
+        self.assertEqual(self.owner.actions, ['reconcile', 'resume'])
+
+    def test_missing_intent_cannot_confirm_unknown_catalog(self):
+        self.state.unknown = True
+        self.assertEqual(self.apply(), 'RECOVERY_REQUIRED')
+        self.path.unlink()
+        with self.assertRaisesRegex(Rejected, 'JOURNAL_DRIFT'):
+            self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
+        self.assertEqual(self.state.actions, ['catalog'])
+        self.assertEqual(self.owner.actions, ['reconcile'])
+        self.assertFalse(self.path.exists())
+
+    def test_control_plane_readiness_lost_during_tls_holds_activation(self):
+        for expected in ('CATALOG', 'OBSERVED', 'EGRESS', 'OBSERVED', 'BROKER', 'OBSERVED', 'CONTROL_PLANE', 'OBSERVED'):
+            self.assertEqual(self.apply(), expected)
+        self.network.side_effect = lambda _: self.unavailable.add('control-plane')
+        self.assertEqual(self.apply(), 'AWAITING_READBACK')
+        self.network.assert_called_once()
+        self.network.side_effect = None
+        self.unavailable.clear()
+        self.assertEqual(self.steps[-1], ('VERIFYING', 'COMPONENT_UNAVAILABLE'))
+        self.assertFalse(self.owner.actions)
+        self.assertEqual(self.owner.item['state'], 'APPLYING')
+        self.assertEqual(self.apply(), 'PUBLISHED')
+        self.assertEqual(self.owner.actions, ['publish'])
+        self.assertEqual(self.state.actions, list(online.STEPS))
+
+    def test_rollout_object_replaced_during_final_tls_cannot_activate(self):
+        for expected in ('CATALOG', 'OBSERVED', 'EGRESS', 'OBSERVED', 'BROKER', 'OBSERVED', 'CONTROL_PLANE', 'OBSERVED'):
+            self.assertEqual(self.apply(), expected)
+        candidate = self.state.configmaps[self.plan['catalog']['metadata']['name']]
+
+        def replace_same_bytes(_plan):
+            candidate['metadata']['uid'] = '05c9d873-06bb-46bc-9c38-4e16b035cc97'
+
+        self.network.side_effect = replace_same_bytes
+        with self.assertRaisesRegex(Rejected, 'CATALOG_DRIFT'):
+            self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
+        self.assertFalse(self.owner.actions)
+        self.assertEqual(self.state.actions, list(online.STEPS))
+
+    def test_changed_cohort_during_health_checks_requires_fresh_readback(self):
+        def replace_revision(state, pod, path, verify):
+            if pod == 'control-plane-synthetic':
+                state.deployments['secret-broker']['metadata']['resourceVersion'] += '1'
+            return self.technical(state, pod, path, verify)
+
+        with patch.object(rollout, 'technical_pod_readback', side_effect=replace_revision):
+            self.assertEqual(self.apply(), 'AWAITING_READBACK')
+        self.assertEqual(self.steps[-1], ('CATALOG', 'COMPONENT_UNAVAILABLE'))
+        self.assertFalse(self.state.actions)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.apply(), 'CATALOG')
+
+    def test_unknown_first_consumer_requires_matching_ready_readback(self):
+        for expected in ('CATALOG', 'OBSERVED'):
+            self.assertEqual(self.apply(), expected)
+        stale = rollout.observed_catalog(self.state, self.plan, self.sha, staged=True)
+        self.state.unknown = True
+        self.assertEqual(self.apply(), 'RECOVERY_REQUIRED')
+        with patch.object(rollout, 'observed_catalog', return_value=stale):
+            self.assertEqual(self.apply(), 'AWAITING_READBACK')
+        self.assertEqual(self.owner.item['state'], 'RECONCILIATION_REQUIRED')
+        self.assertEqual(self.owner.actions, ['reconcile'])
+        self.assertEqual(self.apply(), 'OBSERVED')
+        self.assertEqual(self.owner.actions, ['reconcile', 'resume'])
+        self.assertEqual(self.state.actions, ['catalog', 'egress-gateway'])
+
+    def test_incomplete_or_foreign_journal_refuses_recovery(self):
+        self.state.unknown = True
+        self.assertEqual(self.apply(), 'RECOVERY_REQUIRED')
+        log = online.journal(self.path, self.sha)
+        for payload in (
+            b'{', rollout.compact({**log, 'plan': 'a' * 64}),
+            rollout.compact({**log, 'intent': {'step': 'secret-broker', 'version': '2'}}),
+            rollout.compact({**log, 'intent': {'step': 'catalog', 'version': '1'}}),
+            rollout.compact({**log, 'started': True}),
+        ):
+            self.path.write_bytes(payload)
+            with self.assertRaisesRegex(Rejected, 'JOURNAL_DRIFT'):
+                self.apply()
+            self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
+        self.assertEqual(self.state.actions, ['catalog'])
+        self.assertEqual(self.owner.actions, ['reconcile'])
+        rollout.private_json(self.path, log)
+        self.assertEqual(self.apply(), 'OBSERVED')
+        self.assertEqual(self.owner.actions, ['reconcile', 'resume'])
+
+    def test_outage_while_recording_verification_waits_for_recovery(self):
+        for expected in ('CATALOG', 'OBSERVED', 'EGRESS', 'OBSERVED', 'BROKER', 'OBSERVED', 'CONTROL_PLANE', 'OBSERVED'):
+            self.assertEqual(self.apply(), expected)
+
+        def record(*args):
+            self.steps.append(args[4:])
+            if args[4:] == ('VERIFYING',):
+                self.unavailable.add('secret-broker')
+
+        with patch.object(online, 'progress', side_effect=record):
+            self.assertEqual(self.apply(), 'AWAITING_READBACK')
+        self.assertEqual(self.steps[-1], ('VERIFYING', 'COMPONENT_UNAVAILABLE'))
+        self.assertFalse(self.owner.actions)
+        self.unavailable.clear()
+        self.assertEqual(self.apply(), 'PUBLISHED')
+        self.assertEqual(self.owner.actions, ['publish'])
+        self.assertEqual(self.state.actions, list(online.STEPS))
+
+    def test_rollback_of_confirmed_consumer_is_target_drift(self):
+        previous = rollout.exact_json(rollout.compact(self.state.deployments['egress-gateway']))
+        for expected in ('CATALOG', 'OBSERVED', 'EGRESS', 'OBSERVED'):
+            self.assertEqual(self.apply(), expected)
+        previous['metadata']['resourceVersion'] = '888'
+        self.state.deployments['egress-gateway'] = previous
+        with self.assertRaisesRegex(Rejected, 'OBSERVED_DRIFT'):
+            self.apply()
+        self.assertEqual(self.steps[-1], ('RECOVERY_REQUIRED', 'TARGET_CHANGED'))
+        self.assertEqual(self.state.actions, ['catalog', 'egress-gateway'])
+        self.assertFalse(self.owner.actions)

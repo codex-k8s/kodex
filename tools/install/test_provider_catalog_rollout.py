@@ -493,10 +493,21 @@ class Tests(unittest.TestCase):
         value = {'modelProviderCatalogDigest': 'a' * 64, 'digest': 'b' * 64,
                  'policyState': 'ACTIVE', 'processState': 'READY', 'resolverState': 'CONFIGURED'}
         self.assertTrue(rollout.egress_policy_matches(Response(rollout.compact(value)), 'a' * 64, 'b' * 64))
+        for malformed in (b'[]', b'null', b'{', b'{"digest":1,"digest":2}', b'[' * 2000 + b']' * 2000):
+            self.assertFalse(rollout.egress_policy_matches(Response(malformed), 'a' * 64, 'b' * 64))
         for field in value:
             unhealthy = {**value, field: 'wrong'}
             self.assertFalse(rollout.egress_policy_matches(Response(rollout.compact(unhealthy)), 'a' * 64, 'b' * 64))
 
+
+    def test_one_unresponsive_replica_blocks_technical_readback(self):
+        for name in rollout.COMPONENTS:
+            with self.subTest(component=name), patch.object(
+                rollout, 'technical_pod_readback', side_effect=[True, TimeoutError()]
+            ) as readback:
+                pods = ['first', 'second']
+                self.assertFalse(rollout.consumer_ready(None, name, pods, 'a' * 64, 'b' * 64))
+                self.assertEqual([call.args[1] for call in readback.call_args_list], pods)
 
     def test_request_export_uses_two_equal_owner_reads(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -169,17 +169,37 @@ def begin(state, plan, sha, request, expired):
     return rollout.transition(state, plan, sha, request, 'invalidate')
 
 
+JOURNAL_DRIFT = 'PROVIDER_PUBLICATION_JOURNAL_DRIFT'
+
+
 def journal(path, sha):
+    """Подтверждённые этапы составляют префикс плана, намерение относится ровно к следующему шагу."""
     if not path.exists():
         return dict(plan=sha, observed=[], intent=None, uid=None)
-    value = rollout.exact_json(rollout.bootstrap_completion.private_bytes(path, 4096))
-    observed = value['observed']
-    require(
-        value['plan'] == sha
-        and observed == list(STEPS)[: len(observed)]
-        and (not observed or rollout.valid_uid(value['uid'])),
-        'PROVIDER_PUBLICATION_JOURNAL_DRIFT',
-    )
+    try:
+        value = rollout.exact_json(rollout.bootstrap_completion.private_bytes(path, 4096))
+        require(isinstance(value, dict) and set(value) - {'started'} == {'plan', 'observed', 'intent', 'uid'},
+                JOURNAL_DRIFT)
+        observed, intent = value['observed'], value['intent']
+        require(
+            value['plan'] == sha and isinstance(observed, list) and observed == list(STEPS)[:len(observed)]
+            and (rollout.valid_uid(value['uid']) if observed else value['uid'] is None)
+            and ('started' not in value or type(value['started']) is int and value['started'] > 0),
+            JOURNAL_DRIFT,
+        )
+        if intent is not None:
+            require(
+                isinstance(intent, dict) and set(intent) == {'step', 'version'} and 'started' in value
+                and len(observed) < len(STEPS) and intent['step'] == list(STEPS)[len(observed)],
+                JOURNAL_DRIFT,
+            )
+            version = intent['version']
+            if observed:
+                require(isinstance(version, str) and version, JOURNAL_DRIFT)
+            else:
+                require(version is None, JOURNAL_DRIFT)
+    except (ValueError, RecursionError):
+        raise Rejected(JOURNAL_DRIFT) from None
     return value
 
 
@@ -196,56 +216,89 @@ def ready_for_write(state, plan, observed):
         require_rolling(deployment)
     try:
         cohort = rollout.read_cohort(state, deployments)
+        digest = (rollout.digest(plan['catalog']['data']['provider.json'].encode())
+                  if 'egress-gateway' in observed else plan['priorCatalog']['sha256'])
+        for name, deployment in deployments.items():
+            facts = deployment['metadata']
+            if cohort[name][:2] != (facts['uid'], facts['resourceVersion']):
+                return False
+            if not rollout.consumer_ready(state, name, cohort[name][3], digest, plan['basePolicy']['digest']):
+                return False
+        return rollout.read_cohort(state, deployments) == cohort
     except Rejected as exc:
         if str(exc) not in ('LIVE_WORKLOAD_NOT_READY', 'PROVIDER_PROBE_WORKLOAD_NOT_READY'):
             raise
         return False
-    return all(
-        cohort[name][:2] == (item['metadata']['uid'], item['metadata']['resourceVersion'])
-        for name, item in deployments.items()
-    )
 
 
-def update(state, plan, sha, path, request, fence):
-    """Один CAS за цикл. После неизвестной записи разрешены только её точная сверка либо условный повтор."""
-    log = journal(path, sha)
-    observed = log['observed']
-    if observed:
+def verify_catalog_uid(state, plan, log):
+    """Пересозданный ConfigMap не наследует подтверждение прежнего объекта даже при тех же байтах."""
+    if log['observed']:
         current, raw, _ = rollout.live_catalog(state, plan['catalog']['metadata']['name'])
         require(
             current['metadata']['uid'] == log['uid'] and raw == plan['catalog']['data']['provider.json'],
             'PROVIDER_PUBLICATION_CATALOG_DRIFT',
         )
-    receipt = rollout.observed_catalog(state, plan, sha, staged=not plan['replay'])
-    if any(receipt['components'][name]['state'] != READY[name] for name in observed[1:]):
-        # Сверка всей группы не даёт частичного положительного результата.
+
+
+def observe_publication(state, plan, sha, path, request, expected_log=None):
+    """Сверяет план, журнал и работающие реплики, в том числе повторно после проверки DNS и TLS."""
+    try:
+        log = journal(path, sha)
+        require(expected_log is None or log == expected_log, JOURNAL_DRIFT)
+        require(request['state'] != 'RECONCILIATION_REQUIRED' or log['intent'] is not None, JOURNAL_DRIFT)
+        receipt = rollout.observed_catalog(state, plan, sha, staged=not plan['replay'], online=True)
+        verify_catalog_uid(state, plan, log)
+        for name in log['observed'][1:]:
+            require(receipt['components'][name]['state'] in (READY[name], 'AWAITING_READBACK'),
+                    'PROVIDER_PUBLICATION_OBSERVED_DRIFT')
+        return log, receipt
+    except (Rejected, OSError, subprocess.SubprocessError) as error:
+        progress(state, plan, sha, request, 'RECOVERY_REQUIRED', review.failure(error))
+        raise
+
+
+def update(state, plan, sha, path, request, fence):
+    """Один CAS за цикл. После неизвестной записи разрешены только её точная сверка либо условный повтор."""
+    recovering = request['state'] == 'RECONCILIATION_REQUIRED'
+    require(recovering or request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_REQUEST_NOT_APPLYING')
+    log, receipt = observe_publication(state, plan, sha, path, request)
+    observed = log['observed']
+    if observed and receipt['state'] == 'AWAITING_READBACK':
+        # Первая смена проекции тоже требует подтверждения, даже когда раньше сверили только сам каталог.
         waiting = log['intent']['step'] if log['intent'] else observed[-1]
         age = time.time() - log.get('started', 0)
-        progress(state, plan, sha, request, STEPS[waiting], 'COMPONENT_UNAVAILABLE' if age > 120 else '')
+        progress(state, plan, sha, request, 'RECOVERY_REQUIRED' if recovering else STEPS[waiting],
+                 'COMPONENT_UNAVAILABLE' if recovering or age > 120 else '')
         return {'step': 'AWAITING_READBACK'}
     if plan['replay'] or len(observed) == len(STEPS):
         if receipt['state'] != 'PUBLISHED':
             progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
             return {'step': 'AWAITING_READBACK'}
-        require(log['intent'] is None and request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_JOURNAL_DRIFT')
+        require(log['intent'] is None and not recovering, JOURNAL_DRIFT)
+        progress(state, plan, sha, request, 'VERIFYING')
         try:
             verify_network(plan)
         except (Rejected, OSError, subprocess.SubprocessError) as error:
             progress(state, plan, sha, request, 'VERIFYING', review.failure(error))
             return {'step': 'AWAITING_READBACK'}
-        if rollout.observed_catalog(state, plan, sha, staged=not plan['replay'])['state'] != 'PUBLISHED':
+        _, verified = observe_publication(state, plan, sha, path, request, log)
+        if verified['state'] != 'PUBLISHED':
             progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
             return {'step': 'AWAITING_READBACK'}
-        progress(state, plan, sha, request, 'VERIFYING')
         fence.before_write()
         return {'step': rollout.transition(state, plan, sha, request, 'publish', route(plan))['state']}
 
     step = list(STEPS)[len(observed)]
+    pending = 'RECOVERY_REQUIRED' if recovering else STEPS[step]
     args, value, version = rollout.phase_operation(state, plan, step, online=True)
     intent = log['intent']
     if args is None:
         require(step == 'catalog' or intent and intent['step'] == step, 'PROVIDER_PUBLICATION_UNOWNED_TRANSITION')
-        if request['state'] == 'RECONCILIATION_REQUIRED':
+        if step != 'catalog' and receipt['components'][step]['state'] != READY[step]:
+            progress(state, plan, sha, request, pending, 'COMPONENT_UNAVAILABLE')
+            return {'step': 'AWAITING_READBACK'}
+        if recovering:
             rollout.transition(state, plan, sha, request, 'resume')
         if step == 'catalog':
             log['uid'] = version
@@ -257,27 +310,26 @@ def update(state, plan, sha, path, request, fence):
     if intent is not None and intent != expected:
         progress(state, plan, sha, request, 'RECOVERY_REQUIRED', 'TARGET_CHANGED')
         raise Rejected('PROVIDER_PUBLICATION_UNKNOWN_PREIMAGE_CHANGED')
-    if request['state'] == 'RECONCILIATION_REQUIRED':
-        require(intent == expected, 'PROVIDER_PUBLICATION_JOURNAL_DRIFT')
-        request = rollout.transition(state, plan, sha, request, 'resume')
-    require(request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_REQUEST_NOT_APPLYING')
     if step != 'catalog':
         require_rolling(rollout.read(state, 'deployment.apps/' + step))
     try:
         state.call([*args, '--dry-run=server'], value)
         ready = ready_for_write(state, plan, observed)
         if ready:
+            verify_catalog_uid(state, plan, log)
             require(
                 rollout.phase_operation(state, plan, step, online=True) == (args, value, version)
                 and rollout.request_for_plan(state, plan, sha) == request,
                 'PROVIDER_PUBLICATION_PREIMAGE_DRIFT',
             )
     except (Rejected, OSError, subprocess.SubprocessError) as error:
-        progress(state, plan, sha, request, STEPS[step], review.failure(error))
+        progress(state, plan, sha, request, pending, review.failure(error))
         raise
     if not ready:
-        progress(state, plan, sha, request, STEPS[step], 'COMPONENT_UNAVAILABLE')
+        progress(state, plan, sha, request, pending, 'COMPONENT_UNAVAILABLE')
         return {'step': 'AWAITING_READBACK'}
+    if recovering:
+        request = rollout.transition(state, plan, sha, request, 'resume')
     progress(state, plan, sha, request, STEPS[step])
     log['started'] = int(time.time())
     log['intent'] = expected
