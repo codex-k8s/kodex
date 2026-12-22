@@ -54,6 +54,11 @@ func testEmailReceiptReconciliation(t *testing.T, ctx context.Context, repositor
 	if err != nil || run.Run == nil {
 		t.Fatalf("email run: %v", err)
 	}
+	// Совместная сверка квитанции относится к запуску интеграции.
+	// У личного диалога отдельная проверка запрета доступа.
+	if tag, err := pool.Exec(ctx, fixtureEmailIntegrationOrigin, run.Run.Ref); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("prepare integration run: %v", err)
+	}
 	runRef := run.Run.Ref
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -284,3 +289,9 @@ func testEmailReceiptReconciliation(t *testing.T, ctx context.Context, repositor
 		t.Fatalf("email source observation history: count=%d err=%v", observations, err)
 	}
 }
+
+// fixtureEmailIntegrationOrigin selects an integration run for shared receipt checks.
+// fixtureEmailIntegrationOrigin задаёт источник запуска для совместной сверки квитанции.
+//
+//go:embed testdata/sql/email_integration_origin.sql
+var fixtureEmailIntegrationOrigin string

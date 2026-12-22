@@ -116,9 +116,13 @@ func testRunFileReadPreview(t *testing.T, ctx context.Context, repository *Repos
 		t.Fatal("denied reads committed grants or audit records")
 	}
 	download := bind("download", "artifact.download")
-	read(reader, exact.Ref, fragment)
-	// Видимость запуска и метаданных сохранена. Старое событие больше
-	// не даёт прочитать содержимое после отзыва скачивания.
+	denied(reader, runRef, exact.Ref, errs.ErrNotFound)
+	if counts() != before {
+		t.Fatal("project permissions exposed a private excerpt or produced side effects")
+	}
+	read(owner, exact.Ref, fragment)
+	// Права проекта не открывают чужой чат. Старое событие также не
+	// даёт прочитать содержимое после отзыва скачивания.
 	_, err = service.Execute(ctx, command.Command{
 		Kind: command.RevokeAccessBinding, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "excerpt-revoke-download", ExpectedVersion: &download.Version},
@@ -133,7 +137,11 @@ func testRunFileReadPreview(t *testing.T, ctx context.Context, repository *Repos
 		t.Fatal("revoked file read committed a grant or audit record")
 	}
 	bind("restored", "artifact.download")
-	read(reader, exact.Ref, fragment)
+	denied(reader, runRef, exact.Ref, errs.ErrNotFound)
+	if counts() != before {
+		t.Fatal("project permissions exposed a private excerpt or produced side effects")
+	}
+	read(owner, exact.Ref, fragment)
 	_, err = service.Execute(ctx, command.Command{
 		Kind: command.RevokeAccessBinding, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "excerpt-revoke-run", ExpectedVersion: &runView.Version},

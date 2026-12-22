@@ -7,6 +7,7 @@ WHERE session.organization_id = $1::uuid
   AND session.target_type = $4
   AND session.target_ref = $5
   AND session.state = 'ACTIVE'
+  AND control_plane.private_chat_allowed(session.organization_id, $8::uuid, 'SESSION', session.id)
   AND NOT EXISTS (
     SELECT 1 FROM control_plane.session_storage storage
     WHERE storage.session_id = session.id AND storage.organization_id = session.organization_id

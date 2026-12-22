@@ -188,3 +188,28 @@ func TestKubernetesAssignedCapabilityUsesViewWithoutGrantManagement(t *testing.T
 		t.Fatal("revoked actor retained runtime capability")
 	}
 }
+
+// TestOwnFilesRuntimeCapability checks scoped file use without broadening grant authority.
+// TestOwnFilesRuntimeCapability проверяет работу со своими файлами без расширения права выдачи.
+func TestOwnFilesRuntimeCapability(t *testing.T) {
+	group := entity.AccessSubject{Ref: "grp_files", Kind: "OIDC_GROUP", Active: true}
+	scope := entity.AccessScope{Kind: "PROJECT", ProjectRef: "prj_a"}
+	a := capabilityAuthority{subject: entity.AccessSubject{Ref: "usr_reader", Kind: "USER", Active: true, OIDCGroupRefs: []string{group.Ref}}, projectRef: scope.ProjectRef, evaluatedAt: time.Now().UTC(),
+		bindings: []entity.AccessBinding{
+			{Ref: "bind_upload", State: "ACTIVE", Subject: group, Scope: scope, RoleVersion: entity.AccessRoleVersion{PermissionKeys: []string{"artifact.upload", "artifact.delete"}}},
+			{Ref: "bind_private", State: "ACTIVE", Subject: group, Scope: scope, Conditions: entity.AccessConditions{RequireOwner: true}, RoleVersion: entity.AccessRoleVersion{PermissionKeys: []string{"artifact.view", "artifact.download", "artifact.bind"}}},
+		}}
+	const files = "platform.artifact.manage"
+	if !a.runtimeAllowed(files) || a.platformAllowed(files) || a.allowed("artifact.download", entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: "art_other", ProjectRef: scope.ProjectRef}) {
+		t.Fatal("own files must work without project-wide download or grant authority")
+	}
+	a.projectRef = "prj_b"
+	if a.runtimeAllowed(files) {
+		t.Fatal("cross-project file authority")
+	}
+	a.projectRef = scope.ProjectRef
+	a.bindings[1].State = "REVOKED"
+	if a.runtimeAllowed(files) {
+		t.Fatal("revoked file authority")
+	}
+}
