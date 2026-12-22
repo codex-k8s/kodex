@@ -11,6 +11,7 @@ import time
 import portable_wizard as wizard
 import provider_catalog_service as routes
 import portable_availability as availability
+import portable_backup as backup
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,7 @@ def main():
     values, buttons = {}, {}
     reviewed = None
     availability_review = None
+    backup_review = None
     busy = False
     result = queue.Queue()
     status = tk.StringVar(value="Выберите приватный каталог состояния и параметры установки.")
@@ -216,7 +218,25 @@ def main():
         health_buttons[action] = button
         button.grid(row=2, column=index, padx=4, pady=8, sticky="ew")
 
+    copies = tab("Копия базы")
+    ttk.Label(copies, text="Локальная копия Control Plane перед миграцией", font="TkHeadingFont").grid(
+        row=0, column=0, columnspan=3, sticky="w", pady=6)
+    ttk.Label(copies, text=(
+        "Для k3d-kodex. На вкладке «Установка» выберите приватный каталог, контекст и kubeconfig. "
+        "Нужны pg_restore, минимум 4 ГиБ свободного места и права на запуск pg_dump в Pod базы. "
+        "В копию входят конфиденциальные данные. Храните её в защищённом месте. "
+        "Для повторной сверки выберите receipt.json в папке копии."
+    ), wraplength=610, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=8)
+    copy_buttons = {}
+    for index,(action,label) in enumerate(backup.ACTIONS.items()):
+        button = ttk.Button(copies,text=label,command=lambda key=action:run(key))
+        copy_buttons[action]=button
+        button.grid(row=2,column=index,padx=4,pady=8,sticky="ew")
+
     def toggle():
+        for key, button in copy_buttons.items():
+            disabled = busy or (key == "backup-create" and not (backup_review and backup_review.changes))
+            button.state(["disabled" if disabled else "!disabled"])
         tabs.state(["disabled" if busy else "!disabled"])
         for key, button in health_buttons.items():
             disabled = busy or (key == "availability-apply" and not (availability_review and availability_review.changes))
@@ -228,9 +248,10 @@ def main():
             control.state(["disabled" if busy else "!disabled"])
 
     def change(*_):
-        nonlocal reviewed, availability_review
+        nonlocal reviewed, availability_review, backup_review
         reviewed = None
         availability_review = None
+        backup_review = None
         summary.set("")
         storage.set("")
         toggle()
@@ -242,6 +263,14 @@ def main():
         fields = {key: value.get().strip() for key, value in values.items()}
         for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
+        if action == "backup-create" and (not backup_review or not messagebox.askokcancel(
+            "Создать копию Control Plane", backup_review.summary +
+            "\nБудет записан приватный архив данных. Другие копии сохранятся.", default="cancel")):
+            return
+        if action == "backup-verify":
+            fields["backup_receipt"] = filedialog.askopenfilename(initialdir=fields["state"], filetypes=[("Квитанция","receipt.json")])
+            if not fields["backup_receipt"]:
+                return
         if action == "availability-apply" and (not availability_review or not messagebox.askokcancel(
             "Настроить ожидание готовности", availability_review.summary +
             "\nИзменится только время ожидания. При прерывании снова проверьте службы.", default="cancel")):
@@ -253,7 +282,7 @@ def main():
             if not messagebox.askokcancel(routes.ACTIONS[action],
                     f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
                 return
-        if action not in routes.ACTIONS and action not in availability.ACTIONS and fields["portable"] and fields["config"]:
+        if action in ACTIONS and fields["portable"] and fields["config"]:
             status.set("Выберите один профиль установки.")
             return
         selected = storage.get()
@@ -267,7 +296,9 @@ def main():
 
         def work():
             try:
-                if action in availability.ACTIONS:
+                if action in backup.ACTIONS:
+                    value = backup.execute(action,fields,backup_review)
+                elif action in availability.ACTIONS:
                     value = availability.execute(action, fields, availability_review)
                 elif action in routes.ACTIONS:
                     value = routes.service(action, fields)
@@ -277,6 +308,11 @@ def main():
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
                 result.put((False, wizard.failure_help(code) or {
+                    "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
+                    "BACKUP_TARGET_CHANGED": "Источник копии изменился. Проверьте установку перед повтором.",
+                    "BACKUP_DATABASE_NOT_READY": "База данных недоступна. Проверьте состояние PostgreSQL.",
+                    "BACKUP_RECEIPT_INVALID": "Не удалось подтвердить источник, права или целостность архива.",
+                    "BACKUP_UNCONFIRMED": "Проверьте доступ, место на диске и pg_restore. Сверьте квитанцию перед повтором.",
                     "AVAILABILITY_TARGET_CHANGED": "Изменились параметры установки. Повторите проверку перед применением.",
                     "AVAILABILITY_NOT_READY": "Не все реплики готовы. Дождитесь окончания обновления и проверьте службы снова.",
                     "AVAILABILITY_DEADLINE": "Срок обновления должен быть больше времени ожидания готовности.",
@@ -301,14 +337,21 @@ def main():
                 result.put((False, "Операция прервана. Сверьте состояние перед повтором."))
 
         def poll():
-            nonlocal reviewed, busy, availability_review
+            nonlocal reviewed, busy, availability_review, backup_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS|availability.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS|availability.ACTIONS|backup.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action in backup.ACTIONS:
+                backup_review = value if ok else None
+                summary.set(value.summary if ok else "")
+                status.set(str(value) if not ok else ("Проверьте источник перед копированием." if value.changes else
+                    "Архив и квитанция совпадают. Восстановление не выполнялось."))
+                toggle()
+                return
             if action in availability.ACTIONS:
                 availability_review = value if ok else None
                 summary.set(value.summary if ok else "")
@@ -344,7 +387,11 @@ def main():
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
     def select_tab(*_):
-        if tabs.select() == str(readiness):
+        if tabs.select() == str(copies):
+            area.pack_forget()
+            summary.set(backup_review.summary if backup_review else "")
+            status.set("Проверьте источник копии или выберите существующую квитанцию.")
+        elif tabs.select() == str(readiness):
             area.pack_forget()
             summary.set(availability_review.summary if availability_review else "")
             status.set("Проверьте готовность служб перед выпуском.")

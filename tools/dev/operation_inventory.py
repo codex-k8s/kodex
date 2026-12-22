@@ -15,6 +15,10 @@ EXCLUDED = re.compile(r"(^|/)(fixtures?|tests?|testdata|mockups|node_modules|__t
 PROFILES = {
     "мастер": ("План, проверка, установка, продолжение, проба тома и перенос",
                "Оператор ОС и kubeconfig цели", "Установка и восстановление", "portable_wizard", "Настольный", "test_portable_desktop.py, test_portable_wizard.py"),
+    "копия базы": ("Архив Control Plane перед локальной миграцией и сверка по квитанции",
+                   "Оператор k3d-kodex с get и pods/exec, приватный каталог",
+                   "Настольный мастер → Копия базы", "portable_backup → control-plane-pre-migration-backup.mjs",
+                   "Настольный. Только локальный архив Control Plane", "test_portable_backup.py"),
     "готовность": ("Проверка служб и увеличение минимального времени готовности",
                    "Оператор ОС, get и для изменения patch Deployment в kodex-system",
                    "Настольный мастер → Доступность → Проверить службы и применить изменения",
@@ -52,6 +56,8 @@ PROFILES = {
 
 
 def profile(path):
+    if path.endswith(("/portable_backup.py", "/control-plane-pre-migration-backup.mjs")):
+        return "копия базы"
     if path.endswith("/portable_availability.py"):
         return "готовность"
     if path == "install.sh":
@@ -96,7 +102,7 @@ def python_modes(source):
 
 
 DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
-                   "tools/install/portable_availability.py"}
+                   "tools/install/portable_availability.py", "tools/install/portable_backup.py"}
 
 
 def surface(path, source):
