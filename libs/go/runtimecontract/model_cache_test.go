@@ -185,18 +185,37 @@ func TestCacheNamespaceCredentialHasIndependentEntropyAndExactReconciliation(t *
 	}
 }
 
-// TestLiteLLMResponseCacheBypassRequiresQualifiedProxy rejects unqualified proxy versions even when prefix reuse is optional.
-// TestLiteLLMResponseCacheBypassRequiresQualifiedProxy отклоняет неквалифицированную версию proxy даже при optional prefix reuse.
-func TestLiteLLMResponseCacheBypassRequiresQualifiedProxy(t *testing.T) {
-	for _, version := range []string{runtimecontract.QualifiedLiteLLMVersion, "1.104.1", "2.0.0"} {
+// TestLiteLLMResponseCacheBypass checks the wire policy independently of route metadata.
+// TestLiteLLMResponseCacheBypass проверяет политику запроса независимо от версии маршрута.
+func TestLiteLLMResponseCacheBypass(t *testing.T) {
+	for _, version := range []string{"1.0.0", "1.90.5-rc.2", "2.0.0"} {
 		config := cacheProviderFixture()
 		config.RouteKind = "LITELLM"
 		config.RouteVersion = version
 		config.Models[0].CachePolicy = nil
-		resolution, err := config.ResolveModelCache("tiny")
-		qualified := version == runtimecontract.QualifiedLiteLLMVersion
-		if (err == nil) != qualified || !qualified && resolution.ProxyResponseCache != "UNQUALIFIED" {
-			t.Fatal("unqualified proxy acquired response cache guarantee")
+		if err := config.Validate(); err != nil {
+			t.Fatal(err)
 		}
+		resolution, err := config.ResolveModelCache("tiny")
+		if err != nil || resolution.ProxyResponseCache != "BYPASS_READ_WRITE" || resolution.Status != "UNKNOWN" || resolution.PhysicalIsolation != "NOT_PROVEN" {
+			t.Fatalf("unexpected LiteLLM policy for %s: %+v, %v", version, resolution, err)
+		}
+	}
+}
+
+// TestLiteLLMRouteChangeInvalidatesEvidence preserves mandatory cache constraints across upgrades.
+// TestLiteLLMRouteChangeInvalidatesEvidence сохраняет строгую проверку обязательных условий после обновления.
+func TestLiteLLMRouteChangeInvalidatesEvidence(t *testing.T) {
+	config := cacheProviderFixture()
+	config.RouteKind, config.RouteVersion = "LITELLM", "1.0.0"
+	policy := config.Models[0].CachePolicy
+	policy.Required = true
+	policy.Qualification.RouteSHA256, _ = config.ModelCacheRouteDigest("tiny")
+	if _, err := config.ResolveModelCache("tiny"); err != nil {
+		t.Fatal(err)
+	}
+	config.RouteVersion = "1.0.1"
+	if _, err := config.ResolveModelCache("tiny"); err != runtimecontract.ErrInferenceCachePolicy {
+		t.Fatal("stale prefix cache evidence accepted")
 	}
 }

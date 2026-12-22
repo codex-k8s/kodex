@@ -284,7 +284,7 @@ func TestGatewayCatalogMultipleDefinitionsKeepsExactCredentials(t *testing.T) {
 	second.BaseURL = "https://second.example.invalid/v1"
 	second.AddressCIDRs = []string{"192.0.2.5/32"}
 	second.RouteKind = "LITELLM"
-	second.RouteVersion = runtimecontract.QualifiedLiteLLMVersion
+	second.RouteVersion = "1.0.0"
 	service := &Service{}
 	catalog := gatewayProviderCatalogFixture(first, second)
 	if err := service.ConfigureModelProviderCatalog(catalog); err != nil {
