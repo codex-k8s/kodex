@@ -31,3 +31,8 @@ const restoreCommand = "restore-db"
         self.assertEqual(flags, ["--checked"])
         self.assertEqual(surface("cli.mjs", 'if (action === "rollback") run("--target")'),
                          (["rollback"], ["--target"]))
+
+    def test_desktop_actions_declared_by_separate_panels(self):
+        for name in ("portable_availability", "provider_catalog_service"):
+            self.assertEqual(surface(f"tools/install/{name}.py", 'ACTIONS = {"inspect": "Проверка", "apply": "Применить"}'),
+                             (["apply", "inspect"], []))

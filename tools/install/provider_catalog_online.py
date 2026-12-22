@@ -121,6 +121,9 @@ def verify_network(plan):
     require(tls.resolve_registration_pins(endpoint) == pins, 'PROVIDER_DNS_CHANGED')
 
 
+MIN_READY = 10
+
+
 def require_rolling(deployment):
     spec = deployment['spec']
     strategy = spec.get('strategy', {})
@@ -133,7 +136,7 @@ def require_rolling(deployment):
         and rolling.get('maxUnavailable') in (0, '0%')
         and type(surge) is int
         and surge > 0
-        and spec.get('minReadySeconds', 0) >= 10,
+        and spec.get('minReadySeconds', 0) >= MIN_READY,
         'PROVIDER_PUBLICATION_ROLLING_STRATEGY_REQUIRED',
     )
 

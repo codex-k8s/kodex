@@ -10,6 +10,7 @@ import time
 
 import portable_wizard as wizard
 import provider_catalog_service as routes
+import portable_availability as availability
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,7 @@ def main():
     tabs.pack(fill="x")
     values, buttons = {}, {}
     reviewed = None
+    availability_review = None
     busy = False
     result = queue.Queue()
     status = tk.StringVar(value="Выберите приватный каталог состояния и параметры установки.")
@@ -199,7 +201,26 @@ def main():
         controls.append(button)
         button.grid(row=2,column=index,padx=3,pady=8,sticky="ew")
 
+    readiness = tab("Доступность")
+    ttk.Label(readiness, text="Проверка поэтапного обновления", font="TkHeadingFont").grid(
+        row=0, column=0, columnspan=2, sticky="w", pady=6)
+    ttk.Label(readiness, text=(
+        "На вкладке «Установка» выберите рабочий каталог, контекст и kubeconfig. "
+        "Проверьте готовность пяти служб и время ожидания перед выводом старой реплики. "
+        "Можно увеличить ожидание до десяти секунд. Более длительное ожидание сохранится. "
+        "Шаблоны и количество реплик не меняются."
+    ), wraplength=610, justify="left").grid(row=1, column=0, columnspan=2, sticky="w", pady=8)
+    health_buttons = {}
+    for index, (action, label) in enumerate(availability.ACTIONS.items()):
+        button = ttk.Button(readiness, text=label, command=lambda key=action: run(key))
+        health_buttons[action] = button
+        button.grid(row=2, column=index, padx=4, pady=8, sticky="ew")
+
     def toggle():
+        tabs.state(["disabled" if busy else "!disabled"])
+        for key, button in health_buttons.items():
+            disabled = busy or (key == "availability-apply" and not (availability_review and availability_review.changes))
+            button.state(["disabled" if disabled else "!disabled"])
         for key, button in buttons.items():
             disabled = busy or (key not in {"plan", "preflight"} and not (reviewed and reviewed.receipt))
             button.state(["disabled" if disabled else "!disabled"])
@@ -207,8 +228,9 @@ def main():
             control.state(["disabled" if busy else "!disabled"])
 
     def change(*_):
-        nonlocal reviewed
+        nonlocal reviewed, availability_review
         reviewed = None
+        availability_review = None
         summary.set("")
         storage.set("")
         toggle()
@@ -220,6 +242,10 @@ def main():
         fields = {key: value.get().strip() for key, value in values.items()}
         for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
+        if action == "availability-apply" and (not availability_review or not messagebox.askokcancel(
+            "Настроить ожидание готовности", availability_review.summary +
+            "\nИзменится только время ожидания. При прерывании снова проверьте службы.", default="cancel")):
+            return
         if action in routes.ACTIONS and action != "routes-status":
             impact = ("Будут проверяться ожидающие заявки. После одобрения автоматически изменятся "
                       "сетевые адреса и настройки трёх служб.") if action=="routes-start" else (
@@ -227,7 +253,7 @@ def main():
             if not messagebox.askokcancel(routes.ACTIONS[action],
                     f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
                 return
-        if action not in routes.ACTIONS and fields["portable"] and fields["config"]:
+        if action not in routes.ACTIONS and action not in availability.ACTIONS and fields["portable"] and fields["config"]:
             status.set("Выберите один профиль установки.")
             return
         selected = storage.get()
@@ -241,12 +267,20 @@ def main():
 
         def work():
             try:
-                value = (routes.service(action,fields) if action in routes.ACTIONS else
-                         execute(action, fields, reviewed, selected))
+                if action in availability.ACTIONS:
+                    value = availability.execute(action, fields, availability_review)
+                elif action in routes.ACTIONS:
+                    value = routes.service(action, fields)
+                else:
+                    value = execute(action, fields, reviewed, selected)
                 result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
                 result.put((False, wizard.failure_help(code) or {
+                    "AVAILABILITY_TARGET_CHANGED": "Изменились параметры установки. Повторите проверку перед применением.",
+                    "AVAILABILITY_NOT_READY": "Не все реплики готовы. Дождитесь окончания обновления и проверьте службы снова.",
+                    "AVAILABILITY_DEADLINE": "Срок обновления должен быть больше времени ожидания готовности.",
+                    "AVAILABILITY_UNCONFIRMED": "Изменения не подтверждены. Проверьте службы снова и сверьте журнал.",
                     "ROUTE_SERVICE_UNAVAILABLE": "Проверьте доступность пользовательского сеанса systemd.",
                     "INVALID_KUBERNETES_CONTEXT": "Укажите контекст на вкладке «Установка».",
                     "ROUTE_TARGET_CHANGED": "Цель или выпуск изменились. Сверьте установку и сохранённый план.",
@@ -258,18 +292,30 @@ def main():
                     "ABSOLUTE_PATH_REQUIRED": "Укажите абсолютные пути в обязательных полях.",
                 }.get(code)
                             or "Проверьте профиль, доступ к кластеру и квитанции в рабочем каталоге."))
+            except availability.rollout.Rejected as error:
+                if str(error) == "PROVIDER_PUBLICATION_ROLLING_STRATEGY_REQUIRED":
+                    result.put((False, "Проверьте стратегию поэтапной замены. Нужна дополнительная реплика без вывода действующих."))
+                else:
+                    result.put((False, "Проверьте доступ к установке и состояние служб. Перед повтором обновите сведения."))
             except Exception:
                 result.put((False, "Операция прервана. Сверьте состояние перед повтором."))
 
         def poll():
-            nonlocal reviewed, busy
+            nonlocal reviewed, busy, availability_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS|availability.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action in availability.ACTIONS:
+                availability_review = value if ok else None
+                summary.set(value.summary if ok else "")
+                status.set(str(value) if not ok else ("Проверьте изменения перед применением." if value.changes
+                                                      else "Все службы готовы. Изменения не требуются."))
+                toggle()
+                return
             if action in routes.ACTIONS:
                 status.set(routes.ACTIONS[action]+" · "+str(value))
                 toggle()
@@ -298,7 +344,11 @@ def main():
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
     def select_tab(*_):
-        if tabs.select()==str(publication):
+        if tabs.select() == str(readiness):
+            area.pack_forget()
+            summary.set(availability_review.summary if availability_review else "")
+            status.set("Проверьте готовность служб перед выпуском.")
+        elif tabs.select() == str(publication):
             area.pack_forget()
             summary.set("")
             status.set("Проверьте состояние обработчика для выбранной установки.")

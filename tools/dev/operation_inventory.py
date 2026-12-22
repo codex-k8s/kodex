@@ -15,6 +15,10 @@ EXCLUDED = re.compile(r"(^|/)(fixtures?|tests?|testdata|mockups|node_modules|__t
 PROFILES = {
     "мастер": ("План, проверка, установка, продолжение, проба тома и перенос",
                "Оператор ОС и kubeconfig цели", "Установка и восстановление", "portable_wizard", "Настольный", "test_portable_desktop.py, test_portable_wizard.py"),
+    "готовность": ("Проверка служб и увеличение минимального времени готовности",
+                   "Оператор ОС, get и для изменения patch Deployment в kodex-system",
+                   "Настольный мастер → Доступность → Проверить службы и применить изменения",
+                   "portable_availability → Kubernetes apps/v1", "Настольный", "test_portable_availability.py"),
     "вход": ("Выбор установщика и компонентов", "Оператор хоста", "Установка и восстановление",
              "install.sh → portable_desktop", "Часть. Нет выбора компонентов хоста", "test-install-contract"),
     "поставка": ("Создание, обновление и сверка установки", "Оператор кластера",
@@ -48,6 +52,8 @@ PROFILES = {
 
 
 def profile(path):
+    if path.endswith("/portable_availability.py"):
+        return "готовность"
     if path == "install.sh":
         return "вход"
     if path.endswith(("/portable_desktop.py", "/portable_wizard.py")):
@@ -89,6 +95,10 @@ def python_modes(source):
                 yield from QUOTED.findall(ast.unparse(node.iter))
 
 
+DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
+                   "tools/install/portable_availability.py"}
+
+
 def surface(path, source):
     modes = set()
     flags = set(FLAGS.findall(source))
@@ -104,7 +114,7 @@ def surface(path, source):
             continue
         if re.search(r'\bcase\s+["\']|(?:argv|Args|command|action|mode|phase|arguments)(?:\[\d+\])?\s*(?:===?|!==?)', line):
             modes.update(QUOTED.findall(line))
-    if path == "tools/install/portable_desktop.py":
+    if path in DESKTOP_ACTIONS:
         assignment = next(node for node in ast.parse(source).body
                           if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ACTIONS")
         modes.update(ast.literal_eval(assignment.value))
@@ -123,7 +133,7 @@ def inventory():
                                if not f.name.endswith("_test.go") and not f.is_symlink())
         elif file.suffix in (".sh", ".py", ".mjs", ".js", ".cjs"):
             source = file.read_text()
-            if file.suffix != ".sh" and not re.search(r"^#!|__main__|process\.argv|import\.meta\.main|require\.main", source):
+            if path not in DESKTOP_ACTIONS and file.suffix != ".sh" and not re.search(r"^#!|__main__|process\.argv|import\.meta\.main|require\.main", source):
                 continue
         else:
             continue
