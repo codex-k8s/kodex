@@ -141,8 +141,8 @@ SELECT 'ses_personalforeign',source.organization_id,(SELECT id FROM control_plan
 FROM control_plane.sessions source WHERE source.ref=$4`, projectResult.Project.Ref, agent.Ref, secondUser.ActorID, plain.Run.SessionRef); err != nil {
 		t.Fatal("prepare isolated foreign-session metadata fixture", err)
 	}
-	if _, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "personal-launch-foreign-session"}, Payload: command.LaunchRunInput{ProjectRef: projectResult.Project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, SessionRef: "ses_personalforeign", Task: "Synthetic refused cross-owner continuation"}}); !errors.Is(err, errs.ErrForbidden) {
-		t.Fatal("target launch rights replaced the stored session initiator", err)
+	if _, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "personal-launch-foreign-session"}, Payload: command.LaunchRunInput{ProjectRef: projectResult.Project.Ref, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, SessionRef: "ses_personalforeign", Task: "Synthetic refused cross-owner continuation"}}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("foreign private session must be hidden even from the owner", err)
 	}
 	assertPersonalPublishedWorkflowPreflight(t, ctx, r, service, owner, connection.Ref, projectResult.Project.Ref, agent.Ref)
 	// A published step's explicit requirement remains visible after its grant is disabled.
