@@ -14,6 +14,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
+	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
@@ -306,7 +307,11 @@ func logInvocationOutcome(ctx context.Context, logger *slog.Logger, operationErr
 		level = slog.LevelInfo
 	case "INTEGRATION_UNAVAILABLE", "INTEGRATION_RESPONSE_INVALID":
 	default:
-		code = "INTEGRATION_UNAVAILABLE"
+		if integrationpackage.CrawlReadFailure(integrationpackage.CrawlReadOperation, code) {
+			level = slog.LevelInfo
+		} else {
+			code = "INTEGRATION_UNAVAILABLE"
+		}
 	}
 	logger.Log(ctx, level, "integration invocation failed", "error_class", code, "provider_http_status", integration.ObservedProviderHTTPStatus(operationErr))
 }

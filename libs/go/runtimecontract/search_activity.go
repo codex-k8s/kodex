@@ -33,6 +33,9 @@ func SearchActivityGrant(grant RunnerIntegrationGrant) bool {
 	case searchCapability:
 		return grant.DefinitionVersion == "1.0.0" && closedString(grant.DefinitionDigest, "c0618006a05e2044c8d041dfe0e2ad42a0a6642b4ba3fa1afef9044b0313c2d5", "f32b691f0e54742db91b96696f74ddf25612470d794f7ed59368f6973e7159c0")
 	case readerCapability:
+		if grant.DefinitionVersion == "1.2.0" {
+			return closedString(grant.DefinitionDigest, "be4c826242c564ec535f4ee228202e8dae1a3f101514d98e513139394d32c61b", "7408903aa30ed20ef17dceff9d785e5b65a589e4219ce532d175176d84a8c88a")
+		}
 		return grant.DefinitionVersion == "1.1.0" && closedString(grant.DefinitionDigest, "a97ae93ca78e7c0e1b971b29944e2c2580c5ba93d6dfe5c59beaa3e727132ac6", "ed67ddb5d69378f2997792b572b6042625f1d538e8de657d968b4a6681d6dc29")
 	}
 	return false

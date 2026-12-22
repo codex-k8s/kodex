@@ -58,23 +58,30 @@ func (adapter *Adapter) executeOpenAPI(ctx context.Context, request Request, cap
 	if err != nil {
 		return Result{}, err
 	}
-	if len(response.Body) > maximumHTTPSJSONBodyBytes {
+	return projectOpenAPIResponse(request, capability, response.Body)
+}
+
+// projectOpenAPIResponse applies the operation limit to both received bytes and the canonical JSON embedded in the tool result.
+// projectOpenAPIResponse проверяет предел операции для полученных байтов и канонического JSON, вложенного в ответ инструмента.
+func projectOpenAPIResponse(request Request, capability integrationpackage.Capability, body []byte) (Result, error) {
+	limit := openAPIResponseLimit(capability)
+	if len(body) > limit {
 		return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 	}
 	var document any
-	if len(response.Body) != 0 {
-		decoder = json.NewDecoder(bytes.NewReader(response.Body))
+	if len(body) != 0 {
+		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
 		if decoder.Decode(&document) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 			return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 		}
 	}
 	canonicalResponse, err := json.Marshal(document)
-	if err != nil || len(canonicalResponse) > maximumHTTPSJSONBodyBytes {
+	if err != nil || len(canonicalResponse) > limit {
 		return Result{}, &SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 	}
-	digest := sha256.Sum256(response.Body)
-	return providerResult(request, "openapi:"+binding.OperationID+":"+hex.EncodeToString(digest[:]),
+	digest := sha256.Sum256(body)
+	return providerResult(request, "openapi:"+capability.OpenAPI.OperationID+":"+hex.EncodeToString(digest[:]),
 		map[string]any{"body_json": string(canonicalResponse)})
 }
 
