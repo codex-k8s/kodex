@@ -1,0 +1,33 @@
+"""Проверка учёта новых режимов в консольных точках входа."""
+
+import unittest
+from operation_inventory import surface
+
+
+class InventoryTest(unittest.TestCase):
+    def test_python_modes(self):
+        modes, flags = surface("driver.py", """
+for mode in ('plan', 'approve'):
+    child = sub.add_parser(mode)
+    child.add_argument('--profile', choices=('local','cloud'))
+sub.add_parser('recover')
+""")
+        self.assertEqual(modes, ["approve", "cloud", "local", "plan", "recover"])
+        self.assertEqual(flags, ["--profile"])
+
+    def test_commands_in_helpers(self):
+        modes, flags = surface("main.go", """
+const restoreCommand = "restore-db"
+    commandAbort command = "abort"
+    case "check", "status", restoreCommand:
+    flags.String("plan", "", "")
+""")
+        self.assertEqual(modes, ["abort", "check", "restore-db", "status"])
+        self.assertEqual(flags, ["-plan"])
+
+    def test_script(self):
+        modes, flags = surface("install.sh", 'case "$mode" in plan|apply|resume) run --checked ;; esac')
+        self.assertEqual(modes, ["apply", "plan", "resume"])
+        self.assertEqual(flags, ["--checked"])
+        self.assertEqual(surface("cli.mjs", 'if (action === "rollback") run("--target")'),
+                         (["rollback"], ["--target"]))

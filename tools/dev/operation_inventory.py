@@ -1,0 +1,161 @@
+"""Сверка поверхности CLI с опубликованным перечнем. Исходники читаются без исполнения."""
+
+import argparse
+import ast
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+REPORT = ROOT / "docs/operations/command-inventory-2531.md"
+WORD = r"[a-z][a-z0-9._-]*"
+QUOTED = re.compile(r"""['"](""" + WORD + r""")['"]""")
+FLAGS = re.compile(r"(?<![\w-])--[a-zA-Z][\w-]*")
+EXCLUDED = re.compile(r"(^|/)(fixtures?|tests?|testdata|mockups|node_modules|__tests__)/|(^|[./_-])(test|spec)([._-]|$)")
+PROFILES = {
+    "мастер": ("План, проверка, установка, продолжение, проба тома и перенос",
+               "Оператор ОС и kubeconfig цели", "Установка и восстановление", "portable_wizard", "Настольный", "test_portable_desktop.py, test_portable_wizard.py"),
+    "вход": ("Выбор установщика и компонентов", "Оператор хоста", "Установка и восстановление",
+             "install.sh → portable_desktop", "Часть. Нет выбора компонентов хоста", "test-install-contract"),
+    "поставка": ("Создание, обновление и сверка установки", "Оператор кластера",
+                 "Установка и восстановление", "portable_wizard → portable-release.sh",
+                 "Часть. Нужны обновление и продолжение отдельных фаз", "test-install-contract"),
+    "маршруты": ("Изменение каталога и исходящего доступа", "Оператор установки",
+                 "/administration/providers", "/api/v1/provider-route-registrations",
+                 "Часть. Нужны решение, проверка и публикация", "test_provider_catalog_rollout.py"),
+    "обслуживание": ("Ограничение трафика на время выпуска", "Оператор выпуска",
+                     "Администрирование → обслуживание", "/api/v1/administration/maintenance",
+                     "Часть. Нужна проверка изоляции и возврата трафика", "component-api-maintenance.test.mjs"),
+    "схема": ("Миграции и проверка версии хранилища", "Идентичность миграций компонента",
+              "Мастер → установка", "portable-release.sh → Job", "Часть. Нет отдельных операций ремонта", "test-install-contract"),
+    "доверие": ("Активация, восстановление и наблюдение за ротацией", "Оператор полномочий",
+                "Нет", "Локальный CLI полномочий", "Нужны сверка, план и подтверждение", "go test ./cmd/cli"),
+    "резерв": ("Копирование и восстановление данных", "Оператор резервных копий",
+               "Нет", "Локальная оснастка", "Нужен выбор копии и сверка восстановления", "Проверка восстановления на отдельной установке"),
+    "диагностика": ("Наблюдение за состоянием образов и архивов", "Чтение ресурсов кластера",
+                    "Нет", "Локальное чтение", "Нужны прогресс и разбор ошибок", "Тесты tools/diagnostics"),
+    "выпуск": ("Подготовка, сверка и применение выпуска", "Оператор выпуска", "Нет",
+               "Оснастка выпуска", "Нужна привязка плана к шагам выпуска", "Тесты tools/release"),
+    "установка": ("Подготовка инфраструктуры и профиля", "Оператор установки",
+                  "Мастер → план", "Оснастка установки", "Проверить отдельные шаги вне мастера", "test-install-contract"),
+    "стенд": ("Подготовка и проверка стенда разработки", "Разработчик с локальным доступом",
+              "Нет", "dev.sh и локальные утилиты", "Технический контур разработки", "test-full-local-e2e-entrypoint"),
+    "сборка": ("Сборка, генерация и проверка исходников", "Разработчик или CI",
+               "Нет", "Makefile и сценарии CI", "Технический этап сборки", "Профиль Makefile"),
+    "процесс": ("Запуск компонента, обработчика или служебной задачи", "Служебная идентичность компонента",
+                "Нет", "Точка входа образа", "Внутренний запуск по манифесту", "Тесты модуля Go"),
+}
+
+
+def profile(path):
+    if path == "install.sh":
+        return "вход"
+    if path.endswith(("/portable_desktop.py", "/portable_wizard.py")):
+        return "мастер"
+    if path.endswith("/portable-release.sh"):
+        return "поставка"
+    if "provider_catalog_" in path or "model-provider-registration-validate" in path:
+        return "маршруты"
+    if "component-api-maintenance" in path or "component-api-traffic" in path:
+        return "обслуживание"
+    if path.endswith("/cmd/cli/main.go"):
+        return "доверие" if "internal-rpc-authority" in path else "схема"
+    if path.endswith("/main.go") and path.startswith("services/"):
+        return "процесс"
+    if "backup" in path or "/restore-" in path and "hot-go" not in path:
+        return "резерв"
+    if path.startswith("tools/diagnostics/"):
+        return "диагностика"
+    if path.startswith(("tools/release/", "tools/deploy/", "tools/ssh-compose/")):
+        return "выпуск"
+    if path.startswith(("tools/install/", "infra/", "deploy/")):
+        return "установка"
+    if path.startswith("tools/dev/") or path == "dev.sh":
+        return "стенд"
+    return "сборка"
+
+
+def python_modes(source):
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "add_parser" and node.args and isinstance(node.args[0], ast.Constant):
+                yield node.args[0].value
+            for key in node.keywords:
+                if key.arg == "choices":
+                    yield from QUOTED.findall(ast.unparse(key.value))
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+            if node.target.id in ("mode", "action", "command", "phase"):
+                yield from QUOTED.findall(ast.unparse(node.iter))
+
+
+def surface(path, source):
+    modes = set()
+    flags = set(FLAGS.findall(source))
+    if path.endswith(".py"):
+        modes.update(python_modes(source))
+    if path.endswith(".go"):
+        modes.update(re.findall(r'(?m)^\s*(?:const\s+)?(?:\w+Command|command[A-Z]\w*)\s*(?:command\s*)?=\s*"(' + WORD + r')"', source))
+        flags.update("-" + name for name in re.findall(r'\b(?:flag|flags|fs)\.\w+\("(' + WORD + r')"', source))
+    for group in re.findall(r'(?:--mode |\bin |^\s*)(' + WORD + r'(?:\|' + WORD + r')+)(?=\)|\s|$)', source, re.M):
+        modes.update(group.split("|"))
+    for line in source.splitlines():
+        if path.endswith(".go") and "case " in line and "Command" not in line:
+            continue
+        if re.search(r'\bcase\s+["\']|(?:argv|Args|command|action|mode|phase|arguments)(?:\[\d+\])?\s*(?:===?|!==?)', line):
+            modes.update(QUOTED.findall(line))
+    if path == "tools/install/portable_desktop.py":
+        assignment = next(node for node in ast.parse(source).body
+                          if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ACTIONS")
+        modes.update(ast.literal_eval(assignment.value))
+    return sorted(modes), sorted(flags)
+
+
+def inventory():
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                                      cwd=ROOT, text=True).split("\0")
+    for path in sorted(set(tracked)):
+        file = ROOT / path
+        if EXCLUDED.search(path) or not file.is_file() or file.is_symlink():
+            continue
+        if path.endswith("/main.go"):
+            source = "\n".join(f.read_text() for f in sorted(file.parent.glob("*.go"))
+                               if not f.name.endswith("_test.go") and not f.is_symlink())
+        elif file.suffix in (".sh", ".py", ".mjs", ".js", ".cjs"):
+            source = file.read_text()
+            if file.suffix != ".sh" and not re.search(r"^#!|__main__|process\.argv|import\.meta\.main|require\.main", source):
+                continue
+        else:
+            continue
+        yield path, profile(path), *surface(path, source)
+
+
+def report():
+    lines = [
+        "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
+        "status: approved", "owner: developer", "version: 1.0.0", "updated: 2026-12-22", "---",
+        "", "# Реестр консольных операций", "",
+        "Таблицы связаны по профилю. Нижняя таблица включает также вызываемые сценарии и флаги дочерних программ. "
+        "Это индекс для проверки изменений, а не список допустимых аргументов. Точный синтаксис задаёт связанный исходник. "
+        "Колонка проверки указывает способ проверки. Результаты фиксируются отдельно в [журнале](../acceptance/operations-2529.md).",
+        "", "Для изменения запустите `python3 tools/dev/operation_inventory.py --write`, проверьте различия и уточните профили. "
+        "Без аргументов проверка отклоняет расхождение. Исходники проверяются без запуска команд.",
+        "", "| Профиль | Назначение | Права | Экран и действие | API или исполнитель | Покрытие | Проверка |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for key, fields in PROFILES.items():
+        lines.append("| " + " | ".join((key, *fields)) + " |")
+    lines.extend(["", "## Точки входа и обёртки", "", "| Исходник | Профиль | Режимы и варианты | Флаги |", "| --- | --- | --- | --- |"])
+    for path, key, modes, flags in inventory():
+        lines.append(f"| [{path}](../../{path}) | {key} | {', '.join(modes) or '—'} | {', '.join(flags) or '—'} |")
+    return "\n".join(lines)+"\n"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--write", action="store_true")
+    result = report()
+    if parser.parse_args().write:
+        REPORT.write_text(result)
+    elif not REPORT.is_file() or REPORT.read_text() != result:
+        raise SystemExit("CLI inventory drift: review tools/dev/operation_inventory.py --write")
