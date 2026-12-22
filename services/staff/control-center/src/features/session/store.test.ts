@@ -226,6 +226,37 @@ describe("BFF session lifecycle", () => {
     expect(session.phase).toBe("error");
     expect(session.authenticatedBootstrap).toBeUndefined();
   });
+  test.each([false, true])(
+    "после ошибки bootstrap фоновый ответ не открывает интерфейс (был вход %s)",
+    async (signedIn) => {
+      const session = useSessionStore();
+      if (signedIn) {
+        await session.probe();
+        session.takeAuthenticatedBootstrap();
+      }
+      api.getBootstrapState.mockRejectedValueOnce({
+        status: 502,
+        kind: "unavailable",
+        retryable: false,
+      });
+      await session.probe();
+      expect(session.phase).toBe("error");
+      const calls = api.getOwnerSession.mock.calls.length;
+      window.dispatchEvent(new Event("kodex:session-probe-requested"));
+      window.dispatchEvent(new Event("focus"));
+      await session.refreshMetadata();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe("error");
+      expect(session.connectionIdentity).toBe("");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(calls);
+      await session.probe("maintenance");
+      expect(session.phase).toBe("authenticated");
+      expect(session.authenticatedBootstrap?.organizationRef).toBe(
+        "org_synthetic",
+      );
+    },
+  );
+
   test("две вкладки делят один refresh и завершаются на исходной absolute границе", async () => {
     const absolute = Date.now() + 60_000;
     const initial = metadata({

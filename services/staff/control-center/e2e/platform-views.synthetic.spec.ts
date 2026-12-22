@@ -1003,9 +1003,39 @@ test("администрирование восстанавливается по
     });
   });
   await page.goto("/administration");
-  await expect(page.getByText(/Через 15 секунд проверим сеанс/)).toBeVisible({
+  await expect(page.getByText(/Каждые 15 секунд проверяем связь/)).toBeVisible({
     timeout: 10000,
   });
+  // Другая вкладка продлила тот же сеанс, пока здесь нет bootstrap.
+  const neighbor = await page.context().newPage();
+  await neighbor.route("https://kodex.test/notice", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<title>Kodex</title>" }),
+  );
+  await neighbor.goto("https://kodex.test/notice");
+  await page.evaluate(() => {
+    const observer = new BroadcastChannel("kodex.session");
+    observer.onmessage = () => {
+      document.body.dataset.renewed = "received";
+      observer.close();
+    };
+  });
+  await neighbor.evaluate(() => {
+    const channel = new BroadcastChannel("kodex.session");
+    const completedAt = Date.now();
+    channel.postMessage({
+      type: "session-renewed",
+      revision: 1,
+      completedAt,
+      nextRenewalAt: completedAt + 60000,
+    });
+    channel.close();
+  });
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-renewed",
+    "received",
+  );
+  await neighbor.close();
+  await expect(page.locator(".auth-gate")).toBeVisible();
   expect(administrationReads).toBe(0);
   await expect(page.locator(".maintenance-panel")).toHaveCount(0);
   ready = true;
@@ -1200,12 +1230,17 @@ test("копия базы требует свежего подтверждени
 test("обслуживание через отдельный сервис проверяет сеанс и не повторяет запись", async ({
   page,
 }) => {
+  await page.clock.install();
   await installViews(page, false);
+  let bootOffline = false;
+  let relayStatus = 200;
   await page.route("**/api/v1/bootstrap", (route) =>
-    route.fulfill({
-      json: { ...bootstrap, nextActions: ["EDIT"] },
-      headers: { ETag: '"1"' },
-    }),
+    bootOffline
+      ? route.fulfill({ status: 502, body: "Bad Gateway" })
+      : route.fulfill({
+          json: { ...bootstrap, nextActions: ["EDIT"] },
+          headers: { ETag: '"1"' },
+        }),
   );
   const proof = "d".repeat(64);
   const targetSha256 = "e".repeat(64);
@@ -1225,8 +1260,11 @@ test("обслуживание через отдельный сервис про
     const viaService = new URL(route.request().url()).pathname.startsWith(
       "/maintenance/",
     );
-    if (viaService) reads++;
-    else if (primary !== 200)
+    if (viaService) {
+      reads++;
+      if (relayStatus !== 200)
+        return route.fulfill({ status: relayStatus, body: "Forbidden" });
+    } else if (primary !== 200)
       return route.fulfill({ status: primary, body: "Unavailable" });
     return route.fulfill({
       json: {
@@ -1298,6 +1336,36 @@ test("обслуживание через отдельный сервис про
   await page.reload();
   await expect(main).toBeVisible();
   await expect(panel.locator(".backup summary")).toContainText("Создаём архив");
+  bootOffline = true;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  const recovery = page.locator(".auth-gate .recovery");
+  await expect(recovery).toContainText("только просмотр");
+  await expect(recovery).toContainText("Создаём архив");
+  await expect(recovery.locator("button, input")).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await page.clock.fastForward(7000);
+  await expect(recovery).toContainText("Создаём архив");
+  relayStatus = 403;
+  await page.clock.fastForward(5000);
+  await expect(recovery).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() => sessionStorage.getItem("kodex.maintenance.check")),
+    )
+    .toBeNull();
+  expect(writes).toBe(1);
+  bootOffline = false;
+  relayStatus = 200;
+  primary = 200;
+  await page.clock.fastForward(16000);
+  await expect(transfer).toBeVisible();
+  await expect(panel.locator(".backup summary")).toContainText("Создаём архив");
+  await page.setViewportSize({ width: 1280, height: 840 });
+  primary = 502;
   allowed = false;
   await refresh.click();
   await expect(panel.locator(".backup")).toHaveCount(0);

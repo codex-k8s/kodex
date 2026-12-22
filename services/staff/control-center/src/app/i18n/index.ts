@@ -1382,9 +1382,10 @@ const ru = {
     checking: "Проверяем защищённую сессию…",
     sessionUnavailable:
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
+    maintenanceReadOnly: "Сервис обслуживания · только просмотр",
     waitingTitle: "Восстанавливаем связь с Kodex",
     waitingForAdministration:
-      "Сервер временно недоступен. Через 15 секунд проверим сеанс и попробуем открыть администрирование. Команды повторно не отправляются.",
+      "Каждые 15 секунд проверяем связь с основным сервером. После восстановления откроем панель без повторной отправки команд.",
     recheck: "Проверить сессию ещё раз",
     signIn: "Войти",
     logout: "Выйти",
@@ -5317,7 +5318,7 @@ const ru = {
         verified:
           "Связь подтверждена. Сервис проверяет доступность отдельного канала.",
         separate:
-          "Сервис отвечает. Основной API недоступен, актуальное состояние установки неизвестно.",
+          "Сервис отвечает. Основной API недоступен.",
         failed:
           "Связь с сервисом не подтверждена. Сохраните доступ к основному API. Проверка повторится автоматически.",
       },
@@ -7913,9 +7914,10 @@ const en = {
     checking: "Checking secure session…",
     sessionUnavailable:
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
+    maintenanceReadOnly: "Maintenance service · read only",
     waitingTitle: "Reconnecting to Kodex",
     waitingForAdministration:
-      "The server is temporarily unavailable. In 15 seconds we will check the session and try to open administration. No commands will be resent.",
+      "We check the main server every 15 seconds. Administration will reopen when the connection is restored. Commands will not be resubmitted.",
     recheck: "Check session again",
     signIn: "Sign in",
     logout: "Sign out",
@@ -11665,7 +11667,7 @@ const en = {
         verified:
           "Connection verified. The service monitors the separate channel.",
         separate:
-          "The service is responding. The main API is unavailable and installation status is unknown.",
+          "The service is responding. The main API is unavailable.",
         failed:
           "Could not verify the connection. Keep the main API available. The check will retry automatically.",
       },

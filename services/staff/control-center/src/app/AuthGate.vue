@@ -84,15 +84,24 @@ function retryAuthentication(): void {
         {{ $t("auth.signIn") }}
       </button>
       <template v-else>
-        <MaintenanceChannel v-if="waitingForAdministration" disconnected />
+        <div v-if="waitingForAdministration" class="maintenance-wait">
+          <MaintenanceChannel disconnected />
+          <p role="status">{{ $t("auth.waitingForAdministration") }}</p>
+          <button
+            type="button"
+            class="button button--secondary"
+            @click="retryAuthentication"
+          >
+            {{ $t("auth.recheck") }}
+          </button>
+        </div>
         <ProblemNotice
+          v-else
           :problem="session.problem"
           :fallback-key="
-            waitingForAdministration
-              ? 'auth.waitingForAdministration'
-              : !session.loginFailed && session.problem?.kind === 'unavailable'
-                ? 'auth.sessionUnavailable'
-                : undefined
+            !session.loginFailed && session.problem?.kind === 'unavailable'
+              ? 'auth.sessionUnavailable'
+              : undefined
           "
           @retry="retryAuthentication"
         />
@@ -113,3 +122,26 @@ function retryAuthentication(): void {
     </section>
   </main>
 </template>
+
+<style scoped>
+.maintenance-wait {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+.maintenance-wait p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.maintenance-wait button {
+  justify-self: center;
+  white-space: normal;
+}
+@media (max-width: 480px) {
+  .auth-card:has(.maintenance-wait) {
+    padding: 20px;
+  }
+}
+</style>

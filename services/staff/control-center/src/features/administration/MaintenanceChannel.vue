@@ -7,6 +7,7 @@ import {
   recentMaintenanceLink,
   rememberMaintenanceLink,
 } from "@/shared/api/maintenance-link";
+import MaintenanceRecovery from "./MaintenanceRecovery.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 const props = defineProps<{
@@ -166,6 +167,11 @@ watch(
     >
       {{ t("administration.maintenance.transfer") }}
     </button>
+    <MaintenanceRecovery
+      v-if="!state && status === 'separate' && proof && verifiedAt"
+      :expected="proof"
+      :verified-at="verifiedAt"
+    />
   </div>
 </template>
 <style scoped>

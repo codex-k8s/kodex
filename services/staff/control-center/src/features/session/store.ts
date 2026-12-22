@@ -170,6 +170,9 @@ export const useSessionStore = defineStore("session", () => {
     expiresAt: number;
   }>();
   let generation = 0;
+  // Метаданные могут обновить только проверенную пару bootstrap и сессии.
+  // Во время сбоя сообщение соседней вкладки не открывает пустую оболочку.
+  let bootstrapGeneration: number | undefined;
   const loginFailed = ref(false);
   let loginRedirectRequest: Promise<void> | undefined;
   let loginCompletionRequest: Promise<LoginCompletion> | undefined;
@@ -197,7 +200,7 @@ export const useSessionStore = defineStore("session", () => {
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
-    if (phase.value !== "authenticated" && phase.value !== "error") return;
+    if (!canObserveSession()) return;
     if (
       timing &&
       timing.renewAt <= Date.now() &&
@@ -278,6 +281,7 @@ export const useSessionStore = defineStore("session", () => {
   function canObserveSession(): boolean {
     return (
       !loggingOut &&
+      bootstrapGeneration === generation &&
       (phase.value === "authenticated" || phase.value === "error")
     );
   }
@@ -418,6 +422,7 @@ export const useSessionStore = defineStore("session", () => {
           String(serverRevision),
         );
         authenticatedBootstrap.value = response.data;
+        bootstrapGeneration = current;
         problem.value = undefined;
         phase.value = "authenticated";
         startRenewal();
@@ -734,6 +739,7 @@ export const useSessionStore = defineStore("session", () => {
       renewalBus.observeRevision(parsedRevision);
       window.sessionStorage.setItem(sessionRevisionKey, String(parsedRevision));
       authenticatedBootstrap.value = bootstrap.data;
+      bootstrapGeneration = current;
       phase.value = "authenticated";
       startRenewal();
       resetUnauthorizedNotification();
