@@ -117,6 +117,26 @@ class AvailabilityTest(unittest.TestCase):
         with self.assertRaisesRegex(monitor.rollout.Rejected, 'STRATEGY_REQUIRED'):
             monitor.describe(self.live, monitor.COMPONENTS[0])
 
+    def test_readiness_requires_positive_offer_receipt(self):
+        import maintenance_availability_queue as queue
+
+        binding = dict(backend=dict(system='1', database=2), statefulSetUID='uid')
+        plan = dict(self.plan, connection='local')
+        plan['services'].extend(
+            dict(name=name, replicas=2, before=12, after=12, uid=name, original='same', expected='same', generation=1)
+            for name in monitor.COMPONENTS[1:]
+        )
+        target = queue.identity(plan, binding, self.directory)
+        with patch.object(monitor, 'snapshot', return_value=plan), patch.object(queue.database, 'execute') as execute:
+            for receipt in ({}, {'offered': False}, {'offered': 1}, None):
+                execute.side_effect = [{}, receipt]
+                with self.assertRaisesRegex(wizard.Rejected, queue.UNKNOWN):
+                    queue.cycle(self, {}, self.directory, target, binding)
+            execute.side_effect = [{}, {'offered': True}]
+            self.assertEqual(queue.cycle(self, {}, self.directory, target, binding), 'READY')
+            self.assertEqual(execute.call_count, 10)
+            self.assertEqual(self.writes, 0)
+
     def test_owner_plan(self):
         import maintenance_availability_queue as queue
 

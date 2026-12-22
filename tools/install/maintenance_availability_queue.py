@@ -188,5 +188,8 @@ def cycle(state, connection, folder, target, binding):
         if not review.changes:
             return 'CURRENT'
         values = ','.join(map(str, intervals(plan)))
-        run(OFFER, plan=database.sql_text(review.digest), intervals='ARRAY[' + values + ']')
+        result = run(OFFER, plan=database.sql_text(review.digest), intervals='ARRAY[' + values + ']')
+        # Отказ по привязке, гонка с решением и потеря подтверждения не означают готовность.
+        # Следующий цикл обязательно начнётся с чтения, сохраняя принятое решение.
+        wizard.require(isinstance(result, dict) and result.get('offered') is True, UNKNOWN)
         return 'READY'
