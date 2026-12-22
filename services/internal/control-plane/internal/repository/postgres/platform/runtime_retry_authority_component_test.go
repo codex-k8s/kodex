@@ -39,7 +39,9 @@ func testRetryTargetKindAuthority(t *testing.T, ctx context.Context, repository 
 	}
 	execute := func(c command.Command) command.Result {
 		t.Helper()
-		c.Principal = owner
+		if c.Principal.ActorID == "" {
+			c.Principal = owner
+		}
 		c.Mutation.IdempotencyKey = kind + "-" + c.Mutation.IdempotencyKey
 		r, e := service.Execute(ctx, c)
 		if e != nil {
@@ -58,8 +60,6 @@ func testRetryTargetKindAuthority(t *testing.T, ctx context.Context, repository 
 		workflow = execute(command.Command{Kind: command.PublishWorkflow, Mutation: value.Mutation{IdempotencyKey: "retry-workflow-publish", ExpectedVersion: &workflow.Version}, Payload: command.WorkflowInput{Ref: workflow.Ref}}).Workflow
 		target.Ref, permission = workflow.Ref, "workflow.launch"
 	}
-	run := execute(command.Command{Kind: command.LaunchRun, Mutation: value.Mutation{IdempotencyKey: "retry-authority-run"}, Payload: command.LaunchRunInput{ProjectRef: project.Ref, Target: target, Task: "Retry only with current target permission."}}).Run
-	cancelled := execute(command.Command{Kind: command.CancelRun, Mutation: value.Mutation{IdempotencyKey: "retry-authority-cancel", ExpectedVersion: &run.Version}, Payload: command.RunCommandInput{RunRef: run.Ref}}).Run
 	reader := contextProjectReader(t, ctx, repository, service, owner, project.Ref, "RETRY_TARGET_"+kind)
 	resolved, err := repository.ResolvePrincipal(ctx, reader)
 	if err != nil {
@@ -72,6 +72,20 @@ func testRetryTargetKindAuthority(t *testing.T, ctx context.Context, repository 
 		return *execute(command.Command{Kind: command.CreateAccessBinding, Mutation: value.Mutation{IdempotencyKey: key + "-binding"}, Payload: command.AccessBindingInput{SubjectKind: "USER", SubjectRef: resolved.ActorID, RoleVersionRef: role.CurrentVersion.Ref, Scope: target}}).AccessBinding
 	}
 	bind("retry-view", "run.view", entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	// Личный чат создаёт сам участник. Право запуска отзываем до начала
+	// проверки повтора. Общий процесс по-прежнему создаёт владелец.
+	author := owner
+	var initial entity.AccessBinding
+	if kind == "AGENT" {
+		author = reader
+		bind("retry-cancel", "run.cancel", entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+		initial = bind("initial-launch", permission, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: kind, ResourceRef: target.Ref, ProjectRef: project.Ref})
+	}
+	run := execute(command.Command{Principal: author, Kind: command.LaunchRun, Mutation: value.Mutation{IdempotencyKey: "retry-authority-run"}, Payload: command.LaunchRunInput{ProjectRef: project.Ref, Target: target, Task: "Retry only with current target permission."}}).Run
+	cancelled := execute(command.Command{Principal: author, Kind: command.CancelRun, Mutation: value.Mutation{IdempotencyKey: "retry-authority-cancel", ExpectedVersion: &run.Version}, Payload: command.RunCommandInput{RunRef: run.Ref}}).Run
+	if kind == "AGENT" {
+		execute(command.Command{Kind: command.RevokeAccessBinding, Mutation: value.Mutation{IdempotencyKey: "initial-launch-revoke", ExpectedVersion: &initial.Version}, Payload: command.AccessBindingInput{BindingRef: initial.Ref}})
+	}
 	visible, err := service.GetRun(ctx, reader, run.Ref)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +120,7 @@ func testRetryTargetKindAuthority(t *testing.T, ctx context.Context, repository 
 	execute(command.Command{Kind: command.RevokeAccessBinding, Mutation: value.Mutation{IdempotencyKey: "retry-launch-revoke", ExpectedVersion: &launchBinding.Version}, Payload: command.AccessBindingInput{BindingRef: launchBinding.Ref}})
 	denied(retry)
 	if kind == "AGENT" {
-		execute(command.Command{Kind: command.CancelRun, Mutation: value.Mutation{IdempotencyKey: "retry-fixture-cleanup", ExpectedVersion: &accepted.Run.Version}, Payload: command.RunCommandInput{RunRef: accepted.Run.Ref}})
+		execute(command.Command{Principal: author, Kind: command.CancelRun, Mutation: value.Mutation{IdempotencyKey: "retry-fixture-cleanup", ExpectedVersion: &accepted.Run.Version}, Payload: command.RunCommandInput{RunRef: accepted.Run.Ref}})
 	}
 	continuation := command.Command{Kind: command.AddSessionTurn, Principal: reader, Mutation: value.Mutation{IdempotencyKey: kind + "-continuation-exact-authority"}, Payload: command.SessionTurnInput{SessionRef: accepted.Run.SessionRef, RunRef: accepted.Run.Ref, Task: "Continue with fresh target authority."}}
 	denied(continuation)
@@ -120,7 +134,7 @@ func testRetryTargetKindAuthority(t *testing.T, ctx context.Context, repository 
 	withoutRun := continuation
 	withoutRun.Payload = command.SessionTurnInput{SessionRef: accepted.Run.SessionRef, Task: "A session ref does not confer launch authority."}
 	denied(withoutRun)
-	execute(command.Command{Kind: command.CancelRun, Mutation: value.Mutation{IdempotencyKey: "continuation-fixture-cleanup", ExpectedVersion: &continued.Run.Version}, Payload: command.RunCommandInput{RunRef: continued.Run.Ref}})
+	execute(command.Command{Principal: author, Kind: command.CancelRun, Mutation: value.Mutation{IdempotencyKey: "continuation-fixture-cleanup", ExpectedVersion: &continued.Run.Version}, Payload: command.RunCommandInput{RunRef: continued.Run.Ref}})
 }
 
 // finishRetryAuthorityWorkflow creates a successful exact input source through real coordinator, delegation and callback commands.

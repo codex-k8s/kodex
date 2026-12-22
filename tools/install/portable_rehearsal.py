@@ -13,11 +13,15 @@ IMAGE = 'postgres@sha256:54451ecb8ab38c24c3ec123f2fd501303a3a1856a5c66e98cecf246
 # После разбора CHECK меняется группировка скобок. Для рабочей БД действуют только исходные хеши.
 RESTORED = {
     20261218000200: 'eb34ed0df4af2a291ee25ae82f35da5cc69dc1b0d2669fa848e52c2dc8bcca98',
-    20261222000100: '08bffdf824b061874208c1bf40f67b65c79b097eb3ba4bc1482515fa43f2fbf0',
+    20261222000100: 'b8082f09b256bbde5f17ed22c5d4ce613b13de12e147944e71b4b4d5d554cb44',
+    20261222000200: '4ab6891a3d2ffdb0e97836b9e7e09d05c8b970826fe8bdbfe22a32ea58ec0446',
 }
 INVALID = 'REHEARSAL_CATALOG_INVALID'
 FAILED = 'REHEARSAL_FAILED'
-MIGRATION = '20261222000100_provider_route_decisions.sql'
+MIGRATIONS = (
+    (20261222000100, 'private_agent_chats', '1468a6df7cf3961e4d2bcde70166243214bdba5f3dec3a1617f303d8af72094c'),
+    (20261222000200, 'provider_route_decisions', '2113a545f4c34463e18f807a14fc5925e8609ccc4a6e6ff0aaf4e0a79b46d7ed'),
+)
 COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
  (SELECT count(*) FROM control_plane.artifacts),
  (SELECT count(*) FROM control_plane.model_provider_route_registrations);"""
@@ -43,21 +47,27 @@ def check(raw):
 def trial(query):
     catalog = upgrade.current_image_catalog_query(wizard.ROOT / 'tools/release')
     version = check(query(catalog))
-    if version == 20261222000100:
+    if version == upgrade.CURRENT_IMAGE_SCHEMA:
         return str(version)
-    sql = (wizard.ROOT / 'services/internal/control-plane/cmd/cli/migrations' / MIGRATION).read_bytes()
-    wizard.require(
-        wizard.checksum(sql) == '2113a545f4c34463e18f807a14fc5925e8609ccc4a6e6ff0aaf4e0a79b46d7ed', INVALID
-    )
     before = query(COUNTS)
     wizard.require(re.fullmatch(rb'[0-9]+\|[0-9]+\|[0-9]+\n', before), INVALID)
-    query(
-        b'BEGIN;SET SESSION AUTHORIZATION control_plane_migrator;\n'
-        + sql.split(b'-- +goose Down')[0]
-        + b'\nINSERT INTO public.goose_db_version(version_id,is_applied) VALUES(20261222000100,true);COMMIT;'
-    )
-    wizard.require(check(query(catalog)) == 20261222000100 and query(COUNTS) == before, INVALID)
-    return f'{version} → 20261222000100'
+    versions = [version]
+    for target, name, checksum in MIGRATIONS:
+        if target <= version:
+            continue
+        wizard.require(versions[-1] in upgrade.EXACT_CATALOG_FORWARD[target], INVALID)
+        path = wizard.ROOT / 'services/internal/control-plane/cmd/cli/migrations' / f'{target}_{name}.sql'
+        sql = path.read_bytes()
+        wizard.require(wizard.checksum(sql) == checksum, INVALID)
+        query(
+            b'BEGIN;SET SESSION AUTHORIZATION control_plane_migrator;\n'
+            + sql.split(b'-- +goose Down')[0]
+            + f'\nINSERT INTO public.goose_db_version(version_id,is_applied) VALUES({target},true);COMMIT;'.encode()
+        )
+        wizard.require(check(query(catalog)) == target and query(COUNTS) == before, INVALID)
+        versions.append(target)
+    wizard.require(versions[-1] == upgrade.CURRENT_IMAGE_SCHEMA, INVALID)
+    return ' → '.join(map(str, versions))
 
 
 def docker(args, timeout=60, **kwargs):

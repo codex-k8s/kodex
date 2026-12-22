@@ -3532,8 +3532,14 @@ func testEnterpriseAccessRestriction(t *testing.T, ctx context.Context, reposito
 	if _, err := repository.ResolveProofAuthority(ctx, candidateInput); !errors.Is(err, domainerrs.ErrForbidden) {
 		t.Fatalf("project B proof was not denied: %v", err)
 	}
+	// Даже владелец не может управлять чужим личным запуском.
+	if _, err := service.GetRun(ctx, owner, allowed.Run.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+		t.Fatalf("private launch disclosed to owner: %v", err)
+	}
+	cleanupRole := createRole("enterprise-cleanup", "Cleanup own test run", []string{"run.view", "run.cancel"}, []string{"PROJECT"})
+	createBinding("enterprise-cleanup-binding", cleanupRole, entity.AccessScope{Kind: "PROJECT", ProjectRef: projectA.Ref})
 	allowedRunVersion := allowed.Run.Version
-	cancelled, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: owner,
+	cancelled, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: candidate,
 		Mutation: value.Mutation{IdempotencyKey: "enterprise-launch-agent-a-cleanup", ExpectedVersion: &allowedRunVersion},
 		Payload:  command.RunCommandInput{RunRef: allowed.Run.Ref, Reason: "Close enterprise access component fixture"},
 	})
@@ -4733,9 +4739,21 @@ func testProjectMembershipCandidate(t *testing.T, ctx context.Context, repositor
 	}); !errors.Is(err, domainerrs.ErrNotFound) {
 		t.Fatalf("read-only actor archived schedule: %v", err)
 	}
+	// Для проверки чтения другим участником нужен общий процесс.
+	shared := workflowResult.Workflow
+	for _, kind := range []command.Kind{command.ValidateWorkflow, command.PublishWorkflow} {
+		result, publishErr := service.Execute(ctx, command.Command{
+			Kind: kind, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "membership-" + string(kind), ExpectedVersion: &shared.Version},
+			Payload: command.WorkflowInput{Ref: shared.Ref},
+		})
+		if publishErr != nil || result.Workflow == nil {
+			t.Fatalf("publish readback process: %v", publishErr)
+		}
+		shared = result.Workflow
+	}
 	runResult, err := service.Execute(ctx, command.Command{
 		Kind: command.LaunchRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "membership-action-run"},
-		Payload: command.LaunchRunInput{ProjectRef: projectRef, Title: "Readback run", Task: "Produce a bounded readback result.", Target: entity.RunTarget{Type: "AGENT", Ref: actionAgent.Ref}},
+		Payload: command.LaunchRunInput{ProjectRef: projectRef, Title: "Readback run", Task: "Produce a bounded readback result.", Target: entity.RunTarget{Type: "WORKFLOW", Ref: shared.Ref}},
 	})
 	if err != nil || runResult.Run == nil {
 		t.Fatalf("create action readback run: run=%#v err=%v", runResult.Run, err)
@@ -4779,7 +4797,7 @@ func testProjectMembershipCandidate(t *testing.T, ctx context.Context, repositor
 	if err != nil || len(hiddenAuditEvents) != 0 {
 		t.Fatalf("audit readback ignored VIEW_AUDIT eligibility: events=%#v err=%v", hiddenAuditEvents, err)
 	}
-	testRunCatalogTotals(t, ctx, service, owner, candidate, projectRef, actionAgent.Ref)
+	testRunCatalogTotals(t, ctx, service, owner, candidate, projectRef, shared.Ref)
 	remaining, _, err := service.ListMembershipCandidates(ctx, owner, query.Filter{ProjectRef: projectRef, Query: "Alex", Page: query.Page{Size: 20}})
 	if err != nil || len(remaining) != 0 {
 		t.Fatalf("assigned member remained a candidate: candidates=%#v err=%v", remaining, err)

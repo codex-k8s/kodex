@@ -2135,7 +2135,7 @@ func (repository *Repository) launchRunWithAttachmentPolicy(ctx context.Context,
 			return commandOutcome{}, err
 		}
 	} else {
-		if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID); err != nil {
+		if err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef, scope.organizationID, projectID, sessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion, scope.actorID).Scan(&sessionID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return commandOutcome{}, fmt.Errorf("resolve continuation session: %w", errs.ErrConflict)
 			}

@@ -1471,6 +1471,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 	var definitionKey, definitionVersion, definitionDigest, connectionName, risk, approvalPolicy, resourceKind, resourceScopeDigest, approvalMinimum string
 	var encodedScope []byte
 	var connectionSnapshot []byte
+	var credentialPolicy entity.IntegrationCredentialPolicy
 	var grantVersion int64
 	var approvalScopePaths []string
 	kubernetesNamespace := ""
@@ -1492,7 +1493,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		&runID, &nodeID, &connectionID, &grantID, &grantRef, &projectID, &rootRunID,
 		&definitionKey, &definitionVersion, &definitionDigest, &connectionName, &risk, &approvalPolicy,
 		&resourceKind, &encodedScope, &resourceScopeDigest, &initiatorRef,
-		&grantVersion, &approvalScopePaths, &agentID, &connectionSnapshot, &approvalMinimum,
+		&grantVersion, &approvalScopePaths, &agentID, &connectionSnapshot, &approvalMinimum, &credentialPolicy,
 	)
 	if err != nil {
 		if serializableTransactionConflict(err) {
@@ -1508,7 +1509,7 @@ func (repository *Repository) resolveIntegrationInvocationTx(ctx context.Context
 		capability.Risk != risk || !capability.AllowsApprovalPolicyAtLeast(approvalPolicy, approvalMinimum) || capability.ResourceScope.Kind != resourceKind || grantVersion < 1 {
 		return nil, errs.ErrForbidden
 	}
-	permission := integrationInvocationActorPermission(definition)
+	permission := assignedInvocationPermission(definition, capability.Key, credentialPolicy)
 	if accessErr := repository.requireAccess(ctx, tx, initiatorScope, permission, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: input["connection_ref"]}); accessErr != nil {
 		if accessInfrastructureFailure(accessErr) {
 			return nil, accessErr

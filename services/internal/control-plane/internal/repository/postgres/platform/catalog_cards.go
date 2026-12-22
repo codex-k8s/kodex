@@ -161,7 +161,9 @@ func projectAgentCards(ctx context.Context, runner queryRunner, current scope, i
 		refs = append(refs, item.Ref)
 		byRef[item.Ref] = item
 	}
-	rows, err := runner.Query(ctx, queryCatalogAgentCards, cardArgs(current, refs))
+	args := cardArgs(current, refs)
+	delete(args, "role")
+	rows, err := runner.Query(ctx, queryCatalogAgentCards, args)
 	if err != nil {
 		return errs.ErrUnavailable
 	}

@@ -8,5 +8,6 @@ JOIN control_plane.provider_accounts account
 LEFT JOIN control_plane.session_storage storage
   ON storage.session_id = session.id AND storage.organization_id = session.organization_id
 WHERE session.organization_id = $1::uuid AND session.ref = $2 AND session.state = 'ACTIVE'
+  AND control_plane.private_chat_allowed(session.organization_id, $3::uuid, 'SESSION', session.id)
   AND (account.personal_owner_subject_id IS NULL OR account.personal_owner_subject_id = $3::uuid)
 FOR UPDATE OF session, project;

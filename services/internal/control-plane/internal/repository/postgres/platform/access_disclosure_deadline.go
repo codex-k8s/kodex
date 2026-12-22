@@ -49,6 +49,9 @@ func (repository *Repository) requireAccessUntil(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return time.Time{}, err
 	}
+	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolved); err != nil {
+		return time.Time{}, err
+	}
 	bindings, err := repository.loadAccessBindings(ctx, tx, current.organizationID, subject)
 	if err != nil {
 		return time.Time{}, err

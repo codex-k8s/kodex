@@ -352,6 +352,12 @@ func (repository *Repository) resourceVisible(
 	if err != nil {
 		return false, err
 	}
+	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, current.actorID, target); err != nil {
+		if errors.Is(err, errs.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
 	// Окружение читается через право просмотра его проекта, как и в обычном
 	// каталоге. Сначала разрешаем exact окружение и его project binding, чтобы
 	// locator другого проекта не мог превратиться в разрешённый project read.

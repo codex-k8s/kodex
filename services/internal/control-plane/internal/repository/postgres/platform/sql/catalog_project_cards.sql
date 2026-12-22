@@ -11,7 +11,7 @@ WITH requested AS MATERIALIZED (
     FROM control_plane.catalog_access_targets target
     JOIN requested p ON p.organization_id=target.organization_id AND p.id=target.project_id
     WHERE target.kind IN ('AGENT','WORKFLOW','RUN')
-      AND (@role IN ('OWNER','ADMINISTRATOR') OR control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,
+      AND (control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,
           CASE target.kind WHEN 'AGENT' THEN 'agent.view' WHEN 'WORKFLOW' THEN 'workflow.view' ELSE 'run.view' END,
           target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp()))
 ), visible_runs AS MATERIALIZED (

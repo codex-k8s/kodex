@@ -789,7 +789,7 @@ func (repository *Repository) validateAssistantLaunchReadiness(
 	if payload.SessionRef != "" {
 		var sessionID string
 		err := tx.QueryRow(ctx, queryCommandsLaunchrunSelectSessionsOrganizationIdProjectIdRef,
-			scope.organizationID, projectID, payload.SessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion).Scan(&sessionID)
+			scope.organizationID, projectID, payload.SessionRef, payload.Target.Type, payload.Target.Ref, personalSubjectID, runtimecontract.OpenCodeVersion, scope.actorID).Scan(&sessionID)
 		if err != nil {
 			return errs.ErrConflict
 		}
