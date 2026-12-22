@@ -134,7 +134,7 @@ func (repository *Repository) canDecideProviderRoute(ctx context.Context, tx pgx
 		return false, nil
 	}
 	if admin {
-		err := repository.requireAccess(ctx, tx, current, "provider.route.approve", entity.AccessScope{Kind: "ORGANIZATION"})
+		err := repository.requireAccess(ctx, tx, current, "provider.route.approve", organizationTarget(current.organizationRef))
 		if errors.Is(err, errs.ErrNotFound) || errors.Is(err, errs.ErrForbidden) {
 			return false, nil
 		}

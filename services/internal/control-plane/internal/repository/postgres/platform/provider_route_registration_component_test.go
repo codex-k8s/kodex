@@ -16,6 +16,8 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/modelcatalog"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -355,4 +357,68 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkEnabled(true)
+
+	// Проверяем подлинное членство и выдачу права через прикладные команды.
+	candidate := platformrepo.ProofPrincipalInput{
+		ExternalActorID: "20000000-0000-4000-8000-000000003530", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+		ExternalDisplayName: "Route Reviewer", CallerWorkload: "control-api-gateway", Operation: providerRouteRegistrationListOperation,
+	}
+	if _, err := repository.ResolveProofAuthority(ctx, candidate); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("unbound reviewer: %v", err)
+	}
+	accounts, _, err := service.ListPlatformMembershipCandidates(ctx, read, query.Filter{Query: candidate.ExternalDisplayName, Page: query.Page{Size: 20}})
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("reviewer candidates: %v", err)
+	}
+	membership, err := service.Execute(ctx, command.Command{Kind: command.AddPlatformMembership, Principal: read,
+		Mutation: value.Mutation{IdempotencyKey: "route-admin-add"}, Payload: command.PlatformMembershipInput{UserRef: accounts[0].Ref, Role: "ADMINISTRATOR", Active: true}})
+	if err != nil || membership.Membership == nil {
+		t.Fatalf("add route administrator: %v", err)
+	}
+	reviewer := func(operation string) value.Principal {
+		principal := candidate
+		principal.Operation = operation
+		return resolvedTestPrincipal(t, ctx, repository, principal, "control-api-gateway")
+	}
+	decisionVisible := func(want bool) {
+		t.Helper()
+		actual, err := service.ListProviderRouteRegistrations(ctx, reviewer(providerRouteRegistrationListOperation))
+		if err != nil || actual.CanDecide != want {
+			t.Fatalf("administrator can decide=%v, want %v: %v", actual.CanDecide, want, err)
+		}
+	}
+	decisionVisible(false)
+	input.Mutation.IdempotencyKey = "route-admin-submit"
+	input.Principal = reviewer(providerRouteRegistrationSubmitOperation)
+	input.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.ReplaceAll(document, "candidate-model-provider", "admin-proposal"))}
+	proposal, err := service.Execute(ctx, input)
+	if err != nil || proposal.ProviderRouteRegistration == nil {
+		t.Fatalf("admin submit: %v", err)
+	}
+	id := proposal.ProviderRouteRegistration.Ref
+	if _, err = operator.Exec(ctx, providerRouteReviewFixture, id, planSHA, catalogSHA, clusterUID, namespaceUID, "5 minutes"); err != nil {
+		t.Fatal(err)
+	}
+	approval.Mutation.IdempotencyKey = "route-admin-approval"
+	approval.Payload = command.ProviderRouteRegistrationInput{Ref: id, PlanSHA256: planSHA}
+	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)
+	if _, err = service.Execute(ctx, approval); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("administrator approved without grant: %v", err)
+	}
+	role := createRoleImageAccessRole(t, ctx, service, read, "route-approval-role", "Route approval", []string{"provider.route.approve"}, []string{"ORGANIZATION"})
+	binding := createRoleImageAccessBinding(t, ctx, service, read, "route-approval-binding", accounts[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+	decisionVisible(true)
+	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)
+	confirmed, err := service.Execute(ctx, approval)
+	if err != nil || confirmed.ProviderRouteRegistration == nil || confirmed.ProviderRouteRegistration.State != "APPROVED" {
+		t.Fatalf("admin approval: %v", err)
+	}
+	if _, err = service.Execute(ctx, command.Command{Kind: command.RevokeAccessBinding, Principal: read, Mutation: value.Mutation{IdempotencyKey: "route-approval-revoke", ExpectedVersion: &binding.Version}, Payload: command.AccessBindingInput{BindingRef: binding.Ref}}); err != nil {
+		t.Fatal(err)
+	}
+	decisionVisible(false)
+	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)
+	if _, err = service.Execute(ctx, approval); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("replayed decision after revocation: %v", err)
+	}
 }
