@@ -290,13 +290,21 @@ def main():
     for index,(action,label) in enumerate(policy.ACTIONS.items()):
         button=ttk.Button(rpc,text=label,command=lambda key=action:run(key))
         policy_buttons[action]=button
-        button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
+        if action == "policy-diagnose":
+            button.grid(row=4,column=0,columnspan=3,padx=4,pady=4,sticky="ew")
+        else:
+            button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
 
     def toggle():
         for key, button in targets_buttons.items():
             disabled = busy or (key == "targets-save" and not targets_review)
             button.state(["disabled" if disabled else "!disabled"])
         for key,button in policy_buttons.items():
+            if key == "policy-diagnose":
+                if values["policy_step"].get() != policy.STEPS["rotate"]:
+                    button.grid_remove()
+                    continue
+                button.grid()
             disabled=busy or (key=="policy-apply" and not policy_review)
             button.state(["disabled" if disabled else "!disabled"])
         for key, button in copy_buttons.items():
@@ -375,6 +383,10 @@ def main():
         if action in policy.ACTIONS:
             for name,options in (("policy_profile",policy.PROFILES),("policy_step",policy.STEPS)):
                 fields[name]=next(k for k,v in options.items() if v==fields[name])
+            if action=="policy-diagnose" and not messagebox.askokcancel(
+                "Сверить ротацию", "Если наблюдение прервалось, новое задание прочитает состояние исходной операции. "
+                "Ротация и возврат трафика не запускаются. Продолжить?", default="cancel"):
+                return
             if action=="policy-apply":
                 if not policy_review or not messagebox.askokcancel(
                     policy.STEPS[policy_review.step],policy_review.summary+"\n"+
@@ -510,7 +522,7 @@ def main():
                 toggle()
                 return
             if action in policy.ACTIONS:
-                policy_review=value if ok else None
+                policy_review=value if ok and action != "policy-diagnose" else None
                 summary.set(value.summary if ok else "")
                 status.set(policy.ACTIONS[action] if ok else str(value))
                 toggle()

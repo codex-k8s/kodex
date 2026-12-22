@@ -11,7 +11,8 @@ import uuid
 import portable_wizard as wizard
 import provider_catalog_rollout as rollout
 
-ACTIONS = {'policy-plan': 'Подготовить шаг', 'policy-apply': 'Выполнить шаг', 'policy-check': 'Сверить результат'}
+ACTIONS = {'policy-plan': 'Подготовить шаг', 'policy-apply': 'Выполнить шаг', 'policy-check': 'Сверить результат',
+           'policy-diagnose': 'Сверить ротацию новым заданием чтения'}
 PROFILES = {
     'SEARCH_AND_ROUTE_DECISIONS_125_127': '125 → 127 · Поиск и маршруты',
     'PROVIDER_ROUTE_DECISION_126_127': '126 → 127 · Маршруты',
@@ -212,16 +213,55 @@ class Transition:
                 args += ['--confirm', 'APPLY-' + code + ('-AUTHORITY' if tool == ROTATION else '-PROJECTION')]
         return list(map(str, args))
 
-    def fresh_status(self, name):
-        """Сохраняет подтверждение именно той Job, которую ждёт проверка трафика."""
+    def status_job(self, name, *, save):
+        """Разрешён только новый запрос чтения. При потере ответа не повторяем создание."""
         result = json.loads(invoke(self.command('status', 'apply', prefix=name)))
+        job = result.get('jobUID')
+        wizard.require(rollout.valid_uid(job), UNKNOWN)
         deadline = time.monotonic() + 70
         while result['phase'] == 'RUNNING' and time.monotonic() < deadline:
             time.sleep(1)
             result = json.loads(invoke(self.command('status', 'observe', prefix=name)))
-            if result['phase'] == 'SUCCEEDED':
+            wizard.require(result.get('jobUID') == job, UNKNOWN)
+            if save and result['phase'] == 'SUCCEEDED':
                 result = json.loads(invoke(self.command('status', 'resume', prefix=name)))
-        wizard.require(result['phase'] == 'SUCCEEDED' and result['state']['operationStatus'] == 'RETIRED', UNKNOWN)
+        wizard.require(result.get('jobUID') == job and result['phase'] == 'SUCCEEDED', UNKNOWN)
+        return result['state']
+
+    def fresh_status(self, name):
+        """Сохраняет подтверждение именно той Job, которую ждёт проверка трафика."""
+        wizard.require(self.status_job(name, save=True)['operationStatus'] == 'RETIRED', UNKNOWN)
+
+    def diagnose(self, review):
+        """Сбой наблюдателя не меняет операцию. Отдельная сверка не даёт разрешения на возврат трафика."""
+        wizard.require(review.step == 'rotate' and review.applied, INVALID)
+        plan = self.record('rotate')
+        operation = plan.get('ownerOperationID')
+        wizard.require(fingerprint(plan) == review.digest and rollout.valid_uid(operation), INVALID)
+        name = 'diagnostic-' + uuid.uuid4().hex
+        invoke(self.command('status', 'plan', prefix=name))
+        check = self.record(name)
+        wizard.require(check['action'] == 'status' and all(
+            check[key] == plan[key] for key in ('context', 'kubeconfig', 'source', 'revision', 'namespaceUID')
+        ), INVALID)
+        # Точно как verifyCatalogTransition в CLI, у объекта среды может измениться resourceVersion.
+        observed = check['policyTransition']
+        observed['environment']['evidence']['resourceVersion'] = plan['policyTransition']['environment']['evidence']['resourceVersion']
+        wizard.require(fingerprint(observed) == fingerprint(plan['policyTransition']), INVALID)
+        state = self.status_job(name, save=False)
+        wizard.require(state.get('operationId') == operation, UNKNOWN)
+        actual, expected = state.get('actualReadbackCount'), state.get('expectedReadbackCount')
+        wizard.require(type(actual) is int and actual >= 0 and type(expected) is int and expected > 0, UNKNOWN)
+        if state.get('operationStatus') == 'RETIRED':
+            wizard.require(actual >= expected, UNKNOWN)
+            message = 'Ротация завершена. Проверьте готовность получателей.'
+        else:
+            message = 'Завершение ротации пока не подтверждено.'
+        return Review(review.step, f'{message} Подтверждений {actual}, требуется {expected}.\n'
+                      'Возврат трафика требует отдельной проверки.', review.digest, True)
+
+    def record(self, name):
+        return json.loads(wizard.read_file(self.path(name), 8 << 20, private=True), object_pairs_hook=wizard.unique_fields)
 
     def restore(self, mode, digest):
         # Новый status нужен и при проверке, и при применении. Не расходуем окно
@@ -274,7 +314,7 @@ class Transition:
                     and result['planSHA256'] == fingerprint(wizard.read_json(plan)),
                     INVALID,
                 )
-        record = json.loads(wizard.read_file(plan, 8 << 20, private=True), object_pairs_hook=wizard.unique_fields)
+        record = self.record(step)
         if tool in (MAINTENANCE, TRAFFIC):
             wizard.require(
                 record['sourceSHA'] == self.revision and record['target'] == wizard.read_json(self.path('target')),
@@ -314,6 +354,8 @@ class Transition:
         review = self.review(step)
         if action == 'policy-plan':
             return review
+        if action == 'policy-diagnose':
+            return self.diagnose(review)
         tool = COMMANDS[step]
         if action == 'policy-check':
             wizard.require(review.applied, INVALID)

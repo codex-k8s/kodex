@@ -92,7 +92,53 @@ class TransitionTest(unittest.TestCase):
             with patch.object(
                 policy,
                 'invoke',
-                return_value=json.dumps(dict(phase='SUCCEEDED', state=dict(operationStatus=phase))),
+                return_value=json.dumps(dict(phase='SUCCEEDED', jobUID='c1032862-0195-43c5-9d82-19e4f94189af', state=dict(operationStatus=phase))),
             ):
                 with self.assertRaises(wizard.Rejected):
                     self.tx.fresh_status('status-2')
+
+    def test_diagnose_only_observes_original_operation(self):
+        uid = 'c1032862-0195-43c5-9d82-19e4f94189af'
+        target = dict(profile=self.profile, targetProfile=self.target, environment=dict(evidence=dict(resourceVersion='1')))
+        original = dict(self.config, action='rotate', revision=self.tx.revision, source=str(wizard.ROOT),
+                        ownerOperationID=uid, namespaceUID='namespace', policyTransition=target)
+        wizard.write_json(self.tx.path('rotate'), original)
+        with patch.object(policy, 'invoke') as call, self.assertRaises(wizard.Rejected):
+            self.tx.execute('policy-diagnose', 'rotate', None)
+        call.assert_not_called()
+        receipt = self.tx.path('rotate', True)
+        receipt.write_bytes(b'{"status":"RUNNING"}\n')
+        receipt.chmod(0o600)
+        for failure in ('none', 'other', 'stale', 'replacement', 'insufficient', 'pending', 'drift'):
+            calls = []
+            def invoke(args):
+                mode = args[2]
+                calls.append(mode)
+                self.assertNotIn('rotate', args)
+                if mode == 'plan':
+                    self.assertEqual(args[args.index('--action')+1], 'status')
+                    candidate = json.loads(json.dumps(original))
+                    candidate['action'] = 'status'
+                    candidate['policyTransition']['environment']['evidence']['resourceVersion'] = '2'
+                    if failure == 'drift':
+                        candidate['policyTransition']['environment']['evidence']['uid'] = 'changed'
+                    wizard.write_json(Path(args[args.index('--output')+1]), candidate)
+                    return b'{}'
+                if mode == 'apply':
+                    return json.dumps(dict(phase='RUNNING', jobUID=uid))
+                self.assertEqual(mode, 'observe')
+                state = dict(operationStatus='RETIRING' if failure == 'pending' else 'RETIRED',
+                             actualReadbackCount=15 if failure == 'insufficient' else 18,
+                             expectedReadbackCount=16, operationId='other' if failure == 'other' else uid)
+                return json.dumps(dict(phase='FAILED' if failure == 'stale' else 'SUCCEEDED',
+                                       jobUID='changed' if failure == 'replacement' else uid, state=state))
+            with self.subTest(failure=failure), patch.object(policy, 'invoke', invoke), patch.object(policy.time, 'sleep'):
+                if failure in ('none', 'pending'):
+                    report = self.tx.execute('policy-diagnose', 'rotate', None)
+                    self.assertIn('18, требуется 16', report.summary)
+                    self.assertEqual('Ротация завершена' in report.summary, failure == 'none')
+                else:
+                    with self.assertRaises(wizard.Rejected):
+                        self.tx.execute('policy-diagnose', 'rotate', None)
+                self.assertEqual(calls, ['plan'] if failure == 'drift' else ['plan', 'apply', 'observe'])
+                self.assertEqual(receipt.read_bytes(), b'{"status":"RUNNING"}\n')
