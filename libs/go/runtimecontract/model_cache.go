@@ -8,10 +8,6 @@ import (
 	"errors"
 )
 
-// QualifiedLiteLLMVersion pins the proxy release whose read/write bypass was qualified with a real Redis backend.
-// QualifiedLiteLLMVersion закрепляет proxy release с проверенным на настоящем Redis read/write bypass.
-const QualifiedLiteLLMVersion = "1.104.2"
-
 // ErrInferenceCachePolicy rejects an unqualified mandatory guarantee before a model request, without disclosing routing or secret material.
 // ErrInferenceCachePolicy отклоняет неподтверждённую обязательную гарантию до model request без раскрытия routing или secret material.
 var ErrInferenceCachePolicy = errors.New("inference cache policy cannot be enforced")
@@ -96,16 +92,13 @@ func oneCacheValue(value string, accepted ...string) bool {
 func (config ModelProviderConfiguration) ResolveModelCache(modelID string) (EffectiveModelCache, error) {
 	result := EffectiveModelCache{Mechanism: "NONE", ReuseScope: "PROVIDER_BOUNDARY", Status: "UNKNOWN", Reason: "NO_MANAGED_HINTS", ProxyResponseCache: "NOT_APPLICABLE", PhysicalIsolation: "NOT_PROVEN"}
 	if config.RouteKind == "LITELLM" {
+		// This is a per-request instruction. A release number cannot prove server behavior.
+		// Это инструкция для каждого запроса. Версия не доказывает поведение сервера.
 		result.ProxyResponseCache = "BYPASS_READ_WRITE"
 	}
 	model, found := config.Model(modelID)
 	if !found {
 		return result, ErrModelProviderConfiguration
-	}
-	if config.RouteKind == "LITELLM" && config.RouteVersion != QualifiedLiteLLMVersion {
-		result.Status, result.Reason, result.ProxyResponseCache = "UNKNOWN", "PROXY_RESPONSE_CACHE_VERSION_UNQUALIFIED", "UNQUALIFIED"
-		result.Requested = model.CachePolicy
-		return result, ErrInferenceCachePolicy
 	}
 	policy := model.CachePolicy
 	result.Requested = policy
