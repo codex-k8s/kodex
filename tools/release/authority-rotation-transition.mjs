@@ -456,7 +456,7 @@ export async function main(args,io={}){
  const inspect=io.inspectSource??inspectSource;
  const executeKube=io.run??((command,argv,input)=>runRaw(command,argv,input,io.execFileSync??execFileSync));
  const command=args.shift(),options={};requireValue(['plan','apply','observe','resume'].includes(command),'INVALID_COMMAND');
- while(args.length){const key=args.shift();requireValue(['--context','--kubeconfig','--portable-target','--policy-transition','--introduced-plan','--introduced-evidence','--introduced-publication','--personal-prerequisites','--migration-plan','--migration-evidence','--maintenance-plan','--maintenance-evidence','--traffic-plan','--traffic-evidence','--source','--revision','--action','--registry-file','--source-delivery-plan','--source-migration-receipt','--output','--plan','--evidence','--intent-id','--source-revision','--source-digest-sha256','--confirm','--k3s-sudo'].includes(key)&&!options[key],'INVALID_ARGUMENT');options[key]=key==='--k3s-sudo'?true:args.shift();}
+ while(args.length){const key=args.shift();requireValue(['--context','--kubeconfig','--portable-target','--policy-transition','--check-predecessor','--introduced-plan','--introduced-evidence','--introduced-publication','--personal-prerequisites','--migration-plan','--migration-evidence','--maintenance-plan','--maintenance-evidence','--traffic-plan','--traffic-evidence','--source','--revision','--action','--registry-file','--source-delivery-plan','--source-migration-receipt','--output','--plan','--evidence','--intent-id','--source-revision','--source-digest-sha256','--confirm','--k3s-sudo'].includes(key)&&!options[key],'INVALID_ARGUMENT');options[key]=key==='--k3s-sudo'?true:args.shift();}
  const loadedPlan=command==='plan'?null:readAuthorityPrivateJSON(options['--plan']);
  const profile=options['--policy-transition']??loadedPlan?.policyTransition?.profile;
  requireValue(profile===undefined||isRotationPortable(profile),'CATALOG_POLICY_TRANSITION_REQUIRED');
@@ -482,6 +482,14 @@ export async function main(args,io={}){
  if(catalog&&command!=='plan')requireValue(loadedPlan.kubeconfig===kubeconfig&&(!options['--portable-target']||fingerprint(readAuthorityPrivateJSON(options['--portable-target']))===fingerprint(targetProfile)),'CATALOG_AUTHORITY_TARGET_DRIFT');
  const catalogTarget=catalog?readCatalogTarget(targetProfile,options['--context'],get,profile):undefined;
  if(catalog&&command!=='plan')verifyCatalogTransition(loadedPlan.policyTransition,catalogTarget.transition);
+ // До остановки API проверяем исходную проекцию и точное продолжение реестра.
+ // Подготовка rotate заново проверит их под допуском изоляции.
+ if(Object.hasOwn(options,'--check-predecessor')){
+  requireValue(options['--check-predecessor']==='true'&&workChat&&command==='plan'&&options['--action']==='status',
+    'WORK_CHAT_PREFLIGHT_SCOPE_REJECTED');
+  await readWorkChatPredecessor(catalogTarget);
+  advanceWorkChatAuthorityRegistry(catalogTarget.registry.data['key-delivery-targets.yaml'],workChatRegistrySource());
+ }
  requireValue(catalog||ns.metadata.labels?.['app.kubernetes.io/part-of']==='kodex'&&ns.metadata.labels?.['kodex.dev/environment']==='staging','STAGING_NAMESPACE_REQUIRED');
 	validateRotationPrerequisites(get('serviceaccount','internal-rpc-authority-migrator'),get('networkpolicy','internal-rpc-authority-migrator'),get('networkpolicy','internal-rpc-authority-postgresql-from-migrator'));
 	requireValue(kube('auth','can-i','create','jobs','-n',namespace).trim()==='yes'&&

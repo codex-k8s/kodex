@@ -587,3 +587,13 @@ test('CP projection invalid successful ACK и missing after intent не дают
   assert.equal(f.effects.length,1);assert.equal(f.effects[0].startsWith('configmap/'),true);
  }
 });
+
+test('проверка исходной политики до остановки API отклоняет уже сменившийся реестр',async t=>{
+  const f=cliFixture(t,{authorityTransition:searchAndRouteAuthorityTransition});
+  const args=[...f.args(),'--check-predecessor','true'];
+  await rotationMain(args,f.io);
+  assert.deepEqual(f.effects,[]);
+  f.registry.data['authority-policy.json']=f.desired.raw;
+  await assert.rejects(rotationMain(args,f.io),/POLICY|PROJECTION/);
+  assert.deepEqual(f.effects,[]);
+});

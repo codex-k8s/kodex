@@ -31,9 +31,9 @@ PROFILES = {
     "маршруты": ("Изменение каталога и исходящего доступа", "Оператор установки",
                  "/administration/providers", "/api/v1/provider-route-registrations",
                  "Мастер → Маршруты и Control Center → Заявки. Ручная изоляция при аварии отдельно", "test_provider_catalog_rollout.py, test_provider_route_review.py, test_provider_catalog_online.py"),
-    "обслуживание": ("Ограничение трафика на время выпуска", "Оператор выпуска",
-                     "Администрирование → обслуживание", "/api/v1/administration/maintenance",
-                     "Часть. Нужна проверка изоляции и возврата трафика", "component-api-maintenance.test.mjs"),
+    "обслуживание": ("Изоляция API, ротация ключей, смена проекции и возврат трафика", "Оператор выпуска, права Kubernetes на целевые объекты",
+                     "Настольный мастер → Политика RPC", "portable_policy → штатные команды поставки",
+                     "Переходы 125 и 126 на 127. Для исторических профилей остаётся CLI", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
     "схема": ("Миграции и проверка версии хранилища", "Идентичность миграций компонента",
               "Мастер → установка", "portable-release.sh → Job", "Часть. Нет отдельных операций ремонта", "test-install-contract"),
     "доверие": ("Активация, восстановление и наблюдение за ротацией", "Оператор полномочий",
@@ -68,7 +68,8 @@ def profile(path):
         return "поставка"
     if "provider_catalog_" in path or "model-provider-registration-validate" in path:
         return "маршруты"
-    if "component-api-maintenance" in path or "component-api-traffic" in path:
+    if path.endswith(("/portable_policy.py", "/component-api-maintenance.mjs", "/component-api-traffic.mjs",
+                      "/authority-rotation-transition.mjs", "/control-plane-policy-projection.mjs")):
         return "обслуживание"
     if path.endswith("/cmd/cli/main.go"):
         return "доверие" if "internal-rpc-authority" in path else "схема"
@@ -102,7 +103,7 @@ def python_modes(source):
 
 
 DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
-                   "tools/install/portable_availability.py", "tools/install/portable_backup.py"}
+                   "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/portable_policy.py"}
 
 
 def surface(path, source):

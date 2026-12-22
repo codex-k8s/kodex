@@ -12,6 +12,7 @@ import portable_wizard as wizard
 import provider_catalog_service as routes
 import portable_availability as availability
 import portable_backup as backup
+import portable_policy as policy
 
 
 @dataclass(frozen=True)
@@ -140,6 +141,7 @@ def main():
     reviewed = None
     availability_review = None
     backup_review = None
+    policy_review = None
     busy = False
     result = queue.Queue()
     status = tk.StringVar(value="Выберите приватный каталог состояния и параметры установки.")
@@ -233,7 +235,25 @@ def main():
         copy_buttons[action]=button
         button.grid(row=2+index//2,column=index%2,padx=4,pady=8,sticky="ew")
 
+    rpc = tab("Политика RPC")
+    field(rpc,"policy_profile","Обновление",options=policy.PROFILES)
+    field(rpc,"policy_step","Шаг",options=policy.STEPS)
+    ttk.Label(rpc,text=(
+        "Для установки новой версии. Остановка API прерывает доступ до возврата трафика. "
+        "Перед началом завершите задания и проверьте копию. Сверьте номер политики и цель. "
+        "Используйте один каталог и версию исходников на все шаги. После перерыва выберите "
+        "прежний шаг и нажмите «Сверить результат»."
+    ), wraplength=625,justify="left").grid(row=2,column=0,columnspan=3,sticky="w",pady=12)
+    policy_buttons={}
+    for index,(action,label) in enumerate(policy.ACTIONS.items()):
+        button=ttk.Button(rpc,text=label,command=lambda key=action:run(key))
+        policy_buttons[action]=button
+        button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
+
     def toggle():
+        for key,button in policy_buttons.items():
+            disabled=busy or (key=="policy-apply" and not policy_review)
+            button.state(["disabled" if disabled else "!disabled"])
         for key, button in copy_buttons.items():
             disabled = busy or (key == "backup-create" and not (backup_review and backup_review.changes))
             if key == "backup-trial":
@@ -250,10 +270,11 @@ def main():
             control.state(["disabled" if busy else "!disabled"])
 
     def change(*_):
-        nonlocal reviewed, availability_review, backup_review
+        nonlocal reviewed, availability_review, backup_review, policy_review
         reviewed = None
         availability_review = None
         backup_review = None
+        policy_review = None
         summary.set("")
         storage.set("")
         toggle()
@@ -265,6 +286,20 @@ def main():
         fields = {key: value.get().strip() for key, value in values.items()}
         for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
+        if action in policy.ACTIONS:
+            for name,options in (("policy_profile",policy.PROFILES),("policy_step",policy.STEPS)):
+                fields[name]=next(k for k,v in options.items() if v==fields[name])
+            if action=="policy-apply":
+                if not policy_review or not messagebox.askokcancel(
+                    policy.STEPS[policy_review.step],policy_review.summary+"\n"+
+                    ("API будет недоступен до завершения поставки. " if policy_review.step=="close" else "")+
+                    ("Продолжить по сохранённому журналу?" if policy_review.applied else "Выполнить этот шаг?"),
+                    default="cancel"):
+                    return
+            if action=="policy-plan" and fields["policy_step"]=="restore" and not messagebox.askokcancel(
+                "Проверка возврата трафика","Для проверки потребуется новое задание чтения статуса ротации. Продолжить?",
+                default="cancel"):
+                return
         if action == "backup-create" and (not backup_review or not messagebox.askokcancel(
             "Создать копию Control Plane", backup_review.summary +
             "\nБудет записан приватный архив данных. Другие копии сохранятся.", default="cancel")):
@@ -304,7 +339,9 @@ def main():
 
         def work():
             try:
-                if action in backup.ACTIONS:
+                if action in policy.ACTIONS:
+                    value=policy.execute(action,fields,policy_review)
+                elif action in backup.ACTIONS:
                     value = backup.execute(action,fields,backup_review)
                 elif action in availability.ACTIONS:
                     value = availability.execute(action, fields, availability_review)
@@ -316,6 +353,8 @@ def main():
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
                 result.put((False, wizard.failure_help(code) or {
+                    "POLICY_PLAN_CHANGED": "Проверьте версию исходников, установку и каталог сохранённого плана.",
+                    "POLICY_OUTCOME_UNKNOWN": "Шаг не подтверждён. Сверьте журнал и состояние перед продолжением.",
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
                     "REHEARSAL_FAILED": "Проверка прервана. Проверьте локальный Docker, образ PostgreSQL и память.",
                     "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
@@ -347,14 +386,20 @@ def main():
                 result.put((False, "Операция прервана. Сверьте состояние перед повтором."))
 
         def poll():
-            nonlocal reviewed, busy, availability_review, backup_review
+            nonlocal reviewed, busy, availability_review, backup_review, policy_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS|availability.ACTIONS|backup.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action in policy.ACTIONS:
+                policy_review=value if ok else None
+                summary.set(value.summary if ok else "")
+                status.set(policy.ACTIONS[action] if ok else str(value))
+                toggle()
+                return
             if action in backup.ACTIONS:
                 backup_review = value if ok else None
                 summary.set(value.summary if ok else "")
@@ -398,7 +443,11 @@ def main():
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
     def select_tab(*_):
-        if tabs.select() == str(copies):
+        if tabs.select() == str(rpc):
+            area.pack_forget()
+            summary.set(policy_review.summary if policy_review else "")
+            status.set("Проверьте контекст и приватный каталог на вкладке «Установка».")
+        elif tabs.select() == str(copies):
             area.pack_forget()
             summary.set(backup_review.summary if backup_review else "")
             status.set("Проверьте источник копии или выберите существующую квитанцию.")
