@@ -44,6 +44,8 @@ TRANSITION = LOCKED + """
 , changed AS (
  UPDATE control_plane.installation_backup b SET
    version=b.version+1, updated_at=clock_timestamp(), step={after},
+   offered_until=CASE WHEN {after}='SUCCEEDED' THEN clock_timestamp()+interval '2 minutes' ELSE b.offered_until END,
+   rehearsal_until=CASE WHEN {after}='SUCCEEDED' THEN clock_timestamp()+interval '2 minutes' ELSE b.rehearsal_until END,
    expires_at=CASE WHEN b.step='REQUESTED' AND {after} IN ('CREATING','VERIFYING')
                    THEN clock_timestamp()+interval '40 minutes' ELSE b.expires_at END,
    problem={problem}, archive_sha256=CASE WHEN b.operation_kind='TEST_LATEST' THEN b.archive_sha256 ELSE {digest} END,

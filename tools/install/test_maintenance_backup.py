@@ -249,6 +249,24 @@ class MaintenanceBackupTest(unittest.TestCase):
         self.assertEqual(self.steps.count('backup-create'), 1)
         self.assertEqual(self.steps.count('backup-trial'), 2)
 
+    def test_rehearsal_must_recheck_target_before_renewing_service(self):
+        request = self.request()
+        request.action = 'CREATE_AND_TEST'
+        original = worker.offer
+
+        def changed_after_restore(fields):
+            if 'backup-trial' in self.steps:
+                return 'd' * 64
+            return original(fields)
+
+        with patch.object(worker, 'offer', side_effect=changed_after_restore):
+            request.process(self.fields)
+        self.assertEqual('UNCONFIRMED', request.step)
+        request.process(self.fields)
+        self.assertEqual('SUCCEEDED', request.step)
+        self.assertEqual(1, self.steps.count('backup-create'))
+        self.assertEqual(1, self.steps.count('backup-trial'))
+
     def test_previous_success_cannot_confirm_lost_rehearsal(self):
         self.perform('CREATE_AND_TEST')
         self.lost = 'backup-trial'

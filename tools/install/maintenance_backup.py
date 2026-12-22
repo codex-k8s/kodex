@@ -121,4 +121,6 @@ def execute(fields, operation, fingerprint, action, authorize, *, observe=False,
             wizard.require(
                 evidence.is_file() and wizard.read_json(evidence) == dict(**intent, digest=checked.digest), UNKNOWN
             )
+            # Пока шла проба, подключение или каталог оператора могли измениться.
+            wizard.require(offer(fields) == fingerprint, INVALID)
         return Evidence(checked.digest, size, action != 'CREATE')
