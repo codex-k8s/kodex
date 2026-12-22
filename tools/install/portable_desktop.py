@@ -14,6 +14,7 @@ import portable_availability as availability
 import portable_backup as backup
 import maintenance_backup_service as copies_service
 import portable_policy as policy
+import portable_release_acquisition as releases
 import portable_restore_targets as targets
 
 
@@ -191,12 +192,25 @@ def main():
     backup_review = None
     targets_review = None
     targets_digest = tk.StringVar()
+    release_review = None
+    release_results = {
+        "Папка комплекта": tk.StringVar(),
+        "Ревизия": tk.StringVar(),
+        "SHA-256 файла версий": tk.StringVar(),
+    }
+
     policy_review = None
     busy = False
     result = queue.Queue()
     status = tk.StringVar(value="Выберите приватный каталог состояния и параметры установки.")
     summary = tk.StringVar()
     controls = []
+
+    def show_release(review):
+        release_results["Папка комплекта"].set(str(review.directory) if review else "")
+        release_results["Ревизия"].set(review.revision if review else "")
+        release_results["SHA-256 файла версий"].set(review.lock if review else "")
+        summary.set(f"{review.tag} · {review.profile}" if review else "")
 
     def tab(title):
         page = ttk.Frame(tabs, padding=14)
@@ -217,7 +231,10 @@ def main():
         controls.append(control)
         if path:
             def choose():
-                item = filedialog.askdirectory() if key == "state" else filedialog.askopenfilename()
+                if key in {"release_output", "release_bundle"}:
+                    item = filedialog.askdirectory(title=title, mustexist=True)
+                else:
+                    item = filedialog.askdirectory() if key == "state" else filedialog.askopenfilename()
                 if item:
                     value.set(item)
             button = ttk.Button(page, text="Обзор…", command=choose)
@@ -342,7 +359,36 @@ def main():
         else:
             button.grid(row=3,column=index,padx=4,pady=8,sticky="ew")
 
+    release = tab("Выпуск")
+    field(release, "release_tag", "Точный тег")
+    field(release, "release_output", "Куда сохранить (0700)", path=True)
+    field(release, "release_bundle", "Местный комплект (0700)", path=True)
+    ttk.Label(release, text=(
+        "Выберите выпуск в Control Center → Администрирование → Обновления или в публикации GitHub. "
+        "Здесь можно получить манифест, подпись и файл версий. Для загрузки с GitHub оставьте "
+        "поле местного комплекта пустым. Для любого источника нужен доступ к GitHub для сверки тега. "
+        "Сохранение не запускает установку или обновление."
+    ), wraplength=625, justify="left").grid(row=3, column=0, columnspan=3, sticky="w", pady=8)
+    release_actions = ttk.Frame(release)
+    release_actions.grid(row=4, column=0, columnspan=3, sticky="ew", pady=4)
+    release_buttons = {}
+    for index, (action, label) in enumerate(releases.ACTIONS.items()):
+        button = ttk.Button(release_actions, text=label, command=lambda key=action: run(key))
+        release_buttons[action] = button
+        release_actions.columnconfigure(index, weight=1)
+        button.grid(row=0, column=index, padx=4, sticky="ew")
+    for row, (title, variable) in enumerate(release_results.items(), start=5):
+        ttk.Label(release, text=title).grid(row=row, column=0, sticky="w")
+        ttk.Entry(release, textvariable=variable, state="readonly", width=58).grid(
+            row=row, column=1, columnspan=2, sticky="ew", padx=6, pady=4)
+    ttk.Label(release, text=(
+        "После перезапуска укажите тег, нажмите «Сверить сохранённый» и выберите созданную мастером папку."
+    ), wraplength=625, justify="left").grid(row=8, column=0, columnspan=3, sticky="w", pady=5)
+
     def toggle():
+        for key, button in release_buttons.items():
+            disabled = busy or (key == "release-save" and (not release_review or release_review.saved))
+            button.state(["disabled" if disabled else "!disabled"])
         for key, button in targets_buttons.items():
             disabled = busy or (key == "targets-save" and not targets_review)
             button.state(["disabled" if disabled else "!disabled"])
@@ -375,17 +421,20 @@ def main():
             control.state(["disabled" if busy else "!disabled"])
 
     def change(*_):
-        nonlocal reviewed, availability_review, backup_review, policy_review, targets_review
+        nonlocal reviewed, availability_review, backup_review, policy_review, targets_review, release_review
         reviewed = None
         availability_review = None
         backup_review = None
         targets_review = None
         targets_digest.set("")
+        release_review = None
+        show_release(None)
         policy_review = None
-        summary.set("")
         storage.set("")
         if tabs.select() == str(recovery):
             status.set("Проверьте выбранные файлы заново. Восстановление не запускалось.")
+        if tabs.select() == str(release):
+            status.set("Перед сохранением заново проверьте выпуск и каталог.")
         toggle()
 
     def expire_targets(review):
@@ -408,11 +457,28 @@ def main():
         nonlocal busy
         if busy:
             return
-        fields = {key: value.get() if key.startswith("targets_") else value.get().strip()
+        fields = {key: value.get() if key.startswith(("targets_", "release_")) else value.get().strip()
                   for key, value in values.items()}
         for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS), ("resume_stage", RESUME_STAGES)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
         previous_targets = targets_review
+        previous_release = release_review
+        if action in releases.ACTIONS:
+            if action == "release-save":
+                if not previous_release or previous_release.saved:
+                    return
+                origin = previous_release.source.path if previous_release.source else "GitHub · codex-k8s/kodex"
+                if not messagebox.askokcancel(
+                        releases.ACTIONS[action], previous_release.summary +
+                        f"\nИсточник · {origin}\nПапка комплекта · {previous_release.directory}\n"
+                        "После повторной проверки сохранятся манифест, подпись и файл версий. "
+                        "Существующие файлы останутся без изменений.", default="cancel"):
+                    return
+            if action == "release-readback":
+                fields["release_saved"] = filedialog.askdirectory(title="Папка сохранённого комплекта", mustexist=True)
+                if not fields["release_saved"]:
+                    return
+            show_release(None)
         if action in targets.ACTIONS:
             fields["targets_environment"] = next(key for key, label in targets.ENVIRONMENTS.items()
                                                  if label == fields["targets_environment"])
@@ -512,6 +578,8 @@ def main():
                     value=policy.execute(action,fields,policy_review)
                 elif action in targets.ACTIONS:
                     value = targets.execute(action, fields, previous_targets)
+                elif action in releases.ACTIONS:
+                    value = releases.execute(action, fields, previous_release)
                 elif action in backup.ACTIONS:
                     value = backup.execute(action,fields,backup_review)
                 elif action in availability.ACTIONS:
@@ -525,7 +593,7 @@ def main():
                 result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
-                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or {
+                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or releases.HELP.get(code) or {
                     "POLICY_PLAN_CHANGED": "Проверьте версию исходников, установку и каталог сохранённого плана.",
                     "POLICY_OUTCOME_UNKNOWN": "Шаг не подтверждён. Сверьте журнал и состояние перед продолжением.",
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",
@@ -561,14 +629,24 @@ def main():
                 result.put((False, "Операция прервана. Сверьте состояние перед повтором."))
 
         def poll():
-            nonlocal reviewed, busy, availability_review, backup_review, policy_review, targets_review
+            nonlocal reviewed, busy, availability_review, backup_review, policy_review, targets_review, release_review
             if result.empty():
-                status.set(f"{(ACTIONS|routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS|availability.ACTIONS|backup.ACTIONS|policy.ACTIONS|targets.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
+                names = (ACTIONS | routes.ACTIONS | copies_service.READINESS | copies_service.ACTIONS |
+                         availability.ACTIONS | backup.ACTIONS | policy.ACTIONS | targets.ACTIONS | releases.ACTIONS)
+                status.set(f"{names[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action in releases.ACTIONS:
+                release_review = value if ok else None
+                show_release(release_review)
+                status.set(str(value) if not ok else (
+                    "Сохранённый комплект проверен. Установка не запускалась." if value.saved else
+                    "Проверка пройдена. Сверьте выпуск и папку перед сохранением."))
+                toggle()
+                return
             if action in targets.ACTIONS:
                 targets_review, note = value if ok else (None, str(value))
                 targets_digest.set(targets_review.digest if targets_review else "")
@@ -636,7 +714,11 @@ def main():
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
     def select_tab(*_):
-        if tabs.select() == str(rpc):
+        if tabs.select() == str(release):
+            area.pack_forget()
+            show_release(release_review)
+            status.set("Получение файлов требует Node.js, Git и инструментов проверки из поставки.")
+        elif tabs.select() == str(rpc):
             area.pack_forget()
             summary.set(policy_review.summary if policy_review else "")
             status.set("Проверьте контекст и приватный каталог на вкладке «Установка».")

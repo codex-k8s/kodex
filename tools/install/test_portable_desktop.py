@@ -227,6 +227,71 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
 
         self.run_hidden(loop)
 
+    def test_hidden_release_confirmation_readback_and_stale_selection(self):
+        import time
+        import test_portable_release_acquisition as fixtures
+
+        fixture = fixtures.SignedFixture(self)
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            root.update()
+            tabs = next(item for item in children(root) if isinstance(item, ttk.Notebook))
+            page = next(item for item in tabs.winfo_children() if tabs.tab(item, "text") == "Выпуск")
+            tabs.select(page)
+            root.update()
+            entries = {item.grid_info()["row"]: item for item in children(page) if isinstance(item, ttk.Entry)}
+            buttons = {item.cget("text"): item for item in children(page) if isinstance(item, ttk.Button)}
+            preview, save, readback = (buttons[name] for name in desktop.releases.ACTIONS.values())
+
+            def click(button):
+                self.assertNotIn("disabled", button.state())
+                button.invoke()
+                deadline = time.monotonic() + 10
+                while "disabled" in preview.state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertNotIn("disabled", preview.state())
+
+            self.assertIn("disabled", save.state())
+            entries[0].insert(0, fixtures.TAG)
+            entries[1].insert(0, str(fixture.output))
+            click(preview)
+            for row in (5, 6, 7):
+                self.assertIn("readonly", entries[row].state())
+            self.assertEqual(entries[6].get(), fixtures.publisher.SOURCE)
+            self.assertEqual(entries[7].get(), fixture.example.lock_sha)
+            expected = Path(entries[5].get())
+            self.assertEqual(expected.parent, fixture.output)
+            with patch.object(messagebox, "askokcancel", return_value=False) as confirm:
+                click(save)
+                self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                for value in (fixtures.TAG, str(expected), fixture.example.lock_sha):
+                    self.assertIn(value, confirm.call_args.args[1])
+            self.assertEqual(list(fixture.output.iterdir()), [])
+            entries[2].insert(0, str(fixture.assets))
+            self.assertEqual(entries[5].get(), "")
+            self.assertIn("disabled", save.state())
+            click(preview)
+            with patch.object(messagebox, "askokcancel", return_value=True):
+                click(save)
+            self.assertTrue(expected.is_dir())
+            self.assertIn("disabled", save.state())
+            entries[1].delete(0, "end")
+            with patch.object(filedialog, "askdirectory", side_effect=["", str(expected), str(expected)]):
+                click(readback)
+                self.assertEqual(entries[5].get(), "")
+                click(readback)
+                self.assertEqual(entries[5].get(), str(expected))
+                (expected / "release-manifest.sig").write_bytes(b"0" * 64)
+                click(readback)
+                self.assertEqual(entries[5].get(), "")
+                self.assertIn("disabled", save.state())
+                self.assertEqual(entries[7].get(), "")
+                self.assertTrue(any(isinstance(item, ttk.Label) and "не пройдена" in item.cget("text")
+                                    for item in children(root)))
+
+        self.run_hidden(loop)
+
     def test_hidden_tab_cancel_save_readback_and_invalidated_input(self):
         import time
         import test_portable_restore_targets as fixtures
