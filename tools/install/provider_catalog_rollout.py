@@ -876,11 +876,14 @@ def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, r
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
-    for mode in ('extract', 'export-request', 'plan', 'approve', 'readback', 'apply-next', 'reconcile'):
+    for mode in ('extract', 'check-next', 'export-request', 'plan', 'approve', 'readback', 'apply-next', 'reconcile'):
         child = modes.add_parser(mode)
         child.add_argument('--context', required=True)
         child.add_argument('--kubeconfig', type=Path, required=True)
-        if mode in ('approve', 'readback', 'apply-next', 'reconcile'):
+        if mode == 'check-next':
+            child.add_argument('--source-sha', required=True)
+            child.add_argument('--state-directory', type=Path, required=True)
+        elif mode in ('approve', 'readback', 'apply-next', 'reconcile'):
             child.add_argument('--plan', type=Path, required=True)
             child.add_argument('--plan-sha256', required=True)
             if mode in ('apply-next', 'reconcile'):
@@ -902,6 +905,9 @@ def main():
         state = State(args.context, args.kubeconfig)
         if args.mode == 'extract':
             result = extract(state, args.output)
+        elif args.mode == 'check-next':
+            from provider_route_review import check_next
+            result = check_next(state, args.source_sha, args.state_directory)
         elif args.mode == 'export-request':
             result = export_request(state, args.request_ref, args.output)
         elif args.mode == 'plan':
