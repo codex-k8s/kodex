@@ -91,11 +91,17 @@ func testResumableSessionPagination(t *testing.T, ctx context.Context, repositor
 	}
 	complete("resumable-pagination-second")
 	// Два хода одной сессии и независимая сессия той же цели на одной странице.
-	checkCatalog := func(actor value.Principal) {
+	checkCatalog := func(actor value.Principal, author bool) {
 		t.Helper()
-		items, _, _, err := service.ListRuns(ctx, actor, query.Filter{ProjectRef: original.ProjectRef, Query: "Verify immutable provider account affinity.", Page: query.Page{Size: 50}})
+		items, total, next, err := service.ListRuns(ctx, actor, query.Filter{ProjectRef: original.ProjectRef, Query: "Verify immutable provider account affinity.", Page: query.Page{Size: 50}})
 		if err != nil {
 			t.Fatalf("read catalog page: %v", err)
+		}
+		if !author {
+			if len(items) != 0 || total != 0 || next != "" {
+				t.Fatal("foreign private turns affected catalog pagination")
+			}
+			return
 		}
 		seen := map[string]bool{}
 		for _, row := range items {
@@ -111,8 +117,8 @@ func testResumableSessionPagination(t *testing.T, ctx context.Context, repositor
 			t.Fatal("catalog lost one of the visible turns")
 		}
 	}
-	checkCatalog(owner)
-	checkCatalog(reader)
+	checkCatalog(owner, true)
+	checkCatalog(reader, false)
 	filter := query.Filter{ProjectRef: original.ProjectRef, Query: "Verify immutable provider account affinity.", ResumableSessionsOnly: true, Page: query.Page{Size: 1}}
 	filter.TargetType, filter.TargetRef = original.Target.Type, original.Target.Ref
 	first, total, cursor, err := service.ListRuns(ctx, owner, filter)
@@ -148,7 +154,7 @@ func testResumableSessionPagination(t *testing.T, ctx context.Context, repositor
 	}
 	filter.TargetType, filter.TargetRef = original.Target.Type, original.Target.Ref
 	closeSession()
-	checkCatalog(owner)
+	checkCatalog(owner, true)
 	if _, _, _, err := service.ListRuns(ctx, owner, filter); !errors.Is(err, domainerrs.ErrVersionMismatch) {
 		t.Fatalf("terminal Session did not invalidate cursor: %v", err)
 	}
@@ -178,22 +184,18 @@ func testResumableSessionAuthority(t *testing.T, ctx context.Context, repository
 	createRoleImageAccessBinding(t, ctx, service, owner, "resumable-reader-binding", subjects[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "PROJECT", ProjectRef: run.ProjectRef})
 	reader := resolvedTestPrincipal(t, ctx, repository, input, "control-api-gateway")
 	filter := query.Filter{ProjectRef: run.ProjectRef, Query: "Verify immutable provider account affinity.", Page: query.Page{Size: 10}}
-	if items, total, _, err := service.ListRuns(ctx, reader, filter); err != nil || total != 1 || len(items) != 1 {
-		t.Fatalf("reader cannot see ordinary run: total=%d err=%v", total, err)
-	} else if containsString(items[0].NextActions, "ADD_TURN") {
-		t.Fatal("ordinary Run catalog granted continuation without target launch")
+	if items, total, _, err := service.ListRuns(ctx, reader, filter); err != nil || total != 0 || len(items) != 0 {
+		t.Fatalf("private launch appeared in project search: total=%d err=%v", total, err)
 	}
 	filter.ResumableSessionsOnly = true
 	if items, total, _, err := service.ListRuns(ctx, reader, filter); err != nil || total != 0 || len(items) != 0 {
 		t.Fatalf("run.view granted continuation: total=%d err=%v", total, err)
 	}
-	if item, err := service.GetRun(ctx, reader, run.Ref); err == nil && containsString(item.NextActions, "ADD_TURN") {
-		t.Fatal("single Run granted continuation without target launch")
+	if _, err := service.GetRun(ctx, reader, run.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+		t.Fatalf("private launch was not hidden: %v", err)
 	}
-	if item, _, err := service.GetRunGraph(ctx, reader, run.Ref); err != nil && !errors.Is(err, domainerrs.ErrNotFound) && !errors.Is(err, domainerrs.ErrForbidden) {
-		t.Fatalf("Run graph reader failed outside the closed authority boundary: %v", err)
-	} else if err == nil && containsString(item.NextActions, "ADD_TURN") {
-		t.Fatal("Run graph granted continuation without target launch")
+	if _, _, err := service.GetRunGraph(ctx, reader, run.Ref); !errors.Is(err, domainerrs.ErrNotFound) {
+		t.Fatalf("private graph was not hidden: %v", err)
 	}
 	_, err = service.Execute(ctx, command.Command{Kind: command.AddSessionTurn, Principal: reader,
 		Mutation: value.Mutation{IdempotencyKey: "resumable-reader-denied-turn"},

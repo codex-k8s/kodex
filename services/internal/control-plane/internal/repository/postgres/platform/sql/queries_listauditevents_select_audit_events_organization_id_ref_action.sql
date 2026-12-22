@@ -29,6 +29,7 @@ LEFT JOIN control_plane.agents assistant ON assistant.id = e.assistant_agent_id
 LEFT JOIN control_plane.projects resource_project ON e.resource_kind = 'PROJECT' AND resource_project.organization_id = e.organization_id AND resource_project.ref = e.resource_ref
 LEFT JOIN control_plane.agents resource_agent ON e.resource_kind IN ('AGENT', 'SYSTEM_ASSISTANT') AND resource_agent.organization_id = e.organization_id AND (resource_agent.ref = e.resource_ref OR resource_agent.system_key = e.resource_ref)
 LEFT JOIN control_plane.workflows resource_workflow ON e.resource_kind = 'WORKFLOW' AND resource_workflow.organization_id = e.organization_id AND resource_workflow.ref = e.resource_ref
+LEFT JOIN control_plane.sessions resource_session ON e.resource_kind = 'SESSION' AND resource_session.organization_id = e.organization_id AND resource_session.ref = e.resource_ref
 LEFT JOIN control_plane.runs resource_run ON e.resource_kind = 'RUN' AND resource_run.organization_id = e.organization_id AND resource_run.ref = e.resource_ref
 LEFT JOIN control_plane.owner_gates resource_gate ON e.resource_kind = 'OWNER_GATE' AND resource_gate.organization_id = e.organization_id AND resource_gate.ref = e.resource_ref
 LEFT JOIN control_plane.artifacts resource_artifact ON e.resource_kind = 'ARTIFACT' AND resource_artifact.organization_id = e.organization_id AND resource_artifact.ref = e.resource_ref
@@ -37,6 +38,13 @@ LEFT JOIN control_plane.integration_connections resource_connection ON e.resourc
 LEFT JOIN control_plane.memberships resource_membership ON e.resource_kind IN ('MEMBERSHIP', 'PLATFORM_MEMBERSHIP') AND resource_membership.organization_id = e.organization_id AND resource_membership.ref = e.resource_ref
 LEFT JOIN control_plane.subjects resource_subject ON resource_subject.id = resource_membership.subject_id
 WHERE e.organization_id = $1::uuid
+  AND CASE e.resource_kind
+        WHEN 'RUN' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'RUN',resource_run.id)
+        WHEN 'OWNER_GATE' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'RUN',resource_gate.root_run_id)
+        WHEN 'SESSION' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'SESSION',resource_session.id)
+        WHEN 'ARTIFACT' THEN control_plane.private_chat_allowed(e.organization_id,$8::uuid,'ARTIFACT',resource_artifact.id)
+        ELSE true
+      END
   AND ($2 = '' OR scope_project.ref = $2)
   AND ($3 = '' OR e.resource_ref = $3)
   AND ($4 = '' OR e.action = $4)

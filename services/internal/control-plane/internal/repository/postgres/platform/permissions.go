@@ -595,6 +595,17 @@ func (repository *Repository) commandAccessTarget(ctx context.Context, tx pgx.Tx
 		}
 		return repository.resolveCommandTarget(ctx, tx, current, "workflow.manage", "WORKFLOW", payload.Ref, payload.ProjectRef)
 	case command.LaunchRunInput:
+		if payload.SessionRef != "" {
+			session, err := repository.resolveAccessTarget(ctx, tx, current.organizationID, entity.AccessScope{
+				Kind: "RESOURCE_INSTANCE", ResourceKind: "SESSION", ResourceRef: payload.SessionRef, ProjectRef: payload.ProjectRef,
+			})
+			if err != nil {
+				return "", resolvedAccessTarget{}, err
+			}
+			if err := requirePrivateChatAccess(ctx, tx, current.organizationID, current.actorID, session); err != nil {
+				return "", resolvedAccessTarget{}, err
+			}
+		}
 		permission := "agent.launch"
 		if payload.Target.Type == "WORKFLOW" {
 			permission = "workflow.launch"

@@ -62,7 +62,7 @@ func (repository *Repository) capabilityAuthority(ctx context.Context, tx pgx.Tx
 // organization scope; unknown keys отклоняются. Class-level filter не заменяет command target
 // authorization.
 func (authority capabilityAuthority) platformAllowed(key string) bool {
-	if !authority.runtimeAllowed(key) {
+	if !authority.capabilityAllowed(key, false) {
 		return false
 	}
 	return key != "platform.artifact.manage" || authority.allowed("artifact.delete",
@@ -74,6 +74,14 @@ func (authority capabilityAuthority) platformAllowed(key string) bool {
 // runtimeAllowed проверяет только инструменты исполнения. Чтение входов и публикация результатов
 // не требуют перемещения файлов проекта в корзину. Назначение всей возможности требует это право.
 func (authority capabilityAuthority) runtimeAllowed(key string) bool {
+	return authority.capabilityAllowed(key, true)
+}
+
+// capabilityAllowed distinguishes using own files from granting management access.
+// The runtime catalog and every body read still check the actual file owner.
+// capabilityAllowed разделяет работу со своими файлами и выдачу полномочий.
+// Каталог и чтение содержимого повторно проверяют фактического владельца файла.
+func (authority capabilityAuthority) capabilityAllowed(key string, runtime bool) bool {
 	resourceKind, resourceRef := "", ""
 	var permissions []string
 	switch key {
@@ -101,7 +109,11 @@ func (authority capabilityAuthority) runtimeAllowed(key string) bool {
 		target.Kind, target.ResourceRef = "RESOURCE_INSTANCE", resourceRef
 	}
 	for _, permission := range permissions {
-		if !authority.allowed(permission, target) {
+		owner := ""
+		if runtime && resourceKind == "ARTIFACT" && permission != "artifact.upload" {
+			owner = authority.subject.Ref
+		}
+		if !access.Evaluate(authority.subject, permission, target, owner, authority.bindings, authority.evaluatedAt).Allowed {
 			return false
 		}
 	}

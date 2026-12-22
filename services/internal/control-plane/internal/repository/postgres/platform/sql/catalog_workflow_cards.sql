@@ -12,7 +12,7 @@ WITH requested AS MATERIALIZED (
     JOIN control_plane.catalog_access_targets target ON target.kind='RUN' AND target.id=r.id
       AND target.organization_id=r.organization_id
     WHERE r.id=r.root_run_id
-      AND (@role IN ('OWNER','ADMINISTRATOR') OR control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,'run.view',
+      AND (control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,'run.view',
           target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp()))
 )
 SELECT w.ref,

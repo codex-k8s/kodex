@@ -470,6 +470,9 @@ func (repository *Repository) QueryEffectiveAccess(ctx context.Context, principa
 	if err != nil {
 		return entity.EffectiveAccess{}, err
 	}
+	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget); err != nil {
+		return entity.EffectiveAccess{}, err
+	}
 	if evaluatedAt.IsZero() {
 		evaluatedAt = time.Now().UTC()
 	}
@@ -532,6 +535,9 @@ func (repository *Repository) SimulateAccess(ctx context.Context, principal valu
 	}
 	subject, err := repository.resolveAccessSubject(ctx, tx, current.organizationID, input.SubjectRef)
 	if err != nil {
+		return entity.AccessSimulation{}, err
+	}
+	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget); err != nil {
 		return entity.AccessSimulation{}, err
 	}
 	input.Role.Name = "simulation"

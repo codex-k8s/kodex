@@ -21,21 +21,21 @@ import (
 // testRunCatalogTotals проверяет ограниченные страницы Run от новых к старым и канонические
 // фильтры состояний, допустимость actor и tenant, буквальный поиск и счётчики скрытых проектов и
 // артефактов перед отменой тестовых Run.
-func testRunCatalogTotals(t *testing.T, ctx context.Context, service *platformservice.Service, owner, reader value.Principal, projectRef, agentRef string) {
+func testRunCatalogTotals(t *testing.T, ctx context.Context, service *platformservice.Service, owner, reader value.Principal, projectRef, workflowRef string) {
 	t.Helper()
 	created, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "catalog-total-second-run"},
-		Payload:  command.LaunchRunInput{ProjectRef: projectRef, Title: "Readback run 100%_literal", Task: "Verify filtered totals", Target: entity.RunTarget{Type: "AGENT", Ref: agentRef}}})
+		Payload:  command.LaunchRunInput{ProjectRef: projectRef, Title: "Readback run 100%_literal", Task: "Verify filtered totals", Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflowRef}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	filter := query.Filter{ProjectRef: projectRef, Query: "Readback run", States: []string{"RUNNING", "CANCELLED"}, Page: query.Page{Size: 1}}
+	filter := query.Filter{ProjectRef: projectRef, Query: "Readback run", States: []string{"RUNNING", "QUEUED", "CANCELLED"}, Page: query.Page{Size: 1}}
 	first, total, next, err := service.ListRuns(ctx, reader, filter)
 	if err != nil || len(first) != 1 || total != 2 || next == "" {
 		t.Fatalf("run first page count: len=%d total=%d cursor=%t err=%v", len(first), total, next != "", err)
 	}
 	filter.Page.Token = next
-	filter.States = []string{"CANCELLED", "RUNNING"}
+	filter.States = []string{"CANCELLED", "RUNNING", "QUEUED"}
 	second, total, last, err := service.ListRuns(ctx, reader, filter)
 	if err != nil || len(second) != 1 || total != 2 || last != "" || first[0].Ref == second[0].Ref {
 		t.Fatalf("run next page count: total=%d err=%v", total, err)
