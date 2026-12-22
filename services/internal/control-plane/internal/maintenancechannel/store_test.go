@@ -78,12 +78,17 @@ func TestProjection(t *testing.T) {
 	pod := &d.Spec.Template.Spec
 	pod.ServiceAccountName = name
 	pod.AutomountServiceAccountToken = &no
-	for k, path := range map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "tmp": "/tmp"} {
+	for k, path := range map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "tmp": "/tmp", "gateway-ca": "/var/run/gateway-ca"} {
 		c.VolumeMounts = append(c.VolumeMounts, core.VolumeMount{Name: k, MountPath: path, ReadOnly: k != "tmp"})
 		v := core.Volume{Name: k}
 		switch k {
 		case "window", "config":
 			v.ConfigMap = &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: name + "-" + k}}
+			if k == "config" {
+				v.ConfigMap.Name += "-v2"
+			}
+		case "gateway-ca":
+			v.Secret = &core.SecretVolumeSource{SecretName: "control-api-gateway-public-tls-material", Items: []core.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}}}
 		case "tls":
 			v.Secret = &core.SecretVolumeSource{SecretName: name + "-backend-tls"}
 		case "tmp":
@@ -92,6 +97,15 @@ func TestProjection(t *testing.T) {
 		pod.Volumes = append(pod.Volumes, v)
 	}
 	pod.Containers = []core.Container{c}
+	unsafe := d.DeepCopy()
+	for _, v := range unsafe.Spec.Template.Spec.Volumes {
+		if v.Name == "gateway-ca" {
+			v.Secret.Items = nil
+		}
+	}
+	if managed(unsafe) {
+		t.Fatal("gateway key projection was accepted")
+	}
 	w := &workload{d: d}
 	m := &window{m: &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: projection, Namespace: namespace, UID: "b", ResourceVersion: "2", Labels: d.Labels}, Data: map[string]string{field: ""}}}
 	store := &Store{deployments: w, maps: m}

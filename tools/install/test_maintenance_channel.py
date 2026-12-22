@@ -51,7 +51,11 @@ class MaintenanceChannel(unittest.TestCase):
         )
         self.assertEqual(resource(objects, 'NetworkPolicy', NAME)['egress'], [])
         route = resource(objects, 'Ingress', NAME + '-api')['rules'][0]['http']['paths']
-        self.assertEqual([(r['path'], r['pathType']) for r in route], [('/maintenance/v1/check', 'Exact')])
+        self.assertEqual([(r['path'], r['pathType']) for r in route], [
+            ('/maintenance/v1/check', 'Exact'),
+            ('/maintenance/api/v1/administration', 'Exact'),
+            ('/maintenance/api/v1/administration/backups', 'Exact'),
+        ])
         (role,) = [o for o in objects if o['kind'] == 'Role']
         self.assertEqual(
             [(r['resources'], r['resourceNames'], r['verbs']) for r in role['rules']],
@@ -82,7 +86,23 @@ class MaintenanceChannel(unittest.TestCase):
             'alias /var/run/window/check;',
         ]:
             self.assertIn(required, conf)
-        self.assertNotIn('proxy_pass', conf)
+        self.assertEqual(conf.count('proxy_pass '), 2)
+        for path in ('/api/v1/administration', '/api/v1/administration/backups'):
+            self.assertIn('if ($request_uri != /maintenance' + path + ') { return 404; }', conf)
+            self.assertIn('proxy_pass https://administration' + path + ';', conf)
+        self.assertIn('proxy_ssl_verify on;', conf)
+        self.assertIn('proxy_ssl_name control-api.kodex.local;', conf)
+        self.assertIn('proxy_next_upstream off;', conf)
+        ca, = [v['secret'] for v in pod['volumes'] if v['name'] == 'gateway-ca']
+        self.assertEqual(ca['items'], [{'key': 'ca.crt', 'path': 'ca.crt'}])
+        self.assertEqual(ca['secretName'], 'control-api-gateway-public-tls-material')
+        egress = resource(objects, 'NetworkPolicy', NAME + '-api')['egress']
+        ingress = resource(objects, 'NetworkPolicy', 'control-api-from-maintenance')
+        self.assertEqual(len(egress), 2)
+        self.assertEqual(egress[1]['to'], [{'podSelector': ingress['podSelector']}])
+        self.assertEqual(egress[1]['ports'], [{'protocol': 'TCP', 'port': 8443}])
+        labels = resource(objects, 'Deployment', NAME)['template']['metadata']['labels']
+        self.assertEqual(ingress['ingress'][0]['from'], [{'podSelector': {'matchLabels': labels}}])
 
     def test_reject_ambiguous_peers_and_mutable_image(self):
         objects = installed()

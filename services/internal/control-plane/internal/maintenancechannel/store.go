@@ -1,5 +1,5 @@
-// Package maintenancechannel projects an installation pause onto one independent, read-only HTTPS responder.
-// Пакет maintenancechannel проецирует паузу установки на отдельный HTTPS-сервис только для чтения.
+// Package maintenancechannel projects an installation pause onto one independent HTTPS service with a fixed route list.
+// Пакет maintenancechannel проецирует паузу установки на отдельный HTTPS-сервис с фиксированными маршрутами.
 package maintenancechannel
 
 import (
@@ -83,10 +83,10 @@ func managed(d *apps.Deployment) bool {
 		(c.SecurityContext.Privileged != nil && *c.SecurityContext.Privileged) {
 		return false
 	}
-	if len(pod.Volumes) != 4 || len(c.VolumeMounts) != 4 || len(c.VolumeDevices) != 0 {
+	if len(pod.Volumes) != 5 || len(c.VolumeMounts) != 5 || len(c.VolumeDevices) != 0 {
 		return false
 	}
-	paths := map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "tmp": "/tmp"}
+	paths := map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "tmp": "/tmp", "gateway-ca": "/var/run/gateway-ca"}
 	for _, mount := range c.VolumeMounts {
 		if path, ok := paths[mount.Name]; !ok || path != mount.MountPath || mount.SubPath != "" || mount.SubPathExpr != "" || (!mount.ReadOnly && mount.Name != "tmp") {
 			return false
@@ -100,7 +100,11 @@ func managed(d *apps.Deployment) bool {
 				return false
 			}
 		case "config":
-			if v.ConfigMap == nil || v.ConfigMap.Name != "control-maintenance-config" {
+			if v.ConfigMap == nil || v.ConfigMap.Name != "control-maintenance-config-v2" {
+				return false
+			}
+		case "gateway-ca":
+			if v.Secret == nil || v.Secret.SecretName != "control-api-gateway-public-tls-material" || len(v.Secret.Items) != 1 || v.Secret.Items[0].Key != "ca.crt" || v.Secret.Items[0].Path != "ca.crt" {
 				return false
 			}
 		case "tls":

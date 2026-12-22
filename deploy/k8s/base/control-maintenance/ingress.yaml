@@ -68,3 +68,11 @@ spec:
             pathType: Exact
             backend:
               service: { name: control-maintenance, port: { name: https } }
+          - path: /maintenance/api/v1/administration
+            pathType: Exact
+            backend:
+              service: { name: control-maintenance, port: { name: https } }
+          - path: /maintenance/api/v1/administration/backups
+            pathType: Exact
+            backend:
+              service: { name: control-maintenance, port: { name: https } }

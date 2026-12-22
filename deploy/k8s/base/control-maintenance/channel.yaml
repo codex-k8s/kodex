@@ -56,13 +56,19 @@ spec:
             - {name: config, mountPath: /etc/kodex, readOnly: true}
             - {name: window, mountPath: /var/run/window, readOnly: true}
             - {name: tls, mountPath: /var/run/channel-tls, readOnly: true}
+            - {name: gateway-ca, mountPath: /var/run/gateway-ca, readOnly: true}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config
-          configMap: {name: control-maintenance-config}
+          configMap: {name: control-maintenance-config-v2}
         - name: window
           configMap: {name: control-maintenance-window}
         - name: tls
           secret: {secretName: control-maintenance-backend-tls, defaultMode: 0440}
+        - name: gateway-ca
+          secret:
+            secretName: control-api-gateway-public-tls-material
+            defaultMode: 0444
+            items: [{key: ca.crt, path: ca.crt}]
         - name: tmp
           emptyDir: {sizeLimit: 8Mi}
