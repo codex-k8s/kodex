@@ -67,6 +67,8 @@ interface SessionConnection {
   handshakeTimer?: number;
   responseTimer?: number;
   resumeDeadline?: number;
+  stableAfter?: number;
+  transientFailures: number;
   timer?: number;
   requestRef?: string;
   resumeRunRefs?: Set<string>;
@@ -128,6 +130,10 @@ export const sessionResumeTimeoutMs = 30_000;
 // Шлюз отправляет heartbeat каждые 15 с. Оставляем запас на чтение
 // каталогов и графов даже при нескольких одновременных подписках.
 const heartbeatTimeoutMs = 60_000;
+// Два периода heartbeat после полной готовности отличают восстановление от
+// короткого успешного подключения между двумя сбоями чтения каталога.
+const recoveryStabilityMs = 30_000;
+const maximumRetryJitterMs = 3_000;
 // На время разрыва форма скрыта. Восстановление возможно только в пределах
 // исходного допуска и короткого ожидания нового защищённого ответа.
 const releaseUpdatePauseMs = 30_000;
@@ -263,7 +269,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
   const activeRuns = new Map<string, ActiveRun>();
   const runConsumers = new Map<string, Set<symbol>>();
   const screenRunConsumer = Symbol("run-screen");
-  const session: SessionConnection = { attempt: 0, stopped: false };
+  const session: SessionConnection = {
+    attempt: 0,
+    transientFailures: 0,
+    stopped: false,
+  };
   let platformWanted = false;
   let telegramChannel: TelegramChannelWatch | undefined;
   let releaseUpdate: ReleaseUpdateWatch | undefined;
@@ -304,6 +314,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.resumeRunRefs = undefined;
     session.resumeReady = false;
     session.resumeDeadline = undefined;
+    session.stableAfter = undefined;
     clearRunRecoveries();
     clearHandshakeTimer();
     if (session.responseTimer !== undefined)
@@ -351,8 +362,10 @@ export const useRealtimeStore = defineStore("realtime", () => {
   function completeSessionResume(): void {
     const socket = session.socket;
     if (!socket || !sessionResumeConfirmed()) return;
-    // Бюджет ограничивает последовательные отказы, а не успешные восстановления.
+    // После полного подтверждения начинаем заново бюджет ошибок протокола.
+    // Паузу для временных сбоев сбрасываем только при устойчивом потоке.
     session.attempt = 0;
+    session.stableAfter ??= performance.now() + recoveryStabilityMs;
     session.resumeDeadline = undefined;
     watchResponse(socket);
     subscribeTelegramChannel();
@@ -394,10 +407,25 @@ export const useRealtimeStore = defineStore("realtime", () => {
       session.stopped = true;
       return;
     }
+    if (transientOutage)
+      session.transientFailures = Math.min(
+        session.transientFailures + 1,
+        fastReconnectLimit,
+      );
+    const attempt = transientOutage
+      ? Math.max(session.attempt, session.transientFailures)
+      : session.attempt;
     const delay = exhausted
       ? gatewayRecoveryIntervalMs
-      : Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
-    const wait = Math.max(delay, retryAfterSeconds * 1000);
+      : Math.min(10_000, 500 * 2 ** Math.min(attempt, 5));
+    // Общий сбой иначе одновременно запускает полные снимки во всех вкладках.
+    // Браузер может группировать фоновые таймеры с точностью до секунды.
+    const spread =
+      typeof document !== "undefined" && document.hidden
+        ? maximumRetryJitterMs
+        : Math.min(delay, maximumRetryJitterMs);
+    const jitter = transientOutage ? Math.floor(Math.random() * spread) : 0;
+    const wait = Math.max(delay, retryAfterSeconds * 1000) + jitter;
     if (retryAfterSeconds > 0) session.retryTicketAt = Date.now() + wait;
     waitForReconnect(wait);
   }
@@ -1057,6 +1085,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
           attempt: 0,
           lastHeartbeat: envelope.serverTime,
         });
+      if (
+        sessionResumeConfirmed() &&
+        session.stableAfter !== undefined &&
+        performance.now() >= session.stableAfter
+      )
+        session.transientFailures = 0;
       completeSessionResume();
       return true;
     }
@@ -1402,7 +1436,15 @@ export const useRealtimeStore = defineStore("realtime", () => {
     socket.addEventListener("close", (event) => {
       if (session.socket !== socket) return;
       const transient = [1006, 1011, 1012, 1013].includes(event.code);
-      releaseSocket(transient);
+      // Штатные закрытия приложения уже сняли socket в disconnect. Для
+      // оставшегося чистого закрытия без причины тоже будет новый билет.
+      const rejoining =
+        event.code === 1000 &&
+        event.reason === "" &&
+        session.attempt < fastReconnectLimit &&
+        !session.stopped &&
+        hasConsumers();
+      releaseSocket(transient || rejoining);
       // После потери транспорта или перезапуска шлюза сохраняем редкие
       // попытки. Для нарушений протокола остаётся ограниченная серия.
       if (!session.stopped && hasConsumers()) scheduleReconnect(transient);
@@ -1502,6 +1544,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
     session.attempt = 0;
+    session.transientFailures = 0;
     const socket = releaseSocket(reason === "SESSION_RENEWED");
     if (socket) retireWebSocket(socket, reason);
   }

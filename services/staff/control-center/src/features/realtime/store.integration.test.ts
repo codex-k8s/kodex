@@ -32,7 +32,11 @@ import {
   sessionResumeTimeoutMs,
 } from "@/features/realtime/store";
 
-type SocketListener = (event: { data?: string; code?: number }) => void;
+type SocketListener = (event: {
+  data?: string;
+  code?: number;
+  reason?: string;
+}) => void;
 
 class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -80,7 +84,7 @@ class FakeWebSocket {
     this.closeReason = reason;
     this.readyState = FakeWebSocket.CLOSED;
     for (const listener of this.listeners.get("close") ?? [])
-      listener({ code });
+      listener({ code, reason });
   }
 
   emit(type: string, data?: string): void {
@@ -290,6 +294,21 @@ async function readyRelease(socket: FakeWebSocket, capable: boolean) {
   await flushProcessing();
 }
 
+async function unavailablePlatform(socket: FakeWebSocket) {
+  socket.message({
+    type: "STREAM_PROBLEM",
+    requestRef: requestRef(socket),
+    streamKind: "PLATFORM",
+    streamRef: "PLATFORM",
+    cursor: 0,
+    status: 503,
+    code: "PLATFORM_UNAVAILABLE",
+    title: "Недоступно",
+    retryable: true,
+  });
+  await flushProcessing();
+}
+
 describe("browser-session realtime multiplexer", () => {
   it("обновляет защищённую карточку релиза в текущем сокете, закрывает просроченный снимок и пересоединяет наблюдение", async () => {
     const store = useRealtimeStore();
@@ -460,6 +479,38 @@ describe("browser-session realtime multiplexer", () => {
       store.closeAll();
     }
   });
+
+  it.each([
+    { code: 1000, reason: "", paused: true },
+    { code: 1000, reason: "SESSION_TERMINAL", paused: false },
+    { code: 1008, reason: "", paused: false },
+    { code: 4002, reason: "INVALID_SESSION_READY", paused: false },
+  ])(
+    "при закрытии $code «$reason» удерживает форму только на время восстановления",
+    async ({ code, reason, paused }) => {
+      const store = useRealtimeStore();
+      const changed = vi.fn();
+      store.openPlatform();
+      store.watchReleaseUpdate(changed);
+      await flushProcessing();
+      const socket = socketAt(0);
+      await readyRelease(socket, true);
+      socket.message({
+        type: "RELEASE_UPDATE_WATCH_STATUS",
+        requestRef: sent(socket, 1).requestRef,
+        outcome: "READY",
+        report: { status: "NOT_CHECKED" },
+      });
+      await flushProcessing();
+      socket.receiveClose(code, reason);
+      expect(changed.mock.calls.at(-1)).toEqual(
+        paused ? [null, "INTERRUPTED"] : [null],
+      );
+      store.closeAll();
+      expect(changed).toHaveBeenLastCalledWith(null);
+      expect(scheduled.size).toBe(0);
+    },
+  );
 
   it("скрывает карточку после разрыва и удаляет отложенную форму при смене области до переподключения", async () => {
     const store = useRealtimeStore();
@@ -744,6 +795,7 @@ describe("browser-session realtime multiplexer", () => {
       if (sequence !== undefined) hydrateRun(platform, runRef, sequence);
       return Promise.resolve();
     });
+    vi.spyOn(Math, "random").mockReturnValue(0);
     vi.stubGlobal("WebSocket", FakeWebSocket);
     vi.stubGlobal("navigator", { onLine: true });
     vi.stubGlobal("crypto", {
@@ -771,6 +823,7 @@ describe("browser-session realtime multiplexer", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
@@ -1652,15 +1705,7 @@ describe("browser-session realtime multiplexer", () => {
     });
     await flushProcessing();
     expect(store.platformState.state).toBe("live");
-    first.message({
-      ...platform,
-      type: "STREAM_PROBLEM",
-      status: 503,
-      code: "PLATFORM_UNAVAILABLE",
-      title: "Недоступно",
-      retryable: true,
-    });
-    await flushProcessing();
+    await unavailablePlatform(first);
     expect(first.closeReason).toBe("PLATFORM_UNAVAILABLE");
     expect(store.platformState.problemCode).toBe("PLATFORM_UNAVAILABLE");
     expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([1_000]);
@@ -1670,6 +1715,76 @@ describe("browser-session realtime multiplexer", () => {
     second.open();
     expect(resumeRequest(second).platformSnapshotRequired).toBe(true);
     store.closeAll();
+  });
+
+  it.each([false, true])(
+    "разносит переподключения девяти вкладок после общего отказа платформы (скрыты %s)",
+    async (hidden) => {
+      vi.stubGlobal("document", { hidden });
+      const tabs = Array.from({ length: 9 }, () =>
+        useRealtimeStore(createPinia()),
+      );
+      for (const tab of tabs) tab.openPlatform();
+      await flushProcessing();
+      expect(FakeWebSocket.instances).toHaveLength(tabs.length);
+      for (const socket of FakeWebSocket.instances)
+        await readyRelease(socket, false);
+      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual(
+        tabs.map(() => 60_000),
+      );
+      for (const [index, socket] of FakeWebSocket.instances.entries()) {
+        vi.mocked(Math.random).mockReturnValueOnce(index / 10);
+        await unavailablePlatform(socket);
+      }
+      const waits = [...scheduled.values()].map(({ delay }) => delay);
+      expect(waits).toHaveLength(tabs.length);
+      expect(new Set(waits).size).toBe(tabs.length);
+      expect(Math.min(...waits)).toBe(1_000);
+      expect(Math.max(...waits)).toBeLessThan(hidden ? 4_000 : 2_000);
+      if (hidden)
+        expect(new Set(waits.map((ms) => Math.floor(ms / 1000))).size).toBe(3);
+      for (const tab of tabs) tab.closeAll();
+      expect(scheduled.size).toBe(0);
+    },
+  );
+
+  it("увеличивает паузу после коротких успехов до устойчивого heartbeat без отказа в новых подписках", async () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const delays = [1000, 2000, 4000, 8000, 10000, 10000, 10000, 1000];
+    for (const [index, delay] of delays.entries()) {
+      const start = index * 60_000;
+      now.mockReturnValue(start);
+      const socket = socketAt(index);
+      await readyRelease(socket, false);
+      expect(store.platformState.state).toBe("live");
+      now.mockReturnValue(
+        start + (index === delays.length - 1 ? 30_000 : 15_000),
+      );
+      socket.message({
+        type: "STREAM_HEARTBEAT",
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        cursor: 0,
+        serverTime: new Date(performance.now()).toISOString(),
+      });
+      await flushProcessing();
+      if (index === 1) socket.receiveClose(1013, "BACKPRESSURE_EXCEEDED");
+      else if (index === 2) socket.receiveClose(1006, "CONNECTION_LOST");
+      else await unavailablePlatform(socket);
+      expect(store.platformState.state).toBe("offline");
+      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+        delay,
+      ]);
+      runScheduled(delay);
+      await flushProcessing();
+      expect(FakeWebSocket.instances).toHaveLength(index + 2);
+    }
+    await readyRelease(socketAt(delays.length), false);
+    store.closeAll();
+    expect(scheduled.size).toBe(0);
   });
 
   it("после SESSION_PROBLEM требует новый полный platform snapshot", async () => {
@@ -2063,7 +2178,7 @@ describe("browser-session realtime multiplexer", () => {
     const renewed = socketAt(2);
     expect(renewed.protocols).toContain(`ticket.${"n".repeat(43)}`);
     renewed.open();
-    // Cursors сохраняются, но очищенная finance требует нового owner snapshot.
+    // Курсоры сохраняются, а после смены сессии заново проверяем доступ к каталогам.
     expect(resumeRequest(renewed)).toMatchObject({
       type: "SESSION_RESUME",
       platformAfterSequence: 1,

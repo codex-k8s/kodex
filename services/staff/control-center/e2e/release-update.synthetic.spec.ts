@@ -67,6 +67,8 @@ async function install(page: Page, allowed = true) {
   };
   const failures: string[] = [];
   let watch: { socket: WebSocketRoute; requestRef: string } | undefined;
+  let platform: { socket: WebSocketRoute; requestRef: string } | undefined;
+  const snapshots: boolean[] = [];
   let latest = report;
   let subscriptions = 0;
   const reads: Record<string, unknown> = {
@@ -134,11 +136,16 @@ async function install(page: Page, allowed = true) {
   await page.routeWebSocket("**/*", (socket) => {
     socket.onMessage((data) => {
       localInput(String(data));
-      const { type, requestRef } = JSON.parse(String(data)) as {
+      const { type, requestRef, platformSnapshotRequired } = JSON.parse(
+        String(data),
+      ) as {
         type: string;
         requestRef: string;
+        platformSnapshotRequired: boolean;
       };
       if (type === "SESSION_RESUME") {
+        platform = { socket, requestRef };
+        snapshots.push(platformSnapshotRequired);
         const stream = {
           streamKind: "PLATFORM",
           streamRef: "PLATFORM",
@@ -149,7 +156,7 @@ async function install(page: Page, allowed = true) {
             ...stream,
             type: "PLATFORM_READY",
             requestRef,
-            availableKinds: [],
+            ...(platformSnapshotRequired ? { availableKinds: [] } : {}),
           }),
         );
         socket.send(
@@ -182,18 +189,36 @@ async function install(page: Page, allowed = true) {
       }),
     );
   }
-  async function restart() {
+  async function restart(code: 1012 | 1000 = 1012) {
     if (!watch) throw new Error("Missing release subscription");
     await watch.socket.close({
-      code: 1012,
-      reason: "SYNTHETIC_SERVER_RESTART",
+      code,
+      reason: code === 1000 ? "" : "SYNTHETIC_SERVER_RESTART",
     });
+  }
+  function platformUnavailable() {
+    if (!platform) throw new Error("Missing platform subscription");
+    platform.socket.send(
+      JSON.stringify({
+        type: "STREAM_PROBLEM",
+        streamKind: "PLATFORM",
+        streamRef: "PLATFORM",
+        requestRef: platform.requestRef,
+        cursor: 0,
+        status: 503,
+        code: "PLATFORM_UNAVAILABLE",
+        title: "Недоступно",
+        retryable: true,
+      }),
+    );
   }
   return {
     failures,
     send,
     watching: () => Boolean(watch),
     restart,
+    platformUnavailable,
+    snapshots,
     subscriptions: () => subscriptions,
     report,
   };
@@ -440,8 +465,15 @@ test("снимок установки читается локально и пе�
 test("ручной выбор скрыт при обрыве связи, возвращается после разрешённого ответа и стирается при отзыве", async ({
   page,
 }) => {
-  const { watching, failures, send, subscriptions, restart } =
-    await install(page);
+  const {
+    watching,
+    failures,
+    send,
+    subscriptions,
+    restart,
+    platformUnavailable,
+    snapshots,
+  } = await install(page);
   await page.goto("/administration");
   await expect.poll(watching).toBe(true);
   const local = { status: "NOT_CHECKED" } as const;
@@ -498,6 +530,15 @@ test("ручной выбор скрыт при обрыве связи, воз�
   await restart();
   await expect.poll(subscriptions, { timeout: 10000 }).toBe(2);
   await retained();
+  await restart(1000);
+  await expect(pause).toBeVisible();
+  await expect.poll(subscriptions, { timeout: 10000 }).toBe(3);
+  await retained();
+  platformUnavailable();
+  await expect(pause).toBeVisible();
+  await expect.poll(subscriptions, { timeout: 10000 }).toBe(4);
+  await retained();
+  expect(snapshots).toEqual([true, false, false, true]);
   send("UNAVAILABLE");
   await expect(pause).toBeVisible();
   send(null);
