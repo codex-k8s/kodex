@@ -823,6 +823,31 @@ test("обслуживание сверяет отдельный канал пр
   expect((await retry).status()).toBe(502);
   await expect(channel).toHaveAttribute("data-check", "same");
   await expect(panel).toHaveCount(0);
+  // Суммарная изоляция дольше десяти минут. Каждый ответ всё ещё
+  // подтверждает точное окно, но не открывает административные данные.
+  for (const delay of [310000, 330000]) {
+    const time = channel.locator("time");
+    const previous = await time.getAttribute("datetime");
+    await page.clock.fastForward(delay);
+    await expect(time).not.toHaveAttribute("datetime", previous ?? "");
+    await expect(channel).toBeVisible();
+    await expect(panel).toHaveCount(0);
+  }
+  await page.reload();
+  await expect(channel).toBeVisible();
+  stamp = "d".repeat(64);
+  await page.clock.fastForward(11000);
+  await expect(channel).toHaveCount(0);
+  // После длительной потери связи старая отметка не оживает.
+  stamp = "c".repeat(64);
+  await page.clock.fastForward(610000);
+  await expect
+    .poll(() =>
+      page.evaluate(() => sessionStorage.getItem("kodex.maintenance.check")),
+    )
+    .toBeNull();
+  await expect(channel).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
   offline = false;
   await page.clock.fastForward(16000);
   await expect(panel).toContainText("Связь подтверждена");

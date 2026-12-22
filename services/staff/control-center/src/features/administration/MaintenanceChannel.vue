@@ -90,9 +90,16 @@ watch(
         return;
       }
       check.value = matches && !request.signal.aborted ? "verified" : "failed";
-      if (check.value === "verified") verifiedAt.value = new Date();
-      if (props.state && !props.disconnected && check.value === "verified")
-        rememberMaintenanceLink(expected);
+      if (check.value === "verified") {
+        verifiedAt.value = new Date();
+        // Продлеваем только отметку непрерывной связи. После перезагрузки
+        // без ответа основного API заново установить отметку нельзя.
+        if (
+          (props.state && !props.disconnected) ||
+          recentMaintenanceLink() === expected
+        )
+          rememberMaintenanceLink(expected);
+      }
       next = setTimeout(() => void verify(), matches ? 10000 : 4000);
     }
     void verify();
