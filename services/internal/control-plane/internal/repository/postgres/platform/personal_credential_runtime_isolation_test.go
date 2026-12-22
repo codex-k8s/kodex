@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -89,7 +90,7 @@ func assertPersonalRuntimeSecondUserCall(t *testing.T, ctx context.Context, repo
 	}
 	project := projectResult.Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "personal-runtime-second-agent", "Second personal runtime reader")
-	previewAuthorityGrant(t, ctx, service, owner, "personal-runtime-second-project-two", "usr_personal_second", []string{"project.view", "agent.view", "agent.launch", "run.view"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	previewAuthorityGrant(t, ctx, service, owner, "personal-runtime-second-project-two", "usr_personal_second", []string{"project.view", "agent.view", "agent.launch", "run.view", "run.cancel"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
 	connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
 	if err != nil {
 		t.Fatal(err)
@@ -131,11 +132,14 @@ WHERE invocation.ref=$1`, request.InvocationRef).Scan(&initiator); err != nil ||
 		t.Fatal("complete second-user effect receipt", err)
 	}
 	assertPersonalInvocationFiniteAllowance(t, ctx, repository, service, worker, gateway, run.Ref, stringMap(claimed.RuntimeItems[0], "nodeRef"), connectionRef)
-	fresh, err := service.GetRun(ctx, owner, run.Ref)
+	if _, err := service.GetRun(ctx, owner, run.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatal("owner must not see the second user's private run", err)
+	}
+	fresh, err := service.GetRun(ctx, second, run.Ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "personal-runtime-second-cancel", ExpectedVersion: &fresh.Version}, Payload: command.RunCommandInput{RunRef: run.Ref}}); err != nil {
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CancelRun, Principal: second, Mutation: value.Mutation{IdempotencyKey: "personal-runtime-second-cancel", ExpectedVersion: &fresh.Version}, Payload: command.RunCommandInput{RunRef: run.Ref}}); err != nil {
 		t.Fatal(err)
 	}
 	self = owner
