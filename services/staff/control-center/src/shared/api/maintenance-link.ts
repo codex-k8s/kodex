@@ -1,3 +1,5 @@
+import { documentFetch } from "./document-lifetime";
+
 // Только открытый отпечаток проверочного файла для той же вкладки. Не подтверждает полномочия.
 const key = "kodex.maintenance.check";
 const lifetime = 10 * 60 * 1000;
@@ -22,4 +24,41 @@ export function recentMaintenanceLink(): string | undefined {
   } catch {
     return;
   }
+}
+
+// Адрес сервиса задаёт приложение. Значение из хранилища только сверяет текущее окно.
+export function maintenanceRoute(separate: boolean) {
+  return separate
+    ? {
+        baseUrl: window.location.origin + "/maintenance",
+        redirect: "error" as const,
+        mode: "same-origin" as const,
+      }
+    : {};
+}
+
+export async function verifyMaintenanceLink(
+  expected: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (!/^[a-f0-9]{64}$/.test(expected)) return false;
+  const response = await documentFetch("/maintenance/v1/check", {
+    method: "GET",
+    cache: "no-store",
+    credentials: "same-origin",
+    mode: "same-origin",
+    redirect: "error",
+    referrerPolicy: "no-referrer",
+    signal,
+  });
+  if (
+    response.status === 200 &&
+    response.headers.get("content-type")?.split(";")[0]?.trim() ===
+      "text/plain" &&
+    response.headers.get("content-length") === "64" &&
+    !response.headers.has("content-encoding")
+  )
+    return (await response.text()) === expected && !signal.aborted;
+  await response.body?.cancel();
+  return false;
 }

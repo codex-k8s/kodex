@@ -30,3 +30,8 @@ spec:
       priority: 600
       middlewares: [{name: oauth2-control-center-auth}]
       services: [{name: qa-maintenance-2531, port: 9443, scheme: https, serversTransport: qa-maintenance-2531}]
+    - kind: Rule
+      match: Host(`control.127.0.0.2.nip.io`) && Header(`X-Kodex-QA-2531`, `simulate-main-route`) && Method(`GET`) && Path(`/api/v1/administration`)
+      priority: 600
+      middlewares: [{name: oauth2-control-center-auth}]
+      services: [{name: qa-maintenance-2531, port: 9443, scheme: https, serversTransport: qa-maintenance-2531}]

@@ -5301,6 +5301,12 @@ const ru = {
       },
       channel: "Сервис обслуживания",
       checkChannel: "Проверить отдельный канал",
+      transfer: "Перейти на сервис обслуживания",
+      returnToPrimary: "Вернуться на основной канал",
+      viaService:
+        "Вы работаете через сервис обслуживания. Здесь можно проверить службы и запустить резервное копирование при наличии прав. Для завершения обслуживания вернитесь на основной канал.",
+      transferFailed:
+        "Не удалось подтвердить канал обслуживания. Проверьте состояние через основной канал.",
       channelVerifiedAt: "Связь проверена в {time}",
       link: {
         lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
@@ -11643,6 +11649,12 @@ const en = {
       },
       channel: "Maintenance service",
       checkChannel: "Check separate channel",
+      transfer: "Switch to maintenance service",
+      returnToPrimary: "Return to main connection",
+      viaService:
+        "Using the maintenance service. You can check services and request a backup if authorized. Return to the main connection to end maintenance.",
+      transferFailed:
+        "Could not verify the maintenance service. Check the state through the main connection.",
       channelVerifiedAt: "Connection verified at {time}",
       link: {
         lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",

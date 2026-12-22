@@ -6,7 +6,12 @@ import {
   isSearchResult,
 } from "@/shared/api/search-result";
 
-import { rememberMaintenanceLink } from "@/shared/api/maintenance-link";
+import {
+  maintenanceRoute,
+  recentMaintenanceLink,
+  verifyMaintenanceLink,
+  rememberMaintenanceLink,
+} from "@/shared/api/maintenance-link";
 import { requestSignal } from "@/shared/api/client";
 import {
   assertRuntimeResourceIdentity,
@@ -269,6 +274,7 @@ export const usePlatformStore = defineStore("platform", () => {
   const bootstrap = ref<BootstrapState>();
   const overview = ref<Overview>();
   const administration = ref<AdministrationState>();
+  const administrationViaService = ref(false);
   let maintenanceReadSequence = 0;
   let appliedMaintenanceRead = 0;
   const branding = ref<Branding>();
@@ -1688,9 +1694,46 @@ export const usePlatformStore = defineStore("platform", () => {
     const read = ++maintenanceReadSequence;
     await query(
       "administration",
-      async () =>
-        (await unwrap(getAdministration({ signal: requestSignal() }))).data,
-      (value) => {
+      async () => {
+        const scope = ownerRequestSignal();
+        try {
+          const { data: value } = await unwrap(
+            getAdministration({ signal: requestSignal(scope) }),
+          );
+          return { value, separate: false };
+        } catch (error) {
+          const failure = asProblem(error);
+          const expected = recentMaintenanceLink();
+          if (
+            !expected ||
+            !failure.retryable ||
+            ![502, 503, 504].includes(failure.status) ||
+            !(await verifyMaintenanceLink(expected, requestSignal(scope, 4000)))
+          )
+            throw error;
+          assertOwnerRequest(scope);
+          const { data: value } = await unwrap(
+            getAdministration({
+              ...maintenanceRoute(true),
+              signal: requestSignal(scope),
+              cache: "no-store",
+            }),
+          );
+          assertOwnerRequest(scope);
+          if (
+            !value.maintenance?.enabled ||
+            value.maintenance.channelState !== "PROBE_REQUIRED" ||
+            value.maintenance.channelFingerprint !== expected ||
+            recentMaintenanceLink() !== expected
+          ) {
+            rememberMaintenanceLink();
+            throw error;
+          }
+          return { value, separate: true };
+        }
+      },
+      ({ value, separate }) => {
+        administrationViaService.value = separate;
         administration.value = {
           ...value,
           maintenance: maintenanceFromRead(read, value.maintenance),
@@ -1700,11 +1743,17 @@ export const usePlatformStore = defineStore("platform", () => {
     );
   }
 
-  async function refreshMaintenance(): Promise<MaintenanceState | undefined> {
+  async function refreshMaintenance(
+    separate = false,
+  ): Promise<MaintenanceState | undefined> {
     const signal = ownerRequestSignal();
     const read = ++maintenanceReadSequence;
     const { data } = await unwrap(
-      getAdministration({ signal: requestSignal(signal), cache: "no-store" }),
+      getAdministration({
+        ...maintenanceRoute(separate),
+        signal: requestSignal(signal),
+        cache: "no-store",
+      }),
     );
     assertOwnerRequest(signal);
     const previous = administration.value;
@@ -1720,11 +1769,13 @@ export const usePlatformStore = defineStore("platform", () => {
   async function requestBackup(
     body: RequestInstallationBackupRequest,
     version: number,
+    separate = false,
   ): Promise<void> {
     const signal = ownerRequestSignal();
     const { data } = await mutate(
       (headers) =>
         requestInstallationBackup({
+          ...maintenanceRoute(separate),
           body,
           headers: versionedHeaders(headers),
           signal: requestSignal(signal),
@@ -3436,6 +3487,7 @@ export const usePlatformStore = defineStore("platform", () => {
     bootstrap.value = undefined;
     overview.value = undefined;
     administration.value = undefined;
+    administrationViaService.value = false;
     branding.value = undefined;
     capabilities.value = [];
     searchResults.value = [];
@@ -3478,6 +3530,7 @@ export const usePlatformStore = defineStore("platform", () => {
     bootstrap,
     overview,
     administration,
+    administrationViaService,
     branding,
     capabilities,
     runtimes,

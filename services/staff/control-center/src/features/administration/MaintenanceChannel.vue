@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { documentFetch } from "@/shared/api/document-lifetime";
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
 import {
+  verifyMaintenanceLink,
   recentMaintenanceLink,
   rememberMaintenanceLink,
 } from "@/shared/api/maintenance-link";
@@ -12,7 +12,10 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const props = defineProps<{
   state?: MaintenanceState;
   disconnected: boolean;
+  routing?: boolean;
+  busy?: boolean;
 }>();
+const emit = defineEmits<{ transfer: [] }>();
 const { t, locale } = useI18n();
 const verifiedAt = ref<Date>();
 const manualCheck = ref(0);
@@ -70,6 +73,7 @@ watch(
       request?.abort();
     });
     async function verify() {
+      if (!expected) return;
       if (separate && recentMaintenanceLink() !== expected) {
         check.value = "failed";
         return;
@@ -80,25 +84,7 @@ watch(
       const timeout = setTimeout(() => attempt.abort(), 4000);
       let matches = false;
       try {
-        const response = await documentFetch("/maintenance/v1/check", {
-          method: "GET",
-          cache: "no-store",
-          credentials: "same-origin",
-          mode: "same-origin",
-          redirect: "error",
-          referrerPolicy: "no-referrer",
-          signal: attempt.signal,
-        });
-        // Служба возвращает один файл ровно из 64 символов без завершающего перевода строки.
-        if (
-          response.status === 200 &&
-          response.headers.get("content-type")?.split(";")[0]?.trim() ===
-            "text/plain" &&
-          response.headers.get("content-length") === "64" &&
-          !response.headers.has("content-encoding")
-        ) {
-          matches = (await response.text()) === expected;
-        } else await response.body?.cancel();
+        matches = await verifyMaintenanceLink(expected, attempt.signal);
       } catch {
         matches = false;
       } finally {
@@ -170,6 +156,15 @@ watch(
       @click="!probing && manualCheck++"
     >
       {{ t("administration.maintenance.checkChannel") }}
+    </button>
+    <button
+      v-if="routing && status === 'verified'"
+      class="button button--secondary"
+      type="button"
+      :disabled="busy || probing"
+      @click="emit('transfer')"
+    >
+      {{ t("administration.maintenance.transfer") }}
     </button>
   </div>
 </template>

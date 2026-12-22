@@ -12,7 +12,11 @@ import type {
   MaintenanceState,
   RequestInstallationBackupRequest,
 } from "@/shared/api/generated/openapi/types.gen";
-import { rememberMaintenanceLink } from "@/shared/api/maintenance-link";
+import {
+  recentMaintenanceLink,
+  rememberMaintenanceLink,
+  verifyMaintenanceLink,
+} from "@/shared/api/maintenance-link";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { requestConfirmation } from "@/shared/ui/confirmation";
@@ -28,6 +32,10 @@ const confirming = ref(false);
 const saving = ref(false);
 const refreshing = ref(false);
 const uncertain = ref(false);
+const relay = ref<"manual" | "automatic" | undefined>(
+  platform.administrationViaService ? "automatic" : undefined,
+);
+const handover = ref(false);
 const problem = ref<AppProblem>();
 const readFailure = ref<AppProblem>();
 const needsCheck = computed(() => uncertain.value || !!readFailure.value);
@@ -139,14 +147,75 @@ function observeServices(open: boolean): void {
   }
 }
 
-async function refresh() {
+// Перед переключением сверяем и независимый файл, и полномочия текущего пользователя.
+// Повтор разрешён только для чтения. POST никогда не меняет адрес после отправки.
+async function throughService() {
+  const { channelFingerprint, version } = props.state;
+  if (
+    !props.state.enabled ||
+    !channelFingerprint ||
+    recentMaintenanceLink() !== channelFingerprint ||
+    !(await verifyMaintenanceLink(
+      channelFingerprint,
+      AbortSignal.timeout(4000),
+    )) ||
+    !mounted
+  )
+    throw new Error("Maintenance channel verification failed");
+  const actual = await platform.refreshMaintenance(true);
+  if (
+    !actual?.enabled ||
+    actual.version !== version ||
+    actual.channelFingerprint !== channelFingerprint ||
+    actual.channelState !== "PROBE_REQUIRED" ||
+    recentMaintenanceLink() !== channelFingerprint
+  ) {
+    relay.value = undefined;
+    throw new Error("Maintenance window changed");
+  }
+  return actual;
+}
+
+async function observe(target?: "primary" | "service") {
+  if (target === "service" || (!target && relay.value === "manual")) {
+    const actual = await throughService();
+    relay.value = "manual";
+    return actual;
+  }
+  try {
+    const actual = await platform.refreshMaintenance();
+    relay.value = undefined;
+    return actual;
+  } catch (error) {
+    const failure = asProblem(error);
+    if (
+      target ||
+      !failure.retryable ||
+      ![502, 503, 504].includes(failure.status) ||
+      !props.state.channelFingerprint ||
+      recentMaintenanceLink() !== props.state.channelFingerprint
+    )
+      throw error;
+    try {
+      const actual = await throughService();
+      relay.value = "automatic";
+      return actual;
+    } catch (secondary) {
+      if ([401, 403].includes(asProblem(secondary).status)) throw secondary;
+      throw error;
+    }
+  }
+}
+
+async function refresh(target?: "primary" | "service") {
   if (!mounted || refreshing.value || saving.value) return;
   clearTimeout(refreshTimer);
   scheduled = false;
   refreshRequested = false;
   refreshing.value = true;
   try {
-    const actual = await platform.refreshMaintenance();
+    const actual = await observe(target);
+    if (target || relay.value) handover.value = false;
     if (pendingBackup.value) {
       const current = actual?.backup;
       if (!current) problem.value = undefined;
@@ -171,6 +240,11 @@ async function refresh() {
     uncertain.value = false;
     return actual;
   } catch (error) {
+    if (target === "service" || relay.value === "manual") {
+      relay.value = undefined;
+      handover.value = true;
+      refreshRequested = true;
+    }
     failures++;
     readFailure.value = asProblem(error);
     if (!retryable.value) {
@@ -193,8 +267,9 @@ function showModeConflict(): void {
   });
 }
 
-function actionBlocked(): boolean {
+function actionBlocked(requireMain = false): boolean {
   return (
+    (requireMain && !!relay.value) ||
     !mounted ||
     confirming.value ||
     saving.value ||
@@ -237,6 +312,8 @@ async function createBackup(
   const preview = await refresh();
   if (!preview || actionBlocked()) return;
   if (!matches(preview)) return showBackupConflict();
+  const selected = relay.value;
+  const confirmedWindow = preview.version;
   confirming.value = true;
   const agreed = await requestConfirmation({
     title: t(prefix + action),
@@ -250,27 +327,44 @@ async function createBackup(
       t(prefix + (action === "CREATE_AND_TEST" ? "testImpact" : "skipImpact")),
   });
   confirming.value = false;
-  if (!agreed || !mounted || needsCheck.value) return;
-  if (refreshing.value || !matches(props.state)) return showBackupConflict();
+  if (!agreed || actionBlocked()) return;
+  if (
+    refreshing.value ||
+    selected !== relay.value ||
+    preview.channelFingerprint !== props.state.channelFingerprint ||
+    confirmedWindow !== props.state.version ||
+    !matches(props.state)
+  )
+    return showBackupConflict();
   saving.value = true;
   problem.value = undefined;
   try {
-    await platform.requestBackup({ action, targetSha256 }, version);
+    if (selected && !matches(await throughService())) {
+      requestRefresh();
+      return showBackupConflict();
+    }
+    if (!mounted) return;
+    await platform.requestBackup({ action, targetSha256 }, version, !!selected);
   } catch (error) {
     problem.value = asProblem(error);
   } finally {
     saving.value = false;
+    if (refreshRequested) scheduleRefresh();
   }
   pendingBackup.value = { version, targetSha256, action };
   await refresh();
 }
 
 async function changeMode(): Promise<void> {
-  if (actionBlocked()) return;
+  if (actionBlocked(true)) return;
   const { enabled, version } = props.state;
   const preview = await refresh();
   if (!preview || actionBlocked()) return;
-  if (preview.enabled !== enabled || preview.version !== version) {
+  if (
+    relay.value ||
+    preview.enabled !== enabled ||
+    preview.version !== version
+  ) {
     showModeConflict();
     return;
   }
@@ -295,7 +389,7 @@ async function changeMode(): Promise<void> {
     confirmLabel: actionLabel.value,
   });
   confirming.value = false;
-  if (!agreed || actionBlocked()) return;
+  if (!agreed || actionBlocked(true)) return;
   if (props.state.version !== version) {
     showModeConflict();
     return;
@@ -443,6 +537,12 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
+    <p v-if="relay && !needsCheck" role="status">
+      {{ t("administration.maintenance.viaService") }}
+    </p>
+    <p v-if="handover && !relay" role="alert">
+      {{ t("administration.maintenance.transferFailed") }}
+    </p>
     <MaintenanceBackup
       v-if="!needsCheck && state.backup"
       :value="state.backup"
@@ -465,6 +565,12 @@ onBeforeUnmount(() => {
       v-if="state.channelState && (!readFailure || retryable)"
       :state="state"
       :disconnected="!!readFailure"
+      :routing="!relay && !needsCheck"
+      :busy="refreshing || saving || confirming"
+      @transfer="
+        handover = false;
+        refresh('service');
+      "
     />
     <ProblemNotice
       v-if="!retryable && (readFailure || problem)"
@@ -481,12 +587,21 @@ onBeforeUnmount(() => {
         class="button"
         :disabled="refreshing || saving || confirming"
         :aria-busy="refreshing || undefined"
-        @click="refresh"
+        @click="refresh()"
       >
         {{ $t("administration.maintenance.reconcile") }}
       </button>
       <button
-        v-if="!needsCheck"
+        v-if="relay"
+        class="button"
+        type="button"
+        :disabled="refreshing || saving || confirming"
+        @click="refresh('primary')"
+      >
+        {{ t("administration.maintenance.returnToPrimary") }}
+      </button>
+      <button
+        v-else-if="!needsCheck"
         class="button button--primary"
         type="button"
         :aria-disabled="confirming || saving || refreshing || undefined"

@@ -1196,3 +1196,118 @@ test("копия базы требует свежего подтверждени
   await expect(dialog).toHaveCount(0);
   expect(writes).toBe(1);
 });
+
+test("обслуживание через отдельный сервис проверяет сеанс и не повторяет запись", async ({
+  page,
+}) => {
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  const proof = "d".repeat(64);
+  const targetSha256 = "e".repeat(64);
+  const now = new Date().toISOString();
+  let primary = 200;
+  let allowed = true;
+  let writes = 0;
+  let reads = 0;
+  await page.route("**/maintenance/v1/check", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: proof,
+      headers: { "content-length": "64" },
+    }),
+  );
+  await page.route("**/api/v1/administration", (route) => {
+    const viaService = new URL(route.request().url()).pathname.startsWith(
+      "/maintenance/",
+    );
+    if (viaService) reads++;
+    else if (primary !== 200)
+      return route.fulfill({ status: primary, body: "Unavailable" });
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: now,
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: true,
+          channelState: "PROBE_REQUIRED",
+          channelFingerprint: proof,
+          version: 9,
+          changedAt: now,
+          backup: allowed
+            ? {
+                version: 1 + writes,
+                step: writes ? "CREATING" : "READY",
+                targetSha256,
+                action: writes ? "CREATE_AND_TEST" : undefined,
+                offeredUntil: new Date(Date.now() + 120000).toISOString(),
+                updatedAt: now,
+              }
+            : undefined,
+        },
+      },
+    });
+  });
+  await page.route("**/api/v1/administration/backups", (route) => {
+    writes++;
+    expect(new URL(route.request().url()).pathname).toBe(
+      "/maintenance/api/v1/administration/backups",
+    );
+    expect(route.request().headers()["if-match"]).toBe('"1"');
+    expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    return route.abort("connectionreset");
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel");
+  const transfer = panel.getByRole("button", {
+    name: "Перейти на сервис обслуживания",
+  });
+  const main = panel.getByRole("button", {
+    name: "Вернуться на основной канал",
+  });
+  await transfer.focus();
+  await page.keyboard.press("Enter");
+  await expect(main).toBeVisible();
+  expect(reads).toBeGreaterThan(0);
+  await expect(
+    panel.getByRole("button", { name: "Выключить обслуживание" }),
+  ).toHaveCount(0);
+  await main.click();
+  await expect(transfer).toBeVisible();
+  primary = 502;
+  const refresh = panel.getByRole("button", { name: "Проверить состояние" });
+  await refresh.click();
+  await expect(main).toBeVisible();
+  await panel.locator(".backup summary").click();
+  const label = "Создать и проверить восстановление";
+  await panel.getByRole("button", { name: label }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(targetSha256);
+  await dialog.getByRole("button", { name: label }).click();
+  await expect(panel.locator(".backup summary")).toContainText("Создаём архив");
+  await page.reload();
+  await expect(main).toBeVisible();
+  await expect(panel.locator(".backup summary")).toContainText("Создаём архив");
+  allowed = false;
+  await refresh.click();
+  await expect(panel.locator(".backup")).toHaveCount(0);
+  primary = 200;
+  await refresh.click();
+  await expect(transfer).toBeVisible();
+  const before = reads;
+  primary = 403;
+  await refresh.click();
+  await expect(transfer).toHaveCount(0);
+  expect(reads).toBe(before);
+  expect(writes).toBe(1);
+});
