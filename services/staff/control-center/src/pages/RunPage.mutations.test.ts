@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from "pinia";
 import {
   defineComponent,
+  nextTick,
   ssrContextKey,
   type Ref,
   type SetupContext,
@@ -1326,3 +1327,67 @@ it("не предлагает новый запуск при просмотре 
   project.nextActions = ["OPEN"];
   expect(state.startAgain.value).toBeUndefined();
 });
+it("проверяет право на вложения при восстановлении потока один раз, включая отзыв", async () => {
+  const { state, realtime, send } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  state.turn.value = "Текст после обрыва";
+  loadAttachmentEligibility.mockClear().mockResolvedValue({
+    eligible: false,
+    runVersion: 1,
+  });
+  for (const phase of [
+    "connecting",
+    "recovering",
+    "offline",
+    "connecting",
+  ] as const) {
+    realtime.platformState.state = phase;
+    await nextTick();
+  }
+  expect(loadAttachmentEligibility).not.toHaveBeenCalled();
+  realtime.platformState.state = "live";
+  realtime.platformSequence++;
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(false));
+  expect(loadAttachmentEligibility).toHaveBeenCalledTimes(1);
+  expect(state.turn.value).toBe("Текст после обрыва");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "во время Retry-After объединяет события и отменяет устаревшие проверки вложений, переход %s",
+  async (leave) => {
+    const { state, realtime, send, router } = await page();
+    state.openActivity();
+    await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+    loadAttachmentEligibility.mockClear().mockRejectedValueOnce(
+      new AppProblem({
+        code: "RATE_LIMITED",
+        retryable: true,
+        status: 429,
+        kind: "unavailable",
+        retryAfterSeconds: 3,
+      }),
+    );
+    vi.useFakeTimers();
+    try {
+      realtime.platformSequence++;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(state.canAttachToTurn.value).toBe(false);
+      realtime.platformState.state = "live";
+      await vi.advanceTimersByTimeAsync(1000);
+      state.retryAttachmentAccess.value++;
+      await vi.advanceTimersByTimeAsync(1000);
+      realtime.platformSequence++;
+      await vi.advanceTimersByTimeAsync(998);
+      expect(loadAttachmentEligibility).toHaveBeenCalledTimes(1);
+      if (leave) await router.push("/runs/run_other");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(loadAttachmentEligibility).toHaveBeenCalledTimes(leave ? 1 : 2);
+      expect(state.canAttachToTurn.value).toBe(!leave);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

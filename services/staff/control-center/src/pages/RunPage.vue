@@ -44,6 +44,7 @@ import {
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
+import { waitForRead } from "@/shared/api/read-retry";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
 import {
@@ -2021,12 +2022,23 @@ const attachmentStatusKey = computed(() => {
     ? "runs.delivery.attachmentSessionPreparing"
     : "runs.delivery.activeFilesUnavailable";
 });
+// Переходы между попытками подключения не меняют права. Сверяем
+// восстановление потока вместе с курсором, в том же цикле обновления.
+const turnAttachmentReconnected = ref(0);
+let turnAttachmentRetryAt = 0;
+watch(
+  () => realtime.platformState.state,
+  (state) => {
+    if (state === "live") turnAttachmentReconnected.value++;
+  },
+  { flush: "sync" },
+);
 watch(
   [
     turnAttachmentScopeKey,
     retryAttachmentAccess,
     () => realtime.platformSequence,
-    () => realtime.platformState.state,
+    turnAttachmentReconnected,
   ],
   async ([scopeKey], previous, onCleanup) => {
     canRetryTurnAttachments.value = false;
@@ -2035,21 +2047,28 @@ watch(
     if (!scope?.actor || !scope.organization || !scopeKey) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
     let eligible = false;
     try {
+      const remaining = turnAttachmentRetryAt - Date.now();
+      if (remaining > 0) await waitForRead(remaining, signal);
+      signal.throwIfAborted();
       const { projectRef, runRef, targetRef, targetType } = scope;
       const result = await loadAttachmentEligibility(
         { projectRef, runRef, targetRef, targetType },
-        controller.signal,
+        signal,
       );
       eligible = result.eligible && result.runVersion === scope.runVersion;
     } catch (error) {
       // Повторяем только проверку доступа. Текст остаётся в черновике,
       // а явный отказ сервера не предлагает бессмысленную повторную проверку.
-      if (!controller.signal.aborted)
-        canRetryTurnAttachments.value = asProblem(error).retryable;
+      if (signal.aborted) return;
+      const failure = asProblem(error);
+      if (failure.status === 429 && failure.retryAfterSeconds)
+        turnAttachmentRetryAt = Date.now() + failure.retryAfterSeconds * 1000;
+      canRetryTurnAttachments.value = failure.retryable;
     }
-    if (!controller.signal.aborted)
+    if (!signal.aborted)
       eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
   },
   { immediate: true },
