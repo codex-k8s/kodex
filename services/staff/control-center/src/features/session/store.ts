@@ -1,4 +1,4 @@
-import {rememberMaintenanceLink} from "@/shared/api/maintenance-link";
+import { rememberMaintenanceLink } from "@/shared/api/maintenance-link";
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import { clearProviderLifecycleAttempts } from "@/features/providers/lifecycle-attempt";
@@ -387,11 +387,17 @@ export const useSessionStore = defineStore("session", () => {
     phase.value = "unauthenticated";
   }
 
-  async function probe(): Promise<void> {
+  async function probe(mode?: "maintenance"): Promise<void> {
+    // Во время изоляции шлюза панель остаётся видимой. До проверки обеих
+    // частей сеанса переход в приложение по-прежнему закрыт.
+    const background = mode === "maintenance";
+    if (background && (phase.value !== "error" || loginFailed.value)) return;
     const current = ++generation;
     loginFailed.value = false;
-    phase.value = "checking";
-    problem.value = undefined;
+    if (!background) {
+      phase.value = "checking";
+      problem.value = undefined;
+    }
     for (let attempt = 0; ; attempt += 1) {
       try {
         const started = performance.now();
@@ -412,6 +418,7 @@ export const useSessionStore = defineStore("session", () => {
           String(serverRevision),
         );
         authenticatedBootstrap.value = response.data;
+        problem.value = undefined;
         phase.value = "authenticated";
         startRenewal();
         resetUnauthorizedNotification();
@@ -420,7 +427,7 @@ export const useSessionStore = defineStore("session", () => {
         if (current !== generation) return;
         const normalized = asProblem(error);
         const retryDelay = sessionRetryDelay(normalized, attempt);
-        if (retryDelay !== undefined) {
+        if (!background && retryDelay !== undefined) {
           await new Promise<void>((resolve) =>
             globalThis.setTimeout(resolve, retryDelay),
           );

@@ -403,6 +403,29 @@ describe("BFF session lifecycle", () => {
     expect(api.getOwnerSession).toHaveBeenCalledTimes(1);
     expect(session.authenticatedBootstrap).toBeUndefined();
   });
+  test("панель обслуживания не мигает и не повторяет фоновый запрос при изоляции", async () => {
+    const session = useSessionStore();
+    const unavailable = { status: 502, kind: "unavailable", retryable: true };
+    api.getBootstrapState.mockRejectedValueOnce({
+      ...unavailable,
+      retryable: false,
+    });
+    await session.probe();
+    expect(session.phase).toBe("error");
+    api.getBootstrapState.mockRejectedValueOnce(unavailable);
+    const refresh = session.probe("maintenance");
+    expect(session.phase).toBe("error");
+    expect(session.problem).toBeDefined();
+    await refresh;
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(session.phase).toBe("error");
+    await session.probe("maintenance");
+    expect(session.phase).toBe("authenticated");
+    expect(session.problem).toBeUndefined();
+    await session.probe("maintenance");
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(3);
+  });
   test("повторяет временно недоступный probe", async () => {
     api.getBootstrapState.mockRejectedValueOnce({
       kind: "unavailable",

@@ -23,10 +23,22 @@ watch(
   waitingForAdministration,
   (waiting, _, cleanup) => {
     if (!waiting) return;
-    const timer = window.setTimeout(() => {
-      if (waitingForAdministration.value) void session.probe();
-    }, 15000);
-    cleanup(() => window.clearTimeout(timer));
+    let active = true;
+    // Один фоновый запрос после паузы. Не пересоздаём канал на каждом цикле.
+    let timer: number;
+    function schedule() {
+      timer = window.setTimeout(() => {
+        if (!active || !waitingForAdministration.value) return;
+        void session.probe("maintenance").finally(() => {
+          if (active && waitingForAdministration.value) schedule();
+        });
+      }, 15000);
+    }
+    schedule();
+    cleanup(() => {
+      active = false;
+      window.clearTimeout(timer);
+    });
   },
   { immediate: true },
 );

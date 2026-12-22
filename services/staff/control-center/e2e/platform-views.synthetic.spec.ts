@@ -700,6 +700,7 @@ test("обслуживание наблюдает за выпуском без �
 test("обслуживание сверяет отдельный канал при сбое и изменении версии", async ({
   page,
 }) => {
+  await page.clock.install();
   await installViews(page, false);
   let offline = false;
   await page.route("**/api/v1/bootstrap", (route) =>
@@ -811,8 +812,15 @@ test("обслуживание сверяет отдельный канал пр
     "Сервис отвечает. Основной API недоступен",
   );
   await expect(panel).toHaveCount(0);
+  const channel = page.locator(".auth-gate .channel");
+  await channel.evaluate((node) => node.setAttribute("data-check", "same"));
+  const retry = page.waitForResponse("**/api/v1/bootstrap");
+  await page.clock.fastForward(16000);
+  expect((await retry).status()).toBe(502);
+  await expect(channel).toHaveAttribute("data-check", "same");
+  await expect(panel).toHaveCount(0);
   offline = false;
-  await page.reload();
+  await page.clock.fastForward(16000);
   await expect(panel).toContainText("Связь подтверждена");
   allowed = false;
   await refresh.click();
