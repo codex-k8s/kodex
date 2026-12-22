@@ -103,3 +103,48 @@ func TestDeliveryWithoutReadRight(t *testing.T) {
 		t.Fatal("unreadable files were installed")
 	}
 }
+
+// TestDeliveryToStagedDerivative follows the public tool selectors from a verified delivery
+// to the result snapshot. A separate workspace cannot see either path under the same name.
+// TestDeliveryToStagedDerivative проходит по путям инструментов от проверенного вложения
+// до снимка результата. В отдельной рабочей области оба файла остаются недоступными.
+func TestDeliveryToStagedDerivative(t *testing.T) {
+	h, intent := deliveryFixture(t)
+	intent.Attachments = intent.Attachments[:1]
+	ctx := t.Context()
+	files, err := DeliveryManifest(intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reason, err := h.PrepareSessionDelivery(ctx, intent, allowDelivery, openDeliveryFixture); err != nil || reason != "" {
+		t.Fatal("delivery failed", reason, err)
+	}
+	args, _ := json.Marshal(map[string]string{"path": files[0].Path})
+	value, err := h.call(ctx, "derivative-read", runtimecontract.WorkspaceToolRead, args)
+	read, ok := value.(FileRead)
+	if err != nil || !ok || read.SHA256 != files[0].SHA256 {
+		t.Fatal("input read failed", err)
+	}
+	derived := strings.ToUpper(read.Text)
+	write, _ := json.Marshal(map[string]string{"path": "work/derived.md", "expected_sha256": "ABSENT", "text": derived})
+	if _, err := h.call(ctx, "derivative-write", runtimecontract.WorkspaceToolWrite, write); err != nil {
+		t.Fatal("derivative write failed", err)
+	}
+	stage := json.RawMessage(`{"source_path":"work/derived.md","path":"outbox/derived.md","expected_sha256":"ABSENT","explanation":"Uppercase text"}`)
+	value, err = h.call(ctx, "derivative-stage", runtimecontract.WorkspaceToolWrite, stage)
+	result, ok := value.(map[string]any)
+	if err != nil || !ok || result["status"] != "STAGED" || result["staged_path"] != "outbox/derived.md" {
+		t.Fatal("snapshot failed", err)
+	}
+	captured, err := os.ReadFile(filepath.Join(h.store.root, ".kodex", "outbox", "derived.md"))
+	if err != nil || string(captured) != derived || string(captured) == read.Text {
+		t.Fatal("staged bytes mismatch", err)
+	}
+	other, _ := handlerFixture(t)
+	for _, selector := range []string{files[0].Path, "work/derived.md", "outbox/derived.md"} {
+		raw, _ := json.Marshal(map[string]string{"path": selector})
+		if value, err := other.call(ctx, "foreign-read", runtimecontract.WorkspaceToolRead, raw); err != errMissing || value != nil {
+			t.Fatal("foreign workspace exposed a file", err)
+		}
+	}
+}
