@@ -807,15 +807,20 @@ test("обслуживание сверяет отдельный канал пр
   await page.reload();
   await expect(panel).toContainText("Связь подтверждена");
   offline = true;
+  // Разделяем ожидание ответа bootstrap, проверку сервиса и отрисовку результата.
+  const unavailable = page.waitForResponse("**/api/v1/bootstrap");
+  const directCheck = page.waitForResponse("**/maintenance/v1/check");
   await page.reload();
-  await expect(page.locator(".auth-gate")).toContainText(
-    "Сервис отвечает. Основной API недоступен",
-  );
-  await expect(panel).toHaveCount(0);
-  const channel = page.locator(".auth-gate .channel");
+  expect((await unavailable).status()).toBe(502);
   await expect(
     page.getByRole("heading", { name: "Восстанавливаем связь с Kodex" }),
   ).toBeVisible();
+  expect((await directCheck).status()).toBe(200);
+  const channel = page.locator(".auth-gate .channel");
+  await expect(channel).toContainText(
+    "Сервис отвечает. Основной API недоступен",
+  );
+  await expect(panel).toHaveCount(0);
   await expect(channel.locator("time")).toContainText("Связь проверена в");
   const probe = channel.getByRole("button", {
     name: "Проверить отдельный канал",
