@@ -1757,13 +1757,17 @@ export const usePlatformStore = defineStore("platform", () => {
     );
     assertOwnerRequest(signal);
     const previous = administration.value;
-    if (previous) {
-      administration.value = {
-        ...previous,
-        maintenance: maintenanceFromRead(read, data.maintenance),
-      };
-    }
-    return administration.value?.maintenance;
+    if (!previous) return;
+    const maintenance = maintenanceFromRead(read, data.maintenance);
+    // Для передачи управления нужен ответ именно этого канала.
+    // Более свежий снимок, уже показанный в панели, не заменяет проверку.
+    if (
+      separate &&
+      (read !== appliedMaintenanceRead || maintenance !== data.maintenance)
+    )
+      throw new Error("Superseded maintenance service response");
+    administration.value = { ...previous, maintenance };
+    return administration.value.maintenance;
   }
 
   async function requestBackup(
@@ -1791,7 +1795,7 @@ export const usePlatformStore = defineStore("platform", () => {
     enabled: boolean,
     version: number,
     key: string,
-  ): Promise<void> {
+  ): Promise<number> {
     const signal = ownerRequestSignal();
     // При обрыве связи панель сверяет режим чтением, без повторного переключения.
     const { data: receipt } = await mutate(
@@ -1815,6 +1819,7 @@ export const usePlatformStore = defineStore("platform", () => {
       (current.version === receipt.version && current.enabled !== enabled)
     )
       throw new Error("Maintenance readback does not match the saved version");
+    return receipt.version;
   }
 
   async function loadAudit(

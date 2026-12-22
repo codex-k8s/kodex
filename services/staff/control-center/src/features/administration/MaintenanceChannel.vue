@@ -14,6 +14,7 @@ const props = defineProps<{
   state?: MaintenanceState;
   disconnected: boolean;
   routing?: boolean;
+  automatic?: boolean;
   busy?: boolean;
 }>();
 const emit = defineEmits<{ transfer: [] }>();
@@ -114,6 +115,20 @@ watch(
   },
   { immediate: true, flush: "sync" },
 );
+// Ждём и готовности сервиса, и окончания записи режима в панели.
+// Повторная проба внутри refresh сверяет права через тот же маршрут.
+watch(
+  () =>
+    props.automatic &&
+    props.routing &&
+    !props.busy &&
+    !probing.value &&
+    status.value === "verified",
+  (ready) => {
+    if (ready) emit("transfer");
+  },
+  { flush: "post" },
+);
 </script>
 <template>
   <div v-if="status" class="channel">
@@ -159,7 +174,7 @@ watch(
       {{ t("administration.maintenance.checkChannel") }}
     </button>
     <button
-      v-if="routing && status === 'verified'"
+      v-if="routing && !automatic && status === 'verified'"
       class="button button--secondary"
       type="button"
       :disabled="busy || probing"

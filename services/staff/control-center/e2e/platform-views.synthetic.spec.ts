@@ -1452,3 +1452,126 @@ test("обслуживание через отдельный сервис про
   expect(reads).toBe(before);
   expect(writes).toBe(2);
 });
+
+test("обслуживание из текущей вкладки переходит на сервис после проверки окна", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  const proof = "1".repeat(64);
+  let stamp = "2".repeat(64);
+  let version = 1;
+  let reads = 0;
+  let writes = 0;
+  await page.route("**/maintenance/v1/check", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: stamp,
+      headers: { "content-length": "64" },
+    }),
+  );
+  await page.route("**/api/v1/administration/maintenance", (route) => {
+    expect(new URL(route.request().url()).pathname).toBe(
+      "/api/v1/administration/maintenance",
+    );
+    expect(route.request().headers()["if-match"]).toBe(
+      '"' + String(version) + '"',
+    );
+    expect(route.request().postDataJSON()).toEqual({
+      enabled: version % 2 === 1,
+    });
+    writes++;
+    return route.fulfill({ json: { version: ++version } });
+  });
+  await page.route("**/api/v1/administration", (route) => {
+    if (new URL(route.request().url()).pathname.startsWith("/maintenance/")) {
+      reads++;
+      if (reads === 1)
+        return route.fulfill({
+          status: 429,
+          headers: { "Retry-After": "30" },
+          json: {
+            status: 429,
+            code: "RATE_LIMITED",
+            title: "Rate limited",
+            type: "urn:kodex:problem:rate_limited",
+            retryable: true,
+          },
+        });
+    }
+    const enabled = version % 2 === 0;
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: new Date().toISOString(),
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled,
+          version,
+          changedAt: new Date().toISOString(),
+          activeRuns: 0,
+          queuedRuns: 0,
+          channelState: enabled ? "PROBE_REQUIRED" : "IDLE",
+          channelFingerprint: enabled ? proof : undefined,
+        },
+      },
+    });
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel");
+  const enable = "Включить обслуживание";
+  const resume = "Выключить обслуживание";
+  const main = panel.getByRole("button", {
+    name: "Вернуться на основной канал",
+  });
+  async function toggle(name: string) {
+    await panel.getByRole("button", { name }).click();
+    await page.getByRole("dialog").getByRole("button", { name }).click();
+  }
+  await toggle(enable);
+  await expect(panel).toContainText("Связь с сервисом не подтверждена");
+  expect(reads).toBe(0);
+  stamp = proof;
+  await page.clock.fastForward(5000);
+  await expect(panel).toContainText("Сервер ограничил частоту запросов");
+  await expect(
+    panel.getByRole("button", { name: "Проверить состояние" }),
+  ).toBeDisabled();
+  await page.clock.fastForward(15000);
+  expect(reads).toBe(1);
+  await page.clock.fastForward(16000);
+  await expect(main).toBeVisible();
+  expect(reads).toBe(2);
+  expect(writes).toBe(1);
+  await main.click();
+  await expect(panel.getByRole("button", { name: resume })).toBeVisible();
+  await page.clock.fastForward(12000);
+  await toggle(resume);
+  await expect(panel.getByRole("button", { name: enable })).toBeVisible();
+  expect(writes).toBe(2);
+  // Пока сервис запускался, другой оператор открыл следующее окно.
+  stamp = "3".repeat(64);
+  await toggle(enable);
+  await expect(panel).toContainText("Связь с сервисом не подтверждена");
+  const previous = reads;
+  version += 2;
+  await panel.getByRole("button", { name: "Проверить состояние" }).click();
+  await expect(panel.locator("code")).toHaveText("6");
+  stamp = proof;
+  await page.clock.fastForward(5000);
+  await expect(
+    panel.getByRole("button", { name: "Перейти на сервис обслуживания" }),
+  ).toBeVisible();
+  expect(reads).toBe(previous);
+  expect(writes).toBe(3);
+});

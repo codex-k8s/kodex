@@ -38,12 +38,20 @@ const relay = ref<"manual" | "automatic" | undefined>(
   platform.administrationViaService ? "automatic" : undefined,
 );
 const handover = ref(false);
+// Только инициировавшая вкладка и только окно из подтверждённой квитанции.
+const startingVersion = ref<number>();
 const problem = ref<AppProblem>();
 const readFailure = ref<AppProblem>();
 const needsCheck = computed(() => uncertain.value || !!readFailure.value);
+const throttled = computed(
+  () => readFailure.value?.status === 429 && readFailure.value.retryable,
+);
 const retryable = computed(() => {
   const error = readFailure.value;
-  return !!error?.retryable && (error.status === 0 || error.status >= 500);
+  return (
+    throttled.value ||
+    (!!error?.retryable && (error.status === 0 || error.status >= 500))
+  );
 });
 // Дополнительное чтение только во время явного наблюдения. При потере связи
 // прежний снимок скрыт. Проверка прав выполняется сервером при каждом чтении.
@@ -116,7 +124,10 @@ function scheduleRefresh(): void {
   let delay = 400;
   if (readFailure.value) {
     if (!retryable.value) return;
-    delay = Math.min(30000, 2000 * 2 ** Math.min(failures - 1, 4));
+    delay = Math.max(
+      (readFailure.value.retryAfterSeconds ?? 0) * 1000,
+      Math.min(30000, 2000 * 2 ** Math.min(failures - 1, 4)),
+    );
   } else if (!refreshRequested) {
     if (!props.state.enabled && !monitoring.value) return;
     delay = monitoring.value ? 5000 : 10000;
@@ -218,7 +229,10 @@ async function refresh(target?: "primary" | "service") {
   const lifetime = ownerRequestSignal();
   try {
     const actual = await observe(target);
-    if (target || relay.value) handover.value = false;
+    if (target || relay.value) {
+      handover.value = false;
+      startingVersion.value = undefined;
+    }
     if (pendingBackup.value) {
       const current = actual?.backup;
       if (!current) problem.value = undefined;
@@ -245,13 +259,19 @@ async function refresh(target?: "primary" | "service") {
   } catch (error) {
     // Прерывание чтения при перезагрузке не отзывает отметку той же вкладки.
     if (lifetime.aborted) return;
-    if (target === "service" || relay.value === "manual") {
+    const failure = asProblem(error);
+    if (target === "service" && (failure.status !== 429 || !failure.retryable))
+      startingVersion.value = undefined;
+    if (
+      target === "service" ||
+      (relay.value === "manual" && failure.status !== 429)
+    ) {
       relay.value = undefined;
-      handover.value = true;
+      handover.value = failure.status !== 429;
       refreshRequested = true;
     }
     failures++;
-    readFailure.value = asProblem(error);
+    readFailure.value = failure;
     if (!retryable.value) {
       pendingBackup.value = undefined;
       rememberMaintenanceLink();
@@ -383,7 +403,13 @@ async function changeMode(): Promise<void> {
   problem.value = undefined;
   saving.value = true;
   try {
-    await platform.saveMaintenance(!enabled, version, idempotencyKey());
+    const receipt = await platform.saveMaintenance(
+      !enabled,
+      version,
+      idempotencyKey(),
+    );
+    if (mounted && !enabled && props.state.version === receipt)
+      startingVersion.value = receipt;
   } catch (error) {
     problem.value = asProblem(error);
     uncertain.value = true;
@@ -396,6 +422,13 @@ async function changeMode(): Promise<void> {
   else scheduleRefresh();
 }
 
+watch(
+  () => props.state.version,
+  (version) => {
+    if (startingVersion.value !== version) startingVersion.value = undefined;
+    handover.value = false;
+  },
+);
 watch(
   () => props.state.enabled,
   () => scheduleRefresh(),
@@ -454,7 +487,10 @@ onBeforeUnmount(() => {
         "
       />
     </header>
-    <p v-if="retryable && pendingBackup" role="status">
+    <p v-if="throttled" role="status">
+      {{ t("administration.maintenance.throttled") }}
+    </p>
+    <p v-else-if="retryable && pendingBackup" role="status">
       {{ t("administration.maintenance.backup.waiting") }}
     </p>
     <p v-else-if="needsCheck" role="status">
@@ -549,8 +585,9 @@ onBeforeUnmount(() => {
     <MaintenanceChannel
       v-if="state.channelState && (!readFailure || retryable)"
       :state="state"
-      :disconnected="!!readFailure"
+      :disconnected="!!readFailure && !throttled"
       :routing="!relay && !needsCheck"
+      :automatic="startingVersion === state.version"
       :busy="refreshing || saving || confirming"
       @transfer="
         handover = false;
@@ -570,7 +607,7 @@ onBeforeUnmount(() => {
     <footer>
       <button
         class="button"
-        :disabled="refreshing || saving || confirming"
+        :disabled="refreshing || saving || confirming || throttled"
         :aria-busy="refreshing || undefined"
         @click="refresh()"
       >
@@ -580,7 +617,7 @@ onBeforeUnmount(() => {
         v-if="relay"
         class="button"
         type="button"
-        :disabled="refreshing || saving || confirming"
+        :disabled="refreshing || saving || confirming || throttled"
         @click="refresh('primary')"
       >
         {{ t("administration.maintenance.returnToPrimary") }}

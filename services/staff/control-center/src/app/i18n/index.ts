@@ -5275,6 +5275,8 @@ const ru = {
         "На момент проверки выполняется запусков — {active}, в очереди — {queued}.",
       countsUnavailable:
         "Сервер не сообщил число активных и ожидающих запусков.",
+      throttled:
+        "Сервер ограничил частоту запросов. Панель проверит состояние после паузы без повторной отправки команды.",
       reconnecting:
         "Связь с сервером прервалась. Проверим состояние автоматически. Повторно отправлять команду не будем.",
       checkRequired:
@@ -5322,7 +5324,7 @@ const ru = {
       channelVerifiedAt: "Связь проверена в {time}",
       link: {
         lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
-        idle: "При включении обслуживания запустится отдельная проверка связи.",
+        idle: "При включении обслуживания панель запустит сервис и переключится на него после проверки связи и прав.",
         starting:
           "Сервис запускается. Оставьте основной API доступным до проверки связи.",
         checking: "Проверяем связь с сервисом для текущего обслуживания.",
@@ -11633,6 +11635,8 @@ const en = {
         "At the last check, {active} runs were active and {queued} were queued.",
       countsUnavailable:
         "The server did not report active and queued run counts.",
+      throttled:
+        "The server is limiting requests. This panel will check the status after a pause without resending the command.",
       reconnecting:
         "Connection lost. We will automatically check the status without resending the command.",
       checkRequired:
@@ -11679,7 +11683,7 @@ const en = {
       channelVerifiedAt: "Connection verified at {time}",
       link: {
         lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",
-        idle: "Enabling maintenance starts a separate connectivity check.",
+        idle: "Enabling maintenance starts the service. This panel will switch to it after verifying the connection and permissions.",
         starting:
           "The service is starting. Keep the main API available until the check succeeds.",
         checking: "Checking service connectivity for this maintenance window.",
