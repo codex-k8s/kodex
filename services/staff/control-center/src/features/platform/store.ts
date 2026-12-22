@@ -352,6 +352,8 @@ export const usePlatformStore = defineStore("platform", () => {
   // за результат проверки права на отдельный открытый запуск.
   const runCatalogInvalidation = ref<{ projectRef?: string }>();
   const realtimeAvailableKinds = ref<PlatformResourceKind[]>([]);
+  // Пустой ответ после отзыва отличается от ожидания первого списка.
+  const realtimeAvailabilityKnown = ref(false);
   const assistant = ref<SystemAssistant>();
   const auditEvents = ref<AuditEvent[]>([]);
   const auditNextPageToken = ref<string>();
@@ -3215,6 +3217,7 @@ export const usePlatformStore = defineStore("platform", () => {
       throw new Error("Realtime availability project scope changed");
     const available = new Set(kinds);
     setSnapshotValue(realtimeAvailableKinds, [...available]);
+    realtimeAvailabilityKnown.value = true;
     for (const key of Object.keys(realtimeCatalogSnapshots)) {
       const [kind, scope = ""] = key.split(":", 2);
       if (
@@ -3464,6 +3467,8 @@ export const usePlatformStore = defineStore("platform", () => {
 
   function clearOwnerState(): void {
     resetOwnerRequests();
+    realtimeAvailabilityKnown.value = false;
+    realtimeAvailableKinds.value = [];
     cancelSearch();
     platformReloadPromise = undefined;
     platformReloadScope = undefined;
@@ -3715,6 +3720,7 @@ export const usePlatformStore = defineStore("platform", () => {
     realtimeSnapshot,
     realtimeRuns,
     realtimeAvailableKinds,
+    realtimeAvailabilityKnown,
     runCatalogInvalidation,
     applyRealtimeAvailability,
     applySpeechAvailability,

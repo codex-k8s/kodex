@@ -93,7 +93,10 @@ import {
   queryEffectiveAccess,
 } from "@/shared/api/generated/openapi/sdk.gen";
 import { requestSignal } from "@/shared/api/client";
-import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
+import {
+  ownerInvalidationSignal,
+  ownerRequestSignal,
+} from "@/shared/api/owner-lifetime";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import { setSnapshotValue } from "@/shared/lib/snapshot-equality";
 import { selectedProjectRef } from "@/shared/project-context";
@@ -167,7 +170,14 @@ let connectionController: AbortController | undefined;
 let connectionTimer: ReturnType<typeof setTimeout> | undefined;
 let connectionGeneration = 0;
 let connectionActive = true;
+const connectionOwner = ownerInvalidationSignal();
 const connectionCursors = new Set<string>();
+const connectionsUnavailable = computed(
+  () =>
+    platform.realtimeAvailabilityKnown &&
+    !platform.realtimeAvailableKinds.includes("INTEGRATION_CONNECTION") &&
+    !platform.realtimeAvailableKinds.includes("INTEGRATION_GRANT"),
+);
 
 function applyConnectionSnapshot(): boolean {
   if (connectionSearch.value.trim()) return false;
@@ -189,6 +199,7 @@ function applyConnectionSnapshot(): boolean {
 async function loadConnections(more = false): Promise<void> {
   if (
     !connectionActive ||
+    connectionsUnavailable.value ||
     (more && (connectionLoading.value || !connectionCursor.value))
   )
     return;
@@ -196,6 +207,7 @@ async function loadConnections(more = false): Promise<void> {
   const controller = new AbortController();
   connectionController = controller;
   const current = ++connectionGeneration;
+  const scope = selectedProjectRef();
   connectionLoading.value = true;
   connectionProblem.value = undefined;
   try {
@@ -212,7 +224,12 @@ async function loadConnections(more = false): Promise<void> {
         }),
       )
     ).data;
-    if (current !== connectionGeneration || controller.signal.aborted) return;
+    if (
+      current !== connectionGeneration ||
+      controller.signal.aborted ||
+      scope !== selectedProjectRef()
+    )
+      return;
     const items = more
       ? [...connectionEntries.value, ...page.items]
       : page.items;
@@ -229,6 +246,8 @@ async function loadConnections(more = false): Promise<void> {
     if (token) connectionCursors.add(token);
     connectionEntries.value = items;
     connectionCursor.value = page.nextPageToken;
+    if (!more && !connectionSearch.value.trim())
+      integrationsLoaded.value = true;
   } catch (error) {
     if (current === connectionGeneration && !controller.signal.aborted)
       connectionProblem.value = asProblem(error);
@@ -236,10 +255,22 @@ async function loadConnections(more = false): Promise<void> {
     if (current === connectionGeneration) connectionLoading.value = false;
   }
 }
+function clearConnectionDirectory() {
+  if (connectionTimer) clearTimeout(connectionTimer);
+  connectionController?.abort();
+  connectionGeneration += 1;
+  connectionCursors.clear();
+  connectionEntries.value = [];
+  connectionCursor.value = "";
+  connectionLoading.value = false;
+  connectionProblem.value = undefined;
+  integrationsLoaded.value = false;
+}
 watch(connectionSearch, () => {
   connectionController?.abort();
   connectionGeneration += 1;
   if (connectionTimer) clearTimeout(connectionTimer);
+  if (connectionsUnavailable.value) return;
   if (!connectionSearch.value.trim() && applyConnectionSnapshot()) return;
   connectionEntries.value = [];
   connectionCursor.value = "";
@@ -248,6 +279,7 @@ watch(connectionSearch, () => {
 });
 watch(
   [
+    connectionsUnavailable,
     () => platform.integrationRealtimeRevision,
     () =>
       platform.realtimeSnapshot("INTEGRATION_CONNECTION", selectedProjectRef()),
@@ -258,15 +290,12 @@ watch(
         .join("|"),
   ],
   () => {
-    if (connectionSearch.value.trim() || applyConnectionSnapshot()) return;
-    connectionController?.abort();
-    connectionGeneration += 1;
-    connectionCursors.clear();
-    connectionEntries.value = [];
-    connectionCursor.value = "";
-    connectionLoading.value = false;
-    connectionProblem.value = undefined;
-    integrationsLoaded.value = false;
+    if (
+      !connectionsUnavailable.value &&
+      (connectionSearch.value.trim() || applyConnectionSnapshot())
+    )
+      return;
+    clearConnectionDirectory();
   },
 );
 const sectionForQuery = (section: unknown): IntegrationsSection => {
@@ -989,6 +1018,7 @@ const directoryPending = computed(
     connectionLoading.value ||
     (!connectionSearch.value.trim() &&
       !integrationsLoaded.value &&
+      !connectionsUnavailable.value &&
       !platform.problems.integrations &&
       !connectionProblem.value),
 );
@@ -2025,7 +2055,31 @@ async function reloadIntegrationWorkspace(): Promise<void> {
 }
 
 onMounted(() => {
-  applyConnectionSnapshot();
+  connectionOwner.addEventListener("abort", clearConnectionDirectory, {
+    once: true,
+  });
+  // При долгом переподключении один раз читаем ту же страницу, что и кнопка обновления.
+  // Снимок, поиск, ручное чтение или смена области отменяют ожидание.
+  if (!applyConnectionSnapshot() && !connectionsUnavailable.value) {
+    const generation = connectionGeneration;
+    const owner = ownerRequestSignal();
+    const scope = selectedProjectRef();
+    connectionTimer = setTimeout(() => {
+      if (
+        owner.aborted ||
+        scope !== selectedProjectRef() ||
+        generation !== connectionGeneration ||
+        connectionsUnavailable.value ||
+        connectionSearch.value.trim() ||
+        githubPersonalSetupRef.value ||
+        (activeSection.value !== "GRANTS" &&
+          (activeSection.value !== "CONNECTIONS" ||
+            connectionFilter.value === "MINE"))
+      )
+        return;
+      void loadConnections();
+    }, 3000);
+  }
   if (activeSection.value === "CATALOG") applyCatalogSnapshot();
   window.addEventListener("pagehide", suspendDirectory);
 });
@@ -2036,6 +2090,7 @@ function suspendDirectory(): void {
 }
 
 onBeforeUnmount(() => {
+  connectionOwner.removeEventListener("abort", clearConnectionDirectory);
   window.removeEventListener("pagehide", suspendDirectory);
   createLookup.value?.abort();
   detailsGeneration++;
@@ -2116,13 +2171,7 @@ onBeforeUnmount(() => {
                 (activeSection === 'GRANTS' && !grantConnectionRef))
             "
             :problem="connectionProblem"
-            :on-retry="
-              connectionCursor
-                ? undefined
-                : connectionSearch.trim()
-                  ? () => loadConnections()
-                  : reloadIntegrationWorkspace
-            "
+            :on-retry="connectionCursor ? undefined : () => loadConnections()"
           />
           <ProblemNotice
             v-if="activeSection === 'GRANTS' && grantFilterProblem"
