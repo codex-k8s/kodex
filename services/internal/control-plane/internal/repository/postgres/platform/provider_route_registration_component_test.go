@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"os"
@@ -19,6 +20,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// providerRouteReviewFixture stores synthetic evidence through the isolated operator connection.
+// providerRouteReviewFixture хранит синтетическое свидетельство через изолированное подключение оператора.
+//
+//go:embed testdata/sql/provider_route_review_fixture.sql
+var providerRouteReviewFixture string
 
 // TestProviderRouteRegistrationComponent exercises saved requests, exact replay, guarded withdrawal
 // and separation from provider-account and rollout authority on isolated PostgreSQL.
@@ -51,8 +58,8 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		Mutation: value.Mutation{IdempotencyKey: "route-registration-create"},
 		Payload:  command.ProviderRouteRegistrationInput{Document: []byte(document)},
 	}
-	if items, err := service.ListProviderRouteRegistrations(ctx, read); err != nil || len(items) != 0 {
-		t.Fatalf("new organization did not have an empty history: %d %v", len(items), err)
+	if page, err := service.ListProviderRouteRegistrations(ctx, read); err != nil || len(page.Items) != 0 {
+		t.Fatalf("new organization did not have an empty history: %d %v", len(page.Items), err)
 	}
 	if _, err := service.ListProviderRouteRegistrations(ctx, submit); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("write authority could read requests: %v", err)
@@ -108,9 +115,9 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		repeated.ProviderRouteRegistration.Version != 2 {
 		t.Fatalf("withdrawal replay did not use the committed receipt: %v", err)
 	}
-	items, err := service.ListProviderRouteRegistrations(ctx, read)
-	if err != nil || len(items) != 1 || items[0].State != "CANCELLED" {
-		t.Fatalf("cancelled proposal was not observable by its organization: %d %v", len(items), err)
+	page, err := service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || len(page.Items) != 1 || page.Items[0].State != "CANCELLED" {
+		t.Fatalf("cancelled proposal was not observable by its organization: %d %v", len(page.Items), err)
 	}
 	var requests, audits, definitions, routeEvents int
 	err = pool.QueryRow(ctx, `SELECT
@@ -215,8 +222,86 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	transition("publish", planSHA, descriptor, "PUBLISHED")
-	items, err = service.ListProviderRouteRegistrations(ctx, read)
-	if err != nil || len(items) != 2 || items[0].State != "PUBLISHED" || items[0].Ref != item.Ref {
+	page, err = service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || len(page.Items) != 2 || page.Items[0].State != "PUBLISHED" || page.Items[0].Ref != item.Ref {
 		t.Fatalf("installed route receipt did not return to the organization: %v", err)
+	}
+
+	input.Mutation.IdempotencyKey = "decision-submission"
+	input.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.ReplaceAll(document, "candidate-model-provider", "review-provider"))}
+	submission, err := service.Execute(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := submission.ProviderRouteRegistration
+	first := int64(1)
+	approval := command.Command{Kind: command.ApproveProviderRouteRegistration, Principal: owner(providerRouteRegistrationApproveOperation),
+		Mutation: value.Mutation{IdempotencyKey: "route-approval-1", ExpectedVersion: &first},
+		Payload:  command.ProviderRouteRegistrationInput{Ref: pending.Ref, PlanSHA256: planSHA}}
+	wrong = approval
+	wrong.Principal = withdraw
+	if _, err = service.Execute(ctx, wrong); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("withdrawal approved plan: %v", err)
+	}
+	if _, err = service.Execute(ctx, approval); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("approved without plan: %v", err)
+	}
+	if _, err = pool.Exec(ctx, providerRouteReviewFixture, pending.Ref, planSHA, catalogSHA, clusterUID, namespaceUID, "1 hour"); !errors.As(err, &permissionErr) || permissionErr.Code != "42501" {
+		t.Fatalf("runtime wrote evidence: %v", err)
+	}
+	for _, ttl := range []string{"-1 minute", "5 minutes"} {
+		if _, err = operator.Exec(ctx, providerRouteReviewFixture, pending.Ref, planSHA, catalogSHA, clusterUID, namespaceUID, ttl); err != nil {
+			t.Fatal(err)
+		}
+		page, err = service.ListProviderRouteRegistrations(ctx, read)
+		if err != nil || len(page.Items) == 0 || page.Items[0].Review == nil || !page.CanDecide {
+			t.Fatalf("review unavailable: %v", err)
+		}
+		review := page.Items[0].Review
+		if ttl == "-1 minute" {
+			if review.Step != "WAITING" || review.PlanSHA256 != "" || len(review.Addresses) > 0 {
+				t.Fatal("expired evidence exposed")
+			}
+			if _, err = service.Execute(ctx, approval); !errors.Is(err, errs.ErrVersionMismatch) {
+				t.Fatalf("expired plan approved: %v", err)
+			}
+		} else if review.Step != "VERIFIED" || review.PlanSHA256 != planSHA || review.Protocol != "RESPONSES" || len(review.ModelIDs) != 1 || len(review.Addresses) != 1 {
+			t.Fatal("missing route review details")
+		}
+	}
+	wrong = approval
+	wrong.Payload = command.ProviderRouteRegistrationInput{Ref: pending.Ref, PlanSHA256: catalogSHA}
+	if _, err = service.Execute(ctx, wrong); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("wrong plan approved: %v", err)
+	}
+	for range 2 {
+		confirmed, err := service.Execute(ctx, approval)
+		if err != nil || confirmed.ProviderRouteRegistration.State != "APPROVED" || confirmed.ProviderRouteRegistration.Version != 2 {
+			t.Fatalf("approval or replay failed: %v", err)
+		}
+	}
+	if _, err = service.Execute(ctx, wrong); !errors.Is(err, errs.ErrIdempotencyReuse) {
+		t.Fatalf("changed plan replayed confirmation: %v", err)
+	}
+	decline := command.Command{Kind: command.DeclineProviderRouteRegistration, Principal: owner(providerRouteRegistrationDeclineOperation),
+		Mutation: value.Mutation{IdempotencyKey: "route-decline-1", ExpectedVersion: &first},
+		Payload:  command.ProviderRouteRegistrationInput{Ref: pending.Ref, ReasonCode: "NETWORK_POLICY"}}
+	if _, err = service.Execute(ctx, decline); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("declined approved plan: %v", err)
+	}
+	input.Mutation.IdempotencyKey = "decline-submission"
+	input.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.ReplaceAll(document, "candidate-model-provider", "decline-provider"))}
+	submission, err = service.Execute(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decline.Payload = command.ProviderRouteRegistrationInput{Ref: submission.ProviderRouteRegistration.Ref, ReasonCode: "NETWORK_POLICY"}
+	denied, err := service.Execute(ctx, decline)
+	if err != nil || denied.ProviderRouteRegistration.State != "DECLINED" {
+		t.Fatalf("decline: %v", err)
+	}
+	page, err = service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || page.Items[0].Review.ReasonCode != "NETWORK_POLICY" {
+		t.Fatal("decline status not visible")
 	}
 }

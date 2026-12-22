@@ -798,8 +798,18 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.provider-route-registrations.approve",
+      "source_binding_sha256": "b97d452247b12504f236bc74c999810876ccd5834b63a68cd11882d239e3853e",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.provider-route-registrations.cancel",
       "source_binding_sha256": "878e2cd06bd99c90246cecc472fa07b76a10e794df841eea96378e00fba58769",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.provider-route-registrations.decline",
+      "source_binding_sha256": "eefc886c2a561e9ee025dfba90ae14ba35985992f7e01d5909c00646b35196d0",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

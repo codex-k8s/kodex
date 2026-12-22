@@ -96,6 +96,12 @@ export const additionalPermissionTranslations = {
     "Manage provider accounts",
     "Create and update allowed provider accounts.",
   ],
+  "provider.route.approve": [
+    "Принимать решения о маршрутах провайдеров",
+    "Одобрять проверенные планы и отклонять заявки в роли администратора установки.",
+    "Review provider routes",
+    "Approve verified plans and decline requests as an installation administrator.",
+  ],
   "provider.account.revoke": [
     "Отзывать учётные записи провайдера",
     "Прекращать использование разрешённых учётных записей провайдера.",
@@ -199,6 +205,7 @@ export const serverPermissionKeys = [
   "provider.account.manage",
   "provider.account.revoke",
   "provider.account.view",
+  "provider.route.approve",
   "run.cancel",
   "run.cancel.own",
   "run.view",

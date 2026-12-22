@@ -1,6 +1,14 @@
 package command
 
 const (
+	// ApproveProviderRouteRegistration accepts only the verified plan explicitly selected by the actor.
+	// ApproveProviderRouteRegistration принимает лишь проверенный план, явно выбранный пользователем.
+	ApproveProviderRouteRegistration Kind = "APPROVE_PROVIDER_ROUTE_REGISTRATION"
+
+	// DeclineProviderRouteRegistration closes the pending request with a non-sensitive reason code.
+	// DeclineProviderRouteRegistration закрывает ожидающую заявку с безопасной причиной отказа.
+	DeclineProviderRouteRegistration Kind = "DECLINE_PROVIDER_ROUTE_REGISTRATION"
+
 	// SubmitProviderRouteRegistration stores a canonical proposal for an installation decision.
 	// SubmitProviderRouteRegistration сохраняет каноническую заявку для решения об установке.
 	SubmitProviderRouteRegistration Kind = "SUBMIT_PROVIDER_ROUTE_REGISTRATION"
@@ -18,4 +26,6 @@ type ProviderRouteRegistrationInput struct {
 	Ref             string
 	Document        []byte
 	ExpectedVersion int64
+	PlanSHA256      string `json:",omitempty"`
+	ReasonCode      string `json:",omitempty"`
 }

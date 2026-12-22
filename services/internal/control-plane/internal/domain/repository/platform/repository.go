@@ -866,7 +866,7 @@ type Repository interface {
 	// ListProviderDefinitions возвращает страницы доступного principal каталога провайдеров и готовности,
 	// не credentials аккаунтов или результат успешной внешней проверки.
 	ListProviderDefinitions(context.Context, value.Principal, query.Filter) ([]entity.ProviderDefinition, string, error)
-	ListProviderRouteRegistrations(context.Context, value.Principal) ([]entity.ProviderRouteRegistration, error)
+	ListProviderRouteRegistrations(context.Context, value.Principal) (entity.ProviderRoutePage, error)
 	// ListModelCapabilities resolves the model catalog for exact provider-definition/account selectors and
 	// filter, preserving catalog revision/digest/status rather than inventing supported models.
 	// ListModelCapabilities разрешает каталог моделей точных провайдера, аккаунта и фильтра, сохраняя

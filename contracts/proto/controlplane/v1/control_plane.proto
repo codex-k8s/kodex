@@ -262,6 +262,8 @@ service PlatformCommandService {
   rpc CreateProviderAccount(CreateProviderAccountRequest) returns (CreateProviderAccountResponse);
   rpc SubmitProviderRouteRegistration(SubmitProviderRouteRegistrationRequest) returns (SubmitProviderRouteRegistrationResponse);
   rpc CancelProviderRouteRegistration(CancelProviderRouteRegistrationRequest) returns (CancelProviderRouteRegistrationResponse);
+  rpc ApproveProviderRouteRegistration(ApproveProviderRouteRegistrationRequest) returns (ApproveProviderRouteRegistrationResponse);
+  rpc DeclineProviderRouteRegistration(DeclineProviderRouteRegistrationRequest) returns (DeclineProviderRouteRegistrationResponse);
   rpc CreateProviderModelOffer(CreateProviderModelOfferRequest) returns (CreateProviderModelOfferResponse);
   rpc UpdateProviderModelOffer(UpdateProviderModelOfferRequest) returns (UpdateProviderModelOfferResponse);
   rpc StartProviderAccountDeviceAuthorization(StartProviderAccountDeviceAuthorizationRequest) returns (StartProviderAccountDeviceAuthorizationResponse);
@@ -11168,12 +11170,25 @@ message ProviderRouteRegistration {
   google.protobuf.Timestamp submitted_at = 7;
   google.protobuf.Timestamp updated_at = 8;
   string problem_code = 9;
+  ProviderRouteReview review = 10;
+}
+
+message ProviderRouteReview {
+  string step = 1;
+  string base_url = 2;
+  string protocol = 3;
+  repeated string model_ids = 4;
+  repeated string addresses = 5;
+  string plan_sha256 = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  string reason_code = 8;
 }
 
 message ListProviderRouteRegistrationsRequest {}
 
 message ListProviderRouteRegistrationsResponse {
   repeated ProviderRouteRegistration items = 1;
+  bool can_decide = 2;
 }
 
 message SubmitProviderRouteRegistrationRequest {
@@ -11193,6 +11208,26 @@ message CancelProviderRouteRegistrationRequest {
 }
 
 message CancelProviderRouteRegistrationResponse {
+  ProviderRouteRegistration registration = 1;
+}
+
+message ApproveProviderRouteRegistrationRequest {
+  MutationContext mutation = 1;
+  string ref = 2;
+  string plan_sha256 = 3;
+}
+
+message ApproveProviderRouteRegistrationResponse {
+  ProviderRouteRegistration registration = 1;
+}
+
+message DeclineProviderRouteRegistrationRequest {
+  MutationContext mutation = 1;
+  string ref = 2;
+  string reason_code = 3;
+}
+
+message DeclineProviderRouteRegistrationResponse {
   ProviderRouteRegistration registration = 1;
 }
 

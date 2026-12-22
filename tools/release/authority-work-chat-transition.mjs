@@ -12,6 +12,8 @@ export const runtimeWebReadAuthorityTransition = 'RUNTIME_WEB_READ_123_124';
 export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGISTRATION_124_125';
 
 export const searchServicesAuthorityTransition = 'SEARCH_SERVICES_125_126';
+export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
+const decisionOperations = new Set(['platform.command.provider-route-registrations.approve', 'platform.command.provider-route-registrations.decline']);
 const searchOperations = new Set(['platform.command.search-services.set', 'platform.query.search-services.list']);
 
 const catalogPath = '../../deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json';
@@ -36,13 +38,15 @@ const catalogSources = {
   123: {sha256:'5a4153a0aa1dbb454f96210314a3935bc7c85b31a038843059c7eaad9bc47a94'},
   124: {sha256:'3e68d1a02d254a55399664953250b7f4dcb186126e5b1988a6929f406df8e590', path:'./fixtures/authority-policy-revision124.json'},
   125: {sha256:'a421805ceb4840757f8275be4e3f429ee8dde827100943bb4816f2e4267c57d8'},
-  126: {sha256:'1399c11ce1b07bbefcdf0942807792d276b51a0542cd785f199d551dcc001520', path:catalogPath},
+  126: {sha256:'1399c11ce1b07bbefcdf0942807792d276b51a0542cd785f199d551dcc001520'},
+  127: {sha256:'cdb16845d3da14d4f3535ff76d258554cad399ad760641089fb704b86ceecc15', path:catalogPath},
 };
 const transitions = {
   [workChatAuthorityTransition]: {predecessor:110, desired:121},
   [runtimeInspectionAuthorityTransition]: {predecessor:121, desired:123},
   [runtimeWebReadAuthorityTransition]: {predecessor:123, desired:124},
   [providerRouteRegistrationAuthorityTransition]: {predecessor:124, desired:125},
+  [routeDecisionAuthorityTransition]: {predecessor:126, desired:127},
   [searchServicesAuthorityTransition]: {predecessor:125, desired:126},
 };
 
@@ -80,6 +84,8 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeInspectionAuthorityTransition).raw,121,runtimeInspectionOperations);
   }else if(revision===123){
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeWebReadAuthorityTransition).raw,123,new Set([runtimeWebReadOperation]));
+  }else if(revision===126){
+    raw=stripPolicyOperations(workChatPolicySource('desired',routeDecisionAuthorityTransition).raw,126,decisionOperations);
   }else if(revision===125){
     raw=stripPolicyOperations(workChatPolicySource('desired',searchServicesAuthorityTransition).raw,125,searchOperations);
   }else{

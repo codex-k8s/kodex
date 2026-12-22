@@ -2464,6 +2464,18 @@ export type ProviderRouteRegistration = {
     submittedAt: string;
     updatedAt: string;
     problemCode?: 'DECLINED_BY_OPERATOR' | 'CATALOG_CHANGED' | 'DEPLOYMENT_STATE_UNKNOWN' | 'TLS_PROOF_FAILED';
+    review?: ProviderRouteReview;
+};
+
+export type ProviderRouteReview = {
+    step: 'WAITING' | 'CHECKING' | 'VERIFIED' | 'CHECK_FAILED' | 'APPROVED' | 'CATALOG' | 'EGRESS' | 'BROKER' | 'CONTROL_PLANE' | 'VERIFYING' | 'PUBLISHED' | 'RECOVERY_REQUIRED' | 'DECLINED' | 'CANCELLED';
+    baseUrl?: string;
+    protocol?: string;
+    modelIds?: Array<string>;
+    addresses?: Array<string>;
+    planSha256?: string;
+    expiresAt?: string;
+    reasonCode?: 'NETWORK_POLICY' | 'UNSUPPORTED_MODELS' | 'DUPLICATE_ROUTE' | 'BUSINESS_POLICY' | 'DNS_FAILED' | 'TLS_FAILED' | 'ADDRESS_DENIED' | 'CATALOG_CONFLICT' | 'TARGET_CHANGED' | 'COMPONENT_UNAVAILABLE';
 };
 
 export type SubmitProviderRouteRegistration = {
@@ -9096,6 +9108,7 @@ export type ListProviderRouteRegistrationsResponses = {
      * Недавние заявки организации, доступные управляющему подключениями
      */
     200: {
+        canDecide?: boolean;
         items: Array<ProviderRouteRegistration>;
     };
 };
@@ -9162,6 +9175,74 @@ export type CancelProviderRouteRegistrationResponses = {
 };
 
 export type CancelProviderRouteRegistrationResponse = CancelProviderRouteRegistrationResponses[keyof CancelProviderRouteRegistrationResponses];
+
+export type ApproveProviderRouteRegistrationData = {
+    body: {
+        planSha256: string;
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        registrationRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-route-registrations/{registrationRef}/approve';
+};
+
+export type ApproveProviderRouteRegistrationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ApproveProviderRouteRegistrationError = ApproveProviderRouteRegistrationErrors[keyof ApproveProviderRouteRegistrationErrors];
+
+export type ApproveProviderRouteRegistrationResponses = {
+    /**
+     * Одобрена проверенная редакция заявки
+     */
+    200: ProviderRouteRegistrationReceipt;
+};
+
+export type ApproveProviderRouteRegistrationResponse = ApproveProviderRouteRegistrationResponses[keyof ApproveProviderRouteRegistrationResponses];
+
+export type DeclineProviderRouteRegistrationData = {
+    body: {
+        reasonCode: 'NETWORK_POLICY' | 'UNSUPPORTED_MODELS' | 'DUPLICATE_ROUTE' | 'BUSINESS_POLICY';
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        registrationRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-route-registrations/{registrationRef}/decline';
+};
+
+export type DeclineProviderRouteRegistrationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type DeclineProviderRouteRegistrationError = DeclineProviderRouteRegistrationErrors[keyof DeclineProviderRouteRegistrationErrors];
+
+export type DeclineProviderRouteRegistrationResponses = {
+    /**
+     * Заявка отклонена с указанием причины
+     */
+    200: ProviderRouteRegistrationReceipt;
+};
+
+export type DeclineProviderRouteRegistrationResponse = DeclineProviderRouteRegistrationResponses[keyof DeclineProviderRouteRegistrationResponses];
 
 export type ListModelDiscoveryData = {
     body?: never;

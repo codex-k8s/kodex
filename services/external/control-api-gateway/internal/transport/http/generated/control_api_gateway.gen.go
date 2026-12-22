@@ -8347,6 +8347,102 @@ func (e ProviderRouteRegistrationState) Valid() bool {
 	}
 }
 
+// Defines values for ProviderRouteReviewReasonCode.
+const (
+	ProviderRouteReviewReasonCodeADDRESSDENIED        ProviderRouteReviewReasonCode = "ADDRESS_DENIED"
+	ProviderRouteReviewReasonCodeBUSINESSPOLICY       ProviderRouteReviewReasonCode = "BUSINESS_POLICY"
+	ProviderRouteReviewReasonCodeCATALOGCONFLICT      ProviderRouteReviewReasonCode = "CATALOG_CONFLICT"
+	ProviderRouteReviewReasonCodeCOMPONENTUNAVAILABLE ProviderRouteReviewReasonCode = "COMPONENT_UNAVAILABLE"
+	ProviderRouteReviewReasonCodeDNSFAILED            ProviderRouteReviewReasonCode = "DNS_FAILED"
+	ProviderRouteReviewReasonCodeDUPLICATEROUTE       ProviderRouteReviewReasonCode = "DUPLICATE_ROUTE"
+	ProviderRouteReviewReasonCodeNETWORKPOLICY        ProviderRouteReviewReasonCode = "NETWORK_POLICY"
+	ProviderRouteReviewReasonCodeTARGETCHANGED        ProviderRouteReviewReasonCode = "TARGET_CHANGED"
+	ProviderRouteReviewReasonCodeTLSFAILED            ProviderRouteReviewReasonCode = "TLS_FAILED"
+	ProviderRouteReviewReasonCodeUNSUPPORTEDMODELS    ProviderRouteReviewReasonCode = "UNSUPPORTED_MODELS"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRouteReviewReasonCode enum.
+func (e ProviderRouteReviewReasonCode) Valid() bool {
+	switch e {
+	case ProviderRouteReviewReasonCodeADDRESSDENIED:
+		return true
+	case ProviderRouteReviewReasonCodeBUSINESSPOLICY:
+		return true
+	case ProviderRouteReviewReasonCodeCATALOGCONFLICT:
+		return true
+	case ProviderRouteReviewReasonCodeCOMPONENTUNAVAILABLE:
+		return true
+	case ProviderRouteReviewReasonCodeDNSFAILED:
+		return true
+	case ProviderRouteReviewReasonCodeDUPLICATEROUTE:
+		return true
+	case ProviderRouteReviewReasonCodeNETWORKPOLICY:
+		return true
+	case ProviderRouteReviewReasonCodeTARGETCHANGED:
+		return true
+	case ProviderRouteReviewReasonCodeTLSFAILED:
+		return true
+	case ProviderRouteReviewReasonCodeUNSUPPORTEDMODELS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProviderRouteReviewStep.
+const (
+	ProviderRouteReviewStepAPPROVED         ProviderRouteReviewStep = "APPROVED"
+	ProviderRouteReviewStepBROKER           ProviderRouteReviewStep = "BROKER"
+	ProviderRouteReviewStepCANCELLED        ProviderRouteReviewStep = "CANCELLED"
+	ProviderRouteReviewStepCATALOG          ProviderRouteReviewStep = "CATALOG"
+	ProviderRouteReviewStepCHECKFAILED      ProviderRouteReviewStep = "CHECK_FAILED"
+	ProviderRouteReviewStepCHECKING         ProviderRouteReviewStep = "CHECKING"
+	ProviderRouteReviewStepCONTROLPLANE     ProviderRouteReviewStep = "CONTROL_PLANE"
+	ProviderRouteReviewStepDECLINED         ProviderRouteReviewStep = "DECLINED"
+	ProviderRouteReviewStepEGRESS           ProviderRouteReviewStep = "EGRESS"
+	ProviderRouteReviewStepPUBLISHED        ProviderRouteReviewStep = "PUBLISHED"
+	ProviderRouteReviewStepRECOVERYREQUIRED ProviderRouteReviewStep = "RECOVERY_REQUIRED"
+	ProviderRouteReviewStepVERIFIED         ProviderRouteReviewStep = "VERIFIED"
+	ProviderRouteReviewStepVERIFYING        ProviderRouteReviewStep = "VERIFYING"
+	ProviderRouteReviewStepWAITING          ProviderRouteReviewStep = "WAITING"
+)
+
+// Valid indicates whether the value is a known member of the ProviderRouteReviewStep enum.
+func (e ProviderRouteReviewStep) Valid() bool {
+	switch e {
+	case ProviderRouteReviewStepAPPROVED:
+		return true
+	case ProviderRouteReviewStepBROKER:
+		return true
+	case ProviderRouteReviewStepCANCELLED:
+		return true
+	case ProviderRouteReviewStepCATALOG:
+		return true
+	case ProviderRouteReviewStepCHECKFAILED:
+		return true
+	case ProviderRouteReviewStepCHECKING:
+		return true
+	case ProviderRouteReviewStepCONTROLPLANE:
+		return true
+	case ProviderRouteReviewStepDECLINED:
+		return true
+	case ProviderRouteReviewStepEGRESS:
+		return true
+	case ProviderRouteReviewStepPUBLISHED:
+		return true
+	case ProviderRouteReviewStepRECOVERYREQUIRED:
+		return true
+	case ProviderRouteReviewStepVERIFIED:
+		return true
+	case ProviderRouteReviewStepVERIFYING:
+		return true
+	case ProviderRouteReviewStepWAITING:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProviderUsageDimensionReason.
 const (
 	ProviderUsageDimensionReasonACCOUNTDISABLED              ProviderUsageDimensionReason = "ACCOUNT_DISABLED"
@@ -14341,6 +14437,30 @@ func (e GetProviderAccountParamsUsagePurpose) Valid() bool {
 	}
 }
 
+// Defines values for DeclineProviderRouteRegistrationJSONBodyReasonCode.
+const (
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeBUSINESSPOLICY    DeclineProviderRouteRegistrationJSONBodyReasonCode = "BUSINESS_POLICY"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeDUPLICATEROUTE    DeclineProviderRouteRegistrationJSONBodyReasonCode = "DUPLICATE_ROUTE"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeNETWORKPOLICY     DeclineProviderRouteRegistrationJSONBodyReasonCode = "NETWORK_POLICY"
+	DeclineProviderRouteRegistrationJSONBodyReasonCodeUNSUPPORTEDMODELS DeclineProviderRouteRegistrationJSONBodyReasonCode = "UNSUPPORTED_MODELS"
+)
+
+// Valid indicates whether the value is a known member of the DeclineProviderRouteRegistrationJSONBodyReasonCode enum.
+func (e DeclineProviderRouteRegistrationJSONBodyReasonCode) Valid() bool {
+	switch e {
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeBUSINESSPOLICY:
+		return true
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeDUPLICATEROUTE:
+		return true
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeNETWORKPOLICY:
+		return true
+	case DeclineProviderRouteRegistrationJSONBodyReasonCodeUNSUPPORTEDMODELS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListRunsParamsTargetType.
 const (
 	ListRunsParamsTargetTypeAGENT    ListRunsParamsTargetType = "AGENT"
@@ -14427,16 +14547,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	DELETED SearchVFSParamsLifecycleState = "DELETED"
+	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case ACTIVE:
+	case SearchVFSParamsLifecycleStateACTIVE:
 		return true
-	case DELETED:
+	case SearchVFSParamsLifecycleStateDELETED:
 		return true
 	default:
 		return false
@@ -19616,6 +19736,7 @@ type ProviderRouteRegistration struct {
 	ProviderId         string                                `json:"providerId"`
 	Ref                string                                `json:"ref"`
 	RegistrationSha256 string                                `json:"registrationSha256"`
+	Review             *ProviderRouteReview                  `json:"review,omitempty"`
 	State              ProviderRouteRegistrationState        `json:"state"`
 	SubmittedAt        time.Time                             `json:"submittedAt"`
 	UpdatedAt          time.Time                             `json:"updatedAt"`
@@ -19632,6 +19753,24 @@ type ProviderRouteRegistrationState string
 type ProviderRouteRegistrationReceipt struct {
 	Registration ProviderRouteRegistration `json:"registration"`
 }
+
+// ProviderRouteReview defines model for ProviderRouteReview.
+type ProviderRouteReview struct {
+	Addresses  *[]string                      `json:"addresses,omitempty"`
+	BaseUrl    *string                        `json:"baseUrl,omitempty"`
+	ExpiresAt  *time.Time                     `json:"expiresAt,omitempty"`
+	ModelIds   *[]string                      `json:"modelIds,omitempty"`
+	PlanSha256 *string                        `json:"planSha256,omitempty"`
+	Protocol   *string                        `json:"protocol,omitempty"`
+	ReasonCode *ProviderRouteReviewReasonCode `json:"reasonCode,omitempty"`
+	Step       ProviderRouteReviewStep        `json:"step"`
+}
+
+// ProviderRouteReviewReasonCode defines model for ProviderRouteReview.ReasonCode.
+type ProviderRouteReviewReasonCode string
+
+// ProviderRouteReviewStep defines model for ProviderRouteReview.Step.
+type ProviderRouteReviewStep string
 
 // ProviderUsageDimension defines model for ProviderUsageDimension.
 type ProviderUsageDimension struct {
@@ -25157,12 +25296,39 @@ type SubmitProviderRouteRegistrationParams struct {
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
 
+// ApproveProviderRouteRegistrationJSONBody defines parameters for ApproveProviderRouteRegistration.
+type ApproveProviderRouteRegistrationJSONBody struct {
+	PlanSha256 string `json:"planSha256"`
+}
+
+// ApproveProviderRouteRegistrationParams defines parameters for ApproveProviderRouteRegistration.
+type ApproveProviderRouteRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
 // CancelProviderRouteRegistrationParams defines parameters for CancelProviderRouteRegistration.
 type CancelProviderRouteRegistrationParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	IfMatch        IfMatch        `json:"If-Match"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
+
+// DeclineProviderRouteRegistrationJSONBody defines parameters for DeclineProviderRouteRegistration.
+type DeclineProviderRouteRegistrationJSONBody struct {
+	ReasonCode DeclineProviderRouteRegistrationJSONBodyReasonCode `json:"reasonCode"`
+}
+
+// DeclineProviderRouteRegistrationParams defines parameters for DeclineProviderRouteRegistration.
+type DeclineProviderRouteRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	IfMatch        IfMatch        `json:"If-Match"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// DeclineProviderRouteRegistrationJSONBodyReasonCode defines parameters for DeclineProviderRouteRegistration.
+type DeclineProviderRouteRegistrationJSONBodyReasonCode string
 
 // GetRevisionImpactPlanParams defines parameters for GetRevisionImpactPlan.
 type GetRevisionImpactPlanParams struct {
@@ -26297,6 +26463,12 @@ type VerifyProviderAccountAuthorizationJSONRequestBody VerifyProviderAccountAuth
 
 // SubmitProviderRouteRegistrationJSONRequestBody defines body for SubmitProviderRouteRegistration for application/json ContentType.
 type SubmitProviderRouteRegistrationJSONRequestBody = SubmitProviderRouteRegistration
+
+// ApproveProviderRouteRegistrationJSONRequestBody defines body for ApproveProviderRouteRegistration for application/json ContentType.
+type ApproveProviderRouteRegistrationJSONRequestBody ApproveProviderRouteRegistrationJSONBody
+
+// DeclineProviderRouteRegistrationJSONRequestBody defines body for DeclineProviderRouteRegistration for application/json ContentType.
+type DeclineProviderRouteRegistrationJSONRequestBody DeclineProviderRouteRegistrationJSONBody
 
 // CopyRoleImageConfigurationJSONRequestBody defines body for CopyRoleImageConfiguration for application/json ContentType.
 type CopyRoleImageConfigurationJSONRequestBody = RoleImageConfigurationCopyInput
@@ -28894,8 +29066,14 @@ type ServerInterface interface {
 	// (POST /api/v1/provider-route-registrations)
 	SubmitProviderRouteRegistration(w http.ResponseWriter, r *http.Request, params SubmitProviderRouteRegistrationParams)
 
+	// (POST /api/v1/provider-route-registrations/{registrationRef}/approve)
+	ApproveProviderRouteRegistration(w http.ResponseWriter, r *http.Request, registrationRef string, params ApproveProviderRouteRegistrationParams)
+
 	// (POST /api/v1/provider-route-registrations/{registrationRef}/cancel)
 	CancelProviderRouteRegistration(w http.ResponseWriter, r *http.Request, registrationRef string, params CancelProviderRouteRegistrationParams)
+
+	// (POST /api/v1/provider-route-registrations/{registrationRef}/decline)
+	DeclineProviderRouteRegistration(w http.ResponseWriter, r *http.Request, registrationRef string, params DeclineProviderRouteRegistrationParams)
 
 	// (GET /api/v1/revision-impact-plans/{planRef})
 	GetRevisionImpactPlan(w http.ResponseWriter, r *http.Request, planRef OpaqueRef, params GetRevisionImpactPlanParams)
@@ -55953,6 +56131,112 @@ func (siw *ServerInterfaceWrapper) SubmitProviderRouteRegistration(w http.Respon
 	handler.ServeHTTP(w, r)
 }
 
+// ApproveProviderRouteRegistration operation middleware
+func (siw *ServerInterfaceWrapper) ApproveProviderRouteRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "registrationRef" -------------
+	var registrationRef string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "registrationRef", r.PathValue("registrationRef"), &registrationRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "registrationRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveProviderRouteRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveProviderRouteRegistration(w, r, registrationRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CancelProviderRouteRegistration operation middleware
 func (siw *ServerInterfaceWrapper) CancelProviderRouteRegistration(w http.ResponseWriter, r *http.Request) {
 
@@ -56050,6 +56334,112 @@ func (siw *ServerInterfaceWrapper) CancelProviderRouteRegistration(w http.Respon
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelProviderRouteRegistration(w, r, registrationRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineProviderRouteRegistration operation middleware
+func (siw *ServerInterfaceWrapper) DeclineProviderRouteRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "registrationRef" -------------
+	var registrationRef string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "registrationRef", r.PathValue("registrationRef"), &registrationRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "registrationRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeclineProviderRouteRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineProviderRouteRegistration(w, r, registrationRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -65872,7 +66262,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/provider-definitions", wrapper.ListProviderDefinitions)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/provider-route-registrations", wrapper.ListProviderRouteRegistrations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-route-registrations", wrapper.SubmitProviderRouteRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-route-registrations/{registrationRef}/approve", wrapper.ApproveProviderRouteRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-route-registrations/{registrationRef}/cancel", wrapper.CancelProviderRouteRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/provider-route-registrations/{registrationRef}/decline", wrapper.DeclineProviderRouteRegistration)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/revision-impact-plans/{planRef}", wrapper.GetRevisionImpactPlan)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/role-environments", wrapper.ListRoleEnvironments)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/role-image-configurations/copies", wrapper.CopyRoleImageConfiguration)

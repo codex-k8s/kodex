@@ -1521,6 +1521,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
+                  canDecide: { type: boolean }
                   items:
                     type: array
                     maxItems: 100
@@ -1559,6 +1560,64 @@ paths:
       responses:
         "200":
           description: Отозвана указанная редакция ожидающей заявки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-route-registrations/{registrationRef}/approve:
+    post:
+      tags: [Agents]
+      operationId: approveProviderRouteRegistration
+      parameters:
+        - name: registrationRef
+          in: path
+          required: true
+          schema: { type: string, pattern: "^preg_[A-Za-z0-9_-]{24}$" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [planSha256]
+              properties:
+                planSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200":
+          description: Одобрена проверенная редакция заявки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-route-registrations/{registrationRef}/decline:
+    post:
+      tags: [Agents]
+      operationId: declineProviderRouteRegistration
+      parameters:
+        - name: registrationRef
+          in: path
+          required: true
+          schema: { type: string, pattern: "^preg_[A-Za-z0-9_-]{24}$" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reasonCode]
+              properties:
+                reasonCode: { type: string, enum: [NETWORK_POLICY, UNSUPPORTED_MODELS, DUPLICATE_ROUTE, BUSINESS_POLICY] }
+      responses:
+        "200":
+          description: Заявка отклонена с указанием причины
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
@@ -16483,6 +16542,24 @@ components:
         problemCode:
           type: string
           enum: [DECLINED_BY_OPERATOR, CATALOG_CHANGED, DEPLOYMENT_STATE_UNKNOWN, TLS_PROOF_FAILED]
+        review: { $ref: "#/components/schemas/ProviderRouteReview" }
+    ProviderRouteReview:
+      type: object
+      required: [step]
+      properties:
+        step: { type: string, enum: [WAITING, CHECKING, VERIFIED, CHECK_FAILED, APPROVED, CATALOG, EGRESS, BROKER, CONTROL_PLANE, VERIFYING, PUBLISHED, RECOVERY_REQUIRED, DECLINED, CANCELLED] }
+        baseUrl: { type: string, maxLength: 2048 }
+        protocol: { type: string, maxLength: 64 }
+        modelIds:
+          type: array
+          items: { type: string, maxLength: 128 }
+        addresses:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 49 }
+        planSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        expiresAt: { type: string, format: date-time }
+        reasonCode: { type: string, enum: [NETWORK_POLICY, UNSUPPORTED_MODELS, DUPLICATE_ROUTE, BUSINESS_POLICY, DNS_FAILED, TLS_FAILED, ADDRESS_DENIED, CATALOG_CONFLICT, TARGET_CHANGED, COMPONENT_UNAVAILABLE] }
     SubmitProviderRouteRegistration:
       type: object
       additionalProperties: false

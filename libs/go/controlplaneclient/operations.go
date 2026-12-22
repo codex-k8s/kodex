@@ -84,6 +84,14 @@ const ListProviderRouteRegistrationsOperation = "platform.query.provider-route-r
 // SubmitProviderRouteRegistrationOperation подаёт проект маршрута для принятия установочного решения.
 const SubmitProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.submit"
 
+// ApproveProviderRouteRegistrationOperation confirms only a versioned operator-verified installation plan.
+// ApproveProviderRouteRegistrationOperation подтверждает только версионный план, проверенный установщиком.
+const ApproveProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.approve"
+
+// DeclineProviderRouteRegistrationOperation rejects a pending version without granting any network access.
+// DeclineProviderRouteRegistrationOperation отклоняет ожидающую редакцию без изменения сетевого доступа.
+const DeclineProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.decline"
+
 // CancelProviderRouteRegistrationOperation withdraws a still pending version of a route request.
 // CancelProviderRouteRegistrationOperation отзывает ожидающую редакцию заявки на маршрут.
 const CancelProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.cancel"
@@ -178,6 +186,8 @@ func ControlAPIGatewayOperations() map[string]string {
 		ListProviderRouteRegistrationsOperation:                   controlplanev1.PlatformQueryService_ListProviderRouteRegistrations_FullMethodName,
 		SubmitProviderRouteRegistrationOperation:                  controlplanev1.PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName,
 		CancelProviderRouteRegistrationOperation:                  controlplanev1.PlatformCommandService_CancelProviderRouteRegistration_FullMethodName,
+		ApproveProviderRouteRegistrationOperation:                 controlplanev1.PlatformCommandService_ApproveProviderRouteRegistration_FullMethodName,
+		DeclineProviderRouteRegistrationOperation:                 controlplanev1.PlatformCommandService_DeclineProviderRouteRegistration_FullMethodName,
 		ListWorkMessagesOperation:                                 controlplanev1.PlatformQueryService_ListWorkMessages_FullMethodName,
 		SendWorkMessageOperation:                                  controlplanev1.PlatformCommandService_SendWorkMessage_FullMethodName,
 		CancelWorkMessageOperation:                                controlplanev1.PlatformCommandService_CancelWorkMessage_FullMethodName,
