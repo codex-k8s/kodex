@@ -270,6 +270,14 @@ PROVIDER_CREDENTIAL_REFRESH_COMMITTED:
   other: Обновлённые учётные данные модели применены
 INSTALLATION_MAINTENANCE:
   other: Новые запуски приостановлены на время обслуживания
+INSTALLATION_AVAILABILITY_REQUESTED:
+  other: Принят план готовности служб
+INSTALLATION_AVAILABILITY_APPLYING:
+  other: Выполняется план готовности служб
+INSTALLATION_AVAILABILITY_SUCCEEDED:
+  other: Готовность служб подтверждена
+INSTALLATION_AVAILABILITY_FAILED:
+  other: Подготовка служб остановлена
 INSTALLATION_BACKUP_REQUESTED:
   other: "Копия базы. Заявка принята"
 INSTALLATION_BACKUP_CREATING:

@@ -270,6 +270,14 @@ PROVIDER_CREDENTIAL_REFRESH_COMMITTED:
   other: Refreshed model credentials activated
 INSTALLATION_MAINTENANCE:
   other: New runs are paused during maintenance
+INSTALLATION_AVAILABILITY_REQUESTED:
+  other: Service readiness plan accepted
+INSTALLATION_AVAILABILITY_APPLYING:
+  other: Applying service readiness plan
+INSTALLATION_AVAILABILITY_SUCCEEDED:
+  other: Service readiness verified
+INSTALLATION_AVAILABILITY_FAILED:
+  other: Service preparation stopped
 INSTALLATION_BACKUP_REQUESTED:
   other: "Database backup. Requested"
 INSTALLATION_BACKUP_CREATING:
