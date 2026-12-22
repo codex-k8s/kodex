@@ -1,14 +1,16 @@
 -- name: catalog_artifacts_count :one
 SELECT count(*)
 FROM control_plane.artifacts ar
-LEFT JOIN control_plane.projects p ON p.id=ar.project_id
-LEFT JOIN control_plane.runs r ON r.id=ar.run_id
-LEFT JOIN control_plane.sessions s ON s.id=r.session_id
-LEFT JOIN control_plane.run_nodes n ON n.id=ar.node_id
 WHERE ar.organization_id=@organization_id::uuid
   AND control_plane.kubernetes_capture_artifact_visible(ar.organization_id,@actor_id::uuid,ar.id)
-  AND (@project_ref='' OR p.ref=@project_ref)
-  AND (@run_ref='' OR r.ref=@run_ref)
+  -- Сверяем уникальные ссылки один раз, чтобы отфильтровать чужие запуски
+  -- до дорогой проверки доступа к каждому оставшемуся файлу.
+  AND (@project_ref='' OR ar.project_id=(
+      SELECT project.id FROM control_plane.projects project
+      WHERE project.organization_id=@organization_id::uuid AND project.ref=@project_ref))
+  AND (@run_ref='' OR ar.run_id=(
+      SELECT run.id FROM control_plane.runs run
+      WHERE run.organization_id=@organization_id::uuid AND run.ref=@run_ref))
   AND (@query='' OR strpos(lower(ar.file_name),lower(@query)) > 0)
   AND ar.lifecycle_state=@lifecycle_state
   AND (@scan_state='' OR ar.scan_state=@scan_state)

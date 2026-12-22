@@ -338,7 +338,9 @@ func TestCompletionReceiptComponent(t *testing.T) {
 				}
 			})
 		}
-		next := execute(command.LaunchRun, "folder-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Опубликовать две части.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+		// Проверяем выдачу и отзыв доступа на общем результате поручения помощника.
+		// Результат личного диалога остаётся закрытым даже с отдельным доступом к файлу.
+		next := execute(command.LaunchRun, "folder-launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Source: "SYSTEM_ASSISTANT", Task: "Опубликовать две части.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 		rows := execute(command.ClaimExecution, "folder-claim", nil, command.LeaseInput{WorkloadInstance: "completion-folder-fixture", Limit: 1}).RuntimeItems
 		if len(rows) != 1 || stringMap(rows[0], "runRef") != next.Ref {
 			t.Fatal("missing second claim")
@@ -407,6 +409,21 @@ func TestCompletionReceiptComponent(t *testing.T) {
 		leaves, total, _, err := service.SearchVFS(ctx, owner, tree)
 		if err != nil || total != 2 || len(leaves) != 2 || leaves[0].EntityRef == leaves[1].EntityRef || leaves[0].Name != leaves[1].Name || leaves[0].ParentPath == leaves[1].ParentPath || leaves[0].Digest == leaves[1].Digest {
 			t.Fatalf("sibling leaves collapsed: %v %v", leaves, err)
+		}
+		resolved, err := repository.ResolvePrincipal(ctx, reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previewAuthorityGrant(t, ctx, service, owner, "private-file-reader", resolved.ActorID,
+			[]string{"artifact.view", "artifact.download"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: document.Ref, ProjectRef: project.Ref})
+		if _, err := service.GetArtifact(ctx, reader, document.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("private chat result unexpectedly readable by explicit artifact grant: %v", err)
+		}
+		if files, count, cursor, err := service.ListArtifacts(ctx, reader, query.Filter{ProjectRef: project.Ref, ResourceRef: run.Ref}); err != nil || count != 0 || len(files) != 0 || cursor != "" {
+			t.Fatalf("private result list or count disclosed: entries=%d count=%d err=%v", len(files), count, err)
+		}
+		if _, err := service.DownloadArtifactRevision(ctx, reader, document.Ref, document.CurrentRevisionRef, "DOWNLOAD"); !errors.Is(err, errs.ErrNotFound) && !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("private result download not denied: %v", err)
 		}
 		checkResultFolderVisibility(t, ctx, repository, service, owner, reader, tree, leaves)
 	})
