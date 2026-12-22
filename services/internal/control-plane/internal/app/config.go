@@ -94,6 +94,7 @@ type Config struct {
 	SSHIdentityUploadTLSServerName  string        `env:"CONTROL_PLANE_SSH_IDENTITY_UPLOAD_TLS_SERVER_NAME"`
 	RuntimeSecretNamespace          string        `env:"CONTROL_PLANE_RUNTIME_SECRET_NAMESPACE"`
 	RuntimeSecretStagingNamespace   string        `env:"CONTROL_PLANE_RUNTIME_SECRET_STAGING_NAMESPACE"`
+	MaintenanceChannelEnabled       bool          `env:"CONTROL_PLANE_MAINTENANCE_CHANNEL_ENABLED"`
 	KubernetesAPITimeout            time.Duration `env:"CONTROL_PLANE_KUBERNETES_API_TIMEOUT"`
 	SecretBrokerTarget              string        `env:"CONTROL_PLANE_SECRET_BROKER_TARGET"`
 	SecretBrokerTLSServerName       string        `env:"CONTROL_PLANE_SECRET_BROKER_TLS_SERVER_NAME"`

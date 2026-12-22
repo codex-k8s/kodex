@@ -73,10 +73,11 @@ type Administration struct {
 // MaintenanceState contains the versioned installation admission and the queue snapshot before and after the pause.
 // MaintenanceState содержит версию допуска установки и снимок очереди до и после приостановки.
 type MaintenanceState struct {
-	Enabled                bool
-	Version                int64
-	ChangedAt              time.Time
-	ActiveRuns, QueuedRuns int64
+	Enabled                          bool
+	Version                          int64
+	ChangedAt                        time.Time
+	ActiveRuns, QueuedRuns           int64
+	ChannelState, ChannelFingerprint string
 }
 
 // ReleaseUpdate contains the safe, installation-level observation available to organization administrators.

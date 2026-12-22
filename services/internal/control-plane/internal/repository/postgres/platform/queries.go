@@ -3284,6 +3284,15 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 			return platformrepo.Administration{}, err
 		}
 		result.FileLimits = &limits
+		if repository.maintenanceChannel != nil {
+			result.Maintenance, err = repository.observeChannel(ctx, scope, result.Maintenance)
+			if err != nil {
+				return platformrepo.Administration{}, err
+			}
+			if result.Maintenance == nil {
+				return platformrepo.Administration{}, errs.ErrForbidden
+			}
+		}
 		if repository.clamavSettings != nil {
 			settings, _ := repository.clamavSettings.Get(ctx)
 			result.ArtifactScanning = &settings

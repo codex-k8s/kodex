@@ -10970,6 +10970,9 @@ message MaintenanceState {
   // Снимок активных и ожидающих запусков доступен до и после приостановки допуска.
   optional int64 active_runs = 4;
   optional int64 queued_runs = 5;
+  // Метка канала сверяет путь до службы и не даёт прав на команды.
+  optional string channel_state = 6;
+  optional string channel_fingerprint = 7;
 }
 
 // ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.

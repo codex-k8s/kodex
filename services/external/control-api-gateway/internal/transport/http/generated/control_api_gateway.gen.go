@@ -4747,6 +4747,30 @@ func (e LogicalWorkRunState) Valid() bool {
 	}
 }
 
+// Defines values for MaintenanceStateChannelState.
+const (
+	MaintenanceStateChannelStateIDLE          MaintenanceStateChannelState = "IDLE"
+	MaintenanceStateChannelStatePREPARING     MaintenanceStateChannelState = "PREPARING"
+	MaintenanceStateChannelStatePROBEREQUIRED MaintenanceStateChannelState = "PROBE_REQUIRED"
+	MaintenanceStateChannelStateUNAVAILABLE   MaintenanceStateChannelState = "UNAVAILABLE"
+)
+
+// Valid indicates whether the value is a known member of the MaintenanceStateChannelState enum.
+func (e MaintenanceStateChannelState) Valid() bool {
+	switch e {
+	case MaintenanceStateChannelStateIDLE:
+		return true
+	case MaintenanceStateChannelStatePREPARING:
+		return true
+	case MaintenanceStateChannelStatePROBEREQUIRED:
+		return true
+	case MaintenanceStateChannelStateUNAVAILABLE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManagedConfigurationKind.
 const (
 	ManagedConfigurationKindEMAILMAILBOX          ManagedConfigurationKind = "EMAIL_MAILBOX"
@@ -14547,16 +14571,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
+	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	DELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case SearchVFSParamsLifecycleStateACTIVE:
+	case ACTIVE:
 		return true
-	case SearchVFSParamsLifecycleStateDELETED:
+	case DELETED:
 		return true
 	default:
 		return false
@@ -17807,10 +17831,17 @@ type LogicalWorkSession struct {
 type MaintenanceState struct {
 	ActiveRuns *int64    `json:"activeRuns,omitempty"`
 	ChangedAt  Timestamp `json:"changedAt"`
-	Enabled    bool      `json:"enabled"`
-	QueuedRuns *int64    `json:"queuedRuns,omitempty"`
-	Version    int64     `json:"version"`
+
+	// ChannelFingerprint Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
+	ChannelFingerprint *string                       `json:"channelFingerprint,omitempty"`
+	ChannelState       *MaintenanceStateChannelState `json:"channelState,omitempty"`
+	Enabled            bool                          `json:"enabled"`
+	QueuedRuns         *int64                        `json:"queuedRuns,omitempty"`
+	Version            int64                         `json:"version"`
 }
+
+// MaintenanceStateChannelState defines model for MaintenanceState.ChannelState.
+type MaintenanceStateChannelState string
 
 // ManagedConfiguration defines model for ManagedConfiguration.
 type ManagedConfiguration struct {

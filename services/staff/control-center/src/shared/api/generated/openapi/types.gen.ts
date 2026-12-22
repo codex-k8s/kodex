@@ -6534,6 +6534,11 @@ export type MaintenanceState = {
     changedAt: Timestamp;
     activeRuns?: number;
     queuedRuns?: number;
+    channelState?: 'IDLE' | 'PREPARING' | 'PROBE_REQUIRED' | 'UNAVAILABLE';
+    /**
+     * Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
+     */
+    channelFingerprint?: string;
 };
 
 export type ReleaseUpdateStatus = {

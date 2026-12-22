@@ -99063,10 +99063,13 @@ type MaintenanceState struct {
 	Version   int64                  `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
 	ChangedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"`
 	// Снимок активных и ожидающих запусков доступен до и после приостановки допуска.
-	ActiveRuns    *int64 `protobuf:"varint,4,opt,name=active_runs,json=activeRuns,proto3,oneof" json:"active_runs,omitempty"`
-	QueuedRuns    *int64 `protobuf:"varint,5,opt,name=queued_runs,json=queuedRuns,proto3,oneof" json:"queued_runs,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ActiveRuns *int64 `protobuf:"varint,4,opt,name=active_runs,json=activeRuns,proto3,oneof" json:"active_runs,omitempty"`
+	QueuedRuns *int64 `protobuf:"varint,5,opt,name=queued_runs,json=queuedRuns,proto3,oneof" json:"queued_runs,omitempty"`
+	// Метка канала сверяет путь до службы и не даёт прав на команды.
+	ChannelState       *string `protobuf:"bytes,6,opt,name=channel_state,json=channelState,proto3,oneof" json:"channel_state,omitempty"`
+	ChannelFingerprint *string `protobuf:"bytes,7,opt,name=channel_fingerprint,json=channelFingerprint,proto3,oneof" json:"channel_fingerprint,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *MaintenanceState) Reset() {
@@ -99132,6 +99135,20 @@ func (x *MaintenanceState) GetQueuedRuns() int64 {
 		return *x.QueuedRuns
 	}
 	return 0
+}
+
+func (x *MaintenanceState) GetChannelState() string {
+	if x != nil && x.ChannelState != nil {
+		return *x.ChannelState
+	}
+	return ""
+}
+
+func (x *MaintenanceState) GetChannelFingerprint() string {
+	if x != nil && x.ChannelFingerprint != nil {
+		return *x.ChannelFingerprint
+	}
+	return ""
 }
 
 // ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.
@@ -110504,7 +110521,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\n" +
 	"\b_enabled\"6\n" +
 	"\x1aSetMaintenanceModeResponse\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x03R\aversion\"\xed\x01\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion\"\xf7\x02\n" +
 	"\x10MaintenanceState\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x03R\aversion\x129\n" +
@@ -110513,9 +110530,13 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vactive_runs\x18\x04 \x01(\x03H\x00R\n" +
 	"activeRuns\x88\x01\x01\x12$\n" +
 	"\vqueued_runs\x18\x05 \x01(\x03H\x01R\n" +
-	"queuedRuns\x88\x01\x01B\x0e\n" +
+	"queuedRuns\x88\x01\x01\x12(\n" +
+	"\rchannel_state\x18\x06 \x01(\tH\x02R\fchannelState\x88\x01\x01\x124\n" +
+	"\x13channel_fingerprint\x18\a \x01(\tH\x03R\x12channelFingerprint\x88\x01\x01B\x0e\n" +
 	"\f_active_runsB\x0e\n" +
-	"\f_queued_runs\"\xc8\x01\n" +
+	"\f_queued_runsB\x10\n" +
+	"\x0e_channel_stateB\x16\n" +
+	"\x14_channel_fingerprint\"\xc8\x01\n" +
 	"\x13ReleaseUpdateStatus\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x18\n" +
 	"\achannel\x18\x02 \x01(\tR\achannel\x129\n" +

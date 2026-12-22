@@ -202,10 +202,26 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	administration, err := restartedService.GetAdministration(ctx, owner)
+	channel := &channelObservation{}
+	restarted.ConfigureMaintenanceChannel(channel)
+	if err := restarted.ReconcileMaintenanceChannel(ctx); err != nil || !channel.enabled || channel.version != 2 {
+		t.Fatalf("project active mode: %v", err)
+	}
+	viewer := owner
+	viewer.CallerWorkload = "control-api-gateway"
+	viewer.Permission = "platform.query.administration.get"
+	administration, err := restartedService.GetAdministration(ctx, viewer)
 	state := administration.Maintenance
 	if err != nil || state == nil || !state.Enabled || state.Version != 2 || state.ActiveRuns != 1 || state.QueuedRuns != 1 {
 		t.Fatalf("read persisted maintenance and queue: %v %v", state, err)
+	}
+	if state.ChannelState != "PROBE_REQUIRED" || state.ChannelFingerprint == "" {
+		t.Fatalf("missing channel proof: %v", state)
+	}
+	channel.failed = true
+	unavailable, err := restartedService.GetAdministration(ctx, viewer)
+	if err != nil || unavailable.Maintenance == nil || unavailable.Maintenance.ChannelState != "UNAVAILABLE" || unavailable.Maintenance.ChannelFingerprint != "" {
+		t.Fatalf("projection failure affected admission: %v", err)
 	}
 	before := readMaintenanceQueue(t, operator)
 	if !before.MaintenanceEnabled || before.MaintenanceVersion != closedVersion ||
@@ -235,6 +251,13 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	result, err := service.Execute(ctx, reopen)
 	if err != nil || result.MaintenanceVersion != 3 {
 		t.Fatalf("reopen admission: version=%d err=%v", result.MaintenanceVersion, err)
+	}
+	if err := restarted.ReconcileMaintenanceChannel(ctx); err != nil || channel.enabled || channel.version != 3 {
+		t.Fatalf("project reopened mode: %v", err)
+	}
+	idle, err := restartedService.GetAdministration(ctx, viewer)
+	if err != nil || idle.Maintenance == nil || idle.Maintenance.ChannelState != "IDLE" || idle.Maintenance.ChannelFingerprint != "" {
+		t.Fatalf("stale channel after reopening: %v", err)
 	}
 	stale := reopen
 	stale.Mutation.IdempotencyKey = "maintenance-stale-reopen"
@@ -358,4 +381,28 @@ func testMaintenanceAdmissionRace(t *testing.T, ctx context.Context, pool *pgxpo
 	if finished.err != nil || finished.version != 2 {
 		t.Fatalf("close maintenance gate after current transaction: %v", finished)
 	}
+}
+
+// channelObservation records the mode actually read by the restarted worker.
+// channelObservation сохраняет режим, прочитанный перезапущенным обработчиком.
+type channelObservation struct {
+	enabled, failed bool
+	version         int64
+}
+
+// Reconcile records committed mode changes without contacting an external cluster.
+// Reconcile фиксирует подтверждённое изменение режима без внешнего кластера.
+func (o *channelObservation) Reconcile(_ context.Context, enabled bool, version int64) error {
+	o.enabled = enabled
+	o.version = version
+	return nil
+}
+
+// Fingerprint simulates an observation bound to the latest committed version.
+// Fingerprint имитирует проверку последней зафиксированной версии.
+func (o *channelObservation) Fingerprint(_ context.Context, version int64) (string, error) {
+	if version != o.version || o.failed {
+		return "", errs.ErrUnavailable
+	}
+	return "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", nil
 }

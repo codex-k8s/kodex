@@ -25740,6 +25740,8 @@ components:
         changedAt: { $ref: "#/components/schemas/Timestamp" }
         activeRuns: { type: integer, format: int64, minimum: 0 }
         queuedRuns: { type: integer, format: int64, minimum: 0 }
+        channelState: { type: string, enum: [IDLE, PREPARING, PROBE_REQUIRED, UNAVAILABLE] }
+        channelFingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: 'Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.' }
 
     ReleaseUpdateStatus:
       type: object

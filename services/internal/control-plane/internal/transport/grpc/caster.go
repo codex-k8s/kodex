@@ -1269,6 +1269,12 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 			Enabled: maintenance.Enabled, Version: maintenance.Version, ChangedAt: timestamp(maintenance.ChangedAt),
 			ActiveRuns: &maintenance.ActiveRuns, QueuedRuns: &maintenance.QueuedRuns,
 		}
+		if maintenance.ChannelState != "" {
+			result.Maintenance.ChannelState = &maintenance.ChannelState
+			if maintenance.ChannelFingerprint != "" {
+				result.Maintenance.ChannelFingerprint = &maintenance.ChannelFingerprint
+			}
+		}
 	}
 	for _, item := range value.OptionalAdapters {
 		result.OptionalAdapters = append(result.OptionalAdapters, castDefinition(item))
