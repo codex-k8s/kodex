@@ -60,6 +60,8 @@ const props = withDefaults(
     selectedOptions?: readonly S[];
     clearable?: boolean;
     triggerLabel?: string;
+    searchText?: string;
+    maxSearchLength?: number;
     loadPage?: (
       query: string,
       cursor: string | undefined,
@@ -79,6 +81,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   "update:modelValue": [value: PickerValue];
   select: [item: S];
+  "update:searchText": [value: string];
 }>();
 defineSlots<{ option?(props: { item: T; selected: boolean }): unknown }>();
 
@@ -288,6 +291,16 @@ watch(items, (nextItems, previousItems) => {
       ? preservedIndex
       : nextItems.findIndex((item) => !item.disabled);
 });
+watch(
+  () => props.searchText,
+  (value) => {
+    if (value !== undefined && value !== query.value) query.value = value;
+  },
+  { immediate: true },
+);
+function searchChanged(event: Event) {
+  emit("update:searchText", (event.currentTarget as HTMLInputElement).value);
+}
 watch(query, () => {
   scrollTop.value = 0;
   if (list.value) list.value.scrollTop = 0;
@@ -510,6 +523,8 @@ watch(
       ><input
         ref="searchInput"
         v-model="query"
+        :maxlength="maxSearchLength"
+        @input="searchChanged"
         :id="`${pickerId}-search`"
         :name="`${pickerId}-search`"
         type="search"
@@ -729,6 +744,8 @@ watch(
           ><input
             ref="searchInput"
             v-model="query"
+            :maxlength="maxSearchLength"
+            @input="searchChanged"
             :id="`${pickerId}-search`"
             :name="`${pickerId}-search`"
             type="search"

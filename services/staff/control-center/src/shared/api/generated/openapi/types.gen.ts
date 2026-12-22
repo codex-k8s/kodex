@@ -9170,6 +9170,14 @@ export type ListModelDiscoveryData = {
         pageSize?: number;
         pageToken?: string;
         providerId?: string;
+        /**
+         * Точная модель выбранного провайдера. Требует providerId.
+         */
+        modelId?: string;
+        /**
+         * Для PROVIDER возвращается одна запись на провайдера. MODEL ищет по названию и коду модели. Без параметра поиск охватывает также провайдера и семейство.
+         */
+        searchScope?: 'PROVIDER' | 'MODEL';
         family?: string;
         minimumContextTokens?: number;
         inputModality?: string;

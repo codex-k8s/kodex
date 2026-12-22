@@ -5,6 +5,7 @@ import type {
 
 export interface ModelDiscoveryFilters {
   providerId: string;
+  modelId?: string;
   family: string;
   minimumContextTokens: number;
   inputModality: string;
@@ -18,6 +19,7 @@ export interface ModelDiscoveryFilters {
 export function defaultModelDiscoveryFilters(): ModelDiscoveryFilters {
   return {
     providerId: "",
+    modelId: "",
     family: "",
     minimumContextTokens: 0,
     inputModality: "",
