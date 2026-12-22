@@ -4,7 +4,7 @@ title: Опциональный профиль внешней инфрастру
 type: runbook
 status: approved
 owner: sre
-version: 1.8.11
+version: 1.8.12
 updated: 2026-12-23
 ---
 
@@ -424,89 +424,135 @@ Forward034 добавляет персональные credentials незави�
 Goose Down запрещён. Подробная матрица —
 [персональные подключения](../operations/personal-credentials-2033.md).
 
-### Обновление bootstrap receipts при переходах032→033 и033→034
+### Обновление квитанций bootstrap после миграции
 
-После настоящей forward migration и `capture` доступен отдельный optional
-`portable-release.sh --mode upgrade`. Требуются точный upgrade render,
-новый private preimage directory, composite receipt и явный
-`--allow-reconciled-bootstrap-completion`. Обычный `apply` сохраняет прежнее
-поведение новой установки. Upgrade проверяет cluster/namespace, пять
-bootstrap identities/specs и полный catalog целевой033/034 до первой rollout mutation;
-receipt прежнего install или initial reconciliation вместо composite не подходит.
+Оператор установки использует `tools/install/bootstrap_upgrade.py` и профиль
+`kodex.bootstrap-upgrade/v1`, `managed_by: git`. Он закрепляет SHA-256 исходных
+файлов предыдущего и целевого рендера, оба SHA исходного кода, версии схем
+`from_schema_heads`, `to_schema_heads` и вариант `schema_profile` со значением
+`plain` либо `backup`. Допустимы только переходы из `FORWARD_CONTRACTS` и
+`EXACT_CATALOG_FORWARD` при неизменных версиях схем internal-rpc-authority
+и email-bridge. Так, 032→033 и 033→034 выполняются отдельно. Переход
+20261222000600→20261222000700 не разрешает пропустить предыдущие шаги
+с 20261214000100. Для другого выпуска без изменения схем предусмотрен
+[отдельный порядок](../operations/image-only-upgrade-2067.md).
 
-В upgrade пять bootstrap effects не запускаются заново. Остальные foundation,
-authority publisher и workloads проходят штатные preflight/CAS/readback фазы.
-Source revision authority задаётся закреплённым render; history/fence не
-сбрасываются. Release materializer при существующем exact Job присоединяется к
-его выполнению, при отсутствии создаётся один раз. Failed/чужой/неизвестный Job
-требует отдельного reconciliation и не удаляется ради повтора. Capture output
-нового install не заменяет composite receipt после обновления.
+До ограничения записи проверьте происхождение выпуска, версию схемы,
+совместимость каталога и план возврата. Сохраните действующие квитанцию,
+рендер и резервную копию. Подготовьте новый каталог с правами 0700,
+исходные файлы с правами 0400 или 0600. Задайте абсолютный путь к каталогу
+в `work` и выполните из корня проверенного выпуска
 
-`tools/install/bootstrap_upgrade.py` задаёт отдельный optional profile
-`kodex.bootstrap-upgrade/v1`, `managed_by: git`. Он закрепляет SHA предыдущего и
-целевого raw render, оба source SHA, `from_schema_heads`/`to_schema_heads` и
-`schema_profile: plain|backup`. Поддержаны только exact032→033 и033→034 при неизменных heads
-internal-rpc-authority/email-bridge. Прежние install/resume modes и receipts
-сохраняют поведение без выбора этого профиля.
+```bash
+python3 -B tools/install/bootstrap_upgrade.py prepare \
+  --profile "$work/profile.json" --previous-render "$work/previous.yaml" \
+  --target-render "$work/target.yaml" --output "$work/prepared.yaml"
+```
 
-`prepare` выполняется offline на operator host: читает private0400/0600 inputs,
-проверяет byte pins и сохраняет четыре уже исполненных bootstrap Job из прежнего
-render. Их commands/arguments/env/volumes и остальные поля обязаны совпадать с
-целевыми; различаться могут только immutable images. Новая CP migration остаётся
-в target render с `backoffLimit=0`. Предыдущая migration может иметь только
-штатный backoff2 новой установки либо backoff0 прежнего upgrade; прочие поля
-её effect обязаны совпадать. Операция не запускает Jobs и не принимает
-изменение bootstrap effect как обновление image. Результат содержит отдельный
-immutable ConfigMap с hash выбранного upgrade profile.
+`prepare` работает локально, проверяет контрольные суммы и сохраняет четыре
+уже выполненные Job из прежнего рендера. В целевой версии разрешено изменить
+только ссылки на образы, закреплённые по дайджесту. Команды, аргументы,
+переменные окружения, тома и остальные поля должны совпадать. Для миграции
+Control Plane сохраняется целевая Job с `backoffLimit=0`. У прежней миграции
+допустимы только штатные значения 2 при установке и 0 после обновления.
+Операция не запускает Job. В результат входит отдельный неизменяемый ConfigMap
+с контрольной суммой выбранного профиля.
 
-Secret seeds из canonical render исключаются при чтении предыдущего и целевого
-render, как в штатном apply. Upgrade output не переносит их payload и не
-перезаписывает работающие проекции; отдельный secret/material lifecycle остаётся
-владельцем этих ресурсов. Отключённая observability допускает только штатный
-`OTEL_SDK_DISABLED=true` рядом с DSN file reference; произвольные env/envFrom,
-дубликаты и другие значения отклоняются.
+Для нового выпуска создаются декларации Job `release-materializer-<source-sha>`
+и неизменяемого ConfigMap `kodex-materializer-script-<24 знака SHA-256>`.
+Контрольная сумма связывает release lock, Job и скрипт. Прежние Job и скрипты
+остаются в кластере. Не удаляйте их и не переносите версионное имя из
+предыдущего рендера в новый `target.yaml`. Для следующего шага передайте
+прошлый `prepared.yaml` без пересохранения как `previous.yaml`, а для цели
+создайте исходный рендер нового выпуска.
 
-Operator lifecycle отдельно проверяет target/namespace, provenance полного
-release lock/images и отсутствие активной работы, сохраняет preimage/backup,
-останавливает writers, выполняет exact migration precondition и единственный
-forward-up Job. Перед create нужно проверить, что прежний CP migration Job уже
-отсутствует; существующий Job требует reconciliation. При неизвестном результате
-create/up выполняется readback того же UID, без автоматического повторного apply.
+При чтении исходных файлов исключаются объекты Secret. Обновление не переносит
+их содержимое и не перезаписывает действующие проекции. При отключённой
+телеметрии рядом со ссылкой на файл DSN допускается только
+`OTEL_SDK_DISABLED=true`. Произвольные `env` и `envFrom`, дубликаты и
+другие значения отклоняются.
 
-После успешной миграции `capture` на operator host с `kubectl` и `node` проверяет
-cluster/namespace UID, прежний pinned completion receipt и четыре сохранённых
-Job. Для новой CP migration нужны новый Job UID, terminal `Complete`, отсутствие
-предыдущих failures, один Job-owned Pod с неизменённым executable spec,
-действительный image digest и exit0 всех containers. Затем проверяются heads всех
-трёх БД и полный catalog закреплённой целевой033/034 штатным plain/backup verifier.
-Предыдущий033 proof не подтверждает034. Смена UID/spec либо
-неуспешная проверка закрывает capture; schema version сама по себе недостаточна.
+Отдельно проверьте кластер, пространство имён, происхождение всех образов
+и отсутствие активной работы. Сохраните исходное состояние, остановите
+запись по правилам конкретной миграции и сверьте её предусловия. Перед
+созданием единственной Job миграции Control Plane убедитесь, что предыдущая
+Job миграции отсутствует. При наличии Job сверьте её состояние. При потере
+связи прочитайте результат для того же UID без повторного запуска.
 
-Результат — receipt `FORWARD_MIGRATION_UPGRADE`: исторические rows сохраняются,
-новая row получает только реально наблюдённые UID/seal/completion time. Значения
-Secret/DSN и business rows не читаются. Для последующего readback нужен явный
-`--allow-reconciled-bootstrap-completion`; receipt привязан к immutable profile
-целевого render. TTL-удаление подтверждённого Job не запускает его заново.
-Capture не изменяет Kubernetes status и не означает завершения rollout.
+После успешной миграции укажите точный контекст и kubeconfig оператора.
+Значение `previous_receipt_sha256` должно быть независимо закреплено при
+сохранении предыдущей квитанции. Выполните
+
+```bash
+python3 -B tools/install/bootstrap_upgrade.py capture \
+  --render "$work/prepared.yaml" --previous-render "$work/previous.yaml" \
+  --target-render "$work/target.yaml" --previous-receipt "$work/previous.json" \
+  --previous-receipt-sha256 "$previous_receipt_sha256" \
+  --context "$context" --kubeconfig "$kubeconfig" --output "$work/completion.json"
+```
+
+До обращения к кластеру `capture` повторяет подготовку по двум исходным
+файлам и требует побайтового совпадения результата с `prepared.yaml`.
+Затем `capture` с помощью `kubectl` и `node` проверяет UID кластера
+и пространства имён, прежнюю квитанцию и четыре сохранённые Job.
+Для миграции Control Plane нужны новый UID Job, состояние `Complete`,
+отсутствие предшествующих ошибок и один принадлежащий этой Job Pod с
+неизменённой спецификацией. Дайджест запущенного образа должен совпадать
+с ожидаемым, а код завершения каждого контейнера должен быть нулевым.
+Проверяются версии схем трёх БД и полный каталог целевой версии для
+выбранного варианта plain или backup. После этого повторно читаются
+идентификаторы установки, Job и Pod. Любое расхождение прерывает проверку.
+
+В квитанции `FORWARD_MIGRATION_UPGRADE` сохраняются прежние записи.
+В новую запись попадают только фактические UID, отпечаток объекта и время
+завершения. Значения Secret, DSN и бизнес-данные не читаются.
+Для последующей сверки нужен явный
+`--allow-reconciled-bootstrap-completion`. Сохраните `completion.json` и его
+SHA-256. Квитанция закрепляет хеш профиля и всего `prepared.yaml` в
+`prepared_render_sha256`. Старую квитанцию `FORWARD_MIGRATION_UPGRADE` без
+этого поля можно передать только как `--previous-receipt` для следующей
+проверки с закреплённым исходным рендером без версионных Job и скрипта.
+Обязательны совпадение профиля, пяти исходных Job и образа прежней миграции.
+Для применения такой квитанции недостаточно. Не дописывайте хеш вручную
+и не заменяйте её новой квитанцией первоначальной установки. Режим новой
+установки `apply` отклоняет подготовленный рендер по версионной Job либо
+ConfigMap `kodex-bootstrap-upgrade-<24 знака SHA-256>` в `kodex-system`.
+
+Для `portable-release.sh --mode upgrade` передайте подготовленный рендер,
+новый приватный каталог исходного состояния, `--bootstrap-completion-receipt`,
+`--bootstrap-completion-sha256`, явный `--allow-reconciled-bootstrap-completion`
+и остальные параметры установки. Перед записью `verify-apply` проверяет хеш
+всего рендера. До и после проверки каталога сверяются UID, пять Job, реестр
+и Deployment издателя полномочий, скрипт и состояние предыдущих исполнителей.
+Повторное выполнение пяти начальных операций исключено даже после удаления
+Job по TTL. Для выбранного materializer проверка повторяется перед запуском.
+При совпадении рецепта установщик дожидается ранее созданной Job. При первом
+запуске создаёт её после сверки ConfigMap. Неизвестный результат, удаляемая
+Job, сбой, конфликт рецепта или работающий старый Pod требуют сверки с
+реестром артефактов и состоянием кластера. Не повторяйте создание вслепую.
+После успешного чтения результата проверьте готовность приложений и сохраните
+новые файлы. Окно остановки записи для самой миграции определяется её
+условиями совместимости и планом восстановления.
 
 | Состояние | Проверяемое действие | Результат/восстановление |
 |---|---|---|
-| PLANNED | Raw render/source/schema pins; неизменность четырёх effects | Offline `prepare`; никаких mutations |
-| QUIESCED | Exact target, preimage/backup и idle fence | Выполняет operator lifecycle перед migration |
-| MIGRATION UNKNOWN | Тот же Job/Pod UID и actual schema | Readback; новый create не выполняется |
-| MIGRATION COMPLETE | Terminal Job, actual Pod/image и полный целевой033/034 catalog | Read-only `capture`, новый composite receipt |
-| ROLLOUT/REJOIN | Новый render, profile и pinned receipt | Existing readback проверяет live UID/spec; отсутствующие known Jobs не повторяются |
-| FAILED/DRIFT | Неизвестный effect, extra Pod/privilege либо несовпадение pins | Закрытый отказ; backup/schema compatibility определяют дальнейший operator plan |
+| PLANNED | Рендеры, исходный код, версии схем и четыре сохранённые Job | Локальный `prepare` до остановки записи |
+| QUIESCED | Цель, резервная копия и отсутствие активной работы | Оператор проверяет условия миграции |
+| MIGRATION UNKNOWN | UID той же Job и её Pod, фактическая схема | Сверка без повторного создания |
+| MIGRATION COMPLETE | Завершение Job и Pod, образ и каталог цели | `capture` только читает кластер и выдаёт локальную квитанцию |
+| ROLLOUT/REJOIN | Хеш рендера, профиль, квитанция, предыдущие и текущая Job поставки | Проверка UID и содержимого без повтора начальных операций |
+| FAILED/DRIFT | Неизвестный результат, лишний Pod, изменение прав или хеша | Остановка до сверки и проверки совместимости восстановления |
 
-Проверки: `test_bootstrap_upgrade.py` и прежние `test_bootstrap_completion.py`,
-включая missing TTL Jobs, foreign UID, mutated command/env/image, nonterminal Job,
-прошлый failure и schema rejection. Последовательный upgrade033→034 сохраняет
-четыре прежних effects и выбирает034 proof; пропуск032→034 и неизвестные
-версии отклоняются до cluster access. Native033/034 schema/backup proof проверяется
-отдельно на disposable PostgreSQL. Семантика terminal conditions сверена с
-[Kubernetes Job API v1.35](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/)
-и [Job controller](https://kubernetes.io/docs/concepts/workloads/controllers/job/):
-`Complete` после завершения Pods, отдельно от `SuccessCriteriaMet`.
+Тесты `test_bootstrap_upgrade.py`, `test_bootstrap_image_upgrade.py`,
+`test_bootstrap_completion.py` и `test_upgrade_delivery.py` проверяют смену
+выпуска со старой Job, следующий переход с версионной Job, подмену файлов,
+смену UID, удаление по TTL и отказ при расхождении каталога. Переход
+032→034 с пропуском 033 отклоняется до обращения к кластеру. Проверка
+реальных схем 033 и 034 выполняется отдельно на одноразовом экземпляре
+PostgreSQL. Согласно [Kubernetes Job API v1.35](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.35/)
+и [документации контроллера Job](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
+условие `SuccessCriteriaMet` может появиться раньше завершения Pod.
+Для миграции требуется `Complete`.
 
 Подпись и provider expiry проверяются при каждом native admission. Типизированные
 `OIDCSessionService` requests пусты: actor, organization и revision выбираются

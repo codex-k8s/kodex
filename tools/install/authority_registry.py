@@ -92,7 +92,7 @@ def verify_completed_bootstrap(state, resources, completion=None):
     bootstrap_completion.verify_jobs(state, resources, completion)
 
 
-def verify_upgrade_preconditions(state, resources, versioned_materializer=False):
+def verify_upgrade_preconditions(state, resources):
     """Сверяет сохраняемую authority и существующий materializer до записи rollout."""
     ignored_annotations = {'kubectl.kubernetes.io/last-applied-configuration', 'deployment.kubernetes.io/revision'}
     for kind, name in (('ConfigMap', REGISTRY), ('Deployment', PUBLISHER)):
@@ -108,7 +108,7 @@ def verify_upgrade_preconditions(state, resources, versioned_materializer=False)
         if kind == 'ConfigMap':
             require(all(desired.get(field, {}) == live.get(field, {}) for field in ('data', 'binaryData')) and
                     desired.get('immutable', False) == live.get('immutable', False), 'UPGRADE_AUTHORITY_REGISTRY_DRIFT')
-    job, _ = release_materializer.resolve(resources, versioned_required=versioned_materializer)
+    job, _ = release_materializer.resolve(resources, versioned_required=True)
     existing_job(state, resources, job['metadata']['name'], require_script=False)
 
 
@@ -365,8 +365,7 @@ def main():
             print(json.dumps(verify_workload_resume(state, resources, previous, args.buildkit_runtime_profile, args.repair_kubernetes_api_endpoints, args.clamav_mode, args.repair_egress_secret_access, component_image, completion, previous_component_image, args.provider_apparmor_profile, args.artifact_antivirus_mode, args.clamav_storage_profile, args.preserve_observability_profile, args.clamav_mirrors)))
         elif args.mode == 'verify-bootstrap':
             if completion is not None and completion['origin'] in bootstrap_completion.ORIGINS[2:]:
-                verify_upgrade_preconditions(state, resources,
-                    versioned_materializer=completion['origin'] in (bootstrap_completion.ORIGINS[3], bootstrap_completion.ADOPTION_ORIGIN))
+                verify_upgrade_preconditions(state, resources)
             verify_completed_bootstrap(state, resources, completion)
             print(json.dumps({'status':'BOOTSTRAP_COMPLETION_VERIFIED','effects_replayed':False}))
         elif args.mode == 'existing-job':

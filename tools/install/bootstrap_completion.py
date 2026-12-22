@@ -83,7 +83,7 @@ def identity(state):
     return {'cluster_uid': values[0], 'namespace_uid': values[1]}
 
 
-def load(path, expected_sha256, allow_reconciled=False):
+def load(path, expected_sha256, allow_reconciled=False, *, previous_upgrade=False):
     receipt = pinned_json(path, expected_sha256, 65536)
     require(isinstance(receipt, dict) and set(receipt) == {'schema', 'origin', 'cluster_uid', 'namespace_uid', 'created_at', 'jobs', 'evidence'} and
             receipt['schema'] == SCHEMA and receipt['origin'] in ORIGINS and uuid_value(receipt['cluster_uid']) and uuid_value(receipt['namespace_uid']), 'BOOTSTRAP_COMPLETION_RECEIPT_REJECTED')
@@ -115,7 +115,9 @@ def load(path, expected_sha256, allow_reconciled=False):
     elif receipt['origin'] == ORIGINS[2]:
         fields = {'previous_receipt_sha256', 'previous_render_sha256', 'upgrade_profile_sha256', 'migration_job_uid',
                   'migration_pod_uid', 'migration_image_digest', 'schema_proof_sha256'}
-        require(isinstance(evidence, dict) and set(evidence) == fields and
+        # Архивная квитанция без хеша результата допустима только как вход следующего capture.
+        require(isinstance(evidence, dict) and
+                (set(evidence) == fields | {'prepared_render_sha256'} or previous_upgrade and set(evidence) == fields) and
                 all(uuid_value(v) if k.endswith('_uid') else hex_value(v) for k, v in evidence.items()) and
                 next(r['job_uid'] for r in rows if r['name'] == 'control-plane-migrate') == evidence['migration_job_uid'],
                 'UPGRADE_COMPLETION_EVIDENCE_REJECTED')
@@ -137,34 +139,52 @@ def successful(job):
 
 
 def verify_render_pin(receipt, render_sha256):
-    """Квитанция смены образов разрешает только полный подготовленный render."""
-    if receipt is not None and receipt['origin'] in (ORIGINS[3], ADOPTION_ORIGIN):
+    """Квитанция обновления разрешает только полный подготовленный рендер."""
+    if receipt is not None and receipt['origin'] in ORIGINS[2:]:
         require(receipt['evidence'].get('prepared_render_sha256') == render_sha256, 'UPGRADE_PREPARED_RENDER_DRIFT')
 
 
-def verify(state, resources, receipt=None):
+def verify(state, resources, receipt=None, *, previous_upgrade=False):
     verify_schemas(state, resources)
-    verify_jobs(state, resources, receipt)
+    verify_jobs(state, resources, receipt, previous_upgrade=previous_upgrade)
 
 
-def verify_jobs(state, resources, receipt=None):
+def receipt_rows(resources, receipt, *, previous_upgrade=False):
+    """Проверяет связь квитанции с исходными декларациями, даже если миграционный Job уже заменён."""
+    if receipt['origin'] in ORIGINS[2:]:
+        import bootstrap_upgrade
+        if previous_upgrade and receipt['origin'] == ORIGINS[2] and 'prepared_render_sha256' not in receipt['evidence']:
+            import release_materializer
+            release_materializer.original_recipe(resources)
+        else:
+            verify_render_pin(receipt, digest(bootstrap_upgrade.render_bytes(resources)))
+    if receipt['origin'] in (ORIGINS[2], ORIGINS[3]):
+        profile, profile_digest = bootstrap_upgrade.render_profile(resources)
+        expected_origin = bootstrap_upgrade.IMAGE_ORIGIN if profile['schema'] == bootstrap_upgrade.IMAGE_SCHEMA else bootstrap_upgrade.ORIGIN
+        require(receipt['origin'] == expected_origin, 'UPGRADE_COMPLETION_ORIGIN_REQUIRED')
+        require(receipt['evidence']['upgrade_profile_sha256'] == profile_digest and
+                receipt['evidence']['previous_render_sha256'] == profile['previous_render_sha256'],
+                'UPGRADE_COMPLETION_PROFILE_DRIFT')
+    jobs = desired_jobs(resources)
+    rows = {row['name']: row for row in receipt['jobs']}
+    require(len(receipt['jobs']) == len(rows) and set(rows) == set(JOBS) and
+            all(rows[name]['desired_sha256'] == fingerprint(job) for name, job in jobs.items()), 'COMPLETION_JOB_SPEC_DRIFT')
+    if receipt['origin'] == ORIGINS[2]:
+        migration = jobs[bootstrap_upgrade.MIGRATION]
+        bootstrap_upgrade.migration_contract(migration)
+        image = migration['spec']['template']['spec']['containers'][0]['image']
+        require(receipt['evidence']['migration_image_digest'] == image.split('@sha256:')[-1] and
+                receipt['evidence']['migration_job_uid'] == rows[bootstrap_upgrade.MIGRATION]['job_uid'],
+                'UPGRADE_COMPLETION_EVIDENCE_REJECTED')
+    return rows
+
+
+def verify_jobs(state, resources, receipt=None, *, previous_upgrade=False):
     jobs = desired_jobs(resources)
     rows = {}
     if receipt is not None:
-        if receipt['origin'] == ADOPTION_ORIGIN:
-            import bootstrap_upgrade
-            verify_render_pin(receipt, digest(bootstrap_upgrade.render_bytes(resources)))
-        elif receipt['origin'] in ORIGINS[2:]:
-            import bootstrap_upgrade
-            profile, profile_digest = bootstrap_upgrade.render_profile(resources)
-            expected_origin = bootstrap_upgrade.IMAGE_ORIGIN if profile['schema'] == bootstrap_upgrade.IMAGE_SCHEMA else bootstrap_upgrade.ORIGIN
-            require(receipt['origin'] == expected_origin, 'UPGRADE_COMPLETION_ORIGIN_REQUIRED')
-            require(receipt['evidence']['upgrade_profile_sha256'] == profile_digest and
-                    receipt['evidence']['previous_render_sha256'] == profile['previous_render_sha256'],
-                    'UPGRADE_COMPLETION_PROFILE_DRIFT')
+        rows = receipt_rows(resources, receipt, previous_upgrade=previous_upgrade)
         require(identity(state) == {k: receipt[k] for k in ('cluster_uid', 'namespace_uid')}, 'COMPLETION_CLUSTER_IDENTITY_MISMATCH')
-        rows = {row['name']: row for row in receipt['jobs']}
-        require(set(rows) == set(JOBS) and all(rows[name]['desired_sha256'] == fingerprint(job) for name, job in jobs.items()), 'COMPLETION_JOB_SPEC_DRIFT')
     for name, job in jobs.items():
         observed = state.get(job)
         if observed is None:

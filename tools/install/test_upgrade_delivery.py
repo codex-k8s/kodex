@@ -850,14 +850,15 @@ sys.exit(77)
 
     def test_prepared_render_is_rejected_by_both_entrypoints_before_inventory_or_effects(self):
         for entry in ('deploy-platform.sh', 'portable-release.sh'):
-            with self.subTest(entry=entry):
-                resource = {'apiVersion': 'batch/v1', 'kind': 'Job', 'metadata': {
-                    'namespace': 'kodex-system', 'name': 'release-materializer-' + 'b' * 40}}
-                result, calls, helpers = self.run_entrypoint(entry, resource)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn('prepared upgrade render requires verified completion receipt and upgrade mode', result.stderr)
-                self.assertTrue(all(call == 'config current-context' for call in calls))
-                self.assertEqual(helpers, [])
+            for api, kind, name in (('batch/v1', 'Job', 'release-materializer-' + 'b' * 40),
+                                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 24)):
+                with self.subTest(entry=entry, kind=kind):
+                    resource = {'apiVersion': api, 'kind': kind, 'metadata': {'namespace': 'kodex-system', 'name': name}}
+                    result, calls, helpers = self.run_entrypoint(entry, resource)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn('prepared upgrade render requires verified completion receipt and upgrade mode', result.stderr)
+                    self.assertTrue(all(call == 'config current-context' for call in calls))
+                    self.assertEqual(helpers, [])
 
     def test_legitimate_fresh_apply_consumes_same_private_snapshot_after_input_replacement(self):
         resource = {'apiVersion': 'batch/v1', 'kind': 'Job', 'metadata': {
@@ -878,6 +879,10 @@ sys.exit(77)
             for mode in ('apply', 'plan', 'upgrade', 'readback'):
                 for api, kind, name, namespace, blocked in (
                     ('batch/v1', 'Job', 'release-materializer-' + 'a' * 40, 'kodex-system', True),
+                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 24, 'kodex-system', True),
+                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 23, 'kodex-system', False),
+                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 24, 'other', False),
+                    ('v1', 'Service', 'kodex-bootstrap-upgrade-' + 'a' * 24, 'kodex-system', False),
                     ('batch/v1', 'Job', 'release-artifact-materializer', 'kodex-system', False),
                     ('batch/v1', 'Job', 'release-materializer-' + 'a' * 39, 'kodex-system', False),
                     ('batch/v1', 'Job', 'release-materializer-' + 'a' * 41, 'kodex-system', False),

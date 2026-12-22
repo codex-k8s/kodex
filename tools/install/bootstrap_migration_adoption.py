@@ -104,14 +104,14 @@ def run(args, *, verified_plan=None):
         scoped.extend(authority.one(prepared, kind, 'control-api-gateway') for kind in ('Service', 'Deployment'))
     state.discover(scoped)
     installation = custody.live_installation(state, archived_installation)
-    authority.verify_upgrade_preconditions(state, prepared, versioned_materializer=True)
+    authority.verify_upgrade_preconditions(state, prepared)
     witness = custody.capture(state, previous_receipt_path=args.archive_receipt,
                               previous_receipt_sha256=args.archive_receipt_sha256,
                               previous_render_path=args.archive_render,
                               previous_render_sha256=args.archive_render_sha256,
                               witness_producer=custody.MigrationWitnessProducer(args.dossier, args.dossier_sha256))
     custody.verify_observation(prior, witness)
-    authority.verify_upgrade_preconditions(state, prepared, versioned_materializer=True)
+    authority.verify_upgrade_preconditions(state, prepared)
     completion.verify_jobs(state, archive, original)
     require(witness['installation_uid'] == installation['uid'] and
             witness['installation_sha256'] == installation['data_sha256'] and

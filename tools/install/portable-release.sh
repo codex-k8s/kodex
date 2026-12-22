@@ -232,9 +232,12 @@ PYRELEASE
 fi
 if [[ "$mode" == apply ]]; then
   # Проверяем тот же private snapshot до inventory и любых установочных effects.
-  yq -N -o=json -I=0 'select(.apiVersion == "batch/v1" and .kind == "Job" and
-    .metadata.namespace == "kodex-system" and
-    (.metadata.name | test("^release-materializer-[a-f0-9]{40}$")))' "$temporary/render.yaml" |
+  # У прежнего forward был отдельный профиль, но ещё не было версионного имени Job.
+  yq -N -o=json -I=0 'select(.metadata.namespace == "kodex-system" and
+    ((.apiVersion == "batch/v1" and .kind == "Job" and
+      (.metadata.name | test("^release-materializer-[a-f0-9]{40}$"))) or
+     (.apiVersion == "v1" and .kind == "ConfigMap" and
+      (.metadata.name | test("^kodex-bootstrap-upgrade-[a-f0-9]{24}$")))))' "$temporary/render.yaml" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
 fi
 if [[ "$mode" == resume-workloads ]]; then

@@ -166,9 +166,12 @@ if [[ "$mode" == apply || "$mode" == upgrade ]] || ((${#completion_arguments[@]}
 fi
 # Prepared upgrade render не является fresh-install input: bootstrap effects не повторяются.
 if [[ "$mode" == apply ]]; then
-  yq -N -o=json -I=0 'select(.apiVersion == "batch/v1" and .kind == "Job" and
-    .metadata.namespace == "kodex-system" and
-    (.metadata.name | test("^release-materializer-[a-f0-9]{40}$")))' "$render_file" |
+  # У прежнего forward был отдельный профиль, но ещё не было версионного имени Job.
+  yq -N -o=json -I=0 'select(.metadata.namespace == "kodex-system" and
+    ((.apiVersion == "batch/v1" and .kind == "Job" and
+      (.metadata.name | test("^release-materializer-[a-f0-9]{40}$"))) or
+     (.apiVersion == "v1" and .kind == "ConfigMap" and
+      (.metadata.name | test("^kodex-bootstrap-upgrade-[a-f0-9]{24}$")))))' "$render_file" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
 fi
 # Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.

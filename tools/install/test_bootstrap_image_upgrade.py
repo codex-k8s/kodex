@@ -15,19 +15,8 @@ import bootstrap_upgrade as upgrade
 import authority_registry as authority
 import release_materializer as materializer
 from deployment_profile import Rejected
-from test_bootstrap_completion import State, uuid, write
-from test_bootstrap_upgrade import fixture, controller_defaults, pin_materializer
-
-
-class MaterializerState(State):
-    def call(self, args):
-        if args[:3] == ['-n','kodex-system','get'] and 'app.kubernetes.io/name=' + materializer.JOB in args:
-            self.calls.append(args)
-            rows = getattr(self, 'materializer_pods', []) if args[3] == 'pods' else [
-                r for r in self.current.values() if r['kind'] == 'Job' and
-                r['metadata'].get('labels', {}).get(materializer.NAME_LABEL) == materializer.JOB]
-            return json.dumps({'items':rows}).encode()
-        return super().call(args)
+from test_bootstrap_completion import uuid, write
+from test_bootstrap_upgrade import MaterializerState, fixture, controller_defaults, pin_materializer
 
 
 class ImageUpgradeTests(unittest.TestCase):

@@ -355,6 +355,7 @@ def prepare(previous_raw, target_raw, profile):
         require(data.get('source.sha') == source and json.loads(data['schema-heads.json']) == heads,
                 'UPGRADE_INSTALLATION_PIN_MISMATCH')
     old, new = completion.desired_jobs(previous), completion.desired_jobs(target)
+    release_materializer.resolve(previous)
     image_only = profile['schema'] == IMAGE_SCHEMA
     for job in [*old.values(), *new.values()]: immutable_job(job)
     if not image_only:
@@ -374,8 +375,8 @@ def prepare(previous_raw, target_raw, profile):
         elif resource.get('kind') == 'Job' and resource['metadata']['name'] == MIGRATION:
             resource['spec']['backoffLimit'] = 0
             migration_contract(resource)
-    if image_only:
-        release_materializer.version(result)
+    # Прежний Job сохраняется и после смены схемы. Новый выпуск получает собственное имя и скрипт.
+    release_materializer.version(result)
     require(not any(r.get('kind') == 'ConfigMap' and r['metadata']['name'].startswith('kodex-bootstrap-upgrade-') for r in result),
             'UPGRADE_PROFILE_COLLISION')
     raw = json.dumps(profile, sort_keys=True, separators=(',', ':')).encode()
@@ -471,17 +472,15 @@ def verify_apply(state, resources, receipt, *, adoption_dossier=None, adoption_p
     profile, _ = render_profile(resources)
     require(receipt['origin'] == (IMAGE_ORIGIN if profile['schema'] == IMAGE_SCHEMA else ORIGIN),
             'UPGRADE_COMPLETION_ORIGIN_REQUIRED')
-    if receipt['origin'] == IMAGE_ORIGIN:
-        completion.verify_render_pin(receipt, sha(render_bytes(resources)))
+    completion.verify_render_pin(receipt, sha(render_bytes(resources)))
     from authority_registry import verify_upgrade_preconditions
-    verify_upgrade_preconditions(state, resources, versioned_materializer=receipt['origin'] == IMAGE_ORIGIN)
+    verify_upgrade_preconditions(state, resources)
     completion.verify(state, resources, receipt)
     proof = schema_proof(state, profile['schema_profile'], profile['to_schema_heads']['control-plane'])
     if profile['to_schema_heads']['control-plane'] in EXACT_CATALOG_PROOFS:
         require(proof == receipt['evidence']['schema_proof_sha256'], 'UPGRADE_SCHEMA_PROOF_DRIFT')
-    if receipt['origin'] == IMAGE_ORIGIN:
-        completion.verify(state, resources, receipt)
-    verify_upgrade_preconditions(state, resources, versioned_materializer=receipt['origin'] == IMAGE_ORIGIN)
+    completion.verify(state, resources, receipt)
+    verify_upgrade_preconditions(state, resources)
     return {'status': 'SAME_SCHEMA_UPGRADE_APPLY_VERIFIED' if receipt['origin'] == IMAGE_ORIGIN else 'FORWARD_UPGRADE_APPLY_VERIFIED',
             'schema_proof_sha256': proof, 'effects_replayed': False}
 
@@ -520,29 +519,36 @@ def migration_execution(state, expected, actual):
     return pod['metadata']['uid'], containers[0]['image'].split('@')[-1]
 
 
-def capture(state, resources, previous_resources, previous_receipt, previous_receipt_sha256, *, image_render_inputs=None):
+def capture(state, resources, previous_resources, previous_receipt, previous_receipt_sha256, *,
+            image_render_inputs=None):
     """Сохраняет прежние effects; только forward требует отдельно наблюдённую новую миграцию."""
     profile, profile_digest = render_profile(resources)
     image_only = profile['schema'] == IMAGE_SCHEMA
-    require(image_only == (image_render_inputs is not None), 'UPGRADE_IMAGE_RENDER_INPUTS_REQUIRED')
-    if image_only:
-        previous_raw, target_raw = image_render_inputs
+    require(image_render_inputs is not None, 'UPGRADE_IMAGE_RENDER_INPUTS_REQUIRED')
+    previous_raw, target_raw = image_render_inputs
+    prepared = render_bytes(prepare(previous_raw, target_raw, profile))
+    require(prepared == render_bytes(resources) and decode_render(previous_raw) == previous_resources,
+            'UPGRADE_PREPARED_RENDER_DRIFT')
+    if previous_receipt['origin'] == ORIGIN and 'prepared_render_sha256' not in previous_receipt['evidence']:
+        require(previous_raw == render_bytes(previous_resources), 'UPGRADE_PREVIOUS_RENDER_DRIFT')
+    else:
         completion.verify_render_pin(previous_receipt, sha(previous_raw))
-        expected = render_bytes(prepare(previous_raw, target_raw, profile))
-        require(expected == render_bytes(resources) and decode_render(previous_raw) == previous_resources,
-                'UPGRADE_PREPARED_RENDER_DRIFT')
+    if previous_receipt['origin'] not in completion.ORIGINS[2:]:
+        require(release_materializer.resolve(previous_resources)[1] is None and not any(
+            r.get('kind') == 'ConfigMap' and r['metadata']['name'].startswith('kodex-bootstrap-upgrade-')
+            for r in previous_resources), 'UPGRADE_PREVIOUS_COMPLETION_REQUIRED')
+    rows = completion.receipt_rows(previous_resources, previous_receipt, previous_upgrade=True)
     require(completion.hex_value(previous_receipt_sha256) and
             installation(previous_resources).get('source.sha') == profile['previous_source_sha'] and
             json.loads(installation(previous_resources)['schema-heads.json']) == profile['from_schema_heads'],
             'UPGRADE_PREVIOUS_INSTALLATION_DRIFT')
+    state.discover(resources)
     require(completion.identity(state) == {k: previous_receipt[k] for k in ('cluster_uid', 'namespace_uid')},
             'UPGRADE_CLUSTER_IDENTITY_MISMATCH')
     old, new = completion.desired_jobs(previous_resources), completion.desired_jobs(resources)
-    rows = {r['name']: r for r in previous_receipt['jobs']}
-    require(set(rows) == set(completion.JOBS), 'UPGRADE_PREVIOUS_COMPLETION_REQUIRED')
     if image_only:
         return capture_images(state, resources, previous_resources, previous_receipt, previous_receipt_sha256,
-                              profile, profile_digest, old, new, rows, sha(expected))
+                              profile, profile_digest, old, new, rows, sha(prepared))
     result = []
     for name in PRESERVED:
         require(completion.fingerprint(old[name]) == completion.fingerprint(new[name]) == rows[name]['desired_sha256'],
@@ -569,27 +575,33 @@ def capture(state, resources, previous_resources, previous_receipt, previous_rec
     proof_digest = schema_proof(state, profile['schema_profile'], profile['to_schema_heads']['control-plane'])
     again = state.get(expected)
     require(again is not None and again['metadata']['uid'] == actual['metadata']['uid'] and seal(again) == seal(actual) and
-            completion.successful(again), 'UPGRADE_MIGRATION_READBACK_CHANGED')
+            again['status'] == actual['status'] and migration_execution(state, expected, again) == (pod_uid, image_digest),
+            'UPGRADE_MIGRATION_READBACK_CHANGED')
     completed = actual.get('status', {}).get('completionTime')
     require(isinstance(completed, str), 'UPGRADE_MIGRATION_COMPLETION_TIME_REQUIRED')
     result.append({'name': MIGRATION, 'job_uid': actual['metadata']['uid'], 'desired_sha256': completion.fingerprint(expected),
                    'observed_seal': seal(actual), 'completion_time': completed})
-    return completion.envelope(state, result, ORIGIN, {'previous_receipt_sha256': previous_receipt_sha256,
+    receipt = completion.envelope(state, result, ORIGIN, {'previous_receipt_sha256': previous_receipt_sha256,
         'previous_render_sha256': profile['previous_render_sha256'], 'upgrade_profile_sha256': profile_digest,
+        'prepared_render_sha256': sha(prepared),
         'migration_job_uid': actual['metadata']['uid'], 'migration_pod_uid': pod_uid,
         'migration_image_digest': image_digest.removeprefix('sha256:'), 'schema_proof_sha256': proof_digest})
+    require(all(receipt[name] == previous_receipt[name] for name in ('cluster_uid', 'namespace_uid')),
+            'UPGRADE_CLUSTER_IDENTITY_MISMATCH')
+    completion.verify_jobs(state, resources, receipt)
+    return receipt
 
 
 def capture_images(state, resources, previous_resources, previous_receipt, previous_digest,
                    profile, profile_digest, old, new, rows, prepared_render_sha256):
     """Переносит настоящий receipt всех пяти effects: только чтение, без нового Job/Pod или migration UID."""
-    completion.verify(state, previous_resources, previous_receipt)
+    completion.verify(state, previous_resources, previous_receipt, previous_upgrade=True)
     require(all(completion.fingerprint(old[name]) == completion.fingerprint(new[name]) == rows[name]['desired_sha256']
                 for name in completion.JOBS), 'UPGRADE_PRESERVED_COMPLETION_DRIFT')
     # Проверяем target и повторно читаем identities после native catalog proof.
     verify_schemas(state, resources)
     proof = schema_proof(state, profile['schema_profile'], profile['to_schema_heads']['control-plane'])
-    completion.verify(state, previous_resources, previous_receipt)
+    completion.verify(state, previous_resources, previous_receipt, previous_upgrade=True)
     result = completion.envelope(state, [copy.deepcopy(rows[name]) for name in completion.JOBS], IMAGE_ORIGIN,
         {'previous_receipt_sha256': previous_digest, 'previous_render_sha256': profile['previous_render_sha256'],
          'upgrade_profile_sha256': profile_digest, 'schema_proof_sha256': proof,
@@ -661,17 +673,11 @@ def main():
                     args.context and args.profile is None, 'UPGRADE_CAPTURE_ARGUMENTS_REQUIRED')
             raw = completion.private_bytes(args.render, 8 << 20)
             resources = decode_render(raw)
-            profile, _ = render_profile(resources)
-            image_only = profile['schema'] == IMAGE_SCHEMA
-            require(image_only == (args.target_render is not None), 'UPGRADE_IMAGE_RENDER_INPUTS_REQUIRED')
-            image_render_inputs = None
-            if image_only:
-                require(raw == render_bytes(resources), 'UPGRADE_PREPARED_RENDER_DRIFT')
-                image_render_inputs = (previous_raw, completion.private_bytes(args.target_render, 8 << 20))
-            require(sha(previous_raw) == profile['previous_render_sha256'], 'UPGRADE_PREVIOUS_RENDER_DRIFT')
-            previous = completion.load(args.previous_receipt, args.previous_receipt_sha256, True)
-            completion.verify_render_pin(previous, sha(previous_raw))
-            state = State(args.context, args.kubeconfig); state.discover(resources)
+            require(args.target_render is not None, 'UPGRADE_IMAGE_RENDER_INPUTS_REQUIRED')
+            require(raw == render_bytes(resources), 'UPGRADE_PREPARED_RENDER_DRIFT')
+            image_render_inputs = (previous_raw, completion.private_bytes(args.target_render, 8 << 20))
+            previous = completion.load(args.previous_receipt, args.previous_receipt_sha256, True, previous_upgrade=True)
+            state = State(args.context, args.kubeconfig)
             receipt = capture(state, resources, decode_render(previous_raw), previous, args.previous_receipt_sha256,
                               image_render_inputs=image_render_inputs)
             write_new(args.output, (json.dumps(receipt, sort_keys=True) + '\n').encode())

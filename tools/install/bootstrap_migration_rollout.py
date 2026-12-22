@@ -142,7 +142,7 @@ def verify_apply(state, resources, receipt, dossier, phase):
     require(evidence['after_installation_sha256'] == custody.canonical_digest(installation(resources)) and
             evidence['after_installation_sha256'] != evidence['before_installation_sha256'],
             'MIGRATED_ROLLOUT_TARGET_DRIFT')
-    authority.verify_upgrade_preconditions(state, resources, versioned_materializer=True)
+    authority.verify_upgrade_preconditions(state, resources)
     proof = read_continuity(state, dossier, evidence['dossier_sha256'])
     require(continuity_seal(proof) == evidence['continuity_sha256'], 'MIGRATED_ROLLOUT_CUSTODY_CHANGED')
     if phase != 'begin':
@@ -155,7 +155,7 @@ def verify_apply(state, resources, receipt, dossier, phase):
         require(completion.successful({'status': status}) and not status.get('terminating') and
                 [entry['type'] for entry in status.get('conditions', []) if entry.get('type') in ('Complete', 'Failed')
                  and entry.get('status') == 'True'] == ['Complete'], 'MIGRATED_ROLLOUT_MATERIALIZER_NOT_COMPLETE')
-        authority.verify_upgrade_preconditions(state, resources, versioned_materializer=True)
+        authority.verify_upgrade_preconditions(state, resources)
     live, committed = classify(state, resources, receipt, evidence, proof, require_ready=phase != 'begin')
     completion.verify_jobs(state, resources, receipt)
     if phase == 'readback':
