@@ -234,6 +234,7 @@ type accessQueryClient interface {
 // Server holds external owner/STT clients, shared NATS, allowed origins and browser ticket boundary for one stream surface. It owns individual WebSocket handlers, not client/broker lifecycle; the constructor retains the supplied origins slice.
 // Server хранит внешние owner/STT clients, общий NATS, origins и границу браузерных tickets одной поверхности потоков. Он владеет отдельными WebSocket handlers, а не жизнью клиентов и брокера; конструктор сохраняет переданный slice origins.
 type Server struct {
+	sockets     socketOwners
 	query       queryClient
 	assistant   assistantQueryClient
 	roleImages  roleImageQueryClient
@@ -366,9 +367,21 @@ func (server *Server) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	server.ServeSessionHTTP(writer, request)
 }
 
-// ServeSessionHTTP requires boundary identity, exact protocol/CSRF and a consumed v2 ticket before upgrading. It reads a bounded resume, owns the socket event loop/expiry/timers and requests reader/writer cancellation on return. The stream context detaches request cancellation; the reader/writer goroutines are not explicitly joined here. Queue admission and terminal written notifications are not delivery receipts, and no cookie renewal occurs in this loop.
-// ServeSessionHTTP требует личность границы, точные protocol/CSRF и расход v2 ticket до upgrade. Он читает ограниченный resume, владеет циклом сокета, сроком и таймерами и запрашивает отмену reader/writer при возврате. Контекст потока отделён от отмены запроса; явного ожидания этих goroutines здесь нет. Допуск очереди и written терминальной попытки не подтверждают доставку; cookies в этом цикле не обновляются.
+// ServeSessionHTTP registers the handler before consuming a ticket. Identity, protocol and CSRF checks still precede
+// the upgrade. The slot is released only after the accepted stream, subscriptions and both I/O workers finish.
+// ServeSessionHTTP регистрирует обработчик до расходования билета. Проверки личности, протокола и CSRF предшествуют
+// смене протокола. Место освобождается только после завершения потока, подписок и обоих циклов ввода-вывода.
 func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http.Request) {
+	admission, cancel := context.WithCancel(request.Context())
+	owner := server.sockets.begin(cancel)
+	if owner == nil {
+		cancel()
+		writeAdmissionUnavailable(writer)
+		return
+	}
+	defer server.sockets.release(owner)
+	defer cancel()
+	request = request.WithContext(admission)
 	localize := streamLocalizer(writer, request)
 	identity, ok := boundary.IdentityFromContext(request.Context())
 	if !ok {
@@ -386,20 +399,37 @@ func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http
 	}
 	if selectedProtocol == sessionSubprotocol {
 		if err := server.tickets.ConsumeWebSocketTicket(request.Context(), protocols.ticket); err != nil {
-			if errors.Is(err, browserstate.ErrUnavailable) || errors.Is(err, browserstate.ErrConflict) || errors.Is(err, session.ErrRenewalPending) {
-				writer.Header().Set("Retry-After", "1")
-				httptransport.WriteLocalProblem(writer, http.StatusServiceUnavailable, "UNAVAILABLE", true)
+			if admission.Err() != nil || errors.Is(err, browserstate.ErrUnavailable) || errors.Is(err, browserstate.ErrConflict) || errors.Is(err, session.ErrRenewalPending) {
+				writeAdmissionUnavailable(writer)
 			} else {
 				httptransport.WriteLocalProblem(writer, http.StatusForbidden, "CSRF_REJECTED", false)
 			}
 			return
 		}
 	}
+	if admission.Err() != nil {
+		writeAdmissionUnavailable(writer)
+		return
+	}
+	server.acceptSession(owner, writer, request, selectedProtocol, identity.ExpiresAt, localize)
+}
+
+// writeAdmissionUnavailable gives the browser the same short retry hint during restart and temporary ticket outages.
+// writeAdmissionUnavailable даёт браузеру одинаковую короткую задержку повтора при перезапуске и временном отказе билетов.
+func writeAdmissionUnavailable(writer http.ResponseWriter) {
+	writer.Header().Set("Retry-After", "1")
+	httptransport.WriteLocalProblem(writer, http.StatusServiceUnavailable, "UNAVAILABLE", true)
+}
+
+// acceptSession takes over a verified upgrade, preserving authority values but replacing the HTTP deadline with socket ownership before the initial resume.
+// acceptSession принимает проверенное соединение, сохраняет подтверждённые полномочия и передаёт управление сроком владельцу сокета до первого запроса восстановления.
+func (server *Server) acceptSession(owner *socketOwner, writer http.ResponseWriter, request *http.Request, selectedProtocol string, expiresAt time.Time, localize func(string) string) {
 	originPatterns := make([]string, 0, len(server.origins))
 	for _, origin := range server.origins {
 		originPatterns = append(originPatterns, strings.TrimPrefix(origin, "https://"))
 	}
-	connection, err := websocket.Accept(writer, request, &websocket.AcceptOptions{
+	upgraded := &upgradeWriter{ResponseWriter: writer}
+	connection, err := websocket.Accept(upgraded, request, &websocket.AcceptOptions{
 		Subprotocols:   []string{selectedProtocol},
 		OriginPatterns: originPatterns,
 	})
@@ -411,19 +441,24 @@ func (server *Server) ServeSessionHTTP(writer http.ResponseWriter, request *http
 		return
 	}
 	connection.SetReadLimit(maximumFrameBytes)
-	streamContext := context.WithoutCancel(request.Context())
+	streamContext, cancel := context.WithCancel(context.WithoutCancel(request.Context()))
+	defer cancel()
+	server.sockets.handoff(owner, connection, upgraded.network, cancel)
 
 	resume, err := readInitialResume(streamContext, connection)
+	if errors.Is(err, errPeerClosed) || streamContext.Err() != nil {
+		return
+	}
 	if err != nil {
 		writeInitialProblem(streamContext, connection, localize, "INVALID_COMMAND")
 		return
 	}
-	if identity.ExpiresAt.IsZero() || !identity.ExpiresAt.After(time.Now()) {
+	if expiresAt.IsZero() || !expiresAt.After(time.Now()) {
 		writeInitialProblem(streamContext, connection, localize, "SESSION_EXPIRED")
 		return
 	}
 
-	server.serveSession(streamContext, connection, resume, identity.ExpiresAt, localize)
+	server.serveSession(streamContext, connection, resume, expiresAt, localize)
 }
 
 // serveSession starts one reader and writer for a verified resume. Losing the peer cancels even an in-flight owner read during bootstrap. The handler joins both workers before returning the socket slot to the gateway.
@@ -537,6 +572,19 @@ func (multiplexer *sessionMultiplexer) initialize(resume generated.SessionResume
 	return nil
 }
 
+// flushSubscription bounds the broker round trip for platform and run subscriptions. A closed socket cancels
+// a pending acknowledgement immediately, including during initial bootstrap before SESSION_READY.
+// flushSubscription ограничивает срок подтверждения подписки на платформу или запуск. Закрытие сокета отменяет
+// ожидание ответа от брокера, в том числе при начальной загрузке до SESSION_READY.
+func (multiplexer *sessionMultiplexer) flushSubscription() error {
+	ctx, cancel := context.WithTimeout(multiplexer.ctx, 2*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return multiplexer.server.nats.FlushWithContext(ctx)
+}
+
 // initializePlatform obtains the organization/cursor from the owner, installs and flushes its wake subscription, then rereads the cursor to close the subscription race. It optionally queues bootstrap and always emits PLATFORM_READY with availability presence reflecting bootstrap versus exact cached resume; wake payloads do not establish authority.
 // initializePlatform получает организацию и курсор владельца, устанавливает и flush-подтверждает подписку сигналов, затем перечитывает курсор против гонки. При необходимости ставится bootstrap, затем PLATFORM_READY с различием наличия availability для bootstrap и точного cache resume; payload полномочия не задаёт.
 func (multiplexer *sessionMultiplexer) initializePlatform(after int64, snapshotRequired bool) error {
@@ -552,7 +600,7 @@ func (multiplexer *sessionMultiplexer) initializePlatform(after int64, snapshotR
 		}
 		multiplexer.enqueuePlatformSignal(signal)
 	})
-	if err != nil || multiplexer.server.nats.FlushTimeout(2*time.Second) != nil {
+	if err != nil || multiplexer.flushSubscription() != nil {
 		return errors.New("platform wake subscription is unavailable")
 	}
 	cursor, err = multiplexer.server.query.GetPlatformEventCursor(multiplexer.ctx, &controlplanev1.GetPlatformEventCursorRequest{})
@@ -654,7 +702,7 @@ func (multiplexer *sessionMultiplexer) subscribeRun(runRef string, after int64, 
 			multiplexer.signalOverflow()
 		}
 	})
-	if subscribeErr != nil || multiplexer.server.nats.FlushTimeout(2*time.Second) != nil {
+	if subscribeErr != nil || multiplexer.flushSubscription() != nil {
 		if subscription.subscription != nil {
 			_ = subscription.subscription.Unsubscribe()
 		}
