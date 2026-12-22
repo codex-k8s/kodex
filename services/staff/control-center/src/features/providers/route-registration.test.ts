@@ -44,13 +44,15 @@ describe("заявки на маршруты провайдеров", () => {
       const enabled = ref(true);
       api.listProviderRouteRegistrations
         .mockReset()
-        .mockResolvedValueOnce([submitted])
-        .mockResolvedValueOnce([
-          { ...submitted, state: "APPROVED", version: 2 },
-        ])
-        .mockResolvedValueOnce([
-          { ...submitted, state: "PUBLISHED", version: 4 },
-        ]);
+        .mockResolvedValueOnce({ items: [submitted], canDecide: true })
+        .mockResolvedValueOnce({
+          canDecide: true,
+          items: [{ ...submitted, state: "APPROVED", version: 2 }],
+        })
+        .mockResolvedValueOnce({
+          canDecide: true,
+          items: [{ ...submitted, state: "PUBLISHED", version: 4 }],
+        });
       const state = scope.run(() =>
         useProviderRouteRegistrations(
           () => "owner",
@@ -81,7 +83,7 @@ describe("заявки на маршруты провайдеров", () => {
           response = resolve;
         }),
       )
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce({ items: [], canDecide: false });
     const owner = ref("first");
     const scope = effectScope();
     const registrations = scope.run(() =>
@@ -103,7 +105,10 @@ describe("заявки на маршруты провайдеров", () => {
 
   it("отменяет только текущую неподтверждённую редакцию", async () => {
     api.listProviderRouteRegistrations.mockReset();
-    api.listProviderRouteRegistrations.mockResolvedValue([submitted]);
+    api.listProviderRouteRegistrations.mockResolvedValue({
+      items: [submitted],
+      canDecide: true,
+    });
     api.cancelProviderRouteRegistration.mockReset();
     api.cancelProviderRouteRegistration.mockResolvedValue({
       ...submitted,
@@ -138,7 +143,7 @@ describe("заявки на маршруты провайдеров", () => {
   it("убирает прежние заявки при отзыве доступа", async () => {
     api.listProviderRouteRegistrations.mockReset();
     api.listProviderRouteRegistrations
-      .mockResolvedValueOnce([submitted])
+      .mockResolvedValueOnce({ items: [submitted], canDecide: true })
       .mockRejectedValueOnce(
         new AppProblem({
           status: 403,

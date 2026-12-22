@@ -5,6 +5,7 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import type { ProviderRouteRegistration } from "./route-registration";
 
 defineProps<{
+  canDecide?: boolean;
   items: readonly ProviderRouteRegistration[];
   loading: boolean;
   problem?: AppProblem;
@@ -13,6 +14,7 @@ defineProps<{
 }>();
 const emit = defineEmits<{
   refresh: [];
+  decide: [item: ProviderRouteRegistration, decline: boolean];
   cancel: [item: ProviderRouteRegistration];
   verify: [item: ProviderRouteRegistration];
 }>();
@@ -55,6 +57,17 @@ const titleId = useId();
           <p>
             {{ $t(`providers.registration.requests.states.${item.state}`) }}
           </p>
+          <p
+            v-if="
+              item.review &&
+              !['PUBLISHED', 'DECLINED', 'CANCELLED'].includes(item.state)
+            "
+          >
+            {{ $t(`routeReview.steps.${item.review.step}`) }}
+          </p>
+          <p v-if="item.review?.reasonCode">
+            {{ $t(`routeReview.reasons.${item.review.reasonCode}`) }}
+          </p>
           <p class="muted">
             {{ $t("providers.registration.requests.reference") }}
             <code>{{ item.ref }}</code>
@@ -65,23 +78,43 @@ const titleId = useId();
             }}
           </p>
         </div>
-        <button
-          v-if="item.state === 'SUBMITTED'"
-          class="button button--secondary"
-          type="button"
-          :disabled="Boolean(cancellingRef)"
-          @click="emit('cancel', item)"
-        >
-          {{ $t("providers.registration.requests.cancel") }}
-        </button>
-        <button
-          v-else-if="item.state === 'PUBLISHED'"
-          class="button button--secondary"
-          type="button"
-          @click="emit('verify', item)"
-        >
-          {{ $t("providers.registration.connectPublished") }}
-        </button>
+        <div class="route-registrations__row">
+          <template v-if="canDecide && item.state === 'SUBMITTED'">
+            <button
+              type="button"
+              class="button button--primary"
+              :disabled="Boolean(cancellingRef)"
+              @click="emit('decide', item, false)"
+            >
+              {{ $t("routeReview.approve") }}
+            </button>
+            <button
+              type="button"
+              class="button button--secondary"
+              :disabled="Boolean(cancellingRef)"
+              @click="emit('decide', item, true)"
+            >
+              {{ $t("routeReview.decline") }}
+            </button>
+          </template>
+          <button
+            v-if="item.state === 'SUBMITTED'"
+            class="button button--secondary"
+            type="button"
+            :disabled="Boolean(cancellingRef)"
+            @click="emit('cancel', item)"
+          >
+            {{ $t("providers.registration.requests.cancel") }}
+          </button>
+          <button
+            v-else-if="item.state === 'PUBLISHED'"
+            class="button button--secondary"
+            type="button"
+            @click="emit('verify', item)"
+          >
+            {{ $t("providers.registration.connectPublished") }}
+          </button>
+        </div>
       </li>
     </ul>
   </section>

@@ -24,13 +24,14 @@ const props = defineProps<{
   initialModel?: ModelDiscoveryModel;
   exportBusy?: boolean;
   exportFailed?: boolean;
+  canDecide?: boolean;
   submitBusy?: boolean;
   submitProblem?: AppProblem;
 }>();
 const emit = defineEmits<{
   close: [];
   export: [registration: ProviderRegistration];
-  submit: [registration: ProviderRegistration];
+  submit: [registration: ProviderRegistration, review?: boolean];
 }>();
 const { t, locale } = useI18n();
 const formId = useId();
@@ -138,12 +139,14 @@ function removeModel(index: number): void {
 
 const busy = computed(() => props.exportBusy || props.submitBusy);
 
-async function complete(action: "submit" | "export"): Promise<void> {
+async function complete(action: "submit" | "export" | "review"): Promise<void> {
   if (busy.value) return;
   submitted.value = true;
   const { registration } = validation.value;
   if (registration) {
-    if (action === "submit") emit("submit", registration);
+    if (action === "review" && props.canDecide)
+      emit("submit", registration, true);
+    else if (action === "submit") emit("submit", registration);
     else emit("export", registration);
     return;
   }
@@ -450,7 +453,16 @@ async function complete(action: "submit" | "export"): Promise<void> {
         }}
       </button>
       <button
+        v-if="canDecide"
         class="button button--primary"
+        type="button"
+        :disabled="busy"
+        @click="complete('review')"
+      >
+        {{ t("routeReview.create") }}
+      </button>
+      <button
+        :class="['button', canDecide ? 'button--secondary' : 'button--primary']"
         :form="formId"
         type="submit"
         :aria-disabled="busy || undefined"

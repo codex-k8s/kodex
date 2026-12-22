@@ -9,6 +9,7 @@ import { kubernetesPortForwardMessages } from "@/features/runs/kubernetes-port-f
 import { kubernetesStreamInputMessages } from "@/features/runs/kubernetes-stream-input-messages";
 import { kubernetesChildGateMessages } from "@/features/workboard/kubernetes-child-gate-messages";
 import { kubernetesResourceMaterialMessages } from "@/features/integrations/kubernetes-resource-material-messages";
+import {routeReviewMessages} from "@/features/providers/route-review-messages";
 import { modelDiscoveryMessages } from "@/features/providers/model-discovery-messages";
 import { kubernetesIdentitySetupMessages } from "@/features/integrations/kubernetes-identity-setup-messages";
 import { kubernetesGrantMessages } from "@/features/integrations/kubernetes-grant-messages";
@@ -51,6 +52,7 @@ const ru = {
   launchImage: launchImageMessages.ru,
   packageFile: packageFileMessages.ru,
   searchServices: searchServicesMessages.ru,
+  routeReview: routeReviewMessages.ru,
   modelDiscovery: modelDiscoveryMessages.ru,
   modelMeasurements: modelMeasurementMessages.ru,
   integrationConsents: approvalConsentMessages.ru,
@@ -6313,6 +6315,7 @@ const en = {
   kubernetesChildGate: kubernetesChildGateMessages.en,
   kubernetesResourceMaterial: kubernetesResourceMaterialMessages.en,
   personalEmail: personalEmailMessages.en,
+  routeReview: routeReviewMessages.en,
   modelDiscovery: modelDiscoveryMessages.en,
   telegramNotifications: telegramNotificationsMessages.en,
   launchImage: launchImageMessages.en,

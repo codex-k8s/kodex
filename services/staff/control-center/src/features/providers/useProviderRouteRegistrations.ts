@@ -12,6 +12,7 @@ export function useProviderRouteRegistrations(
   enabled: () => boolean,
 ) {
   const items = shallowRef<ProviderRouteRegistration[]>([]);
+  const canDecide = ref(false);
   const loading = ref(false);
   const problem = shallowRef<AppProblem>();
   const cancelProblem = shallowRef<AppProblem>();
@@ -34,6 +35,7 @@ export function useProviderRouteRegistrations(
     cancelRequest?.abort();
     cancelRequest = undefined;
     cancelAttempt = undefined;
+    canDecide.value = false;
     items.value = [];
     problem.value = undefined;
     cancelProblem.value = undefined;
@@ -49,9 +51,13 @@ export function useProviderRouteRegistrations(
     problem.value = undefined;
     try {
       const readback = await listProviderRouteRegistrations(request.signal);
-      if (listRequest === request) items.value = readback;
+      if (listRequest === request) {
+        items.value = readback.items;
+        canDecide.value = readback.canDecide;
+      }
     } catch (error) {
       if (listRequest === request) {
+        canDecide.value = false;
         const failure = asProblem(error);
         if (failure.status === 401 || failure.status === 403) items.value = [];
         problem.value = failure;
@@ -150,6 +156,7 @@ export function useProviderRouteRegistrations(
 
   return {
     items,
+    canDecide,
     loading,
     problem,
     cancelProblem,

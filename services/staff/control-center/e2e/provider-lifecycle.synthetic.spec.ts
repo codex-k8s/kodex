@@ -1569,3 +1569,108 @@ for (const width of [390, 2900]) {
     expect(fixture.failures).toEqual([]);
   });
 }
+
+test("решение привязано к проверенным адресам и праву на текущую заявку", async ({
+  page,
+}) => {
+  await install(page, false, false, []);
+  const path = "/api/v1/provider-route-registrations";
+  const ref = "preg_0123456789ABCDEFGHIJKLMN";
+  const routeInfo = {
+    baseUrl: "https://models.example.com/v1",
+    protocol: "CHAT_COMPLETIONS",
+    modelIds: ["test/model"],
+  };
+  const item = {
+    ref,
+    providerId: "reviewed-model",
+    definitionKey: "opencode-reviewed-model",
+    registrationSha256: "b".repeat(64),
+    version: 1,
+    state: "SUBMITTED",
+    submittedAt: "2026-12-14T09:00:00Z",
+    updatedAt: "2026-12-14T09:00:00Z",
+  };
+  let canDecide = false;
+  let plan = "a".repeat(64);
+  let expiry = Date.now() - 10000;
+  let state = "SUBMITTED";
+  let attempts = 0;
+  const receipt = () => ({
+    ...item,
+    state,
+    version: state === "SUBMITTED" ? 1 : 2,
+    review: {
+      ...routeInfo,
+      step: state === "SUBMITTED" ? "VERIFIED" : state,
+      ...(state === "SUBMITTED"
+        ? {
+            addresses: ["203.0.113.1/32"],
+            expiresAt: new Date(expiry).toISOString(),
+            planSha256: plan,
+          }
+        : state === "DECLINED"
+          ? { reasonCode: "DUPLICATE_ROUTE" }
+          : {}),
+    },
+  });
+  await page.route("**" + path, async (route) => {
+    await route.fulfill({ json: { canDecide, items: [receipt()] } });
+  });
+  await page.route("**" + path + "/" + ref + "/*", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    expect(request.headers()["idempotency-key"]).toBeTruthy();
+    expect(request.headers()["if-match"]).toBe('"1"');
+    attempts++;
+    if (request.url().endsWith("/approve")) {
+      expect(request.postDataJSON()).toEqual({ planSha256: plan });
+      state = "APPROVED";
+    } else {
+      expect(request.url()).toContain("/decline");
+      expect(request.postDataJSON()).toEqual({ reasonCode: "DUPLICATE_ROUTE" });
+      state = "DECLINED";
+    }
+    await route.fulfill({ json: { registration: receipt() } });
+  });
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const region = page.getByRole("region", { name: "Заявки на маршруты" });
+  const approval = region.getByRole("button", {
+    name: "Одобрить",
+    exact: true,
+  });
+  await expect(region.getByText(item.providerId)).toBeVisible();
+  await expect(approval).toHaveCount(0);
+  canDecide = true;
+  await region.getByRole("button", { name: "Обновить заявки" }).click();
+  await approval.click();
+  const dialog = page.getByRole("dialog", { name: "Проверка маршрута" });
+  const approve = dialog.getByRole("button", { name: "Одобрить", exact: true });
+  await expect(approve).toBeDisabled();
+  await expect(dialog.getByText(/Срок подтверждения истёк/)).toBeVisible();
+  expiry = Date.now() + 600000;
+  await dialog.getByRole("button", { name: "Обновить заявки" }).click();
+  await expect(dialog.getByText("203.0.113.1/32")).toBeVisible();
+  await expect(dialog.getByText("test/model")).toBeVisible();
+  await expect(approve).toBeDisabled();
+  const consent = dialog.getByRole("checkbox");
+  await consent.check();
+  await expect(approve).toBeEnabled();
+  plan = "c".repeat(64);
+  await expect(consent).not.toBeChecked({ timeout: 15000 });
+  expect(attempts).toBe(0);
+  await consent.check();
+  await approve.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(region.getByText(/Одобрена. Маршрут/)).toBeVisible();
+  await expect(approval).toHaveCount(0);
+  state = "SUBMITTED";
+  await page.reload();
+  await region.getByRole("button", { name: "Отклонить" }).click();
+  const decline = dialog.getByRole("button", { name: "Отклонить" });
+  await expect(decline).toBeDisabled();
+  await dialog.getByRole("combobox").selectOption("DUPLICATE_ROUTE");
+  await decline.click();
+  await expect(region.getByText("Такой маршрут уже есть")).toBeVisible();
+  expect(attempts).toBe(2);
+});
