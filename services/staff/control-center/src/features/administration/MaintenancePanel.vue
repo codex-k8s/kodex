@@ -23,7 +23,10 @@ import {
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { AppProblem, asProblem } from "@/shared/api/problem";
-import { requestConfirmation } from "@/shared/ui/confirmation";
+import {
+  requestConfirmation,
+  type ConfirmationRequest,
+} from "@/shared/ui/confirmation";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
@@ -97,6 +100,8 @@ const actionLabel = computed(() =>
 let refreshTimer: ReturnType<typeof setTimeout>;
 let refreshRequested = false;
 let mounted = true;
+const panel = new AbortController();
+let pendingRead: Promise<void> | undefined;
 let expectedMode: boolean | undefined;
 // Маркер ожидания остаётся внутри текущей панели. После обрыва проверяем
 // состояние от сервера, не отправляя прежнюю команду повторно.
@@ -246,6 +251,10 @@ async function refresh(target?: "primary" | "service") {
   clearTimeout(refreshTimer);
   scheduled = false;
   refreshRequested = false;
+  let finish!: () => void;
+  pendingRead = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
   refreshing.value = true;
   const lifetime = ownerRequestSignal();
   try {
@@ -299,6 +308,8 @@ async function refresh(target?: "primary" | "service") {
     }
   } finally {
     refreshing.value = false;
+    pendingRead = undefined;
+    finish();
     scheduleRefresh();
   }
 }
@@ -335,6 +346,43 @@ function showBackupConflict(): void {
   });
 }
 
+// Проверки продолжаются и при открытом окне. Принимаем ответ только
+// после уже начатого чтения и только для всё ещё доступного предложения.
+async function confirmCurrent(
+  request: ConfirmationRequest,
+  matches: () => boolean,
+  conflict: () => void,
+): Promise<boolean> {
+  const change = new AbortController();
+  const signal = AbortSignal.any([
+    panel.signal,
+    ownerRequestSignal(),
+    change.signal,
+  ]);
+  const valid = () => !needsCheck.value && matches();
+  if (signal.aborted || !valid()) return false;
+  confirming.value = true;
+  const stop = watch(
+    valid,
+    (current) => {
+      if (!current) change.abort();
+    },
+    { flush: "sync" },
+  );
+  try {
+    const agreed = await requestConfirmation(request, signal);
+    if (agreed && pendingRead) await pendingRead;
+    if (change.signal.aborted || !valid()) {
+      if (mounted && !needsCheck.value) conflict();
+      return false;
+    }
+    return agreed && !signal.aborted;
+  } finally {
+    stop();
+    confirming.value = false;
+  }
+}
+
 async function createBackup(
   action: RequestInstallationBackupRequest["action"],
 ): Promise<void> {
@@ -351,18 +399,16 @@ async function createBackup(
   if (!matches(preview)) return showBackupConflict();
   const selected = relay.value;
   const confirmedWindow = preview.version;
-  confirming.value = true;
-  const agreed = await requestConfirmation(confirmation);
-  confirming.value = false;
+  const agreed = await confirmCurrent(
+    confirmation,
+    () =>
+      selected === relay.value &&
+      preview.channelFingerprint === props.state.channelFingerprint &&
+      confirmedWindow === props.state.version &&
+      matches(props.state),
+    showBackupConflict,
+  );
   if (!agreed || actionBlocked()) return;
-  if (
-    refreshing.value ||
-    selected !== relay.value ||
-    preview.channelFingerprint !== props.state.channelFingerprint ||
-    confirmedWindow !== props.state.version ||
-    !matches(props.state)
-  )
-    return showBackupConflict();
   saving.value = true;
   problem.value = undefined;
   try {
@@ -402,20 +448,27 @@ async function changeMode(): Promise<void> {
           queued: preview.queuedRuns,
         })
       : t("administration.maintenance.countsUnavailable");
-  confirming.value = true;
-  const agreed = await requestConfirmation({
-    title: actionLabel.value,
-    message:
-      impact +
-      " " +
-      t(
-        enabled
-          ? "administration.maintenance.resumeConfirm"
-          : "administration.maintenance.enableConfirm",
-      ),
-    confirmLabel: actionLabel.value,
-  });
-  confirming.value = false;
+  const agreed = await confirmCurrent(
+    {
+      title: actionLabel.value,
+      message:
+        impact +
+        " " +
+        t(
+          enabled
+            ? "administration.maintenance.resumeConfirm"
+            : "administration.maintenance.enableConfirm",
+        ),
+      confirmLabel: actionLabel.value,
+    },
+    () =>
+      !relay.value &&
+      props.state.version === version &&
+      props.state.enabled === enabled &&
+      props.state.activeRuns === preview.activeRuns &&
+      props.state.queuedRuns === preview.queuedRuns,
+    showModeConflict,
+  );
   if (!agreed || actionBlocked(true)) return;
   if (props.state.version !== version) {
     showModeConflict();
@@ -482,6 +535,7 @@ watch(
 onMounted(scheduleRefresh);
 onBeforeUnmount(() => {
   mounted = false;
+  panel.abort();
   clearTimeout(refreshTimer);
 });
 </script>

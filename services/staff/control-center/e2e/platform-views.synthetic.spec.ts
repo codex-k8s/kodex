@@ -1241,8 +1241,43 @@ test("копия базы требует свежего подтверждени
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   expect(writes).toBe(1);
+  // Если во время подтверждения исчезло право, старый архив больше не показываем.
   await trial.click();
+  await expect(dialog).toContainText(archiveSha256);
+  authorized = false;
+  await page.clock.fastForward(11000);
+  await expect(panel).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(archiveSha256);
+  expect(writes).toBe(1);
+  authorized = true;
+  await page.reload();
+  await panel.locator("summary").click();
+  await expect(trial).toBeEnabled();
+
+  // Подтверждение на фоне незавершённого опроса ждёт его результата.
+  await trial.click();
+  await expect(dialog).toContainText(archiveSha256);
+  let release!: () => void;
+  const response = new Promise<void>((complete) => {
+    release = complete;
+  });
+  const held = new Promise<void>((started) => {
+    void page.route(
+      "**/api/v1/administration",
+      async (route) => {
+        started();
+        await response;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+  });
+  await page.clock.fastForward(11000);
+  await held;
   await dialog.getByRole("button", { name: trialName }).click();
+  expect(writes).toBe(1);
+  release();
   await expect(panel).toContainText("Проверяем восстановление");
   await expect(trial).toHaveCount(0);
   const checkBackup = page

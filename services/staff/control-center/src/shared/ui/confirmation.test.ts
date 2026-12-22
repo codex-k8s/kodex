@@ -36,6 +36,23 @@ describe("единый диалог подтверждения", () => {
     await expect(current).resolves.toBe(false);
   });
 
+  it("отзыв закрывает только своё окно и очищает сведения", async () => {
+    const prior = new AbortController();
+    const first = requestConfirmation("Первое", prior.signal);
+    const current = new AbortController();
+    const second = requestConfirmation("Второе", current.signal);
+    prior.abort();
+    await expect(first).resolves.toBe(false);
+    await expect(requestConfirmation("Старое", prior.signal)).resolves.toBe(
+      false,
+    );
+    expect(confirmationState.message).toBe("Второе");
+    current.abort();
+    await expect(second).resolves.toBe(false);
+    expect(confirmationState.open).toBe(false);
+    expect(confirmationState.message).toBe("");
+  });
+
   it("использует ModalDialog с закрытием по клику вне окна", () => {
     const host = readFileSync(
       new URL("./ConfirmDialogHost.vue", import.meta.url),
