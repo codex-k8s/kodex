@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -57,8 +58,8 @@ PROFILES = {
               "Фоновый вызов. Для подробной диагностики архива пока требуется доступ к кластеру",
               "test-session-archive-seaweedfs-e2e"),
     "обслуживание": ("Изоляция API, ротация ключей, смена проекции и возврат трафика", "Оператор выпуска, права Kubernetes на целевые объекты",
-                     "Настольный мастер → Политика RPC", "portable_policy → штатные команды поставки",
-                     "Переходы 125 и 126 на 127. Для исторических профилей остаётся CLI", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
+                     "Администрирование → Режим обслуживания → Проверить состояние и включить. Мастер → Политика RPC. После возврата проверить службы и снять паузу в Control Center", "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check. Шаги перехода через portable_policy",
+                     "Веб проверяет связь. Переходы 125 и 126 на 127, 126 и 127 на 128 выполняет мастер оператора. Веб пока не запускает смену политики", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
     "схема": ("Миграции и проверка версии хранилища", "Идентичность миграций компонента",
               "Мастер → установка", "portable-release.sh → Job", "Часть. Нет отдельных операций ремонта", "test-install-contract"),
     "доверие": ("Активация, восстановление и наблюдение за ротацией", "Оператор полномочий",
@@ -81,6 +82,12 @@ PROFILES = {
 
 
 def profile(path):
+    if path in ("Makefile", "tools/code-quality/package.json", "services/staff/control-center/package.json"):
+        return "сборка"
+    if path.startswith("libs/go/sshcompose/cmd/"):
+        return "поставка"
+    if path.startswith("services/jobs/backup-controller/cmd/"):
+        return "резерв"
     if path == "tools/install/deployment_profile.py":
         return "канал"
     if path == "tools/diagnostics/read-image-vulnerabilities.py":
@@ -144,6 +151,16 @@ DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_
 
 
 def surface(path, source):
+    if Path(path).name == "package.json":
+        scripts = json.loads(source).get("scripts", {})
+        return sorted(scripts), sorted(set(FLAGS.findall(" ".join(scripts.values()))))
+    if Path(path).name == "Makefile":
+        # Только явные цели верхнего уровня. Зависимости и команды рецепта
+        # не образуют самостоятельный интерфейс.
+        targets = set()
+        for names in re.findall(r"^([a-zA-Z0-9_][a-zA-Z0-9_.-]*(?:[ \t]+[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*)[ \t]*:(?!=)", source, re.M):
+            targets.update(names.split())
+        return sorted(targets), sorted(set(FLAGS.findall(source)))
     modes = set()
     flags = set(FLAGS.findall(source))
     if path.endswith(".py"):
@@ -174,7 +191,7 @@ def surface(path, source):
         modes.update(ast.literal_eval(assignment.value))
         if path.endswith("/portable_policy.py"):
             for node in ast.parse(source).body:
-                if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "STEPS":
+                if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in ("STEPS", "PROFILES"):
                     modes.update(ast.literal_eval(node.value))
     return sorted(modes), sorted(flags)
 
@@ -186,7 +203,11 @@ def inventory():
         file = ROOT / path
         if EXCLUDED.search(path) or not file.is_file() or file.is_symlink():
             continue
-        if path.endswith("/main.go"):
+        if file.name in ("Makefile", "package.json"):
+            source = file.read_text()
+            if file.name == "package.json" and not json.loads(source).get("scripts"):
+                continue
+        elif path.endswith("/main.go"):
             source = "\n".join(f.read_text() for f in sorted(file.parent.glob("*.go"))
                                if not f.name.endswith("_test.go") and not f.is_symlink())
         elif file.suffix in (".sh", ".py", ".mjs", ".js", ".cjs"):
@@ -215,7 +236,11 @@ def report():
         lines.append("| " + " | ".join((key, *fields)) + " |")
     lines.extend(["", "## Точки входа и обёртки", "", "| Исходник | Профиль | Режимы и варианты | Флаги |", "| --- | --- | --- | --- |"])
     for path, key, modes, flags in inventory():
-        lines.append(f"| [{path}](../../{path}) | {key} | {', '.join(modes) or '—'} | {', '.join(flags) or '—'} |")
+        # Длинные перечни целей и скриптов разбиты на части для чтения с телефона.
+        for offset in range(0, max(1, len(modes)), 20):
+            options = ", ".join(flags) if not offset else ""
+            names = ", ".join(modes[offset:offset + 20])
+            lines.append(f"| [{path}](../../{path}) | {key} | {names or '—'} | {options or '—'} |")
     return "\n".join(lines)+"\n"
 
 

@@ -54,3 +54,14 @@ ACTIONS = {"policy-plan": "План"}
 STEPS = {"close": "Закрыть", "isolate": "Изолировать", "project": "Сменить"}
 """)
         self.assertEqual(modes, ["close", "isolate", "policy-plan", "project"])
+
+    def test_build_wrappers(self):
+        make = "A := x\n.PHONY: run\nrun check: tools\n\t@node cli.mjs --verify\n"
+        self.assertEqual(surface("Makefile", make), (["check", "run"], ["--verify"]))
+        package = '{"name": "tool", "scripts": {"test:all": "node task --quiet"}, "extra": "--ignored"}'
+        self.assertEqual(surface("frontend/package.json", package), (["test:all"], ["--quiet"]))
+
+    def test_policy_profiles(self):
+        source = 'ACTIONS = {"policy-plan": "План"}\nPROFILES = {"INSTALLATION_BACKUP_127_128": "127 → 128"}'
+        self.assertEqual(surface("tools/install/portable_policy.py", source)[0],
+                         ["INSTALLATION_BACKUP_127_128", "policy-plan"])
