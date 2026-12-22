@@ -3,6 +3,7 @@ import { Copy } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import MaintenanceChannel from "./MaintenanceChannel.vue";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
@@ -316,6 +317,11 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
+    <MaintenanceChannel
+      v-if="state.channelState && !saving && !uncertain && (!readFailure || retryable)"
+      :state="state"
+      :disconnected="!!readFailure"
+    />
     <ProblemNotice
       v-if="readFailure || problem"
       :problem="readFailure ?? problem"

@@ -630,6 +630,77 @@ test("Мобильная навигация, действия проекта и 
   expect(failures).toEqual([]);
 });
 
+test("обслуживание сверяет отдельный канал при сбое и изменении версии", async ({
+  page,
+}) => {
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  let version = 2;
+  let reachable = true;
+  let allowed = true;
+  let stamp = "b".repeat(64);
+  const proof = "a".repeat(64);
+  await page.route("**/maintenance/v1/check", (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({
+      contentType: "text/plain",
+      body: stamp,
+      headers: { "content-length": String(stamp.length) },
+    });
+  });
+  await page.route("**/api/v1/administration", (route) => {
+    if (!reachable) return route.fulfill({ status: 503, body: "Unavailable" });
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: new Date().toISOString(),
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: allowed
+          ? {
+              enabled: true,
+              version,
+              changedAt: new Date().toISOString(),
+              activeRuns: 0,
+              queuedRuns: 0,
+              channelState: "PROBE_REQUIRED",
+              channelFingerprint: version === 2 ? proof : "c".repeat(64),
+            }
+          : undefined,
+      },
+    });
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel");
+  const refresh = panel.getByRole("button", { name: "Проверить состояние" });
+  await expect(panel).toContainText("Связь с сервисом не подтверждена");
+  stamp = proof;
+  await expect(panel).toContainText("Связь подтверждена", { timeout: 9000 });
+  reachable = false;
+  await refresh.click();
+  await expect(panel).toContainText("Сервис отвечает. Основной API недоступен");
+  await expect(panel.locator("code")).toHaveCount(0);
+  reachable = true;
+  version = 4;
+  await refresh.click();
+  await expect(panel).toContainText("Связь с сервисом не подтверждена");
+  stamp = "c".repeat(64);
+  await page.reload();
+  await expect(panel).toContainText("Связь подтверждена");
+  allowed = false;
+  await refresh.click();
+  await expect(panel).toHaveCount(0);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 test("обслуживание переживает недоступность шлюза без повторной записи", async ({
   page,
 }) => {

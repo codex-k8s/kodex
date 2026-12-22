@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kodex-system
+resources:
+  - channel.yaml
+  - access.yaml
+  - ingress.yaml
+configMapGenerator:
+  - name: control-maintenance-config
+    files:
+      - channel.conf
+generatorOptions:
+  disableNameSuffixHash: true
+  immutable: true

@@ -5227,6 +5227,19 @@ const ru = {
       version: "Версия режима для сверки очереди",
       copyVersion: "Скопировать версию режима обслуживания",
       versionCopied: "Версия скопирована",
+      channel: "Сервис обслуживания",
+      link: {
+        idle: "При включении обслуживания запустится отдельная проверка связи.",
+        starting:
+          "Сервис запускается. Оставьте основной API доступным до проверки связи.",
+        checking: "Проверяем связь с сервисом для текущего обслуживания.",
+        verified:
+          "Связь подтверждена. Сервис проверяет доступность отдельного канала.",
+        separate:
+          "Сервис отвечает. Основной API недоступен, актуальное состояние установки неизвестно.",
+        failed:
+          "Связь с сервисом не подтверждена. Сохраните доступ к основному API. Проверка повторится автоматически.",
+      },
       versionCopyFailed: "Не удалось скопировать. Выделите номер вручную.",
       enable: "Включить обслуживание",
       resume: "Выключить обслуживание",
@@ -11481,6 +11494,19 @@ const en = {
       version: "Maintenance version for queue verification",
       copyVersion: "Copy maintenance version",
       versionCopied: "Version copied",
+      channel: "Maintenance service",
+      link: {
+        idle: "Enabling maintenance starts a separate connectivity check.",
+        starting:
+          "The service is starting. Keep the main API available until the check succeeds.",
+        checking: "Checking service connectivity for this maintenance window.",
+        verified:
+          "Connection verified. The service monitors the separate channel.",
+        separate:
+          "The service is responding. The main API is unavailable and installation status is unknown.",
+        failed:
+          "Could not verify the connection. Keep the main API available. The check will retry automatically.",
+      },
       versionCopyFailed: "Copy failed. Select the number manually.",
       enable: "Enable maintenance",
       resume: "End maintenance",

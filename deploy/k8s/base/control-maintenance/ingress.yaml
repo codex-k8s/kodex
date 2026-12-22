@@ -1,0 +1,70 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: control-maintenance-backend}
+spec:
+  secretName: control-maintenance-backend-tls
+  dnsNames: [control-maintenance.kodex-system.svc.cluster.local]
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [server auth]
+  issuerRef: {name: kodex-installation-ca, kind: Issuer}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: control-maintenance-ingress-client}
+spec:
+  secretName: control-maintenance-ingress-client-tls
+  commonName: kodex-maintenance-ingress
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [client auth]
+  issuerRef: {name: kodex-installation-ca, kind: Issuer}
+---
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-maintenance
+  annotations:
+    traefik.ingress.kubernetes.io/service.serverstransport: kodex-system-control-maintenance@kubernetescrd
+  labels:
+    app.kubernetes.io/name: control-maintenance
+spec:
+  selector:
+    app.kubernetes.io/name: control-maintenance
+  ports:
+    - {name: https, port: 8443, targetPort: https, protocol: TCP}
+---
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata:
+  name: control-maintenance
+spec:
+  serverName: control-maintenance.kodex-system.svc.cluster.local
+  insecureSkipVerify: false
+  rootCAs:
+    - secret: control-maintenance-backend-tls
+  certificatesSecrets:
+    - control-maintenance-ingress-client-tls
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: control-maintenance-api
+  annotations:
+    kubernetes.io/ingress.class: __KODEX_INGRESS_CLASS__
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.priority: "310"
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.middlewares: kodex-system-oauth2-control-center-auth@kubernetescrd
+spec:
+  ingressClassName: __KODEX_INGRESS_CLASS__
+  tls:
+    - hosts: [__KODEX_PUBLIC_HOST__]
+      secretName: staff-control-center-public-tls
+  rules:
+    - host: __KODEX_PUBLIC_HOST__
+      http:
+        paths:
+          - path: /maintenance/v1/check
+            pathType: Exact
+            backend:
+              service: { name: control-maintenance, port: { name: https } }

@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import subprocess
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -73,10 +74,11 @@ def validate_cidrs(values, *, private_proxy_subnets=False):
 
 def validate(profile):
     require(isinstance(profile, dict), "PROFILE_FIELDS_REJECTED")
-    optional = tuple(key for key in ("model_provider", "login_origins") if key in profile)
+    optional = tuple(key for key in ("model_provider", "login_origins", "maintenance_channel") if key in profile)
     exact_keys(profile, ("version", "identity", "public_tls", *optional))
     require(type(profile["version"]) is int and profile["version"] == 1, "PROFILE_VERSION_REJECTED")
     require(profile.get("model_provider", "configured") in ("configured", "deferred"), "MODEL_PROVIDER_MODE_REJECTED")
+    require(type(profile.get("maintenance_channel", False)) is bool, "MAINTENANCE_CHANNEL_FLAG_REJECTED")
     if "login_origins" in profile:
         origins = profile["login_origins"]
         require(isinstance(origins, list) and 1 <= len(origins) <= 8, "LOGIN_ORIGINS_REJECTED")
@@ -302,6 +304,14 @@ def transform(resources, profile, public_host):
             chain = "kodex-system-external-proxy-source@kubernetescrd,kodex-system-external-proxy-origin@kubernetescrd"
             annotations["traefik.ingress.kubernetes.io/router.middlewares"] = chain + ("," + previous if previous else "")
             route["spec"].pop("tls", None)
+    if profile.get("maintenance_channel"):
+        import maintenance_channel
+        require(not multi_origin and not external_identity and profile["public_tls"]["mode"] == "managed",
+                "MAINTENANCE_CHANNEL_BUNDLED_SSO_REQUIRED")
+        try:
+            maintenance_channel.attach(result)
+        except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError):
+            raise Rejected("MAINTENANCE_CHANNEL_PROFILE_MISMATCH") from None
     require(not any(r.get("kind") == "ConfigMap" and r["metadata"]["name"] == "kodex-installation-profile"
                     for r in result), "INSTALLATION_PROFILE_COLLISION")
     result.append({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {
