@@ -515,6 +515,7 @@ test("локальный OpenAPI импорт, первая привязка и 
       response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith("/consumer-bindings"),
   );
+  await expect(impactDialog).toContainText("отключит разрешения");
   await impactDialog
     .getByRole("button", { name: "Привязать подключение" })
     .click();
@@ -696,6 +697,7 @@ test("помощник ведёт к credential-форме OpenAPI без уте
   await impactDialog
     .getByRole("option", { name: new RegExp(connectionName) })
     .click();
+  await expect(impactDialog).toContainText("отключит разрешения");
   await impactDialog
     .getByRole("button", { name: "Привязать подключение" })
     .click();

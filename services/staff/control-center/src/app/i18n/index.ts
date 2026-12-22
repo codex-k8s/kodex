@@ -1150,6 +1150,8 @@ const ru = {
     newConnection: "Подключение",
     newConnectionHint:
       "Выберите существующее подключение с тем же типом адаптера. Подтверждение создаёт или меняет его привязку к этой ревизии и не запускает интеграцию.",
+    connectionBindingEffects:
+      "При смене привязки Kodex отключит разрешения и сбросит результат проверки подключения. Если нужны учётные данные, задайте их заново. Затем проверьте связь и назначьте разрешения.",
     connectionAlreadyBound: "Уже привязано к этой конфигурации",
     bindNewConnection: "Привязать подключение",
     detach: "Отсоединить от Git",
@@ -5354,7 +5356,7 @@ const ru = {
       viaService:
         "Вы работаете через сервис обслуживания. Здесь можно проверить службы и запустить резервное копирование при наличии прав. Для завершения обслуживания вернитесь на основной канал.",
       transferFailed:
-        "Не удалось подтвердить канал обслуживания. Проверьте состояние через основной канал.",
+        "Панель получила данные через основной API. Связь с сервисом обслуживания пока не подтверждена.",
       channelVerifiedAt: "Связь проверена в {time}",
       link: {
         lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
@@ -7262,6 +7264,8 @@ const en = {
     newConnection: "Connection",
     newConnectionHint:
       "Select an existing connection with the same adapter. Confirmation creates or changes its binding to this revision and does not run the integration.",
+    connectionBindingEffects:
+      "Changing a binding disables grants and clears the connection check result. Reconfigure credentials if required, then test the connection and grant access again.",
     connectionAlreadyBound: "Already bound to this configuration",
     bindNewConnection: "Bind connection",
     detach: "Detach from Git",
@@ -11751,7 +11755,7 @@ const en = {
       viaService:
         "Using the maintenance service. You can check services and request a backup if authorized. Return to the main connection to end maintenance.",
       transferFailed:
-        "Could not verify the maintenance service. Check the state through the main connection.",
+        "The panel received an update from the main API. The maintenance service connection is still unverified.",
       channelVerifiedAt: "Connection verified at {time}",
       link: {
         lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",

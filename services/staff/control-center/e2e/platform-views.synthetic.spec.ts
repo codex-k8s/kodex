@@ -1386,6 +1386,33 @@ test("обслуживание через отдельный сервис про
   await expect(
     panel.getByRole("button", { name: "Выключить обслуживание" }),
   ).toHaveCount(0);
+  // Отдельная проверка связи продолжает отвечать даже при остановленном API.
+  // До первого успешного чтения нельзя предлагать недоступный маршрут.
+  primary = 502;
+  relayStatus = 502;
+  const check = panel.getByRole("button", {
+    name: "Проверить состояние",
+    exact: true,
+  });
+  await check.click();
+  await expect(panel).toContainText("Сервис отвечает. Основной API недоступен");
+  await expect(panel).not.toContainText(
+    "Панель получила данные через основной API",
+  );
+  await expect(panel).not.toContainText(
+    "Проверьте состояние через основной канал",
+  );
+  await expect(panel.locator(".backup")).toHaveCount(0);
+  expect(writes).toBe(0);
+  primary = 200;
+  relayStatus = 200;
+  await check.click();
+  await expect(panel).toContainText(
+    "Панель получила данные через основной API",
+  );
+  await expect(transfer).toBeVisible();
+  await transfer.click();
+  await expect(main).toBeVisible();
   // При сбое возврата повторно подтверждаем доступ на рабочем канале.
   primary = 502;
   const beforeRetry = reads;

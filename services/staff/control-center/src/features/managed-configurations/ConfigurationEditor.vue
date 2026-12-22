@@ -1957,6 +1957,9 @@ watch(
           v-if="connectionBindingProblem"
           :problem="connectionBindingProblem"
         />
+        <p v-if="connectionBindingPlan" role="status">
+          {{ $t("managed.connectionBindingEffects") }}
+        </p>
         <button
           class="button button--primary"
           type="button"
@@ -1975,6 +1978,12 @@ watch(
           {{ $t(connectionBindingLabel) }}
         </button>
       </div>
+      <p
+        v-if="kind === 'INTEGRATION_DEFINITION' && selected.length"
+        role="status"
+      >
+        {{ $t("managed.connectionBindingEffects") }}
+      </p>
       <button
         v-if="bulkRebindVisible"
         class="button button--primary"

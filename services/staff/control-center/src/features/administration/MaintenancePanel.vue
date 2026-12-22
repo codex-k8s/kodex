@@ -586,7 +586,7 @@ onBeforeUnmount(() => {
     <p v-else-if="relay && !needsCheck" role="status">
       {{ t("administration.maintenance.viaService") }}
     </p>
-    <p v-if="handover && !relay" role="alert">
+    <p v-if="handover && !relay && !needsCheck && state.enabled" role="alert">
       {{ t("administration.maintenance.transferFailed") }}
     </p>
     <MaintenanceBackup
