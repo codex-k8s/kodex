@@ -1900,6 +1900,13 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 			return nil, err
 		}
 	}
+	var pending bool
+	if err := tx.QueryRow(ctx, queryIntegrationClaimPending, scope.organizationID).Scan(&pending); err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	if !pending {
+		return []map[string]any{}, nil
+	}
 	candidateLimit := limit
 	if sshLane {
 		candidateLimit = sshComposeAdmissionScanLimit

@@ -179,6 +179,10 @@ var (
 	// queryWorkersClaimintegrationinvocationsExpireStaleInvocationLeases содержит обработку истечения RUNNING вызовов точных организации и исполнителя, возвращая READ в READY, но оставляя записи как UNKNOWN_OUTCOME с очисткой аренды; неопределённые внешние действия вслепую не повторяет.
 	//go:embed sql/workers_claimintegrationinvocations_expire_stale_invocation_leases.sql
 	queryWorkersClaimintegrationinvocationsExpireStaleInvocationLeases string
+	// queryIntegrationClaimPending skips planning the full authorization query only for empty polls.
+	// queryIntegrationClaimPending пропускает планирование полной проверки прав только при пустой очереди.
+	//go:embed sql/integration_claim_pending.sql
+	queryIntegrationClaimPending string
 	// queryWorkersClaimintegrationinvocationsSelectIntegrationInvocationsOrganizationIdState embeds SKIP LOCKED invocation eligibility with exact grant/definition/runtime-snapshot pins, deadline and policy-specific approval checks including mailbox gates; UNKNOWN_OUTCOME retry is limited to synthetic journal writes, not arbitrary uncertain external writes.
 	// queryWorkersClaimintegrationinvocationsSelectIntegrationInvocationsOrganizationIdState содержит выбор допустимых вызовов с SKIP LOCKED при точных привязках разрешения, определения и снимка runtime, дедлайне и проверках подтверждения по политике, включая почтовые шлюзы; повтор UNKNOWN_OUTCOME ограничен синтетической записью журнала, не произвольными неопределёнными внешними записями.
 	//go:embed sql/workers_claimintegrationinvocations_select_integration_invocations_organization_id_state.sql
