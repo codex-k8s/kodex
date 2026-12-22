@@ -121,7 +121,7 @@ test("control-plane policy preserves exact bindings and excludes STT continuatio
     assert.equal(bindings[0].actor_mode,"SERVICE_OWNER_RESOLVED");
     assert.equal(bindings[0].project_required,false);
   }
-  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,402);
+  assert.equal(policy.bindings.filter(b=>b.actor_mode==="USER_CREDENTIAL_REQUIRED").length,403);
   assert.equal(policy.bindings.filter(b=>b.actor_mode==="SERVICE_OWNER_RESOLVED").length,158);
   for (const binding of policy.bindings.filter(b=>b.full_method.includes(".ManagedSSH"))) {
     assert.match(binding.operation_id,/^platform\.(integrations|runtime)\.ssh\./);
@@ -220,11 +220,12 @@ test("настройки сканера требуют подписанный з
   assert.throws(() => buildServicePolicy(source, local), /trusted operation classification rejected/);
 });
 
-test("branding requires current browser credentials and exact gateway methods", () => {
+test("Оформление и копия базы требуют полномочий пользователя и точного метода шлюза", () => {
   const local = buildServicePolicy(source, classification);
   for (const [operation, method] of [
     ["platform.query.branding.get", "/controlplane.v1.PlatformQueryService/GetBranding"],
     ["platform.command.branding.update", "/controlplane.v1.PlatformCommandService/UpdateBranding"],
+    ["platform.command.maintenance.backup", "/controlplane.v1.PlatformCommandService/RequestInstallationBackup"],
   ]) {
     assert.deepEqual(local.bindings.filter(binding => binding.operation_id === operation), [{
       operation_id: operation,
