@@ -1158,9 +1158,7 @@ test("отправленная заявка переживает reload и тр�
   await expect(dialog).toHaveCount(0);
   expect(submissionKeys).toEqual([expect.any(String), submissionKeys[0]]);
   await page.reload();
-  await expect(
-    page.getByText("Ожидает решения оператора установки"),
-  ).toBeVisible();
+  await expect(page.getByText("Заявка отправлена")).toBeVisible();
   await expect(page.getByText(registrationRef, { exact: true })).toBeVisible();
   const cancel = page.getByRole("button", { name: "Отменить заявку" });
   await expect(cancel).toBeVisible();
@@ -1600,6 +1598,7 @@ test("решение привязано к проверенным адресам
     ...item,
     state,
     version: state === "SUBMITTED" ? 1 : 2,
+    ...(state === "DECLINED" ? { problemCode: "DECLINED_BY_OPERATOR" } : {}),
     review: {
       ...routeInfo,
       step: state === "SUBMITTED" ? "VERIFIED" : state,
@@ -1672,5 +1671,8 @@ test("решение привязано к проверенным адресам
   await dialog.getByRole("combobox").selectOption("DUPLICATE_ROUTE");
   await decline.click();
   await expect(region.getByText("Такой маршрут уже есть")).toBeVisible();
+  await expect(region.getByText("Публикация маршрута отклонена.")).toHaveCount(
+    0,
+  );
   expect(attempts).toBe(2);
 });

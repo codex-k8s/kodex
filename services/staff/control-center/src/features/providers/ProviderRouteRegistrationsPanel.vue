@@ -72,7 +72,16 @@ const titleId = useId();
             {{ $t("providers.registration.requests.reference") }}
             <code>{{ item.ref }}</code>
           </p>
-          <p v-if="item.problemCode" class="muted">
+          <p
+            v-if="
+              item.problemCode &&
+              !(
+                item.problemCode === 'DECLINED_BY_OPERATOR' &&
+                item.review?.reasonCode
+              )
+            "
+            class="muted"
+          >
             {{
               $t(`providers.registration.requests.problems.${item.problemCode}`)
             }}

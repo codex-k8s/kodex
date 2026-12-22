@@ -13,9 +13,9 @@ export const routeReviewMessages = {
     confirm: "Подтверждаю сетевой доступ к перечисленным адресам",
     choose: "Выберите причину",
     notice:
-      "Проверка выполняется для этой версии заявки. Подключить аккаунт можно после публикации.",
+      "Одобрение действует только для проверенной версии заявки. Аккаунт можно подключить после публикации.",
     steps: {
-      WAITING: "Ожидает проверки установщиком",
+      WAITING: "В очереди на автоматическую проверку",
       CHECKING: "Проверяются DNS, сертификат и каталог",
       VERIFIED: "План проверен",
       CHECK_FAILED: "Проверка не пройдена",
@@ -36,7 +36,8 @@ export const routeReviewMessages = {
       DUPLICATE_ROUTE: "Такой маршрут уже есть",
       BUSINESS_POLICY: "Не соответствует правилам организации",
       DNS_FAILED: "Не удалось получить адреса сервера.",
-      TLS_FAILED: "Не удалось проверить сертификат сервера.",
+      TLS_FAILED:
+        "Не удалось установить защищённое соединение. Проверьте доступность сервера и его сертификат.",
       ADDRESS_DENIED: "Среди адресов сервера есть запрещённый.",
       CATALOG_CONFLICT: "Маршрут несовместим с действующим каталогом.",
       TARGET_CHANGED: "Установка изменилась. Требуется повторная проверка.",
@@ -59,7 +60,7 @@ export const routeReviewMessages = {
     notice:
       "Verification applies to this request version. Connect your account after publication.",
     steps: {
-      WAITING: "Waiting for installation checks",
+      WAITING: "Queued for automated checks",
       CHECKING: "Checking DNS, certificate and catalog",
       VERIFIED: "Plan verified",
       CHECK_FAILED: "Checks failed",
@@ -80,7 +81,8 @@ export const routeReviewMessages = {
       DUPLICATE_ROUTE: "Route already exists",
       BUSINESS_POLICY: "Organization policy",
       DNS_FAILED: "Could not resolve the host.",
-      TLS_FAILED: "Could not verify the server certificate.",
+      TLS_FAILED:
+        "Could not establish a secure connection. Check server availability and its certificate.",
       ADDRESS_DENIED: "The host resolves to a blocked address.",
       CATALOG_CONFLICT: "The route conflicts with the active catalog.",
       TARGET_CHANGED: "Installation changed. Verify again.",

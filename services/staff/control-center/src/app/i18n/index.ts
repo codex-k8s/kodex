@@ -4906,7 +4906,7 @@ const ru = {
       action: "Подготовить заявку на провайдера",
       title: "Заявка на новый маршрут провайдера",
       handoff:
-        "Отправьте параметры на проверку оператору установки. Аккаунт и API-ключ можно настроить после публикации маршрута.",
+        "Система проверит адрес, сертификат и совместимость маршрута. После одобрения и публикации можно подключить аккаунт с API-ключом.",
       requests: {
         title: "Заявки на маршруты",
         reference: "Идентификатор заявки",
@@ -4915,17 +4915,17 @@ const ru = {
         empty: "Заявок на маршруты пока нет.",
         cancel: "Отменить заявку",
         states: {
-          SUBMITTED: "Ожидает решения оператора установки",
+          SUBMITTED: "Заявка отправлена",
           CANCELLED: "Отменена",
           APPROVED: "Одобрена. Маршрут ещё не опубликован",
           APPLYING: "Идёт публикация маршрута",
           PUBLISHED: "Маршрут опубликован",
-          DECLINED: "Отклонена оператором",
+          DECLINED: "Заявка отклонена",
           RECONCILIATION_REQUIRED:
             "Результат установки требует сверки оператором",
         },
         problems: {
-          DECLINED_BY_OPERATOR: "Оператор отказал в установке маршрута.",
+          DECLINED_BY_OPERATOR: "Публикация маршрута отклонена.",
           CATALOG_CHANGED: "Редакция каталога изменилась после согласования.",
           DEPLOYMENT_STATE_UNKNOWN:
             "Фактическое состояние установки пока не подтверждено.",
@@ -11156,7 +11156,7 @@ const en = {
       action: "Prepare provider request",
       title: "New provider route request",
       handoff:
-        "Send the route details to the installation operator for review. You can connect an account and set up its API key once the route is published.",
+        "The system checks the address, certificate and route compatibility. Connect an account with an API key after approval and publication.",
       requests: {
         title: "Route requests",
         reference: "Request ID",
@@ -11165,17 +11165,17 @@ const en = {
         empty: "There are no route requests yet.",
         cancel: "Cancel request",
         states: {
-          SUBMITTED: "Waiting for the installation operator",
+          SUBMITTED: "Request submitted",
           CANCELLED: "Cancelled",
           APPROVED: "Approved. The route is pending publication",
           APPLYING: "Publishing route",
           PUBLISHED: "Route published",
-          DECLINED: "Declined by the operator",
+          DECLINED: "Request declined",
           RECONCILIATION_REQUIRED:
             "The operator needs to verify the installation result",
         },
         problems: {
-          DECLINED_BY_OPERATOR: "The operator declined to install the route.",
+          DECLINED_BY_OPERATOR: "Route publication was declined.",
           CATALOG_CHANGED: "The catalog revision changed after approval.",
           DEPLOYMENT_STATE_UNKNOWN:
             "The installation state has yet to be verified.",
