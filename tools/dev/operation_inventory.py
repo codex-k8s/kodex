@@ -118,27 +118,36 @@ PROFILES.update({
     "продолжение": ("Завершить первую установку до или после публикации полномочий", "Оператор с точной целью, квитанцией bootstrap и приватным каталогом",
         "Мастер → Этап для продолжения → Проверить продолжение → Продолжить установку", "portable_wizard.resume_installation → resume-authority-bootstrap или resume-authority-published",
         "Настольный. Сначала --resume-check-only, затем повторная сверка и применение", "test_portable_wizard.py"),
-    "восстановление установки": missing("Продолжить частичный запуск рабочих служб",
-        "Оператор с kubeconfig, подтверждёнными UID и доказательствами завершённых фаз", "portable-release.sh → deploy-platform.sh",
-        "диагностика фазы, выбор допустимого продолжения, сверка сохранённого состояния, подтверждение и итоговая проверка", "test_bootstrap_completion.py"),
+    "восстановление установки": ("Продолжить частичный запуск рабочих служб после первой публикации полномочий",
+        "Оператор с исходным приватным каталогом, kubeconfig цели, правами чтения, pods/exec PostgreSQL и применения ресурсов поставки",
+        "Мастер → Установка → Этап для продолжения → Часть служб запущена → Проверить установку → Проверить продолжение → Продолжить установку → Сверить состояние",
+        "portable_wizard.resume_workloads → portable-release.sh --mode resume-workloads → authority_registry.py preflight-workloads → deploy-platform.sh",
+        "Часть. Исходный манифест или одно исправление маршрутов Kubernetes API либо группы egress-gateway. Проверка --resume-check-only, привязка --expected-resume-inventory-sha256, подтверждение и однократное применение. Сочетания исправлений, смена образов, наблюдаемости, BuildKit, ClamAV и песочницы доступны через CLI",
+        "test_portable_desktop.py, test_portable_wizard.py, test_upgrade_delivery.py, test_authority_registry.py, test_kubernetes_api_profile.py"),
     "обновление установки": missing("Обновить существующую установку с проверкой завершения bootstrap и миграций",
         "Оператор цели, kubeconfig, исходный и целевой выпуск, квитанция установки", "portable-release.sh → deploy-platform.sh → bootstrap_upgrade.py",
         "сравнение версий и схемы, план с резервной копией, подтверждение, продолжение после сбоя и сверка", "test_bootstrap_upgrade.py"),
-    "проверка выпуска в браузере": ("Проверить три файла официального релиза, подпись Ed25519, тег, коммит, состав образов и дайджесты",
-        "organization.manage для администрации, локальные файлы и независимо проверенный SHA коммита",
-        "/administration → Обновления → Проверить файлы релиза → Проверить подпись и файлы",
-        "GET /api/v1/administration → releaseUpdate и WATCH_RELEASE_UPDATE. ReleaseUpdatePanelBundle → verifyReleaseBundle локально",
-        "Часть verify. Тег из свежего отчёта либо ручной ввод, на выходе три контрольные суммы. Нет сверки с файлом установленной версии --installed и проверки другого издателя. Получение, подготовка и установка отдельно",
-        "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts"),
+    "проверка выпуска в браузере": ("Проверить файлы официального релиза, Ed25519, тег, коммит, образы, хеши и совместимость со снимком установки",
+        "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
+        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить с релизом",
+        "GET /api/v1/administration → releaseUpdate и WATCH_RELEASE_UPDATE. ReleaseUpdatePanelBundle и ReleaseUpdatePanelComparison проверяют локальные файлы",
+        "Часть verify. Сверка installation-release.json, версии, профиля, трёх схем, каналов stable и rc либо точного тега. Сравнение образов двух подписанных выпусков. Актуальность снимка и проверку иного издателя подтверждает оператор",
+        "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-manifest.test.mjs"),
     "подпись выпуска": internal("Собрать и подписать комплект для публикации", "Издатель с ключом подписания",
         "Подготовка официального выпуска → check-update.mjs prepare", "update-manifest.test.mjs"),
     "поиск выпуска": ("Выбор канала и кандидата обновления, запись и чтение проверки",
         "Проверка на узле установки с доступом к данным версии. Просмотр администрации с organization.manage",
         "Администрирование → Обновления → Как установить по тегу", "check-update.mjs → сохранённый результат → GET /api/v1/administration → releaseUpdate",
-        "Часть. Веб показывает результат. Нет выбора канала, запуска проверки и повторной проверки ошибки", "update-check-status.test.mjs, update-status-projection.test.mjs"),
-    "получение выпуска": missing("Получить подписанный комплект либо подготовить и проверить выбранное обновление и файл фиксации версий",
-        "Оператор с доверенным ключом проверки и приватным каталогом результата", "install.sh --signed-release → check-update.mjs acquire. Для обновления stage → verify-stage",
-        "выбор источника, проверка подписи, показ кандидата и привязка полученного файла к плану установки", "update-release-source.test.mjs, update-manifest.test.mjs"),
+        "Часть. Веб показывает результат и позволяет выбрать канал для локального сравнения. Нет запуска поиска в Git или повтора после ошибки", "update-check-status.test.mjs, update-status-projection.test.mjs"),
+    "получение выпуска": missing("Получить подписанный комплект выпуска",
+        "Оператор с доверенным ключом проверки и приватным каталогом результата", "install.sh --signed-release → check-update.mjs acquire",
+        "получение из Git, проверка источника и выдача проверенного комплекта в защищённый каталог оператора", "update-release-source.test.mjs, update-manifest.test.mjs"),
+    "подготовка обновления": ("Подготовить кандидата обновления и проверить квитанцию и файл фиксации версий",
+        "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
+        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки",
+        "check-update.mjs stage → stage-receipt.json → verify-stage --output-lock. В браузере ReleaseUpdatePanelComparison и ReleaseUpdatePanelHandoff",
+        "Часть. Веб сверяет квитанцию, независимые хеши и выходной файл verify-stage. Нет получения из Git, защищённой записи stage и verify-stage, проверки прав и передачи файла в установку",
+        "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
     "проверка БД": missing("Проверить соединение либо состояние версий Goose для выбранного компонента",
@@ -613,7 +622,8 @@ MODE_PROFILES = {
     },
     UPDATE: {
         "подпись выпуска": ("prepare",),
-        "получение выпуска": ("acquire", "stage", "verify-stage"),
+        "получение выпуска": ("acquire",),
+        "подготовка обновления": ("stage", "verify-stage"),
         "проверка выпуска в браузере": ("verify",),
         "поиск выпуска": ("discover", "select", "poll", "record", "status"),
     },
@@ -1293,10 +1303,10 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.2.1", "updated: 2026-12-23", "---",
+        "status: approved", "owner: developer", "version: 1.2.2", "updated: 2026-12-23", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) выполнена по исходникам "
-        "ревизии `20200715b96f211a5ca10654dd3d1fad12897075`. Начальная точка сравнения "
+        "ревизии `5ebb701a26c7804d33adc9574a297d398891ca15`. Начальная точка сравнения "
         "`c0a0d45b75f1e0c8e9223d7d7bda4964bb96f808`.",
         "",
         f"В реестре {total} файлов и {len(PROFILES)} профилей. Найдите команду в [таблице точек входа](#точки-входа-и-обёртки) "
@@ -1323,7 +1333,9 @@ def report():
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Получение выпуска](image-only-upgrade-2067.md), выбор подписанного комплекта и "
         "`upgrade` остаются операциями узла установки. Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
-        "Для изменённого манифеста и `resume-workloads` требуется отдельное продолжение на узле установки.",
+        "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
+        "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "
+        "маршрутов Kubernetes API либо группы egress-gateway. Другие изменения остаются в CLI.",
         "4. **Миграции и выпуск.** Вкладка «Политика RPC» поддерживает перечисленные ниже переходы. Для произвольной "
         "[смены версии полномочий](authority-rotation-1390.md), [активации актуальности](authority-freshness-1313.md), "
         "[ограниченных миграций](control-plane-immutable-migration-1855.md) и [отдельных выпусков компонентов](independent-releases.md) "
