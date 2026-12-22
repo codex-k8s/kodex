@@ -30,6 +30,8 @@ class Native(unittest.TestCase):
             time.sleep(.2)
         else:raise RuntimeError('native PostgreSQL readiness timeout')
         cls.sql('CREATE SCHEMA control_plane; CREATE TABLE control_plane.runs(state text,id integer);'
+                'CREATE TABLE control_plane.installation_maintenance(singleton boolean, enabled boolean);'
+                'INSERT INTO control_plane.installation_maintenance VALUES (true,false);'
                 'CREATE TABLE control_plane.run_nodes(state text,id integer, run_id integer);'
                 'CREATE TABLE control_plane.runtime_leases(state text,ref text,run_id integer,node_id integer);'
                 'CREATE TABLE control_plane.session_workspace_volume_attempts(grant_state text);'
@@ -110,6 +112,27 @@ class Native(unittest.TestCase):
                 with self.assertRaises(Rejected):
                     require_closed_retained_leases([ref],self.sql(query).stdout)
                 self.sql(restored+';')
+
+    def test_online_append_serializes_operators_without_blocking_active_runs(self):
+        from provider_catalog_online import PublicationFence
+        self.sql("INSERT INTO control_plane.runs VALUES ('RUNNING',1);")
+        with PublicationFence(self.command) as fence:
+            with self.assertRaises(Rejected):
+                with Fence(self.command):self.fail('maintenance entered online publication')
+            with self.assertRaises(Rejected):
+                with PublicationFence(self.command):self.fail('second publisher entered')
+            self.sql("SET lock_timeout='150ms'; INSERT INTO control_plane.runtime_leases VALUES ('CLAIMED');"
+                     "INSERT INTO control_plane.runs VALUES ('QUEUED',2);"
+                     "UPDATE control_plane.runs SET state='COMPLETED' WHERE id=1;")
+            self.assertEqual(self.sql("SELECT state FROM control_plane.runs ORDER BY id;").stdout.splitlines(),
+                             [b'COMPLETED',b'QUEUED'])
+            fence.before_write()
+        try:
+            self.sql('UPDATE control_plane.installation_maintenance SET enabled=true;')
+            with self.assertRaises(Rejected):
+                with PublicationFence(self.command):self.fail('publication entered maintenance')
+        finally:
+            self.sql('UPDATE control_plane.installation_maintenance SET enabled=false;')
 
     def test_share_fence_blocks_insert_until_rollback_and_serializes_operators(self):
         with Fence(self.command)as fence:

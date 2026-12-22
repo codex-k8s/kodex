@@ -22,7 +22,7 @@ PROFILES = {
                  "Часть. Нужны обновление и продолжение отдельных фаз", "test-install-contract"),
     "маршруты": ("Изменение каталога и исходящего доступа", "Оператор установки",
                  "/administration/providers", "/api/v1/provider-route-registrations",
-                 "Часть. Решение есть, требуется автоматическая публикация", "test_provider_catalog_rollout.py, test_provider_route_review.py"),
+                 "Мастер → Маршруты и Control Center → Заявки. Ручная изоляция при аварии отдельно", "test_provider_catalog_rollout.py, test_provider_route_review.py, test_provider_catalog_online.py"),
     "обслуживание": ("Ограничение трафика на время выпуска", "Оператор выпуска",
                      "Администрирование → обслуживание", "/api/v1/administration/maintenance",
                      "Часть. Нужна проверка изоляции и возврата трафика", "component-api-maintenance.test.mjs"),

@@ -13,7 +13,7 @@ REQUEST_REF = re.compile(r'preg_[A-Za-z0-9_-]{24}')
 HEX_SHA = re.compile(r'[a-f0-9]{64}')
 REQUEST_STATES = ('SUBMITTED', 'CANCELLED', 'APPROVED', 'APPLYING', 'RECONCILIATION_REQUIRED', 'PUBLISHED', 'DECLINED')
 PIN_FIELDS = ('planSha256', 'catalogSha256', 'clusterUID', 'namespaceUID')
-TRANSITIONS = {'approve': (('SUBMITTED',), 'APPROVED'), 'begin': (('APPROVED',), 'APPLYING'),
+TRANSITIONS = {'invalidate': (('APPROVED',), 'SUBMITTED'), 'approve': (('SUBMITTED',), 'APPROVED'), 'begin': (('APPROVED',), 'APPLYING'),
                'reconcile': (('APPLYING',), 'RECONCILIATION_REQUIRED'),
                'resume': (('RECONCILIATION_REQUIRED',), 'APPLYING'),
                'publish': (('APPLYING', 'RECONCILIATION_REQUIRED'), 'PUBLISHED')}
@@ -114,13 +114,18 @@ def transition(state, plan, plan_sha, before, action, descriptor=None):
     statement = ("BEGIN; SET LOCAL statement_timeout = '10s'; SET LOCAL lock_timeout = '5s'; "
                  f"SELECT control_plane.transition_model_provider_route_registration({', '.join(args)}) "
                  f"WHERE {postgres_guard(plan['postgres'])}; COMMIT;\n")
+    if action == 'invalidate':
+        pin = {key: None for key in PIN_FIELDS}
     expected = {**before, **pin, 'state': successor, 'version': before['version'] + 1}
     ack = None
     try:
         ack = execute(state, plan['postgres'], statement)
     except (Rejected, OSError, subprocess.SubprocessError, ValueError):
         pass
-    after = request_for_plan(state, plan, plan_sha)
+    if action == 'invalidate':
+        after, _ = read_request(state, plan['postgres'], plan['requestRef'])
+    else:
+        after = request_for_plan(state, plan, plan_sha)
     require(after == expected, 'PROVIDER_PUBLICATION_TRANSITION_UNCONFIRMED')
     require(ack is None or ack == {key: expected[key] for key in ('ref', 'version', 'state', 'registrationSha256')},
             'PROVIDER_PUBLICATION_TRANSITION_RECEIPT_INVALID')

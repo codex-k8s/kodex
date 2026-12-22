@@ -20,7 +20,7 @@ def claim(state, binding):
 BEGIN;
 SET LOCAL statement_timeout = '5s';
 WITH pending AS (
-  SELECT r.id, r.ref, r.version, r.registration_sha256
+  SELECT r.id, r.ref, r.version, r.registration_sha256, v.plan_sha256 AS previous
     FROM control_plane.model_provider_route_registrations r
     JOIN control_plane.owner_claim_contracts c ON c.organization_id=r.organization_id
          AND c.stable_key='installation-owner' AND c.state='CLAIMED'
@@ -34,19 +34,20 @@ WITH pending AS (
     (request_id,request_version,registration_sha256,step,expires_at)
   SELECT id, version, registration_sha256, 'CHECKING',clock_timestamp()+interval '10 minutes' FROM pending
   ON CONFLICT(request_id) DO UPDATE SET step='CHECKING', expires_at=excluded.expires_at,
-    addresses='{{}}', problem='', plan_sha256=NULL, catalog_sha256=NULL, cluster_uid=NULL, namespace_uid=NULL
+    addresses='{{}}', problem='', replay=false, plan_sha256=NULL, catalog_sha256=NULL, cluster_uid=NULL, namespace_uid=NULL
     WHERE lease.expires_at<=clock_timestamp() AND lease.request_version=excluded.request_version
           AND lease.registration_sha256=excluded.registration_sha256
   RETURNING request_id,expires_at
 )
 SELECT COALESCE((SELECT jsonb_build_object('ref',p.ref,'version',p.version,
-    'registrationSha256',p.registration_sha256,'lease',a.expires_at)
+    'registrationSha256',p.registration_sha256,'lease',a.expires_at,'previous',p.previous)
     FROM pending p JOIN acquired a ON a.request_id=p.id),'{{}}'::jsonb);
 COMMIT;
 """
     value = requests.execute(state, binding, sql)
     if value:
-        require(set(value) == {'ref', 'version', 'registrationSha256', 'lease'}
+        require(set(value) == {'ref', 'version', 'registrationSha256', 'lease', 'previous'}
+                and (value['previous'] is None or requests.HEX_SHA.fullmatch(value['previous']))
                 and requests.REQUEST_REF.fullmatch(value['ref']) and requests.HEX_SHA.fullmatch(value['registrationSha256'])
                 and type(value['version']) is int and value['version'] > 0 and isinstance(value['lease'], str),
                 'PROVIDER_REVIEW_CLAIM_INVALID')
@@ -66,6 +67,7 @@ def finish(state, binding, item, *, plan=None, sha=None, addresses=None, problem
                 'PROVIDER_REVIEW_BINDING_MISMATCH')
         pins = requests.pins(plan, sha)
         fields = f"""step='VERIFIED',problem='',expires_at=clock_timestamp()+interval '15 minutes',
+          replay={'true' if plan.get('replay') else 'false'},
           addresses=ARRAY[{','.join(map(text, addresses))}],plan_sha256={text(sha)},
           catalog_sha256={text(pins['catalogSha256'])},cluster_uid={text(pins['clusterUID'])}::uuid,
           namespace_uid={text(pins['namespaceUID'])}::uuid"""
@@ -123,10 +125,11 @@ def prepare(state, source, directory, binding, item):
         require(stored == {key: item[key] for key in ('ref', 'version', 'registrationSha256')} | {'state': 'SUBMITTED'},
                 'PROVIDER_REVIEW_REQUEST_DRIFT')
         tls.create_proof(state, source, ref, request, None, proof)
-        receipt = rollout.create_plan(state, source, request, proof, output, ref)
+        attempt = rollout.digest(item['lease'].encode())
+        receipt = rollout.create_plan(state, source, request, proof, output, ref, review_attempt=attempt)
         sha = receipt['planSha256']
         plan = rollout.load_plan(output, sha, state)
-        require(plan['postgres'] == binding, 'PROVIDER_REVIEW_DATABASE_DRIFT')
+        require(plan['postgres'] == binding and plan['reviewAttemptSha256'] == attempt, 'PROVIDER_REVIEW_DATABASE_DRIFT')
         pins, proof_sha = rollout.operator_proof(proof, rollout.target(state), source,
                                                 plan['priorCatalog']['sha256'], item['registrationSha256'])
         require(proof_sha == plan['operatorTLSProofSha256'], 'PROVIDER_REVIEW_PROOF_DRIFT')
@@ -152,6 +155,12 @@ def check_next(state, source, directory):
         item = claim(state, binding)
         if not item:
             return {'step': 'IDLE'}
+        # Забрать можно только SUBMITTED. Сохранённый старый план к этому моменту уже истёк.
+        previous = item.get('previous')
+        if previous:
+            old = directory / (previous + '.json')
+            if old.exists() and rollout.digest(read_file(old, 1 << 20, private=True)) == previous:
+                old.unlink()
         try:
             result = prepare(state, source, directory, binding, item)
         except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError,

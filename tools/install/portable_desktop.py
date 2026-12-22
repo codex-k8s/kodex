@@ -9,6 +9,7 @@ import threading
 import time
 
 import portable_wizard as wizard
+import provider_catalog_service as routes
 
 
 @dataclass(frozen=True)
@@ -184,6 +185,20 @@ def main():
     for name, title in zip(wizard.INGRESS, ("Пространство имён", "Deployment", "Service"), strict=True):
         field(access, name, "Внешний прокси · " + title)
 
+    publication = tab("Маршруты")
+    ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
+        row=0,column=0,columnspan=3,sticky="w",pady=6)
+    ttk.Label(publication, text=(
+        "На вкладке «Установка» выберите рабочий каталог, контекст и kubeconfig. "
+        "Обработчик проверяет DNS и TLS заявок и меняет каталог только после решения в Control Center. "
+        "Для работы нужны чистая копия текущего выпуска и пользовательский сеанс systemd. "
+        "Окно можно закрыть. После выхода из сеанса проверьте состояние и при необходимости запустите снова."
+    ), wraplength=610, justify="left").grid(row=1,column=0,columnspan=3,sticky="w",pady=8)
+    for index,(action,label) in enumerate(routes.ACTIONS.items()):
+        button = ttk.Button(publication,text=label,command=lambda key=action:run(key))
+        controls.append(button)
+        button.grid(row=2,column=index,padx=3,pady=8,sticky="ew")
+
     def toggle():
         for key, button in buttons.items():
             disabled = busy or (key not in {"plan", "preflight"} and not (reviewed and reviewed.receipt))
@@ -205,7 +220,14 @@ def main():
         fields = {key: value.get().strip() for key, value in values.items()}
         for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
-        if fields["portable"] and fields["config"]:
+        if action in routes.ACTIONS and action != "routes-status":
+            impact = ("Будут проверяться ожидающие заявки. После одобрения автоматически изменятся "
+                      "сетевые адреса и настройки трёх служб.") if action=="routes-start" else (
+                      "Публикация приостановится до следующего запуска обработчика.")
+            if not messagebox.askokcancel(routes.ACTIONS[action],
+                    f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
+                return
+        if action not in routes.ACTIONS and fields["portable"] and fields["config"]:
             status.set("Выберите один профиль установки.")
             return
         selected = storage.get()
@@ -219,10 +241,18 @@ def main():
 
         def work():
             try:
-                result.put((True, execute(action, fields, reviewed, selected)))
+                value = (routes.service(action,fields) if action in routes.ACTIONS else
+                         execute(action, fields, reviewed, selected))
+                result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
                 result.put((False, wizard.failure_help(code) or {
+                    "ROUTE_SERVICE_UNAVAILABLE": "Проверьте доступность пользовательского сеанса systemd.",
+                    "INVALID_KUBERNETES_CONTEXT": "Укажите контекст на вкладке «Установка».",
+                    "ROUTE_TARGET_CHANGED": "Цель или выпуск изменились. Сверьте установку и сохранённый план.",
+                    "ROUTE_TARGET_UNAVAILABLE": "Проверьте чистоту Git, версию схемы, права и параметры поэтапного обновления.",
+                    "ROUTE_SERVICE_START_UNKNOWN": "Не удалось подтвердить запуск. Проверьте состояние обработчика.",
+                    "ROUTE_SERVICE_STOP_UNKNOWN": "Не удалось подтвердить остановку. Проверьте состояние обработчика.",
                     "STORAGE_PROBE_FAILED": "Запись или чтение тома не подтверждены. Проверьте журнал пробы.",
                     "PRIVATE_WORK_DIRECTORY_REQUIRED": "Выберите свой каталог с правами 0700.",
                     "ABSOLUTE_PATH_REQUIRED": "Укажите абсолютные пути в обязательных полях.",
@@ -234,12 +264,16 @@ def main():
         def poll():
             nonlocal reviewed, busy
             if result.empty():
-                status.set(f"{ACTIONS[action]} · {int(time.monotonic()-started)} с")
+                status.set(f"{(ACTIONS|routes.ACTIONS)[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action in routes.ACTIONS:
+                status.set(routes.ACTIONS[action]+" · "+str(value))
+                toggle()
+                return
             if not ok:
                 change()
             if isinstance(value, Review):
@@ -263,6 +297,16 @@ def main():
 
     area = ttk.Frame(frame, padding=(0, 10))
     area.pack(fill="x")
+    def select_tab(*_):
+        if tabs.select()==str(publication):
+            area.pack_forget()
+            summary.set("")
+            status.set("Проверьте состояние обработчика для выбранной установки.")
+        elif not area.winfo_manager():
+            area.pack(fill="x",after=tabs)
+            summary.set(reviewed.summary if reviewed else "")
+            status.set("Проверьте параметры установки.")
+    tabs.bind("<<NotebookTabChanged>>",select_tab)
     storage = ttk.Combobox(area, state="readonly", width=22)
     ttk.Label(area, text="Класс хранения").grid(row=0, column=3, sticky="w")
     storage.grid(row=1, column=3, sticky="ew")

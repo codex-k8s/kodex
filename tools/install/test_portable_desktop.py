@@ -72,3 +72,37 @@ class DesktopTest(unittest.TestCase):
             with self.assertRaisesRegex(wizard.Rejected, "STORAGE_PROBE_FAILED"):
                 desktop.execute("probe-storage", self.fields, review, "standard")
         self.assertIn("SHA-256", wizard.failure_help("RENDER_DIGEST_MISMATCH"))
+
+    def test_route_service_does_not_expose_status_payload_or_stale_success(self):
+        import subprocess
+        import provider_catalog_service as routes
+
+        folder = self.state / ('provider-routes-' + wizard.checksum(b'fixture')[:16])
+        folder.mkdir(mode=0o700)
+        response = subprocess.CompletedProcess([], 0, stdout=b'active\n')
+        with patch.object(routes, 'command', return_value=response) as control, patch.object(routes.time, 'time', return_value=500):
+            self.assertIn('первой проверки', routes.service('routes-status', self.fields))
+            status = folder / 'status.json'
+            wizard.write_json(status, dict(step='PUBLISHED', updated=100))
+            self.assertIn('свежего подтверждения нет', routes.service('routes-status', self.fields))
+            wizard.write_json(status, dict(step='PUBLISHED', updated=499), replace=True)
+            self.assertEqual(routes.service('routes-status', self.fields), routes.HELP['PUBLISHED'])
+            wizard.write_json(status, dict(step='PRIVATE', updated=499), replace=True)
+            self.assertNotIn('PRIVATE', routes.service('routes-status', self.fields))
+            self.assertEqual(control.call_args.args[0], ['systemctl', '--user', 'is-active', routes.unit_name(folder, 'fixture')])
+            status.chmod(0o644)
+            with self.assertRaises(wizard.Rejected):
+                routes.service('routes-status', self.fields)
+            response.returncode = 1
+            with self.assertRaisesRegex(wizard.Rejected, 'ROUTE_SERVICE_STOP_UNKNOWN'):
+                routes.service('routes-stop', self.fields)
+            self.assertTrue(status.is_file())
+
+    def test_route_service_refuses_untrusted_context_before_execution(self):
+        import provider_catalog_service as routes
+
+        with patch.object(routes, 'command') as command:
+            for action in routes.ACTIONS:
+                with self.assertRaises(wizard.Rejected):
+                    routes.service(action, dict(self.fields, context='../wrong'))
+            command.assert_not_called()
