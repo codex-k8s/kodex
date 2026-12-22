@@ -39,7 +39,7 @@ RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
 RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
   other: "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения."
 RUNTIME_IMAGE_PREPARATION_NODE_CHANGED:
-  other: "Нода для запуска стала недоступна во время подготовки образа."
+  other: "Не удалось подтвердить готовность узла перед запуском. Повторите запуск. Если ошибка повторится, обратитесь к администратору."
 RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED:
   other: "Истекло время подготовки образов. Исполнение не началось."
 RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE:
@@ -244,6 +244,10 @@ PROVIDER_ACCOUNT_UPDATED:
   other: Учётная запись модели обновлена
 MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED:
   other: "Заявка на модельный маршрут отправлена"
+MODEL_PROVIDER_ROUTE_REGISTRATION_APPROVED:
+  other: "Заявка на модельный маршрут одобрена"
+MODEL_PROVIDER_ROUTE_REGISTRATION_DECLINED:
+  other: "Заявка на модельный маршрут отклонена"
 MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED:
   other: "Заявка на модельный маршрут отозвана"
 MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED:
@@ -266,6 +270,20 @@ PROVIDER_CREDENTIAL_REFRESH_COMMITTED:
   other: Обновлённые учётные данные модели применены
 INSTALLATION_MAINTENANCE:
   other: Новые запуски приостановлены на время обслуживания
+INSTALLATION_BACKUP_REQUESTED:
+  other: "Копия базы. Заявка принята"
+INSTALLATION_BACKUP_CREATING:
+  other: "Копия базы. Создаём архив"
+INSTALLATION_BACKUP_VERIFYING:
+  other: "Копия базы. Сверяем архив"
+INSTALLATION_BACKUP_TESTING:
+  other: "Копия базы. Проверяем восстановление"
+INSTALLATION_BACKUP_SUCCEEDED:
+  other: "Копия базы. Готово"
+INSTALLATION_BACKUP_FAILED:
+  other: "Копия базы. Ошибка"
+INSTALLATION_BACKUP_UNCONFIRMED:
+  other: "Копия базы. Требуется сверка"
 INSTALLATION_MAINTENANCE_CHANGED:
   other: Изменён режим обслуживания
 INSTALLATION_OWNER_NAME:
@@ -920,6 +938,10 @@ PERMISSION_AGENT_AVATAR_MANAGE_NAME:
   other: Управление аватаром ИИ-сотрудника
 PERMISSION_AGENT_AVATAR_MANAGE_DESCRIPTION:
   other: Установка и удаление готового image artifact для назначенного ИИ-сотрудника
+PERMISSION_PROVIDER_ROUTE_APPROVE_NAME:
+  other: "Принимать решения о маршрутах провайдеров"
+PERMISSION_PROVIDER_ROUTE_APPROVE_DESCRIPTION:
+  other: "Одобрять проверенные планы и отклонять заявки в роли администратора установки."
 PERMISSION_PROVIDER_ACCOUNT_VIEW_NAME:
   other: Просмотр provider accounts
 PERMISSION_PROVIDER_ACCOUNT_VIEW_DESCRIPTION:

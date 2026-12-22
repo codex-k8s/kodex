@@ -27,10 +27,11 @@ def ready_pods(items):
         if (name not in result or meta.get("deletionTimestamp") or meta.get("namespace") != "kodex-system"
                 or labels.get("endpointslice.kubernetes.io/managed-by") != "endpointslice-controller.k8s.io"):
             continue
+        # У Pod миграции та же метка приложения, но отдельный EndpointSlice с ports: null.
         if not any(port.get("name") == PORTS[name] and port.get("protocol") == "TCP"
-                   and port.get("port") for port in item.get("ports", [])):
+                   and port.get("port") for port in (item.get("ports") or [])):
             continue
-        for endpoint in item.get("endpoints", []):
+        for endpoint in item.get("endpoints") or []:
             flags = endpoint.get("conditions", {})
             target = endpoint.get("targetRef", {})
             if (flags.get("ready") is True and flags.get("serving") is True
@@ -82,6 +83,10 @@ class RollingAvailabilityTest(unittest.TestCase):
         for wrong in ({"terminating": True}, {"ready": False}, {"serving": False}):
             self.assertFalse(ready_pods([item | {"endpoints": [endpoint | {"conditions": flags | wrong}]}])[name])
         self.assertFalse(ready_pods([item | {"ports": []}])[name])
+        job = item | {"ports": None, "endpoints": [endpoint | {"targetRef": endpoint["targetRef"] | {"uid": "job"}}]}
+        self.assertFalse(ready_pods([job])[name])
+        self.assertEqual(ready_pods([job, item])[name], {"one"})
+        self.assertFalse(ready_pods([item | {"endpoints": None}])[name])
 
     def test_route_consumers(self):
         for name in ROUTES:

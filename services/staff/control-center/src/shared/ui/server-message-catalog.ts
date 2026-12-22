@@ -99,8 +99,8 @@ export const serverTokenTranslations = {
     "The workspace image failed its checks. Try running again. If the problem persists, contact your administrator.",
   ],
   RUNTIME_IMAGE_PREPARATION_NODE_CHANGED: [
-    "Нода для запуска стала недоступна во время подготовки образа.",
-    "The assigned node became unavailable while preparing the image.",
+    "Не удалось подтвердить готовность узла перед запуском. Повторите запуск. Если ошибка повторится, обратитесь к администратору.",
+    "Could not confirm that the node was ready before the run. Try running again. If the problem persists, contact your administrator.",
   ],
   RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED: [
     "Истекло время подготовки образов. Исполнение не началось.",
