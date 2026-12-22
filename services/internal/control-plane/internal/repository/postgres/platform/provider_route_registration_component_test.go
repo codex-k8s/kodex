@@ -304,4 +304,55 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 	if err != nil || page.Items[0].Review.ReasonCode != "NETWORK_POLICY" {
 		t.Fatal("decline status not visible")
 	}
+	// После решения в интерфейсе никакая реплика не должна преждевременно включить новый маршрут.
+	item = *pending
+	item.Version = 2
+	transition("begin", planSHA, nil, "")
+	if _, err = operator.Exec(ctx, "UPDATE control_plane.installation_maintenance SET enabled=false WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	transition("begin", planSHA, nil, "APPLYING")
+	transition("invalidate", planSHA, nil, "")
+	transition("reconcile", planSHA, nil, "RECONCILIATION_REQUIRED")
+	transition("resume", planSHA, nil, "APPLYING")
+	profile.ProviderID = item.ProviderID
+	descriptor, err = json.Marshal(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if modelcatalog.RegistrationSHA256(profile) != item.RegistrationSHA256 {
+		t.Fatal("reviewed descriptor does not match")
+	}
+	catalog.Providers = append(catalog.Providers, profile)
+	if err = repository.ConfigureModelProviderCatalog(catalog); err != nil {
+		t.Fatal(err)
+	}
+	checkEnabled := func(want bool) {
+		t.Helper()
+		var active, profileActive, existing bool
+		if err := operator.QueryRow(ctx, `SELECT
+          (SELECT enabled FROM control_plane.provider_definitions WHERE stable_key=$1),
+          (SELECT enabled FROM control_plane.runtime_profiles WHERE provider=$1),
+          (SELECT enabled FROM control_plane.provider_definitions WHERE stable_key='opencode-candidate-model-provider')`, item.DefinitionKey).Scan(&active, &profileActive, &existing); err != nil || !existing || active != want || profileActive != want {
+			t.Fatalf("unexpected staged route: definition=%v profile=%v previous=%v error=%v", active, profileActive, existing, err)
+		}
+	}
+	for range 2 {
+		if err := repository.Bootstrap(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkEnabled(false)
+	}
+	transition("publish", planSHA, descriptor, "")
+	if _, err = operator.Exec(ctx, `UPDATE control_plane.provider_route_reviews SET step='VERIFYING'
+        WHERE request_id=(SELECT id FROM control_plane.model_provider_route_registrations WHERE ref=$1)`, item.Ref); err != nil {
+		t.Fatal(err)
+	}
+	transition("publish", planSHA, descriptor, "PUBLISHED")
+	checkEnabled(true)
+	transition("publish", planSHA, descriptor, "")
+	if err := repository.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkEnabled(true)
 }
