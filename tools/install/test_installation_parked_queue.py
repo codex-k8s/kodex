@@ -151,7 +151,7 @@ class InstallerTests(unittest.TestCase):
             path.write_text(text)
             path.chmod(0o700)
 
-        executable(installer / 'deploy-platform.sh', """#!/bin/bash
+        deploy = """#!/bin/bash
 set -eu
 [[ "$1" == --context && "$2" == synthetic-context && "$3" == --mode ]]
 printf 'deploy:%s\n' "$4" >> "$QUEUE_FIXTURE_LOG"
@@ -162,7 +162,37 @@ case "$4:$QUEUE_FIXTURE_INTERRUPTION" in
         [[ -f "$QUEUE_FIXTURE_STATE" ]] || { printf 'Prepared release is not serving\n' >&2; exit 76; }
         ;;
 esac
-""")
+"""
+        if interruption == 'image-patch-timeout':
+            # Исполняем штатный выбор способа записи из deploy-platform.sh.
+            # Единственный документ в этом рендере — обновляемый шлюз.
+            platform = (source / 'deploy-platform.sh').read_text()
+            functions = platform[platform.index('portable_apply_file() {'):platform.index('wait_statefulset() {')]
+            origin = platform[platform.index('  completion_origin=$(python3'):platform.index('  [[ "$completion_origin"')]
+            deploy += functions + r'''
+if [[ "$4" == upgrade ]]; then
+  context=$2
+  mode=$4
+  profile_mode=external
+  repository_root=$QUEUE_FIXTURE_DIR
+  allow_reconciled_completion=false
+  completion_arguments=()
+  while (($#)); do
+    case "$1" in
+      --render) render_file=$2; shift ;;
+      --portable-inventory) portable_inventory=$2; shift ;;
+      --bootstrap-completion-receipt) completion_receipt=$2; completion_arguments+=("$1" "$2"); shift ;;
+      --bootstrap-completion-sha256) completion_sha=$2; completion_arguments+=("$1" "$2"); shift ;;
+      --allow-reconciled-bootstrap-completion) allow_reconciled_completion=true; completion_arguments+=("$1") ;;
+    esac
+    shift
+  done
+''' + origin + r'''
+  render_filter() { printf '%s' "$render_file"; }
+  apply_render provider-probe-api '.'
+fi
+'''
+        executable(installer / 'deploy-platform.sh', deploy)
         executable(binaries / 'kubectl', """#!/bin/bash
 set -eu
 if [[ "$*" == 'config current-context' ]]; then printf '%s' synthetic-context; exit; fi
@@ -202,6 +232,25 @@ if script == 'installation_parked_queue.py':
     if history.count('queue:verify') + 1 == int(os.environ['QUEUE_FIXTURE_FAIL_CHECK']):
         sys.exit('PARKED_QUEUE_CHANGED')
     print('{"status":"PARKED_QUEUE_VERIFIED","parkedRoots":1}')
+elif script == 'portable_state.py' and args[1] in ('inventory','apply') and os.environ['QUEUE_FIXTURE_INTERRUPTION'] == 'image-patch-timeout':
+    import portable_state
+    from test_installation_parked_queue import SCOPE
+    from test_portable_state import ImageUpdateState, image_update
+    state = ImageUpdateState(image_update()[1], SCOPE)
+    portable_state.State = lambda context: state
+    sys.argv = args
+    try:
+        portable_state.main()
+    finally:
+        with Path(os.environ['QUEUE_FIXTURE_LOG']).open('a') as output:
+            output.write('gateway:patch\n' * state.updates)
+    if args[1] == 'apply':
+        desired = image_update()[0]
+        current = state.get(desired)
+        portable_state.verify_resource(desired, current)
+        portable_state.verify_workload_ready(current)
+        with Path(os.environ['QUEUE_FIXTURE_LOG']).open('a') as output:
+            output.write('gateway:ready\n')
 elif script == 'portable_state.py' and args[1] == 'inventory':
     Path(args[args.index('--inventory') + 1]).write_text('{}')
 elif script not in {
@@ -217,8 +266,12 @@ elif script not in {
         prior = directory / 'completion.json'
         log = directory / 'calls.log'
         preimage = directory / 'preimage'
+        render_body = 'kind: ConfigMap\n'
+        if interruption == 'image-patch-timeout':
+            from test_portable_state import image_update
+            render_body = json.dumps(image_update()[0])
         for path, body in (
-            (render, 'kind: ConfigMap\n'),
+            (render, render_body),
             (source_receipt, '{"fixture":"parked metadata"}\n'),
             (kubeconfig, 'fixture\n'),
             (prior, json.dumps({
@@ -227,7 +280,8 @@ elif script not in {
                 'jobs': [{'name': name, 'job_uid': SCOPE['namespace_uid'], 'desired_sha256': 'a' * 64,
                           'observed_seal': 'b' * 64, 'completion_time': None} for name in completion.JOBS],
                 'evidence': {key: 'd' * 64 for key in ('previous_receipt_sha256', 'previous_render_sha256',
-                             'upgrade_profile_sha256', 'schema_proof_sha256', 'prepared_render_sha256')},
+                             'upgrade_profile_sha256', 'schema_proof_sha256')} |
+                             {'prepared_render_sha256': completion.digest(render_body.encode())},
             })),
         ):
             path.write_text(body)
@@ -269,6 +323,31 @@ elif script not in {
             return result, after[before:]
 
         return invoke, preimage, source_receipt
+
+    def test_gateway_image_timeout_rejoins_without_repeating_the_write_or_skipping_queue_readback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            invoke, preimage, _ = self.installer_fixture(Path(temporary), interruption='image-patch-timeout')
+            result, log = invoke()
+            self.assertEqual(log.count('gateway:patch'), 1, (log, result.stderr))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('image update confirmed by readback after timeout', result.stderr)
+            self.assertEqual(log[-5:], ['deploy:upgrade', 'gateway:patch', 'gateway:ready',
+                                        'deploy:readback', 'queue:verify'])
+            self.assertEqual(log.count('queue:verify'), 5)
+            self.assertEqual(json.loads(result.stdout)['status'], 'PARKED_QUEUE_VERIFIED')
+            record = json.loads((preimage / 'resource-inventory.json').read_text())
+            item = record['resources']['apps/v1|Deployment|kodex-system|control-api-gateway']
+            self.assertEqual(item['uid'], '33333333-3333-3333-3333-333333333333')
+
+    def test_gateway_image_rejoin_still_requires_the_parked_queue(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            invoke, _, _ = self.installer_fixture(Path(temporary), interruption='image-patch-timeout')
+            result, log = invoke(fail_check=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(log.count('gateway:patch'), 1)
+            self.assertEqual(log[-3:], ['gateway:ready', 'deploy:readback', 'queue:verify'])
+            self.assertIn('PARKED_QUEUE_CHANGED', result.stderr)
+            self.assertNotIn('PARKED_QUEUE_VERIFIED', result.stdout)
 
     def test_guarded_upgrade_captures_preimage_and_verifies_each_phase(self):
         with tempfile.TemporaryDirectory() as temporary:

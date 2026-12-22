@@ -98,6 +98,8 @@ while (($#)); do
       printf '%s\n' '  [--expected-cluster-uid <kube-system UID>; checks the target before each phase]'
       printf '%s\n' '  [--expected-installation-namespace <kodex-system UID|absent>; absent only for apply]'
       printf '%s\n' '  [--parked-queue-receipt <private-json> --parked-queue-sha256 <64-hex>; guarded same-schema upgrade/readback]'
+      printf '%s\n' '  Same-schema API or Control Center image upgrades can verify a timed-out patch by readback without repeating it.'
+      printf '%s\n' '  Keep maintenance enabled until final readiness and any requested queue verification succeed.'
       printf '%s\n' '  [--readback-upgrade-from <existing-private-directory>; readback only, with original render SHA and explicit cluster scope]'
       printf '%s\n' '  [--resume-check-only; published authority resume with exact namespace and completion receipt]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \

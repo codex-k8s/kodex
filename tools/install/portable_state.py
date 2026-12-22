@@ -7,12 +7,18 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
+import time
 import urllib.parse
 
 import yaml
 from deployment_profile import require, Rejected
 
 DEPLOYMENT_REVISION_ANNOTATION = 'deployment.kubernetes.io/revision'
+IMAGE_UPDATE_TARGETS = {
+    'apps/v1|Deployment|kodex-system|control-api-gateway',
+    'apps/v1|Deployment|kodex-system|staff-control-center',
+}
 
 CAS_TARGETS = {
     ('supplychain.kodex.dev/v1alpha1', 'ImageAdmissionPolicyParameters'): 'imageadmissionpolicyparameters.supplychain.kodex.dev',
@@ -336,6 +342,48 @@ def verify_resource(expected, actual):
                 actual.get('binaryData', {}) == expected.get('binaryData', {}), 'LIVE_CONFIG_DRIFT')
 
 
+def verify_image_update(desired, before, current):
+    """После таймаута допускается только смена дайджеста основного образа в одном поколении."""
+    import bootstrap_completion
+
+    require(key(desired) in IMAGE_UPDATE_TARGETS and current is not None, 'IMAGE_UPDATE_UNCONFIRMED')
+    verify_resource(desired, current)
+    previous, actual = before['metadata'], current['metadata']
+    require(bootstrap_completion.uuid_value(previous['uid']) and actual['uid'] == previous['uid']
+            and all(isinstance(item.get('resourceVersion'), str) and item['resourceVersion']
+                    for item in (previous, actual))
+            and actual['resourceVersion'] != previous['resourceVersion']
+            and type(actual['generation']) is int and actual['generation'] == previous['generation'] + 1
+            and not actual.get('deletionTimestamp'), 'IMAGE_UPDATE_IDENTITY_DRIFT')
+    verify_workload_ready(before)
+    spec = before['spec']
+    strategy = spec.get('strategy', {})
+    rolling = strategy.get('rollingUpdate', {})
+    require(spec.get('replicas', 0) >= 2 and not spec.get('paused') and spec.get('minReadySeconds', 0) >= 10
+            and strategy.get('type') == 'RollingUpdate' and rolling.get('maxUnavailable') == 0
+            and type(rolling.get('maxSurge')) is int and rolling['maxSurge'] > 0,
+            'IMAGE_UPDATE_ROLLING_STRATEGY_REQUIRED')
+
+    def primary(resource):
+        containers = resource['spec']['template']['spec']['containers']
+        main, = [item for item in containers if item['name'] == desired['metadata']['name']]
+        require(re.fullmatch(r'[^@\s]+@sha256:[a-f0-9]{64}', main['image']), 'IMAGE_UPDATE_DIGEST_REQUIRED')
+        return main
+
+    expected = copy.deepcopy(before)
+    source, target = primary(expected), primary(desired)
+    require(source['image'] != target['image'] and source['image'].split('@')[0] == target['image'].split('@')[0],
+            'IMAGE_UPDATE_REPOSITORY_DRIFT')
+    source['image'] = target['image']
+    # Допускается только штатный шаг служебной ревизии контроллера.
+    revision = DEPLOYMENT_REVISION_ANNOTATION
+    old, new = (item.get('annotations', {}).get(revision) for item in (previous, actual))
+    require(isinstance(old, str) and re.fullmatch(r'[1-9][0-9]*', old) and new in (old, str(int(old) + 1)),
+            'IMAGE_UPDATE_REVISION_DRIFT')
+    expected['metadata']['annotations'][revision] = new
+    require(seal(current) == seal(expected), 'IMAGE_UPDATE_CONTENT_DRIFT')
+
+
 class State:
     def __init__(self, context, kubeconfig=None):
         self.context = context
@@ -482,8 +530,31 @@ class State:
         else:
             self.call(['apply', '--server-side', '--dry-run=server', '--field-manager=kodex-install', '-f', '-'], api_write_resource(resource, actual))
 
-    def apply(self, resource, inventory):
+    def rejoin_image_update(self, resource, before, scope):
+        """Сверяет уже принятую запись без второго PATCH. Неизвестный результат требует оператора."""
+        import bootstrap_completion
+
+        deadline = time.monotonic() + 60
+        while True:
+            current = self.get(resource)
+            verify_image_update(resource, before, current)
+            try:
+                verify_workload_ready(current)
+            except Rejected as error:
+                if str(error) != 'LIVE_WORKLOAD_NOT_READY' or time.monotonic() >= deadline:
+                    raise
+                time.sleep(2)
+                continue
+            require(bootstrap_completion.identity(self) == scope, 'IMAGE_UPDATE_TARGET_DRIFT')
+            print('Deployment image update confirmed by readback after timeout', file=sys.stderr)
+            return current
+
+    def apply(self, resource, inventory, *, image_scope=None):
         require(owner(resource), 'UNOWNED_RENDER_RESOURCE_REJECTED')
+        if image_scope is not None:
+            import bootstrap_completion
+            require(key(resource) in IMAGE_UPDATE_TARGETS and bootstrap_completion.identity(self) == image_scope,
+                    'IMAGE_UPDATE_TARGET_DRIFT')
         actual = self.fenced_current(resource, inventory)
         if resource['kind'] == 'ImageAdmissionPolicyParameters' and actual is not None:
             require(actual.get('spec') == resource.get('spec'), 'IMMUTABLE_ADMISSION_PARAMETERS_RECONCILIATION_REQUIRED')
@@ -494,6 +565,7 @@ class State:
                 return
         desired = api_write_resource(resource, actual)
         write_uid = actual['metadata']['uid'] if actual is not None else None
+        current = None
         if actual is None:
             # Create, а не SSA upsert: появившийся после inventory объект не перезапишется.
             acknowledged = json.loads(self.call(['create', '--field-manager=kodex-install', '-o', 'json', '-f', '-'], desired))
@@ -502,11 +574,17 @@ class State:
                     'WRITE_ACK_IDENTITY_REQUIRED')
             write_uid = acknowledged['metadata']['uid']
         elif supports_cas(desired, actual):
-            self.cas_update(desired, actual)
+            try:
+                self.cas_update(desired, actual)
+            except subprocess.TimeoutExpired:
+                if image_scope is None:
+                    raise
+                current = self.rejoin_image_update(resource, actual, image_scope)
         else:
             desired['metadata']['resourceVersion'] = actual['metadata']['resourceVersion']
             self.call(['apply', '--server-side', '--field-manager=kodex-install', '-f', '-'], desired)
-        current = self.get(resource)
+        if current is None:
+            current = self.get(resource)
         require(current is not None and owner(current), 'WRITE_READBACK_REQUIRED')
         require(current['metadata'].get('uid') == write_uid, 'WRITE_READBACK_UID_DRIFT')
         if resource['kind'] == 'ImageAdmissionPolicyParameters' or (actual is not None and (supports_cas(resource, actual) or (resource['apiVersion'], resource['kind']) == ('apps/v1', 'StatefulSet'))):
@@ -644,7 +722,8 @@ def main():
     args = parser.parse_args()
     try:
         completion = bootstrap_completion.from_arguments(args)
-        require(completion is None or args.mode == 'readback', 'BOOTSTRAP_COMPLETION_READBACK_ONLY')
+        image_update = args.mode == 'apply' and completion is not None and completion['origin'] == 'SAME_SCHEMA_IMAGE_UPGRADE'
+        require(completion is None or args.mode == 'readback' or image_update, 'BOOTSTRAP_COMPLETION_READBACK_ONLY')
         raw = Path(args.render).read_bytes()
         render_digest = hashlib.sha256(raw).hexdigest()
         bootstrap_completion.verify_render_pin(completion, render_digest)
@@ -684,9 +763,13 @@ def main():
             require(args.manifest, 'MANIFEST_REQUIRED')
             selected = list(filter(None, yaml.safe_load_all(Path(args.manifest).read_bytes())))
             registered = {key(r): r for r in resources}
+            image_scope = None
+            if image_update:
+                require(len(selected) == 1 and key(selected[0]) in IMAGE_UPDATE_TARGETS, 'IMAGE_UPDATE_TARGET_REQUIRED')
+                image_scope = {field: completion[field] for field in ('cluster_uid', 'namespace_uid')}
             for desired in selected:
                 require(desired == registered.get(key(desired)), 'MANIFEST_OUTSIDE_PINNED_RENDER')
-                state.apply(desired, inventory)
+                state.apply(desired, inventory, image_scope=image_scope)
                 Path(args.inventory).write_text(json.dumps(record))
         else:
             selected = [r for r in resources if r['kind'].lower() == args.kind.lower() and
