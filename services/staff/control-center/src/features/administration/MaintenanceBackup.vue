@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type {
   InstallationBackupStatus,
@@ -21,8 +21,23 @@ const prefix = "administration.maintenance.backup.";
 const requestable = computed(() =>
   ["READY", "SUCCEEDED", "FAILED"].includes(props.value.step),
 );
-const online = computed(
-  () => Date.parse(props.value.offeredUntil) > Date.now(),
+const online = ref(false);
+// Срок предложения может истечь, даже когда сервер повторно отдаёт тот же снимок.
+watch(
+  [() => props.open, () => props.value.offeredUntil],
+  ([open, until], _, cleanup) => {
+    const remaining = Date.parse(until) - Date.now();
+    online.value = open && remaining > 0;
+    if (!online.value || typeof window === "undefined") return;
+    const timer = window.setTimeout(
+      () => {
+        online.value = false;
+      },
+      Math.min(remaining, 2147483647),
+    );
+    cleanup(() => window.clearTimeout(timer));
+  },
+  { immediate: true },
 );
 const action = computed(() => (test.value ? "CREATE_AND_TEST" : "CREATE"));
 function toggle(event: Event) {
@@ -32,9 +47,8 @@ function toggle(event: Event) {
 </script>
 <template>
   <details class="backup" :open="open" @toggle="toggle">
-    <summary>
-      {{ t(prefix + "title") }} ·
-      <span role="status">{{ t(prefix + "steps." + value.step) }}</span>
+    <summary aria-live="polite" aria-atomic="true">
+      {{ t(prefix + "title") }} · {{ t(prefix + "steps." + value.step) }}
     </summary>
     <div class="content">
       <p>{{ t(prefix + "description") }}</p>

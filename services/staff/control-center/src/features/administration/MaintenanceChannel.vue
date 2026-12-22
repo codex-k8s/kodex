@@ -13,7 +13,8 @@ const props = defineProps<{
   state?: MaintenanceState;
   disconnected: boolean;
 }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const verifiedAt = ref<Date>();
 const check = ref<"checking" | "verified" | "failed">("checking");
 const proof = computed(() => {
   if (!props.state) return recentMaintenanceLink();
@@ -89,6 +90,7 @@ watch(
         return;
       }
       check.value = matches && !request.signal.aborted ? "verified" : "failed";
+      if (check.value === "verified") verifiedAt.value = new Date();
       if (props.state && !props.disconnected && check.value === "verified")
         rememberMaintenanceLink(expected);
       next = setTimeout(() => void verify(), matches ? 10000 : 4000);
@@ -117,7 +119,20 @@ watch(
       "
       :label="t('administration.maintenance.channel')"
     />
-    <span>{{ t("administration.maintenance.link." + status) }}</span>
+    <span>
+      {{ t("administration.maintenance.link." + status) }}
+      <time
+        v-if="status === 'separate' && verifiedAt"
+        :datetime="verifiedAt.toISOString()"
+        aria-live="off"
+      >
+        {{
+          t("administration.maintenance.channelVerifiedAt", {
+            time: verifiedAt.toLocaleTimeString(locale),
+          })
+        }}
+      </time>
+    </span>
   </div>
 </template>
 <style scoped>
@@ -127,6 +142,10 @@ watch(
   gap: 8px 12px;
   flex-wrap: wrap;
   font-size: 0.875rem;
+}
+.channel time {
+  display: block;
+  color: var(--muted);
 }
 .channel span:last-child {
   flex: 1 1 17rem;

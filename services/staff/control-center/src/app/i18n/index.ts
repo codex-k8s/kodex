@@ -1382,6 +1382,7 @@ const ru = {
     checking: "Проверяем защищённую сессию…",
     sessionUnavailable:
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
+    waitingTitle: "Восстанавливаем связь с Kodex",
     waitingForAdministration:
       "Сервер временно недоступен. Через 15 секунд проверим сеанс и попробуем открыть администрирование. Команды повторно не отправляются.",
     recheck: "Проверить сессию ещё раз",
@@ -5291,6 +5292,7 @@ const ru = {
         },
       },
       channel: "Сервис обслуживания",
+      channelVerifiedAt: "Связь проверена в {time}",
       link: {
         idle: "При включении обслуживания запустится отдельная проверка связи.",
         starting:
@@ -7895,6 +7897,7 @@ const en = {
     checking: "Checking secure session…",
     sessionUnavailable:
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
+    waitingTitle: "Reconnecting to Kodex",
     waitingForAdministration:
       "The server is temporarily unavailable. In 15 seconds we will check the session and try to open administration. No commands will be resent.",
     recheck: "Check session again",
@@ -11621,6 +11624,7 @@ const en = {
         },
       },
       channel: "Maintenance service",
+      channelVerifiedAt: "Connection verified at {time}",
       link: {
         idle: "Enabling maintenance starts a separate connectivity check.",
         starting:

@@ -813,6 +813,10 @@ test("обслуживание сверяет отдельный канал пр
   );
   await expect(panel).toHaveCount(0);
   const channel = page.locator(".auth-gate .channel");
+  await expect(
+    page.getByRole("heading", { name: "Восстанавливаем связь с Kodex" }),
+  ).toBeVisible();
+  await expect(channel.locator("time")).toContainText("Связь проверена в");
   await channel.evaluate((node) => node.setAttribute("data-check", "same"));
   const retry = page.waitForResponse("**/api/v1/bootstrap");
   await page.clock.fastForward(16000);
@@ -994,6 +998,8 @@ test("копия базы требует свежего подтверждени
     }),
   );
   const targetSha256 = "a".repeat(64);
+  await page.clock.install();
+  const offerDeadline = new Date(Date.now() + 120000).toISOString();
   const archiveSha256 = "b".repeat(64);
   let step = "READY",
     version = 1,
@@ -1018,7 +1024,7 @@ test("копия базы требует свежего подтверждени
                 version,
                 step,
                 targetSha256,
-                offeredUntil: new Date(Date.now() + 120000).toISOString(),
+                offeredUntil: offerDeadline,
                 updatedAt: new Date().toISOString(),
                 action: step === "READY" ? undefined : "CREATE_AND_TEST",
                 ...(step === "SUCCEEDED"
@@ -1071,11 +1077,20 @@ test("копия базы требует свежего подтверждени
   await expect(panel).toContainText("Создаём архив");
   step = "SUCCEEDED";
   version++;
+  await page.clock.fastForward(6000);
+  await expect(panel.locator("summary")).toHaveAccessibleName(
+    "Резервная копия базы · Готово",
+  );
   await panel.locator("summary").click();
   await expect(panel).toContainText(archiveSha256);
   await expect(panel).toContainText("С пробным восстановлением");
+  await page.clock.fastForward(121000);
+  await expect(panel).toContainText("Исполнитель не подтвердил готовность");
+  await expect(create).toHaveCount(0);
   authorized = false;
-  await create.click();
+  await page
+    .getByRole("button", { name: "Проверить состояние", exact: true })
+    .click();
   await expect(panel).toHaveCount(0);
   await expect(dialog).toHaveCount(0);
   expect(writes).toBe(1);

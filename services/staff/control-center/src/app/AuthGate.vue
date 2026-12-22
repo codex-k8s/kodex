@@ -63,7 +63,11 @@ function retryAuthentication(): void {
         <img :src="'/logo.png'" alt="" />
       </div>
       <template v-if="session.phase !== 'checking'">
-        <h1>{{ $t("auth.title") }}</h1>
+        <h1>
+          {{
+            $t(waitingForAdministration ? "auth.waitingTitle" : "auth.title")
+          }}
+        </h1>
         <p v-if="session.phase === 'unauthenticated'">
           {{ $t("auth.description") }}
         </p>
