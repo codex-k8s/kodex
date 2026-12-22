@@ -41,6 +41,7 @@ const relay = ref<"manual" | "automatic" | undefined>(
   platform.administrationViaService ? "automatic" : undefined,
 );
 const handover = ref(false);
+const returnFailed = ref(false);
 // Только инициировавшая вкладка и только окно из подтверждённой квитанции.
 const startingVersion = ref<number>();
 const problem = ref<AppProblem>();
@@ -194,6 +195,7 @@ async function throughService() {
 }
 
 async function observe(target?: "primary" | "service") {
+  if (target) returnFailed.value = false;
   if (target === "service" || (!target && relay.value === "manual")) {
     const actual = await throughService();
     if (mounted) preferMaintenanceService(actual.channelFingerprint);
@@ -208,19 +210,32 @@ async function observe(target?: "primary" | "service") {
   } catch (error) {
     const failure = asProblem(error);
     if (
-      target ||
+      (target === "primary" && !relay.value) ||
       !failure.retryable ||
-      ![502, 503, 504].includes(failure.status) ||
+      !(
+        [502, 503, 504].includes(failure.status) ||
+        (target === "primary" && failure.code === "MAINTENANCE_READ_MISMATCH")
+      ) ||
       !props.state.channelFingerprint ||
       recentMaintenanceLink() !== props.state.channelFingerprint
     )
       throw error;
     try {
       const actual = await throughService();
-      relay.value = "automatic";
+      // После неудачного возврата оставляем проверенный канал до решения
+      // оператора. Фоновое чтение не должно переключить его за спиной.
+      if (target === "primary") {
+        preferMaintenanceService(actual.channelFingerprint);
+        relay.value = "manual";
+        returnFailed.value = true;
+      } else relay.value = "automatic";
       return actual;
     } catch (secondary) {
-      if ([401, 403].includes(asProblem(secondary).status)) throw secondary;
+      if (
+        target === "primary" ||
+        [401, 403, 429].includes(asProblem(secondary).status)
+      )
+        throw secondary;
       throw error;
     }
   }
@@ -565,7 +580,10 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
-    <p v-if="relay && !needsCheck" role="status">
+    <p v-if="relay && !needsCheck && returnFailed" role="alert">
+      {{ t("administration.maintenance.returnFailed") }}
+    </p>
+    <p v-else-if="relay && !needsCheck" role="status">
       {{ t("administration.maintenance.viaService") }}
     </p>
     <p v-if="handover && !relay" role="alert">

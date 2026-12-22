@@ -171,6 +171,7 @@ async function verifyReturn(): Promise<boolean> {
     )
       return false;
     const main = data.maintenance;
+    if (!currentMaintenanceRead(snapshot.value, main)) return false;
     if (!main || !main.enabled || main.version > previous.version) {
       // Права отозваны или окно уже закрыто. Старые операции больше не доступны.
       if (main && main.version <= previous.version) return false;
@@ -180,8 +181,7 @@ async function verifyReturn(): Promise<boolean> {
     }
     return (
       main.channelState === "PROBE_REQUIRED" &&
-      main.channelFingerprint === props.expected &&
-      currentMaintenanceRead(snapshot.value, main)
+      main.channelFingerprint === props.expected
     );
   } catch {
     return false;

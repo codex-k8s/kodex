@@ -1379,6 +1379,21 @@ test("обслуживание через отдельный сервис про
   await expect(
     panel.getByRole("button", { name: "Выключить обслуживание" }),
   ).toHaveCount(0);
+  // При сбое возврата повторно подтверждаем доступ на рабочем канале.
+  primary = 502;
+  const beforeRetry = reads;
+  await main.click();
+  await expect(panel).toContainText("Основной канал пока не подтвердил");
+  expect(reads).toBeGreaterThan(beforeRetry);
+  primary = 200;
+  differentPlan = true;
+  await main.click();
+  await expect(main).toBeEnabled();
+  await expect(panel).toContainText("Основной канал пока не подтвердил");
+  differentPlan = false;
+  await page.clock.fastForward(11000);
+  await expect(main).toBeVisible();
+  expect(writes).toBe(0);
   // После явной передачи вкладка запрашивает состояние сразу через сервис.
   const calls: string[] = [];
   page.on("request", (request) => {
