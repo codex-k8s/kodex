@@ -1384,6 +1384,8 @@ const ru = {
     title: "Вход в Kodex",
     description: "Войдите через настроенного провайдера организации.",
     checking: "Проверяем защищённую сессию…",
+    sessionRecovering:
+      "Сервер не ответил при проверке входа. Каждые 15 секунд проверяем связь без повторной отправки задания.",
     sessionUnavailable:
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
     maintenanceService: "Сервис обслуживания",
@@ -7970,6 +7972,8 @@ const en = {
     description:
       "Sign in with the identity provider configured for your organization.",
     checking: "Checking secure session…",
+    sessionRecovering:
+      "The server did not respond during sign-in verification. We will check again every 15 seconds without resubmitting your task.",
     sessionUnavailable:
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
     maintenanceService: "Maintenance service",

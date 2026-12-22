@@ -12,14 +12,18 @@ const router = useRouter();
 // При перезагрузке панели во время обслуживания основной шлюз может
 // временно не отвечать. Только повторная проверка сеанса открывает экран.
 const resuming = computed(() => session.phase === "maintenance");
+const gatewayUnavailable = computed(
+  () =>
+    session.phase === "error" &&
+    !session.loginFailed &&
+    session.problem?.retryable === true &&
+    [502, 503, 504].includes(session.problem.status),
+);
 const waitingForAdministration = computed(
   () =>
     router.currentRoute.value.name === "administration" &&
     !session.loginFailed &&
-    (resuming.value ||
-      (session.phase === "error" &&
-        session.problem?.retryable === true &&
-        [502, 503, 504].includes(session.problem.status))),
+    (resuming.value || gatewayUnavailable.value),
 );
 const verifyReturn = ref<() => Promise<boolean>>();
 const returning = ref(false);
@@ -40,18 +44,25 @@ const holdService = computed(
   () =>
     returning.value || busy.value || (resuming.value && !!verifyReturn.value),
 );
+// Возвращаем и обычные вкладки к работе после остановки шлюза.
+// Отдельный канал доступен только на странице администрирования.
+const retrySession = computed(
+  () =>
+    (gatewayUnavailable.value || waitingForAdministration.value) &&
+    !holdService.value,
+);
 watch(
-  () => waitingForAdministration.value && !holdService.value,
+  retrySession,
   (waiting, _, cleanup) => {
-    if (!waiting) return;
+    if (!waiting || typeof window === "undefined") return;
     let active = true;
     // Один фоновый запрос после паузы. Не пересоздаём канал на каждом цикле.
     let timer: number;
     function schedule() {
       timer = window.setTimeout(() => {
-        if (!active || !waitingForAdministration.value) return;
+        if (!active || !retrySession.value) return;
         void session.probe("maintenance").finally(() => {
-          if (active && waitingForAdministration.value) schedule();
+          if (active && retrySession.value) schedule();
         });
       }, 15000);
     }
@@ -154,9 +165,11 @@ async function retryAuthentication(): Promise<void> {
           v-else
           :problem="session.problem"
           :fallback-key="
-            !session.loginFailed && session.problem?.kind === 'unavailable'
-              ? 'auth.sessionUnavailable'
-              : undefined
+            gatewayUnavailable
+              ? 'auth.sessionRecovering'
+              : !session.loginFailed && session.problem?.kind === 'unavailable'
+                ? 'auth.sessionUnavailable'
+                : undefined
           "
           @retry="retryAuthentication"
         />

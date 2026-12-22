@@ -32,6 +32,8 @@ async function renderGate(): Promise<string> {
             title: "Вход в Kodex",
             description: "Войдите через провайдера организации.",
             checking: "Проверяем защищённую сессию…",
+            sessionRecovering:
+              "Сервер не ответил при проверке входа. Проверяем связь каждые 15 секунд.",
             sessionUnavailable: "Сервер не ответил при проверке входа.",
             signIn: "Войти",
             recheck: "Проверить сессию ещё раз",
@@ -92,6 +94,7 @@ describe("AuthGate: начальная проверка сессии", () => {
       });
       const html = await renderGate();
       expect(html).toContain("Сервер не ответил при проверке входа");
+      expect(html).toContain("15 секунд");
       expect(html).toContain("Повторить");
       expect(html).not.toContain("UNKNOWN");
       session.loginFailed = true;

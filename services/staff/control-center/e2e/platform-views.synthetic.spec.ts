@@ -1906,3 +1906,40 @@ test("окно обслуживания отклоняет устаревшие 
   );
   expect(writes).toBe(0);
 });
+
+test("обычная вкладка после остановки шлюза сама проверяет сеанс без команд обслуживания", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installViews(page, false);
+  let available = false;
+  const unexpected: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      path.startsWith("/maintenance/") ||
+      (!available && path.startsWith("/api/") && request.method() !== "GET")
+    )
+      unexpected.push(path);
+  });
+  await page.route("**/api/v1/bootstrap", (route) =>
+    available
+      ? route.fulfill({ json: bootstrap, headers: { ETag: '"1"' } })
+      : route.fulfill({ status: 502, body: "Bad Gateway" }),
+  );
+  await page.goto("/projects");
+  await expect(page.locator(".auth-gate")).toContainText("15 секунд", {
+    timeout: 10000,
+  });
+  const failed = page.waitForResponse("**/api/v1/bootstrap");
+  await page.clock.fastForward(16000);
+  expect((await failed).status()).toBe(502);
+  await expect(page.locator(".auth-gate")).toBeVisible();
+  available = true;
+  const recovery = page.waitForResponse("**/api/v1/bootstrap");
+  await page.clock.fastForward(16000);
+  expect((await recovery).status()).toBe(200);
+  await expect(page.locator(".project-list__actions").first()).toBeVisible();
+  await expect(page.locator(".auth-gate")).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});
