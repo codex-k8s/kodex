@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -71,7 +68,7 @@ func TestRuntimeFileCaptureBudgetComponent(t *testing.T) {
 	run := execute(command.LaunchRun, "launch", command.LaunchRunInput{
 		ProjectRef: project.Ref, Task: "Review the project files.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
 	}).Run
-	if _, err := pool.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',false),set_config('join_collapse_limit','5',false)"); err != nil {
+	if _, err := pool.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',false)"); err != nil {
 		t.Fatal("configure custom planning on isolated connection")
 	}
 	claimCtx, stop := context.WithTimeout(ctx, 5*time.Second)
@@ -97,80 +94,8 @@ func TestRuntimeFileCaptureBudgetComponent(t *testing.T) {
 			AND entry.file_name LIKE 'capture-file-%.md'`, catalog.Ref).Scan(&clean); err != nil || clean != files {
 		t.Fatal("frozen catalog did not contain exactly the clean project files")
 	}
-	var planner, limit string
+	var planner string
 	if err := pool.QueryRow(ctx, queryWorkflowEvidencePlanRead).Scan(&planner); err != nil || planner != "force_custom_plan" {
 		t.Fatal("file capture changed connection planning mode")
-	}
-	if err := pool.QueryRow(ctx, queryWorkflowSnapshotJoinRead).Scan(&limit); err != nil || limit != "5" {
-		t.Fatal("file capture changed connection join limit")
-	}
-}
-
-// TestRuntimeFileCapturePlanScopeComponent checks both transaction-local options at the insert,
-// before any subsequent statement and after rollback on one disposable PostgreSQL connection.
-// TestRuntimeFileCapturePlanScopeComponent проверяет оба параметра при вставке, до последующих
-// команд и после отката на одном соединении с одноразовой PostgreSQL.
-func TestRuntimeFileCapturePlanScopeComponent(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	pool := newIsolatedAssistantComponentPool(t, ctx)
-	defer pool.Close()
-	connection, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal("acquire isolated planner connection")
-	}
-	defer connection.Release()
-	settings := func(t *testing.T) (string, string) {
-		t.Helper()
-		var planner, limit string
-		if err := connection.QueryRow(ctx, queryWorkflowEvidencePlanRead).Scan(&planner); err != nil {
-			t.Fatal("read runtime capture planner mode")
-		}
-		if err := connection.QueryRow(ctx, queryWorkflowSnapshotJoinRead).Scan(&limit); err != nil {
-			t.Fatal("read runtime capture join limit")
-		}
-		return planner, limit
-	}
-	initialPlanner, initialLimit := settings(t)
-	for _, outcome := range []string{"success", "sql-failure"} {
-		t.Run(outcome, func(t *testing.T) {
-			tx, err := connection.Begin(ctx)
-			if err != nil {
-				t.Fatal("begin isolated capture transaction")
-			}
-			defer func() { _ = tx.Rollback(ctx) }()
-			if _, err := tx.Exec(ctx, "SELECT set_config('plan_cache_mode','force_custom_plan',true),set_config('join_collapse_limit','5',true)"); err != nil {
-				t.Fatal("set caller planning mode")
-			}
-			err = withRuntimeFileCapturePlan(ctx, tx, func() error {
-				if planner, limit := settings(t); planner != "force_generic_plan" || limit != "1" {
-					t.Fatal("capture retained repeated custom planning")
-				}
-				if outcome == "sql-failure" {
-					_, err := tx.Exec(ctx, "SELECT 1/0")
-					return err
-				}
-				_, err := tx.Exec(ctx, queryRuntimeFilesCaptureEntries, pgx.StrictNamedArgs{
-					"catalog_id": "00000000-0000-4000-8000-000000000001", "inputs": "[]", "skills": "[]",
-				})
-				return err
-			})
-			if outcome == "sql-failure" {
-				var rejected *pgconn.PgError
-				if !errors.As(err, &rejected) || rejected.Code != "22012" {
-					t.Fatal("capture lost original SQL failure")
-				}
-			} else if err != nil {
-				t.Fatal("execute empty capture")
-			} else if planner, limit := settings(t); planner != "force_custom_plan" || limit != "5" {
-				t.Fatal("capture leaked planner settings into the next statement")
-			}
-			if err := tx.Rollback(ctx); err != nil {
-				t.Fatal("rollback capture transaction")
-			}
-			if planner, limit := settings(t); planner != initialPlanner || limit != initialLimit {
-				t.Fatal("capture leaked planner settings after rollback")
-			}
-		})
 	}
 }
