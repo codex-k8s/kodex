@@ -581,13 +581,14 @@ ROLE_ENVIRONMENT_CATALOG_DIGEST="$role_environment_catalog_digest" yq -i '
   )
 ' "$render"
 
-# Локальный координатор быстрее замечает завершение Job, не меняя число
-# одновременно допущенных workspace и production retry/readiness бюджеты.
+# На стенде быстро замечаем завершение работы, а при пустой очереди реже
+# создаём задания проверки. Рабочие профили сохраняют собственные интервалы.
 yq -i '
   with(select(.kind == "Deployment" and .metadata.namespace == "kodex-system" and
-      .metadata.name == "image-admission-controller");
-    (.spec.template.spec.containers[] | select(.name == "image-admission-controller") |
-      .env[] | select(.name == "IMAGE_ADMISSION_CONTROLLER_RECONCILE_INTERVAL").value) = "1s"
+      .metadata.name == "image-admission-controller") |
+      .spec.template.spec.containers[] | select(.name == "image-admission-controller");
+    (.env[] | select(.name == "IMAGE_ADMISSION_CONTROLLER_RECONCILE_INTERVAL").value) = "1s" |
+    (.env[] | select(.name == "IMAGE_ADMISSION_CONTROLLER_RETRY_INTERVAL").value) = "3m"
   )
 ' "$render"
 

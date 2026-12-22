@@ -23,6 +23,31 @@ POLICIES = [
 
 
 class RuntimeAdmissionGateTest(unittest.TestCase):
+    def test_idle_controller_interval_is_local_to_the_named_deployment(self):
+        renderer = SCRIPT.with_name("render-local.sh").read_text()
+        block = renderer[renderer.index("# На стенде быстро"):renderer.index("admission_policy_payload=")]
+        base = SCRIPT.parents[2] / "deploy/k8s/base/image-supply-chain/image-admission-controller.yaml"
+        manifest = subprocess.check_output(
+            ["yq", "-o=json", 'select(.kind == "Deployment")', str(base)], text=True,
+        )
+        controller = json.loads(manifest)
+        controller["metadata"]["namespace"] = "kodex-system"
+        other = copy.deepcopy(controller)
+        other["metadata"]["namespace"] = "other"
+        expected = copy.deepcopy(controller)
+        intervals = {field["name"]: field for field in expected["spec"]["template"]["spec"]["containers"][0]["env"]}
+        retry = intervals["IMAGE_ADMISSION_CONTROLLER_RETRY_INTERVAL"]
+        self.assertEqual(retry["value"], "30s")
+        retry["value"] = "3m"
+        intervals["IMAGE_ADMISSION_CONTROLLER_RECONCILE_INTERVAL"]["value"] = "1s"
+        with tempfile.TemporaryDirectory() as folder:
+            render = Path(folder) / "render.yaml"
+            render.write_text(json.dumps(controller) + "\n---\n" + json.dumps(other))
+            for _ in range(2):
+                subprocess.run(["bash", "-eu", "-c", block], env={**os.environ, "render": str(render)}, check=True)
+                payload = subprocess.check_output(["yq", "-o=json", "-I=0", ".", str(render)], text=True)
+                self.assertEqual([json.loads(line) for line in payload.splitlines()], [expected, other])
+
     def run_gate(self, resource=None, expected=None, mode="current", target=POLICIES[-1]):
         spec = {"failurePolicy": "Fail", "validations": [{"expression": "exact-boundary"}]}
         if expected is None:
