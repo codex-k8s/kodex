@@ -9,7 +9,7 @@ import { kubernetesPortForwardMessages } from "@/features/runs/kubernetes-port-f
 import { kubernetesStreamInputMessages } from "@/features/runs/kubernetes-stream-input-messages";
 import { kubernetesChildGateMessages } from "@/features/workboard/kubernetes-child-gate-messages";
 import { kubernetesResourceMaterialMessages } from "@/features/integrations/kubernetes-resource-material-messages";
-import {routeReviewMessages} from "@/features/providers/route-review-messages";
+import { routeReviewMessages } from "@/features/providers/route-review-messages";
 import { modelDiscoveryMessages } from "@/features/providers/model-discovery-messages";
 import { kubernetesIdentitySetupMessages } from "@/features/integrations/kubernetes-identity-setup-messages";
 import { kubernetesGrantMessages } from "@/features/integrations/kubernetes-grant-messages";
@@ -5205,6 +5205,11 @@ const ru = {
     },
     maintenance: {
       title: "Режим обслуживания",
+      unverified: "Состояние не подтверждено",
+      reconnecting:
+        "Связь с сервером прервалась. Проверим состояние автоматически. Повторно отправлять команду не будем.",
+      checkRequired:
+        "Проверьте состояние перед изменением режима. Повторная проверка не отправляет команду заново.",
       open: "Новые запуски доступны",
       closed: "Новые запуски приостановлены",
       openHint:
@@ -11449,6 +11454,11 @@ const en = {
     },
     maintenance: {
       title: "Maintenance mode",
+      unverified: "Status unconfirmed",
+      reconnecting:
+        "Connection lost. We will automatically check the status without resending the command.",
+      checkRequired:
+        "Check the current status before changing the mode. Checking will not resend the command.",
       open: "New runs are enabled",
       closed: "New runs are paused",
       openHint: "Pause new runs to let existing work finish.",

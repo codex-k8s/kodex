@@ -629,3 +629,79 @@ test("Мобильная навигация, действия проекта и 
   await page.unrouteAll({ behavior: "wait" });
   expect(failures).toEqual([]);
 });
+
+test("обслуживание переживает недоступность шлюза без повторной записи", async ({
+  page,
+}) => {
+  await installViews(page, false);
+  await page.route("**/api/v1/bootstrap", (route) =>
+    route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    }),
+  );
+  let writes = 0;
+  let reads = 0;
+  let unavailable = false;
+  await page.route("**/api/v1/administration/maintenance", async (route) => {
+    writes++;
+    unavailable = true;
+    await route.abort("connectionreset");
+  });
+  await page.route("**/api/v1/administration", async (route) => {
+    reads++;
+    if (unavailable) return route.fulfill({ status: 502, body: "Bad Gateway" });
+    return route.fulfill({
+      json: {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        observedAt: new Date().toISOString(),
+        assistant: bootstrap.assistant,
+        optionalAdapters: [],
+        incidents: [],
+        maintenance: {
+          enabled: writes > 0,
+          version: writes ? 2 : 1,
+          changedAt: new Date().toISOString(),
+          activeRuns: 3,
+          queuedRuns: 6,
+        },
+      },
+    });
+  });
+  await page.goto("/administration");
+  const panel = page.locator(".maintenance-panel");
+  const enable = panel.getByRole("button", { name: "Включить обслуживание" });
+  await expect(enable).toBeVisible();
+  await enable.click();
+  await page.keyboard.press("Escape");
+  await expect(enable).toBeVisible();
+  expect(writes).toBe(0);
+  await enable.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Включить обслуживание" })
+    .click();
+  await expect(panel).toContainText("Состояние не подтверждено");
+  await expect(panel).not.toContainText("Новые запуски доступны");
+  await expect(enable).toHaveCount(0);
+  await expect(panel.locator("code")).toHaveCount(0);
+  const staleReads = reads;
+  unavailable = false;
+  await expect(panel).toContainText("Новые запуски приостановлены", {
+    timeout: 10000,
+  });
+  expect(reads).toBeGreaterThan(staleReads);
+  expect(writes).toBe(1);
+  await expect(panel.locator("code")).toHaveText("2");
+  await page.reload();
+  await expect(
+    panel.getByRole("button", { name: "Выключить обслуживание" }),
+  ).toBeVisible();
+  await expect(
+    page.locator(".connection-status.realtime-status--success"),
+  ).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
+  expect(writes).toBe(1);
+});

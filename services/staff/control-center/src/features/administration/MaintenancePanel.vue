@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Copy } from "@lucide/vue";
-import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
 import { usePlatformStore } from "@/features/platform/store";
@@ -22,6 +22,14 @@ const saving = ref(false);
 const refreshing = ref(false);
 const uncertain = ref(false);
 const problem = ref<AppProblem>();
+const readFailure = ref<AppProblem>();
+const needsCheck = computed(() => uncertain.value || !!readFailure.value);
+const retryable = computed(() => {
+  const error = readFailure.value;
+  return !!error?.retryable && (error.status === 0 || error.status >= 500);
+});
+let failures = 0;
+let scheduled = false;
 const copyingVersion = ref(false);
 const copiedVersion = ref<{ version: number; copied: boolean }>();
 const maintenanceVersion = computed(() => {
@@ -29,7 +37,7 @@ const maintenanceVersion = computed(() => {
   if (
     enabled &&
     !saving.value &&
-    !uncertain.value &&
+    !needsCheck.value &&
     Number.isSafeInteger(version) &&
     version > 0
   )
@@ -66,12 +74,25 @@ async function copyMaintenanceVersion(): Promise<void> {
 }
 
 function scheduleRefresh(): void {
-  if (!mounted || !refreshRequested || refreshing.value || saving.value) return;
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => void refresh(), 400);
+  if (!mounted || refreshing.value || saving.value || scheduled) return;
+  // Не сдвигаем проверку при каждом событии в загруженной очереди.
+  let delay = 400;
+  if (readFailure.value) {
+    if (!retryable.value) return;
+    delay = Math.min(30000, 2000 * 2 ** Math.min(failures - 1, 4));
+  } else if (!refreshRequested) {
+    if (!props.state.enabled) return;
+    delay = 10000;
+  }
+  scheduled = true;
+  refreshTimer = setTimeout(() => void refresh(), delay);
 }
 
 function requestRefresh(): void {
+  if (!refreshRequested && !readFailure.value) {
+    clearTimeout(refreshTimer);
+    scheduled = false;
+  }
   refreshRequested = true;
   scheduleRefresh();
 }
@@ -79,25 +100,39 @@ function requestRefresh(): void {
 async function refresh(): Promise<void> {
   if (!mounted || refreshing.value || saving.value) return;
   clearTimeout(refreshTimer);
+  scheduled = false;
   refreshRequested = false;
   refreshing.value = true;
   try {
     const actual = await platform.refreshMaintenance();
-    if (uncertain.value && actual?.enabled === expectedMode)
+    if (!actual) return;
+    failures = 0;
+    readFailure.value = undefined;
+    if (uncertain.value && actual.enabled === expectedMode)
       problem.value = undefined;
     expectedMode = undefined;
     uncertain.value = false;
   } catch (error) {
-    if (uncertain.value) problem.value = asProblem(error);
+    failures++;
+    readFailure.value = asProblem(error);
   } finally {
     refreshing.value = false;
     scheduleRefresh();
   }
 }
 
+function actionBlocked(): boolean {
+  return (
+    !mounted ||
+    confirming.value ||
+    saving.value ||
+    refreshing.value ||
+    needsCheck.value
+  );
+}
+
 async function changeMode(): Promise<void> {
-  if (confirming.value || saving.value || refreshing.value || uncertain.value)
-    return;
+  if (actionBlocked()) return;
   const { enabled, version } = props.state;
   confirming.value = true;
   const agreed = await requestConfirmation({
@@ -110,7 +145,7 @@ async function changeMode(): Promise<void> {
     confirmLabel: actionLabel.value,
   });
   confirming.value = false;
-  if (!mounted || !agreed) return;
+  if (!agreed || actionBlocked()) return;
   if (props.state.version !== version) {
     problem.value = new AppProblem({
       status: 412,
@@ -138,6 +173,10 @@ async function changeMode(): Promise<void> {
 }
 
 watch(
+  () => props.state.enabled,
+  () => scheduleRefresh(),
+);
+watch(
   () => realtime.maintenanceChangeSequence,
   (sequence) => {
     if (sequence > 0) requestRefresh();
@@ -161,6 +200,7 @@ watch(
     requestRefresh();
   },
 );
+onMounted(scheduleRefresh);
 onBeforeUnmount(() => {
   mounted = false;
   clearTimeout(refreshTimer);
@@ -172,6 +212,13 @@ onBeforeUnmount(() => {
     <header>
       <h2 :id="titleId">{{ $t("administration.maintenance.title") }}</h2>
       <StatusBadge
+        v-if="needsCheck"
+        state="UNKNOWN"
+        tone="warning"
+        :label="$t('administration.maintenance.unverified')"
+      />
+      <StatusBadge
+        v-else
         :state="state.enabled ? 'MAINTENANCE' : 'READY'"
         :tone="state.enabled ? 'warning' : 'success'"
         :label="
@@ -183,7 +230,16 @@ onBeforeUnmount(() => {
         "
       />
     </header>
-    <p>
+    <p v-if="needsCheck" role="status">
+      {{
+        $t(
+          retryable
+            ? "administration.maintenance.reconnecting"
+            : "administration.maintenance.checkRequired",
+        )
+      }}
+    </p>
+    <p v-else>
       {{
         $t(
           state.enabled
@@ -192,7 +248,7 @@ onBeforeUnmount(() => {
         )
       }}
     </p>
-    <dl v-if="state.enabled" aria-live="polite">
+    <dl v-if="state.enabled && !needsCheck" aria-live="polite">
       <div>
         <dt>{{ $t("administration.maintenance.active") }}</dt>
         <dd>{{ state.activeRuns ?? "—" }}</dd>
@@ -231,19 +287,29 @@ onBeforeUnmount(() => {
         </dd>
       </div>
     </dl>
-    <ProblemNotice v-if="problem" :problem="problem" compact />
+    <ProblemNotice
+      v-if="readFailure || problem"
+      :problem="readFailure ?? problem"
+      compact
+    />
     <footer>
       <button
         class="button"
-        :class="{ 'button--primary': !uncertain }"
+        :disabled="refreshing || saving || confirming"
+        :aria-busy="refreshing || undefined"
+        @click="refresh"
+      >
+        {{ $t("administration.maintenance.reconcile") }}
+      </button>
+      <button
+        v-if="!needsCheck"
+        class="button button--primary"
         type="button"
         :aria-disabled="confirming || saving || refreshing || undefined"
         :aria-busy="saving || refreshing || undefined"
-        @click="uncertain ? refresh() : changeMode()"
+        @click="changeMode"
       >
-        {{
-          uncertain ? $t("administration.maintenance.reconcile") : actionLabel
-        }}
+        {{ actionLabel }}
       </button>
     </footer>
   </section>
@@ -287,6 +353,8 @@ onBeforeUnmount(() => {
 .maintenance-panel footer {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .maintenance-panel button[aria-disabled="true"] {
   cursor: wait;

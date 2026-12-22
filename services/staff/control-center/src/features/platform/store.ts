@@ -1717,7 +1717,8 @@ export const usePlatformStore = defineStore("platform", () => {
     key: string,
   ): Promise<void> {
     const signal = ownerRequestSignal();
-    const { data: receipt } = await mutateWithRetry(
+    // При обрыве связи панель сверяет режим чтением, без повторного переключения.
+    const { data: receipt } = await mutate(
       (headers) =>
         setMaintenanceMode({
           headers: versionedHeaders(headers),
