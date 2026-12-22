@@ -1626,17 +1626,48 @@ const canChooseRecipients = computed(
 );
 // Оставляем историю и действия заголовка, если сессия заведомо закрыта.
 // Черновик, файлы и выбор другого исполнителя должны остаться доступны.
+const awaitingRecipientAccess = computed(
+  () =>
+    (!activityTarget.value &&
+      (targetReadLoading.value || graphTargetLoading.value)) ||
+    (resolvingDefaultRecipients.value && !defaultRecipientProblem.value) ||
+    Boolean(
+      attachmentTargetKey.value &&
+      !attachmentAccess.value &&
+      !attachmentPreflightProblem.value,
+    ),
+);
 const awaitingInitialAccess = computed(
   () =>
     !turn.value &&
     !turnAttachmentState.value.count &&
     ((!logicalChat.value && logicalChatLoading.value) ||
-      (!activityTarget.value &&
-        (targetReadLoading.value || graphTargetLoading.value)) ||
-      (resolvingDefaultRecipients.value && !defaultRecipientProblem.value) ||
-      (attachmentTargetKey.value &&
-        !attachmentAccess.value &&
-        !attachmentPreflightProblem.value)),
+      awaitingRecipientAccess.value),
+);
+// При выборе из списка или через @ не размонтируем редактор и меню с
+// клавиатурным фокусом. До окончания проверок доступен только набор текста.
+const editingRecipients = ref(false);
+const checkingRecipientSelection = computed(
+  () =>
+    editingRecipients.value &&
+    canChooseRecipients.value &&
+    !!logicalChat.value &&
+    !turnAttachmentState.value.count &&
+    awaitingRecipientAccess.value,
+);
+watch(
+  [logicalChatKey, selectedChatSessionRef],
+  () => {
+    editingRecipients.value = false;
+  },
+  { flush: "sync" },
+);
+watch(
+  [editingRecipients, awaitingRecipientAccess],
+  ([, pending]) => {
+    if (!pending) editingRecipients.value = false;
+  },
+  { flush: "post" },
 );
 const historyOnly = computed(() => {
   const reason = continuationNotice.value?.message;
@@ -1676,8 +1707,18 @@ const recipientSummary = computed(() => {
 function setRecipients(refs: string[]): void {
   if (!canChooseRecipients.value) return;
   const recipients = selectChatRecipients(participants.value, refs);
-  if (recipients.length)
-    chatRecipients.value = recipients.map((session) => session.sessionRef);
+  if (!recipients.length) return;
+  editingRecipients.value = true;
+  chatRecipients.value = recipients.map((session) => session.sessionRef);
+}
+function selectAllRecipients(): void {
+  if (
+    !canChooseRecipients.value ||
+    participants.value.length > broadcastSessionLimit
+  )
+    return;
+  editingRecipients.value = true;
+  chatRecipients.value = [];
 }
 
 const mentionCaret = ref<number>();
@@ -1809,6 +1850,7 @@ function clarifyMessage(message: WorkMessage): void {
 }
 async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   if (
+    checkingRecipientSelection.value ||
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
     unresolvedSession.value
@@ -3315,7 +3357,10 @@ onBeforeUnmount(() => {
                 />
               </div>
               <form
-                v-if="!historyOnly && !awaitingInitialAccess"
+                v-if="
+                  !historyOnly &&
+                  (!awaitingInitialAccess || checkingRecipientSelection)
+                "
                 class="run-continuation"
                 @submit.prevent="submitChat()"
               >
@@ -3346,6 +3391,7 @@ onBeforeUnmount(() => {
                     )
                   "
                   :send-disabled="
+                    checkingRecipientSelection ||
                     broadcastSessionLimitExceeded ||
                     resolvingDefaultRecipients ||
                     workspaceSendBlocked ||
@@ -3422,7 +3468,7 @@ onBeforeUnmount(() => {
                           "
                           class="button button--ghost"
                           type="button"
-                          @click="chatRecipients = []"
+                          @click="selectAllRecipients()"
                         >
                           {{ $t("runs.allSessions") }}
                         </button>
@@ -3460,7 +3506,7 @@ onBeforeUnmount(() => {
                       </li>
                     </ul>
                   </template>
-                  <template #actions>
+                  <template v-if="!checkingRecipientSelection" #actions>
                     <button
                       v-if="
                         retryWorkMode &&
@@ -3593,7 +3639,7 @@ onBeforeUnmount(() => {
                     </button>
                     <ChatDebugButton v-if="canDebug" v-model="debugMode" />
                   </template>
-                  <template #attachments>
+                  <template v-if="!checkingRecipientSelection" #attachments>
                     <NewRunNotificationChannels
                       v-if="continuationNotificationChannels?.length"
                       :key="activityDraftContext()"
