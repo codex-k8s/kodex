@@ -2,6 +2,7 @@
 import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 
+import MaintenanceChannel from "@/features/administration/MaintenanceChannel.vue";
 import { useSessionStore } from "@/features/session/store";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
@@ -67,6 +68,7 @@ function retryAuthentication(): void {
         {{ $t("auth.signIn") }}
       </button>
       <template v-else>
+        <MaintenanceChannel v-if="waitingForAdministration" disconnected />
         <ProblemNotice
           :problem="session.problem"
           :fallback-key="

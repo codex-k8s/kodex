@@ -3,12 +3,20 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { documentFetch } from "@/shared/api/document-lifetime";
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
+import {
+  recentMaintenanceLink,
+  rememberMaintenanceLink,
+} from "@/shared/api/maintenance-link";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
-const props = defineProps<{ state: MaintenanceState; disconnected: boolean }>();
+const props = defineProps<{
+  state?: MaintenanceState;
+  disconnected: boolean;
+}>();
 const { t } = useI18n();
 const check = ref<"checking" | "verified" | "failed">("checking");
 const proof = computed(() => {
+  if (!props.state) return recentMaintenanceLink();
   const { enabled, channelState, channelFingerprint, version } = props.state;
   if (
     !enabled ||
@@ -22,6 +30,7 @@ const proof = computed(() => {
   return channelFingerprint;
 });
 const status = computed(() => {
+  if (!props.state) return check.value === "verified" ? "separate" : undefined;
   if (!props.state.enabled && props.state.channelState === "IDLE")
     return "idle";
   if (props.state.enabled && props.state.channelState === "PREPARING")
@@ -32,9 +41,10 @@ const status = computed(() => {
 });
 
 watch(
-  [proof, () => props.state.version],
+  [proof, () => props.state?.version],
   ([expected], _, cleanup) => {
     check.value = "checking";
+    if (props.state) rememberMaintenanceLink();
     if (!expected) return;
     let active = true;
     let next: ReturnType<typeof setTimeout>;
@@ -74,7 +84,13 @@ watch(
         clearTimeout(timeout);
       }
       if (!active) return;
+      if (!props.state && recentMaintenanceLink() !== expected) {
+        check.value = "failed";
+        return;
+      }
       check.value = matches && !request.signal.aborted ? "verified" : "failed";
+      if (props.state && !props.disconnected && check.value === "verified")
+        rememberMaintenanceLink(expected);
       next = setTimeout(() => void verify(), matches ? 10000 : 4000);
     }
     void verify();
@@ -83,7 +99,7 @@ watch(
 );
 </script>
 <template>
-  <div class="channel" role="status">
+  <div v-if="status" class="channel" role="status">
     <StatusBadge
       :state="
         status === 'verified'

@@ -31,6 +31,29 @@ PROFILES = {
     "маршруты": ("Изменение каталога и исходящего доступа", "Оператор установки",
                  "/administration/providers", "/api/v1/provider-route-registrations",
                  "Мастер → Маршруты и Control Center → Заявки. Ручная изоляция при аварии отдельно", "test_provider_catalog_rollout.py, test_provider_route_review.py, test_provider_catalog_online.py"),
+    "канал": ("Проверка и подготовка профиля установки, включая отдельный сервис связи при maintenance_channel",
+              "Профиль создаёт оператор поставки. Режим переключает администратор установки с organization.manage",
+              "Администрирование → Режим обслуживания → Проверить состояние, включить или выключить",
+              "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check",
+              "Веб для проверки связи. Отдельные операции установки требуют собственных полномочий",
+              "test_maintenance_channel.py, TestInstallationMaintenanceComponent, platform-views.synthetic.spec.ts"),
+    "отчёт образа": ("Просмотр отчёта о рисках конкретной ревизии",
+              "Владелец или администратор с доступом к рецепту и артефакту",
+              "Образы → рецепт → Отчёт об уязвимостях (#vulnerability-report)",
+              "getImageVulnerabilityReport и версия уровня организации",
+              "Веб для опубликованного отчёта. Чтение исходных данных сканера остаётся операцией установки",
+              "vulnerability-api.test.ts, vulnerability-report-store.test.ts"),
+    "сборка образа": ("Сборка, допуск и публикация образа сотрудника",
+              "Автор рецепта в пределах предоставленных прав. Сборку и проверку выполняют отдельные системные роли",
+              "Образы → рецепт → Пересобрать и История",
+              "/api/v1/projects/{projectRef}/role-image-recipes/{recipeRef}/commands",
+              "Внутренние обработчики вызываются при сборке. Подробный ход отдельных этапов требует сверки",
+              "Тесты role-image-builder и role-images"),
+    "архив сессии": ("Перенос и подготовка восстановления сессии",
+              "Контроллер и исполнитель архива с ограниченным доступом к целевой версии",
+              "Продолжение сессии в чате", "session-archive → controller, worker, prepare-restore",
+              "Фоновый вызов. Для подробной диагностики архива пока требуется доступ к кластеру",
+              "test-session-archive-seaweedfs-e2e"),
     "обслуживание": ("Изоляция API, ротация ключей, смена проекции и возврат трафика", "Оператор выпуска, права Kubernetes на целевые объекты",
                      "Настольный мастер → Политика RPC", "portable_policy → штатные команды поставки",
                      "Переходы 125 и 126 на 127. Для исторических профилей остаётся CLI", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
@@ -56,6 +79,18 @@ PROFILES = {
 
 
 def profile(path):
+    if path == "tools/install/deployment_profile.py":
+        return "канал"
+    if path == "tools/diagnostics/read-image-vulnerabilities.py":
+        return "отчёт образа"
+    if path == "services/jobs/session-archive/cmd/session-archive/main.go":
+        return "архив сессии"
+    if (path.startswith("services/jobs/role-image-builder/cmd/") or
+            path.startswith("tools/diagnostics/watch-image-admission") or
+            path == "deploy/k8s/base/image-supply-chain/image-admission.sh"):
+        return "сборка образа"
+    if path.startswith("deploy/k8s/base/") and path.endswith(".sh"):
+        return "процесс"
     if path.endswith(("/portable_backup.py", "/control-plane-pre-migration-backup.mjs")):
         return "копия базы"
     if path.endswith("/portable_availability.py"):
@@ -152,7 +187,7 @@ def report():
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
         "status: approved", "owner: developer", "version: 1.0.0", "updated: 2026-12-22", "---",
         "", "# Реестр консольных операций", "",
-        "Таблицы связаны по профилю. Нижняя таблица включает также вызываемые сценарии и флаги дочерних программ. "
+        "Исходная ревизия для сравнения — `c0a0d45b75f1e0c8e9223d7d7bda4964bb96f808`. Таблицы связаны по профилю. Нижняя таблица включает также вызываемые сценарии и флаги дочерних программ. "
         "Это индекс для проверки изменений, а не список допустимых аргументов. Точный синтаксис задаёт связанный исходник. "
         "Колонка проверки указывает способ проверки. Результаты фиксируются отдельно в [журнале](../acceptance/operations-2529.md).",
         "", "Для изменения запустите `python3 tools/dev/operation_inventory.py --write`, проверьте различия и уточните профили. "

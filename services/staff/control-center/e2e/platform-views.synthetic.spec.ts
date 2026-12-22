@@ -634,11 +634,14 @@ test("обслуживание сверяет отдельный канал пр
   page,
 }) => {
   await installViews(page, false);
+  let offline = false;
   await page.route("**/api/v1/bootstrap", (route) =>
-    route.fulfill({
-      json: { ...bootstrap, nextActions: ["EDIT"] },
-      headers: { ETag: '"1"' },
-    }),
+    offline
+      ? route.fulfill({ status: 502, body: "Bad Gateway" })
+      : route.fulfill({
+          json: { ...bootstrap, nextActions: ["EDIT"] },
+          headers: { ETag: '"1"' },
+        }),
   );
   let version = 2;
   let reachable = true;
@@ -693,6 +696,15 @@ test("обслуживание сверяет отдельный канал пр
   await refresh.click();
   await expect(panel).toContainText("Связь с сервисом не подтверждена");
   stamp = "c".repeat(64);
+  await page.reload();
+  await expect(panel).toContainText("Связь подтверждена");
+  offline = true;
+  await page.reload();
+  await expect(page.locator(".auth-gate")).toContainText(
+    "Сервис отвечает. Основной API недоступен",
+  );
+  await expect(panel).toHaveCount(0);
+  offline = false;
   await page.reload();
   await expect(panel).toContainText("Связь подтверждена");
   allowed = false;

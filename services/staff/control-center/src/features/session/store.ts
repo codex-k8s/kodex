@@ -1,3 +1,4 @@
+import {rememberMaintenanceLink} from "@/shared/api/maintenance-link";
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import { clearProviderLifecycleAttempts } from "@/features/providers/lifecycle-attempt";
@@ -362,6 +363,7 @@ export const useSessionStore = defineStore("session", () => {
     timing = undefined;
     window.sessionStorage.removeItem(authorizationStateKey);
     recordLoginReturnPath(window.sessionStorage);
+    rememberMaintenanceLink();
     window.sessionStorage.removeItem(sessionRevisionKey);
     window.sessionStorage.removeItem(environmentDraftReauthKey);
     window.sessionStorage.removeItem(
