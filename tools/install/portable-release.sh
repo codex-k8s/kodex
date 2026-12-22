@@ -101,7 +101,7 @@ while (($#)); do
       printf '%s\n' '  Same-schema API or Control Center image upgrades can verify a timed-out patch by readback without repeating it.'
       printf '%s\n' '  Keep maintenance enabled until final readiness and any requested queue verification succeed.'
       printf '%s\n' '  [--readback-upgrade-from <existing-private-directory>; readback only, with original render SHA and explicit cluster scope]'
-      printf '%s\n' '  [--resume-check-only; published authority resume with exact namespace and completion receipt]'
+      printf '%s\n' '  [--resume-check-only; initial or published authority resume with exact namespace and completion receipt]'
       printf '%s\n' 'Usage: portable-release.sh --mode plan|preflight|preflight-install|apply|upgrade|resume-authority-bootstrap|resume-authority-published|resume-workloads|readback --render <yaml> --render-sha256 <64-hex> [--context <exact-context>]' \
         '  [--oidc-ca-file <pem>] [--ingress-controller <name> --ingress-namespace <name>]' \
         '  [--preimage-directory <new-private-directory>; required for apply/upgrade]'
@@ -174,7 +174,7 @@ fi
 [[ "$mode" == plan || -n "$context" ]] || fail 'exact context is required'
 [[ -z "$expected_cluster_uid" || "$expected_cluster_uid" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'cluster UID is invalid'
 if [[ -n "$expected_installation_namespace" ]]; then
-  case "$mode" in apply|upgrade|resume-authority-published|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
+  case "$mode" in apply|upgrade|resume-authority-bootstrap|resume-authority-published|readback) ;; *) fail 'namespace guard is not supported for this mode' ;; esac
   [[ -n "$expected_cluster_uid" ]] || fail 'namespace guard requires a cluster UID'
   [[ ( "$mode" == apply && "$expected_installation_namespace" == absent ) || "$expected_installation_namespace" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || fail 'installation namespace UID is invalid'
 fi
@@ -185,9 +185,9 @@ if [[ -n "$parked_queue_receipt$parked_queue_sha" ]]; then
     fail 'parked queue requires explicit upgrade/readback scope and receipt digest'
 fi
 if [[ "$resume_check_only" == true ]]; then
-  [[ "$mode" == resume-authority-published && -n "$expected_installation_namespace" &&
+  [[ ( "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap ) && -n "$expected_installation_namespace" &&
      -n "$completion_receipt" && "$allow_reconciled_completion" == false &&
-     -z "$preimage$migration_adoption_dossier" ]] || fail 'resume check requires a pinned published authority resume without apply inputs'
+     -z "$preimage$migration_adoption_dossier" ]] || fail 'resume check requires a pinned authority resume without apply inputs'
 fi
 if [[ -n "$kubeconfig" ]]; then
   [[ "$kubeconfig" == /* && -f "$kubeconfig" && ! -L "$kubeconfig" ]] || fail 'explicit kubeconfig must be an absolute regular file'
@@ -372,11 +372,10 @@ if [[ "$mode" == preflight-install || ( "$mode" == apply && -n "$expected_instal
     --clamav-storage-profile "$clamav_storage_profile" --clamav-mirrors "$clamav_mirrors" "${arguments[@]}" "${kubeconfig_arguments[@]}"
   [[ "$mode" != preflight-install ]] || exit 0
 fi
-if [[ "$mode" == resume-authority-bootstrap ]]; then
-  timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-resume --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}"
-fi
-if [[ "$mode" == resume-authority-published ]]; then
-  resume_proof=$(timeout 180s python3 "$root/tools/install/authority_registry.py" preflight-published --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}")
+if [[ "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap ]]; then
+  resume_preflight=preflight-published
+  [[ "$mode" != resume-authority-bootstrap ]] || resume_preflight=preflight-resume
+  resume_proof=$(timeout 180s python3 "$root/tools/install/authority_registry.py" "$resume_preflight" --render "$temporary/render.yaml" --context "$context" "${completion_arguments[@]}")
   verify_target_cluster
   verify_installation_namespace
   printf '%s\n' "$resume_proof"
@@ -429,7 +428,7 @@ if [[ "$mode" == apply || "$mode" == upgrade || "$mode" == resume-authority-boot
   [[ "$mode" != resume-workloads ]] || phases=(prepare-preflight preflight resume-workloads)
   for phase in "${phases[@]}"; do
     verify_target_cluster
-    if [[ "$phase" == prepare-preflight || "$mode" == upgrade || "$mode" == resume-authority-published ]]; then verify_installation_namespace; fi
+    if [[ "$phase" == prepare-preflight || "$mode" == upgrade || "$mode" == resume-authority-published || "$mode" == resume-authority-bootstrap ]]; then verify_installation_namespace; fi
     verify_parked_queue >/dev/null
     if [[ "$phase" == prepare-preflight && -n "$parked_queue_receipt" ]]; then
       printf '%s\n' "$expected_sha" > "$preimage/upgrade-started.sha256"

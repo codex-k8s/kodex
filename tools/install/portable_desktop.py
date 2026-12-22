@@ -36,6 +36,10 @@ ACTIONS = {
     "resume-plan": "Проверить продолжение",
     "resume": "Продолжить установку",
 }
+RESUME_STAGES = {
+    "published": "Первая политика уже опубликована",
+    "initial": "Издатель остановлен до первой публикации",
+}
 CONFIRM = {
     "apply": "Будут созданы ресурсы установки в выбранном кластере.",
     "resume": "Мастер сверит состояние и завершит прерванную установку.",
@@ -112,11 +116,15 @@ def execute(action, fields, approved=None, storage_class=None):
         if action == "probe-storage":
             wizard.require(not storage_class or storage_class in review.classes, "STORAGE_PROBE_CLASS_UNSUPPORTED")
             result = wizard.probe_storage(config, state, storage_class or None)
-        elif action == "resume-plan":
-            result = wizard.resume_installation(config, state, check_only=True)
-        elif action == "resume":
-            wizard.resume_installation(config, state, check_only=True)
-            result = wizard.resume_installation(config, state)
+        elif action in wizard.RESUME_MODES:
+            stage = fields.get("resume_stage", "published")
+            wizard.require(stage in RESUME_STAGES, "UNKNOWN_OPERATION")
+            options = {"initial": True} if stage == "initial" else {}
+            result = wizard.resume_installation(config, state, check_only=True, **options)
+            if action == "resume" and result["status"] != "READ_BACK":
+                expected = wizard.INITIAL_RESUME_READY if options else wizard.RESUME_READY
+                wizard.require(result["status"] == expected, "RESUME_PLAN_MISMATCH")
+                result = wizard.resume_installation(config, state, **options)
         elif action == "apply":
             result = wizard.reconcile(config, state)
         elif action == "readback":
@@ -186,6 +194,7 @@ def main():
     field(target, "kubeconfig", "Kubeconfig (0600)", path=True)
     field(target, "render", "Манифест поставки", path=True)
     field(target, "render_sha256", "SHA-256 из ведомости")
+    field(target, "resume_stage", "Этап для продолжения", options=RESUME_STAGES)
     access = tab("Вход и сеть")
     field(access, "identity", "Вход", options=wizard.IDENTITY)
     field(access, "tls", "HTTPS", options=wizard.TLS)
@@ -358,7 +367,7 @@ def main():
             return
         fields = {key: value.get() if key.startswith("targets_") else value.get().strip()
                   for key, value in values.items()}
-        for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS)):
+        for name, options in (("identity", wizard.IDENTITY), ("tls", wizard.TLS), ("resume_stage", RESUME_STAGES)):
             fields[name] = next(k for k, v in options.items() if v == fields[name])
         previous_targets = targets_review
         if action in targets.ACTIONS:
@@ -441,8 +450,9 @@ def main():
             status.set("Выберите один профиль установки.")
             return
         selected = storage.get()
+        detail = RESUME_STAGES[fields["resume_stage"]] if action == "resume" else selected
         if action in CONFIRM and (not reviewed or not messagebox.askokcancel(
-                ACTIONS[action], CONFIRM[action]+"\n"+reviewed.summary+"\n"+selected, default="cancel")):
+                ACTIONS[action], CONFIRM[action]+"\n"+reviewed.summary+"\n"+detail, default="cancel")):
             return
         busy = True
         toggle()
@@ -556,6 +566,8 @@ def main():
             success = {
                 "STORAGE_PROBE_PASSED": "Запись и чтение тома подтверждены.",
                 "STORAGE_PROBE_CLEANED_UP": "Временные ресурсы удалены. Повторите пробу для проверки тома.",
+                wizard.INITIAL_RESUME_READY: "Публикаций ещё нет. Можно продолжить с запуска издателя.",
+                wizard.RESUME_READY: "Политика опубликована. Можно продолжить с запуска служб.",
                 "READ_BACK": "Установка уже соответствует плану. Состояние проверено.",
                 "APPLIED_AND_READ_BACK": "Установка завершена и проверена.",
                 "RESUMED_AND_READ_BACK": "Установка продолжена и проверена.",

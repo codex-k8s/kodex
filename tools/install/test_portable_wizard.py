@@ -599,6 +599,29 @@ class WizardTest(unittest.TestCase):
         self.assertFalse(preimage.exists())
         self.assertEqual(len(list(self.state.glob("pre-apply-*/preimage/failure.txt"))), 1)
 
+    def test_empty_history_check_and_apply_use_the_same_pinned_bootstrap(self):
+        completion = self.saved_interrupted_installation()
+        target = TARGET | {"hasInstallation": True}
+        def native(config, mode, directory, **pins):
+            if mode == "readback":
+                raise wizard.Rejected("READBACK_FAILED")
+            argv = wizard.installation_command(config, mode, directory, **pins)
+            self.assertEqual(argv[argv.index("--mode") + 1], "resume-authority-bootstrap")
+            self.assertEqual(argv[argv.index("--expected-installation-namespace") + 1], target["namespaceUID"])
+            self.assertEqual(argv[argv.index("--bootstrap-completion-sha256") + 1], completion[1])
+            self.assertEqual("--resume-check-only" in argv, mode == "initial-resume-plan")
+            self.assertEqual("--preimage-directory" in argv, mode == "initial-resume")
+            return {"status": wizard.INITIAL_RESUME_READY}
+        with patch.object(wizard, "plan", return_value=self.candidate), patch.object(wizard, "target_state", return_value=target), \
+             patch.object(wizard, "installer", side_effect=native) as install:
+            proof = wizard.resume_installation(self.config, self.state, check_only=True, initial=True)
+            self.assertEqual(proof["status"], wizard.INITIAL_RESUME_READY)
+            self.assertFalse(list(self.state.glob("resume-*")))
+            result = wizard.resume_installation(self.config, self.state, initial=True)
+            self.assertEqual(result["status"], "RESUMED_AND_READ_BACK")
+            self.assertEqual([c.args[1] for c in install.call_args_list],
+                             ["readback", "initial-resume-plan", "readback", "initial-resume"])
+
     def test_published_authority_resume_plans_and_rejoins_without_replaying_apply(self):
         completion = self.saved_interrupted_installation()
         published = TARGET | {"hasInstallation": True}

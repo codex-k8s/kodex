@@ -63,6 +63,28 @@ class DesktopTest(unittest.TestCase):
                 desktop.execute("probe-storage", self.fields, review, "other")
             probe.assert_not_called()
 
+    def test_initial_resume_matches_confirmation_and_never_switches_after_rejection(self):
+        with patch.object(wizard, "preflight", return_value=self.receipt):
+            review = desktop.execute("preflight", self.fields)
+        fields = self.fields | {"resume_stage": "initial"}
+        for proof in (wizard.INITIAL_RESUME_READY, wizard.RESUME_READY, "READ_BACK"):
+            with self.subTest(proof=proof), patch.object(wizard, "resume_installation",
+                    side_effect=[{"status": proof}, {"status": "RESUMED_AND_READ_BACK"}]) as run:
+                if proof == wizard.RESUME_READY:
+                    with self.assertRaisesRegex(wizard.Rejected, "RESUME_PLAN_MISMATCH"):
+                        desktop.execute("resume", fields, review)
+                else:
+                    expected = "READ_BACK" if proof == "READ_BACK" else "RESUMED_AND_READ_BACK"
+                    self.assertEqual(desktop.execute("resume", fields, review), expected)
+                self.assertEqual(run.call_args_list[0].kwargs, {"initial": True, "check_only": True})
+                self.assertEqual(run.call_count, 2 if proof == wizard.INITIAL_RESUME_READY else 1)
+                if run.call_count == 2:
+                    run.assert_called_with(self.config, self.state, initial=True)
+        with patch.object(wizard, "resume_installation") as run:
+            with self.assertRaises(wizard.Rejected):
+                desktop.execute("resume", fields | {"resume_stage": "invalid"}, review)
+            run.assert_not_called()
+
     def test_concurrent_window_reports_busy_directory_without_starting_a_second_check(self):
         with patch.object(wizard, "preflight") as preflight:
             with wizard.lock_directory(self.state):

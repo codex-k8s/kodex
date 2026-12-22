@@ -371,7 +371,15 @@ kubectl(){
             self.assertNotEqual(value.returncode,0)
             self.assertIn('upgrade requires',value.stderr)
 
-    def test_published_resume_check_uses_verified_inputs_and_stops_before_writes(self):
+    def test_resume_check_uses_verified_inputs_and_stops_before_writes(self):
+        for stage, preflight, status in (
+            ('published', 'preflight-published', 'PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED'),
+            ('bootstrap', 'preflight-resume', 'INITIAL_AUTHORITY_RESUME_PREFLIGHT_PASSED'),
+        ):
+            with self.subTest(stage=stage):
+                self.check_resume_proof(stage, preflight, status)
+
+    def check_resume_proof(self, stage, preflight, status):
         cluster_uid = '12345678-1000-4000-8000-0123456789ab'
         namespace_uid = '12345678-2000-4000-8000-0123456789ab'
         for scenario in ('matching', 'namespace-replaced', 'no-namespace-pin', 'with-preimage'):
@@ -407,14 +415,14 @@ case "$1" in
   */image_policy_inputs.py|*/portable_preflight.py|*/clamav_profile.py|*/ssh_identity_profile.py|*/ssh_qualification_profile.py|*/native_integration_egress.py|*/observability_qualification.py)
     printf '%s %s\n' "${1##*/}" "$2" >>"$fixture_dir/calls" ;;
   */authority_registry.py)
-    [ "$2" = preflight-published ] && [ "$3" = --render ] && [ "$4" != "$fixture_dir/render.yaml" ] &&
+    [ "$2" = "$fixture_preflight" ] && [ "$3" = --render ] && [ "$4" != "$fixture_dir/render.yaml" ] &&
       [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$fixture_render_sha" ] &&
       [ "$7" = --bootstrap-completion-receipt ] && [ "$8" != "$fixture_dir/receipt.json" ] &&
       [ "$(sha256sum "$8" | cut -d' ' -f1)" = "$fixture_receipt_sha" ] &&
       [ "$9" = --bootstrap-completion-sha256 ] && [ "${10}" = "$fixture_receipt_sha" ] || exit 92
     printf 'proof\n' >>"$fixture_dir/calls"
     touch "$fixture_dir/proof"
-    printf '{"status":"PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"}\n' ;;
+    printf '{"status":"%s"}\n' "$fixture_status" ;;
   *) printf 'unexpected python3\n' >>"$fixture_dir/calls"; exit 93 ;;
 esac
 ''')
@@ -424,8 +432,9 @@ esac
                 receipt_sha = hashlib.sha256(receipt.read_bytes()).hexdigest()
                 env = {'PATH': str(root) + ':' + os.environ['PATH'], 'LANG': 'C', 'fixture_dir': directory,
                        'fixture_cluster': cluster_uid, 'fixture_namespace': namespace_uid, 'fixture_scenario': scenario,
+                       'fixture_status': status, 'fixture_preflight': preflight,
                        'fixture_render_sha': render_sha, 'fixture_receipt_sha': receipt_sha}
-                command = ['bash', str(ROOT / 'tools/install/portable-release.sh'), '--mode', 'resume-authority-published',
+                command = ['bash', str(ROOT / 'tools/install/portable-release.sh'), '--mode', 'resume-authority-' + stage,
                            '--resume-check-only', '--render', str(render), '--render-sha256', render_sha,
                            '--context', 'synthetic', '--expected-cluster-uid', cluster_uid,
                            '--bootstrap-completion-receipt', str(receipt), '--bootstrap-completion-sha256', receipt_sha]
@@ -439,10 +448,10 @@ esac
                 self.assertFalse((root / 'preimage').exists())
                 if scenario == 'matching':
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn('PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED', result.stdout)
+                    self.assertIn(status, result.stdout)
                 else:
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertNotIn('PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED', result.stdout)
+                    self.assertNotIn(status, result.stdout)
                     reason = 'namespace UID mismatch' if scenario == 'namespace-replaced' else 'resume check requires'
                     self.assertIn(reason, result.stderr)
                 self.assertEqual('proof' in calls, scenario in ('matching', 'namespace-replaced'))

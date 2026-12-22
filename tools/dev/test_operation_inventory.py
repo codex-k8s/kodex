@@ -267,7 +267,7 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertNotIn("--profile", self.flags[UPDATE])
         self.assertEqual(self.entries[PORTABLE, "upgrade"], "обновление установки")
         self.assertEqual(self.entries[PORTABLE, "resume-authority-published"], "продолжение")
-        self.assertEqual(self.entries[PORTABLE, "resume-authority-bootstrap"], "восстановление установки")
+        self.assertEqual(self.entries[PORTABLE, "resume-authority-bootstrap"], "продолжение")
         self.assertEqual(self.entries[PORTABLE, "resume-workloads"], "восстановление установки")
         self.assertNotIn((PORTABLE, "prepare-preflight"), self.entries)
         self.assertIn("--resume-check-only", self.flags[PORTABLE])

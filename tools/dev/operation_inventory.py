@@ -16,7 +16,7 @@ FLAGS = re.compile(r"(?<![\w-])--[a-zA-Z][\w-]*")
 EXCLUDED = re.compile(r"(^|/)(fixtures?|tests?|testdata|mockups|node_modules|__tests__)/|(^|[./_-])(test|spec)([._-]|$)")
 PROFILES = {
     "мастер": ("План, проверка, установка, продолжение, проба тома и перенос",
-               "Оператор ОС и kubeconfig цели", "Установка и восстановление → Рассчитать план, Проверить установку, Проверить том, Установить, Проверить продолжение, Продолжить установку, Сверить состояние, Сохранить профиль", "portable_desktop → portable_wizard → install.sh --portable-release", "Настольный. Продолжение соответствует resume-authority-published. Переносимый профиль загружается с параметрами новой цели", "test_portable_desktop.py, test_portable_wizard.py"),
+               "Оператор ОС и kubeconfig цели", "Установка и восстановление → Рассчитать план, Проверить установку, Проверить том, Установить, Проверить продолжение, Продолжить установку, Сверить состояние, Сохранить профиль", "portable_desktop → portable_wizard → install.sh --portable-release", "Настольный. Продолжение до первой публикации и после неё. Переносимый профиль загружается с параметрами новой цели", "test_portable_desktop.py, test_portable_wizard.py"),
     "копия базы": ("Копия Control Plane, сверка и пробное восстановление новой или сохранённой копии",
                    "Владелец установки. Подключает оператор k3d-kodex с get и pods/exec, приватный каталог, для пробы локальный Docker",
                    "Администрирование → Резервная копия базы. Подключение каталога в мастере → Копия базы", "POST /api/v1/administration/backups, GET /api/v1/administration → portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
@@ -115,10 +115,10 @@ PROFILES.update({
         "Оператор с файлами выпуска, для доступа к цели kubeconfig", "Мастер → Рассчитать план, Проверить установку, Установить, Сверить состояние",
         "portable_wizard → portable-release.sh → deploy-platform.sh", "Настольный. preflight-install автоматически выбирается для новой установки",
         "test_portable_wizard.py, test_portable_desktop.py"),
-    "продолжение": ("Завершить установку после публикации полномочий", "Оператор с точной целью, квитанцией bootstrap и приватным каталогом",
-        "Мастер → Проверить продолжение → Продолжить установку", "portable_wizard.resume_installation → resume-authority-published",
+    "продолжение": ("Завершить первую установку до или после публикации полномочий", "Оператор с точной целью, квитанцией bootstrap и приватным каталогом",
+        "Мастер → Этап для продолжения → Проверить продолжение → Продолжить установку", "portable_wizard.resume_installation → resume-authority-bootstrap или resume-authority-published",
         "Настольный. Сначала --resume-check-only, затем повторная сверка и применение", "test_portable_wizard.py"),
-    "восстановление установки": missing("Продолжить прерванную инициализацию полномочий либо запуск нагрузок",
+    "восстановление установки": missing("Продолжить частичный запуск рабочих служб",
         "Оператор с kubeconfig, подтверждёнными UID и доказательствами завершённых фаз", "portable-release.sh → deploy-platform.sh",
         "диагностика фазы, выбор допустимого продолжения, сверка сохранённого состояния, подтверждение и итоговая проверка", "test_bootstrap_completion.py"),
     "обновление установки": missing("Обновить существующую установку с проверкой завершения bootstrap и миграций",
@@ -602,14 +602,14 @@ MODE_PROFILES = {
     PORTABLE: {
         "применение": ("plan", "preflight", "preflight-install", "apply", "readback"),
         "обновление установки": ("upgrade",),
-        "продолжение": ("resume-authority-published",),
-        "восстановление установки": ("resume-authority-bootstrap", "resume-workloads"),
+        "продолжение": ("resume-authority-published", "resume-authority-bootstrap"),
+        "восстановление установки": ("resume-workloads",),
     },
     "tools/install/deploy-platform.sh": {
         "фазы поставки": ("defer-public-tls", "prepare-preflight", "preflight", "apply", "readback"),
         "обновление установки": ("upgrade",),
-        "продолжение": ("resume-authority-published",),
-        "восстановление установки": ("resume-authority-bootstrap", "resume-workloads"),
+        "продолжение": ("resume-authority-published", "resume-authority-bootstrap"),
+        "восстановление установки": ("resume-workloads",),
     },
     UPDATE: {
         "подпись выпуска": ("prepare",),
@@ -1322,8 +1322,8 @@ def report():
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Получение выпуска](image-only-upgrade-2067.md), выбор подписанного комплекта и "
-        "`upgrade` остаются операциями узла установки. Мастер вызывает `resume-authority-published`. "
-        "Отдельного выбора `resume-authority-bootstrap` и `resume-workloads` в нём нет.",
+        "`upgrade` остаются операциями узла установки. Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
+        "Для изменённого манифеста и `resume-workloads` требуется отдельное продолжение на узле установки.",
         "4. **Миграции и выпуск.** Вкладка «Политика RPC» поддерживает перечисленные ниже переходы. Для произвольной "
         "[смены версии полномочий](authority-rotation-1390.md), [активации актуальности](authority-freshness-1313.md), "
         "[ограниченных миграций](control-plane-immutable-migration-1855.md) и [отдельных выпусков компонентов](independent-releases.md) "

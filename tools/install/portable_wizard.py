@@ -29,7 +29,9 @@ FORMAT = "kodex.portable-wizard/v1"
 PREFLIGHT_FORMAT = "kodex.portable-wizard-preflight/v1"
 PORTABLE_FORMAT = "kodex.portable-install-profile/v1"
 RESUME_READY = "PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"
+INITIAL_RESUME_READY = "INITIAL_AUTHORITY_RESUME_PREFLIGHT_PASSED"
 RESUME_MODES = {"resume-plan", "resume"}
+INITIAL_RESUME_MODES = {"initial-resume-plan", "initial-resume"}
 PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "release_lock_sha256", "options"}
 RENDER_SIZE_LIMIT = 32 * 1024 * 1024
 KUBECONFIG_SIZE_LIMIT = 4 * 1024 * 1024
@@ -245,6 +247,8 @@ def render_options(config):
 
 def installation_command(config, mode, state, *, target, completion=None):
     native_mode = "resume-authority-published" if mode in RESUME_MODES else mode
+    if mode in INITIAL_RESUME_MODES:
+        native_mode = "resume-authority-bootstrap"
     cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", native_mode,
            "--render", config["render"], "--render-sha256", config["render_sha256"]]
     if mode != "plan":
@@ -256,11 +260,11 @@ def installation_command(config, mode, state, *, target, completion=None):
     if mode == "apply":
         cmd += ["--preimage-directory", str(preimage), "--expected-installation-namespace",
                 target["namespaceUID"] or "absent"]
-    if mode in RESUME_MODES:
+    if mode in RESUME_MODES | INITIAL_RESUME_MODES:
         require(completion is not None, "RESUME_COMPLETION_RECEIPT_REQUIRED")
-    if mode == "resume":
+    if mode in {"resume", "initial-resume"}:
         cmd += ["--preimage-directory", str(preimage)]
-    if mode == "resume-plan":
+    if mode in {"resume-plan", "initial-resume-plan"}:
         cmd += ["--resume-check-only"]
     if completion is not None:
         receipt, digest = completion
@@ -310,7 +314,8 @@ def invoke_installer(config, mode, state, *, target, completion=None):
         require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
         keywords = {"plan": "PLANNED", "preflight": "PREFLIGHT_PASSED",
-                    "preflight-install": "PREFLIGHT_PASSED", "resume-plan": RESUME_READY}
+                    "preflight-install": "PREFLIGHT_PASSED", "resume-plan": RESUME_READY,
+                    "initial-resume-plan": INITIAL_RESUME_READY}
         if (keyword := keywords.get(mode)) is not None:
             entries = []
             for line in log:
@@ -319,7 +324,7 @@ def invoke_installer(config, mode, state, *, target, completion=None):
                     if body.get("status") == keyword:
                         entries.append(body)
             require(len(entries) == 1, "INSTALLER_RECEIPT_REJECTED")
-            if mode != "resume-plan":
+            if mode not in {"resume-plan", "initial-resume-plan"}:
                 require(entries[0]["renderSHA256"] == config["render_sha256"], "INSTALLER_RECEIPT_REJECTED")
             return entries[0]
     return None
@@ -692,7 +697,7 @@ def initial_completion(config, state):
     return (path, digest), receipt
 
 
-def resume_installation(config, state, *, check_only=False):
+def resume_installation(config, state, *, check_only=False, initial=False):
     """Перед продолжением проверяет исходный план и пытается прочитать конечное состояние."""
     preflight_receipt = load_preflight(config, state)
     saved_target = preflight_receipt["target"]
@@ -719,11 +724,12 @@ def resume_installation(config, state, *, check_only=False):
         return result | {"status": "READ_BACK"}
     storage = check_storage(config, candidate["storage"])
     verify_storage_receipt(preflight_receipt["preflight"], storage)
+    mode = "initial-resume" if initial else "resume"
     if check_only:
-        proof = installer(config, "resume-plan", state, **options)
+        proof = installer(config, mode + "-plan", state, **options)
         return result | proof
     attempt = Path(tempfile.mkdtemp(prefix="resume-", dir=state))
-    installer(config, "resume", attempt, **options)
+    installer(config, mode, attempt, **options)
     # Штатный resume включает конечный readback с теми же render и completion pins.
     return result | {"status": "RESUMED_AND_READ_BACK", "attempt": attempt.name}
 
@@ -1053,6 +1059,8 @@ def failure_help(code):
         "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
         "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
         "RESUME_TARGET_MISMATCH": "Сверьте UID кластера, UID namespace, kubeconfig и CA с исходной попыткой.",
+        "INITIAL_RESUME_PLAN_FAILED": "Сверьте журнал. Нужны остановленный издатель, пустая история полномочий и завершённые миграции. Если права уже опубликованы, проверьте продолжение после публикации.",
+        "INITIAL_RESUME_FAILED": "Проверьте журнал попытки и состояние издателя. Сверьте результат перед продолжением.",
         "RESUME_PLAN_FAILED": "Откройте журнал проверки. Если рабочие компоненты уже запущены, сверьтесь с разделом о продолжении частично запущенного графа.",
         "RESUME_FAILED": "Откройте журнал попытки и повторите проверку результата перед продолжением.",
         "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
