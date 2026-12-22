@@ -95,7 +95,7 @@ func (repository *Repository) claimIntegrationInvocationCandidateTx(ctx context.
 		definition.ValidateInvocationApprovalPolicy(capability, item.approvalPolicy, item.boundedInput) != nil {
 		return nil, errs.ErrForbidden
 	}
-	accessUntil, accessErr := repository.requireAccessUntil(ctx, tx, initiatorScope, integrationInvocationActorPermission(definition), entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: item.connectionRef})
+	accessUntil, accessErr := repository.requireAccessUntil(ctx, tx, initiatorScope, assignedInvocationPermission(definition, capability.Key, item.credentialPolicy), entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: item.connectionRef})
 	if accessErr != nil {
 		if sshLane || item.resourceKind == "KUBERNETES_TARGET" || item.resourceKind == "SSH_TARGET" {
 			return nil, accessErr
