@@ -47,11 +47,9 @@ func authorizedCatalog[T any](ctx context.Context, repository *Repository, curre
 var queryCatalogSnapshotTime string
 
 // queryCatalogRunsCount embeds tenant/project, search, state and authority-project filtering plus
-// current SQL run visibility for the total. It counts matching runs rather than the filtered page
-// already returned to Go.
+// run visibility for the full count and the ordered, bounded IDs used by the same transaction.
 // queryCatalogRunsCount встраивает фильтры организации, проекта, поиска, состояния,
-// authority-project и текущей SQL-видимости запусков для total. Считает подходящие запуски, а не
-// уже возвращённую в Go страницу.
+// authority-project и видимости для полного счётчика и ключей страницы той же транзакции.
 //
 //go:embed sql/catalog_runs_count.sql
 var queryCatalogRunsCount string
@@ -114,13 +112,6 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 		if err := tx.QueryRow(ctx, queryCatalogSnapshotTime).Scan(&at); err != nil {
 			return nil, 0, "", errs.ErrUnavailable
 		}
-		total, err = count(ctx, tx)
-		if err != nil {
-			return nil, 0, "", err
-		}
-		if total < 0 || total > 1<<53-1 {
-			return nil, 0, "", errs.ErrUnavailable
-		}
 	}
 	for len(items) <= int(limit) {
 		batch, err := fetch(ctx, tx, cursor, limit+1)
@@ -180,6 +171,15 @@ func authorizedCatalogWithTotal[T any](ctx context.Context, repository *Reposito
 		}
 		if len(batch) < int(limit+1) {
 			break
+		}
+	}
+	if count != nil {
+		total, err = count(ctx, tx)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		if total < 0 || total > 1<<53-1 {
+			return nil, 0, "", errs.ErrUnavailable
 		}
 	}
 	next := ""

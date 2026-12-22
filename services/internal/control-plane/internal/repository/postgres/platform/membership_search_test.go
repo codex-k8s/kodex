@@ -38,27 +38,18 @@ func TestOrganizationCatalogSearchIncludesVisibleProjectName(t *testing.T) {
 	}
 }
 
-// TestRunCatalogSearchIncludesVisibleColumns checks both page and total SQL retain activity/result
-// summaries, initiator and target-name search expressions.
-// TestRunCatalogSearchIncludesVisibleColumns проверяет сохранение выражений поиска по сводкам
-// активности и результата, инициатору и имени цели в SQL страницы и общего количества.
+// TestRunCatalogSearchIncludesVisibleColumns keeps count and page selection behind the same permission predicate.
+// TestRunCatalogSearchIncludesVisibleColumns закрепляет общий фильтр прав для счётчика и ключей страницы.
 func TestRunCatalogSearchIncludesVisibleColumns(t *testing.T) {
-	statements := map[string]string{
-		"page":  queryQueriesListrunsSelectRunsOrganizationIdRefProjectId,
-		"total": queryCatalogRunsCount,
+	for _, expression := range []string{
+		"activitySummary", "r.result_summary", "sub.display_name", "COALESCE(a.name,w.name,sa.name,r.target_ref)",
+		"control_plane.catalog_resource_visible", "'run.view'", "FROM visible page", "LIMIT $9",
+	} {
+		if !strings.Contains(queryCatalogRunsCount, expression) {
+			t.Fatalf("run selection must include %q", expression)
+		}
 	}
-	for name, statement := range statements {
-		t.Run(name, func(t *testing.T) {
-			for _, visibleValue := range []string{
-				"activitySummary",
-				"r.result_summary",
-				"sub.display_name",
-				"COALESCE(a.name,w.name,sa.name,r.target_ref)",
-			} {
-				if !strings.Contains(statement, visibleValue) {
-					t.Fatalf("run catalog search must include visible value %q", visibleValue)
-				}
-			}
-		})
+	if !strings.Contains(queryQueriesListrunsSelectRunsOrganizationIdRefProjectId, "r.id=ANY(@visible_ids::text[]::uuid[])") {
+		t.Fatal("run details must only read visible page IDs")
 	}
 }

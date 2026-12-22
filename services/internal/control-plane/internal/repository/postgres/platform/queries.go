@@ -1231,22 +1231,29 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 	}
 	// Все строки одной страницы читаются в одной транзакции с неизменными полномочиями.
 	var page continuationPage
+	var total int64
 	return authorizedCatalogWithTotal(ctx, repository, scope, "RUN", filter,
 		func(ctx context.Context, tx pgx.Tx, cursor string, limit int32) ([]entity.Run, error) {
 			cursorAt, cursorRef, err := parseRunCatalogPosition(cursor)
 			if err != nil {
 				return nil, err
 			}
+			var visibleIDs []string
+			err = tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID,
+				filter.Query, filter.States, scope.authorityProjectID, cursorAt, cursorRef, limit).Scan(&total, &visibleIDs)
+			if err != nil || len(visibleIDs) > int(limit) {
+				return nil, errs.ErrUnavailable
+			}
+			if len(visibleIDs) == 0 {
+				return nil, nil
+			}
 			rows, err := tx.Query(ctx, queryQueriesListrunsSelectRunsOrganizationIdRefProjectId, pgx.StrictNamedArgs{
 				"organization_id":      scope.organizationID,
 				"project_ref":          filter.ProjectRef,
 				"role":                 scope.role,
 				"actor_id":             scope.actorID,
-				"query":                filter.Query,
+				"visible_ids":          visibleIDs,
 				"limit":                limit,
-				"cursor_at":            cursorAt,
-				"cursor_ref":           cursorRef,
-				"states":               filter.States,
 				"authority_project_id": scope.authorityProjectID,
 			})
 			if err != nil {
@@ -1294,12 +1301,7 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 			}
 			item.NextActions = runActions(item.State, allowed("run.cancel") || allowed("run.cancel.own"), false)
 			return repository.projectContinuationAction(ctx, tx, scope, item, &page)
-		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
-			var total int64
-			err := tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID, filter.Query, filter.States, scope.authorityProjectID).Scan(&total)
-			if err != nil {
-				return 0, errs.ErrUnavailable
-			}
+		}, func(context.Context, pgx.Tx) (int64, error) {
 			return total, nil
 		}, runCatalogPosition)
 }
