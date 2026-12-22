@@ -174,6 +174,9 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
+	if err := internalobservability.RegisterWebSockets(metrics.Register, realtime.OpenConnections); err != nil {
+		return err
+	}
 	if err := errors.Join(
 		realtime.Check(startup),
 		revocations.Check(startup),

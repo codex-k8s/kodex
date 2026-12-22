@@ -1,6 +1,7 @@
 package observability
 
 import (
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,5 +140,32 @@ func TestOwnerMetricsClosedValues(t *testing.T) {
 	}
 	if actual := normalizeStatus(202); actual != "202" {
 		t.Fatalf("accepted status label = %q", actual)
+	}
+}
+
+// TestWebSocketGaugeReadsRegistry checks each scrape, including both empty states and the fixed label.
+// TestWebSocketGaugeReadsRegistry проверяет каждый сбор, включая оба пустых состояния и фиксированную метку.
+func TestWebSocketGaugeReadsRegistry(t *testing.T) {
+	t.Parallel()
+	registry := prometheus.NewRegistry()
+	var current atomic.Int64
+	register := func(collectors ...prometheus.Collector) error {
+		return registry.Register(collectors[0])
+	}
+	if err := RegisterWebSockets(register, func() int { return int(current.Load()) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int64{0, 3, 1, 0} {
+		current.Store(n)
+		families, err := registry.Gather()
+		if err != nil || len(families) != 1 || len(families[0].Metric) != 1 ||
+			families[0].GetName() != "kodex_control_api_gateway_websocket_connections" {
+			t.Fatalf("unexpected socket metrics: %v %v", families, err)
+		}
+		sample := families[0].Metric[0]
+		if sample.Gauge == nil || sample.Gauge.GetValue() != float64(n) || len(sample.Label) != 1 ||
+			sample.Label[0].GetName() != "state" || sample.Label[0].GetValue() != "open" {
+			t.Fatalf("unexpected socket sample: %v", sample)
+		}
 	}
 }

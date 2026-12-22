@@ -134,6 +134,21 @@ func (server *Server) Shutdown(ctx context.Context) error {
 	}
 }
 
+// OpenConnections counts upgraded transports still owned by the server, excluding pending tickets and shutdown handshakes.
+// OpenConnections считает переданные серверу соединения, исключая ожидание билета и начатые сервером закрытия.
+func (server *Server) OpenConnections() int {
+	owners := &server.sockets
+	owners.mu.Lock()
+	defer owners.mu.Unlock()
+	count := 0
+	for owner := range owners.active {
+		if owner.connection != nil && owner.closing == nil {
+			count++
+		}
+	}
+	return count
+}
+
 // Joined proves that admission is closed and every socket owner has finished, even after a timed-out wait.
 // Joined подтверждает закрытый допуск и завершение всех владельцев сокетов, в том числе после истечения срока ожидания.
 func (server *Server) Joined() bool {

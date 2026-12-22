@@ -15,7 +15,6 @@ import (
 type Metrics struct {
 	httpRequests *prometheus.CounterVec
 	httpDuration *prometheus.HistogramVec
-	websockets   *prometheus.GaugeVec
 	snapshots    *prometheus.CounterVec
 }
 
@@ -86,16 +85,12 @@ func New(register func(...prometheus.Collector) error) (*Metrics, error) {
 			Namespace: "kodex", Subsystem: "control_api_gateway", Name: "http_request_duration_seconds",
 			Help: "Duration of completed control API HTTP requests in seconds.", Buckets: prometheus.DefBuckets,
 		}, []string{"route"}),
-		websockets: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Namespace: "kodex", Subsystem: "control_api_gateway", Name: "websocket_connections",
-			Help: "Current bounded control API WebSocket connections.",
-		}, []string{"state"}),
 		snapshots: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "kodex", Subsystem: "control_api_gateway", Name: "websocket_snapshots_total",
 			Help: "Total number of control API WebSocket snapshot outcomes.",
 		}, []string{"channel", "outcome"}),
 	}
-	if err := register(metrics.httpRequests, metrics.httpDuration, metrics.websockets, metrics.snapshots); err != nil {
+	if err := register(metrics.httpRequests, metrics.httpDuration, metrics.snapshots); err != nil {
 		return nil, err
 	}
 	return metrics, nil
@@ -110,13 +105,16 @@ func (metrics *Metrics) ObserveHTTP(route string, status int, started time.Time)
 	metrics.httpDuration.WithLabelValues(normalizeRoute(route)).Observe(time.Since(started).Seconds())
 }
 
-// SetWebSockets removes previous gauge children before publishing the current
-// open-connection count under the sole permitted state label.
-// SetWebSockets удаляет прежние дочерние серии gauge и публикует текущее
-// число открытых соединений с единственной разрешённой меткой состояния.
-func (metrics *Metrics) SetWebSockets(current int) {
-	metrics.websockets.Reset()
-	metrics.websockets.WithLabelValues("open").Set(float64(current))
+// RegisterWebSockets observes the current value at scrape time, including zero after the last disconnect.
+// The supplied read must be concurrency-safe and exclude pending HTTP admissions.
+// RegisterWebSockets считывает число соединений при сборе метрик, включая ноль после последнего отключения.
+// Чтение должно быть потокобезопасным и исключать ожидающие допуска HTTP-запросы.
+func RegisterWebSockets(register func(...prometheus.Collector) error, current func() int) error {
+	return register(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Namespace: "kodex", Subsystem: "control_api_gateway", Name: "websocket_connections",
+		Help:        "Current bounded control API WebSocket connections.",
+		ConstLabels: prometheus.Labels{"state": "open"},
+	}, func() float64 { return float64(current()) }))
 }
 
 // ObserveSnapshot counts a WebSocket snapshot result only after mapping its

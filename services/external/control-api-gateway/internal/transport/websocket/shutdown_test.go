@@ -126,6 +126,9 @@ func TestSocketShutdownWaitsForBootstrap(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("initial read did not start")
 	}
+	if got := mux.server.OpenConnections(); got != 1 {
+		t.Fatalf("open sockets before restart: %d", got)
+	}
 	shutdown := make(chan error, 1)
 	go func() { shutdown <- mux.server.Shutdown(ctx) }()
 	expectRestartFrame(t, ctx, conn)
@@ -136,6 +139,9 @@ func TestSocketShutdownWaitsForBootstrap(t *testing.T) {
 	}
 	if mux.server.Joined() {
 		t.Fatal("blocked bootstrap reported as joined")
+	}
+	if got := mux.server.OpenConnections(); got != 0 {
+		t.Fatalf("closing sockets still counted as open: %d", got)
 	}
 	limited, stop := context.WithCancel(ctx)
 	stop()
