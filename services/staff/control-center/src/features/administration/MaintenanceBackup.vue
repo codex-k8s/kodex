@@ -9,7 +9,6 @@ import { formatFileSize } from "@/shared/lib/file-size";
 const props = defineProps<{
   value: InstallationBackupStatus;
   busy: boolean;
-  readOnly?: boolean;
   open: boolean;
 }>();
 const emit = defineEmits<{
@@ -90,10 +89,10 @@ function toggle(event: Event) {
         {{ formatFileSize(value.archiveBytes, locale) }} · SHA-256
         <code>{{ value.archiveSha256 }}</code>
       </p>
-      <p v-if="!readOnly && !online && requestable" role="status">
+      <p v-if="!online && requestable" role="status">
         {{ t(prefix + "offline") }}
       </p>
-      <template v-else-if="!readOnly && requestable">
+      <template v-else-if="requestable">
         <button
           v-if="
             rehearsal &&

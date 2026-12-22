@@ -1283,6 +1283,8 @@ test("обслуживание через отдельный сервис про
   let allowed = true;
   let writes = 0;
   let reads = 0;
+  let completed = false;
+  const archive = "a".repeat(64);
   await page.route("**/maintenance/v1/check", (route) =>
     route.fulfill({
       contentType: "text/plain",
@@ -1318,9 +1320,19 @@ test("обслуживание через отдельный сервис про
           backup: allowed
             ? {
                 version: 1 + writes,
-                step: writes ? "CREATING" : "READY",
+                step: completed ? "SUCCEEDED" : writes ? "CREATING" : "READY",
+                archiveSha256: completed ? archive : undefined,
+                archiveBytes: completed ? 93123 : undefined,
+                rehearsalUntil: completed
+                  ? new Date(Date.now() + 120000).toISOString()
+                  : undefined,
                 targetSha256,
-                action: writes ? "CREATE_AND_TEST" : undefined,
+                action:
+                  writes === 2
+                    ? "TEST_LATEST"
+                    : writes
+                      ? "CREATE_AND_TEST"
+                      : undefined,
                 offeredUntil: new Date(Date.now() + 120000).toISOString(),
                 updatedAt: now,
               }
@@ -1334,7 +1346,13 @@ test("обслуживание через отдельный сервис про
     expect(new URL(route.request().url()).pathname).toBe(
       "/maintenance/api/v1/administration/backups",
     );
-    expect(route.request().headers()["if-match"]).toBe('"1"');
+    expect(route.request().headers()["if-match"]).toBe(
+      '"' + String(writes) + '"',
+    );
+    expect(route.request().postDataJSON()).toEqual({
+      action: writes === 1 ? "CREATE_AND_TEST" : "TEST_LATEST",
+      targetSha256,
+    });
     expect(route.request().headers()["x-csrf-token"]).toBeTruthy();
     expect(route.request().headers()["idempotency-key"]).toBeTruthy();
     return route.abort("connectionreset");
@@ -1374,7 +1392,7 @@ test("обслуживание через отдельный сервис про
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   const recovery = page.locator(".auth-gate .recovery");
-  await expect(recovery).toContainText("только просмотр");
+  await expect(recovery).toHaveAccessibleName("Сервис обслуживания");
   await expect(recovery).toContainText("Создаём архив");
   await expect(recovery.locator("button, input")).toHaveCount(0);
   await expect(panel).toHaveCount(0);
@@ -1383,15 +1401,36 @@ test("обслуживание через отдельный сервис про
   ).toBeLessThanOrEqual(390);
   await page.clock.fastForward(7000);
   await expect(recovery).toContainText("Создаём архив");
-  relayStatus = 403;
+  completed = true;
   await page.clock.fastForward(5000);
+  const retry = recovery.getByRole("button", {
+    name: "Проверить сохранённую копию",
+  });
+  await retry.click();
+  await expect(dialog).toContainText(archive);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toBe(1);
+  await retry.click();
+  await dialog
+    .getByRole("button", { name: "Проверить сохранённую копию" })
+    .click();
+  await expect(recovery).toContainText("Проверка сохранённой копии");
+  await expect(recovery).not.toContainText("Заявка не подтверждена");
+  expect(writes).toBe(2);
+  await retry.click();
+  await expect(dialog).toContainText(archive);
+  relayStatus = 403;
+  await page.clock.fastForward(11000);
+  await expect(dialog).toHaveCount(0);
   await expect(recovery).toHaveCount(0);
   await expect
     .poll(() =>
       page.evaluate(() => sessionStorage.getItem("kodex.maintenance.check")),
     )
     .toBeNull();
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
+  completed = false;
   bootOffline = false;
   relayStatus = 200;
   primary = 200;
@@ -1411,5 +1450,5 @@ test("обслуживание через отдельный сервис про
   await refresh.click();
   await expect(transfer).toHaveCount(0);
   expect(reads).toBe(before);
-  expect(writes).toBe(1);
+  expect(writes).toBe(2);
 });

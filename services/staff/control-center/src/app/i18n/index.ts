@@ -1384,7 +1384,9 @@ const ru = {
     checking: "Проверяем защищённую сессию…",
     sessionUnavailable:
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
-    maintenanceReadOnly: "Сервис обслуживания · только просмотр",
+    maintenanceService: "Сервис обслуживания",
+    maintenanceUnconfirmed:
+      "Заявка не подтверждена. Сверьте состояние копии перед новой отправкой.",
     waitingTitle: "Восстанавливаем связь с Kodex",
     waitingForAdministration:
       "Каждые 15 секунд проверяем связь с основным сервером. После восстановления откроем панель без повторной отправки команд.",
@@ -7923,7 +7925,9 @@ const en = {
     checking: "Checking secure session…",
     sessionUnavailable:
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
-    maintenanceReadOnly: "Maintenance service · read only",
+    maintenanceService: "Maintenance service",
+    maintenanceUnconfirmed:
+      "Request not confirmed. Check the backup status before submitting again.",
     waitingTitle: "Reconnecting to Kodex",
     waitingForAdministration:
       "We check the main server every 15 seconds. Administration will reopen when the connection is restored. Commands will not be resubmitted.",

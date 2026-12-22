@@ -3,6 +3,7 @@ import { Copy } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
+import { backupPlan } from "./backup-plan";
 import MaintenanceBackup from "./MaintenanceBackup.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 import MaintenanceChannel from "./MaintenanceChannel.vue";
@@ -17,6 +18,7 @@ import {
   rememberMaintenanceLink,
   verifyMaintenanceLink,
 } from "@/shared/api/maintenance-link";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { AppProblem, asProblem } from "@/shared/api/problem";
 import { requestConfirmation } from "@/shared/ui/confirmation";
@@ -213,6 +215,7 @@ async function refresh(target?: "primary" | "service") {
   scheduled = false;
   refreshRequested = false;
   refreshing.value = true;
+  const lifetime = ownerRequestSignal();
   try {
     const actual = await observe(target);
     if (target || relay.value) handover.value = false;
@@ -240,6 +243,8 @@ async function refresh(target?: "primary" | "service") {
     uncertain.value = false;
     return actual;
   } catch (error) {
+    // Прерывание чтения при перезагрузке не отзывает отметку той же вкладки.
+    if (lifetime.aborted) return;
     if (target === "service" || relay.value === "manual") {
       relay.value = undefined;
       handover.value = true;
@@ -294,58 +299,18 @@ async function createBackup(
   if (actionBlocked()) return;
   const previous = props.state.backup;
   if (!previous) return;
-  const { version, targetSha256, archiveSha256, archiveBytes } = previous;
-  const trial = action === "TEST_LATEST";
-  const prefix = "administration.maintenance.backup.";
-  function matches(value?: MaintenanceState) {
-    const offer = value?.backup;
-    return (
-      !!offer &&
-      offer.version === version &&
-      offer.targetSha256 === targetSha256 &&
-      (!trial ||
-        ((offer.step === "SUCCEEDED" ||
-          (offer.step === "FAILED" && offer.action === "TEST_LATEST")) &&
-          Date.parse(offer.rehearsalUntil ?? "") > Date.now() &&
-          /^[a-f0-9]{64}$/.test(archiveSha256 ?? "") &&
-          offer.archiveSha256 === archiveSha256 &&
-          Number.isSafeInteger(archiveBytes) &&
-          (archiveBytes ?? 0) > 5 &&
-          offer.archiveBytes === archiveBytes)) &&
-      Number.isSafeInteger(version) &&
-      version > 0 &&
-      /^[a-f0-9]{64}$/.test(targetSha256) &&
-      ["READY", "SUCCEEDED", "FAILED"].includes(offer.step) &&
-      Date.parse(offer.offeredUntil) > Date.now()
-    );
-  }
+  const { matches, confirmation, version, targetSha256 } = backupPlan(
+    previous,
+    action,
+    t,
+  );
   const preview = await refresh();
   if (!preview || actionBlocked()) return;
   if (!matches(preview)) return showBackupConflict();
   const selected = relay.value;
   const confirmedWindow = preview.version;
   confirming.value = true;
-  const agreed = await requestConfirmation({
-    title: t(prefix + action),
-    confirmLabel: t(prefix + action),
-    message:
-      (previous.step === "FAILED" && previous.problem === "RECEIPT_REQUIRED"
-        ? t(
-            prefix +
-              (previous.action === "TEST_LATEST"
-                ? "expiredTrial"
-                : "expiredCheck"),
-          ) + " "
-        : "") +
-      (trial
-        ? t(prefix + "confirmTrial", {
-            digest: archiveSha256,
-            bytes: archiveBytes,
-          })
-        : t(prefix + "confirm", { target: targetSha256 })) +
-      " " +
-      t(prefix + (action !== "CREATE" ? "testImpact" : "skipImpact")),
-  });
+  const agreed = await requestConfirmation(confirmation);
   confirming.value = false;
   if (!agreed || actionBlocked()) return;
   if (

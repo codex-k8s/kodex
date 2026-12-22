@@ -1,97 +1,204 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from "vue";
+import { onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { usePlatformStore } from "@/features/platform/store";
 import { getAdministration } from "@/shared/api/generated/openapi/sdk.gen";
-import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
+import type {
+  MaintenanceState,
+  RequestInstallationBackupRequest,
+} from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import {
   maintenanceRoute,
   recentMaintenanceLink,
   rememberMaintenanceLink,
+  verifyMaintenanceLink,
 } from "@/shared/api/maintenance-link";
+import { asProblem } from "@/shared/api/problem";
+import {
+  requestConfirmation,
+  resolveConfirmation,
+} from "@/shared/ui/confirmation";
+import { backupPlan } from "./backup-plan";
 import MaintenanceBackup from "./MaintenanceBackup.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 
 const props = defineProps<{ expected: string; verifiedAt: Date }>();
 const { t } = useI18n();
-const snapshot = shallowRef<Pick<MaintenanceState, "services" | "backup">>();
+const platform = usePlatformStore();
+const snapshot = shallowRef<MaintenanceState>();
 const observed = ref<Date>();
 const servicesOpen = ref(false);
 const backupOpen = ref(true);
+const busy = ref(false);
+const notice = ref<string>();
+const scope = ownerRequestSignal();
+let read: AbortController | undefined;
+let expiry: number;
+let confirming = false;
+let disposed = false;
 
-// У окна нет прав. Каждая сверка требует отдельного ответа шлюза с действующей
-// сессией. До восстановления входа не заполняем store и не создаём команды.
+function clear() {
+  read?.abort();
+  window.clearTimeout(expiry);
+  snapshot.value = undefined;
+  if (confirming) resolveConfirmation(false);
+}
+
+scope.addEventListener("abort", clear, { once: true });
+onBeforeUnmount(() => {
+  disposed = true;
+  scope.removeEventListener("abort", clear);
+  clear();
+});
+
+// Отметка вкладки не выдаёт полномочий. Читаем состояние без заполнения
+// основного приложения, для каждой команды повторяем обе проверки.
+async function observe(probe = false) {
+  const expected = props.expected;
+  if (disposed || scope.aborted || recentMaintenanceLink() !== expected) {
+    clear();
+    return;
+  }
+  read?.abort();
+  const controller = new AbortController();
+  read = controller;
+  const signal = AbortSignal.any([
+    scope,
+    controller.signal,
+    AbortSignal.timeout(6000),
+  ]);
+  try {
+    if (probe && !(await verifyMaintenanceLink(expected, signal))) {
+      if (!controller.signal.aborted) clear();
+      return;
+    }
+    const { data, response } = await getAdministration({
+      ...maintenanceRoute(true),
+      signal,
+      cache: "no-store",
+    });
+    if (controller.signal.aborted) return;
+    const state = data?.maintenance;
+    if (
+      signal.aborted ||
+      response?.status !== 200 ||
+      !state?.enabled ||
+      state.channelState !== "PROBE_REQUIRED" ||
+      state.channelFingerprint !== expected ||
+      !Number.isSafeInteger(state.version) ||
+      state.version <= 0 ||
+      recentMaintenanceLink() !== expected
+    ) {
+      if (
+        [200, 401, 403].includes(response?.status ?? 0) &&
+        recentMaintenanceLink() === expected
+      )
+        rememberMaintenanceLink();
+      clear();
+      return;
+    }
+    window.clearTimeout(expiry);
+    expiry = window.setTimeout(clear, 18000);
+    observed.value = new Date();
+    snapshot.value = state;
+    return state;
+  } catch {
+    if (!controller.signal.aborted) clear();
+  }
+}
+
 watch(
   [() => props.expected, () => props.verifiedAt],
-  async ([expected, verifiedAt], previous, cleanup) => {
-    if (previous[0] !== expected) snapshot.value = undefined;
-    const controller = new AbortController();
-    const invalidate = () => {
-      controller.abort();
-      snapshot.value = undefined;
-    };
-    const timer = window.setTimeout(invalidate, 18000);
-    const scope = ownerRequestSignal();
-    scope.addEventListener("abort", invalidate, { once: true });
-    cleanup(() => {
-      controller.abort();
-      window.clearTimeout(timer);
-      scope.removeEventListener("abort", invalidate);
-    });
-    const signal = AbortSignal.any([
-      controller.signal,
-      AbortSignal.timeout(6000),
-    ]);
-    try {
-      if (scope.aborted || recentMaintenanceLink() !== expected)
-        return invalidate();
-      const { data, response } = await getAdministration({
-        ...maintenanceRoute(true),
-        signal,
-        cache: "no-store",
-      });
-      if (controller.signal.aborted) return;
-      if (signal.aborted) return invalidate();
-      const state = data?.maintenance;
-      if (
-        response?.status !== 200 ||
-        !state?.enabled ||
-        state.channelState !== "PROBE_REQUIRED" ||
-        state.channelFingerprint !== expected ||
-        !Number.isSafeInteger(state.version) ||
-        state.version <= 0 ||
-        recentMaintenanceLink() !== expected
-      ) {
-        if (
-          [200, 401, 403].includes(response?.status ?? 0) &&
-          recentMaintenanceLink() === expected
-        )
-          rememberMaintenanceLink();
-        return invalidate();
-      }
-      snapshot.value = { services: state.services, backup: state.backup };
-      observed.value = verifiedAt;
-    } catch {
-      if (!controller.signal.aborted) invalidate();
-    }
+  ([expected], previous) => {
+    if (previous[0] !== expected) clear();
+    if (!busy.value || confirming) void observe();
   },
   { immediate: true },
 );
+
+async function createBackup(
+  action: RequestInstallationBackupRequest["action"],
+) {
+  const original = snapshot.value;
+  if (busy.value || !original?.backup) return;
+  const plan = backupPlan(original.backup, action, t);
+  function matches(current?: MaintenanceState) {
+    return (
+      current?.version === original?.version &&
+      current?.channelFingerprint === original?.channelFingerprint &&
+      plan.matches(current)
+    );
+  }
+  busy.value = true;
+  notice.value = undefined;
+  const changed = "administration.maintenance.backup.changed";
+  try {
+    if (!matches(await observe(true))) {
+      notice.value = changed;
+      return;
+    }
+    confirming = true;
+    const stop = watch(
+      snapshot,
+      (current) => {
+        if (!matches(current)) {
+          notice.value = changed;
+          resolveConfirmation(false);
+        }
+      },
+      { flush: "sync" },
+    );
+    const agreed = await requestConfirmation(plan.confirmation);
+    stop();
+    confirming = false;
+    if (!agreed) return;
+    if (!matches(await observe(true)) || !matches(snapshot.value)) {
+      notice.value = changed;
+      return;
+    }
+    try {
+      await platform.requestBackup(
+        { action, targetSha256: plan.targetSha256 },
+        plan.version,
+        true,
+      );
+    } catch (error) {
+      if ([401, 403].includes(asProblem(error).status)) {
+        rememberMaintenanceLink();
+        clear();
+        return;
+      }
+    }
+    // Потеря ответа не означает отказа. Даже при 202 читаем сохранённое состояние.
+    const current = (await observe(true))?.backup;
+    if (
+      !current ||
+      current.version <= plan.version ||
+      current.action !== action ||
+      current.targetSha256 !== plan.targetSha256
+    )
+      notice.value = "auth.maintenanceUnconfirmed";
+  } finally {
+    busy.value = false;
+  }
+}
 </script>
 
 <template>
   <section
     v-if="snapshot?.services?.length || snapshot?.backup"
     class="recovery"
+    :aria-label="t('auth.maintenanceService')"
   >
-    <strong>{{ t("auth.maintenanceReadOnly") }}</strong>
+    <p v-if="notice && snapshot.backup" role="alert">{{ t(notice) }}</p>
     <MaintenanceBackup
       v-if="snapshot.backup"
       :value="snapshot.backup"
       :open="backupOpen"
-      busy
-      read-only
+      :busy="busy"
       @observe="backupOpen = $event"
+      @request="createBackup"
     />
     <MaintenanceServices
       v-if="snapshot.services?.length"
