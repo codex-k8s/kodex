@@ -15,6 +15,7 @@ import type {
   RequestInstallationBackupRequest,
 } from "@/shared/api/generated/openapi/types.gen";
 import {
+  preferMaintenanceService,
   recentMaintenanceLink,
   rememberMaintenanceLink,
   verifyMaintenanceLink,
@@ -195,11 +196,13 @@ async function throughService() {
 async function observe(target?: "primary" | "service") {
   if (target === "service" || (!target && relay.value === "manual")) {
     const actual = await throughService();
+    if (mounted) preferMaintenanceService(actual.channelFingerprint);
     relay.value = "manual";
     return actual;
   }
   try {
     const actual = await platform.refreshMaintenance();
+    if (mounted) preferMaintenanceService();
     relay.value = undefined;
     return actual;
   } catch (error) {

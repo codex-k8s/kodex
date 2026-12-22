@@ -4,6 +4,12 @@ import { watch } from "vue";
 import type { BootstrapState } from "@/shared/api/generated/openapi/types.gen";
 import type { OwnerSessionMetadata } from "@/shared/api/generated/openapi/types.gen";
 
+import {
+  rememberMaintenanceLink,
+  preferMaintenanceService,
+  prefersMaintenanceService,
+} from "@/shared/api/maintenance-link";
+
 const api = vi.hoisted(() => ({
   beginOwnerAuthorization: vi.fn(),
   completeOwnerAuthorization: vi.fn(),
@@ -175,6 +181,47 @@ afterEach(() => {
 });
 
 describe("BFF session lifecycle", () => {
+  test("при возврате на отдельный канал приложение ждёт проверенной пары ответов", async () => {
+    const session = useSessionStore();
+    const proof = "a".repeat(64);
+    rememberMaintenanceLink(proof);
+    preferMaintenanceService(proof);
+    await session.probe("resume-service");
+    expect(session.phase).toBe("maintenance");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+    expect(api.getBootstrapState).not.toHaveBeenCalled();
+    expect(api.getOwnerSession).not.toHaveBeenCalled();
+    api.getBootstrapState.mockRejectedValueOnce({
+      status: 502,
+      kind: "unavailable",
+      retryable: true,
+    });
+    await session.probe("maintenance");
+    expect(session.phase).toBe("error");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+    expect(prefersMaintenanceService()).toBe(true);
+    await session.probe("maintenance");
+    expect(session.phase).toBe("authenticated");
+    expect(prefersMaintenanceService()).toBe(false);
+  });
+
+  test.each(["другое окно", "истечение", "без переключения"])(
+    "проверка связи не подменяет вход — %s",
+    async (scenario) => {
+      const session = useSessionStore();
+      const proof = "a".repeat(64);
+      rememberMaintenanceLink(proof);
+      if (scenario !== "без переключения") preferMaintenanceService(proof);
+      if (scenario === "другое окно") rememberMaintenanceLink("b".repeat(64));
+      if (scenario === "истечение") vi.setSystemTime(Date.now() + 600000);
+      await session.probe("resume-service");
+      expect(api.getBootstrapState).toHaveBeenCalledOnce();
+      expect(api.getOwnerSession).toHaveBeenCalledOnce();
+      expect(session.phase).toBe("authenticated");
+      expect(prefersMaintenanceService()).toBe(false);
+    },
+  );
+
   test("материализует проверенный bootstrap до authenticated", async () => {
     const session = useSessionStore();
     const observed: Array<string | undefined> = [];

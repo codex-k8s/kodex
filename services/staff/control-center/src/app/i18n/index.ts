@@ -1385,6 +1385,8 @@ const ru = {
     sessionUnavailable:
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
     maintenanceService: "Сервис обслуживания",
+    maintenanceNoAccess:
+      "Не удалось подтвердить доступ к операциям. Для проверки сеанса вернитесь на основной канал. Повторно отправлять команды не нужно.",
     maintenanceUnconfirmed:
       "Заявка не подтверждена. Сверьте состояние копии перед новой отправкой.",
     waitingTitle: "Восстанавливаем связь с Kodex",
@@ -5358,6 +5360,10 @@ const ru = {
         checking: "Проверяем связь с сервисом для текущего обслуживания.",
         verified:
           "Связь подтверждена. Сервис проверяет доступность отдельного канала.",
+        restored:
+          "Сервис обслуживания отвечает. Доступ к операциям проверяется отдельно.",
+        unconfirmed:
+          "Связь с сервисом пока не подтверждена. Проверка продолжится автоматически.",
         separate: "Сервис отвечает. Основной API недоступен.",
         failed:
           "Связь с сервисом не подтверждена. Сохраните доступ к основному API. Проверка повторится автоматически.",
@@ -7956,6 +7962,8 @@ const en = {
     sessionUnavailable:
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
     maintenanceService: "Maintenance service",
+    maintenanceNoAccess:
+      "Could not verify access to operations. Return to the main connection to check your session. Do not resubmit commands.",
     maintenanceUnconfirmed:
       "Request not confirmed. Check the backup status before submitting again.",
     waitingTitle: "Reconnecting to Kodex",
@@ -11745,6 +11753,10 @@ const en = {
         checking: "Checking service connectivity for this maintenance window.",
         verified:
           "Connection verified. The service monitors the separate channel.",
+        restored:
+          "The maintenance service is responding. Access to operations is checked separately.",
+        unconfirmed:
+          "The maintenance connection has not been confirmed. Checks will continue automatically.",
         separate: "The service is responding. The main API is unavailable.",
         failed:
           "Could not verify the connection. Keep the main API available. The check will retry automatically.",

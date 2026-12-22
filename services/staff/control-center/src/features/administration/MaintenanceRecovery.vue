@@ -34,6 +34,7 @@ const servicesOpen = ref(false);
 const backupOpen = ref(true);
 const busy = ref(false);
 const notice = ref<string>();
+const unavailable = ref(false);
 const scope = ownerRequestSignal();
 let read: AbortController | undefined;
 let expiry: number;
@@ -44,6 +45,7 @@ function clear() {
   read?.abort();
   window.clearTimeout(expiry);
   snapshot.value = undefined;
+  unavailable.value = true;
   if (confirming) resolveConfirmation(false);
 }
 
@@ -103,6 +105,7 @@ async function observe(probe = false) {
     window.clearTimeout(expiry);
     expiry = window.setTimeout(clear, 18000);
     observed.value = new Date();
+    unavailable.value = false;
     snapshot.value = state;
     return state;
   } catch {
@@ -113,7 +116,10 @@ async function observe(probe = false) {
 watch(
   [() => props.expected, () => props.verifiedAt],
   ([expected], previous) => {
-    if (previous[0] !== expected) clear();
+    if (previous[0] !== expected) {
+      clear();
+      unavailable.value = false;
+    }
     if (!busy.value || confirming) void observe();
   },
   { immediate: true },
@@ -219,9 +225,20 @@ async function createBackup(
       />
     </MaintenanceServices>
   </section>
+  <p v-else-if="unavailable" class="recovery-notice" role="status">
+    {{ t("auth.maintenanceNoAccess") }}
+  </p>
+  <p v-else-if="!snapshot" class="recovery-notice" role="status">
+    {{ t("auth.checking") }}
+  </p>
 </template>
 
 <style scoped>
+.recovery-notice {
+  width: 100%;
+  margin: 0;
+  color: var(--muted);
+}
 .recovery {
   display: grid;
   gap: 12px;

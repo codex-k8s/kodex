@@ -2,13 +2,17 @@ import { documentFetch } from "./document-lifetime";
 
 // Только открытый отпечаток проверочного файла для той же вкладки. Не подтверждает полномочия.
 const key = "kodex.maintenance.check";
+const preferredKey = "kodex.maintenance.preferred";
 const lifetime = 10 * 60 * 1000;
 
 export function rememberMaintenanceLink(proof?: string): void {
   try {
     if (proof && /^[a-f0-9]{64}$/.test(proof))
       window.sessionStorage.setItem(key, String(Date.now()) + "." + proof);
-    else window.sessionStorage.removeItem(key);
+    else {
+      window.sessionStorage.removeItem(key);
+      window.sessionStorage.removeItem(preferredKey);
+    }
   } catch {
     // Вкладка без хранилища продолжает текущую проверку до перезагрузки.
   }
@@ -23,6 +27,27 @@ export function recentMaintenanceLink(): string | undefined {
     if (saved) rememberMaintenanceLink();
   } catch {
     return;
+  }
+}
+
+// Предпочтение маршрута относится только к окну, в которое пользователь
+// перешёл после проверки прав. Само по себе оно не открывает приложение.
+export function preferMaintenanceService(proof?: string): void {
+  try {
+    if (proof && proof === recentMaintenanceLink())
+      window.sessionStorage.setItem(preferredKey, proof);
+    else window.sessionStorage.removeItem(preferredKey);
+  } catch {
+    // Без хранилища при перезагрузке сработает обычная проверка сеанса.
+  }
+}
+
+export function prefersMaintenanceService(): boolean {
+  const proof = recentMaintenanceLink();
+  try {
+    return !!proof && window.sessionStorage.getItem(preferredKey) === proof;
+  } catch {
+    return false;
   }
 }
 

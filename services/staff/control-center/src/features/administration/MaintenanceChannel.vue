@@ -13,6 +13,7 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 const props = defineProps<{
   state?: MaintenanceState;
   disconnected: boolean;
+  resuming?: boolean;
   routing?: boolean;
   automatic?: boolean;
   busy?: boolean;
@@ -40,6 +41,8 @@ const proof = computed(() => {
 const status = computed(() => {
   if (!props.state) {
     if (check.value === "verified") return "separate";
+    if (props.resuming)
+      return check.value === "failed" ? "unconfirmed" : "checking";
     // Во время ручной проверки держим кнопку в DOM для фокуса клавиатуры.
     if (check.value === "checking" && verifiedAt.value) return "checking";
     return;
@@ -133,10 +136,11 @@ watch(
 <template>
   <div v-if="status" class="channel">
     <StatusBadge
+      v-if="!resuming"
       :state="
         status === 'verified' || status === 'separate'
           ? 'ACTIVE'
-          : status === 'failed' || status === 'lost'
+          : status === 'failed' || status === 'lost' || status === 'unconfirmed'
             ? 'UNKNOWN'
             : 'PENDING'
       "
@@ -150,7 +154,12 @@ watch(
       :label="t('administration.maintenance.channel')"
     />
     <span role="status">
-      {{ t("administration.maintenance.link." + status) }}
+      {{
+        t(
+          "administration.maintenance.link." +
+            (resuming && status === "separate" ? "restored" : status),
+        )
+      }}
       <time
         v-if="(status === 'verified' || status === 'separate') && verifiedAt"
         :datetime="verifiedAt.toISOString()"

@@ -1,4 +1,8 @@
-import { rememberMaintenanceLink } from "@/shared/api/maintenance-link";
+import {
+  preferMaintenanceService,
+  prefersMaintenanceService,
+  rememberMaintenanceLink,
+} from "@/shared/api/maintenance-link";
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import { clearProviderLifecycleAttempts } from "@/features/providers/lifecycle-attempt";
@@ -80,6 +84,7 @@ import {
 
 export type SessionPhase =
   | "checking"
+  | "maintenance"
   | "authenticated"
   | "unauthenticated"
   | "access-pending"
@@ -391,11 +396,26 @@ export const useSessionStore = defineStore("session", () => {
     phase.value = "unauthenticated";
   }
 
-  async function probe(mode?: "maintenance"): Promise<void> {
+  async function probe(mode?: "maintenance" | "resume-service"): Promise<void> {
+    // До ответа защищённого маршрута доступна только проверка соединения.
+    // Возврат в основное приложение требует штатной пары bootstrap и session.
+    if (
+      mode === "resume-service" &&
+      phase.value === "checking" &&
+      prefersMaintenanceService()
+    ) {
+      phase.value = "maintenance";
+      return;
+    }
     // Во время изоляции шлюза панель остаётся видимой. До проверки обеих
     // частей сеанса переход в приложение по-прежнему закрыт.
     const background = mode === "maintenance";
-    if (background && (phase.value !== "error" || loginFailed.value)) return;
+    if (
+      background &&
+      ((phase.value !== "error" && phase.value !== "maintenance") ||
+        loginFailed.value)
+    )
+      return;
     const current = ++generation;
     loginFailed.value = false;
     if (!background) {
@@ -421,6 +441,7 @@ export const useSessionStore = defineStore("session", () => {
           sessionRevisionKey,
           String(serverRevision),
         );
+        preferMaintenanceService();
         authenticatedBootstrap.value = response.data;
         bootstrapGeneration = current;
         problem.value = undefined;

@@ -1372,8 +1372,27 @@ test("обслуживание через отдельный сервис про
   await expect(
     panel.getByRole("button", { name: "Выключить обслуживание" }),
   ).toHaveCount(0);
-  await main.click();
+  // После явной передачи вкладка запрашивает состояние сразу через сервис.
+  const calls: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === "/api/v1/session" || path === "/api/v1/bootstrap")
+      calls.push(path);
+  });
+  const previousReads = reads;
+  await page.reload();
+  const resumed = page.locator(".auth-gate .recovery");
+  await expect(resumed).toHaveAccessibleName("Сервис обслуживания");
+  expect(reads).toBeGreaterThan(previousReads);
+  expect(calls).toEqual([]);
+  await expect(
+    page.getByText("Сервис отвечает. Основной API недоступен."),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Вернуться на основной канал" })
+    .click();
   await expect(transfer).toBeVisible();
+  expect(calls.sort()).toEqual(["/api/v1/bootstrap", "/api/v1/session"]);
   primary = 502;
   const refresh = panel.getByRole("button", { name: "Проверить состояние" });
   await refresh.click();
@@ -1424,6 +1443,9 @@ test("обслуживание через отдельный сервис про
   await page.clock.fastForward(11000);
   await expect(dialog).toHaveCount(0);
   await expect(recovery).toHaveCount(0);
+  await expect(
+    page.getByText(/Не удалось подтвердить доступ к операциям/),
+  ).toBeVisible();
   await expect
     .poll(() =>
       page.evaluate(() => sessionStorage.getItem("kodex.maintenance.check")),

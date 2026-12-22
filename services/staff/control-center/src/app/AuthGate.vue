@@ -11,13 +11,15 @@ const router = useRouter();
 
 // При перезагрузке панели во время обслуживания основной шлюз может
 // временно не отвечать. Только повторная проверка сеанса открывает экран.
+const resuming = computed(() => session.phase === "maintenance");
 const waitingForAdministration = computed(
   () =>
     router.currentRoute.value.name === "administration" &&
-    session.phase === "error" &&
     !session.loginFailed &&
-    session.problem?.retryable === true &&
-    [502, 503, 504].includes(session.problem.status),
+    (resuming.value ||
+      (session.phase === "error" &&
+        session.problem?.retryable === true &&
+        [502, 503, 504].includes(session.problem.status))),
 );
 watch(
   waitingForAdministration,
@@ -65,7 +67,13 @@ function retryAuthentication(): void {
       <template v-if="session.phase !== 'checking'">
         <h1>
           {{
-            $t(waitingForAdministration ? "auth.waitingTitle" : "auth.title")
+            $t(
+              resuming
+                ? "auth.maintenanceService"
+                : waitingForAdministration
+                  ? "auth.waitingTitle"
+                  : "auth.title",
+            )
           }}
         </h1>
         <p v-if="session.phase === 'unauthenticated'">
@@ -85,14 +93,20 @@ function retryAuthentication(): void {
       </button>
       <template v-else>
         <div v-if="waitingForAdministration" class="maintenance-wait">
-          <MaintenanceChannel disconnected />
+          <MaintenanceChannel disconnected :resuming="resuming" />
           <p role="status">{{ $t("auth.waitingForAdministration") }}</p>
           <button
             type="button"
             class="button button--secondary"
             @click="retryAuthentication"
           >
-            {{ $t("auth.recheck") }}
+            {{
+              $t(
+                resuming
+                  ? "administration.maintenance.returnToPrimary"
+                  : "auth.recheck",
+              )
+            }}
           </button>
         </div>
         <ProblemNotice
@@ -124,6 +138,10 @@ function retryAuthentication(): void {
 </template>
 
 <style scoped>
+.auth-card:has(.maintenance-wait) {
+  width: min(760px, 100%);
+  min-width: 0;
+}
 .maintenance-wait {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
