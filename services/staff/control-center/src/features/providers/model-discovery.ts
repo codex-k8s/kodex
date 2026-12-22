@@ -36,9 +36,11 @@ export function useModelDiscovery() {
     }
     return [...result.values()];
   });
+  const ownerGeneration = ref(0);
   let lifetime = ownerInvalidationSignal();
 
   function invalidated(): void {
+    ownerGeneration.value++;
     query.value = "";
     Object.assign(filters, defaultModelDiscoveryFilters());
     appliedFilters = defaultModelDiscoveryFilters();
@@ -125,6 +127,7 @@ export function useModelDiscovery() {
     lifetime.removeEventListener("abort", invalidated);
   });
   return {
+    ownerGeneration,
     query,
     filters,
     groups,

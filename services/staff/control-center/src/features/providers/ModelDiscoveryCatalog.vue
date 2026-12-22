@@ -22,6 +22,7 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 const {
+  ownerGeneration,
   query,
   filters,
   groups,
@@ -72,7 +73,7 @@ function opened(event: Event): void {
     <summary>{{ t("modelDiscovery.title") }}</summary>
     <p>{{ t("modelDiscovery.notice") }}</p>
     <form class="model-discovery__search" @submit.prevent>
-      <div class="model-discovery__pickers">
+      <div :key="ownerGeneration" class="model-discovery__pickers">
         <div
           v-for="{ kind, load } in fields"
           :key="kind"

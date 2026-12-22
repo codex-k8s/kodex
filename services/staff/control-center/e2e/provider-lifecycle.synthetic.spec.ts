@@ -1164,20 +1164,19 @@ test("отправленная заявка переживает reload и тр�
   await expect(page.getByText(registrationRef, { exact: true })).toBeVisible();
   const cancel = page.getByRole("button", { name: "Отменить заявку" });
   await expect(cancel).toBeVisible();
-  const verify = page.getByRole("button", {
-    name: "Проверить установленный маршрут",
-  });
-  await expect(verify).toHaveCount(0);
+  const connect = page
+    .getByRole("region", { name: "Заявки на маршруты" })
+    .getByRole("button", {
+      name: "Подключить аккаунт по заявке",
+    });
+  await expect(connect).toHaveCount(0);
   await cancel.click();
   await expect(cancel).toHaveCount(0);
   expect(cancellationConditions).toEqual(['"1"']);
   if (!registration) throw new Error("Registration receipt missing");
-  await verify.click();
+  await connect.click();
   await expect(page.getByText("Маршрут пока не опубликован.")).toBeVisible();
-  const connect = page.getByRole("button", {
-    name: "Подключить аккаунт по заявке",
-  });
-  await expect(connect).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   installed.definition = {
     key: definitionKey,
     name: "Проверенный маршрут",
@@ -1190,7 +1189,6 @@ test("отправленная заявка переживает reload и тр�
     readinessBlockers: [],
     registrationSha256: registration.registrationSha256,
   };
-  await verify.click();
   await connect.click();
   await expect(
     page
@@ -1221,6 +1219,8 @@ test("заявка перезаполняет степени и бюджет п�
   const api = dialog.getByLabel("Протокол API");
   const submit = dialog.getByRole("button", { name: "Скачать заявку JSON" });
   const effort = dialog.getByLabel("Степень рассуждений по умолчанию");
+  const image = dialog.getByRole("checkbox", { name: "Принимает изображения" });
+  await image.check();
   await api.selectOption("RESPONSES");
   await dialog.getByRole("checkbox", { name: "xhigh", exact: true }).check();
   await dialog.getByRole("checkbox", { name: "low", exact: true }).check();
@@ -1234,6 +1234,7 @@ test("заявка перезаполняет степени и бюджет п�
     api: "RESPONSES",
     models: [
       {
+        image_input: true,
         reasoning_effort: {
           allowed_efforts: ["low", "xhigh"],
           default_effort: "xhigh",
@@ -1256,7 +1257,8 @@ test("заявка перезаполняет степени и бюджет п�
   await effort.selectOption("low");
 
   await api.selectOption("MESSAGES");
-  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+  await expect(image).toBeChecked();
   const budget = dialog.getByLabel(
     "Бюджет рассуждений в токенах (необязательно)",
   );
@@ -1279,6 +1281,7 @@ test("заявка перезаполняет степени и бюджет п�
         context_window_tokens: 8192,
         maximum_output_tokens: 4096,
         thinking_budget_tokens: 2048,
+        image_input: true,
       },
     ],
   });
@@ -1391,6 +1394,15 @@ test("ожидание списка учётных записей не выгл�
   page,
 }) => {
   const fixture = await install(page, false, true);
+  // Оба источника ещё ожидаются. Время первого HTTP-ответа не зависит от скорости браузера.
+  let releaseAccounts!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    releaseAccounts = resolve;
+  });
+  await page.route(/\/api\/v1\/provider-accounts(?:\?|$)/, async (route) => {
+    await waiting;
+    await route.fallback();
+  });
   await page.goto(
     "/e2e/fixtures/impact.html?kind=provider&realtime=1&providerSnapshot=pending",
   );
@@ -1399,6 +1411,7 @@ test("ожидание списка учётных записей не выгл�
   await expect(workspace.locator(".empty-state")).toHaveCount(0);
   await expect.poll(fixture.realtimeReady).toBe(true);
   fixture.completeProviderBootstrap();
+  releaseAccounts();
   await expect(workspace.locator(".provider-account-row")).toHaveCount(1);
   await expect(workspace.locator(".skeleton-stack")).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
