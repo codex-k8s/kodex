@@ -3,6 +3,7 @@ import {
   chatReadThrough,
   trackReadMessages,
 } from "@/features/chat-navigation/read-through";
+import SessionArchiveStatus from "@/features/runs/SessionArchiveStatus.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
@@ -3172,6 +3173,23 @@ onBeforeUnmount(() => {
             @select-session="selectActivitySession"
           >
             <template #composer>
+              <SessionArchiveStatus
+                v-if="
+                  chatDebug &&
+                  logicalChat &&
+                  !logicalChatProblem &&
+                  !refreshProblem &&
+                  !targetReadProblem &&
+                  !unresolvedSession &&
+                  !unresolvedGraphTarget &&
+                  targetedChatSession &&
+                  platform.bootstrap?.organizationRef
+                "
+                :key="targetedChatScope"
+                :chat="logicalChat"
+                :session-ref="targetedChatSession.sessionRef"
+                :organization="platform.bootstrap.organizationRef"
+              />
               <ProblemNotice
                 v-if="
                   logicalChatProblem ||

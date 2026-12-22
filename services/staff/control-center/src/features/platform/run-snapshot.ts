@@ -55,6 +55,36 @@ const archiveErrors = new Set([
   "SESSION_BECAME_ACTIVE",
 ]);
 
+export function assertSessionReadiness(candidate: Run): void {
+  const readiness = candidate.sessionReadiness;
+  if (
+    (candidate.sessionRef && !readiness) ||
+    (readiness &&
+      (!candidate.sessionRef ||
+        readiness.sessionRef !== candidate.sessionRef ||
+        !storageStates.has(readiness.storageState) ||
+        !reasons.has(readiness.reason)))
+  )
+    throw new Error("Invalid run snapshot session readiness");
+  const task = readiness?.latestArchiveTask;
+  if (
+    task &&
+    (!refPattern.test(task.ref) ||
+      !archiveErrors.has(task.safeErrorCode) ||
+      !["SNAPSHOT", "RESTORE", "DELETE_PVC"].includes(task.kind) ||
+      !["READY", "CLAIMED", "SUCCEEDED", "DEAD_LETTER", "CANCELLED"].includes(
+        task.state,
+      ) ||
+      !Number.isSafeInteger(task.attempt) ||
+      !Number.isSafeInteger(task.maximumAttempts) ||
+      task.attempt < 0 ||
+      task.maximumAttempts < 1 ||
+      task.maximumAttempts > 5 ||
+      task.attempt > task.maximumAttempts)
+  )
+    throw new Error("Invalid run snapshot archive task");
+}
+
 // Проверка всего owner snapshot предшествует первому изменению cache.
 export function validateRunSnapshot(
   graph: RunGraph,
@@ -140,33 +170,7 @@ export function validateRunSnapshot(
     )
       throw new Error("Invalid run snapshot lineage");
     assertRunOwner(candidate, organizationRef);
-    const readiness = candidate.sessionReadiness;
-    if (
-      (candidate.sessionRef && !readiness) ||
-      (readiness &&
-        (!candidate.sessionRef ||
-          readiness.sessionRef !== candidate.sessionRef ||
-          !storageStates.has(readiness.storageState) ||
-          !reasons.has(readiness.reason)))
-    )
-      throw new Error("Invalid run snapshot session readiness");
-    const task = readiness?.latestArchiveTask;
-    if (
-      task &&
-      (!refPattern.test(task.ref) ||
-        !archiveErrors.has(task.safeErrorCode) ||
-        !["SNAPSHOT", "RESTORE", "DELETE_PVC"].includes(task.kind) ||
-        !["READY", "CLAIMED", "SUCCEEDED", "DEAD_LETTER", "CANCELLED"].includes(
-          task.state,
-        ) ||
-        !Number.isSafeInteger(task.attempt) ||
-        !Number.isSafeInteger(task.maximumAttempts) ||
-        task.attempt < 0 ||
-        task.maximumAttempts < 1 ||
-        task.maximumAttempts > 5 ||
-        task.attempt > task.maximumAttempts)
-    )
-      throw new Error("Invalid run snapshot archive task");
+    assertSessionReadiness(candidate);
     seen.add(candidate.ref);
   }
   return values as Run[];

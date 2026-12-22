@@ -2849,3 +2849,73 @@ test("помощник проверяет исправленную редакц�
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
 });
+
+test("хранение сессии проверяет права и закрывает прошлый снимок при отказе", async ({
+  context,
+  page,
+}) => {
+  await page.clock.install();
+  await installChatNavigationFixture(context, "CONTINUATION");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const run = alpha.run;
+  await page.goto(`/projects/${alpha.project.ref}/runs/${run.ref}?chat=1`);
+  const debug = page.getByRole("button", { name: "Режим отладки" });
+  await expect(debug).toBeVisible();
+  const summary = page.getByText("Хранение сессии", { exact: true });
+  await expect(summary).toHaveCount(0);
+  await debug.click();
+  await expect(summary).toBeVisible();
+  let requests = 0;
+  let outcome: "success" | "mismatch" | "denied" = "success";
+  await page.route(`**/api/v1/runs/${run.ref}`, (route) => {
+    requests++;
+    expect(route.request().method()).toBe("GET");
+    if (outcome === "denied")
+      return route.fulfill({ status: 403, body: "Forbidden" });
+    return route.fulfill({
+      json: {
+        ...run,
+        sessionReadiness: {
+          sessionRef:
+            outcome === "mismatch" ? "session_other_work" : run.sessionRef,
+          storageState: "ERROR",
+          reason: "STORAGE_NOT_LIVE",
+          latestArchiveTask: {
+            ref: "task_archive_view",
+            kind: "RESTORE",
+            state: "DEAD_LETTER",
+            attempt: 5,
+            maximumAttempts: 5,
+            safeErrorCode: "SESSION_ARCHIVE_PVC_REPLACED",
+          },
+        },
+      },
+    });
+  });
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  const details = page.locator("details.session-storage");
+  await expect(details).toContainText("Том сессии заменён");
+  await expect(details).toContainText("Попыток использовано 5 из 5");
+  await expect(details).not.toContainText("SESSION_ARCHIVE");
+  expect(
+    await details.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  outcome = "mismatch";
+  await page.clock.fastForward(11000);
+  await expect(details).toContainText("Состояние сессии не подтверждено");
+  await expect(details).not.toContainText("task_archive_view");
+  outcome = "success";
+  const refresh = details.getByRole("button", { name: "Обновить" });
+  await refresh.click();
+  await expect(details).toContainText("task_archive_view");
+  outcome = "denied";
+  await refresh.click();
+  await expect(details).toContainText("Состояние сессии не подтверждено");
+  await expect(details).not.toContainText("task_archive_view");
+  await summary.click();
+  const stopped = requests;
+  await page.clock.fastForward(12000);
+  expect(requests).toBe(stopped);
+  await page.unrouteAll({ behavior: "wait" });
+});

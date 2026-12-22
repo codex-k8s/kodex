@@ -15,6 +15,7 @@ import { kubernetesIdentitySetupMessages } from "@/features/integrations/kuberne
 import { kubernetesGrantMessages } from "@/features/integrations/kubernetes-grant-messages";
 import { personalEmailMessages } from "@/features/integrations/personal-email-messages";
 import { telegramNotificationsMessages } from "@/features/telegram-notifications/messages";
+import { archiveMessages } from "@/features/runs/archive-messages";
 import { modelMeasurementMessages } from "@/features/runs/model-measurement-messages";
 import { approvalConsentMessages } from "@/features/integrations/approval-consent-messages";
 import { createI18n } from "vue-i18n";
@@ -54,6 +55,7 @@ const ru = {
   searchServices: searchServicesMessages.ru,
   routeReview: routeReviewMessages.ru,
   modelDiscovery: modelDiscoveryMessages.ru,
+  sessionArchive: archiveMessages.ru,
   modelMeasurements: modelMeasurementMessages.ru,
   integrationConsents: approvalConsentMessages.ru,
   credentialPolicy: {
@@ -6427,6 +6429,7 @@ const en = {
   launchImage: launchImageMessages.en,
   packageFile: packageFileMessages.en,
   searchServices: searchServicesMessages.en,
+  sessionArchive: archiveMessages.en,
   modelMeasurements: modelMeasurementMessages.en,
   integrationConsents: approvalConsentMessages.en,
   credentialPolicy: {
