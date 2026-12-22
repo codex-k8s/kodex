@@ -644,6 +644,7 @@ func runSnapshotReload(
 	defer ticker.Stop()
 	lastReadbackRefresh := time.Now()
 	readbackRefreshDeferred := false
+	var incident snapshotIncident
 	for {
 		select {
 		case <-ctx.Done():
@@ -664,9 +665,8 @@ func runSnapshotReload(
 		})
 		if err != nil {
 			authorityApplication.SetAvailable(false)
-			if readiness.Set(conditionSnapshot, false) {
-				logger.Error("authority snapshot reload rejected", "error_class", "snapshot")
-			}
+			readiness.Set(conditionSnapshot, false)
+			incident.report(logger, "authority snapshot reload rejected", "snapshot", current.SourceRevision, false, err)
 			continue
 		}
 		if loaded.Policy.SourceRevision == current.SourceRevision &&
@@ -685,6 +685,7 @@ func runSnapshotReload(
 			probeCancel()
 			if err == nil {
 				authorityApplication.SetAvailable(true)
+				incident = snapshotIncident{}
 				if readiness.Set(conditionSnapshot, true) {
 					logger.Info("authority snapshot readiness restored")
 				}
@@ -700,9 +701,8 @@ func runSnapshotReload(
 				}
 			} else {
 				authorityApplication.SetAvailable(false)
-				if readiness.Set(conditionSnapshot, false) {
-					logger.Error("served snapshot readback unavailable", "error_class", "readback_attestor")
-				}
+				readiness.Set(conditionSnapshot, false)
+				incident.report(logger, "served snapshot readback unavailable", "readback_attestor", current.SourceRevision, false, err)
 			}
 			continue
 		}
@@ -720,15 +720,15 @@ func runSnapshotReload(
 			retained := retainServedSnapshotAfterReplacementFailure(probeCtx, authorityApplication, err)
 			probeCancel()
 			authorityApplication.SetAvailable(retained)
-			if readiness.Set(conditionSnapshot, retained) {
-				if retained {
-					logger.Warn("replacement readback deferred with bounded served snapshot", "error_class", "readback_attestor")
-				} else {
-					logger.Error("authority snapshot activation rejected", "error_class", "snapshot")
-				}
+			readiness.Set(conditionSnapshot, retained)
+			if retained {
+				incident.report(logger, "replacement readback deferred with bounded served snapshot", "readback_attestor", loaded.Policy.SourceRevision, true, err)
+			} else {
+				incident.report(logger, "authority snapshot activation rejected", "snapshot", loaded.Policy.SourceRevision, false, err)
 			}
 			continue
 		}
+		incident = snapshotIncident{}
 		lastReadbackRefresh = time.Now()
 		readbackRefreshDeferred = false
 		readiness.Set(conditionSnapshot, true)
