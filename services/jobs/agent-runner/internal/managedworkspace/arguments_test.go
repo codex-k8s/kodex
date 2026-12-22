@@ -82,6 +82,14 @@ func TestWorkspaceReadDiagnosis(t *testing.T) {
 			t.Fatal("unexpected path classification", selector, err)
 		}
 	}
+	source := json.RawMessage(`{"source_path":"work/missing","path":"outbox/copy.md","explanation":"copy","expected_sha256":"ABSENT"}`)
+	if _, err := h.call(t.Context(), "absent-source", runtimecontract.WorkspaceToolWrite, source); err != errMissing {
+		t.Fatal("missing source was hidden by metadata error wrapping", err)
+	}
+	publishOnly := permissionsFixture(t, &runtimecontract.RuntimeWorkspacePermissions{PublishFiles: true})
+	if _, err := publishOnly.call(t.Context(), "restricted-source", runtimecontract.WorkspaceToolWrite, source); err != errAccess {
+		t.Fatal("publication without read access disclosed file existence", err)
+	}
 	h.owner = func(context.Context, string, string, map[string]any) (map[string]any, error) { return nil, errFiles }
 	if _, err := h.call(t.Context(), "read-denied", runtimecontract.WorkspaceToolRead, json.RawMessage(`{"path":"work/missing"}`)); err != errAdmission {
 		t.Fatal("owner denial exposed existence", err)

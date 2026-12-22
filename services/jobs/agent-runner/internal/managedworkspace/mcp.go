@@ -463,7 +463,8 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	if err != nil {
 		// Directory existence and file-format diagnostics also disclose a read result.
 		// Сведения о наличии файла и его формате тоже относятся к результату чтения.
-		if (err == errMissing || err == errReadContent || err == errInvalidPath) && handler.authorize(ctx, id+"-after") != nil {
+		if (err == errMissing || err == errReadContent || err == errInvalidPath) &&
+			(!handler.store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Read || handler.authorize(ctx, id+"-after") != nil) {
 			return nil, errAccess
 		}
 		return nil, err

@@ -96,15 +96,17 @@ func (store *fileStore) lock(ctx context.Context, selector string) (*os.File, *o
 	return lock, os.NewFile(uintptr(fd), "managed-workspace-base"), relative, nil
 }
 
-// confinedPathError distinguishes selector failures without returning raw OS errors or paths.
-// confinedPathError различает причины отказа без передачи системных ошибок и путей.
+// confinedPathError recognizes only local open errors, including the errFiles wrapper
+// from resultMetadata. Never pass combined transport, audit or execution errors here.
+// confinedPathError различает локальные ошибки открытия, включая обёртку errFiles из
+// resultMetadata. Не применяется к совмещённым ошибкам транспорта, аудита и выполнения.
 func confinedPathError(err error) error {
-	switch err {
-	case unix.ENOENT:
+	switch {
+	case errors.Is(err, unix.ENOENT):
 		return errMissing
-	case unix.ENOTDIR, unix.ENAMETOOLONG:
+	case errors.Is(err, unix.ENOTDIR), errors.Is(err, unix.ENAMETOOLONG):
 		return errInvalidPath
-	case unix.EACCES, unix.EPERM, unix.ELOOP, unix.EXDEV:
+	case errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.ELOOP), errors.Is(err, unix.EXDEV):
 		return errAccess
 	default:
 		return errFiles
