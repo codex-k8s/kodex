@@ -406,6 +406,11 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		t.Fatalf("administrator approved without grant: %v", err)
 	}
 	role := createRoleImageAccessRole(t, ctx, service, read, "route-approval-role", "Route approval", []string{"provider.route.approve"}, []string{"ORGANIZATION"})
+	if _, err := service.Execute(ctx, command.Command{Kind: command.CreateAccessBinding, Principal: reviewer("platform.access.bindings.create"),
+		Mutation: value.Mutation{IdempotencyKey: "route-admin-self-grant"},
+		Payload:  command.AccessBindingInput{SubjectKind: "USER", SubjectRef: accounts[0].Ref, RoleVersionRef: role.CurrentVersion.Ref, Scope: entity.AccessScope{Kind: "ORGANIZATION"}}}); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("route self-grant: %v", err)
+	}
 	binding := createRoleImageAccessBinding(t, ctx, service, read, "route-approval-binding", accounts[0].Ref, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
 	decisionVisible(true)
 	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)

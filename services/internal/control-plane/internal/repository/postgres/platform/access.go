@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1056,15 +1057,21 @@ func (repository *Repository) bootstrapAccess(ctx context.Context, tx pgx.Tx, or
 		}
 	}
 	all := make([]string, 0, len(access.Definitions()))
+	administrators := make([]string, 0, len(access.Definitions()))
 	for _, definition := range access.Definitions() {
 		all = append(all, definition.Key)
+		// Approval must be delegated explicitly on fresh installations as well as upgrades.
+		// Решения по маршрутам требуют явного делегирования и при установке, и при обновлении.
+		if definition.Key != routeApprovalPermission {
+			administrators = append(administrators, definition.Key)
+		}
 	}
 	roles := []struct {
 		key, name   string
 		permissions []string
 	}{
 		{key: "OWNER", name: "i18n:SYSTEM_ROLE_OWNER", permissions: all},
-		{key: "ADMINISTRATOR", name: "i18n:SYSTEM_ROLE_ADMINISTRATOR", permissions: all},
+		{key: "ADMINISTRATOR", name: "i18n:SYSTEM_ROLE_ADMINISTRATOR", permissions: administrators},
 		{key: "OPERATOR", name: "i18n:SYSTEM_ROLE_OPERATOR", permissions: []string{"organization.view", "project.create"}},
 		{key: "MEMBER", name: "i18n:SYSTEM_ROLE_MEMBER", permissions: []string{"organization.view"}},
 		{key: "AUDITOR", name: "i18n:SYSTEM_ROLE_AUDITOR", permissions: []string{"organization.view", "project.view", "agent.view", "workflow.view", "run.view", "artifact.view", "schedule.view", "integration.view", "audit.view", "access.view"}},
@@ -1207,6 +1214,11 @@ func (repository *Repository) changeAccessBinding(ctx context.Context, tx pgx.Tx
 	roleVersionID, roleVersion, err := repository.resolveAccessRoleVersion(ctx, tx, current.organizationID, payload.RoleVersionRef)
 	if err != nil {
 		return commandOutcome{}, err
+	}
+	// A role editor cannot delegate the dedicated installation decision to themselves or a group.
+	// Редактор ролей не может выдать отдельное право решения по установке себе или группе.
+	if slices.Contains(roleVersion.PermissionKeys, routeApprovalPermission) && current.role != "OWNER" {
+		return commandOutcome{}, errs.ErrForbidden
 	}
 	if err := access.ValidateBinding(payload, roleVersion, time.Now().UTC()); err != nil {
 		return commandOutcome{}, errs.ErrInvalid

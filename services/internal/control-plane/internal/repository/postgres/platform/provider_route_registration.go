@@ -40,6 +40,10 @@ const (
 	providerRouteRegistrationPageLimit = 100
 )
 
+// routeApprovalPermission is granted separately from organization membership.
+// routeApprovalPermission выдаётся отдельно от членства в организации.
+const routeApprovalPermission = "provider.route.approve"
+
 var (
 	// queryRouteDecisionAuthority checks the claimed installation before any decision receipt is returned.
 	// queryRouteDecisionAuthority проверяет владельца установки до выдачи квитанции о решении.
@@ -134,7 +138,7 @@ func (repository *Repository) canDecideProviderRoute(ctx context.Context, tx pgx
 		return false, nil
 	}
 	if admin {
-		err := repository.requireAccess(ctx, tx, current, "provider.route.approve", organizationTarget(current.organizationRef))
+		err := repository.requireAccess(ctx, tx, current, routeApprovalPermission, organizationTarget(current.organizationRef))
 		if errors.Is(err, errs.ErrNotFound) || errors.Is(err, errs.ErrForbidden) {
 			return false, nil
 		}
