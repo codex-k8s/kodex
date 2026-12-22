@@ -139,6 +139,19 @@ func testCatalogCardProjections(t *testing.T, ctx context.Context, repository *R
 	if err != nil || partialWorkflow.CardSummary.UniqueAgentCount != 1 {
 		t.Fatalf("hidden agent count leaked: %#v %v", partialWorkflow.CardSummary, err)
 	}
+	if contains(hiddenRun.NextActions, "LAUNCH") || contains(partialWorkflow.NextActions, "LAUNCH") {
+		t.Fatal("view-only binding allowed launch")
+	}
+	receiptAccessBinding(t, ctx, service, owner, actor.ActorID, "cards-agent-launch", []string{"agent.launch"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "AGENT", ResourceRef: agent.Ref, ProjectRef: project.Ref})
+	reader = receiptFreshPrincipal(t, ctx, repository, project.Ref)
+	launchable, err := service.GetAgent(ctx, reader, agent.Ref)
+	if err != nil || !contains(launchable.NextActions, "LAUNCH") || contains(launchable.NextActions, "EDIT") || launchable.CurrentRunRef != "" {
+		t.Fatalf("exact launch permission did not preserve agent boundaries: %v %v", launchable.NextActions, err)
+	}
+	stillHidden, err := service.GetWorkflow(ctx, reader, workflow.Ref)
+	if err != nil || contains(stillHidden.NextActions, "LAUNCH") {
+		t.Fatalf("agent launch permission crossed into workflow: %v", err)
+	}
 	execute(command.CancelRun, "cancel", command.RunCommandInput{RunRef: launched.Run.Ref}, &launched.Run.Version)
 	after, err := service.GetAgent(ctx, owner, agent.Ref)
 	if err != nil || after.CurrentRunRef != "" {
