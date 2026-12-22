@@ -5295,6 +5295,8 @@ const ru = {
       copyVersion: "Скопировать версию режима обслуживания",
       versionCopied: "Версия скопирована",
       services: {
+        settling:
+          "Число реплик совпало с целью. Дождитесь подтверждения новой версии и завершения старых реплик.",
         title: "Готовность к обновлению · {ready} из {total}",
         hint: "Пока список открыт, проверяем реплики и настройки обновления каждые 5 секунд. Новые запуски продолжаются, если обслуживание выключено.",
         observed: "Последняя проверка в {time}.",
@@ -11690,6 +11692,8 @@ const en = {
       copyVersion: "Copy maintenance version",
       versionCopied: "Version copied",
       services: {
+        settling:
+          "The replica count matches the target. Wait for the new version to be confirmed and old replicas to terminate.",
         title: "Ready for update · {ready} of {total}",
         hint: "Replica counts and update settings are checked every 5 seconds while this list is open. New runs can start unless maintenance is enabled.",
         observed: "Last checked at {time}.",

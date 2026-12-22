@@ -76,6 +76,15 @@ const ready = computed(
               seconds: row.minReadySeconds,
             })
           }}</small>
+          <small
+            v-if="
+              row.status === 'UNSTABLE' &&
+              row.desired &&
+              row.available === row.desired
+            "
+          >
+            {{ t("administration.maintenance.services.settling") }}
+          </small>
         </div>
         <StatusBadge
           :state="row.status"

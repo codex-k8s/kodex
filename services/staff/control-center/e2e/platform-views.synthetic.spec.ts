@@ -642,6 +642,7 @@ test("обслуживание наблюдает за выпуском без �
     }),
   );
   let available = 2;
+  let stable = false;
   let reads = 0;
   let writes = 0;
   await page.route("**/api/v1/administration/maintenance", (route) => {
@@ -667,7 +668,7 @@ test("обслуживание наблюдает за выпуском без �
           services: [
             {
               service: "control-plane",
-              status: available === 3 ? "READY" : "UNSTABLE",
+              status: stable ? "READY" : "UNSTABLE",
               desired: 3,
               available,
               minReadySeconds: 10,
@@ -692,6 +693,12 @@ test("обслуживание наблюдает за выпуском без �
   await expect(services).toContainText("Доступно реплик 3 · Целевое число 3", {
     timeout: 9500,
   });
+  await expect(services).toContainText("Число реплик совпало с целью");
+  await expect(services).toContainText("Готовность к обновлению · 0 из 5");
+  stable = true;
+  await page.clock.fastForward(6000);
+  await expect(services).toContainText("Готовность к обновлению · 1 из 5");
+  await expect(services).not.toContainText("Число реплик совпало с целью");
   await services.locator("summary").click();
   await expect(services.getByText(/Последняя проверка в/)).toBeHidden();
   const after = reads;
