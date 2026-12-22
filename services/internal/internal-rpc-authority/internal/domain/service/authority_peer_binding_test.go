@@ -193,7 +193,7 @@ func TestAuthorizationMetadataLastKnownGoodWindowIsNonSliding(t *testing.T) {
 	); err != nil {
 		t.Fatalf("activate authority metadata: %v", err)
 	}
-	now = now.Add(authorizationMetadataLKGWindow - time.Second)
+	now = now.Add(AuthorizationMetadataLKGWindow - time.Second)
 	if err := authority.Ready(context.Background()); err != nil {
 		t.Fatalf("fresh last-known-good metadata was rejected: %v", err)
 	}
