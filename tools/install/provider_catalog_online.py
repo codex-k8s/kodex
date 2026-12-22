@@ -76,7 +76,7 @@ def progress(state, plan, sha, request, step, problem=''):
     text = requests.sql_text
     require(
         step in (*STEPS.values(), 'VERIFYING', 'RECOVERY_REQUIRED')
-        and problem in ('', 'COMPONENT_UNAVAILABLE', 'TARGET_CHANGED'),
+        and problem in ('', *review.PROBLEMS),
         'PROVIDER_PUBLICATION_STEP_INVALID',
     )
     sql = f"""
@@ -85,10 +85,13 @@ SET LOCAL statement_timeout = '5s';
 WITH updated AS (
  UPDATE control_plane.provider_route_reviews v SET step={text(step)},problem={text(problem)}
  FROM control_plane.model_provider_route_registrations r
+ JOIN control_plane.owner_claim_contracts c ON c.organization_id=r.organization_id
+   AND c.stable_key='installation-owner' AND c.state='CLAIMED'
  WHERE {requests.postgres_guard(plan['postgres'])} AND r.id=v.request_id
  AND r.ref={text(plan['requestRef'])} AND r.version={request['version']} AND r.decided_by IS NOT NULL
  AND r.state IN ('APPLYING','RECONCILIATION_REQUIRED') AND r.registration_sha256=v.registration_sha256
  AND r.plan_sha256=v.plan_sha256 AND r.plan_sha256={text(sha)}
+ AND r.catalog_sha256=v.catalog_sha256 AND r.cluster_uid=v.cluster_uid AND r.namespace_uid=v.namespace_uid
  RETURNING v.step
 )
 SELECT jsonb_build_object('step',(SELECT step FROM updated));
@@ -180,6 +183,29 @@ def journal(path, sha):
     return value
 
 
+def ready_for_write(state, plan, observed):
+    """После пробного запроса проверяет также службы, которые ещё используют исходный каталог."""
+    deployments = {name: rollout.read(state, 'deployment.apps/' + name) for name in rollout.COMPONENTS}
+    for name, deployment in deployments.items():
+        pin = plan['deployments'][name]
+        revision = 'after' if name in observed else 'before'
+        require(
+            deployment['metadata']['uid'] == pin['uid'] and rollout.deployment_seal(deployment) == pin[revision],
+            'PROVIDER_PUBLICATION_PREIMAGE_DRIFT',
+        )
+        require_rolling(deployment)
+    try:
+        cohort = rollout.read_cohort(state, deployments)
+    except Rejected as exc:
+        if str(exc) not in ('LIVE_WORKLOAD_NOT_READY', 'PROVIDER_PROBE_WORKLOAD_NOT_READY'):
+            raise
+        return False
+    return all(
+        cohort[name][:2] == (item['metadata']['uid'], item['metadata']['resourceVersion'])
+        for name, item in deployments.items()
+    )
+
+
 def update(state, plan, sha, path, request, fence):
     """Один CAS за цикл. После неизвестной записи разрешены только её точная сверка либо условный повтор."""
     log = journal(path, sha)
@@ -202,12 +228,15 @@ def update(state, plan, sha, path, request, fence):
             progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
             return {'step': 'AWAITING_READBACK'}
         require(log['intent'] is None and request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_JOURNAL_DRIFT')
-        verify_network(plan)
+        try:
+            verify_network(plan)
+        except (Rejected, OSError, subprocess.SubprocessError) as error:
+            progress(state, plan, sha, request, 'VERIFYING', review.failure(error))
+            return {'step': 'AWAITING_READBACK'}
+        if rollout.observed_catalog(state, plan, sha, staged=not plan['replay'])['state'] != 'PUBLISHED':
+            progress(state, plan, sha, request, 'VERIFYING', 'COMPONENT_UNAVAILABLE')
+            return {'step': 'AWAITING_READBACK'}
         progress(state, plan, sha, request, 'VERIFYING')
-        require(
-            rollout.observed_catalog(state, plan, sha, staged=not plan['replay'])['state'] == 'PUBLISHED',
-            'PROVIDER_PUBLICATION_COHORT_DRIFT',
-        )
         fence.before_write()
         return {'step': rollout.transition(state, plan, sha, request, 'publish', route(plan))['state']}
 
@@ -225,20 +254,31 @@ def update(state, plan, sha, path, request, fence):
         rollout.private_json(path, log)
         return {'step': 'OBSERVED'}
     expected = dict(step=step, version=version)
-    require(intent is None or intent == expected, 'PROVIDER_PUBLICATION_UNKNOWN_PREIMAGE_CHANGED')
+    if intent is not None and intent != expected:
+        progress(state, plan, sha, request, 'RECOVERY_REQUIRED', 'TARGET_CHANGED')
+        raise Rejected('PROVIDER_PUBLICATION_UNKNOWN_PREIMAGE_CHANGED')
     if request['state'] == 'RECONCILIATION_REQUIRED':
         require(intent == expected, 'PROVIDER_PUBLICATION_JOURNAL_DRIFT')
         request = rollout.transition(state, plan, sha, request, 'resume')
     require(request['state'] == 'APPLYING', 'PROVIDER_PUBLICATION_REQUEST_NOT_APPLYING')
-    progress(state, plan, sha, request, STEPS[step])
     if step != 'catalog':
         require_rolling(rollout.read(state, 'deployment.apps/' + step))
-    state.call([*args, '--dry-run=server'], value)
-    require(
-        rollout.phase_operation(state, plan, step, online=True) == (args, value, version)
-        and rollout.request_for_plan(state, plan, sha) == request,
-        'PROVIDER_PUBLICATION_PREIMAGE_DRIFT',
-    )
+    try:
+        state.call([*args, '--dry-run=server'], value)
+        ready = ready_for_write(state, plan, observed)
+        if ready:
+            require(
+                rollout.phase_operation(state, plan, step, online=True) == (args, value, version)
+                and rollout.request_for_plan(state, plan, sha) == request,
+                'PROVIDER_PUBLICATION_PREIMAGE_DRIFT',
+            )
+    except (Rejected, OSError, subprocess.SubprocessError) as error:
+        progress(state, plan, sha, request, STEPS[step], review.failure(error))
+        raise
+    if not ready:
+        progress(state, plan, sha, request, STEPS[step], 'COMPONENT_UNAVAILABLE')
+        return {'step': 'AWAITING_READBACK'}
+    progress(state, plan, sha, request, STEPS[step])
     log['started'] = int(time.time())
     log['intent'] = expected
     rollout.private_json(path, log)

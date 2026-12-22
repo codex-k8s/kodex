@@ -134,6 +134,51 @@ class Native(unittest.TestCase):
         finally:
             self.sql('UPDATE control_plane.installation_maintenance SET enabled=false;')
 
+    def test_online_progress_uses_only_the_claimed_organization_and_current_witness(self):
+        """Старый операторский план и чужое свидетельство не становятся целью автоматической записи."""
+        import provider_catalog_online as online
+
+        binding = {'backend': json.loads(self.sql(POSTGRES_IDENTITY_SQL).stdout)}
+        ref = 'preg_' + 'r' * 24
+        sha = 'a' * 64
+        plan = dict(requestRef=ref, postgres=binding)
+        request = dict(version=3)
+        self.sql(f"""
+          CREATE TABLE control_plane.owner_claim_contracts (organization_id int, stable_key text, state text);
+          INSERT INTO control_plane.owner_claim_contracts VALUES (1,'installation-owner','CLAIMED');
+          CREATE TABLE control_plane.model_provider_route_registrations (
+            id int PRIMARY KEY, ref text, version bigint, organization_id int, decided_by int, state text,
+            updated_at timestamptz, registration_sha256 text, plan_sha256 text, catalog_sha256 text,
+            cluster_uid uuid, namespace_uid uuid);
+          INSERT INTO control_plane.model_provider_route_registrations
+            SELECT n, CASE WHEN n=1 THEN '{ref}' ELSE 'preg_' || repeat(n::text,24) END, 3,
+              CASE WHEN n=3 THEN 2 ELSE 1 END, CASE WHEN n<>2 THEN 1 END,
+              'APPLYING', now()-n*interval '1 hour', repeat('b',64), '{sha}', repeat('c',64),
+              gen_random_uuid(), gen_random_uuid()
+            FROM generate_series(1,3) n;
+          CREATE TABLE control_plane.provider_route_reviews AS
+            SELECT id AS request_id, registration_sha256, plan_sha256, catalog_sha256, cluster_uid, namespace_uid,
+              now()+interval '1 hour' AS expires_at, 'CATALOG'::text AS step, ''::text AS problem
+            FROM control_plane.model_provider_route_registrations;
+        """)
+        with patch.object(online.requests, 'postgres_binding', return_value=binding), \
+             patch.object(online.requests, 'postgres_command', return_value=self.command):
+            self.assertEqual(online.next_publication(None, binding), dict(ref=ref, sha=sha, expired=False))
+            online.progress(None, plan, sha, request, 'VERIFYING', 'TLS_FAILED')
+            with self.assertRaisesRegex(Rejected, 'STEP_DRIFT'):
+                online.progress(None, plan, sha, dict(version=2), 'VERIFYING')
+            self.sql("UPDATE control_plane.owner_claim_contracts SET state='REVOKED';")
+            self.assertFalse(online.next_publication(None, binding))
+            with self.assertRaisesRegex(Rejected, 'STEP_DRIFT'):
+                online.progress(None, plan, sha, request, 'VERIFYING')
+            self.sql("UPDATE control_plane.owner_claim_contracts SET state='CLAIMED';"
+                     "UPDATE control_plane.provider_route_reviews SET namespace_uid=gen_random_uuid() WHERE request_id=1;")
+            self.assertFalse(online.next_publication(None, binding))
+            with self.assertRaisesRegex(Rejected, 'STEP_DRIFT'):
+                online.progress(None, plan, sha, request, 'VERIFYING')
+            rows = self.sql("SELECT step,problem FROM control_plane.provider_route_reviews ORDER BY request_id;")
+            self.assertEqual(rows.stdout.splitlines(), [b'VERIFYING|TLS_FAILED', b'CATALOG|', b'CATALOG|'])
+
     def test_share_fence_blocks_insert_until_rollback_and_serializes_operators(self):
         with Fence(self.command)as fence:
             fence.ping()

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 	if !errors.As(err, &permissionErr) || permissionErr.Code != "42501" {
 		t.Fatalf("application database identity acquired operator authority: %v", err)
 	}
-	transition := func(action, plan string, descriptor []byte, want string) {
+	transition := func(action, plan string, descriptor []byte, want string) *pgconn.PgError {
 		t.Helper()
 		var result struct {
 			Ref                string `json:"ref"`
@@ -178,13 +179,14 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 			if !errors.As(err, &rejection) || rejection.Code != "23514" {
 				t.Fatalf("operation %s crossed its installation guard: %v", action, err)
 			}
-			return
+			return rejection
 		}
 		if err != nil || json.Unmarshal(raw, &result) != nil || result.State != want || result.Ref != item.Ref ||
 			result.RegistrationSHA256 != item.RegistrationSHA256 || result.Version != item.Version+1 {
 			t.Fatalf("operator operation %s did not record %s: %v", action, want, err)
 		}
 		item.Version = result.Version
+		return nil
 	}
 	transition("approve", planSHA, nil, "APPROVED")
 	transition("begin", planSHA, nil, "")
@@ -346,8 +348,32 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		checkEnabled(false)
 	}
 	transition("publish", planSHA, descriptor, "")
-	if _, err = operator.Exec(ctx, `UPDATE control_plane.provider_route_reviews SET step='VERIFYING'
+	if _, err = operator.Exec(ctx, `UPDATE control_plane.provider_route_reviews SET step='VERIFYING', problem='TLS_FAILED'
         WHERE request_id=(SELECT id FROM control_plane.model_provider_route_registrations WHERE ref=$1)`, item.Ref); err != nil {
+		t.Fatal(err)
+	}
+	transition("publish", planSHA, descriptor, "")
+	checkEnabled(false)
+	page, err = service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || len(page.Items) == 0 || page.Items[0].Ref != item.Ref || page.Items[0].Review == nil ||
+		page.Items[0].Review.Step != "VERIFYING" || page.Items[0].Review.ReasonCode != "TLS_FAILED" {
+		t.Fatalf("publication TLS problem missing: %v", err)
+	}
+	if _, err = operator.Exec(ctx, `UPDATE control_plane.provider_route_reviews SET problem=''
+        WHERE request_id=(SELECT id FROM control_plane.model_provider_route_registrations WHERE ref=$1)`, item.Ref); err != nil {
+		t.Fatal(err)
+	}
+	// Ошибка записи аудита возникает после включения определения и профиля.
+	// Оба изменения должны отмениться вместе с переходом заявки.
+	if _, err = operator.Exec(ctx, `ALTER TABLE control_plane.audit_events ADD CONSTRAINT fixture_route_publish
+	    CHECK (action <> 'controlplane.installation.model_provider_registration.publish') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if failure := transition("publish", planSHA, descriptor, ""); failure == nil || failure.ConstraintName != "fixture_route_publish" {
+		t.Fatal("publication did not reach the failing audit constraint")
+	}
+	checkEnabled(false)
+	if _, err = operator.Exec(ctx, "ALTER TABLE control_plane.audit_events DROP CONSTRAINT fixture_route_publish"); err != nil {
 		t.Fatal(err)
 	}
 	transition("publish", planSHA, descriptor, "PUBLISHED")
@@ -357,6 +383,29 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkEnabled(true)
+
+	// Повторы одобрения и публикации, а также отвергнутые команды не создают повторного аудита.
+	var approved, reconciled, resumed, published, unexpected int
+	err = operator.QueryRow(ctx, `SELECT
+	  count(*) FILTER (WHERE a.action='controlplane.approve_provider_route_registration'
+	      AND a.actor_id=r.decided_by AND a.safe_summary='i18n:MODEL_PROVIDER_ROUTE_REGISTRATION_APPROVED'),
+	  count(*) FILTER (WHERE a.action='controlplane.installation.model_provider_registration.reconcile'),
+	  count(*) FILTER (WHERE a.action='controlplane.installation.model_provider_registration.resume'),
+	  count(*) FILTER (WHERE a.action='controlplane.installation.model_provider_registration.publish'
+	      AND actor.ref='sys_platform' AND a.correlation_ref=r.ref),
+	  count(*) FILTER (WHERE a.outcome<>'SUCCEEDED' OR a.safe_summary NOT IN (
+	      'i18n:MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED','i18n:MODEL_PROVIDER_ROUTE_REGISTRATION_APPROVED',
+	      'i18n:MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED')),
+	  count(*)
+	FROM control_plane.audit_events a
+	JOIN control_plane.model_provider_route_registrations r ON a.resource_ref=r.ref AND a.organization_id=r.organization_id
+	JOIN control_plane.subjects actor ON actor.id=a.actor_id
+	WHERE a.resource_kind='MODEL_PROVIDER_ROUTE_REGISTRATION' AND r.ref=$1 AND r.state='PUBLISHED'`, item.Ref).
+		Scan(&approved, &reconciled, &resumed, &published, &unexpected, &audits)
+	if err != nil || approved != 1 || reconciled != 1 || resumed != 1 || published != 1 || unexpected != 0 || audits != 6 {
+		t.Fatalf("unexpected publication audit: approved=%d reconciled=%d resumed=%d published=%d unexpected=%d total=%d err=%v",
+			approved, reconciled, resumed, published, unexpected, audits, err)
+	}
 
 	// Проверяем подлинное членство и выдачу права через прикладные команды.
 	candidate := platformrepo.ProofPrincipalInput{
@@ -425,5 +474,49 @@ func TestProviderRouteRegistrationComponent(t *testing.T) {
 	approval.Principal = reviewer(providerRouteRegistrationApproveOperation)
 	if _, err = service.Execute(ctx, approval); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("replayed decision after revocation: %v", err)
+	}
+
+	// Заявка старого формата без записи проверки остаётся доступной после заполнения страницы истории.
+	input.Principal = submit
+	input.Mutation.IdempotencyKey = "route-old-submission"
+	input.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.ReplaceAll(document, "candidate-model-provider", "older-pending"))}
+	older, err := service.Execute(ctx, input)
+	if err != nil || older.ProviderRouteRegistration == nil {
+		t.Fatalf("submit older request: %v", err)
+	}
+	input.Payload = command.ProviderRouteRegistrationInput{Document: []byte(strings.ReplaceAll(document, "candidate-model-provider", "withdrawn-proposal"))}
+	for i := range providerRouteRegistrationPageLimit {
+		input.Mutation.IdempotencyKey = "route-new-submit-" + strconv.Itoa(i)
+		recent, err := service.Execute(ctx, input)
+		if err != nil || recent.ProviderRouteRegistration == nil {
+			t.Fatalf("submit newer request: %v", err)
+		}
+		cancelInput.Mutation.ExpectedVersion = &first
+		cancelInput.Mutation.IdempotencyKey = "route-new-cancel-" + strconv.Itoa(i)
+		cancelInput.Payload = command.ProviderRouteRegistrationInput{Ref: recent.ProviderRouteRegistration.Ref}
+		if _, err = service.Execute(ctx, cancelInput); err != nil {
+			t.Fatalf("cancel newer request: %v", err)
+		}
+	}
+	page, err = service.ListProviderRouteRegistrations(ctx, read)
+	if err != nil || len(page.Items) != providerRouteRegistrationPageLimit {
+		t.Fatalf("unexpected history length: %d err=%v", len(page.Items), err)
+	}
+	var pendingVisible, approvedVisible bool
+	for _, row := range page.Items {
+		if row.Ref == older.ProviderRouteRegistration.Ref && row.State == "SUBMITTED" && row.Review != nil && row.Review.Step == "WAITING" {
+			pendingVisible = true
+		}
+		if row.Ref == id && row.State == "APPROVED" {
+			approvedVisible = true
+		}
+	}
+	if !pendingVisible || !approvedVisible {
+		t.Fatalf("history hid active routes: pending=%v approved=%v", pendingVisible, approvedVisible)
+	}
+	decline.Mutation.IdempotencyKey = "route-old-decline"
+	decline.Payload = command.ProviderRouteRegistrationInput{Ref: older.ProviderRouteRegistration.Ref, ReasonCode: "BUSINESS_POLICY"}
+	if rejected, err := service.Execute(ctx, decline); err != nil || rejected.ProviderRouteRegistration.State != "DECLINED" {
+		t.Fatalf("older pending proposal could not be declined: %v", err)
 	}
 }
