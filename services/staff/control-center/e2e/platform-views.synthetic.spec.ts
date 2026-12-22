@@ -641,7 +641,7 @@ test("обслуживание наблюдает за выпуском без �
       headers: { ETag: '"1"' },
     }),
   );
-  let ready = false;
+  let available = 2;
   let reads = 0;
   let writes = 0;
   await page.route("**/api/v1/administration/maintenance", (route) => {
@@ -667,9 +667,9 @@ test("обслуживание наблюдает за выпуском без �
           services: [
             {
               service: "control-plane",
-              status: ready ? "READY" : "UNSTABLE",
+              status: available === 3 ? "READY" : "UNSTABLE",
               desired: 3,
-              available: ready ? 3 : 2,
+              available,
               minReadySeconds: 10,
             },
           ],
@@ -682,9 +682,14 @@ test("обслуживание наблюдает за выпуском без �
   await services.locator("summary").focus();
   await page.keyboard.press("Enter");
   await expect(services.getByText(/Последняя проверка в/)).toBeVisible();
-  await expect(services).toContainText("Доступно реплик 2 из 3");
-  ready = true;
-  await expect(services).toContainText("Доступно реплик 3 из 3", {
+  await expect(services).toContainText("Доступно реплик 2 · Целевое число 3");
+  available = 4;
+  await expect(services).toContainText("Доступно реплик 4 · Целевое число 3", {
+    timeout: 9500,
+  });
+  await expect(services).toContainText("Готовность к обновлению · 0 из 5");
+  available = 3;
+  await expect(services).toContainText("Доступно реплик 3 · Целевое число 3", {
     timeout: 9500,
   });
   await services.locator("summary").click();
@@ -789,7 +794,7 @@ test("обслуживание сверяет отдельный канал пр
   await page.keyboard.press("Enter");
   await expect(services).toContainText("Готовность к обновлению · 1 из 5");
   await expect(services.getByText("Нет сведений")).toBeVisible();
-  await expect(services).toContainText("Доступно реплик 0 из 2");
+  await expect(services).toContainText("Доступно реплик 0 · Целевое число 2");
   await expect(services).toContainText("Требуется не менее 10 с");
   await expect(services).toContainText("Проверьте стратегию выпуска");
   stamp = proof;

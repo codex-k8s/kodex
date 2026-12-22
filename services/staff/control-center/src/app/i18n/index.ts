@@ -5299,7 +5299,7 @@ const ru = {
         hint: "Пока список открыт, проверяем реплики и настройки обновления каждые 5 секунд. Новые запуски продолжаются, если обслуживание выключено.",
         observed: "Последняя проверка в {time}.",
         counts:
-          "Доступно реплик {available} из {desired} · Время устойчивой готовности {seconds} с",
+          "Доступно реплик {available} · Целевое число {desired} · Время устойчивой готовности {seconds} с",
         names: {
           "control-api-gateway": "Шлюз API",
           "control-plane": "Управление платформой",
@@ -11692,7 +11692,7 @@ const en = {
         hint: "Replica counts and update settings are checked every 5 seconds while this list is open. New runs can start unless maintenance is enabled.",
         observed: "Last checked at {time}.",
         counts:
-          "Available replicas {available} of {desired} · Minimum ready time {seconds} s",
+          "Available replicas {available} · Target {desired} · Minimum ready time {seconds} s",
         names: {
           "control-api-gateway": "API gateway",
           "control-plane": "Control plane",
