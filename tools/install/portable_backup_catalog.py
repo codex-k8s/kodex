@@ -16,13 +16,20 @@ import portable_restore_targets as targets
 import portable_wizard as wizard
 
 
+TARGET_READS = ('preflight-restore', 'inspect-restore-targets', 'inspect-restore-cleanup')
 ACTIONS = {
+    'preflight-restore': 'Проверить пустоту целей',
+    'inspect-restore-targets': 'Сверить объекты пробы',
+    'inspect-restore-cleanup': 'Проверить остаток',
     'list-verified': 'Найти копии',
     'inspect-backup': 'Открыть копию',
     'inspect-verification': 'Сверить содержимое',
     'inspect-restore-drill': 'Сверить квитанцию пробы',
 }
 ERRORS = {
+    **targets.HELP,
+    'CATALOG_TARGET': 'В разделе «Цели пробы» выберите файл стенда и сверьте отпечаток с независимым планом.',
+    'CATALOG_PROOF': 'Для чтения объектов выберите в «Целях пробы» файл допуска именно к этой пробе.',
     'CATALOG_SOURCE': 'Выберите свой файл repository.json с правами 0400 в личном каталоге 0700.',
     'CATALOG_CONFIG': 'Проверьте среду, префикс и ревизию. После sha256: введите 64 знака от 0 до 9 и от a до f.',
     'CATALOG_TOOLS': 'Для запуска контроллера нужны pg_dump, pg_restore и createdb в PATH.',
@@ -32,9 +39,11 @@ ERRORS = {
     'CATALOG_CANCELLED': 'Чтение отменено. Для новой проверки откройте копию заново.',
     'CATALOG_TIMEOUT': 'Время чтения истекло. Проверьте доступность хранилища и повторите проверку.',
     'CATALOG_INVALID': 'Не удалось подтвердить полный ответ для выбранной копии и параметров.',
-    'TARGETS_BUILD': targets.HELP['TARGETS_BUILD'],
 }
 DENIED = {
+    'preflight-restore': 'Пустота целей не подтверждена. Проверьте подключения к PostgreSQL и изолированной папке S3 стенда.',
+    'inspect-restore-targets': 'Не подтверждены все версии объектов пробы. Проверьте доступ, допуск и квитанцию.',
+    'inspect-restore-cleanup': 'Не удалось сверить остаток объектов пробы. Не повторяйте удаление без проверки.',
     'list-verified': 'Список не получен. Проверьте права на чтение версий и полноту каталога. '
                      'При более чем 16 манифестах введите известный ID вручную.',
     'inspect-backup': 'Копия не подтверждена. Проверьте доступ к репозиторию, ID и наличие квитанции проверки.',
@@ -160,12 +169,47 @@ def drill(result, previous, pins):
             "Текущее состояние и очистка целей не проверялись.")
 
 
+def target_result(action, value, previous):
+    if action == 'preflight-restore':
+        exact(value, 'state')
+        wizard.require(value['state'] == 'EMPTY_TARGETS_READY', INVALID)
+        return Result('Целевые базы отсутствуют, папка S3 пуста. Восстановление не запускалось.')
+    exact(value, 'operation', 'state', 'remainingObjects')
+    remaining = count(value['remainingObjects'])
+    wizard.require(value['operation'] == action and remaining <= previous.objects, INVALID)
+    if action == 'inspect-restore-targets':
+        wizard.require(value['state'] == 'RESTORED_CONTENT_PRESENT' and remaining == previous.objects, INVALID)
+        message = f'Совпали все версии объектов S3 · {remaining}. Содержимое баз не проверялось.'
+    else:
+        wizard.require(value['state'] == ('REMAINING' if remaining else 'EMPTY'), INVALID)
+        message = f'Осталось объектов S3 · {remaining}. Удаление не запускалось.'
+    return Result(message, previous)
+
+
+def target_inputs(action, fields, pins):
+    # Проверка после очистки допускает историческую квитанцию. Она никогда не разрешает запись.
+    wizard.require(fields['environment'] == 'staging' and targets.DIGEST.fullmatch(fields['target']),
+                   'CATALOG_TARGET')
+    target = targets.protected_path(fields.get('targets_file', ''), 'targets.json', 'TARGETS_FILE')
+    proof = None
+    if action != 'preflight-restore':
+        proof = targets.protected_path(fields.get('targets_approval', ''), 'approval.json', 'CATALOG_PROOF')
+        targets.compare_approval(proof[0], (fields['backup_id'], pins[0], pins[1]), fields['target'])
+    actual = targets.fingerprint('staging', target[0])
+    wizard.require(actual == fields['target'], 'CATALOG_TARGET')
+    review = targets.Review('staging', actual, None, None, (target, proof))
+    targets.unchanged(review)
+    return review
+
+
 def project(action, raw, source, backup_id, previous, pins):
     wizard.require(0 < len(raw) <= targets.LIMIT, INVALID)
     try:
         value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
     except (ValueError, RecursionError, wizard.Rejected):
         raise wizard.Rejected(INVALID) from None
+    if action in TARGET_READS:
+        return target_result(action, value, previous)
     if action == 'list-verified':
         exact(value, 'complete', 'backupIds')
         ids = value['backupIds']
@@ -214,17 +258,19 @@ def execute(action, fields, previous, cancelled, catalog=None):
                BACKUP_CONTROLLER_RELEASE_REVISION=revision, BACKUP_CONTROLLER_REPOSITORY_CREDENTIALS_FILE=str(source.identity[0]))
     backup_id = fields['backup_id']
     pins = ()
-    if action != 'list-verified':
+    if action not in ('list-verified', 'preflight-restore'):
         wizard.require(targets.BACKUP.fullmatch(backup_id), 'CATALOG_ID')
         env['BACKUP_CONTROLLER_BACKUP_ID'] = backup_id
-    if action in ('inspect-verification', 'inspect-restore-drill'):
+    drill_read = action in ('inspect-restore-drill', 'inspect-restore-targets', 'inspect-restore-cleanup')
+    if action == 'inspect-verification' or drill_read:
         wizard.require(previous and previous.source == source and previous.backup_id == backup_id, 'CATALOG_CHANGED')
-    if action == 'inspect-restore-drill':
+    if drill_read:
         pins = fields['restore_id'], fields['approval_id'], fields['target']
         wizard.require(targets.NAME.fullmatch(pins[0]) and targets.NAME.fullmatch(pins[1])
                        and targets.DIGEST.fullmatch(pins[2]), 'CATALOG_DRILL')
         env.update(BACKUP_CONTROLLER_RESTORE_ID=pins[0], BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID=pins[1],
                    BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256=pins[2])
+    review = target_inputs(action, fields, pins) if action in TARGET_READS else None
     wizard.require(all(shutil.which(name) for name in ('pg_dump', 'pg_restore', 'createdb')), 'CATALOG_TOOLS')
     with tempfile.TemporaryDirectory(prefix='kodex-catalog-') as folder:
         executable = Path(folder) / 'backup-controller'
@@ -232,7 +278,19 @@ def execute(action, fields, previous, cancelled, catalog=None):
         source.check()
         wizard.require(not cancelled.is_set(), 'CATALOG_CANCELLED')
         env.update(HOME=folder, BACKUP_CONTROLLER_WORK_DIRECTORY=folder)
+        if review:
+            if drill_read:
+                # Только после сверки точной версии манифеста обращаемся к хранилищу пробы.
+                proof = read(executable, 'inspect-restore-drill', env, cancelled)
+                project('inspect-restore-drill', proof, source, backup_id, previous, pins)
+                source.check()
+                env['BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE'] = str(review.inputs[1][0])
+            env['BACKUP_CONTROLLER_RESTORE_TARGETS_FILE'] = str(review.inputs[0][0])
+            targets.unchanged(review)
+            wizard.require(not cancelled.is_set(), 'CATALOG_CANCELLED')
         raw = read(executable, action, env, cancelled)
+        if review:
+            targets.unchanged(review)
         wizard.require(not cancelled.is_set(), 'CATALOG_CANCELLED')
         source.check()
     return project(action, raw, source, backup_id, previous, pins)
@@ -287,11 +345,15 @@ def open_catalog(root, main, environment, fields):
     entry(7, 'target', 'Отпечаток из плана')
     actions = ttk.Frame(page)
     actions.grid(row=8, column=0, columnspan=3, sticky='ew', pady=6)
-    for index, (action, label) in enumerate(ACTIONS.items()):
+    actions_shown = [key for key in ACTIONS if key not in TARGET_READS]
+    if environment == 'staging':
+        actions_shown.extend(TARGET_READS)
+    for index, action in enumerate(actions_shown):
+        label = ACTIONS[action]
         button = ttk.Button(actions, text=label, command=lambda key=action: run(key))
         buttons[action] = button
-        button.grid(row=0, column=index, padx=3, sticky='ew')
-        actions.columnconfigure(index, weight=1)
+        button.grid(row=index // 4, column=index % 4, padx=3, pady=2, sticky='ew')
+        actions.columnconfigure(index % 4, weight=1)
     info = tk.StringVar()
     ttk.Label(page, textvariable=info, wraplength=670, justify='left').grid(
         row=9, column=0, columnspan=3, sticky='nw')
@@ -306,7 +368,7 @@ def open_catalog(root, main, environment, fields):
         for item in controls:
             item.state(['disabled' if running else '!disabled'])
         for action, button in buttons.items():
-            disabled = running or (action in ('inspect-verification', 'inspect-restore-drill') and not previous)
+            disabled = running or (action not in ('list-verified', 'inspect-backup', 'preflight-restore') and not previous)
             button.state(['disabled' if disabled else '!disabled'])
         use.state(['disabled' if running or not previous else '!disabled'])
         back.state(['disabled' if running else '!disabled'])
@@ -350,6 +412,22 @@ def open_catalog(root, main, environment, fields):
             return
         selected = dict(environment=environment, **{key: variable.get() for key, variable in variables.items()})
         reviewed = previous
+        if action in TARGET_READS:
+            selected['targets_file'] = fields['targets_file'].get()
+            selected['targets_approval'] = fields['targets_approval'].get()
+            if not selected['targets_file'] or not targets.DIGEST.fullmatch(selected['target']):
+                status.set(ERRORS['CATALOG_TARGET'])
+                return
+            if action != 'preflight-restore' and not selected['targets_approval']:
+                status.set(ERRORS['CATALOG_PROOF'])
+                return
+            effect = ('Проверить отсутствие баз PostgreSQL и объектов в S3' if action == 'preflight-restore'
+                      else 'Сверить квитанцию и версии объектов в S3')
+            if not messagebox.askokcancel(ACTIONS[action],
+                    f'{effect} на изолированном стенде?\nОтпечаток из плана · {selected["target"]}\n'
+                    'Используются файлы из раздела «Цели пробы». Восстановление и удаление не выполняются.',
+                    default='cancel', parent=root):
+                return
         if action == 'inspect-verification':
             if not reviewed or not messagebox.askokcancel(
                     ACTIONS[action], f'ID копии · {reviewed.backup_id}\n{reviewed.summary()}\n'

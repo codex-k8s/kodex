@@ -55,7 +55,8 @@ class CatalogTest(unittest.TestCase):
 
     def test_closed_commands_and_explicit_environment(self):
         self.assertEqual(set(catalog.ACTIONS), {'list-verified', 'inspect-backup', 'inspect-verification',
-                                               'inspect-restore-drill'})
+                                               'inspect-restore-drill', 'preflight-restore',
+                                               'inspect-restore-targets', 'inspect-restore-cleanup'})
         for action in ('backup', 'verify', 'restore-drill', 'serve', 'retain', 'cleanup-restore-drill', 'unknown', ''):
             with self.subTest(action=action), self.assertRaises(wizard.Rejected):
                 self.request(action, LIST)
@@ -173,6 +174,113 @@ class CatalogTest(unittest.TestCase):
             self.request('inspect-verification', READBACK, current)
         self.launch.assert_not_called()
 
+    def stage_files(self):
+        target = self.file.with_name('targets.json')
+        target.write_bytes(b'local-fixture')
+        target.chmod(0o400)
+        proof = self.file.with_name('approval.json')
+        proof.write_text(json.dumps(dict(schemaVersion=1, backupId=BACKUP, approvalId='approval',
+                                         restoreId='rehearsal', targetSetSha256=TARGET, expiresAt=WHEN)))
+        proof.chmod(0o400)
+        self.fields.update(environment='staging', targets_file=str(target), targets_approval=str(proof))
+        self.enterContext(patch.object(catalog.targets, 'fingerprint', return_value=TARGET))
+        return target, proof
+
+    def test_empty_targets_are_separate_from_a_completed_restore(self):
+        reply = dict(state='EMPTY_TARGETS_READY')
+        with self.assertRaisesRegex(wizard.Rejected, 'CATALOG_TARGET'):
+            self.request('preflight-restore', reply)
+        target, _ = self.stage_files()
+        self.fields.update(backup_id='', restore_id='', targets_approval='')
+        self.assertIn('папка S3 пуста', self.request('preflight-restore', reply).message)
+        env = self.launch.call_args.kwargs['env']
+        self.assertEqual(env['BACKUP_CONTROLLER_RESTORE_TARGETS_FILE'], str(target))
+        self.assertNotIn('BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE', env)
+        self.assertNotIn('BACKUP_CONTROLLER_BACKUP_ID', env)
+        with self.assertRaisesRegex(wizard.Rejected, 'CATALOG_INVALID'):
+            self.request('preflight-restore', dict(reply, extra='unknown'))
+        self.fields.update(target=REVISION)
+        self.launch.reset_mock()
+        with self.assertRaisesRegex(wizard.Rejected, 'CATALOG_TARGET'):
+            self.request('preflight-restore', reply)
+        self.launch.assert_not_called()
+
+    def test_exact_restore_receipt_and_historical_inspection_without_cleanup(self):
+        target, proof = self.stage_files()
+        current = self.request('inspect-backup', METADATA).snapshot
+        for action, state, count in [('inspect-restore-targets', 'RESTORED_CONTENT_PRESENT', 2),
+                                     ('inspect-restore-cleanup', 'REMAINING', 1),
+                                     ('inspect-restore-cleanup', 'EMPTY', 0)]:
+            reply = dict(operation=action, state=state, remainingObjects=count)
+            self.launch.reset_mock()
+            self.process.communicate.side_effect = [(json.dumps(v).encode(), None) for v in (DRILL, reply)]
+            result = self.request(action, reply, current)
+            self.assertEqual(result.snapshot, current)
+            self.assertIn(str(count), result.message)
+            self.assertEqual([call.args[0][-1] for call in self.launch.call_args_list],
+                             ['inspect-restore-drill', action])
+            env = self.launch.call_args.kwargs['env']
+            self.assertEqual(env['BACKUP_CONTROLLER_RESTORE_TARGETS_FILE'], str(target))
+            self.assertEqual(env['BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE'], str(proof))
+            for invalid in [dict(reply, remainingObjects=True), dict(reply, remainingObjects=3),
+                            dict(reply, operation='cleanup-restore-drill'), dict(reply, remainingObjects=-1),
+                            dict(reply, remainingObjects=0 if count else 1)]:
+                with self.assertRaises(wizard.Rejected):
+                    catalog.target_result(action, invalid, current)
+
+    def test_readback_rejects_changed_pins_and_missing_or_replaced_inputs(self):
+        target, _ = self.stage_files()
+        current = self.request('inspect-backup', METADATA).snapshot
+        self.launch.reset_mock()
+        self.fields['approval_id'] = 'another'
+        with self.assertRaisesRegex(wizard.Rejected, 'TARGETS_APPROVAL'):
+            self.request('inspect-restore-cleanup', DRILL, current)
+        self.launch.assert_not_called()
+        self.fields['approval_id'] = 'approval'
+        with self.assertRaisesRegex(wizard.Rejected, 'CATALOG_CHANGED'):
+            self.request('inspect-restore-cleanup', dict(DRILL, backup=dict(METADATA, manifestVersion='new')), current)
+        self.assertEqual(self.launch.call_count, 1)
+        self.launch.reset_mock()
+        self.build.side_effect = lambda _: target.chmod(0o600)
+        with self.assertRaisesRegex(wizard.Rejected, 'TARGETS_CHANGED'):
+            self.request('preflight-restore', dict(state='EMPTY_TARGETS_READY'))
+        self.launch.assert_not_called()
+
+    def test_staging_window_requires_confirmation_before_connection(self):
+        import test_portable_desktop as desktop_tests
+        self.stage_files()
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            import tkinter as tk
+            parent = next(item for item in root.winfo_children() if item.winfo_manager() == 'pack')
+            fields = {key: tk.StringVar(value=self.fields.get(key, '')) for key in
+                      ('targets_file', 'targets_approval', 'targets_backup_id', 'targets_restore_id', 'targets_approval_id')}
+            catalog.open_catalog(root, parent, 'staging', fields)
+            root.update()
+            page = next(item for item in root.winfo_children() if item.winfo_manager() == 'pack')
+            entries = {item.grid_info()['row']: item for item in page.winfo_children() if isinstance(item, ttk.Entry)}
+            controls = {item.cget('text'): item for item in children(page) if isinstance(item, ttk.Button)}
+            self.assertIn('disabled', controls['Проверить остаток'].state())
+            for row, value in [(1,str(self.file)), (3,REVISION), (7,TARGET)]:
+                entries[row].insert(0, value)
+            button = controls['Проверить пустоту целей']
+            with patch.object(messagebox, 'askokcancel', side_effect=[False, True]) as confirm:
+                button.invoke()
+                self.assertEqual(confirm.call_args.kwargs['default'], 'cancel')
+                self.launch.assert_not_called()
+                self.process.communicate.return_value = (b'{"state":"EMPTY_TARGETS_READY"}', None)
+                button.invoke()
+                deadline = time.monotonic() + 4
+                while 'disabled' in button.state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+            self.assertEqual(self.launch.call_args.args[0][-1], 'preflight-restore')
+            self.assertTrue(any('папка S3 пуста' in str(item.cget('text')) for item in children(page)
+                                if isinstance(item, ttk.Label)))
+            controls['Назад'].invoke()
+
+        desktop_tests.RestoreTargetsDesktopTest.run_hidden(self, loop)
+
     def test_denial_timeout_and_cancel_never_publish_a_result(self):
         self.process.returncode = 1
         with self.assertRaisesRegex(wizard.Rejected, 'CATALOG_READ'):
@@ -218,7 +326,9 @@ class CatalogTest(unittest.TestCase):
             page = next(item for item in root.winfo_children() if item.winfo_manager() == 'pack')
             controls = {item.cget('text'): item for item in children(page) if isinstance(item, ttk.Button)}
             entries = {item.grid_info()['row']: item for item in page.winfo_children() if isinstance(item, ttk.Entry)}
-            find, inspect, verify, drill = (controls[label] for label in catalog.ACTIONS.values())
+            find, inspect, verify, drill = (controls[label] for key, label in catalog.ACTIONS.items()
+                                            if key not in catalog.TARGET_READS)
+            self.assertTrue({catalog.ACTIONS[key] for key in catalog.TARGET_READS}.isdisjoint(controls))
             use = controls['Перенести ID в цели пробы']
 
             def click(button, value):
