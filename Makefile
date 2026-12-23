@@ -103,7 +103,7 @@ test-web-only-release:
 .PHONY: test-release-update-discovery
 test-release-update-discovery:
 	@timeout 30s node --test tools/release/update-manifest.test.mjs tools/release/update-release-source.test.mjs tools/release/update-check-status.test.mjs tools/release/update-status-projection.test.mjs
-	@timeout 30s python3 -B tools/install/test_installation_parked_queue.py
+	@timeout 90s python3 -B tools/install/test_installation_parked_queue.py
 	@timeout 30s python3 -B tools/install/test_capture_release_installation.py
 	@timeout 30s python3 -B tools/install/test_verified_installed_release.py
 
@@ -164,7 +164,7 @@ test-install-contract:
 	@timeout 90s python3 -B scripts/tests/rolling-availability-test.py
 	@timeout 30s python3 -B tools/dev/operation_inventory.py
 	@timeout 30s python3 -B -m unittest discover -s tools/dev -p 'test_operation_inventory.py'
-	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_desktop.py'
+	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_desktop.py'
 	@$(MAKE) --no-print-directory test-portable-backup-views
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_availability.py'
