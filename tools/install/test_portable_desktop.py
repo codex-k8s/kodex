@@ -232,6 +232,7 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
         import test_portable_release_acquisition as fixtures
 
         fixture = fixtures.SignedFixture(self)
+        fixture.sign_schema(20261214000100)
 
         def loop(root, children, ttk, filedialog, messagebox):
             root.update()
@@ -242,20 +243,34 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             entries = {item.grid_info()["row"]: item for item in children(page) if isinstance(item, ttk.Entry)}
             buttons = {item.cget("text"): item for item in children(page) if isinstance(item, ttk.Button)}
             preview, save, readback = (buttons[name] for name in desktop.releases.ACTIONS.values())
+            steps = buttons["Переход к схеме мастера"]
 
             def click(button):
                 self.assertNotIn("disabled", button.state())
                 button.invoke()
+                if "disabled" in preview.state():
+                    self.assertIn("disabled", steps.state())
                 deadline = time.monotonic() + 10
                 while "disabled" in preview.state() and time.monotonic() < deadline:
                     root.update()
                     time.sleep(0.01)
                 self.assertNotIn("disabled", preview.state())
 
+            self.assertIn("disabled", steps.state())
             self.assertIn("disabled", save.state())
             entries[0].insert(0, fixtures.TAG)
             entries[1].insert(0, str(fixture.output))
             click(preview)
+            self.assertTrue(any(isinstance(item, ttk.Label) and "Прямой переход запрещён" in item.cget("text")
+                                for item in children(root)))
+            with patch.object(messagebox, "showinfo") as popup:
+                click(steps)
+                message = popup.call_args.kwargs["detail"]
+                self.assertIn("Число промежуточных выпусков — 11", popup.call_args.args[1])
+                self.assertIn("Не включайте обслуживание", popup.call_args.args[1])
+                for text in ("20261214000100", "20261222000700", "Переходов по каталогу · 12",
+                             "125 → 127", "127 → 128", "128 → 129", "Пробное восстановление"):
+                    self.assertIn(text, message)
             for row in (5, 6, 7):
                 self.assertIn("readonly", entries[row].state())
             self.assertEqual(entries[6].get(), fixtures.publisher.SOURCE)
@@ -270,6 +285,7 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             self.assertEqual(list(fixture.output.iterdir()), [])
             entries[2].insert(0, str(fixture.assets))
             self.assertEqual(entries[5].get(), "")
+            self.assertIn("disabled", steps.state())
             self.assertIn("disabled", save.state())
             click(preview)
             with patch.object(messagebox, "askokcancel", return_value=True):
@@ -282,10 +298,16 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
                 self.assertEqual(entries[5].get(), "")
                 click(readback)
                 self.assertEqual(entries[5].get(), str(expected))
+                with patch.object(messagebox, "showinfo") as popup:
+                    click(steps)
+                    self.assertEqual(popup.call_args.kwargs["detail"], message)
                 (expected / "release-manifest.sig").write_bytes(b"0" * 64)
                 click(readback)
                 self.assertEqual(entries[5].get(), "")
                 self.assertIn("disabled", save.state())
+                self.assertIn("disabled", steps.state())
+                self.assertFalse(any(isinstance(item, ttk.Label) and "Прямой переход запрещён" in item.cget("text")
+                                     for item in children(root)))
                 self.assertEqual(entries[7].get(), "")
                 self.assertTrue(any(isinstance(item, ttk.Label) and "не пройдена" in item.cget("text")
                                     for item in children(root)))

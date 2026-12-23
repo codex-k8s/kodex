@@ -10,6 +10,9 @@ import stat
 import subprocess
 import tempfile
 
+import bootstrap_upgrade as upgrade
+import portable_policy as policy
+import portable_rehearsal as rehearsal
 import portable_wizard as wizard
 from verified_installed_release import ASSET_LIMITS, VERIFIER
 
@@ -52,6 +55,7 @@ class Review:
     revision: str
     profile: str
     lock: str
+    control_plane: int
     source: Directory | None
     target: Directory
     assets: dict = field(repr=False)
@@ -67,6 +71,60 @@ class Review:
     def summary(self):
         return (f'{self.tag} · {self.profile}\nРевизия · {self.revision}\n'
                 f'SHA-256 файла версий · {self.lock}')
+
+
+def schema_steps(source):
+    """Показываем лишь однозначные шаги точного каталога. Допуск остаётся за bootstrap_upgrade."""
+    target = upgrade.CURRENT_IMAGE_SCHEMA
+    steps = []
+    while source < target:
+        predecessors = upgrade.EXACT_CATALOG_FORWARD.get(target, ())
+        if target not in upgrade.EXACT_CATALOG_PROOFS or not predecessors:
+            return None
+        steps.append(target)
+        if source in predecessors:
+            return tuple(reversed(steps))
+        if len(predecessors) != 1 or predecessors[0] >= target:
+            return None
+        target = predecessors[0]
+    return () if source == target else None
+
+
+def schema_notice(source):
+    """Сравниваем схему подписанного исходного выпуска с кодом мастера до обслуживания."""
+    if source > upgrade.CURRENT_IMAGE_SCHEMA:
+        return 'Схема выпуска новее схемы мастера. Не выполняйте откат.'
+    steps = schema_steps(source)
+    if steps is None:
+        return 'Однозначный путь к схеме мастера не найден. Не включайте обслуживание.'
+    if not steps:
+        return 'Схема Control Plane совпадает. Для оценки перехода проверьте прежний выпуск.'
+    if len(steps) == 1:
+        return 'Для одного шага к схеме мастера нужны проверки рендера, образов и квитанций.'
+    return f'Прямой переход запрещён. Не включайте обслуживание. Число промежуточных выпусков — {len(steps) - 1}.'
+
+
+def schema_details(review):
+    """Ограничения схемы не зависят от тега и не подтверждают фактическое состояние установки."""
+    source = review.control_plane
+    steps = schema_steps(source)
+    lines = [f'{review.tag} · Control Plane', f'Исходная схема · {source}',
+             f'Схема мастера · {upgrade.CURRENT_IMAGE_SCHEMA}']
+    if steps:
+        lines += ['', f'Переходов по каталогу · {len(steps)}']
+        lines += [' → '.join(map(str, steps[i:i + 2])) for i in range(0, len(steps), 2)]
+        lines.append('На каждый шаг нужны подписанный комплект, совместимые образы и квитанция.')
+        if len(steps) > 1:
+            lines.append('Наличие комплектов не проверялось.')
+    if source not in rehearsal.RESTORED:
+        lines.append('Пробное восстановление исходной схемы в мастере недоступно.')
+    if steps and source == upgrade.ROUTE_REGISTRATION_IMAGE_SCHEMA:
+        lines += ['', 'Если действует политика RPC 125, нужны отдельные ротации.']
+        lines += [policy.PROFILES[key] for key in (
+            'SEARCH_AND_ROUTE_DECISIONS_125_127', 'INSTALLATION_BACKUP_127_128', 'INSTALLATION_AVAILABILITY_128_129',
+        )]
+    lines += ['', 'Установка и политика RPC не проверялись. Сверьте их отдельно.']
+    return '\n'.join(lines)
 
 
 @contextmanager
@@ -175,12 +233,14 @@ def acquire(tag, source, target, saved):
         manifest = json.loads(assets['release-manifest.json'], object_pairs_hook=wizard.unique_fields)
         wizard.require(manifest['tag'] == tag and manifest['releaseLockSHA256'] == wizard.checksum(assets['release-lock.json'])
                        and result == dict(manifest, status='RELEASE_ACQUIRED', directory=str(output)), 'RELEASE_REJECTED')
+        control_plane = manifest['schemaHeads']['control-plane']
+        wizard.require(type(control_plane) is int and control_plane > 0, 'RELEASE_REJECTED')
     if source:
         wizard.require(original == assets == read_assets(source), 'RELEASE_CHANGED')
     if saved:
         wizard.require(target.path.name == bundle_name(assets), 'RELEASE_CHANGED')
     wizard.require(pin(str(target.path)) == target, 'RELEASE_CHANGED')
-    return Review(tag, manifest['sourceSHA'], manifest['profile'], manifest['releaseLockSHA256'],
+    return Review(tag, manifest['sourceSHA'], manifest['profile'], manifest['releaseLockSHA256'], control_plane,
                   source, target, assets, saved)
 
 

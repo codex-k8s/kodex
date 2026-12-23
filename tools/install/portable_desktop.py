@@ -211,7 +211,13 @@ def main():
         release_results["Папка комплекта"].set(str(review.directory) if review else "")
         release_results["Ревизия"].set(review.revision if review else "")
         release_results["SHA-256 файла версий"].set(review.lock if review else "")
-        summary.set(f"{review.tag} · {review.profile}" if review else "")
+        summary.set((f"{review.tag} · {review.profile} · Control Plane {review.control_plane}\n"
+                     f"{releases.schema_notice(review.control_plane)}") if review else "")
+
+    def show_schema_steps():
+        if not busy and release_review:
+            messagebox.showinfo("Переход к схеме мастера", releases.schema_notice(release_review.control_plane),
+                                detail=releases.schema_details(release_review), parent=root)
 
     def tab(title):
         page = ttk.Frame(tabs, padding=14)
@@ -391,11 +397,15 @@ def main():
         ttk.Label(release, text=title).grid(row=row, column=0, sticky="w")
         ttk.Entry(release, textvariable=variable, state="readonly", width=58).grid(
             row=row, column=1, columnspan=2, sticky="ew", padx=6, pady=4)
+    schema_button = ttk.Button(release, text="Переход к схеме мастера", command=show_schema_steps)
+    schema_button.grid(row=8, column=0, sticky="ew", padx=4, pady=5)
     ttk.Label(release, text=(
-        "После перезапуска укажите тег, нажмите «Сверить сохранённый» и выберите созданную мастером папку."
-    ), wraplength=625, justify="left").grid(row=8, column=0, columnspan=3, sticky="w", pady=5)
+        "Для оценки перехода проверьте исходный выпуск. После перезапуска укажите тег, нажмите "
+        "«Сверить сохранённый» и выберите папку комплекта."
+    ), wraplength=420, justify="left").grid(row=8, column=1, columnspan=2, sticky="w", padx=6, pady=5)
 
     def toggle():
+        schema_button.state(["disabled" if busy or not release_review else "!disabled"])
         for key, button in release_buttons.items():
             disabled = busy or (key == "release-save" and (not release_review or release_review.saved))
             button.state(["disabled" if disabled else "!disabled"])
@@ -654,7 +664,7 @@ def main():
                 show_release(release_review)
                 status.set(str(value) if not ok else (
                     "Сохранённый комплект проверен. Установка не запускалась." if value.saved else
-                    "Проверка пройдена. Сверьте выпуск и папку перед сохранением."))
+                    "Подпись и файл версий проверены. Сверьте выпуск и папку перед сохранением."))
                 toggle()
                 return
             if action in targets.ACTIONS:
