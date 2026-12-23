@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"regexp"
 	"sort"
@@ -529,7 +530,7 @@ func (server *Server) serveSession(parent context.Context, connection *websocket
 				return
 			}
 		case signal := <-multiplexer.platformSignals:
-			if !multiplexer.dispatchPlatformSignal(signal) {
+			if !multiplexer.collectCatalogBurst(signal, expiry.C) || !multiplexer.dispatchPlatformSignal(signal) {
 				return
 			}
 		case runRef := <-multiplexer.runSignals:
@@ -1097,6 +1098,31 @@ func (multiplexer *sessionMultiplexer) queuedPlatformWakesCoverCursor(current in
 func batchableCatalog(signal platformSignal) bool {
 	return signal.Kind == "RUN" && signal.EventName == "RUN_CHANGED" ||
 		signal.Kind == "ARTIFACT" && signal.EventName == "ARTIFACT_CHANGED"
+}
+
+// collectCatalogBurst spreads simultaneous tab reads and lets a short burst reach the existing bounded FIFO.
+// It never reads ahead, extends session expiry or associates a wake arriving after the read with an old snapshot.
+// collectCatalogBurst разносит чтения вкладок и даёт серии событий попасть в существующую ограниченную очередь.
+// Сигналы не извлекаются заранее, срок сеанса сохраняется, поступления после чтения требуют свежего снимка.
+func (multiplexer *sessionMultiplexer) collectCatalogBurst(first platformSignal, expiry <-chan time.Time) bool {
+	if !batchableCatalog(first) || first.Sequence != multiplexer.platformCursor+1 ||
+		platformSignalOutsideScope(first, multiplexer.projectRef) || len(multiplexer.platformSignals) > 0 {
+		return true
+	}
+	pause := time.NewTimer(80*time.Millisecond + rand.N(120*time.Millisecond))
+	defer pause.Stop()
+	select {
+	case <-multiplexer.ctx.Done():
+		return false
+	case <-expiry:
+		multiplexer.terminate("SESSION_EXPIRED", websocket.StatusPolicyViolation)
+		return false
+	case <-multiplexer.overflow:
+		multiplexer.terminate("BACKPRESSURE_EXCEEDED", websocket.StatusTryAgainLater)
+		return false
+	case <-pause.C:
+		return multiplexer.ctx.Err() == nil
+	}
 }
 
 // dispatchPlatformSignal handles the wake selected by the socket loop. Only consecutive same-scope wakes already queued before the owner read can join it. No timer delays the first read or shortens its normal deadline.
