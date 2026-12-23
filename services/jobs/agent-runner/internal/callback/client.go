@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ import (
 // Client owns execution-ticket authentication, a control callback client and a separately budgeted file client sharing the selected transport; construction does not authorize an execution.
 // Client хранит execution ticket, клиент управляющих callback и отдельный файловый клиент с общим выбранным транспортом; создание не авторизует исполнение.
 type Client struct {
+	logger      *slog.Logger
 	http        *http.Client
 	files       *http.Client
 	base        *url.URL
@@ -123,9 +125,11 @@ func (client *Client) PublishedMessage(ctx context.Context, input model.Input, m
 // Итоговая диагностика сохраняет ограниченное окно доставки после отмены исполнения.
 func (client *Client) Complete(ctx context.Context, input model.Input, payload runtimecontract.RunnerCompletionRequest) error {
 	if err := payload.Validate(); err != nil {
+		client.logInvalidCompletion(ctx, "PAYLOAD")
 		return errors.New("validate runtime completion: " + err.Error())
 	}
 	if payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest || payload.Attempt != input.Attempt {
+		client.logInvalidCompletion(ctx, "PROVENANCE")
 		return errors.New("validate runtime completion: provenance does not match RuntimeRevision")
 	}
 	payload = interruptedCompletion(input, payload)

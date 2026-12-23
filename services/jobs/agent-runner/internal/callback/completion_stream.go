@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
@@ -43,9 +44,14 @@ func (client *Client) deliverCompletion(ctx context.Context, input model.Input, 
 	defer cancel()
 	endpoint := *client.base
 	endpoint.Path = "/v1/executions/" + url.PathEscape(input.LeaseRef) + "/complete"
-	return retryCallback(delivery, delays, runtimecontract.CompletionStreamTimeout, func(attempt context.Context) (bool, error) {
+	started := time.Now()
+	attempts := 0
+	err := retryCallback(delivery, delays, runtimecontract.CompletionStreamTimeout, func(attempt context.Context) (bool, error) {
+		attempts++
 		return client.sendCompletion(attempt, input, endpoint.String(), payload)
 	})
+	client.logCompletion(ctx, payload, attempts, started, err)
+	return err
 }
 
 // sendCompletion joins the pipe producer on every exit. An early reply closes the reader so even
@@ -90,6 +96,9 @@ func (client *Client) sendCompletion(ctx context.Context, input model.Input, end
 		return true, errors.New("runtime callback is unavailable")
 	}
 	if response.StatusCode != http.StatusNoContent {
+		if client.logger != nil {
+			client.logger.WarnContext(attempt, "runtime completion HTTP request rejected", "status_code", response.StatusCode, "retryable", retryableCallbackStatus(response.StatusCode))
+		}
 		return retryableCallbackStatus(response.StatusCode), errors.New("runtime callback rejected request with status " + strconv.Itoa(response.StatusCode))
 	}
 	if streamErr != nil {

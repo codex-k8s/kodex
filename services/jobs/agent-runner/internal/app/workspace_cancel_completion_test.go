@@ -102,6 +102,7 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	defer slog.SetDefault(previous)
 	runtime := turnRuntime{
+		logger: slog.Default(),
 		prepare: func(ctx context.Context, _ model.Input, _ *callback.Client) (preparedTurn, string, error) {
 			return preparedTurn{ctx: ctx, proxy: proxy, cancel: func() {}}, "", nil
 		},
@@ -120,6 +121,10 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 	}
 	if err := runTurn(ctx, input, client, nil, runtime); err != nil {
 		t.Fatal("acknowledged failure was not delivered after cancellation", err)
+	}
+	requireCompletionLog(t, logs.Bytes(), false, 1)
+	if strings.Contains(logs.String(), "synthetic stopped executor") || !strings.Contains(logs.String(), "runtime provider execution finished") || !strings.Contains(logs.String(), "runtime workspace shutdown unconfirmed") {
+		t.Fatal("lost causal stages or published executor text")
 	}
 	if !proxy.quiesced || !proxy.closed || progress != 1 || completed != 1 || executions != 1 || !strings.Contains(logs.String(), `"quiescence_stage":"EXECUTOR_JOIN"`) || strings.Contains(logs.String(), `"quiescence_stage":"WRITER_ACK"`) {
 		t.Fatal("executor denial did not stop before positive-record publication or lost its closed stage")

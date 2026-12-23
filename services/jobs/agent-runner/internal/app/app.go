@@ -329,14 +329,20 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 // runTurn prepares once, reports readiness/progress, builds the prompt and executes the broker once while validating and delivering typed activity. It preserves measured usage on execution/deadline/activity failures and independently closes the proxy; a nil return means callback delivery succeeded, not necessarily that the model task succeeded.
 // runTurn один раз готовит ход, сообщает readiness/progress, строит prompt и однократно выполняет broker с проверкой и доставкой typed activity. Сохраняет измеренный расход при execution/deadline/activity failures и независимо закрывает прокси; nil означает успешную доставку callback, не обязательно успех задачи модели.
 func runTurn(ctx context.Context, input model.Input, client *callback.Client, workingPathReady func(), runtime turnRuntime) error {
+	runtime.logger = turnLogger(runtime.logger, input)
+	client = client.WithLogger(runtime.logger)
+	start := time.Now()
+	runtime.logger.InfoContext(ctx, "runtime turn preparation started")
 	prepared, code, err := runtime.prepare(ctx, input, client)
 	if err != nil {
+		runtime.logger.WarnContext(ctx, "runtime turn preparation failed", "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
 		if code == "" {
 			return err
 		}
 		return completeFailure(ctx, input, client, code)
 	}
 	ctx = prepared.ctx
+	runtime.logger.InfoContext(ctx, "runtime turn prepared", "duration_ms", time.Since(start).Milliseconds())
 	defer prepared.cancel()
 	defer func() {
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -347,22 +353,28 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		workingPathReady()
 	}
 	if err := client.Progress(ctx, input, "MODEL_REQUEST_RUNNING"); err != nil {
+		runtime.logger.WarnContext(ctx, "initial runtime progress callback failed")
 		return err
 	}
 	var prompt []byte
 	if !input.WorkMessagePump {
 		prompt, err = buildPrompt(input)
 		if err != nil {
+			runtime.logger.WarnContext(ctx, "runtime prompt construction failed")
 			return completeFailure(ctx, input, client, "RUNTIME_INPUT_INVALID")
 		}
 	}
 	activityFailed := false
+	start = time.Now()
+	runtime.logger.InfoContext(ctx, "runtime provider execution started", "work_message_pump", input.WorkMessagePump)
 	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy, func(activity runtimecontract.RuntimeActivity) error {
 		if err := activity.Validate(); err != nil {
 			activityFailed = true
+			runtime.logger.WarnContext(ctx, "runtime activity rejected before delivery")
 			return errors.New("runtime activity is invalid")
 		}
 		var err error
+		callbackStart := time.Now()
 		if activity.Progress != "" {
 			err = client.Progress(ctx, input, activity.Progress)
 		} else if activity.ProviderProcess != nil {
@@ -371,7 +383,9 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 			err = client.ModelMeasurement(ctx, input, *activity.ModelMeasurement)
 		} else if activity.ModelInput != nil {
 			// Снимок имеет собственный исход хранения, независимо от результата сотрудника.
-			_ = client.ModelInput(ctx, input, *activity.ModelInput)
+			snapshotErr := client.ModelInput(ctx, input, *activity.ModelInput)
+			logActivity(ctx, runtime.logger, activity, callbackStart, snapshotErr)
+			return nil
 		} else if activity.Financial != nil {
 			err = client.FinancialObservation(ctx, input, *activity.Financial)
 		} else if activity.Message != nil {
@@ -379,15 +393,23 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		} else {
 			err = client.RecordNativeToolCall(ctx, input, *activity.ToolCall)
 		}
+		logActivity(ctx, runtime.logger, activity, callbackStart, err)
 		activityFailed = activityFailed || err != nil
 		return err
 	})
+	runtime.logger.InfoContext(ctx, "runtime provider execution finished", "duration_ms", time.Since(start).Milliseconds(), "execution_error", executionErr != nil, "activity_failed", activityFailed, "provider_succeeded", result.Outcome == "SUCCEEDED", "timed_out", model.TurnTimedOut(ctx, input))
 	if executionErr != nil {
 		logRuntimeExecutionFailure(ctx, runtime.logger, executionErr, activityFailed)
 	}
-	if err := quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence); err != nil {
+	start = time.Now()
+	runtime.logger.InfoContext(ctx, "runtime workspace shutdown started")
+	err = quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence)
+	logWorkspaceStop(ctx, runtime.logger, input, start, err)
+	if err != nil {
 		if runtime.workspaceFailure != nil {
-			_ = runtime.workspaceFailure(err)
+			if runtime.workspaceFailure(err) != nil {
+				runtime.logger.WarnContext(ctx, "runtime workspace failure record write failed")
+			}
 		}
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}
