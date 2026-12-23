@@ -53,3 +53,49 @@ func TestSSHDestinationIsExactPublicIP(t *testing.T) {
 		t.Fatal("SSH network mode escaped adapter")
 	}
 }
+
+// TestSSHComposeReferenceInputs checks predecessor references independently of the managed SSH command decoder.
+// TestSSHComposeReferenceInputs проверяет ссылки на предыдущие вызовы отдельно от декодера команд управляемого SSH.
+func TestSSHComposeReferenceInputs(t *testing.T) {
+	definitions, err := LoadShipped()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for operation, raw := range map[string]string{
+		"ssh.compose.inspect": `{"merge_invocation_ref":"inv_merged"}`,
+		"ssh.compose.deploy":  `{"inspect_invocation_ref":"inv_checked"}`,
+		"ssh.compose.status":  `{"deployment_invocation_ref":"inv_applied"}`,
+	} {
+		capability, ok := definitions["ssh-compose"].Capability(operation)
+		if !ok {
+			t.Fatalf("missing shipped operation %s", operation)
+		}
+		if canonical, err := capability.ValidateInput([]byte(raw)); err != nil || string(canonical) != raw {
+			t.Errorf("%s rejected a valid reference: %v", operation, err)
+		}
+		if _, err := capability.ValidateInput([]byte(`{"command":"invalid"}`)); err == nil {
+			t.Errorf("%s accepted a command", operation)
+		}
+		if _, err := capability.ValidateInput([]byte("{}")); (err == nil) != (operation == "ssh.compose.inspect") {
+			t.Errorf("%s changed predecessor requirements", operation)
+		}
+		for _, change := range []func(*Capability){
+			func(c *Capability) { c.Key = "ssh.compose.unknown" },
+			func(c *Capability) { c.Execution.MaxAttempts = 2 },
+			func(c *Capability) { c.InputFields[0].Required = !c.InputFields[0].Required },
+			func(c *Capability) { c.InputFields[0].Format = "PLAIN" },
+			func(c *Capability) { c.InputFields = append(c.InputFields, Field{Key: "command", Type: "STRING"}) },
+		} {
+			changed := capability
+			changed.InputFields = append([]Field(nil), capability.InputFields...)
+			change(&changed)
+			if _, err := changed.ValidateInput([]byte(raw)); err == nil {
+				t.Fatalf("%s accepted a changed input or execution contract", operation)
+			}
+		}
+		capability.Operation = "ssh.compose.unknown"
+		if _, err := capability.ValidateInput([]byte(raw)); err == nil {
+			t.Fatal("unknown target operation accepted")
+		}
+	}
+}

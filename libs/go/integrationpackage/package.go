@@ -458,12 +458,49 @@ func (capability Capability) ResourceScopeValues(configuration map[string]string
 	return result, nil
 }
 
+// validSSHComposeReference permits only the declared predecessor of a bounded Compose operation.
+// The owner resolves the reference and checks the dependency, grant and approval before execution.
+// validSSHComposeReference допускает только ссылку на предшественника заданной операции Compose.
+// До выполнения владелец сверяет по ссылке зависимость, выданные права и согласование.
+func validSSHComposeReference(capability Capability) bool {
+	if capability.Key != capability.Operation || capability.OpenAPI != nil || len(capability.InputFields) != 1 ||
+		!validExecutionProfile(string(AdapterSSHCompose), capability) || capability.Execution.MaxAttempts != 1 {
+		return false
+	}
+	field := capability.InputFields[0]
+	if field.Type != "STRING" || field.Format != "IDENTIFIER" || field.AllowEmpty || field.MaximumLength != 128 {
+		return false
+	}
+	switch capability.Operation {
+	case "ssh.compose.deploy":
+		return field.Key == "inspect_invocation_ref" && field.Required && capability.Execution.LeaseProfile == "SSH_COMPOSE_V1"
+	case "ssh.compose.inspect":
+		if field.Key != "merge_invocation_ref" || field.Required {
+			return false
+		}
+	case "ssh.compose.status":
+		if field.Key != "deployment_invocation_ref" || !field.Required {
+			return false
+		}
+	default:
+		return false
+	}
+	return capability.Risk == string(RiskRead) && capability.ApprovalPolicy == string(ApprovalNone) &&
+		capability.Execution.Idempotency == string(IdempotencyReadOnly) && capability.Execution.LeaseProfile == ""
+}
+
 // ValidateInput canonicalizes one closed JSON object against either the imported OpenAPI schema
 // or the package's declared scalar input fields.
 // ValidateInput канонизирует один закрытый JSON-объект по импортированной OpenAPI-схеме
 // либо по объявленным скалярным полям ввода пакета.
 // ValidateInput принимает только одно JSON object с закрытым набором primitive fields.
 func (capability Capability) ValidateInput(raw []byte) ([]byte, error) {
+	if capability.ResourceScope.Kind == "SSH_TARGET" && !sshTypedOperation(capability.Operation) {
+		if !validSSHComposeReference(capability) {
+			return nil, errSSHDefinition
+		}
+		return validateObject(raw, capability.InputFields, "input")
+	}
 	if kubernetesInputCapability(capability) {
 		_, canonical, err := managedkubernetes.DecodeOperationInput(capability.Operation, raw)
 		return canonical, err

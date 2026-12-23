@@ -2,7 +2,7 @@
 SELECT root.state,root.workflow_exception_history,
        COALESCE((SELECT jsonb_object_agg(node.workflow_step_key,node.workflow_attempts)
            FROM control_plane.run_nodes node WHERE node.organization_id=root.organization_id AND node.root_run_id=root.id
-               AND node.workflow_step_origin_node_id IS NULL AND node.workflow_step_key IN ('a','b')),'{}'::jsonb),
+               AND node.workflow_step_origin_node_id IS NULL AND node.workflow_step_key IN ('a','b','c')),'{}'::jsonb),
        (SELECT count(*) FROM control_plane.run_nodes node WHERE node.organization_id=root.organization_id AND node.root_run_id=root.id
            AND node.workflow_step_key LIKE 'workflow.coordinator.exception.%'),
        (SELECT count(*) FROM control_plane.runtime_leases lease

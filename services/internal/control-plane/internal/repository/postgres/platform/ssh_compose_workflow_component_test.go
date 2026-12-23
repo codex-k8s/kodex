@@ -10,6 +10,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/sshcompose"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -22,7 +23,7 @@ import (
 // exact deployment acceptance и read-only recovery без SSH, Docker либо модели.
 // Synthetic provider completions проверяют owner boundary, но не live health.
 func TestSSHComposeWorkflowComponent(t *testing.T) {
-	for _, mode := range []string{"accepted-deployment", "origin-first", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
+	for _, mode := range []string{"accepted-deployment", "origin-first", "origin-source-revoked", "known-success-rejoin", "unknown-readonly", "source-acl-revoked"} {
 		t.Run(mode, func(t *testing.T) { testSSHComposeWorkflow(t, mode) })
 	}
 }
@@ -98,7 +99,7 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	launchActor := f.owner
 	var sourceBinding entity.AccessBinding
 	var targetBindings []entity.AccessBinding
-	if mode == "source-acl-revoked" || mode == "source-acl-queue" || mode == "target-acl-prefix" {
+	if mode == "source-acl-revoked" || mode == "origin-source-revoked" || mode == "source-acl-queue" || mode == "target-acl-prefix" {
 		targetRefs := []string{connection.Ref}
 		if queueMode {
 			targetRefs = append(targetRefs, nextConnection.Ref)
@@ -167,7 +168,8 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		t.Helper()
 		items, err := f.service.ClaimSSHComposeInvocations(f.ctx, sshWorker, "ssh-workflow-fixture", 1)
 		if err != nil || len(items) != 1 {
-			t.Fatalf("native SSH lease missing: %s", completionOutcomeClass(err))
+			proof := readWorkflowGateExecutionProof(t, f, sre)
+			t.Fatalf("native SSH lease missing: claims=%d class=%s root=%s physical=%s node=%s lease=%s open=%d models=%d", len(items), completionOutcomeClass(err), proof.root, proof.physical, proof.node, proof.lease, proof.ownOpen, proof.models)
 		}
 		return items[0]
 	}
@@ -193,14 +195,29 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	if items, err := f.service.ClaimSSHComposeInvocations(f.ctx, sshWorker, "ssh-before-gate", 1); err != nil || len(items) != 0 {
 		t.Fatal("SSH WRITE claim bypassed Gate")
 	}
-	if mode == "origin-first" {
+	if mode == "origin-first" || mode == "origin-source-revoked" {
 		completeModel("ssh-origin-before-gate", sre, "Waiting for the exact owner-approved SSH effect.", false)
 		pending := f.read()
 		if pending.state != "WAITING_HUMAN" || len(pending.journals["c"]) != 0 {
 			t.Fatal("pending owner Gate accepted or closed business deployment")
 		}
+		if items, err := f.service.ClaimSSHComposeInvocations(f.ctx, sshWorker, "ssh-origin-before-approval", 1); err != nil || len(items) != 0 {
+			t.Fatal("completed origin bypassed pending SSH approval")
+		}
 	}
 	approve(deployment, "ssh-deploy-approve")
+	if mode == "origin-source-revoked" {
+		fixture.execute(t, fixture.owner, command.RevokeAccessBinding, "ssh-completed-origin-revoke", &sourceBinding.Version, command.AccessBindingInput{BindingRef: sourceBinding.Ref})
+		if items, err := f.service.ClaimSSHComposeInvocations(f.ctx, sshWorker, "ssh-completed-origin-denied", 1); err != nil || len(items) != 0 {
+			t.Fatal("approved SSH deployment bypassed source revocation after origin completion")
+		}
+		block := fixture.admissionQueueProof(t, stringMap(deployment, "invocationRef"))
+		if !block.blocked || block.reason != entity.IntegrationAdmissionCurrentDenied || block.state != "READY" ||
+			block.generation != 0 || block.receipt != "" || block.audits != 1 || block.events != 1 {
+			t.Fatal("revoked SSH deployment lacks exact blocked admission without a lease or receipt")
+		}
+		return
+	}
 	deployed := sshClaim()
 	var snapshot sshcompose.Snapshot
 	bytes, ok := deployed["sshSnapshot"].([]byte)
@@ -216,6 +233,16 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		return
 	}
 	if mode == "unknown-readonly" {
+		invalid := command.IntegrationInvocationInput{
+			InvocationRef: stringMap(deployed, "invocationRef"), LeaseRef: stringMap(deployed, "leaseRef"),
+			Fence: stringMap(deployed, "fence"), Generation: runtimeRevisionMapInt64(deployed, "generation"),
+			UnknownOutcome: true, SafeErrorCode: "INTEGRATION_OUTCOME_UNKNOWN",
+			EffectKey: stringMap(deployed, "effectKey"), InputDigest: stringMap(deployed, "inputDigest"),
+		}
+		if _, err := f.service.Execute(f.ctx, command.Command{Kind: command.CompleteIntegrationInvocation, Principal: gitWorker,
+			Mutation: value.Mutation{IdempotencyKey: "ssh-unknown-with-receipt"}, Payload: invalid}); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatal("unknown SSH outcome admitted success receipt fields")
+		}
 		completeSSHFixtureInvocation(t, fixture, gitWorker, deployed, "", "", true)
 		completeModel("ssh-pending-model", sre, "Waiting for authoritative read-only SSH recovery.", false)
 		pending := f.read()
@@ -242,6 +269,12 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 		if err != nil || verified.Purpose != "STATUS" {
 			t.Fatal("UNKNOWN recovery did not receive STATUS-only permit")
 		}
+	}
+	if mode == "origin-first" || mode == "unknown-readonly" {
+		if items, err := f.service.ClaimSSHComposeInvocations(f.ctx, sshWorker, "ssh-duplicate-claim", 1); err != nil || len(items) != 0 {
+			t.Fatal("completed origin issued a second concurrent SSH lease")
+		}
+		fixture.assertCompletedOriginPermits(t, deployed, public, mode == "unknown-readonly")
 	}
 	now := time.Now().Unix()
 	generation := runtimeRevisionMapInt64(deployed, "generation")
@@ -287,7 +320,11 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	final := f.read()
 	history := final.journals["c"]
 	if final.state != "SUCCEEDED" || len(history) == 0 || !history[len(history)-1].Accepted {
-		t.Fatal("owner did not accept exact SSH dependency and deployment")
+		reason := ""
+		if len(history) > 0 {
+			reason = history[len(history)-1].Reason
+		}
+		t.Fatalf("owner did not accept exact SSH dependency and deployment: state=%s attempts=%d reason=%s", final.state, len(history), reason)
 	}
 	var accepted entity.WorkflowAcceptedResult
 	for _, result := range history[len(history)-1].Results {
@@ -300,16 +337,62 @@ func testSSHComposeWorkflow(t *testing.T, mode string) {
 	}
 }
 
+// assertCompletedOriginPermits follows the gateway and broker after the model lease closes.
+// Only the first deployment may renew. The broker must preserve recovery as a status read.
+// assertCompletedOriginPermits проверяет вызовы шлюза и брокера после завершения аренды модели.
+// Продлевать можно только первое развёртывание. При сверке брокер разрешает только чтение статуса.
+func (fixture *sshComposeComponentFixture) assertCompletedOriginPermits(t *testing.T, claim map[string]any, public ed25519.PublicKey, recovery bool) {
+	t.Helper()
+	binding := port.SSHComposeLeaseBinding{InvocationRef: stringMap(claim, "invocationRef"), WorkloadInstance: "ssh-workflow-fixture",
+		LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: runtimeRevisionMapInt64(claim, "generation")}
+	check := func(result map[string]any, purpose string) {
+		t.Helper()
+		var signed sshcompose.SignedPermit
+		raw, ok := result["permit"].([]byte)
+		if !ok || sshcompose.Decode(raw, &signed, 16384) != nil {
+			t.Fatal("missing SSH permit after model completion")
+		}
+		permit, err := sshcompose.Verify(signed, map[string]ed25519.PublicKey{sshcompose.Digest(public): public}, time.Now())
+		if err != nil || permit.Purpose != purpose || permit.InvocationRef != binding.InvocationRef || permit.LeaseRef != binding.LeaseRef ||
+			permit.Generation != binding.Generation || permit.EffectKey != stringMap(claim, "effectKey") || permit.InputDigest != stringMap(claim, "inputDigest") {
+			t.Fatal("SSH permit lost deployment or lease binding")
+		}
+	}
+	gateway := fixture.principal(t, "integration-gateway", "platform.runtime.ssh-compose.renew")
+	renewed, err := fixture.service.RenewSSHComposeInvocation(fixture.ctx, gateway, binding)
+	purpose := "DEPLOY"
+	if recovery {
+		if renewed != nil || !errors.Is(err, errs.ErrForbidden) {
+			t.Fatal("SSH recovery renewed a deployment lease")
+		}
+		purpose = "STATUS"
+	} else {
+		if err != nil {
+			t.Fatal("approved SSH deployment could not renew")
+		}
+		check(renewed, "RENEW")
+	}
+	broker := fixture.principal(t, "secret-broker", "platform.credential-projections.ssh-compose.resolve")
+	projection, err := fixture.service.ResolveSSHComposeCredentialProjection(fixture.ctx, broker, binding)
+	if err != nil {
+		t.Fatal("broker rejected the current SSH lease")
+	}
+	check(projection, purpose)
+}
+
 // completeSSHFixtureInvocation submits one synthetic provider result with real claim pins,
 // then reads the owner's immutable receipt; UNKNOWN never fabricates a success receipt.
 // completeSSHFixtureInvocation отправляет synthetic provider result с реальными claim pins
 // и читает immutable receipt владельца; UNKNOWN не выдумывает success receipt.
 func completeSSHFixtureInvocation(t *testing.T, fixture *sshComposeComponentFixture, principal value.Principal, claim map[string]any, summary, provider string, unknown bool) string {
 	t.Helper()
-	payload := command.IntegrationInvocationInput{InvocationRef: stringMap(claim, "invocationRef"), LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: runtimeRevisionMapInt64(claim, "generation"), Success: !unknown, UnknownOutcome: unknown, EffectKey: stringMap(claim, "effectKey"), InputDigest: stringMap(claim, "inputDigest"), ProviderEffectRef: provider, ResultSummary: summary}
+	payload := command.IntegrationInvocationInput{InvocationRef: stringMap(claim, "invocationRef"), LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: runtimeRevisionMapInt64(claim, "generation"), Success: !unknown, UnknownOutcome: unknown, ResultSummary: summary}
 	if unknown {
 		payload.SafeErrorCode = "INTEGRATION_OUTCOME_UNKNOWN"
 	} else {
+		payload.EffectKey = stringMap(claim, "effectKey")
+		payload.InputDigest = stringMap(claim, "inputDigest")
+		payload.ProviderEffectRef = provider
 		payload.ResponseDigest = workflowResultSHA([]byte(summary))
 	}
 	key := "ssh-workflow-complete-" + payload.InvocationRef + "-" + stringMap(claim, "leaseRef")

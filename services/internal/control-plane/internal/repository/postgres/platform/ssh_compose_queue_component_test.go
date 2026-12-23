@@ -165,7 +165,7 @@ func (fixture *sshComposeComponentFixture) assertAdmissionQueue(t *testing.T, f 
 		}
 	}
 	if revoked.Ref != "" {
-		receiptAccessBinding(t, fixture.ctx, fixture.service, fixture.owner, revoked.Subject.Ref, "queue-explicit-access-restored", []string{"integration.manage"}, revoked.Scope)
+		receiptAccessBinding(t, fixture.ctx, fixture.service, fixture.owner, revoked.Subject.Ref, "queue-explicit-access-restored", []string{"integration.view", "integration.manage"}, revoked.Scope)
 	}
 	if mode == "target-acl-prefix" {
 		claims, err = fixture.service.ClaimSSHComposeInvocations(fixture.ctx, sshWorker, "ssh-workflow-fixture", 1)
