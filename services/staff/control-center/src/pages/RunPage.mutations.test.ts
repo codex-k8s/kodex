@@ -52,10 +52,12 @@ vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
   readMattermostSubscription,
 }));
 vi.mock("@/features/projects/api", () => ({
-  loadProject: vi.fn(async (ref: string) => ({
-    ref,
-    nextActions: ["CREATE_RUN"],
-  })),
+  loadProject: vi.fn((ref: string) =>
+    Promise.resolve({
+      ref,
+      nextActions: ["CREATE_RUN"],
+    }),
+  ),
 }));
 vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({

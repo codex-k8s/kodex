@@ -920,7 +920,7 @@ const launchScope = () => {
     target.projectRef &&
     runTabOwner() &&
     target.sessionReadiness?.sessionRef === target.sessionRef &&
-    target.sessionReadiness?.reason === "WORKSPACE_WRITER_UNCONFIRMED"
+    target.sessionReadiness.reason === "WORKSPACE_WRITER_UNCONFIRMED"
     ? JSON.stringify([
         runTabOwner(),
         target.ref,
