@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 )
@@ -46,7 +47,7 @@ func (client *Client) deliverCompletion(ctx context.Context, input model.Input, 
 	endpoint.Path = "/v1/executions/" + url.PathEscape(input.LeaseRef) + "/complete"
 	started := time.Now()
 	attempts := 0
-	err := retryCallback(delivery, delays, runtimecontract.CompletionStreamTimeout, func(attempt context.Context) (bool, error) {
+	err := client.retryCallback(delivery, delays, runtimecontract.CompletionStreamTimeout, func(attempt context.Context) (bool, error) {
 		attempts++
 		return client.sendCompletion(attempt, input, endpoint.String(), payload)
 	})
@@ -66,7 +67,7 @@ func (client *Client) sendCompletion(ctx context.Context, input model.Input, end
 	if err != nil {
 		reader.Close()
 		writer.Close()
-		return false, errors.New("create runtime callback request")
+		return false, errorclass.Wrap("create runtime callback request", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	bindExecutionHeaders(request, input, "complete")
@@ -90,19 +91,16 @@ func (client *Client) sendCompletion(ctx context.Context, input model.Input, end
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10))
 	}
 	if streamErr != nil && !errors.Is(streamErr, io.ErrClosedPipe) {
-		return false, errors.New("encode runtime completion stream")
+		return false, errorclass.Wrap("encode runtime completion stream", streamErr)
 	}
 	if sendErr != nil {
-		return true, errors.New("runtime callback is unavailable")
+		return true, errorclass.Wrap("runtime callback is unavailable", sendErr)
 	}
 	if response.StatusCode != http.StatusNoContent {
-		if client.logger != nil {
-			client.logger.WarnContext(attempt, "runtime completion HTTP request rejected", "status_code", response.StatusCode, "retryable", retryableCallbackStatus(response.StatusCode))
-		}
-		return retryableCallbackStatus(response.StatusCode), errors.New("runtime callback rejected request with status " + strconv.Itoa(response.StatusCode))
+		return retryableCallbackStatus(response.StatusCode), errorclass.HTTPStatus("runtime callback rejected request with status "+strconv.Itoa(response.StatusCode), response.StatusCode)
 	}
 	if streamErr != nil {
-		return false, errors.New("incomplete runtime completion stream")
+		return false, errorclass.Wrap("incomplete runtime completion stream", streamErr)
 	}
 	return false, nil
 }

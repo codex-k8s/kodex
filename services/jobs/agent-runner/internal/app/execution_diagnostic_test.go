@@ -47,7 +47,7 @@ func TestRuntimeExecutionFailureLogKeepsContextSeparateAndRedactsCause(t *testin
 				t.Fatal("execution boundary serialized private error or context cause")
 			}
 			var record map[string]any
-			if json.Unmarshal(wire.Bytes(), &record) != nil || len(record) != 8 || record["msg"] != runtimeExecutionFailureMessage ||
+			if json.Unmarshal(wire.Bytes(), &record) != nil || len(record) != 9 || record["cause"] == nil || record["msg"] != runtimeExecutionFailureMessage ||
 				record["category"] != "UNKNOWN" || record["context_state"] != state || record["activity_failed"] != true {
 				t.Fatal("execution boundary log escaped closed attributes")
 			}

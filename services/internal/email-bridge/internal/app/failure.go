@@ -124,7 +124,7 @@ func failure(stage failureStage, err error) error {
 // LogFailure выводит фиксированное сообщение и ограниченные stage/class без форматирования сырой ошибки, путей или содержимого.
 func LogFailure(logger *slog.Logger, err error) {
 	stage, class := failureFields(err)
-	logger.Error(failureMessage, "stage", stage, "error_class", class)
+	logger.With(errorclass.Cause(err)).Error(failureMessage, "stage", stage, "error_class", class)
 }
 
 // failureFields admits only registered runtime-failure stages and otherwise returns fixed unknown labels, regardless of caller-supplied strings.

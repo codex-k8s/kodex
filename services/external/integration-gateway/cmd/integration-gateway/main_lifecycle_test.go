@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,8 +29,9 @@ func TestMainFailsOnCancelledLifecycleFailure(t *testing.T) {
 	if os.MkdirAll(filepath.Join(directory, "internal", "app"), 0700) != nil {
 		t.Fatal("create isolated app port")
 	}
+	observability := filepath.Join(filepath.Dir(file), "../../../../../libs/go/observability")
 	files := map[string][]byte{
-		"go.mod":              []byte("module github.com/codex-k8s/kodex/services/external/integration-gateway\n\ngo 1.26.12\n"),
+		"go.mod":              []byte("module github.com/codex-k8s/kodex/services/external/integration-gateway\n\ngo 1.26.12\n\nrequire github.com/codex-k8s/kodex/libs/go/observability v0.0.0\nreplace github.com/codex-k8s/kodex/libs/go/observability => " + fmt.Sprintf("%q", observability) + "\n"),
 		"main.go":             source,
 		"internal/app/app.go": []byte("package app\nimport(\"context\";\"errors\")\nfunc Run(context.Context,context.Context,string)error{go func(){select{}}();return errors.Join(context.Canceled,errors.New(\"synthetic unjoined work\"))}\n"),
 	}
@@ -49,7 +51,12 @@ func TestMainFailsOnCancelledLifecycleFailure(t *testing.T) {
 	}
 	output, err := exec.CommandContext(ctx, binary).CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
-	if !ok || exit.ExitCode() != 1 || strings.TrimSpace(string(output)) != "integration-gateway stopped with an error" || ctx.Err() != nil {
+	var event struct {
+		Msg   string
+		Cause struct{ Class string }
+	}
+	if !ok || exit.ExitCode() != 1 || ctx.Err() != nil || json.Unmarshal(output, &event) != nil ||
+		event.Msg != "integration-gateway stopped with an error" || event.Cause.Class != "canceled" || strings.Contains(string(output), "synthetic unjoined work") {
 		t.Fatal("cancelled fatal app failure did not exit one")
 	}
 	t.Log(fmt.Sprintf("production main SHA256 %x; isolated cancelled fatal failure exited one", sha256.Sum256(source)))

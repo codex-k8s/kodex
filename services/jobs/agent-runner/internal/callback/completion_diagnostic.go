@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 )
 
@@ -21,9 +22,9 @@ func (client *Client) WithLogger(logger *slog.Logger) *Client {
 
 // logInvalidCompletion distinguishes local rejection from a failed transport attempt.
 // logInvalidCompletion отличает локальный отказ от ошибки доставки.
-func (client *Client) logInvalidCompletion(ctx context.Context, stage string) {
+func (client *Client) logInvalidCompletion(ctx context.Context, stage string, err error) {
 	if client.logger != nil {
-		client.logger.WarnContext(ctx, "runtime completion rejected before delivery", "stage", stage)
+		client.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime completion rejected before delivery", "stage", stage)
 	}
 }
 
@@ -45,6 +46,12 @@ func (client *Client) logCompletion(ctx context.Context, payload runtimecontract
 			code = payload.SafeErrorCode
 		}
 		fields = append(fields, slog.String("failure_code", code))
+	}
+	if err != nil {
+		fields = append(fields, errorclass.Cause(err))
+		if code, ok := errorclass.ResponseCode(err); ok {
+			fields = append(fields, slog.Bool("retryable", retryableCallbackStatus(code)))
+		}
 	}
 	client.logger.LogAttrs(ctx, level, "runtime completion delivery finished", fields...)
 }

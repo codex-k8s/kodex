@@ -12,6 +12,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/mattermost"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/telegram"
@@ -125,7 +126,7 @@ func runDeliveryLoop(control *controlplaneclient.Client, adapter *mattermost.Ada
 			cancel()
 			if err != nil && !degraded {
 				degraded = true
-				logger.WarnContext(ctx, "interaction delivery degraded", "error_class", "control_plane_or_adapter")
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "interaction delivery degraded", "error_class", "control_plane_or_adapter")
 			} else if err == nil && degraded {
 				degraded = false
 				logger.InfoContext(ctx, "interaction delivery restored")

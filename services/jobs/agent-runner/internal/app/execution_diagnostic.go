@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/codex"
 )
 
@@ -38,7 +39,7 @@ func logRuntimeExecutionFailure(ctx context.Context, logger *slog.Logger, err er
 	case ctx.Err() != nil:
 		contextState = "UNKNOWN"
 	}
-	logger.WarnContext(ctx, runtimeExecutionFailureMessage,
+	logger.With(errorclass.Cause(err)).WarnContext(ctx, runtimeExecutionFailureMessage,
 		runtimeExecutionCategoryKey, codex.BrokerResponseFailureCategory(err),
 		runtimeExecutionContextStateKey, contextState,
 		runtimeExecutionActivityFailedKey, activityFailed)

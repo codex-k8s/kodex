@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/application"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/domain/service"
@@ -336,7 +337,7 @@ func RunPublisher(
 			)
 			if graphErr != nil || publishErr != nil || readyErr != nil {
 				if readiness.Set(false, "readback-publication-failed") {
-					logger.Error(
+					logger.With(errorclass.Cause(errors.Join(graphErr, publishErr, readyErr))).Error(
 						"authority publisher reconciliation unavailable",
 						"error_class", "postgresql_or_delivery",
 						"graph_failed", graphErr != nil,

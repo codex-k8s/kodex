@@ -20,6 +20,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/eventing/sessionrevocation"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	oidcauth "github.com/codex-k8s/kodex/libs/go/oidcverifier"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	internalobservability "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/observability"
@@ -256,7 +257,7 @@ func oidcRefreshWorker(verifier signingKeyRefresher, logger *slog.Logger, config
 				cancel()
 				if err != nil && !degraded {
 					degraded = true
-					logger.WarnContext(ctx, oidcRefreshDegradedMessage, oidcRefreshClassKey, verifier.SigningKeyFailureClass())
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, oidcRefreshDegradedMessage, oidcRefreshClassKey, verifier.SigningKeyFailureClass())
 				} else if err == nil && degraded {
 					degraded = false
 					logger.InfoContext(ctx, oidcRefreshRestoredMessage)
@@ -269,8 +270,8 @@ func oidcRefreshWorker(verifier signingKeyRefresher, logger *slog.Logger, config
 // connectNATS opens the configured TLS 1.3 NATS connection with pinned server name/CA, client certificate and user credentials, unlimited reconnects and bounded connect/flush checks. Failed initial flush closes the connection; the helper has no lifecycle context and does not create subscriptions.
 // connectNATS открывает настроенное TLS 1.3 NATS-соединение с закреплёнными server name и CA, client certificate и user credentials, неограниченными reconnects и ограниченными connect и flush checks. Отказ первого flush закрывает соединение; lifecycle context не передаётся и subscriptions не создаются.
 func connectNATS(config Config, logger *slog.Logger) (*nats.Conn, error) {
-	options := []nats.Option{nats.Name(serviceName), nats.Secure(&tls.Config{MinVersion: tls.VersionTLS13, ServerName: config.NATSTLSServerName}), diagnosticNATSOption(natsStageLoadCA, nats.RootCAs(config.NATSCAFile)), diagnosticNATSOption(natsStageLoadClientCertificate, nats.ClientCert(config.NATSCertificateFile, config.NATSPrivateKeyFile)), diagnosticNATSOption(natsStageLoadCredentials, nats.UserCredentials(config.NATSCredentialsFile)), nats.NoEcho(), nats.Timeout(3 * time.Second), nats.ReconnectWait(time.Second), nats.MaxReconnects(-1), nats.PingInterval(20 * time.Second), nats.MaxPingsOutstanding(2), nats.DisconnectErrHandler(func(_ *nats.Conn, _ error) {
-		logger.Warn("realtime NATS connection interrupted", "error_class", "dependency")
+	options := []nats.Option{nats.Name(serviceName), nats.Secure(&tls.Config{MinVersion: tls.VersionTLS13, ServerName: config.NATSTLSServerName}), diagnosticNATSOption(natsStageLoadCA, nats.RootCAs(config.NATSCAFile)), diagnosticNATSOption(natsStageLoadClientCertificate, nats.ClientCert(config.NATSCertificateFile, config.NATSPrivateKeyFile)), diagnosticNATSOption(natsStageLoadCredentials, nats.UserCredentials(config.NATSCredentialsFile)), nats.NoEcho(), nats.Timeout(3 * time.Second), nats.ReconnectWait(time.Second), nats.MaxReconnects(-1), nats.PingInterval(20 * time.Second), nats.MaxPingsOutstanding(2), nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
+		logger.With(errorclass.Cause(err)).Warn("realtime NATS connection interrupted", "error_class", "dependency")
 	}), nats.ReconnectHandler(func(_ *nats.Conn) { logger.Info("realtime NATS connection restored") })}
 	connection, err := nats.Connect(config.NATSURL, options...)
 	if err != nil {
@@ -318,7 +319,7 @@ func readinessWorker(realtime, revocations, browserState readinessDependency, ke
 				changed := readiness.Set(false, reason)
 				metrics.SetReady(false)
 				if changed {
-					logger.WarnContext(ctx, "control API readiness lost", "error_class", class)
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "control API readiness lost", "error_class", class)
 				}
 			}
 			select {

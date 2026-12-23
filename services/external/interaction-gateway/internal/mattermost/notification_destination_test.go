@@ -141,7 +141,7 @@ func TestNotificationSendsOnlyAfterFreshOwnerAdmission(t *testing.T) {
 						t.Fatal("provider did not receive exactly the admitted closed template")
 					}
 					post.Id, post.UserId = testPostID, botID
-					return jsonResponse(t, 201, post), true
+					return jsonResponse(t, 201, &post), true
 				default:
 					return nil, false
 				}

@@ -4,8 +4,8 @@ title: Инструкции для агентов Kodex
 type: agent-rules
 status: approved
 owner: manager
-version: 2.2.4
-updated: 2026-11-12
+version: 2.2.5
+updated: 2026-12-23
 ---
 
 # Инструкции для агентов Kodex
@@ -310,6 +310,11 @@ Mattermost-first реализации доступна через Git и не я
 `libs/go/grpcserver`, метрик или alert rules developer и reviewer учитывают
 следующие инварианты:
 
+- на границе отказа укажи операцию, этап, результат и фактическую причину.
+  Сохраняй исходную ошибку через `%w` или типизированную обёртку. Для журналов
+  используй `errorclass.Cause(err)` из `libs/go/observability` либо существующую
+  предметную диагностику с точным кодом. Одного request ID и общего сообщения
+  недостаточно. Правила и примеры приведены в [GO-DOC-003](docs/guides/observability-go.md#граница-ошибок-и-логи).
 - единый предикат неожиданных gRPC-кодов охватывает полный утвержденный набор
   `Internal`, `Unavailable`, `Unknown`, `DataLoss` и не создаёт дублирующие
   error-log или error observer events;

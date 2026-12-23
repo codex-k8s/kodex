@@ -11,6 +11,7 @@ import (
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/serviceidentity"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
@@ -174,7 +175,7 @@ func (server *Server) materializeRuntimeCredentials(ctx context.Context, request
 // private callsites задают fixed stages, сам error message не логируется.
 func (server *Server) logRuntimeProjectionFailure(ctx context.Context, stage string, err error) {
 	if server.catalogLogger != nil {
-		server.catalogLogger.WarnContext(ctx, runtimeProjectionFailureMessage, "stage", stage, "grpc_code", status.Code(err).String())
+		server.catalogLogger.With(errorclass.Cause(err)).WarnContext(ctx, runtimeProjectionFailureMessage, "stage", stage, "grpc_code", status.Code(err).String())
 	}
 }
 

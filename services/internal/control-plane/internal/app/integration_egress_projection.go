@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	shared "github.com/codex-k8s/kodex/libs/go/integrationegresspolicy"
 	"github.com/codex-k8s/kodex/libs/go/mailpolicy"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/integrationegress"
 	platformrepository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/repository/postgres/platform"
 )
@@ -69,7 +70,7 @@ func (projection *integrationEgressProjection) Run(ctx context.Context) error {
 		cancel()
 		if err != nil && ctx.Err() == nil &&
 			(stage != "kubernetes_readback_deployment_ready" || time.Since(projection.pendingSince) >= integrationEgressOperationTimeout) {
-			slog.WarnContext(ctx, "integration egress projection reconciliation failed", "error_class", "integration_egress_projection", "safe_stage", stage)
+			slog.Default().With(errorclass.Cause(err)).WarnContext(ctx, "integration egress projection reconciliation failed", "error_class", "integration_egress_projection", "safe_stage", stage)
 		}
 		select {
 		case <-ctx.Done():

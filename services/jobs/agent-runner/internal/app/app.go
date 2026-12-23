@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/callback"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/codex"
@@ -36,8 +37,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// mcpStartupFailureMessage fixes the startup warning text; only the separately classified stage is logged, never the MCP endpoint or raw error payload.
-// mcpStartupFailureMessage закрепляет текст startup warning; журналируется лишь отдельно классифицированный этап, не MCP endpoint и не сырой пакет ошибки.
+// mcpStartupFailureMessage fixes the startup warning text; the classified stage and technical cause are logged, never the MCP endpoint or raw error payload.
+// mcpStartupFailureMessage закрепляет текст startup warning; в журнал попадают этап и техническая причина без адреса MCP и исходного пакета ошибки.
 const mcpStartupFailureMessage = "Runtime MCP startup failed"
 
 // inputPath is the fixed mounted immutable runtime input path used by runner modes, not a caller-selected file or an authority grant by itself.
@@ -173,7 +174,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	}
 	defer func() {
 		if resultErr != nil {
-			telemetry.CaptureException(lifecycleContext, resultErr)
+			telemetry.CaptureException(lifecycleContext, errorclass.Report(resultErr))
 		}
 		trace, cancelTrace := context.WithTimeout(baseContext, 5*time.Second)
 		resultErr = errors.Join(resultErr, telemetry.ShutdownTracing(trace))
@@ -224,6 +225,7 @@ func Run(baseContext, lifecycleContext context.Context, args []string, buildVers
 	for {
 		turn, available, nextErr := client.NextWarm(lifecycleContext, input)
 		if nextErr != nil {
+			logger.With(errorclass.Cause(nextErr)).WarnContext(lifecycleContext, "warm runtime turn retrieval failed")
 			return nextErr
 		}
 		if available {
@@ -305,23 +307,23 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 		}
 	}()
 	if model.TurnTimedOut(ctx, input) {
-		return preparedTurn{}, "RUNTIME_TIMEOUT", ctx.Err()
+		return preparedTurn{}, "RUNTIME_TIMEOUT", atPreparationStage("turn_deadline", ctx.Err())
 	}
 	if err := materializeWorkspace(ctx, input); err != nil {
-		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", err
+		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("workspace_materialize", err)
 	}
 	if err := verifyInputArtifacts(input); err != nil {
-		return preparedTurn{}, "RUNTIME_INPUT_INVALID", err
+		return preparedTurn{}, "RUNTIME_INPUT_INVALID", atPreparationStage("input_verify", err)
 	}
 	if err := codex.ValidateRuntimeProfile(input); err != nil {
-		return preparedTurn{}, runtimeExecutionFailureCode(err), err
+		return preparedTurn{}, runtimeExecutionFailureCode(err), atPreparationStage("runtime_profile", err)
 	}
 	if err := resetWorkspaceDirectory(ctx, input.WorkspaceRoot, ".kodex/outbox"); err != nil {
-		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", err
+		return preparedTurn{}, "RUNTIME_WORKSPACE_INVALID", atPreparationStage("outbox_reset", err)
 	}
 	mcpProxy, err := readiness.StartMCPProxy(ctx, input, client.Token(), runtimecontract.RuntimeMCPToolNames(input), logger)
 	if err != nil {
-		return preparedTurn{}, "RUNTIME_MCP_UNAVAILABLE", err
+		return preparedTurn{}, "RUNTIME_MCP_UNAVAILABLE", atPreparationStage("mcp_start", err)
 	}
 	return preparedTurn{ctx: ctx, proxy: mcpProxy, cancel: cancelContext}, "", nil
 }
@@ -335,7 +337,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 		runtime.workspaceFailure = func(cause error) error {
 			writeErr := record(cause)
 			if writeErr != nil {
-				runtime.logger.Warn("runtime workspace failure record write failed")
+				runtime.logger.With(errorclass.Cause(writeErr)).WarnContext(ctx, "runtime workspace failure record write failed")
 			}
 			return writeErr
 		}
@@ -344,7 +346,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	runtime.logger.InfoContext(ctx, "runtime turn preparation started")
 	prepared, code, err := runtime.prepare(ctx, input, client)
 	if err != nil {
-		runtime.logger.WarnContext(ctx, "runtime turn preparation failed", "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
+		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime turn preparation failed", "preparation_stage", preparationStage(err), "duration_ms", time.Since(start).Milliseconds(), "failure_class", safeFailureCode(code), "completion_expected", code != "")
 		if code == "" {
 			return err
 		}
@@ -356,20 +358,22 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	defer func() {
 		shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = prepared.proxy.Close(shutdown)
+		if closeErr := prepared.proxy.Close(shutdown); closeErr != nil {
+			runtime.logger.With(errorclass.Cause(closeErr)).WarnContext(shutdown, "runtime proxy shutdown failed")
+		}
 	}()
 	if workingPathReady != nil {
 		workingPathReady()
 	}
 	if err := client.Progress(ctx, input, "MODEL_REQUEST_RUNNING"); err != nil {
-		runtime.logger.WarnContext(ctx, "initial runtime progress callback failed")
+		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "initial runtime progress callback failed")
 		return err
 	}
 	var prompt []byte
 	if !input.WorkMessagePump {
 		prompt, err = buildPrompt(input)
 		if err != nil {
-			runtime.logger.WarnContext(ctx, "runtime prompt construction failed")
+			runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime prompt construction failed")
 			return completeFailure(ctx, input, client, "RUNTIME_INPUT_INVALID")
 		}
 	}
@@ -379,8 +383,8 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	result, executionErr := runtime.execute(ctx, input, prompt, prepared.proxy, func(activity runtimecontract.RuntimeActivity) error {
 		if err := activity.Validate(); err != nil {
 			activityFailed = true
-			runtime.logger.WarnContext(ctx, "runtime activity rejected before delivery")
-			return errors.New("runtime activity is invalid")
+			runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime activity rejected before delivery")
+			return errorclass.Wrap("runtime activity is invalid", err)
 		}
 		var err error
 		callbackStart := time.Now()
@@ -674,13 +678,13 @@ func runtimeExecutionFailureCode(err error) string {
 // materializeWorkspace создаёт фиксированную служебную структуру, проверяет готовность и materialized instructions и под согласующим workspace lock публикует AGENTS.md и inbox prompt. Warm пишет лишь неактивное ожидание; подготовленные вызывающим mounts и policy остаются файловой authority boundary.
 func materializeWorkspace(ctx context.Context, input model.Input) error {
 	if err := materializeWorkspaceDirectories(); err != nil {
-		return err
+		return errorclass.Wrap("create workspace directories", err)
 	}
 	if err := checkWorkspaceProcess(ctx); err != nil {
-		return err
+		return errorclass.Wrap("workspace canary failed", err)
 	}
 	if err := validateMaterializedInstructions(input); err != nil {
-		return err
+		return errorclass.Wrap("validate materialized instructions", err)
 	}
 	lock, err := workspacepolicy.Lock(ctx, input.WorkspaceRoot)
 	if err != nil {
@@ -718,28 +722,33 @@ func materializeWorkspaceDirectories() error {
 // buildPrompt принимает лишь turn mode, проверяет присутствующую versioned prompt provenance и добавляет проверенную историю и точную текущую задачу. При отсутствии текущей notice использует прежний continuation revision path; итоговый UTF-8 prompt ограничен одним MiB без выдачи grant исполнения.
 func buildPrompt(input model.Input) ([]byte, error) {
 	if input.Mode != runtimecontract.RunnerModeTurn {
-		return nil, errors.New("turn prompt is unavailable")
+		return nil, errorclass.Wrap("turn prompt is unavailable", nil)
 	}
 	task := input.Task
 	if input.PromptServiceTemplateRevision != "" {
 		envelope, err := runtimecontract.DecodePromptService(input)
 		if err != nil {
-			return nil, err
+			return nil, errorclass.Wrap("decode prompt service envelope", err)
 		}
 		task, _ = model.FirstMessage(input, envelope)
 	} else if input.PromptServiceTemplateDigest != "" || input.PromptTargetKind != "" {
-		return nil, errors.New("runtime prompt service provenance is invalid")
+		return nil, errorclass.Wrap("runtime prompt service provenance is invalid", nil)
 	}
 	var builder strings.Builder
 	_, err := appendSessionContext(&builder, input)
 	if err != nil {
-		return nil, err
+		return nil, errorclass.Wrap("validate session context", err)
 	}
 	builder.WriteString(task)
 
 	result := []byte(builder.String())
-	if len(result) == 0 || len(result) > 1<<20 || !utf8.Valid(result) {
-		return nil, errors.New("turn prompt is invalid")
+	switch {
+	case len(result) == 0:
+		return nil, errorclass.Wrap("turn prompt is empty", nil)
+	case len(result) > 1<<20:
+		return nil, errorclass.Wrap("turn prompt exceeds one MiB", nil)
+	case !utf8.Valid(result):
+		return nil, errorclass.Wrap("turn prompt is not valid UTF-8", nil)
 	}
 	return result, nil
 }
@@ -860,7 +869,7 @@ func materializeInputArtifacts(ctx context.Context, input model.Input, client *c
 		}
 		relative, relativeErr := filepath.Rel(input.WorkspaceRoot, path)
 		if relativeErr != nil || relative == "." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-			return runtimecontract.InitializationError("INPUT_MANIFEST", "INPUT_INVALID", errors.New("workspace artifact path is invalid"))
+			return runtimecontract.InitializationError("INPUT_MANIFEST", "INPUT_INVALID", errorclass.Wrap("workspace artifact path is invalid", nil))
 		}
 		if err := writeWorkspaceArtifact(ctx, input, artifact, relative, client); err != nil {
 			stage, reason := runtimecontract.InitializationErrorDetails(err)
@@ -910,7 +919,7 @@ func verifyInputArtifacts(input model.Input) error {
 		}
 		relative, err := filepath.Rel(input.WorkspaceRoot, path)
 		if err != nil || relative == "." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-			return errors.New("workspace artifact path is invalid")
+			return errorclass.Wrap("workspace artifact path is invalid", nil)
 		}
 		if err := verifyWorkspaceDigest(input.WorkspaceRoot, relative, artifact); err != nil {
 			return err
@@ -928,11 +937,11 @@ func verifyWorkspaceFile(root, relative string, expected []byte, expectedSize in
 	}
 	defer file.Close()
 	if info.Size() != expectedSize || info.Mode().Perm() != 0o440 {
-		return errors.New("runtime input file metadata is invalid")
+		return errorclass.Wrap("runtime input file metadata is invalid", nil)
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, expectedSize+1))
 	if err != nil || int64(len(raw)) != expectedSize || subtle.ConstantTimeCompare(raw, expected) != 1 {
-		return errors.New("runtime input file content is invalid")
+		return errorclass.Wrap("runtime input file content is invalid", err)
 	}
 	return nil
 }
@@ -946,13 +955,13 @@ func verifyWorkspaceDigest(root, relative string, artifact runtimecontract.Runne
 	}
 	defer file.Close()
 	if info.Size() != artifact.SizeBytes || info.Mode().Perm() != 0o440 {
-		return errors.New("runtime artifact metadata is invalid")
+		return errorclass.Wrap("runtime artifact metadata is invalid", nil)
 	}
 	digest := sha256.New()
 	written, err := io.Copy(digest, io.LimitReader(file, runtimecontract.MaximumInputArtifactBytes+1))
 	actual := "sha256:" + hex.EncodeToString(digest.Sum(nil))
 	if err != nil || written != artifact.SizeBytes || subtle.ConstantTimeCompare([]byte(actual), []byte(artifact.Digest)) != 1 {
-		return errors.New("runtime artifact content is invalid")
+		return errorclass.Wrap("runtime artifact content is invalid", err)
 	}
 	return nil
 }
@@ -962,29 +971,29 @@ func verifyWorkspaceDigest(root, relative string, artifact runtimecontract.Runne
 func openWorkspaceFile(root, relative string) (*os.File, os.FileInfo, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || filepath.IsAbs(relative) || filepath.Clean(relative) != relative ||
 		relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
-		return nil, nil, errors.New("workspace input path is invalid")
+		return nil, nil, errorclass.Wrap("workspace input path is invalid", nil)
 	}
 	current, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, nil, errors.New("open workspace input root")
+		return nil, nil, errorclass.Wrap("open workspace input root", err)
 	}
 	parts := strings.Split(relative, string(os.PathSeparator))
 	for _, part := range parts[:len(parts)-1] {
 		if part == "" || part == "." || part == ".." {
 			_ = unix.Close(current)
-			return nil, nil, errors.New("workspace input path is invalid")
+			return nil, nil, errorclass.Wrap("workspace input path is invalid", nil)
 		}
 		next, openErr := unix.Openat(current, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		_ = unix.Close(current)
 		if openErr != nil {
-			return nil, nil, errors.New("open workspace input directory")
+			return nil, nil, errorclass.Wrap("open workspace input directory", openErr)
 		}
 		current = next
 	}
 	descriptor, err := unix.Openat(current, parts[len(parts)-1], unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	_ = unix.Close(current)
 	if err != nil {
-		return nil, nil, errors.New("open workspace input file")
+		return nil, nil, errorclass.Wrap("open workspace input file", err)
 	}
 	file := os.NewFile(uintptr(descriptor), "runtime-input")
 	if file == nil {
@@ -994,7 +1003,7 @@ func openWorkspaceFile(root, relative string) (*os.File, os.FileInfo, error) {
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 		_ = file.Close()
-		return nil, nil, errors.New("workspace input file is invalid")
+		return nil, nil, errorclass.Wrap("workspace input file is invalid", err)
 	}
 	return file, info, nil
 }
@@ -1030,11 +1039,11 @@ func resetWorkspaceDirectory(ctx context.Context, root, relative string) error {
 	directory := filepath.Join(root, relative)
 	info, err := os.Lstat(directory)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("runtime artifact directory is unsafe")
+		return errorclass.Wrap("runtime artifact directory is unsafe", err)
 	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
-		return errors.New("read runtime artifact directory")
+		return errorclass.Wrap("read runtime artifact directory", err)
 	}
 	for _, entry := range entries {
 		path := filepath.Join(directory, entry.Name())
@@ -1042,7 +1051,7 @@ func resetWorkspaceDirectory(ctx context.Context, root, relative string) error {
 			return errors.New("runtime artifact path is invalid")
 		}
 		if err := os.RemoveAll(path); err != nil {
-			return errors.New("clear runtime artifact directory")
+			return errorclass.Wrap("clear runtime artifact directory", err)
 		}
 	}
 	return nil
@@ -1064,7 +1073,7 @@ func protectReadOnlyWorkspaceTrees(root string, relatives ...string) error {
 func writeWorkspaceArtifact(ctx context.Context, input model.Input, artifact runtimecontract.RunnerInputArtifact, relative string, client *callback.Client) error {
 	path := filepath.Join(input.WorkspaceRoot, relative)
 	if filepath.Clean(path) != path || !strings.HasPrefix(path, input.WorkspaceRoot+string(os.PathSeparator)) {
-		return errors.New("workspace artifact path is invalid")
+		return errorclass.Wrap("workspace artifact path is invalid", nil)
 	}
 	temporary := path + ".next"
 	_ = os.Remove(temporary)
@@ -1111,13 +1120,13 @@ func writeReadOnlyWorkspaceFile(root, relative string, payload []byte) error {
 func writeWorkspaceFile(root, relative string, payload []byte) error {
 	path := filepath.Join(root, relative)
 	if filepath.Clean(path) != path || !strings.HasPrefix(path, root+string(os.PathSeparator)) {
-		return errors.New("workspace file path is invalid")
+		return errorclass.Wrap("workspace file path is invalid", nil)
 	}
 	temporary := path + ".next"
 	_ = os.Remove(temporary)
 	file, err := os.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o640)
 	if err != nil {
-		return errors.New("create workspace file")
+		return errorclass.Wrap("create workspace file", err)
 	}
 	if _, err = file.Write(payload); err == nil {
 		err = file.Sync()
@@ -1125,10 +1134,10 @@ func writeWorkspaceFile(root, relative string, payload []byte) error {
 	closeErr := file.Close()
 	if err != nil || closeErr != nil {
 		_ = os.Remove(temporary)
-		return errors.New("write workspace file")
+		return errorclass.Wrap("write workspace file", errors.Join(err, closeErr))
 	}
 	if err = os.Rename(temporary, path); err != nil {
-		return errors.New("commit workspace file")
+		return errorclass.Wrap("commit workspace file", err)
 	}
 	return nil
 }
@@ -1263,5 +1272,5 @@ func healthHandler(state *health) http.Handler {
 // logMCPStartupFailure emits the fixed startup warning and closed readiness stage through the supplied non-nil logger, leaving terminal codes unchanged and excluding raw errors or MCP payloads.
 // logMCPStartupFailure пишет фиксированный startup warning и закрытый readiness stage через переданный non-nil logger, не меняя terminal codes и исключая сырые ошибки и MCP-пакеты.
 func logMCPStartupFailure(ctx context.Context, logger *slog.Logger, err error) {
-	logger.WarnContext(ctx, mcpStartupFailureMessage, "stage", readiness.FailureStage(err))
+	logger.WarnContext(ctx, mcpStartupFailureMessage, "stage", readiness.FailureStage(err), errorclass.Cause(err))
 }

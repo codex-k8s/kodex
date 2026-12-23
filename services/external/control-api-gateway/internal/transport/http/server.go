@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	emailbridgeapi "github.com/codex-k8s/kodex/libs/go/emailbridgeapi"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
@@ -399,7 +400,7 @@ func writeReadRPCResult(writer http.ResponseWriter, message proto.Message, err e
 // messageMap проверяет типизированный runtime-каталог, сериализует proto JSON с lowerCamelCase, проверяет и нормализует публичную форму и применяет браузерные проекции в новой map. Снимки ответов графа удаляются; при ошибке проекция не возвращается. Это не авторизация владельца.
 func messageMap(message proto.Message) (map[string]any, error) {
 	if err := validateRuntimeCatalogMessage(message.ProtoReflect(), 0); err != nil {
-		slog.Warn("upstream response validation failed", "error_class", "runtime_catalog", "safe_reason", err.Error())
+		slog.Default().With(errorclass.Cause(err)).Warn("upstream response validation failed", "error_class", "runtime_catalog", "safe_reason", err.Error())
 		return nil, err
 	}
 	raw, err := (protojson.MarshalOptions{UseProtoNames: false}).Marshal(message)

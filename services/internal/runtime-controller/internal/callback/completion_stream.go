@@ -8,6 +8,7 @@ import (
 	"time"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/runtime-controller/internal/workload"
 	"google.golang.org/grpc/codes"
@@ -115,7 +116,7 @@ func (server *Server) complete(writer http.ResponseWriter, request *http.Request
 	cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cleanupCancel()
 	if cleanupErr := server.manager.DeleteTurn(cleanup, input.LeaseRef); cleanupErr != nil && !errors.Is(cleanupErr, workload.ErrWorkspaceCleanupPending) {
-		server.logger.ErrorContext(cleanup, "runtime resource cleanup failed", "error_class", "kubernetes")
+		server.logger.With(errorclass.Cause(cleanupErr)).ErrorContext(cleanup, "runtime resource cleanup failed", "error_class", "kubernetes")
 	}
 }
 

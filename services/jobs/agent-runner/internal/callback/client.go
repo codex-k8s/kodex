@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/filetransfer"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
@@ -64,7 +65,7 @@ func New(input model.Input) (*Client, error) {
 	base, err := url.Parse(input.CallbackURL)
 	if err != nil {
 		transport.CloseIdleConnections()
-		return nil, errors.New("parse runtime callback URL")
+		return nil, errorclass.Wrap("parse runtime callback URL", err)
 	}
 	token, err := readCredential(input.ExecutionTicketFile)
 	if err != nil {
@@ -125,11 +126,11 @@ func (client *Client) PublishedMessage(ctx context.Context, input model.Input, m
 // Итоговая диагностика сохраняет ограниченное окно доставки после отмены исполнения.
 func (client *Client) Complete(ctx context.Context, input model.Input, payload runtimecontract.RunnerCompletionRequest) error {
 	if err := payload.Validate(); err != nil {
-		client.logInvalidCompletion(ctx, "PAYLOAD")
+		client.logInvalidCompletion(ctx, "PAYLOAD", err)
 		return errors.New("validate runtime completion: " + err.Error())
 	}
 	if payload.RuntimeRevisionDigest != input.RuntimeRevisionDigest || payload.Attempt != input.Attempt {
-		client.logInvalidCompletion(ctx, "PROVENANCE")
+		client.logInvalidCompletion(ctx, "PROVENANCE", nil)
 		return errors.New("validate runtime completion: provenance does not match RuntimeRevision")
 	}
 	payload = interruptedCompletion(input, payload)
@@ -217,7 +218,7 @@ func (client *Client) NextWarm(ctx context.Context, input model.Input) (model.In
 	endpoint.Path = "/v1/warm/next"
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return model.Input{}, false, errors.New("create warm runtime request")
+		return model.Input{}, false, errorclass.Wrap("create warm runtime request", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	request.Header.Set("X-Kodex-Runtime-Revision", input.RuntimeRevisionRef)
@@ -225,22 +226,22 @@ func (client *Client) NextWarm(ctx context.Context, input model.Input) (model.In
 	request.Header.Set("Accept", "application/json")
 	response, err := client.http.Do(request)
 	if err != nil {
-		return model.Input{}, false, errors.New("warm runtime callback is unavailable")
+		return model.Input{}, false, errorclass.Wrap("warm runtime callback is unavailable", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNoContent {
 		return model.Input{}, false, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return model.Input{}, false, errors.New("warm runtime callback rejected request")
+		return model.Input{}, false, errorclass.HTTPStatus("warm runtime callback rejected request", response.StatusCode)
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, runtimecontract.MaximumRunnerInputBytes+1))
 	if err != nil || len(raw) > runtimecontract.MaximumRunnerInputBytes {
-		return model.Input{}, false, errors.New("warm runtime response is invalid")
+		return model.Input{}, false, errorclass.Wrap("warm runtime response is invalid", err)
 	}
 	turn, err := runtimecontract.DecodeRunnerInput(raw)
 	if err != nil {
-		return model.Input{}, false, errors.New("decode warm runtime turn")
+		return model.Input{}, false, errorclass.Wrap("decode warm runtime turn", err)
 	}
 	if turn.Mode != runtimecontract.RunnerModeTurn || !turn.IsSystemAssistant() {
 		return model.Input{}, false, errors.New("warm runtime turn kind is invalid")
@@ -280,19 +281,19 @@ func (client *Client) postRetriable(ctx context.Context, input model.Input, path
 func (client *Client) postWithRetry(ctx context.Context, input model.Input, path string, payload any, retryDelays []time.Duration) error {
 	raw, err := json.Marshal(payload)
 	if err != nil || len(raw) > runtimecontract.MaximumCompletionWireBytes {
-		return errors.New("encode runtime callback request")
+		return errorclass.Wrap("encode runtime callback request", err)
 	}
 	defer clear(raw)
 	endpoint := *client.base
 	endpoint.Path = path
-	return retryCallback(ctx, retryDelays, callbackAttemptTimeout, func(attempt context.Context) (bool, error) {
+	return client.retryCallback(ctx, retryDelays, callbackAttemptTimeout, func(attempt context.Context) (bool, error) {
 		return client.postOnce(attempt, input, endpoint.String(), raw)
 	})
 }
 
 // retryCallback bounds the schedule and joins each attempt before another may start.
 // retryCallback ограничивает расписание и дожидается конца каждой попытки до начала следующей.
-func retryCallback(ctx context.Context, retryDelays []time.Duration, timeout time.Duration, send func(context.Context) (bool, error)) error {
+func (client *Client) retryCallback(ctx context.Context, retryDelays []time.Duration, timeout time.Duration, send func(context.Context) (bool, error)) error {
 	if len(retryDelays) > callbackMaximumRetryDelays {
 		return errors.New("encode runtime callback request")
 	}
@@ -318,13 +319,16 @@ func retryCallback(ctx context.Context, retryDelays []time.Duration, timeout tim
 			return lastErr
 		}
 		delay := retryDelays[attempt]
+		if client.logger != nil {
+			client.logger.With(errorclass.Cause(postErr)).WarnContext(ctx, "runtime callback retry scheduled", "retryable", true, "delivery_attempt", attempt+1, "backoff_ms", delay.Milliseconds())
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			if !timer.Stop() {
 				<-timer.C
 			}
-			return errors.New("runtime callback is unavailable")
+			return errorclass.Wrap("runtime callback is unavailable", errors.Join(ctx.Err(), lastErr))
 		case <-timer.C:
 		}
 	}
@@ -336,7 +340,7 @@ func retryCallback(ctx context.Context, retryDelays []time.Duration, timeout tim
 func (client *Client) postOnce(ctx context.Context, input model.Input, endpoint string, raw []byte) (bool, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return false, errors.New("create runtime callback request")
+		return false, errorclass.Wrap("create runtime callback request", err)
 	}
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	bindExecutionHeaders(request, input, strings.TrimPrefix(filepath.Base(request.URL.Path), "/"))
@@ -344,7 +348,7 @@ func (client *Client) postOnce(ctx context.Context, input model.Input, endpoint 
 	request.Header.Set("Accept", "application/json")
 	response, err := client.http.Do(request)
 	if err != nil {
-		return true, errors.New("runtime callback is unavailable")
+		return true, errorclass.Wrap("runtime callback is unavailable", err)
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 16<<10))
@@ -352,7 +356,7 @@ func (client *Client) postOnce(ctx context.Context, input model.Input, endpoint 
 		return false, nil
 	}
 	retry := retryableCallbackStatus(response.StatusCode)
-	return retry, errors.New("runtime callback rejected request with status " + strconv.Itoa(response.StatusCode))
+	return retry, errorclass.HTTPStatus("runtime callback rejected request with status "+strconv.Itoa(response.StatusCode), response.StatusCode)
 }
 
 // bindExecutionHeaders writes the exact organization/project/run/session/turn/attempt and revision/input/binding digests plus callback method. These assertions accompany the ticket; header values alone grant no authority.

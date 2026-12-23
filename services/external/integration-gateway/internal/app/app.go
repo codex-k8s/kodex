@@ -17,6 +17,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/integration-gateway/internal/integration"
@@ -183,7 +184,7 @@ func runIntegrationLoop(control *controlplaneclient.Client, adapter *integration
 			}
 			if err != nil && !degraded {
 				degraded = true
-				logger.WarnContext(ctx, "integration work delivery degraded", "error_class", "control_plane_or_adapter")
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "integration work delivery degraded", "error_class", "control_plane_or_adapter")
 			} else if err == nil && degraded {
 				degraded = false
 				logger.InfoContext(ctx, "integration work delivery restored")
@@ -297,7 +298,7 @@ func logInvocationOutcome(ctx context.Context, logger *slog.Logger, operationErr
 		return
 	}
 	if integration.IsUnknownOutcome(operationErr) {
-		logger.WarnContext(ctx, "integration invocation outcome unknown", "error_class", "integration_outcome_unknown", "stage", integration.UnknownOutcomeStage(operationErr))
+		logger.With(errorclass.Cause(operationErr)).WarnContext(ctx, "integration invocation outcome unknown", "error_class", "integration_outcome_unknown", "stage", integration.UnknownOutcomeStage(operationErr))
 		return
 	}
 	_, code := integration.Outcome(operationErr)

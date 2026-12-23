@@ -10,6 +10,7 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	httptransport "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http"
 	generated "github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/websocket/generated"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -694,7 +695,7 @@ func (multiplexer *sessionMultiplexer) boundedPlatformPage(ctx context.Context, 
 			if envelope.Kind == generated.PlatformResourceKindRun {
 				observePlatformSnapshotReadFailure(ctx, started, parentBudget, string(envelope.Kind), withPlatformSnapshotReadStage(platformSnapshotRunProjectStage, errPlatformSnapshotInvalid), attempt, pageSize)
 			} else {
-				slog.Error(platformSnapshotValidationFailure, "kind", envelope.Kind, "error_class", "contract")
+				slog.Default().With(errorclass.Cause(err)).Error(platformSnapshotValidationFailure, "kind", envelope.Kind, "error_class", "contract")
 			}
 			return generated.PlatformSnapshotEnvelope{}, errPlatformSnapshotInvalid
 		}

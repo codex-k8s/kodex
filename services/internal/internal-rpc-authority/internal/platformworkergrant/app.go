@@ -19,6 +19,7 @@ import (
 	"github.com/caarlos0/env/v11"
 	sharedhttpserver "github.com/codex-k8s/kodex/libs/go/httpserver"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/google/uuid"
 )
@@ -343,10 +344,10 @@ func rotationWorker(configuration config, key internalrpcauth.ES256Key, readines
 				if err := rotate(configuration, key, time.Now); err != nil {
 					if readCurrent(configuration, key, time.Now()) == nil {
 						if readiness.Set(true, "grant_refresh_deferred") {
-							logger.WarnContext(ctx, "platform worker grant refresh deferred", "error_class", "local_storage")
+							logger.With(errorclass.Cause(err)).WarnContext(ctx, "platform worker grant refresh deferred", "error_class", "local_storage")
 						}
 					} else if readiness.Set(false, "local_grant_materialization_failed") {
-						logger.ErrorContext(ctx, "platform worker grant materialization failed", "error_class", "local_storage")
+						logger.With(errorclass.Cause(err)).ErrorContext(ctx, "platform worker grant materialization failed", "error_class", "local_storage")
 					}
 					continue
 				}

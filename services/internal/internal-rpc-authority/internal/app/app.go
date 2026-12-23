@@ -14,6 +14,7 @@ import (
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/udscred"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/application"
@@ -368,12 +369,12 @@ func Run(
 	metrics.SetReady(false)
 	localReadiness := newAuthorityReadiness(readiness, metrics)
 	errorObserver := grpcserver.ErrorObserverFunc(func(
-		_ context.Context,
+		ctx context.Context,
 		method string,
 		code codes.Code,
 		err error,
 	) {
-		logger.Error(
+		logger.With(errorclass.Cause(err)).ErrorContext(ctx,
 			"unexpected gRPC failure",
 			"method", normalizedMethod(mode, method),
 			"code", code.String(),
@@ -549,7 +550,7 @@ func runRestoreWorkloadAgent(
 		if err != nil {
 			authorityApplication.SetRestoreBlocked(true)
 			if available {
-				logger.Error("restore coordination unavailable", "error_class", "restore_controller")
+				logger.With(errorclass.Cause(err)).Error("restore coordination unavailable", "error_class", "restore_controller")
 			}
 			available = false
 		} else {
@@ -591,7 +592,7 @@ func runReplayCleanup(
 		cancel()
 		if err != nil {
 			if readiness.Set(conditionReplay, false) {
-				logger.Error("replay reservation cleanup unavailable", "error_class", "postgresql")
+				logger.With(errorclass.Cause(err)).Error("replay reservation cleanup unavailable", "error_class", "postgresql")
 			}
 		} else if readiness.Set(conditionReplay, true) {
 			logger.Info("replay reservation cleanup restored")

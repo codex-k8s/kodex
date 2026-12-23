@@ -14,6 +14,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	sharedhttpserver "github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/runtime-controller/internal/callback"
@@ -306,7 +307,7 @@ func monitorUnitReadiness(manager *workload.Manager, callbacks *callback.Server,
 			kubernetesAvailable, kubernetesChanged, kubernetesDegraded := kubernetes.Observe(kubernetesErr, workload.AllowsLastKnownGoodObservation(kubernetesErr))
 			if kubernetesChanged {
 				if kubernetesDegraded {
-					logger.WarnContext(ctx, "Kubernetes runtime observation degraded", "error_class", "kubernetes")
+					logger.With(errorclass.Cause(kubernetesErr)).WarnContext(ctx, "Kubernetes runtime observation degraded", "error_class", "kubernetes")
 				} else {
 					logger.InfoContext(ctx, "Kubernetes runtime observation restored")
 				}
@@ -322,7 +323,7 @@ func monitorUnitReadiness(manager *workload.Manager, callbacks *callback.Server,
 				if spoolErr != nil {
 					class = "artifact_spool"
 				}
-				logger.WarnContext(ctx, "runtime readiness lost", "error_class", class)
+				logger.With(errorclass.Cause(errors.Join(spoolErr, kubernetesErr))).WarnContext(ctx, "runtime readiness lost", "error_class", class)
 			}
 			select {
 			case <-ctx.Done():

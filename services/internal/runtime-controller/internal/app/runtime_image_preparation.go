@@ -6,6 +6,7 @@ import (
 	"time"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/runtimepolicywire"
 )
@@ -72,7 +73,7 @@ func (runtime *runtime) acceptImagePreparationOffer(ctx context.Context, respons
 		}
 		cleanup, cancel := context.WithTimeout(ctx, runtime.config.RequestTimeout)
 		if err := runtime.manager.RetireRuntimeImagePreparation(cleanup, runtime.imagePreparation.work); err != nil {
-			runtime.logger.WarnContext(ctx, "retired runtime image preparation cleanup unavailable")
+			runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "retired runtime image preparation cleanup unavailable")
 		}
 		cancel()
 		runtime.imagePreparation = nil

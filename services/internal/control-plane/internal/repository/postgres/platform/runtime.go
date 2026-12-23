@@ -17,6 +17,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
 	"github.com/codex-k8s/kodex/libs/go/managedkubernetes"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/repositorybundle"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -1395,7 +1396,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 		if !runtimeCandidateEligibilityFailure(candidateErr) {
 			return commandOutcome{}, candidateErr
 		}
-		slog.WarnContext(ctx, runtimeCandidateEligibilityDiagnosticMessage, "safe_stage", eligibilityStage,
+		slog.Default().With(errorclass.Cause(candidateErr)).WarnContext(ctx, runtimeCandidateEligibilityDiagnosticMessage, "safe_stage", eligibilityStage,
 			"error_class", runtimeEligibilityErrorClass(candidateErr), runtimeEligibilityReasonAttribute, runtimeEligibilityReason(candidateErr), "run_ref", candidate.runRef, "node_ref", candidate.nodeRef)
 		if eligibilityStage == "recipe_refresh" {
 			err = repository.failRuntimeGraph(ctx, tx, scope, input, candidate, runtimeRecipeRefreshFailed, "i18n:"+runtimeRecipeRefreshFailed)

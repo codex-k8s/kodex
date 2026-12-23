@@ -13,6 +13,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/backup-controller/internal/configspec"
 	serviceobservability "github.com/codex-k8s/kodex/services/jobs/backup-controller/internal/observability"
@@ -274,7 +275,7 @@ func monitorReadiness(controller *runner.Runner, readiness *serviceruntime.Readi
 				sharedMetrics.SetReady(true)
 			} else {
 				if readiness.Set(false, "dependency_unavailable") {
-					logger.WarnContext(ctx, "backup controller readiness lost", "error_class", "dependency")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "backup controller readiness lost", "error_class", "dependency")
 				}
 				sharedMetrics.SetReady(false)
 			}
@@ -316,6 +317,7 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 		for {
 			operation, cancel := context.WithTimeout(ctx, config.BackupTimeout)
 			schedule, err := controller.Schedule(operation, config.BackupInterval)
+			cycleErr := err
 			failure := operationFailure
 			switch {
 			case err != nil:
@@ -326,6 +328,7 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 					metrics.SetLastSuccessfulBackup(schedule.Latest.CompletedAt)
 				}
 				backup, backupErr := controller.Backup(operation)
+				cycleErr = backupErr
 				backupSucceeded := backupErr == nil
 				failure = backupCycleFailure{stage: runner.BackupFailureStage(backupErr)}
 				if failure.stage == "lock_acquire" {
@@ -335,6 +338,7 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 					if err := controller.Retain(operation, runner.Policy{
 						MinimumAge: config.RetentionMinimumAge, Keep: config.RetentionKeep,
 					}); err != nil {
+						cycleErr = err
 						failure.stage = "retention"
 					}
 				}
@@ -358,6 +362,9 @@ func runBackupLoop(controller backupCycleController, metrics *serviceobservabili
 					attributes := []slog.Attr{slog.String("error_class", "backup"), slog.String("failure_stage", failure.stage)}
 					if failure.reason != "" {
 						attributes = append(attributes, slog.String("failure_reason", failure.reason))
+					}
+					if cycleErr != nil {
+						attributes = append(attributes, errorclass.Cause(cycleErr))
 					}
 					logger.LogAttrs(ctx, slog.LevelWarn, "backup controller cycle degraded", attributes...)
 				}

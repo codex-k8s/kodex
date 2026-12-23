@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/managedssh"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	sshrepository "github.com/codex-k8s/kodex/services/internal/secret-broker/internal/domain/repository/sshtarget"
 	"github.com/codex-k8s/kodex/services/internal/secret-broker/internal/domain/service/sshidentity"
 )
@@ -130,8 +131,8 @@ func (handler *SSHIdentityUpload) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			sshUploadResponse(w, http.StatusBadRequest, sshUploadRejected)
 			return
 		}
-		if http.NewResponseController(w).SetReadDeadline(time.Now().Add(10*time.Second)) != nil {
-			handler.unavailable(w, ctx, operation)
+		if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			handler.unavailable(w, ctx, operation, errorclass.Wrap("set upload read deadline", err))
 			return
 		}
 		body := http.MaxBytesReader(w, r.Body, sshUploadMaximumBytes)
@@ -154,7 +155,7 @@ func (handler *SSHIdentityUpload) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	case errors.Is(err, sshrepository.ErrIdentityAcknowledgementRejected):
 		sshUploadResponse(w, http.StatusConflict, `{"outcome":"ACK_REJECTED","reason":"OWNER_READ_REQUIRED"}`)
 	default:
-		handler.unavailable(w, ctx, operation)
+		handler.unavailable(w, ctx, operation, err)
 	}
 }
 
@@ -187,7 +188,7 @@ func sshUploadResponse(w http.ResponseWriter, status int, body string) {
 
 // unavailable logs one closed unexpected-failure class without formatting the underlying dependency error or any request metadata.
 // unavailable записывает один closed unexpected-failure class без форматирования underlying dependency error либо request metadata.
-func (handler *SSHIdentityUpload) unavailable(w http.ResponseWriter, ctx context.Context, operation string) {
-	handler.logger.ErrorContext(ctx, "SSH identity upload failed", "operation", operation, "error_class", "unavailable")
+func (handler *SSHIdentityUpload) unavailable(w http.ResponseWriter, ctx context.Context, operation string, err error) {
+	handler.logger.ErrorContext(ctx, "SSH identity upload failed", "operation", operation, "error_class", "unavailable", errorclass.Cause(err))
 	sshUploadResponse(w, http.StatusServiceUnavailable, sshUploadUnavailable)
 }

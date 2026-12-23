@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	platformrepository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
@@ -180,7 +181,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			if worker.health.Set(false, claimUnavailableReason) {
-				worker.logger.WarnContext(ctx, "provider credential cleanup claim degraded", "error_class", "postgresql")
+				worker.logger.With(errorclass.Cause(err)).WarnContext(ctx, "provider credential cleanup claim degraded", "error_class", "postgresql")
 			}
 		} else if worker.health.Set(true, "ready") {
 			worker.logger.InfoContext(ctx, "provider credential cleanup claim restored")

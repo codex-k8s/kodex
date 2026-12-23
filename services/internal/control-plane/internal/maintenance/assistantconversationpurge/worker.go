@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 )
 
@@ -32,7 +33,7 @@ func Run(source source, logger *slog.Logger) serviceruntime.Worker {
 		for {
 			cycle, cancel := context.WithTimeout(ctx, 30*time.Second)
 			if err := source.PurgeDueAssistantConversations(cycle, 25); err != nil && cycle.Err() == nil {
-				logger.WarnContext(ctx, "assistant conversation purge cycle failed", "error_class", "purge_cycle")
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "assistant conversation purge cycle failed", "error_class", "purge_cycle")
 			}
 			cancel()
 			select {

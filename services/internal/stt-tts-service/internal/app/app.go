@@ -21,6 +21,7 @@ import (
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
 	"github.com/codex-k8s/kodex/services/internal/stt-tts-service/internal/clients/projection"
@@ -159,8 +160,8 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 		_ = issuer.Close()
 		return err
 	}
-	errorObserver := grpcserver.ErrorObserverFunc(func(ctx context.Context, method string, code codes.Code, _ error) {
-		logger.ErrorContext(ctx, "unexpected gRPC failure", "method", normalizeMethod(methods, method), "code", code.String(),
+	errorObserver := grpcserver.ErrorObserverFunc(func(ctx context.Context, method string, code codes.Code, err error) {
+		logger.With(errorclass.Cause(err)).ErrorContext(ctx, "unexpected gRPC failure", "method", normalizeMethod(methods, method), "code", code.String(),
 			"correlation_id", normalizeCorrelation(sharedobservability.CorrelationID(ctx)))
 	})
 	serverOptions := []grpc.ServerOption{
@@ -330,7 +331,7 @@ func monitorReadiness(readiness *serviceruntime.Readiness, metrics *sharedobserv
 				}
 			} else {
 				if changed {
-					logger.WarnContext(ctx, "STT readiness lost", "error_class", "local_runtime")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "STT readiness lost", "error_class", "local_runtime")
 				}
 			}
 		}

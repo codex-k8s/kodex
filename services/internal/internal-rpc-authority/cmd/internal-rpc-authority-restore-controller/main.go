@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/app"
 )
 
@@ -27,7 +28,7 @@ func main() {
 	shutdownBase := context.WithoutCancel(lifecycle)
 	if err := app.RunRestoreController(lifecycle, shutdownBase, version); err != nil &&
 		!errors.Is(err, context.Canceled) {
-		slog.Error("restore controller stopped with failure", "error", err)
+		slog.Default().With(errorclass.Cause(err)).Error("restore controller stopped with failure")
 		os.Exit(1)
 	}
 }
