@@ -37,7 +37,7 @@ func TestJoinDiagnosticsDistinguishProofAndWriter(t *testing.T) {
 	result := Result{}
 	check := func(want string) {
 		t.Helper()
-		if _, err := result.CheckedWorkspaceQuiescence(input, ack); err == nil || err.Error() != want {
+		if result.WorkspaceProofFailure(input) != want {
 			t.Fatalf("expected %s", want)
 		}
 	}
@@ -47,7 +47,10 @@ func TestJoinDiagnosticsDistinguishProofAndWriter(t *testing.T) {
 	check("PROOF_UNSEALED")
 	result.workspaceJoin.sealed = true
 	ack.Generation++
-	check("WRITER_MISMATCH")
+	check("")
+	if _, ok := result.WorkspaceQuiescence(input, ack); ok {
+		t.Fatal("mismatched writer was accepted")
+	}
 	input.LeaseGeneration++
 	check("EXECUTION_MISMATCH")
 }

@@ -115,9 +115,9 @@ func publishWorkspaceQuiescence(input model.Input, result codex.Result) error {
 	if err != nil {
 		return rejectedWorkspaceQuiescence("WRITER_ACK", err)
 	}
-	record, err := result.CheckedWorkspaceQuiescence(input, ack)
-	if err != nil {
-		return rejectedWorkspaceQuiescence("PROVIDER_JOIN", err)
+	record, ok := result.WorkspaceQuiescence(input, ack)
+	if !ok {
+		return rejectedWorkspaceQuiescence("PROVIDER_JOIN", nil)
 	}
 	raw, err := runtimecontract.EncodeWorkspaceQuiescence(record)
 	if err != nil {

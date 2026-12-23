@@ -57,35 +57,25 @@ func (proof *workspaceJoinProof) bound(input model.Input) bool {
 // WorkspaceQuiescence возвращает closed record лишь из sealed process evidence и exact owner ACK.
 // Arbitrary JSON/exported Result fields не создают past-fact storage observation.
 func (result Result) WorkspaceQuiescence(input model.Input, ack runtimecontract.WorkspaceWriterAcknowledgement) (runtimecontract.WorkspaceQuiescence, bool) {
-	value, err := result.CheckedWorkspaceQuiescence(input, ack)
-	return value, err == nil
-}
-
-// JoinFailure carries only a broker-defined reason, never writer or lease details.
-// JoinFailure хранит только причину отказа без реквизитов аренды или писателя.
-type JoinFailure struct{ reason string }
-
-// Error returns a fixed diagnostic category.
-// Error возвращает фиксированную категорию диагностики.
-func (failure *JoinFailure) Error() string { return failure.reason }
-
-// CheckedWorkspaceQuiescence preserves the failed verification step for the local log.
-// CheckedWorkspaceQuiescence сохраняет этап отказа проверки для локального журнала.
-func (result Result) CheckedWorkspaceQuiescence(input model.Input, ack runtimecontract.WorkspaceWriterAcknowledgement) (runtimecontract.WorkspaceQuiescence, error) {
-	switch {
-	case result.workspaceJoin == nil:
-		return runtimecontract.WorkspaceQuiescence{}, &JoinFailure{"PROOF_MISSING"}
-	case !result.workspaceJoin.sealed:
-		return runtimecontract.WorkspaceQuiescence{}, &JoinFailure{"PROOF_UNSEALED"}
-	case !result.workspaceJoin.bound(input):
-		return runtimecontract.WorkspaceQuiescence{}, &JoinFailure{"EXECUTION_MISMATCH"}
-	case !ack.Matches(input):
-		return runtimecontract.WorkspaceQuiescence{}, &JoinFailure{"WRITER_MISMATCH"}
+	if result.WorkspaceProofFailure(input) != "" || !ack.Matches(input) {
+		return runtimecontract.WorkspaceQuiescence{}, false
 	}
 	value := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: ack.Scope,
 		WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Joined: true, Writer: ack.Writer}
-	if value.Validate() != nil {
-		return value, &JoinFailure{"INVALID_RECORD"}
+	return value, value.Validate() == nil
+}
+
+// WorkspaceProofFailure explains the provider guard without exposing any writer or lease data.
+// WorkspaceProofFailure поясняет проверку подтверждения провайдера без данных писателя или аренды.
+func (result Result) WorkspaceProofFailure(input model.Input) string {
+	switch {
+	case result.workspaceJoin == nil:
+		return "PROOF_MISSING"
+	case !result.workspaceJoin.sealed:
+		return "PROOF_UNSEALED"
+	case !result.workspaceJoin.bound(input):
+		return "EXECUTION_MISMATCH"
+	default:
+		return ""
 	}
-	return value, nil
 }

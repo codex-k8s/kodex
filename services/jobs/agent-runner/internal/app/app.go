@@ -331,6 +331,15 @@ func prepareRuntimeTurn(ctx context.Context, input model.Input, client *callback
 func runTurn(ctx context.Context, input model.Input, client *callback.Client, workingPathReady func(), runtime turnRuntime) error {
 	runtime.logger = turnLogger(runtime.logger, input)
 	client = client.WithLogger(runtime.logger)
+	if record := runtime.workspaceFailure; record != nil {
+		runtime.workspaceFailure = func(cause error) error {
+			writeErr := record(cause)
+			if writeErr != nil {
+				runtime.logger.Warn("runtime workspace failure record write failed")
+			}
+			return writeErr
+		}
+	}
 	start := time.Now()
 	runtime.logger.InfoContext(ctx, "runtime turn preparation started")
 	prepared, code, err := runtime.prepare(ctx, input, client)
@@ -404,12 +413,10 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	start = time.Now()
 	runtime.logger.InfoContext(ctx, "runtime workspace shutdown started")
 	err = quiesceAndPublishWorkspace(ctx, input, result, prepared.proxy, publishWorkspaceQuiescence)
-	logWorkspaceStop(ctx, runtime.logger, input, start, err)
+	logWorkspaceStop(ctx, runtime.logger, input, result, start, err)
 	if err != nil {
 		if runtime.workspaceFailure != nil {
-			if runtime.workspaceFailure(err) != nil {
-				runtime.logger.WarnContext(ctx, "runtime workspace failure record write failed")
-			}
+			_ = runtime.workspaceFailure(err)
 		}
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}

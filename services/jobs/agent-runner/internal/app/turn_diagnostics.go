@@ -88,20 +88,23 @@ func logActivity(ctx context.Context, logger *slog.Logger, activity runtimecontr
 
 // logWorkspaceStop separates an absent binding from a successful publication or a failed handshake.
 // logWorkspaceStop различает отсутствие привязки, успешную публикацию и сбой подтверждения.
-func logWorkspaceStop(ctx context.Context, logger *slog.Logger, input model.Input, start time.Time, err error) {
+func logWorkspaceStop(ctx context.Context, logger *slog.Logger, input model.Input, result codex.Result, start time.Time, err error) {
 	logger = logger.With("duration_ms", time.Since(start).Milliseconds(), "managed_workspace", input.EnvironmentPolicy.ManagedWorkspace, "storage_bound", input.WorkspaceStorage != nil)
 	if err == nil {
 		logger.InfoContext(ctx, "runtime workspace shutdown checks finished", "record_published", input.WorkspaceStorage != nil)
 		return
 	}
-	var join *codex.JoinFailure
-	if errors.As(err, &join) && join != nil {
-		logger = logger.With("join_reason", join.Error())
-	}
 	stage := "UNKNOWN"
 	var failure *workspaceQuiescenceError
 	if errors.As(err, &failure) && failure != nil {
 		stage = closedWorkspaceQuiescenceStage(failure.stage)
+	}
+	if stage == "PROVIDER_JOIN" {
+		reason := result.WorkspaceProofFailure(input)
+		if reason == "" {
+			reason = "WRITER_OR_RECORD_INVALID"
+		}
+		logger = logger.With("join_reason", reason)
 	}
 	logger.WarnContext(ctx, "runtime workspace shutdown unconfirmed", "quiescence_stage", stage, "deadline_exceeded", errors.Is(err, context.DeadlineExceeded))
 }
