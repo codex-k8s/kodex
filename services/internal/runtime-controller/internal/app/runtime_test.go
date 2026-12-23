@@ -41,12 +41,14 @@ type runtimeWorkClientStub struct {
 type claimBatchClient struct {
 	controlplanev1.RuntimeWorkServiceClient
 	limit            int32
+	deadline         time.Time
 	observedCapacity *controlplanev1.RuntimeSchedulingCapacity
 }
 
-// ClaimExecution captures only the limit and returns an empty synthetic response without changing capacity or issuing authority.
-// ClaimExecution сохраняет только лимит и возвращает пустой синтетический ответ без изменения ёмкости или выдачи полномочий.
-func (client *claimBatchClient) ClaimExecution(_ context.Context, request *controlplanev1.ClaimExecutionRequest, _ ...grpc.CallOption) (*controlplanev1.ClaimExecutionResponse, error) {
+// ClaimExecution captures the deadline and limit and returns an empty synthetic response without changing capacity or issuing authority.
+// ClaimExecution сохраняет срок и лимит и возвращает пустой синтетический ответ без изменения ёмкости или выдачи полномочий.
+func (client *claimBatchClient) ClaimExecution(ctx context.Context, request *controlplanev1.ClaimExecutionRequest, _ ...grpc.CallOption) (*controlplanev1.ClaimExecutionResponse, error) {
+	client.deadline, _ = ctx.Deadline()
 	client.limit = request.Limit
 	client.observedCapacity = request.GetSchedulingCapacity()
 	return &controlplanev1.ClaimExecutionResponse{}, nil
@@ -776,5 +778,25 @@ func TestImagePreparationPolling(t *testing.T) {
 	if !first.newTaskAfter(nil, now) || !next.newTaskAfter(first, now) || !renewed.reportable(first.expiresAt) ||
 		renewed.newTaskAfter(first, now) || first.newTaskAfter(first, now) {
 		t.Fatal("only a fresh physical preparation should reset polling")
+	}
+}
+
+// TestClaimBudget covers the two-stage request, its cap and earlier leadership cancellation.
+// TestClaimBudget проверяет бюджет двух этапов, его предел и более раннюю отмену при смене лидера.
+func TestClaimBudget(t *testing.T) {
+	for _, test := range []struct{ request, parent, want time.Duration }{
+		{2 * time.Second, time.Minute, 4 * time.Second},
+		{8 * time.Second, time.Minute, 10 * time.Second},
+		{5 * time.Second, time.Second, time.Second},
+	} {
+		client := &claimBatchClient{}
+		controller := &runtime{control: client, capacity: make(chan struct{}, 1), config: Config{RequestTimeout: test.request}}
+		start := time.Now()
+		ctx, cancel := context.WithDeadline(t.Context(), start.Add(test.parent))
+		_, err := controller.claim(ctx)
+		cancel()
+		if err != nil || client.deadline.Before(start.Add(test.want)) || client.deadline.After(time.Now().Add(test.want)) || client.deadline.After(start.Add(test.parent)) {
+			t.Fatalf("unexpected claim deadline for request %v and parent %v: %v, %v", test.request, test.parent, client.deadline.Sub(start), err)
+		}
 	}
 }

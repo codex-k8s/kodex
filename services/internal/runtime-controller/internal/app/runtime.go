@@ -379,7 +379,11 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 	if err := runtime.attachImagePreparation(ctx, claimRequest, previousPreparation); err != nil {
 		return 0, err
 	}
-	request, cancel := context.WithTimeout(ctx, runtime.config.RequestTimeout)
+	// Catalog capture and fenced assignment share one RPC. Budget for both without
+	// doubling lease renewal, changing authority expiry or replaying an unknown result.
+	// Снимок каталога и закрепление задания выполняются одним RPC. Учитываем обе
+	// стадии без изменения продления аренды, срока полномочий или повтора при потере ответа.
+	request, cancel := context.WithTimeout(ctx, min(2*runtime.config.RequestTimeout, 10*time.Second))
 	response, err := runtime.control.ClaimExecution(request, claimRequest)
 	cancel()
 	if err != nil {
