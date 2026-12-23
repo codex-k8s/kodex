@@ -54,6 +54,17 @@ def installed():
 
 
 class MaintenanceChannel(unittest.TestCase):
+    def test_reconnect_capacity_after_gateway_replacement(self):
+        source = installed()
+        for objects, deployment in [(source, 'control-api-gateway'), (render(deepcopy(source)), NAME)]:
+            containers = resource(objects, 'Deployment', deployment)['template']['spec']['containers']
+            gateway, = [c for c in containers if c['name'] == 'control-api-gateway']
+            values = {e['name']: e.get('value') for e in gateway['env']}
+            with self.subTest(deployment=deployment):
+                self.assertEqual(values['CONTROL_API_GATEWAY_PER_SUBJECT_WEBSOCKET_CONCURRENCY'], '16')
+                self.assertEqual(values['CONTROL_API_GATEWAY_MAXIMUM_WEBSOCKET_CONCURRENCY'], '128')
+                self.assertEqual(values['CONTROL_API_GATEWAY_RATE_LIMIT'], '120')
+
     def test_listener_environment_and_sso(self):
         source = installed()
         labels = resource(source, 'Deployment', 'control-api-gateway')['template']['metadata']['labels']

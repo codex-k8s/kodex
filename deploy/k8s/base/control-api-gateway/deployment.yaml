@@ -72,7 +72,7 @@ spec:
             - {name: CONTROL_API_GATEWAY_MAXIMUM_HTTP_CONCURRENCY, value: "256"}
             - {name: CONTROL_API_GATEWAY_PER_SUBJECT_HTTP_CONCURRENCY, value: "16"}
             - {name: CONTROL_API_GATEWAY_MAXIMUM_WEBSOCKET_CONCURRENCY, value: "128"}
-            - {name: CONTROL_API_GATEWAY_PER_SUBJECT_WEBSOCKET_CONCURRENCY, value: "4"}
+            - {name: CONTROL_API_GATEWAY_PER_SUBJECT_WEBSOCKET_CONCURRENCY, value: "16"}
             - {name: CONTROL_API_GATEWAY_CONTROL_PLANE_TARGET, value: "dns:///control-plane.kodex-system.svc:8443"}
             - {name: CONTROL_API_GATEWAY_CONTROL_PLANE_TLS_SERVER_NAME, value: control-plane.kodex-system.svc.cluster.local}
             - {name: CONTROL_API_GATEWAY_SECRET_BROKER_TARGET, value: "dns:///secret-broker.kodex-system.svc:8443"}
