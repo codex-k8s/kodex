@@ -1,5 +1,6 @@
 import { effectScope, ref } from "vue";
 import { describe, expect, it, vi } from "vitest";
+import { AppProblem } from "@/shared/api/problem";
 
 import type { WorkMessage } from "@/shared/api/generated/openapi/types.gen";
 import {
@@ -236,6 +237,78 @@ it("редко опрашивает пустой чат, быстро сверя
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(60000);
     expect(view.list).toHaveBeenCalledTimes(12);
+  } finally {
+    scope.stop();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+it("снижает частоту одинаковых квитанций и быстро замечает смену версии", async () => {
+  vi.useFakeTimers();
+  const scope = effectScope();
+  let item = message("run_first");
+  view.list.mockReset().mockImplementation(() => ({
+    data: { items: [item] },
+    response: new Response(null, { status: 200 }),
+  }));
+  try {
+    scope.run(() =>
+      useWorkMessages(
+        () => ({ owner: "owner_first", rootRunRef: "run_first" }),
+        () => false,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(view.list).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(7999);
+    expect(view.list).toHaveBeenCalledTimes(4);
+    item = { ...item, version: 2 };
+    await vi.advanceTimersByTimeAsync(4001);
+    expect(view.list).toHaveBeenCalledTimes(6);
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(view.list.mock.calls.length).toBeLessThan(25);
+  } finally {
+    scope.stop();
+    vi.useRealTimers();
+  }
+});
+
+it("при ответе 429 фокус и ручная проверка не сокращают паузу, даже для остановленной работы", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", new EventTarget());
+  const scope = effectScope();
+  view.list
+    .mockReset()
+    .mockRejectedValueOnce(
+      new AppProblem({
+        status: 429,
+        code: "RATE_LIMITED",
+        kind: "unavailable",
+        retryable: true,
+        retryAfterSeconds: 63,
+      }),
+    )
+    .mockResolvedValue({
+      data: { items: [] },
+      response: new Response(null, { status: 200 }),
+    });
+  try {
+    const chat = scope.run(() =>
+      useWorkMessages(
+        () => ({ owner: "owner_first", rootRunRef: "run_first" }),
+        () => false,
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(12000);
+    window.dispatchEvent(new Event("focus"));
+    await chat?.refresh();
+    await vi.advanceTimersByTimeAsync(50999);
+    expect(view.list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(view.list).toHaveBeenCalledTimes(2);
+    expect(chat?.problem.value).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(view.list).toHaveBeenCalledTimes(2);
   } finally {
     scope.stop();
     vi.useRealTimers();
