@@ -3319,6 +3319,7 @@ message ListArtifactsRequest {
   ArtifactScanState scan_state = 7;
   ArtifactSource source_kind = 8;
   repeated ArtifactSource source_kinds = 9;
+  string project_folder = 10;
 }
 message ListArtifactsResponse {
   repeated Artifact artifacts = 1;
@@ -3400,10 +3401,12 @@ message UploadArtifactRequest {
     UploadArtifactMetadata metadata = 1;
     bytes chunk = 2;
     UploadArtifactCommit commit = 3;
+    CreateProjectFolder folder = 4;
   }
 }
 message UploadArtifactResponse {
   Artifact artifact = 1;
+  string folder_path = 2;
 }
 message UploadAgentAvatarMetadata {
   MutationContext mutation = 1;
@@ -11370,4 +11373,12 @@ message MaintenanceServiceObservation {
   optional int32 desired = 3;
   optional int32 available = 4;
   optional int32 min_ready_seconds = 5;
+}
+
+// Каталог передают одним кадром без данных файла и без commit.
+message CreateProjectFolder {
+  MutationContext mutation = 1;
+  string project_ref = 2;
+  string parent_path = 3;
+  string name = 4;
 }

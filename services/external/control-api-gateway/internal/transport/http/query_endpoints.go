@@ -393,6 +393,7 @@ func (server *Server) ListArtifacts(w http.ResponseWriter, r *http.Request, ref 
 		return
 	}
 	filters.ProjectRef, filters.RunRef = ref, stringValue(p.RunRef)
+	filters.ProjectFolder = stringValue(p.ProjectFolder)
 	filters.Page, filters.Query = page(p.PageSize, p.PageToken), stringValue(p.Query)
 	response, err := server.control.Query.ListArtifacts(r.Context(), filters)
 	if err != nil {

@@ -276,6 +276,16 @@ func (server *Server) uploadArtifact(stream artifactUploadServer, fullMethod str
 	if err != nil {
 		return err
 	}
+	if folder := upload.folder; folder != nil {
+		if !projectRequired || folder.GetMutation() == nil || folder.GetMutation().ExpectedVersion != nil {
+			return status.Error(codes.InvalidArgument, "invalid project folder scope")
+		}
+		path, err := server.service.CreateProjectFolder(stream.Context(), p, mutation(folder.GetMutation()), folder.GetProjectRef(), folder.GetParentPath(), folder.GetName())
+		if err != nil {
+			return transportError(err)
+		}
+		return stream.SendAndClose(&controlplanev1.UploadArtifactResponse{FolderPath: path})
+	}
 	metadata := upload.metadata
 	if err := validateArtifactUploadScope(metadata, projectRequired); err != nil {
 		return err
@@ -321,6 +331,7 @@ type artifactUploadStream interface {
 // receivedArtifactUpload владеет проверенным временным файлом и дайджестом до
 // закрытия и удаления после передачи данных доменному сервису.
 type receivedArtifactUpload struct {
+	folder   *controlplanev1.CreateProjectFolder
 	metadata *controlplanev1.UploadArtifactMetadata
 	file     *os.File
 	sha256   string
@@ -347,6 +358,12 @@ func receiveArtifactUpload(stream artifactUploadStream) (*receivedArtifactUpload
 	first, err := stream.Recv()
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "artifact metadata is required")
+	}
+	if folder := first.GetFolder(); folder != nil {
+		if extra, end := stream.Recv(); end != io.EOF || extra != nil {
+			return nil, status.Error(codes.InvalidArgument, "folder frame must be the sole upload frame")
+		}
+		return &receivedArtifactUpload{folder: folder}, nil
 	}
 	metadata := first.GetMetadata()
 	if metadata == nil || metadata.GetSizeBytes() < 0 {

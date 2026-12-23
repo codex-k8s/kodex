@@ -35,6 +35,7 @@ type AssistantConversationFilter struct {
 // Filter объединяет доменные условия отбора, пагинацию и привязки версий для
 // портов чтения; поля вызывающего не являются контекстом полномочий.
 type Filter struct {
+	ProjectFolder                                                                   string                              `json:",omitempty"`
 	RuntimeResourceScopeKind                                                        string                              `json:",omitempty"`
 	ProviderUsage                                                                   *entity.ProviderAccountUsageContext `json:",omitempty"`
 	PersonalProviderAccounts                                                        bool                                `json:",omitempty"`

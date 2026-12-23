@@ -25097,6 +25097,7 @@ type UploadAgentAvatarParams struct {
 
 // ListArtifactsParams defines parameters for ListArtifacts.
 type ListArtifactsParams struct {
+	ProjectFolder  *string                            `form:"projectFolder,omitempty" json:"projectFolder,omitempty"`
 	RunRef         *RunRefQuery                       `form:"runRef,omitempty" json:"runRef,omitempty"`
 	LifecycleState *ListArtifactsParamsLifecycleState `form:"lifecycleState,omitempty" json:"lifecycleState,omitempty"`
 	Type           *ListArtifactsParamsType           `form:"type,omitempty" json:"type,omitempty"`
@@ -25129,7 +25130,7 @@ type ListArtifactsParamsSourceKinds string
 type UploadArtifactParams struct {
 	RunRef *OpaqueRef `form:"runRef,omitempty" json:"runRef,omitempty"`
 
-	// FolderPath Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+	// FolderPath Канонический путь папки проекта, сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
 	FolderPath     *string        `form:"folderPath,omitempty" json:"folderPath,omitempty"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
@@ -25159,6 +25160,18 @@ type GetProjectAssistantIntegrationGrantCandidatesParams struct {
 
 // CreateAttachmentSetDraftParams defines parameters for CreateAttachmentSetDraft.
 type CreateAttachmentSetDraftParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// CreateProjectFolderJSONBody defines parameters for CreateProjectFolder.
+type CreateProjectFolderJSONBody struct {
+	Name       string `json:"name"`
+	ParentPath string `json:"parentPath"`
+}
+
+// CreateProjectFolderParams defines parameters for CreateProjectFolder.
+type CreateProjectFolderParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
 }
@@ -26765,6 +26778,9 @@ type CreateProjectAssistantJSONRequestBody CreateProjectAssistantJSONBody
 
 // CreateAttachmentSetDraftJSONRequestBody defines body for CreateAttachmentSetDraft for application/json ContentType.
 type CreateAttachmentSetDraftJSONRequestBody = AttachmentSetDraftInput
+
+// CreateProjectFolderJSONRequestBody defines body for CreateProjectFolder for application/json ContentType.
+type CreateProjectFolderJSONRequestBody CreateProjectFolderJSONBody
 
 // SetProjectIconJSONRequestBody defines body for SetProjectIcon for application/json ContentType.
 type SetProjectIconJSONRequestBody = ChatResourceIconInput
@@ -29265,6 +29281,9 @@ type ServerInterface interface {
 
 	// (POST /api/v1/projects/{projectRef}/attachment-sets)
 	CreateAttachmentSetDraft(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateAttachmentSetDraftParams)
+
+	// (POST /api/v1/projects/{projectRef}/folders)
+	CreateProjectFolder(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params CreateProjectFolderParams)
 
 	// (PUT /api/v1/projects/{projectRef}/icon)
 	SetProjectIcon(w http.ResponseWriter, r *http.Request, projectRef ProjectRef, params SetProjectIconParams)
@@ -49390,6 +49409,19 @@ func (siw *ServerInterfaceWrapper) ListArtifacts(w http.ResponseWriter, r *http.
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ListArtifactsParams
 
+	// ------------- Optional query parameter "projectFolder" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectFolder", r.URL.Query(), &params.ProjectFolder, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectFolder"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectFolder", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "runRef" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "runRef", r.URL.Query(), &params.RunRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -49926,6 +49958,89 @@ func (siw *ServerInterfaceWrapper) CreateAttachmentSetDraft(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateAttachmentSetDraft(w, r, projectRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateProjectFolder operation middleware
+func (siw *ServerInterfaceWrapper) CreateProjectFolder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "projectRef" -------------
+	var projectRef ProjectRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "projectRef", r.PathValue("projectRef"), &projectRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateProjectFolderParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateProjectFolder(w, r, projectRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -66806,6 +66921,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/assistant", wrapper.CreateProjectAssistant)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/assistant/integration-grant-candidates", wrapper.GetProjectAssistantIntegrationGrantCandidates)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/attachment-sets", wrapper.CreateAttachmentSetDraft)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/projects/{projectRef}/folders", wrapper.CreateProjectFolder)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/projects/{projectRef}/icon", wrapper.SetProjectIcon)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/interaction-deliveries", wrapper.ListInteractionDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/projects/{projectRef}/mattermost-subscription", wrapper.GetMattermostSubscription)

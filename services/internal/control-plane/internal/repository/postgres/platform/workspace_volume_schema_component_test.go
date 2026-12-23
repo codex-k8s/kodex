@@ -77,6 +77,16 @@ const providerRouteDecisionFixtureVersion int64 = 20261222000200
 //go:embed testdata/provider_route_decisions_catalog.json
 var providerRouteDecisionCatalogJSON []byte
 
+// projectFileFoldersFixtureVersion pins the first migration with named project folders.
+// projectFileFoldersFixtureVersion закрепляет первую миграцию с именованными папками проектов.
+const projectFileFoldersFixtureVersion int64 = 20261223000100
+
+// projectFileFoldersCatalogJSON identifies both approved database role profiles.
+// projectFileFoldersCatalogJSON определяет оба утверждённых профиля ролей базы данных.
+//
+//go:embed testdata/project_file_folders_catalog.json
+var projectFileFoldersCatalogJSON []byte
+
 // runtimeFileRunTargetFixtureVersion pins the exact run visibility migration.
 // runtimeFileRunTargetFixtureVersion закрепляет миграцию проверки доступа к точному запуску.
 const runtimeFileRunTargetFixtureVersion int64 = 20261222000700
@@ -250,6 +260,8 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = resultPurgeCatalogPinJSON
 	case privateChatFixtureVersion:
 		raw = privateChatCatalogPinJSON
+	case projectFileFoldersFixtureVersion:
+		raw = projectFileFoldersCatalogJSON
 	case runtimeFileRunTargetFixtureVersion:
 		raw = runtimeFileRunTargetCatalogJSON
 	case availabilityFixtureVersion:
@@ -293,7 +305,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

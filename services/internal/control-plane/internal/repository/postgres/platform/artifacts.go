@@ -151,7 +151,11 @@ func (repository *Repository) UploadArtifact(ctx context.Context, principal valu
 		return entity.Artifact{}, errs.ErrUnavailable
 	}
 	if input.FolderPath != "" {
-		tag, err := tx.Exec(ctx, queryVFSArtifactFolderCreate, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "artifact_ref": item.Ref, "folder_path": input.FolderPath})
+		statement := queryVFSArtifactFolderCreate
+		if _, kind, _ := parseVFSUploadPath(input.FolderPath); kind == "PROJECT" {
+			statement = queryProjectFileLocation
+		}
+		tag, err := tx.Exec(ctx, statement, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "artifact_ref": item.Ref, "folder_path": input.FolderPath})
 		if err != nil || tag.RowsAffected() != 1 {
 			return entity.Artifact{}, errs.ErrUnavailable
 		}

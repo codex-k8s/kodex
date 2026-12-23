@@ -1070,3 +1070,40 @@ func safeAttachmentFileName(value string) string {
 	}
 	return value
 }
+
+// CreateProjectFolder sends one directory entry on the project upload stream without allocating file bytes.
+// CreateProjectFolder передаёт единственную запись каталога в проектном потоке загрузки без содержимого файла.
+func (server *Server) CreateProjectFolder(w http.ResponseWriter, r *http.Request, projectRef generated.ProjectRef, p generated.CreateProjectFolderParams) {
+	r, ok := withProjectReference(w, r, projectRef)
+	if !ok {
+		return
+	}
+	body, m, ok := decodeMutationBody[generated.CreateProjectFolderJSONBody](w, r, p.IdempotencyKey, "")
+	if !ok {
+		return
+	}
+	if !validVFSPath(body.ParentPath) || body.Name == "" {
+		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
+		return
+	}
+	stream, err := server.control.Command.UploadArtifact(r.Context())
+	if err != nil {
+		writeRPCProblem(w, err)
+		return
+	}
+	folder := &controlplanev1.CreateProjectFolder{Mutation: m, ProjectRef: projectRef, ParentPath: body.ParentPath, Name: body.Name}
+	if err = stream.Send(&controlplanev1.UploadArtifactRequest{Part: &controlplanev1.UploadArtifactRequest_Folder{Folder: folder}}); err != nil {
+		writeRPCProblem(w, err)
+		return
+	}
+	response, err := stream.CloseAndRecv()
+	if err != nil {
+		writeRPCProblem(w, err)
+		return
+	}
+	if response.GetArtifact() != nil || response.GetFolderPath() != body.ParentPath+"/dir:"+body.Name || !validVFSPath(response.GetFolderPath()) {
+		writeLocalProblem(w, http.StatusBadGateway, "INVALID_UPSTREAM_RESPONSE", false)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"path": response.GetFolderPath()})
+}

@@ -94,6 +94,45 @@ func TestVFSFolderKnowledgeComponent(t *testing.T) {
 		}
 		return artifact
 	}
+	root := "/projects/" + project + "/files"
+	createFolder := func(parent, name, key string) (string, error) {
+		return service.CreateProjectFolder(ctx, owner, value.Mutation{IdempotencyKey: "vfs-folder-" + key}, project, parent, name)
+	}
+	folder, err := createFolder(root, "Договоры", "first")
+	if err != nil || folder != root+"/dir:Договоры" {
+		t.Fatalf("folder creation: %q %v", folder, err)
+	}
+	if replay, err := createFolder(root, "Договоры", "first"); err != nil || replay != folder {
+		t.Fatalf("folder replay: %v", err)
+	}
+	if _, err := createFolder(root, "Договоры", "another"); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("folder conflict: %v", err)
+	}
+	for _, name := range []string{"", "..", "  ", "/sub", "name:", "a\b", "файл\u0001"} {
+		if _, err := createFolder(root, name, "invalid"); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("invalid folder accepted: %v", err)
+		}
+	}
+	if _, err := createFolder("/projects/"+foreignProject+"/files", "Смета", "foreign"); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("foreign folder accepted: %v", err)
+	}
+	nested, err := createFolder(folder, "2026", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	children, count, _, err := service.ListVFSNodes(ctx, owner, query.Filter{ProjectRef: project, ResourceRef: folder})
+	if err != nil || count != 1 || len(children) != 1 || children[0].Path != nested {
+		t.Fatalf("nested folder listing: %v %d", err, count)
+	}
+	child := upload("contract", nested)
+	files, count, _, err := service.ListArtifacts(ctx, owner, query.Filter{ProjectRef: project, ProjectFolder: nested})
+	if err != nil || count != 1 || len(files) != 1 || files[0].Ref != child.Ref || files[0].FolderPath != nested {
+		t.Fatalf("nested file listing: %v %d", err, count)
+	}
+	_, count, _, err = service.ListArtifacts(ctx, owner, query.Filter{ProjectRef: project, ProjectFolder: folder})
+	if err != nil || count != 0 {
+		t.Fatalf("file escaped its folder: %v %d", err, count)
+	}
 	direct := upload("agent-input", agentPath)
 	environmentFile := upload("environment-input", path)
 	change := func(file entity.Artifact, target entity.VFSUploadTarget, enabled bool, key string) entity.Artifact {

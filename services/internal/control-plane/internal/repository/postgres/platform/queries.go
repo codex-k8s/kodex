@@ -2279,6 +2279,12 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 	filter.ResourceRef = strings.TrimSpace(filter.ResourceRef)
 	filter.Query = strings.TrimSpace(filter.Query)
 	filter.State, filter.ArtifactType, filter.ScanState, filter.SourceKind = lifecycleState, artifactType, scanState, sourceKind
+	if filter.ProjectFolder != "" {
+		ref, kind, _ := parseVFSUploadPath(filter.ProjectFolder)
+		if kind != "PROJECT" || ref != filter.ProjectRef {
+			return nil, 0, "", errs.ErrInvalid
+		}
+	}
 	return authorizedCatalogWithTotal(ctx, repository, scope, "ARTIFACT", filter,
 		func(ctx context.Context, tx pgx.Tx, cursorPosition string, limit int32) ([]entity.Artifact, error) {
 			cursorAt, cursorRef, err := decodeArtifactCursor(cursorPosition)
@@ -2286,6 +2292,7 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 				return nil, err
 			}
 			rows, err := tx.Query(ctx, queryQueriesListartifactsSelectArtifactBindingsArtifactIdIdOrganizationId, pgx.StrictNamedArgs{
+				"project_folder":    filter.ProjectFolder,
 				"authority_project": scope.authorityProjectID,
 				"organization_id":   scope.organizationID,
 				"project_ref":       strings.TrimSpace(filter.ProjectRef),
@@ -2329,6 +2336,7 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 			}
 			var total int64
 			err := tx.QueryRow(ctx, queryCatalogArtifactsCount, pgx.StrictNamedArgs{
+				"project_folder":    filter.ProjectFolder,
 				"authority_project": scope.authorityProjectID, "organization_id": scope.organizationID,
 				"project_ref": filter.ProjectRef, "run_ref": filter.ResourceRef, "actor_id": scope.actorID,
 				"role":  scope.role,

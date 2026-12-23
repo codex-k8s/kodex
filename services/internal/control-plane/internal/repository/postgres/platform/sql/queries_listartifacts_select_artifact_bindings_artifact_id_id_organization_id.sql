@@ -10,6 +10,10 @@ WITH candidates AS MATERIALIZED (
   AND (@project_ref='' OR ar.project_id=(
       SELECT project.id FROM control_plane.projects project
       WHERE project.organization_id=@organization_id::uuid AND project.ref=@project_ref))
+  AND (@project_folder='' OR COALESCE((
+       SELECT f.path FROM control_plane.project_file_locations l
+       JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
+       WHERE l.artifact_id=ar.id),'/projects/'||@project_ref||'/files')=@project_folder)
   AND (@run_ref='' OR ar.run_id=(
       SELECT run.id FROM control_plane.runs run
       WHERE run.organization_id=@organization_id::uuid AND run.ref=@run_ref))
@@ -53,7 +57,10 @@ SELECT ar.ref,COALESCE(p.ref,''),COALESCE(r.ref,''),COALESCE(s.ref,''),COALESCE(
                AND target.kind='RUN' AND target.id=ar.run_id
             WHERE folder.artifact_id=ar.id AND control_plane.catalog_resource_visible(
                 ar.organization_id,@actor_id::uuid,'run.view','RUN',target.id,target.project_id,
-                target.owner_id,target.related_ids,transaction_timestamp(),false)),''),ar.media_type,ar.digest,ar.scan_state,ar.preview_state,
+                target.owner_id,target.related_ids,transaction_timestamp(),false)),
+       (SELECT f.path FROM control_plane.project_file_locations l
+        JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
+        WHERE l.artifact_id=ar.id),''),ar.media_type,ar.digest,ar.scan_state,ar.preview_state,
        ar.source,ar.current_revision_ref,
        ar.size_bytes,ar.revision,ar.version,ar.lifecycle_state,ar.created_at,ar.deleted_at,ar.purge_after,
        COALESCE((SELECT array_agg(b.target_ref ORDER BY b.created_at) FROM control_plane.artifact_bindings b WHERE b.artifact_id=ar.id AND b.target_kind='KNOWLEDGE'),'{}'),

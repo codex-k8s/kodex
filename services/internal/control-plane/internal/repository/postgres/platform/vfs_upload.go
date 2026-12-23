@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
@@ -47,7 +49,12 @@ func parseVFSUploadPath(path string) (project, kind, target string) {
 	if len(segments) < 4 || segments[0] != "" || segments[1] != "projects" || !validOverlayHistoryRef(segments[2]) {
 		return "", "", ""
 	}
-	if len(segments) == 4 && segments[3] == "files" {
+	if segments[3] == "files" && len(path) <= 1000 {
+		for _, part := range segments[4:] {
+			if !strings.HasPrefix(part, "dir:") || !validFolderName(part[4:]) {
+				return "", "", ""
+			}
+		}
 		return segments[2], "PROJECT", segments[2]
 	}
 	if len(segments) != 7 || !validOverlayHistoryRef(segments[4]) || segments[5] != "workspace" || segments[6] != "inputs" {
@@ -86,12 +93,25 @@ func (repository *Repository) resolveVFSUploadScope(ctx context.Context, tx pgx.
 	if err := repository.requireAccess(ctx, tx, current, "project.view", projectScope); err != nil {
 		return target, err
 	}
-	if err := vfsFolderQueryError(tx.QueryRow(ctx, queryVFSUploadProject, pgx.StrictNamedArgs{
+	projectSQL := queryVFSUploadProject
+	if lock {
+		projectSQL = strings.TrimSuffix(strings.TrimSpace(projectSQL), ";") + " FOR SHARE"
+	}
+	if err := vfsFolderQueryError(tx.QueryRow(ctx, projectSQL, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID, "authority_project_id": current.authorityProjectID, "project_ref": project,
 	}).Scan(&target.projectID, &target.Name, &target.TargetVersion)); err != nil {
 		return target, err
 	}
 	if kind == "PROJECT" {
+		if path != "/projects/"+project+"/files" {
+			var exists bool
+			if err := tx.QueryRow(ctx, queryFolderExists, target.projectID, path).Scan(&exists); err != nil {
+				return target, errs.ErrUnavailable
+			}
+			if !exists {
+				return target, errs.ErrNotFound
+			}
+		}
 		target.available = true
 		return target, nil
 	}
@@ -205,11 +225,76 @@ func (repository *Repository) authorizeScopedArtifactUpload(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if target.ProjectRef != input.ProjectRef || target.Kind == "PROJECT" {
+	if target.ProjectRef != input.ProjectRef || (target.Kind == "PROJECT" && target.Path == "/projects/"+input.ProjectRef+"/files") {
 		return errs.ErrNotFound
 	}
 	if !target.available {
 		return errs.ErrConflict
 	}
 	return nil
+}
+
+// queryFolderExists scopes the immutable directory to one authorized project.
+// queryFolderExists ограничивает проверку существования папки разрешённым проектом.
+//
+//go:embed sql/project_file_folder_exists.sql
+var queryFolderExists string
+
+// queryCreateFolder inserts the directory and its audit record only on the first attempt.
+// queryCreateFolder добавляет каталог и запись аудита только при первом выполнении.
+//
+//go:embed sql/project_file_folder_create.sql
+var queryCreateFolder string
+
+// queryProjectFileLocation links a newly uploaded project file to the exact selected directory.
+// queryProjectFileLocation связывает новый файл проекта с выбранным каталогом.
+//
+//go:embed sql/project_file_location.sql
+var queryProjectFileLocation string
+
+// validFolderName permits one UTF-8 component without aliases, path separators or control characters.
+// validFolderName допускает один сегмент UTF-8 без псевдонимов, разделителей пути и управляющих символов.
+func validFolderName(name string) bool {
+	return name != "" && name != "." && name != ".." && utf8.ValidString(name) && utf8.RuneCountInString(name) <= 120 && strings.TrimSpace(name) == name && !strings.ContainsAny(name, `/\:*?"<>|`) && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+// CreateProjectFolder serializes an immutable directory with its actor-scoped receipt and audit.
+// CreateProjectFolder создаёт неизменяемый каталог вместе с квитанцией субъекта и записью аудита.
+func (repository *Repository) CreateProjectFolder(ctx context.Context, p value.Principal, m value.Mutation, project, parent, name string) (string, error) {
+	ref, kind, _ := parseVFSUploadPath(parent)
+	if kind != "PROJECT" || ref != project || !validFolderName(name) || len(parent)+5+len(name) > 1000 || m.Validate() != nil {
+		return "", errs.ErrInvalid
+	}
+	current, err := repository.resolveScope(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	tx, err := repository.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return "", errs.ErrUnavailable
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, queryCommandsExecuteLockIdempotencyScope, current.organizationID, current.actorID, m.Operation, m.IdempotencyKey); err != nil {
+		return "", errs.ErrUnavailable
+	}
+	target, err := repository.resolveVFSUploadScope(ctx, tx, current, parent, false, true)
+	if err != nil {
+		return "", err
+	}
+	if err = repository.requireArtifactUploadAccess(ctx, tx, current, project); err != nil {
+		return "", err
+	}
+	audit, err := newRef("aud")
+	if err != nil {
+		return "", errs.ErrUnavailable
+	}
+	var path string
+	err = tx.QueryRow(ctx, queryCreateFolder, pgx.StrictNamedArgs{"actor_id": current.actorID, "project_id": target.projectID, "organization_id": current.organizationID, "project_ref": project, "audit_ref": audit, "request_key": m.IdempotencyKey, "parent_path": parent, "name": name, "correlation": p.CorrelationRef}).Scan(&path)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errs.ErrConflict
+	}
+	if err != nil || tx.Commit(ctx) != nil {
+		return "", errs.ErrUnavailable
+	}
+	return path, nil
 }

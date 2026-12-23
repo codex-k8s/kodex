@@ -158,7 +158,7 @@ class BackupTest(unittest.TestCase):
 
         versions = [
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100,
         ]
         old, private, *_, predecessor, new = versions
         for changes in [
@@ -188,7 +188,7 @@ class BackupTest(unittest.TestCase):
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)
-        changed = (*rehearsal.MIGRATIONS[:-1], (new, 'runtime_file_run_target', '0' * 64))
+        changed = (*rehearsal.MIGRATIONS[:-1], (new, 'project_file_folders', '0' * 64))
         with patch.object(rehearsal, 'MIGRATIONS', changed), patch.object(
             rehearsal, 'docker', side_effect=[proof(predecessor), counts]
         ) as query:

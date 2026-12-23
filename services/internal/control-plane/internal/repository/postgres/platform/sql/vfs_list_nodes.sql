@@ -250,12 +250,19 @@ WITH projects AS (
     WHERE artifact.lifecycle_state = @lifecycle_state
       AND artifact.source IN ('AGENT_RESULT', 'INTEGRATION_RESULT')
     UNION ALL
+    SELECT 'project-dir:'||folder.id::text, folder.path,folder.parent_path,folder.name,'DIRECTORY',true,
+           project.ref,'','',0,'',folder.created_at,'PROJECT',project.ref,0::bigint
+    FROM control_plane.project_file_folders folder JOIN projects project ON project.id=folder.project_id
+    WHERE @lifecycle_state='ACTIVE'
+    UNION ALL
     SELECT 'file:' || artifact.ref,
-           '/projects/' || project.ref || '/files/' || artifact.ref,
-           '/projects/' || project.ref || '/files', artifact.file_name, 'INPUT', false,
+           COALESCE(folder.path,'/projects/' || project.ref || '/files')||'/'||artifact.ref,
+           COALESCE(folder.path,'/projects/' || project.ref || '/files'), artifact.file_name, 'INPUT', false,
            project.ref, artifact.ref, '', artifact.size_bytes, artifact.digest, artifact.created_at,
            'ARTIFACT', artifact.ref,artifact.revision
     FROM control_plane.artifacts AS artifact JOIN projects AS project ON project.id = artifact.project_id
+    LEFT JOIN control_plane.project_file_locations loc ON loc.artifact_id=artifact.id
+    LEFT JOIN control_plane.project_file_folders folder ON folder.id=loc.folder_id AND folder.project_id=project.id
     WHERE artifact.run_id IS NULL AND artifact.lifecycle_state = @lifecycle_state
     UNION ALL
     SELECT 'environment:' || environment.ref,
@@ -414,7 +421,7 @@ WITH projects AS (
     WHERE (candidate.directory AND candidate.resource_kind='' OR candidate.lifecycle_state=CASE WHEN @lifecycle_state='DELETED' AND candidate.resource_kind IN ('SKILL_BUNDLE','MEMORY_RECORD') THEN 'ARCHIVED' ELSE @lifecycle_state END)
       AND (candidate.kind <> 'DIRECTORY' OR (
           @lifecycle_state='ACTIVE' AND (
-            candidate.path='/projects/'||candidate.project_ref||'/files'
+            candidate.path='/projects/'||candidate.project_ref||'/files' OR starts_with(candidate.path, '/projects/'||candidate.project_ref||'/files/dir:')
             OR candidate.path ~ ('^/projects/'||candidate.project_ref||'/(agents|environments)/[A-Za-z0-9_-]+/workspace(/inputs)?$')
           )
       ) OR EXISTS (
