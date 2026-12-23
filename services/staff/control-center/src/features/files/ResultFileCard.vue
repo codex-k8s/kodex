@@ -329,67 +329,68 @@ onBeforeUnmount(resetCard);
     <StatusBadge v-else-if="!folder" :state="artifact.scanState" />
     <ProblemNotice v-if="problem && !open" :problem="problem" compact />
   </div>
-  <FilePreviewDialog
-    v-if="open"
-    :artifact="artifact"
-    :labels="labels"
-    :format-bytes="size"
-    :format-date="date"
-    :source-label="(source) => $t(`files.source.${source}`)"
-    :loading="loading"
-    :preview-text="previewText"
-    :image-url="previewImage"
-    :document-body="previewDocument"
-    :unavailable="unavailable"
-    :lifecycle-available="false"
-    :delete-label="$t('common.delete')"
-    :action-unavailable-label="$t('files.previewUnavailable')"
-    no-lifecycle
-    @close="close"
-    @download="download"
-  >
-    <template #location>
-      <dt>{{ $t("files.resultCard.location") }}</dt>
-      <dd class="result-file__location">
-        <template v-if="artifact.projectRef && chat">
-          <button
-            type="button"
-            class="result-file__link"
-            @click="manager = 'file'"
-          >
-            {{ locationLabel }}
-          </button>
+  <Teleport v-if="open" to="body">
+    <FilePreviewDialog
+      :artifact="artifact"
+      :labels="labels"
+      :format-bytes="size"
+      :format-date="date"
+      :source-label="(source) => $t(`files.source.${source}`)"
+      :loading="loading"
+      :preview-text="previewText"
+      :image-url="previewImage"
+      :document-body="previewDocument"
+      :unavailable="unavailable"
+      :lifecycle-available="false"
+      :delete-label="$t('common.delete')"
+      :action-unavailable-label="$t('files.previewUnavailable')"
+      no-lifecycle
+      @close="close"
+      @download="download"
+    >
+      <template #location>
+        <dt>{{ $t("files.resultCard.location") }}</dt>
+        <dd class="result-file__location">
+          <template v-if="artifact.projectRef && chat">
+            <button
+              type="button"
+              class="result-file__link"
+              @click="manager = 'file'"
+            >
+              {{ locationLabel }}
+            </button>
+            <button
+              class="icon-button"
+              type="button"
+              :aria-label="$t('vfs.structure')"
+              :title="$t('vfs.structure')"
+              @click="manager = 'folder'"
+            >
+              <FolderOpen :size="17" aria-hidden="true" />
+            </button>
+          </template>
+          <RouterLink v-else-if="artifact.projectRef" :to="location">{{
+            locationLabel
+          }}</RouterLink>
+          <span v-else>{{ locationLabel }}</span>
           <button
             class="icon-button"
             type="button"
-            :aria-label="$t('vfs.structure')"
-            :title="$t('vfs.structure')"
-            @click="manager = 'folder'"
+            :aria-label="$t('files.resultCard.copyLocation')"
+            :title="$t('files.resultCard.copyLocation')"
+            @click="copyLocation"
           >
-            <FolderOpen :size="17" aria-hidden="true" />
+            <Check v-if="copied" :size="16" aria-hidden="true" />
+            <Copy v-else :size="16" aria-hidden="true" />
           </button>
-        </template>
-        <RouterLink v-else-if="artifact.projectRef" :to="location">{{
-          locationLabel
-        }}</RouterLink>
-        <span v-else>{{ locationLabel }}</span>
-        <button
-          class="icon-button"
-          type="button"
-          :aria-label="$t('files.resultCard.copyLocation')"
-          :title="$t('files.resultCard.copyLocation')"
-          @click="copyLocation"
-        >
-          <Check v-if="copied" :size="16" aria-hidden="true" />
-          <Copy v-else :size="16" aria-hidden="true" />
-        </button>
-        <span class="sr-only" aria-live="polite">{{
-          copied ? $t("files.resultCard.copied") : ""
-        }}</span>
-      </dd>
-      <ProblemNotice v-if="problem" :problem="problem" compact />
-    </template>
-  </FilePreviewDialog>
+          <span class="sr-only" aria-live="polite">{{
+            copied ? $t("files.resultCard.copied") : ""
+          }}</span>
+        </dd>
+        <ProblemNotice v-if="problem" :problem="problem" compact />
+      </template>
+    </FilePreviewDialog>
+  </Teleport>
   <ChatFileManager
     v-if="manager && artifact.projectRef"
     :project-ref="artifact.projectRef"
@@ -397,30 +398,31 @@ onBeforeUnmount(resetCard);
     :initial-view="manager"
     @close="manager = undefined"
   />
-  <ModalDialog
-    v-if="prepared"
-    size="sm"
-    :title="$t('files.resultCard.readyDownload')"
-    @close="clearPrepared"
-  >
-    <p class="result-file__prepared">
-      {{ prepared.name }} · {{ size(prepared.body.size) }}
-    </p>
-    <template #actions>
-      <button type="button" class="button" @click="clearPrepared">
-        {{ $t("common.cancel") }}
-      </button>
-      <button
-        type="button"
-        class="button button--primary"
-        data-dialog-initial-focus
-        @click="savePrepared"
-      >
-        <Download :size="17" aria-hidden="true" />
-        {{ labels.download }}
-      </button>
-    </template>
-  </ModalDialog>
+  <Teleport v-if="prepared" to="body">
+    <ModalDialog
+      size="sm"
+      :title="$t('files.resultCard.readyDownload')"
+      @close="clearPrepared"
+    >
+      <p class="result-file__prepared">
+        {{ prepared.name }} · {{ size(prepared.body.size) }}
+      </p>
+      <template #actions>
+        <button type="button" class="button" @click="clearPrepared">
+          {{ $t("common.cancel") }}
+        </button>
+        <button
+          type="button"
+          class="button button--primary"
+          data-dialog-initial-focus
+          @click="savePrepared"
+        >
+          <Download :size="17" aria-hidden="true" />
+          {{ labels.download }}
+        </button>
+      </template>
+    </ModalDialog>
+  </Teleport>
 </template>
 
 <style scoped>

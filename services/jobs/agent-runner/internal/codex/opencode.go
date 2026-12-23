@@ -404,10 +404,14 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		}
 		return err
 	}
+	publishReply := func(reply native.SettledReply) error {
+		message := runtimecontract.RuntimeAgentMessage{ItemID: "opencode-reply-" + reply.ID, Phase: runtimecontract.RuntimeMessageCommentary, Revision: 1, Text: redact(reply.Text)}
+		return activity(runtimecontract.RuntimeActivity{Message: &message})
+	}
 	var turn native.TurnResult
 	if input.WorkMessagePump {
 		var nativeID string
-		turn, nativeID, err = executeWorkMessagePump(ctx, server.Client, sessionID, location, accessURL.String(), mcpToken, commands, recordDelivery, fileAccess)
+		turn, nativeID, err = executeWorkMessagePump(ctx, server.Client, sessionID, location, accessURL.String(), mcpToken, commands, recordDelivery, fileAccess, publishReply)
 		identity = strings.TrimPrefix(nativeID, "msg_")
 	} else {
 		// A continuation may wake every restored pending input. The dedicated owner pump validates
@@ -425,7 +429,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		turn, err = server.Client.ExecuteV2Turn(ctx, sessionID, location, native.Input{
 			ID: "msg_" + identity, Text: string(prompt), Delivery: native.DeliverySteer,
 		}, func() (func(), func()) {
-			return runBrokerDeliverySession(ctx, server.Client, sessionID, commands, recordDelivery, fileAccess)
+			return runBrokerDeliverySession(ctx, server.Client, sessionID, commands, recordDelivery, fileAccess, publishReply)
 		})
 	}
 	result.Usage = turn.Usage
@@ -452,8 +456,7 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 	delete(delivered, "msg_"+identity)
 	if len(delivered) > 0 {
 		for _, reply := range server.Client.EarlierReplies(ctx, sessionID, "msg_"+identity, turn.FinalText, delivered) {
-			message := runtimecontract.RuntimeAgentMessage{ItemID: "opencode-reply-" + reply.ID, Phase: runtimecontract.RuntimeMessageCommentary, Revision: 1, Text: redact(reply.Text)}
-			if activity(runtimecontract.RuntimeActivity{Message: &message}) != nil {
+			if publishReply(reply) != nil {
 				return result, errOpenCodeProvider
 			}
 		}

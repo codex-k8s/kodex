@@ -300,13 +300,17 @@ func nativeWorkMessageInput(intent runtimecontract.SessionDeliveryIntent) (nativ
 // operations join in-flight mutations and read pending receipts after the settled native runner.
 // runBrokerDeliverySession исполняет команды по порядку, затем ждёт последнюю мутацию и сверяет квитанции.
 func runBrokerDeliverySession(ctx context.Context, client *native.Client, sessionID string,
-	commands <-chan runtimecontract.SessionDeliveryIntent, deliver func(runtimecontract.SessionDeliveryReceipt) error, fileAccess *modelFileAccess) (join, reconcile func()) {
+	commands <-chan runtimecontract.SessionDeliveryIntent, deliver func(runtimecontract.SessionDeliveryReceipt) error, fileAccess *modelFileAccess, publish func(native.SettledReply) error) (join, reconcile func()) {
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	admitted := make(map[string]runtimecontract.SessionDeliveryIntent)
 	go func() {
 		defer close(done)
 		paused := false
+		waiting := map[string]bool{}
+		observed := map[string]bool{}
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
 		for {
 			select {
 			case <-stop:
@@ -318,6 +322,19 @@ func runBrokerDeliverySession(ctx context.Context, client *native.Client, sessio
 				return
 			case <-stop:
 				return
+			case <-tick.C:
+				if paused || len(waiting) == 0 {
+					continue
+				}
+				probe, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+				replies := client.StepReplies(probe, sessionID, waiting)
+				cancel()
+				for _, reply := range replies {
+					if ctx.Err() != nil || publish(reply) != nil {
+						return
+					}
+					delete(waiting, reply.InputID)
+				}
 			case intent, ok := <-commands:
 				if !ok {
 					return
@@ -339,6 +356,9 @@ func runBrokerDeliverySession(ctx context.Context, client *native.Client, sessio
 				}
 				if deliver(receipt) != nil {
 					return
+				}
+				if intent.Mode == "STEER" && receipt.State == "DELIVERED" && !observed[receipt.NativeID] && len(observed) < 256 {
+					observed[receipt.NativeID], waiting[receipt.NativeID] = true, true
 				}
 			}
 		}

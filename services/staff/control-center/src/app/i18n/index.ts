@@ -2966,6 +2966,8 @@ const ru = {
     launchHint:
       "Полная форма запуска покажет входные поля, проверенные файлы и выбор сессии.",
     validate: "Проверить Процесс",
+    fileAccessHint:
+      "Для работы с вложениями выберите «Файлы и знания» в расширенных настройках этого этапа. Прав сотрудника для этого недостаточно.",
     firstStepRequired: "Добавьте хотя бы один этап, чтобы проверить процесс.",
     publish: "Опубликовать Процесс",
   },
@@ -3013,9 +3015,10 @@ const ru = {
         "Проверка вложений завершена. Подтвердите выбранное действие.",
       states: {
         ACCEPTED: "Принято платформой",
-        WAIT_STEP: "Ожидает следующего шага",
+        WAIT_STEP: "Будет передано после текущего шага",
         WAIT_TASK: "Ожидает завершения задания",
-        DELIVERED: "Доставлено в сессию",
+        DELIVERED:
+          "Доставлено в сессию · ответы показаны отдельными сообщениями",
         FAILED: "Ошибка доставки",
         CANCEL_PENDING: "Ожидает отмены",
         CANCELLED: "Отменено",
@@ -3376,6 +3379,7 @@ const ru = {
     toolGroupCompleted: "Завершено",
     sendShortcut: "{action} (Ctrl+Enter)",
     workIndicator: "Работает",
+    chatSourceFiles: "Исходные файлы",
     chatFiles: "Файлы чата",
     outputFiles: "Документы-результаты",
     emptyFiles: "Пока нет файлов",
@@ -9415,6 +9419,8 @@ const en = {
     launchHint:
       "The full launch form shows input fields, validated files, and session selection.",
     validate: "Validate Process",
+    fileAccessHint:
+      "To use attachments, select Files and knowledge in the advanced settings of this step. Employee permissions alone do not enable file access.",
     firstStepRequired: "Add at least one step to validate the process.",
     publish: "Publish Process",
   },
@@ -9466,7 +9472,7 @@ const en = {
         ACCEPTED: "Accepted by the platform",
         WAIT_STEP: "Waiting for the next step",
         WAIT_TASK: "Waiting for the task to finish",
-        DELIVERED: "Delivered to the session",
+        DELIVERED: "Delivered to the session · replies appear separately",
         FAILED: "Delivery failed",
         CANCEL_PENDING: "Waiting for cancellation",
         CANCELLED: "Cancelled",
@@ -9835,6 +9841,7 @@ const en = {
     toolGroupCompleted: "Completed",
     sendShortcut: "{action} (Ctrl+Enter)",
     workIndicator: "Working",
+    chatSourceFiles: "Source files",
     chatFiles: "Chat files",
     outputFiles: "Result documents",
     emptyFiles: "No files yet",

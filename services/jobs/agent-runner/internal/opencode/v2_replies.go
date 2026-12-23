@@ -10,8 +10,9 @@ import (
 // SettledReply identifies a visible answer completed before another confirmed input in this execution.
 // SettledReply обозначает ответ, завершённый перед подтверждённой досылкой в этом выполнении.
 type SettledReply struct {
-	ID   string
-	Text string
+	InputID string
+	ID      string
+	Text    string
 }
 
 // EarlierReplies reads a bounded suffix only after successful settlement. Missing evidence never restarts execution.
@@ -96,4 +97,47 @@ func settledReplies(messages []v2Message, final string, delivered map[string]boo
 		}
 	}
 	return nil
+}
+
+// StepReplies reads public text only from completed tool steps after an exact confirmed steer.
+// StepReplies читает публичный текст завершённых шагов после конкретного подтверждённого уточнения.
+func (client *Client) StepReplies(ctx context.Context, sessionID string, waiting map[string]bool) []SettledReply {
+	if len(waiting) == 0 || !nativeSessionPattern.MatchString(sessionID) {
+		return nil
+	}
+	var page struct{ Data []v2Message }
+	if client.call(ctx, http.MethodGet, "/api/session/"+sessionID+"/message?limit=16&order=desc", nil, &page) != nil || len(page.Data) > 16 {
+		return nil
+	}
+	var replies []SettledReply
+	var source string
+	var started int64
+	seen := map[string]bool{}
+	for i := len(page.Data) - 1; i >= 0; i-- {
+		item := page.Data[i]
+		if !ValidInputIdentity(item.ID) || seen[item.ID] || item.Error != nil || item.Time.Created <= 0 {
+			source = ""
+			continue
+		}
+		seen[item.ID] = true
+		switch item.Type {
+		case "user":
+			source, started = item.ID, item.Time.Created
+		case "assistant":
+			if !waiting[source] {
+				continue
+			}
+			if item.Finish != "tool-calls" || item.Time.Created < started || item.Time.Completed < item.Time.Created {
+				source = ""
+				continue
+			}
+			if text, err := replyText(item); err == nil {
+				replies = append(replies, SettledReply{ID: item.ID, Text: text, InputID: source})
+				source = ""
+			}
+		default:
+			source = ""
+		}
+	}
+	return replies
 }

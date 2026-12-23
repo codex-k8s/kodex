@@ -45,3 +45,30 @@ func TestEarlierReplies(t *testing.T) {
 		})
 	}
 }
+
+// TestStepReplies confines live output to one completed public reply for the addressed input.
+// TestStepReplies ограничивает живую выдачу завершённым публичным ответом на адресное уточнение.
+func TestStepReplies(t *testing.T) {
+	const history = `{"data":[{"id":"msg_answer","type":"assistant","time":{"created":2,"completed":4},"finish":"tool-calls","content":[{"type":"reasoning","text":"hidden"},{"type":"text","text":"public"},{"type":"tool","text":"private"}]},{"type":"user","id":"msg_question","time":{"created":1}}]}`
+	for _, change := range [][2]string{{"public", "public"}, {"tool-calls", "stop"}, {"msg_question", "msg_other"}, {"completed", "pending"}, {"reasoning", "tool"}, {"user", "compaction"}} {
+		client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.Path != "/api/session/ses_1/message" {
+				t.Error("wrong boundary")
+			}
+			_, _ = fmt.Fprint(w, strings.Replace(history, change[0], change[1], 1))
+		})
+		waiting := map[string]bool{"msg_question": true}
+		got := client.StepReplies(t.Context(), "ses_1", waiting)
+		if change[0] == "public" || change[0] == "reasoning" {
+			if len(got) != 1 || got[0].Text != "public" || got[0].InputID != "msg_question" {
+				t.Fatal("missing public reply")
+			}
+			delete(waiting, got[0].InputID)
+			if len(client.StepReplies(t.Context(), "ses_1", waiting)) > 0 {
+				t.Fatal("reply replay")
+			}
+		} else if len(got) != 0 {
+			t.Fatal("unconfirmed reply")
+		}
+	}
+}

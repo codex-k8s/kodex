@@ -31,7 +31,7 @@ const outputs = ref<Artifact[]>([]);
 onMounted(() => search.value?.focus());
 const sections = computed(() =>
   [
-    { label: "runs.inputFiles", files: inputs.value },
+    { label: "runs.chatSourceFiles", files: inputs.value },
     { label: "runs.outputFiles", files: outputs.value },
   ].map((section) => ({
     ...section,

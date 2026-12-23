@@ -955,6 +955,18 @@ onBeforeUnmount(() => {
                       >{{ $t("workflows.chooseGateDecision") }}</span
                     >
                   </fieldset>
+                  <p
+                    v-if="
+                      canEdit &&
+                      step.agentRef &&
+                      !step.requiredCapabilityKeys.includes(
+                        'platform.artifact.manage',
+                      )
+                    "
+                    class="field--wide field-hint"
+                  >
+                    {{ $t("workflows.fileAccessHint") }}
+                  </p>
                   <details class="field--wide step-advanced">
                     <summary>{{ $t("common.advanced") }}</summary>
                     <div class="form-grid advanced-grid">
