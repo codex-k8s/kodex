@@ -307,6 +307,15 @@ export function toolActivityDetails(
           ),
         );
       if (terminal) {
+        switch(detail.commandOutcome){
+          case "POLICY_DENIED": output.push(ru?"Запуск запрещён правилами окружения. Команда не выполнялась.":"Blocked by environment policy before start.");break;
+          case "ADMISSION_UNVERIFIED":output.push(ru?"Не удалось подтвердить разрешение. Команда не выполнялась.":"Access could not be verified before start.");break;
+          case "EXECUTOR_UNAVAILABLE":output.push(ru?"Нет связи с исполнителем. Команда не передана.":"Executor unavailable. Command was not sent.");break;
+          case "START_FAILED":output.push(ru?"Программа не запущена. Проверьте программу и рабочую папку.":"Could not start. Check the program and working directory.");break;
+          case "RESULT_WITHHELD":output.push(ru?"После запуска не удалось подтвердить доступ к результату. Сверьте изменения до повтора.":"Result access could not be verified after dispatch. Check effects before retrying.");break;
+          case "RESULT_UNCONFIRMED":output.push(ru?"Результат команды неизвестен. Проверьте изменения перед повтором.":"Command outcome unknown. Check effects before retrying.");break;
+          case "PROCESS_EXIT":if(detail.status==="FAILED")output.push(ru?"Программа завершилась с ошибкой.":"Program exited with an error.");break;
+        }
         if (detail.status === "TIMED_OUT")
           output.push(ru ? "Истёк лимит времени" : "Timed out");
         if (detail.status === "CANCELLED")

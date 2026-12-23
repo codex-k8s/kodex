@@ -43,6 +43,8 @@ func safeWorkspaceDiagnostic(err error, input runtimecontract.RunnerInput) (stri
 	switch err {
 	case errSchema, errReadRange, errAdmission, errInvalidPath, errAccess, errMissing, errReadContent:
 		return err.Error(), true
+	case errCommandDenied, errCommandConnect, errCommandStart, errCommandAfter, errCommandUnknown:
+		return err.Error(), true
 	case errCommandInput:
 		return fmt.Sprintf("Invalid command. No program was started. Use an allowed program name, separate string arguments, directory work or its subdirectory and integer timeout_seconds from 1 to %d. Service messages and skip markers are not commands.", input.EnvironmentPolicy.Resources.CommandTimeoutSeconds()), true
 	}
@@ -77,6 +79,11 @@ func validateToolArguments(input runtimecontract.RunnerInput, name string, raw j
 	for _, tool := range Tools(input) {
 		if tool["name"] != name {
 			continue
+		}
+		if name == runtimecontract.WorkspaceToolExecute {
+			if command, ok := fields["command"].(string); ok && runtimecontract.ValidWorkspaceCommandName(command) && !runtimecontract.RuntimeWorkspaceCommandAllowed(input, command) {
+				return 0, request, errCommandDenied
+			}
 		}
 		if !validToolObject(tool["inputSchema"], fields) {
 			switch name {
