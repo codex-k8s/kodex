@@ -211,6 +211,9 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 		return err
 	}
 	handlers := &publicHandlers{next: telemetry.HTTPMiddleware(internalobservability.Route, businessMetrics.ObserveHTTP, api.Handler())}
+	if config.HTTPListen == "127.0.0.1:9443" {
+		handlers.next = httptransport.MaintenanceOnly(handlers.next)
+	}
 	public := &http.Server{Addr: config.HTTPListen, Handler: secureHeaders(handlers), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}, BaseContext: func(net.Listener) context.Context { return requests }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: config.RequestTimeout, WriteTimeout: 0, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	technicalMux := httpserver.ProbeMux(readiness.Ready)
 	technicalMux.Handle("/metrics", metrics.PrometheusHandler())

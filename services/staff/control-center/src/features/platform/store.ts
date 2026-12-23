@@ -1787,7 +1787,15 @@ export const usePlatformStore = defineStore("platform", () => {
         requestInstallationAvailability({
           ...maintenanceRoute(separate),
           body,
-          headers: versionedHeaders(headers),
+          headers: {
+            ...versionedHeaders(headers),
+            ...(separate
+              ? {
+                  "X-Kodex-Maintenance-Window":
+                    administration.value?.maintenance?.channelFingerprint ?? "",
+                }
+              : {}),
+          },
           signal: requestSignal(signal),
         }),
       version,
@@ -1808,7 +1816,15 @@ export const usePlatformStore = defineStore("platform", () => {
         requestInstallationBackup({
           ...maintenanceRoute(separate),
           body,
-          headers: versionedHeaders(headers),
+          headers: {
+            ...versionedHeaders(headers),
+            ...(separate
+              ? {
+                  "X-Kodex-Maintenance-Window":
+                    administration.value?.maintenance?.channelFingerprint ?? "",
+                }
+              : {}),
+          },
           signal: requestSignal(signal),
         }),
       version,

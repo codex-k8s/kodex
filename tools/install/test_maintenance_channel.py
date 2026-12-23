@@ -1,13 +1,26 @@
 """Проверка итоговых прав, точек входа и привязки к установленному интерфейсу."""
 
 import unittest
+import subprocess
+from functools import lru_cache
+
+import yaml
 from copy import deepcopy
 
-from maintenance_channel import FRONTEND, NAME, SYSTEM, render, resource
+from maintenance_channel import ROOT, FRONTEND, NAME, SYSTEM, render, resource
 
 
 def item(kind, name, **spec):
     return {'kind': kind, 'metadata': {'namespace': SYSTEM, 'name': name}, 'spec': spec}
+
+
+@lru_cache(maxsize=1)
+def gateway_resources():
+    raw = subprocess.run(['kubectl', 'kustomize', str(ROOT / 'deploy/k8s/profiles/web-only')],
+                         capture_output=True, check=True, timeout=60, text=True).stdout
+    return [v for v in yaml.safe_load_all(raw.replace('0' * 64, 'b' * 64))
+            if v and v['metadata']['name'].startswith('control-api-gateway')
+            and v['kind'] in ('Deployment', 'NetworkPolicy')]
 
 
 def installed():
@@ -37,7 +50,7 @@ def installed():
                 }
             ],
         ),
-    ]
+    ] + deepcopy(gateway_resources())
 
 
 class MaintenanceChannel(unittest.TestCase):
@@ -99,11 +112,38 @@ class MaintenanceChannel(unittest.TestCase):
         self.assertEqual(ca['secretName'], 'control-api-gateway-public-tls-material')
         egress = resource(objects, 'NetworkPolicy', NAME + '-api')['egress']
         ingress = resource(objects, 'NetworkPolicy', 'control-api-from-maintenance')
-        self.assertEqual(len(egress), 2)
-        self.assertEqual(egress[1]['to'], [{'podSelector': ingress['podSelector']}])
-        self.assertEqual(egress[1]['ports'], [{'protocol': 'TCP', 'port': 8443}])
-        labels = resource(objects, 'Deployment', NAME)['template']['metadata']['labels']
-        self.assertEqual(ingress['ingress'][0]['from'], [{'podSelector': {'matchLabels': labels}}])
+        self.assertEqual(ingress['ingress'], [])
+        self.assertNotIn('control-api-gateway', str(egress))
+        self.assertNotIn('stt-tts-service', str(egress))
+        self.assertIn('127.0.0.1:9443', conf)
+        self.assertNotIn('control-api-gateway.', conf)
+        self.assertEqual(pod['serviceAccountName'], NAME)
+        proxy, gateway, issuer = pod['containers']
+        self.assertEqual(len(proxy['volumeMounts']), 5)
+        self.assertEqual(issuer['name'], 'internal-rpc-authority-issuer')
+        listen, = [v for v in gateway['env'] if v['name'] == 'CONTROL_API_GATEWAY_HTTP_LISTEN']
+        self.assertEqual(listen['value'], '127.0.0.1:9443')
+        self.assertNotIn('127.0.0.1:9443', str(source))
+        self.assertEqual(len({v['name'] for v in pod['volumes']}), len(pod['volumes']))
+        for destination in ('control-plane', 'secret-broker', 'kodex-nats', 'kodex-postgresql',
+                            'internal-rpc-authority-readback-attestor', 'internal-rpc-authority-restore-controller'):
+            policy = resource(objects, 'NetworkPolicy', NAME + '-to-' + destination)
+            self.assertEqual(policy['ingress'][0]['from'], [
+                {'podSelector': resource(objects, 'NetworkPolicy', NAME + '-api')['podSelector']}])
+
+    def test_missing_issuer_and_unknown_listener(self):
+        for mode in ('issuer', 'listener', 'destination'):
+            source = installed()
+            pod = resource(source, 'Deployment', 'control-api-gateway')['template']['spec']
+            if mode == 'issuer':
+                pod['containers'].pop()
+            elif mode == 'listener':
+                pod['containers'][0]['ports'][0]['containerPort'] = 9999
+            else:
+                net = resource(source, 'NetworkPolicy', 'control-api-gateway-exact-runtime-paths')
+                net['egress'][0]['to'] = [{}]
+            with self.assertRaises(ValueError):
+                render(source)
 
     def test_reject_ambiguous_peers_and_mutable_image(self):
         objects = installed()

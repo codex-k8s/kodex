@@ -28,7 +28,7 @@ func (server *Server) RequestInstallationBackup(ctx context.Context, request *co
 		return nil, transportError(errs.ErrInvalid)
 	}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_RequestInstallationBackup_FullMethodName,
-		command.RequestInstallationBackup, request.GetMutation(), command.InstallationBackupInput{Action: request.GetAction(), TargetSHA256: request.GetTargetSha256()},
+		command.RequestInstallationBackup, request.GetMutation(), command.InstallationBackupInput{MaintenanceFingerprint: request.GetMaintenanceFingerprint(), Action: request.GetAction(), TargetSHA256: request.GetTargetSha256()},
 		func(result command.Result) *controlplanev1.RequestInstallationBackupResponse {
 			return &controlplanev1.RequestInstallationBackupResponse{Version: result.BackupVersion}
 		})
@@ -41,7 +41,7 @@ func (server *Server) RequestInstallationAvailability(ctx context.Context, reque
 		return nil, transportError(errs.ErrInvalid)
 	}
 	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_RequestInstallationAvailability_FullMethodName,
-		command.RequestInstallationAvailability, request.GetMutation(), command.InstallationAvailabilityInput{PlanSHA256: request.GetPlanSha256()},
+		command.RequestInstallationAvailability, request.GetMutation(), command.InstallationAvailabilityInput{MaintenanceFingerprint: request.GetMaintenanceFingerprint(), PlanSHA256: request.GetPlanSha256()},
 		func(result command.Result) *controlplanev1.RequestInstallationAvailabilityResponse {
 			return &controlplanev1.RequestInstallationAvailabilityResponse{Version: result.AvailabilityVersion}
 		})

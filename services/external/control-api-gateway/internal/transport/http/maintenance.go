@@ -1,7 +1,9 @@
 package httptransport
 
 import (
+	"context"
 	"net/http"
+	"regexp"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/http/generated"
@@ -52,7 +54,7 @@ func (server *Server) RequestInstallationBackup(w http.ResponseWriter, r *http.R
 		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}
-	request := &controlplanev1.RequestInstallationBackupRequest{Mutation: mutation, Action: string(body.Action), TargetSha256: body.TargetSha256}
+	request := &controlplanev1.RequestInstallationBackupRequest{MaintenanceFingerprint: maintenanceWindow(r), Mutation: mutation, Action: string(body.Action), TargetSha256: body.TargetSha256}
 	response, err := server.control.Command.RequestInstallationBackup(r.Context(), request)
 	writeRPCResult(w, http.StatusAccepted, response, err, "", "")
 }
@@ -73,7 +75,44 @@ func (server *Server) RequestInstallationAvailability(w http.ResponseWriter, r *
 		writeLocalProblem(w, http.StatusBadRequest, "INVALID_REQUEST", false)
 		return
 	}
-	request := &controlplanev1.RequestInstallationAvailabilityRequest{Mutation: mutation, PlanSha256: body.PlanSha256}
+	request := &controlplanev1.RequestInstallationAvailabilityRequest{MaintenanceFingerprint: maintenanceWindow(r), Mutation: mutation, PlanSha256: body.PlanSha256}
 	response, err := server.control.Command.RequestInstallationAvailability(r.Context(), request)
 	writeRPCResult(w, http.StatusAccepted, response, err, "", "")
+}
+
+// windowKey marks only requests accepted by the isolated listener after route checks.
+// windowKey отмечает только запросы выделенного слушателя, прошедшие сверку маршрута.
+type windowKey struct{}
+
+// windowPattern accepts one canonical projection. It conveys no authority.
+// windowPattern допускает одну каноническую проекцию. Она не предоставляет полномочий.
+var windowPattern = regexp.MustCompile("^[0-9a-f]{64}$")
+
+// MaintenanceOnly admits exactly one read and two versioned writes before normal session checks.
+// MaintenanceOnly допускает одно чтение и две версионные команды до штатных проверок сеанса.
+func MaintenanceOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stamp := ""
+		switch r.Method + " " + r.RequestURI {
+		case "GET /api/v1/administration":
+		case "POST /api/v1/administration/backups", "POST /api/v1/administration/availability":
+			values := r.Header.Values("X-Kodex-Maintenance-Window")
+			if len(values) != 1 || !windowPattern.MatchString(values[0]) {
+				writeLocalProblem(w, http.StatusForbidden, "FORBIDDEN", false)
+				return
+			}
+			stamp = values[0]
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), windowKey{}, stamp)))
+	})
+}
+
+// maintenanceWindow supplies an additional constraint only for the separate listener.
+// maintenanceWindow добавляет ограничение только для отдельного слушателя.
+func maintenanceWindow(r *http.Request) string {
+	value, _ := r.Context().Value(windowKey{}).(string)
+	return value
 }

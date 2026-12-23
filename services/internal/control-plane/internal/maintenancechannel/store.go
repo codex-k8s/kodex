@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"time"
@@ -24,6 +25,7 @@ import (
 // Fixed identities keep user input out of Kubernetes resource and key selection.
 // Фиксированные имена исключают выбор ресурсов Kubernetes и ключей пользователем.
 const (
+	gateway    = "control-api-gateway"
 	namespace  = "kodex-system"
 	name       = "control-maintenance"
 	projection = "control-maintenance-window"
@@ -62,9 +64,9 @@ func InCluster(timeout time.Duration) (*Store, error) {
 	return &Store{deployments: workloads.Deployments(namespace), maps: objects.ConfigMaps(namespace)}, nil
 }
 
-// managed accepts only an opted-in, tokenless, single-container responder with the dedicated projection.
-// managed допускает только явно подключённый одноконтейнерный сервис без токена с выделенной проекцией.
-func managed(d *apps.Deployment) bool {
+// managed accepts only an opted-in, tokenless, responder with a loopback gateway with the dedicated projection.
+// managed допускает только явно подключённый сервис с локальным шлюзом без токена с выделенной проекцией.
+func managed(d, main *apps.Deployment) bool {
 	if d == nil || d.Name != name || d.Namespace != namespace || d.UID == "" || d.ResourceVersion == "" || d.DeletionTimestamp != nil ||
 		d.Labels[marker] != "v1" || d.Spec.Paused || d.Spec.Replicas == nil || *d.Spec.Replicas < 0 || *d.Spec.Replicas > 1 ||
 		d.Spec.Template.Labels[label] != name || d.Spec.Template.Labels[marker] != "v1" {
@@ -72,7 +74,7 @@ func managed(d *apps.Deployment) bool {
 	}
 	pod := d.Spec.Template.Spec
 	if pod.ServiceAccountName != name || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken ||
-		pod.HostNetwork || pod.HostPID || pod.HostIPC || len(pod.InitContainers) != 0 || len(pod.Containers) != 1 {
+		pod.HostNetwork || pod.HostPID || pod.HostIPC || !matchesGateway(pod, main) {
 		return false
 	}
 	c := pod.Containers[0]
@@ -83,24 +85,24 @@ func managed(d *apps.Deployment) bool {
 		(c.SecurityContext.Privileged != nil && *c.SecurityContext.Privileged) {
 		return false
 	}
-	if len(pod.Volumes) != 5 || len(c.VolumeMounts) != 5 || len(c.VolumeDevices) != 0 {
+	if len(c.VolumeMounts) != 5 || len(c.VolumeDevices) != 0 {
 		return false
 	}
-	paths := map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "tmp": "/tmp", "gateway-ca": "/var/run/gateway-ca"}
+	paths := map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "channel-tmp": "/tmp", "gateway-ca": "/var/run/gateway-ca"}
 	for _, mount := range c.VolumeMounts {
-		if path, ok := paths[mount.Name]; !ok || path != mount.MountPath || mount.SubPath != "" || mount.SubPathExpr != "" || (!mount.ReadOnly && mount.Name != "tmp") {
+		if path, ok := paths[mount.Name]; !ok || path != mount.MountPath || mount.SubPath != "" || mount.SubPathExpr != "" || (!mount.ReadOnly && mount.Name != "channel-tmp") {
 			return false
 		}
 		delete(paths, mount.Name)
 	}
-	for _, v := range pod.Volumes {
+	for _, v := range pod.Volumes[:5] {
 		switch v.Name {
 		case "window":
 			if v.ConfigMap == nil || v.ConfigMap.Name != projection {
 				return false
 			}
 		case "config":
-			if v.ConfigMap == nil || v.ConfigMap.Name != "control-maintenance-config-v3" {
+			if v.ConfigMap == nil || v.ConfigMap.Name != "control-maintenance-config-v4" {
 				return false
 			}
 		case "gateway-ca":
@@ -111,7 +113,7 @@ func managed(d *apps.Deployment) bool {
 			if v.Secret == nil || v.Secret.SecretName != "control-maintenance-backend-tls" {
 				return false
 			}
-		case "tmp":
+		case "channel-tmp":
 			if v.EmptyDir == nil {
 				return false
 			}
@@ -148,7 +150,11 @@ func fingerprint(d *apps.Deployment, m *core.ConfigMap, version int64) string {
 // read отклоняет чужие или перепрофилированные ресурсы до изменения или наблюдения.
 func (s *Store) read(ctx context.Context) (*apps.Deployment, *core.ConfigMap, error) {
 	d, err := s.deployments.Get(ctx, name, metav1.GetOptions{})
-	if err != nil || !managed(d) {
+	if err != nil {
+		return nil, nil, errs.ErrUnavailable
+	}
+	main, err := s.deployments.Get(ctx, gateway, metav1.GetOptions{})
+	if err != nil || !managed(d, main) {
 		return nil, nil, errs.ErrUnavailable
 	}
 	m, err := s.maps.Get(ctx, projection, metav1.GetOptions{})
@@ -190,4 +196,45 @@ func (s *Store) Reconcile(ctx context.Context, enabled bool, version int64) erro
 		return errs.ErrUnavailable
 	}
 	return nil
+}
+
+// matchesGateway allows only the installed gateway and its issuer with the public port moved to loopback.
+// matchesGateway допускает только установленный шлюз и его издателя с переносом публичного порта на локальный адрес.
+func matchesGateway(pod core.PodSpec, main *apps.Deployment) bool {
+	if main == nil || main.Name != gateway || main.Namespace != namespace || main.DeletionTimestamp != nil || len(pod.Containers) != 3 || len(pod.Volumes) < 5 {
+		return false
+	}
+	want := main.Spec.Template.Spec.DeepCopy()
+	if want.ServiceAccountName != gateway || len(want.Containers) != 2 || want.Containers[0].Name != gateway ||
+		want.Containers[1].Name != "internal-rpc-authority-issuer" || len(want.InitContainers) != 1 || want.InitContainers[0].Name != "internal-rpc-authority-socket-init" {
+		return false
+	}
+	want.ServiceAccountName = name
+	if want.DeprecatedServiceAccount != "" {
+		want.DeprecatedServiceAccount = name
+	}
+	api := &want.Containers[0]
+	listener, port := false, false
+	for i, e := range api.Env {
+		if e.Name == "CONTROL_API_GATEWAY_HTTP_LISTEN" {
+			if listener || e.Value != ":8443" || e.ValueFrom != nil {
+				return false
+			}
+			listener = true
+			api.Env[i].Value = "127.0.0.1:9443"
+		}
+	}
+	for i, p := range api.Ports {
+		if p.Name == "https" {
+			if port || p.ContainerPort != 8443 || p.HostPort != 0 {
+				return false
+			}
+			port = true
+			api.Ports[i].ContainerPort = 9443
+			api.Ports[i].Name = "local-api"
+		}
+	}
+	pod.Containers = pod.Containers[1:]
+	pod.Volumes = pod.Volumes[5:]
+	return listener && port && reflect.DeepEqual(*want, pod)
 }

@@ -221,7 +221,22 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if len(state.Services) != 1 || state.ChannelState != "PROBE_REQUIRED" || state.ChannelFingerprint == "" {
 		t.Fatalf("missing channel proof: %v", state)
 	}
+	probeOwner := owner
+	probeOwner.Permission = "platform.command.maintenance.backup"
+	probeVersion := int64(1)
+	probe := command.Command{Kind: command.RequestInstallationBackup, Principal: probeOwner, Mutation: value.Mutation{IdempotencyKey: "maintenance-window-recheck", ExpectedVersion: &probeVersion}}
+	probe.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("a", 64), MaintenanceFingerprint: strings.Repeat("b", 64)}
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale window: %v", err)
+	}
+	probe.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("a", 64), MaintenanceFingerprint: state.ChannelFingerprint}
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale plan after window verification: %v", err)
+	}
 	channel.failed = true
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrUnavailable) {
+		t.Fatalf("channel failure: %v", err)
+	}
 	unavailable, err := restartedService.GetAdministration(ctx, viewer)
 	if err != nil || unavailable.Maintenance == nil || unavailable.Maintenance.ChannelState != "UNAVAILABLE" || unavailable.Maintenance.ChannelFingerprint != "" {
 		t.Fatalf("projection failure affected admission: %v", err)
@@ -261,6 +276,9 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	idle, err := restartedService.GetAdministration(ctx, viewer)
 	if err != nil || idle.Maintenance == nil || idle.Maintenance.ChannelState != "IDLE" || idle.Maintenance.ChannelFingerprint != "" {
 		t.Fatalf("stale channel after reopening: %v", err)
+	}
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("closed window: %v", err)
 	}
 	stale := reopen
 	stale.Mutation.IdempotencyKey = "maintenance-stale-reopen"

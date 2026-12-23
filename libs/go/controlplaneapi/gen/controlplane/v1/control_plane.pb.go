@@ -98960,11 +98960,13 @@ func (x *UpdateBrandingResponse) GetVersion() int64 {
 
 // RequestInstallationAvailabilityRequest подтверждает неизменяемый план для пяти служб.
 type RequestInstallationAvailabilityRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mutation      *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	PlanSha256    string                 `protobuf:"bytes,2,opt,name=plan_sha256,json=planSha256,proto3" json:"plan_sha256,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Mutation   *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	PlanSha256 string                 `protobuf:"bytes,2,opt,name=plan_sha256,json=planSha256,proto3" json:"plan_sha256,omitempty"`
+	// Ограничение отдельного канала. Не заменяет полномочия оператора.
+	MaintenanceFingerprint string `protobuf:"bytes,3,opt,name=maintenance_fingerprint,json=maintenanceFingerprint,proto3" json:"maintenance_fingerprint,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RequestInstallationAvailabilityRequest) Reset() {
@@ -99007,6 +99009,13 @@ func (x *RequestInstallationAvailabilityRequest) GetMutation() *MutationContext 
 func (x *RequestInstallationAvailabilityRequest) GetPlanSha256() string {
 	if x != nil {
 		return x.PlanSha256
+	}
+	return ""
+}
+
+func (x *RequestInstallationAvailabilityRequest) GetMaintenanceFingerprint() string {
+	if x != nil {
+		return x.MaintenanceFingerprint
 	}
 	return ""
 }
@@ -99220,12 +99229,14 @@ func (x *AvailabilityChange) GetStatus() string {
 
 // RequestInstallationBackupRequest закрепляет действие и предложение исполнителя установки.
 type RequestInstallationBackupRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mutation      *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
-	TargetSha256  string                 `protobuf:"bytes,2,opt,name=target_sha256,json=targetSha256,proto3" json:"target_sha256,omitempty"`
-	Action        string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Mutation     *MutationContext       `protobuf:"bytes,1,opt,name=mutation,proto3" json:"mutation,omitempty"`
+	TargetSha256 string                 `protobuf:"bytes,2,opt,name=target_sha256,json=targetSha256,proto3" json:"target_sha256,omitempty"`
+	Action       string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	// Ограничение отдельного канала. Не заменяет полномочия оператора.
+	MaintenanceFingerprint string `protobuf:"bytes,4,opt,name=maintenance_fingerprint,json=maintenanceFingerprint,proto3" json:"maintenance_fingerprint,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RequestInstallationBackupRequest) Reset() {
@@ -99275,6 +99286,13 @@ func (x *RequestInstallationBackupRequest) GetTargetSha256() string {
 func (x *RequestInstallationBackupRequest) GetAction() string {
 	if x != nil {
 		return x.Action
+	}
+	return ""
+}
+
+func (x *RequestInstallationBackupRequest) GetMaintenanceFingerprint() string {
+	if x != nil {
+		return x.MaintenanceFingerprint
 	}
 	return ""
 }
@@ -111098,11 +111116,12 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\n" +
 	"logo_image\x18\x03 \x01(\fR\tlogoImage\"2\n" +
 	"\x16UpdateBrandingResponse\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x03R\aversion\"\x87\x01\n" +
+	"\aversion\x18\x01 \x01(\x03R\aversion\"\xc0\x01\n" +
 	"&RequestInstallationAvailabilityRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1f\n" +
 	"\vplan_sha256\x18\x02 \x01(\tR\n" +
-	"planSha256\"C\n" +
+	"planSha256\x127\n" +
+	"\x17maintenance_fingerprint\x18\x03 \x01(\tR\x16maintenanceFingerprint\"C\n" +
 	"'RequestInstallationAvailabilityResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\"\xd5\x02\n" +
 	"\x1eInstallationAvailabilityStatus\x12\x18\n" +
@@ -111122,11 +111141,12 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x0ebefore_seconds\x18\x02 \x01(\x05H\x00R\rbeforeSeconds\x88\x01\x01\x12#\n" +
 	"\rafter_seconds\x18\x03 \x01(\x05R\fafterSeconds\x12\x16\n" +
 	"\x06status\x18\x04 \x01(\tR\x06statusB\x11\n" +
-	"\x0f_before_seconds\"\x9d\x01\n" +
+	"\x0f_before_seconds\"\xd6\x01\n" +
 	" RequestInstallationBackupRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12#\n" +
 	"\rtarget_sha256\x18\x02 \x01(\tR\ftargetSha256\x12\x16\n" +
-	"\x06action\x18\x03 \x01(\tR\x06action\"=\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x127\n" +
+	"\x17maintenance_fingerprint\x18\x04 \x01(\tR\x16maintenanceFingerprint\"=\n" +
 	"!RequestInstallationBackupResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x03R\aversion\"\xfc\x03\n" +
 	"\x18InstallationBackupStatus\x12\x18\n" +

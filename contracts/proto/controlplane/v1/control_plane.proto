@@ -10957,6 +10957,8 @@ message UpdateBrandingResponse {
 message RequestInstallationAvailabilityRequest {
   MutationContext mutation = 1;
   string plan_sha256 = 2;
+  // Ограничение отдельного канала. Не заменяет полномочия оператора.
+  string maintenance_fingerprint = 3;
 }
 
 // RequestInstallationAvailabilityResponse подтверждает только сохранение заявки.
@@ -10988,6 +10990,8 @@ message RequestInstallationBackupRequest {
   MutationContext mutation = 1;
   string target_sha256 = 2;
   string action = 3;
+  // Ограничение отдельного канала. Не заменяет полномочия оператора.
+  string maintenance_fingerprint = 4;
 }
 
 // RequestInstallationBackupResponse подтверждает только приём заявки.

@@ -6,7 +6,7 @@ resources:
   - access.yaml
   - ingress.yaml
 configMapGenerator:
-  - name: control-maintenance-config-v3
+  - name: control-maintenance-config-v4
     files:
       - channel.conf
 generatorOptions:

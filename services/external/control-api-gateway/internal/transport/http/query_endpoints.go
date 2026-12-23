@@ -626,6 +626,13 @@ func (server *Server) GetIntegrationConnection(w http.ResponseWriter, r *http.Re
 // GetAdministration читает административное представление владельца и публично проецирует состояние; endpoint административные права не выдаёт.
 func (server *Server) GetAdministration(w http.ResponseWriter, r *http.Request) {
 	response, err := server.control.Query.GetAdministration(r.Context(), &controlplanev1.GetAdministrationRequest{})
+	if r.Context().Value(windowKey{}) != nil && err == nil {
+		mode := response.GetState().GetMaintenance()
+		if !mode.GetEnabled() || mode.GetChannelState() != "PROBE_REQUIRED" || !windowPattern.MatchString(mode.GetChannelFingerprint()) {
+			writeLocalProblem(w, http.StatusForbidden, "FORBIDDEN", false)
+			return
+		}
+	}
 	writeReadRPCResult(w, response, err, "state", "")
 }
 
