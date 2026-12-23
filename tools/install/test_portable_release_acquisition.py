@@ -342,3 +342,55 @@ class AcquisitionTest(unittest.TestCase):
             with self.assertRaisesRegex(wizard.Rejected, 'RELEASE_CHANGED'):
                 release.execute('release-save', self.fields)
             invoke.assert_not_called()
+
+
+class PreparationTest(unittest.TestCase):
+    def setUp(self):
+        self.fixture = SignedFixture(self)
+        fields = self.fixture.local()
+        review = release.execute('release-review', fields)
+        self.review = release.execute('release-save', fields, review)
+        self.snapshot = self.fixture.root / 'installation-release.json'
+        self.write()
+
+    def write(self, tag='v0.1.0-prealpha.6', heads=publisher.HEADS):
+        self.snapshot.write_text(json.dumps(dict(profile='web-only', tag=tag, schemaHeads=heads)))
+        self.snapshot.chmod(0o600)
+        return release.prepare_selection(self.review, str(self.snapshot))
+
+    def test_stage_with_signed_assets_and_cli_verification(self):
+        selection = self.write()
+        output, digest = release.stage(selection)
+        self.assertEqual(selection.channel, 'rc')
+        self.assertEqual(output.parent, self.fixture.output)
+        files = release.read_assets(release.pin(str(output)), release.STAGE_LIMITS)
+        self.assertEqual(files['verified-lock.json'], self.review.assets['release-lock.json'])
+        self.assertEqual(wizard.checksum(files['stage-receipt.json']), digest)
+        receipt = json.loads(files['stage-receipt.json'])
+        self.assertEqual(receipt['installationSHA256'], wizard.checksum(self.snapshot.read_bytes()))
+        self.assertEqual(receipt['selectedTag'], TAG)
+        self.assertEqual(receipt['candidate']['sourceSHA'], publisher.SOURCE)
+        self.assertEqual(receipt['candidate']['releaseLockSHA256'], self.review.lock)
+
+    def test_unchanged_tag_and_schema_change_do_not_write(self):
+        for selection, reason in [(self.write(TAG), 'STAGE_SELECTION'),
+                                  (self.write(heads=publisher.HEADS | {'control-plane': 123}), 'STAGE_PLAN')]:
+            self.snapshot.write_bytes(selection.snapshot)
+            with self.assertRaisesRegex(wizard.Rejected, reason):
+                release.stage(selection)
+        self.assertEqual(list(self.fixture.output.iterdir()), [self.review.directory])
+
+    def test_reject_replaced_source_and_unsafe_input(self):
+        selection = self.write()
+        self.snapshot.chmod(0o644)
+        with self.assertRaisesRegex(wizard.Rejected, 'STAGE_INSTALLATION'):
+            release.prepare_selection(self.review, str(self.snapshot))
+        self.snapshot.chmod(0o600)
+        self.snapshot.write_bytes(selection.snapshot + b' ')
+        with self.assertRaisesRegex(wizard.Rejected, 'RELEASE_CHANGED'):
+            release.stage(selection)
+        selection = self.write()
+        (self.review.directory / 'release-manifest.sig').write_bytes(b'0' * 64)
+        with self.assertRaisesRegex(wizard.Rejected, 'RELEASE_CHANGED'):
+            release.stage(selection)
+        self.assertEqual(list(self.fixture.output.iterdir()), [self.review.directory])

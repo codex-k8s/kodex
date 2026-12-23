@@ -147,10 +147,10 @@ PROFILES.update({
         "test_portable_release_acquisition.py, test_portable_desktop.py, update-release-source.test.mjs, update-manifest.test.mjs"),
     "подготовка обновления": ("Подготовить кандидата обновления и проверить квитанцию и файл фиксации версий",
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
-        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки",
+        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки. Мастер → Выпуск → Подготовить обновление",
         "check-update.mjs stage → stage-receipt.json → verify-stage --output-lock. В браузере ReleaseUpdatePanelComparison и ReleaseUpdatePanelHandoff",
-        "Часть. Веб сверяет квитанцию, независимые хеши и выходной файл verify-stage. Для обновления остаются защищённая запись stage и verify-stage, проверка прав и передача файла в установку",
-        "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
+        "Часть. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Автовыбор старшего тега и применение остаются в CLI",
+        "test_portable_release_acquisition.py, test_portable_desktop.py, release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
     "проверка БД": missing("Проверить соединение либо состояние версий Goose для выбранного компонента",
@@ -597,6 +597,7 @@ MODE_PROFILES = {
     },
     "tools/install/portable_release_acquisition.py": {
         "получение выпуска": ("release-review", "release-save", "release-readback"),
+        "подготовка обновления": ("release-stage",),
     },
     BACKUP: {
         "фоновый резерв": ("serve",),
@@ -1249,6 +1250,8 @@ def scan(path, source):
         declared.update(javascript_flags(path, source))
     if path in DESKTOP_ACTIONS:
         names = {"ACTIONS"}
+        if path.endswith("/portable_release_acquisition.py"):
+            names.add("STAGE_ACTIONS")
         if path.endswith("/portable_policy.py"):
             names.update(("STEPS", "PROFILES"))
         if path.endswith("/maintenance_backup_service.py"):
@@ -1349,7 +1352,7 @@ def report():
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
-        "Подготовка кандидата через `stage` и применение через `upgrade` остаются в CLI. "
+        "Мастер готовит комплект для точного тега при совпадении схем. Применение через `upgrade` остаётся в CLI. "
         "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
         "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "

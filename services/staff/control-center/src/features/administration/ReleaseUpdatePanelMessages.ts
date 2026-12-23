@@ -29,7 +29,7 @@ export const installationMessages = {
       "При таком выборе проверяются различие тегов и совместимость. Более новая версия не требуется.",
     stage: "Сверить квитанцию подготовки",
     stageHint:
-      "Возьмите stage-receipt.json (до 8 КиБ) и две контрольные суммы из отдельного результата команды stage. Выберите тот же канал и способ выбора тега.",
+      "Возьмите stage-receipt.json (до 8 КиБ) и две контрольные суммы из мастера установки или отдельного результата команды stage. Выберите тот же канал и способ выбора тега.",
     stageFile: "Квитанция подготовки",
     receiptDigest: "SHA-256 квитанции",
     lockDigest: "SHA-256 файла release-lock.json",
@@ -39,7 +39,7 @@ export const installationMessages = {
       "Сверены доступные поля отчёта. В нём нет контрольных сумм файлов и версий отдельных схем.",
     local: "Сверка выполнена без актуального отчёта о кандидате.",
     prepare:
-      "Передайте оператору тег, коммит и SHA-256 файла release-lock.json. После сверки с актуальной установкой и свежим отчётом оператор запустит stage. Полученную квитанцию можно проверить здесь.",
+      "Передайте оператору тег, коммит и SHA-256 файла release-lock.json. Для точного тега оператор сверяет актуальный снимок установки и выбирает «Выпуск» → «Подготовить обновление» в мастере на узле установки. Проверьте здесь квитанцию и файл verified-lock.json.",
     next: "Перед рендером оператор повторно сверяет снимок с установкой и запускает verify-stage. Эта проверка не выдаёт допуск и не создаёт файл для установки.",
     stop: "Подготовка этого обновления требует отдельного решения оператора. Проверьте снимок и согласуйте дальнейшие действия.",
     outcome: {
@@ -99,7 +99,7 @@ export const installationMessages = {
       "This checks that the tags differ and the release is compatible. A newer version is not required.",
     stage: "Check staging receipt",
     stageHint:
-      "Use stage-receipt.json (up to 8 KiB) and two checksums from the independent stage command output. Select the same channel and tag selection method.",
+      "Use stage-receipt.json (up to 8 KiB) and two checksums from the installation wizard or the independent stage command output. Select the same channel and tag selection method.",
     stageFile: "Staging receipt",
     receiptDigest: "Receipt SHA-256",
     lockDigest: "SHA-256 of release-lock.json",
@@ -109,7 +109,7 @@ export const installationMessages = {
       "Compared the available report fields. The report contains no file checksums or individual schema versions.",
     local: "Compared without a current candidate report.",
     prepare:
-      "Give the operator the tag, commit and SHA-256 of release-lock.json. After reviewing the live installation and current report, the operator will run stage. You can check the receipt here.",
+      "Give the operator the tag, commit and SHA-256 of release-lock.json. For an exact tag, the operator checks the current installation snapshot and chooses Release → Prepare update in the installation wizard on the host. Check the receipt and verified-lock.json here.",
     next: "Before rendering, the operator must compare the snapshot with the installation again and run verify-stage. This check does not authorize an upgrade or write an installation file.",
     stop: "This update requires an operator decision. Review the snapshot and agree on the next step.",
     outcome: {

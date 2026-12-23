@@ -200,6 +200,8 @@ def main():
         "SHA-256 файла версий": tk.StringVar(),
     }
 
+    stage_results = {"Папка подготовки": tk.StringVar(), "SHA-256 квитанции": tk.StringVar()}
+
     policy_review = None
     busy = False
     result = queue.Queue()
@@ -208,6 +210,9 @@ def main():
     controls = []
 
     def show_release(review):
+        if not review:
+            for field_value in stage_results.values():
+                field_value.set("")
         release_results["Папка комплекта"].set(str(review.directory) if review else "")
         release_results["Ревизия"].set(review.revision if review else "")
         release_results["SHA-256 файла версий"].set(review.lock if review else "")
@@ -404,7 +409,19 @@ def main():
         "«Сверить сохранённый» и выберите папку комплекта."
     ), wraplength=420, justify="left").grid(row=8, column=1, columnspan=2, sticky="w", padx=6, pady=5)
 
+    prepare_button = ttk.Button(release, text=releases.STAGE_TITLE, command=lambda: run(releases.STAGE_ACTION))
+    prepare_button.grid(row=9, column=0, sticky="ew", padx=4, pady=5)
+    ttk.Label(release, text=(
+        "Сохраните или сверьте комплект. Для одинаковых схем и профиля выберите снимок установки. "
+        "Передайте квитанцию и verified-lock.json в раздел «Обновления»."
+    ), wraplength=420, justify="left").grid(row=9, column=1, columnspan=2, sticky="w", padx=6, pady=5)
+    for row, (title, variable) in enumerate(stage_results.items(), start=10):
+        ttk.Label(release, text=title).grid(row=row, column=0, sticky="w")
+        ttk.Entry(release, textvariable=variable, state="readonly", width=58).grid(
+            row=row, column=1, columnspan=2, sticky="ew", padx=6, pady=3)
+
     def toggle():
+        prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
         schema_button.state(["disabled" if busy or not release_review else "!disabled"])
         for key, button in release_buttons.items():
             disabled = busy or (key == "release-save" and (not release_review or release_review.saved))
@@ -483,6 +500,20 @@ def main():
             fields[name] = next(k for k, v in options.items() if v == fields[name])
         previous_targets = targets_review
         previous_release = release_review
+        selection = None
+        if action == releases.STAGE_ACTION:
+            filename = filedialog.askopenfilename(title="Выберите installation-release.json")
+            if not filename:
+                return
+            try:
+                selection = releases.prepare_selection(previous_release, filename)
+            except wizard.Rejected as error:
+                status.set(releases.HELP[str(error)])
+                return
+            if not messagebox.askokcancel(releases.STAGE_TITLE, selection.summary, default="cancel"):
+                return
+            for field_value in stage_results.values():
+                field_value.set("")
         if action in releases.ACTIONS:
             if action == "release-save":
                 if not previous_release or previous_release.saved:
@@ -598,6 +629,8 @@ def main():
                     value=policy.execute(action,fields,policy_review)
                 elif action in targets.ACTIONS:
                     value = targets.execute(action, fields, previous_targets)
+                elif action == releases.STAGE_ACTION:
+                    value = releases.stage(selection)
                 elif action in releases.ACTIONS:
                     value = releases.execute(action, fields, previous_release)
                 elif action in backup.ACTIONS:
@@ -652,13 +685,23 @@ def main():
             nonlocal reviewed, busy, availability_review, backup_review, policy_review, targets_review, release_review
             if result.empty():
                 names = (ACTIONS | routes.ACTIONS | copies_service.READINESS | copies_service.ACTIONS |
-                         availability.ACTIONS | backup.ACTIONS | policy.ACTIONS | targets.ACTIONS | releases.ACTIONS)
+                         availability.ACTIONS | backup.ACTIONS | policy.ACTIONS | targets.ACTIONS | releases.ACTIONS |
+                         releases.STAGE_ACTIONS)
                 status.set(f"{names[action]} · {int(time.monotonic()-started)} с")
                 root.after(200, poll)
                 return
             ok, value = result.get()
             busy = False
             progress.stop()
+            if action == releases.STAGE_ACTION:
+                if ok:
+                    stage_results["Папка подготовки"].set(str(value[0]))
+                    stage_results["SHA-256 квитанции"].set(value[1])
+                    status.set("Квитанция и файл для рендера проверены. Установка не запускалась.")
+                else:
+                    status.set(str(value))
+                toggle()
+                return
             if action in releases.ACTIONS:
                 release_review = value if ok else None
                 show_release(release_review)

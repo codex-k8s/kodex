@@ -4,6 +4,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import stat
@@ -22,7 +23,15 @@ ACTIONS = {
     'release-save': 'Сохранить комплект',
     'release-readback': 'Сверить сохранённый',
 }
+STAGE_ACTIONS = {'release-stage': 'Подготовить обновление'}
+STAGE_ACTION, = STAGE_ACTIONS
+STAGE_TITLE = STAGE_ACTIONS[STAGE_ACTION]
+STAGE_LIMITS = {**ASSET_LIMITS, 'verified-lock.json': ASSET_LIMITS['release-lock.json'], 'stage-receipt.json': 8192}
 HELP = {
+    'STAGE_INSTALLATION': 'Выберите защищённый снимок installation-release.json в собственной папке 0700.',
+    'STAGE_PLAN': 'Различаются схемы или профиль. Нужен отдельный план перехода. Не включайте обслуживание.',
+    'STAGE_SELECTION': 'Выбранный выпуск не подходит. Сверьте текущее состояние и точный тег в разделе «Обновления».',
+    'STAGE_WRITE': 'Запись не подтверждена. Сверьте папку подготовки и квитанцию перед повтором.',
     'RELEASE_TAG': 'Укажите точный тег из раздела «Обновления» или из публикации выпуска.',
     'RELEASE_DIRECTORY': 'Выберите собственный каталог 0700 без символических ссылок.',
     'RELEASE_SOURCE': 'Проверьте наличие трёх файлов, владельца и права 0600. Ссылки не допускаются.',
@@ -157,13 +166,13 @@ def pin(raw):
         raise wizard.Rejected('RELEASE_DIRECTORY') from None
 
 
-def read_assets(folder):
-    """Считываем только три ограниченных файла. Замена каталога или файла отменяет проверку."""
+def read_assets(folder, limits=ASSET_LIMITS):
+    """Читаем только перечисленные файлы с отдельными ограничениями. Замена каталога или файла отменяет проверку."""
     try:
         assets = {}
         with directory_fd(folder.path) as parent:
             wizard.require(identity(folder.path, parent) == folder, 'RELEASE_CHANGED')
-            for name, limit in ASSET_LIMITS.items():
+            for name, limit in limits.items():
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
                 with os.fdopen(fd, 'rb') as stream:
                     info = os.fstat(fd)
@@ -180,8 +189,8 @@ def read_assets(folder):
 
 
 def write_assets(parent, assets):
-    # Подпись появляется последней. Прерванную запись нельзя принять за полный комплект.
-    for name in ('release-manifest.json', 'release-lock.json', 'release-manifest.sig'):
+    # В комплекте сохраняем подпись последней, чтобы отличить прерванную запись.
+    for name in sorted(assets, key=lambda key: key == 'release-manifest.sig'):
         fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
         with os.fdopen(fd, 'wb') as stream:
             stream.write(assets[name])
@@ -195,6 +204,10 @@ def invoke(directory, tag, local):
     command = ['node', str(VERIFIER), 'acquire', '--tag', tag, '--output-parent', str(directory)]
     if local:
         command.extend(['--bundle', str(directory / 'source')])
+    return run_verifier(directory, command)
+
+
+def run_verifier(directory, command):
     env = dict(PATH=os.environ['PATH'], HOME=str(directory), TMPDIR=str(directory), LC_ALL='C')
     try:
         with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
@@ -292,3 +305,103 @@ def execute(action, fields, previous=None):
         return reviewed
     wizard.require(reviewed == previous, 'RELEASE_CHANGED')
     return publish(reviewed)
+
+
+@dataclass(frozen=True)
+class Preparation:
+    release: Review
+    installed: Directory
+    snapshot: bytes = field(repr=False)
+
+    @property
+    def channel(self):
+        return 'stable' if re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', self.release.tag) else 'rc'
+
+    @property
+    def summary(self):
+        return (f'{self.release.summary}\nКанал · {self.channel} · точный тег\n'
+                f'Снимок · {self.installed.path / "installation-release.json"}\n'
+                f'SHA-256 снимка · {wizard.checksum(self.snapshot)}\n'
+                f'Папка для подготовки · {self.release.directory.parent}\n'
+                'Проверить выпуск через GitHub и записать отдельный комплект, квитанцию и файл для рендера? '
+                'Кластер не изменится.')
+
+
+def prepare_selection(review, filename):
+    wizard.require(review and review.saved, 'STAGE_SELECTION')
+    try:
+        path = wizard.path_of(filename)
+        wizard.require(path.name == 'installation-release.json', 'STAGE_INSTALLATION')
+        folder = pin(str(path.parent))
+        raw = read_assets(folder, {path.name: 8192})[path.name]
+        json.loads(raw.decode('utf-8'), object_pairs_hook=wizard.unique_fields)
+        return Preparation(review, folder, raw)
+    except (wizard.Rejected, ValueError, RecursionError):
+        raise wizard.Rejected('STAGE_INSTALLATION') from None
+
+
+def stage(selection):
+    # Передаём штатному исполнителю только проверенные байты во временной папке.
+    # Каталог плановых проверок и их статус в Control Center не меняются.
+    review = selection.release
+    target = pin(str(review.directory.parent))
+
+    def unchanged():
+        wizard.require(read_assets(review.target) == review.assets and
+                       read_assets(selection.installed, {'installation-release.json': 8192})[
+                           'installation-release.json'] == selection.snapshot, 'RELEASE_CHANGED')
+
+    unchanged()
+    with tempfile.TemporaryDirectory(prefix='kodex-stage-') as name:
+        work = Path(name)
+        source, state = work / 'source', work / 'state'
+        source.mkdir(mode=0o700)
+        state.mkdir(mode=0o700)
+        with directory_fd(source) as parent:
+            write_assets(parent, review.assets)
+        installed = work / 'installation-release.json'
+        with directory_fd(work) as parent:
+            write_assets(parent, {installed.name: selection.snapshot})
+        common = ['--channel', selection.channel, '--tag', review.tag, '--installed', str(installed)]
+        local = ['--state-dir', str(state), '--bundle', str(source)]
+        candidate = ['--candidate-tag', review.tag, '--candidate-source-sha', review.revision,
+                     '--candidate-lock-sha256', review.lock]
+
+        def run(action, *options):
+            return run_verifier(work, ['node', str(VERIFIER), action, *common, *options])
+
+        report = run('record', *local)
+        if report['status'] in {'SCHEMA_CHANGE_REQUIRES_PLAN', 'PROFILE_MISMATCH'}:
+            raise wizard.Rejected('STAGE_PLAN')
+        wizard.require(report['status'] == 'SAME_SCHEMA_CANDIDATE', 'STAGE_SELECTION')
+        staged = run('stage', *local, *candidate, '--output-parent', str(work))
+        folder = wizard.path_of(staged['directory'])
+        wizard.require(staged['status'] == 'UPDATE_CANDIDATE_STAGED' and folder.parent == work and
+                       folder.name.startswith('kodex-update-staged-'), 'STAGE_SELECTION')
+        digest = staged['receiptSHA256']
+        checked = run('verify-stage', *candidate, '--directory', str(folder), '--stage-sha256', digest,
+                      '--output-lock', str(folder / 'verified-lock.json'))
+        files = read_assets(pin(str(folder)), STAGE_LIMITS)
+        wizard.require(checked['status'] == 'UPDATE_STAGE_VERIFIED' and
+                       all(files[k] == v for k, v in review.assets.items()) and
+                       files['verified-lock.json'] == review.assets['release-lock.json'] and
+                       wizard.checksum(files['stage-receipt.json']) == digest, 'STAGE_SELECTION')
+        unchanged()
+        output = target.path / ('kodex-update-staged-' + digest)
+        try:
+            with directory_fd(target.path) as parent:
+                wizard.require(identity(target.path, parent) == target, 'RELEASE_CHANGED')
+                os.mkdir(output.name, 0o700, dir_fd=parent)
+                child = os.open(output.name, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
+                try:
+                    wizard.require(identity(output, child) == pin(str(output)), 'STAGE_WRITE')
+                    write_assets(child, files)
+                finally:
+                    os.close(child)
+                os.fsync(parent)
+                current = pin(str(target.path))
+                wizard.require((current.device, current.inode) == (target.device, target.inode)
+                               and read_assets(pin(str(output)), STAGE_LIMITS) == files, 'STAGE_WRITE')
+        except OSError:
+            raise wizard.Rejected('STAGE_WRITE') from None
+        return output, digest

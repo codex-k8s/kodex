@@ -244,6 +244,8 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             buttons = {item.cget("text"): item for item in children(page) if isinstance(item, ttk.Button)}
             preview, save, readback = (buttons[name] for name in desktop.releases.ACTIONS.values())
             steps = buttons["Переход к схеме мастера"]
+            stage = buttons[desktop.releases.STAGE_TITLE]
+            self.assertIn("disabled", stage.state())
 
             def click(button):
                 self.assertNotIn("disabled", button.state())
@@ -291,8 +293,24 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             with patch.object(messagebox, "askokcancel", return_value=True):
                 click(save)
             self.assertTrue(expected.is_dir())
+            snapshot = fixture.root / "installation-release.json"
+            snapshot.write_text(fixtures.json.dumps(dict(profile="web-only", tag="v0.1.0-prealpha.6",
+                                                         schemaHeads=fixtures.publisher.HEADS | {"control-plane": 20261214000100})))
+            snapshot.chmod(0o600)
+            with patch.object(filedialog, "askopenfilename", return_value=str(snapshot)), \
+                    patch.object(messagebox, "askokcancel", side_effect=[False, True]) as confirm:
+                click(stage)
+                self.assertEqual(list(fixture.output.iterdir()), [expected])
+                self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                self.assertIn(wizard.checksum(snapshot.read_bytes()), confirm.call_args.args[1])
+                click(stage)
+                folder = Path(entries[10].get())
+                self.assertEqual(entries[11].get(), wizard.checksum((folder / "stage-receipt.json").read_bytes()))
+                self.assertEqual((folder / "verified-lock.json").read_bytes(), fixture.example.lock_path.read_bytes())
             self.assertIn("disabled", save.state())
             entries[1].delete(0, "end")
+            self.assertEqual(entries[11].get(), "")
+            self.assertIn("disabled", stage.state())
             with patch.object(filedialog, "askdirectory", side_effect=["", str(expected), str(expected)]):
                 click(readback)
                 self.assertEqual(entries[5].get(), "")

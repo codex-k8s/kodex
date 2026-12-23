@@ -251,6 +251,8 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries["install.sh", "--signed-release"], acquire)
         for action in ("release-review", "release-save", "release-readback"):
             self.assertEqual(self.entries[source, action], acquire)
+        for action in ("stage", "verify-stage"):
+            self.assertEqual(self.entries[source, "release-stage"], self.entries[UPDATE, action])
         for action in ("prepare", "stage", "verify-stage"):
             self.assertNotEqual(self.entries[UPDATE, action], acquire)
         self.assertNotEqual(self.entries[PORTABLE, "upgrade"], acquire)
