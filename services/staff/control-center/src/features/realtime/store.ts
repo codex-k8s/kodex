@@ -479,10 +479,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
   ): () => void {
     const watch: TelegramChannelWatch = { projectRef, audience, notify };
     telegramChannel = watch;
+    updateVisibility();
     subscribeTelegramChannel();
     return () => {
       if (telegramChannel !== watch) return;
       telegramChannel = undefined;
+      updateVisibility();
       if (watch.socket === session.socket && watch.requestRef)
         send({
           type: "UNWATCH_TELEGRAM_CHANNEL",
@@ -522,10 +524,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
     const watch: ReleaseUpdateWatch = { notify };
     if (releaseUpdate) clearReleaseUpdateExpiry(releaseUpdate);
     releaseUpdate = watch;
+    updateVisibility();
     subscribeReleaseUpdate();
     return () => {
       if (releaseUpdate !== watch) return;
       releaseUpdate = undefined;
+      updateVisibility();
       clearReleaseUpdateExpiry(watch);
       if (watch.socket === session.socket && watch.requestRef)
         send({ type: "UNWATCH_RELEASE_UPDATE", requestRef: watch.requestRef });
@@ -1300,7 +1304,53 @@ export const useRealtimeStore = defineStore("realtime", () => {
     failProtocol(socket, "INVALID_SESSION_ENVELOPE");
   }
 
+  // Короткое переключение вкладок не должно расходовать новые билеты.
+  // Долгая фоновая вкладка перестаёт запрашивать все каталоги при каждом событии.
+  let hiddenTimer: number | undefined;
+  let hiddenPaused = false;
+
+  function clearHiddenTimer(): void {
+    if (hiddenTimer !== undefined) window.clearTimeout(hiddenTimer);
+    hiddenTimer = undefined;
+  }
+
+  function updateVisibility(): void {
+    clearHiddenTimer();
+    if (typeof document === "undefined") return;
+    if (
+      document.visibilityState !== "hidden" ||
+      releaseUpdate ||
+      telegramChannel
+    ) {
+      if (!hiddenPaused) return;
+      hiddenPaused = false;
+      void connect();
+      return;
+    }
+    if (hiddenPaused || session.stopped || !hasConsumers()) return;
+    const timer = window.setTimeout(() => {
+      if (hiddenTimer !== timer) return;
+      hiddenTimer = undefined;
+      if (
+        document.visibilityState !== "hidden" ||
+        releaseUpdate ||
+        telegramChannel ||
+        session.stopped ||
+        !hasConsumers()
+      )
+        return;
+      hiddenPaused = true;
+      platformSnapshotReady = false;
+      platformBootstrapCursor = undefined;
+      disconnect("DOCUMENT_HIDDEN");
+      markOffline();
+    }, 45_000);
+    hiddenTimer = timer;
+  }
+
   async function connect(): Promise<void> {
+    if (hiddenPaused) return;
+    if (hiddenTimer === undefined) updateVisibility();
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
     if (session.ticketController || session.timer !== undefined) return;
@@ -1550,6 +1600,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function closeAll(): void {
+    clearHiddenTimer();
+    hiddenPaused = false;
     session.stopped = true;
     telegramChannel = undefined;
     if (releaseUpdate) {
@@ -1613,10 +1665,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.stopped = false;
     void connect();
   }
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", updateVisibility);
   window.addEventListener(documentRequestsSuspended, suspendDocument);
   window.addEventListener(documentRequestsResumed, resumeDocument);
   window.addEventListener("online", handleOnline);
   onScopeDispose(() => {
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", updateVisibility);
     window.removeEventListener(documentRequestsSuspended, suspendDocument);
     window.removeEventListener(documentRequestsResumed, resumeDocument);
     window.removeEventListener("online", handleOnline);

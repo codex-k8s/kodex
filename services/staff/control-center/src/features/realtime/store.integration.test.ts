@@ -1720,7 +1720,13 @@ describe("browser-session realtime multiplexer", () => {
   it.each([false, true])(
     "разносит переподключения девяти вкладок после общего отказа платформы (скрыты %s)",
     async (hidden) => {
-      vi.stubGlobal("document", { hidden });
+      vi.stubGlobal(
+        "document",
+        Object.assign(new EventTarget(), {
+          hidden,
+          visibilityState: hidden ? "hidden" : "visible",
+        }),
+      );
       const tabs = Array.from({ length: 9 }, () =>
         useRealtimeStore(createPinia()),
       );
@@ -1729,14 +1735,18 @@ describe("browser-session realtime multiplexer", () => {
       expect(FakeWebSocket.instances).toHaveLength(tabs.length);
       for (const socket of FakeWebSocket.instances)
         await readyRelease(socket, false);
-      expect([...scheduled.values()].map(({ delay }) => delay)).toEqual(
+      const timers = () => [...scheduled.values()].map(({ delay }) => delay);
+      expect(timers().filter((delay) => delay === 45_000)).toHaveLength(
+        hidden ? tabs.length : 0,
+      );
+      expect(timers().filter((delay) => delay !== 45_000)).toEqual(
         tabs.map(() => 60_000),
       );
       for (const [index, socket] of FakeWebSocket.instances.entries()) {
         vi.mocked(Math.random).mockReturnValueOnce(index / 10);
         await unavailablePlatform(socket);
       }
-      const waits = [...scheduled.values()].map(({ delay }) => delay);
+      const waits = timers().filter((delay) => delay !== 45_000);
       expect(waits).toHaveLength(tabs.length);
       expect(new Set(waits).size).toBe(tabs.length);
       expect(Math.min(...waits)).toBe(1_000);
@@ -1969,6 +1979,72 @@ describe("browser-session realtime multiplexer", () => {
     });
     expect(platform.managedConfigurationRealtimeRevision).toBe(1);
     store.closeAll();
+  });
+
+  it("закрывает поток долгой скрытой вкладки и запрашивает свежий снимок при возврате", async () => {
+    const doc = new EventTarget() as EventTarget & { visibilityState: string };
+    doc.visibilityState = "visible";
+    vi.stubGlobal("document", doc);
+    const store = useRealtimeStore();
+    hydrateRun(usePlatformStore(), "run_realtime01", 2);
+    store.openPlatform();
+    store.openRun("run_realtime01");
+    await flushProcessing();
+    const old = socketAt(0);
+    old.open();
+    store.platformSequence = 7;
+    const visibility = (value: string) => {
+      doc.visibilityState = value;
+      doc.dispatchEvent(new Event("visibilitychange"));
+    };
+    visibility("hidden");
+    const pause = () =>
+      [...scheduled.values()].find((item) => item.delay === 45000);
+    expect(pause()).toBeDefined();
+    const stale = pause();
+    visibility("visible");
+    expect(pause()).toBeUndefined();
+    visibility("hidden");
+    stale?.callback();
+    expect(old.closeReason).toBeUndefined();
+    pause()?.callback();
+    expect(old.closeReason).toBe("DOCUMENT_HIDDEN");
+    windowEvents.get("online")?.();
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    visibility("visible");
+    visibility("visible");
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const resumed = socketAt(1);
+    resumed.open();
+    expect(resumeRequest(resumed)).toMatchObject({
+      platformAfterSequence: 7,
+      platformSnapshotRequired: true,
+      runs: [{ runRef: "run_realtime01", afterSequence: 2 }],
+    });
+    store.$dispose();
+    visibility("hidden");
+    visibility("visible");
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it("возврат скрытой вкладки не оживляет закрытый сеанс", async () => {
+    const doc = Object.assign(new EventTarget(), { visibilityState: "hidden" });
+    vi.stubGlobal("document", doc);
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    const pause = [...scheduled.values()].find((item) => item.delay === 45000);
+    expect(pause).toBeDefined();
+    pause?.callback();
+    store.closeAll();
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    store.$dispose();
   });
 
   it("уход документа закрывает socket, resume сохраняет platform/run cursors и не дублирует соединение", async () => {
