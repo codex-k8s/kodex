@@ -154,7 +154,7 @@ async function inspectOutput() {
         <button type="button" class="button" @click="reset('previous')">
           {{
             t(
-              busy === "administration.releaseUpdate.handoff.previous"
+              busy === "previous"
                 ? "administration.releaseUpdate.handoff.cancel"
                 : "administration.releaseUpdate.handoff.clear",
             )
@@ -210,7 +210,7 @@ async function inspectOutput() {
         <button type="button" class="button" @click="reset('output')">
           {{
             t(
-              busy === "administration.releaseUpdate.handoff.output"
+              busy === "output"
                 ? "administration.releaseUpdate.handoff.cancel"
                 : "administration.releaseUpdate.handoff.clear",
             )
