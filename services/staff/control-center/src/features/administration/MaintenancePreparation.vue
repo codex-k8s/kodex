@@ -5,6 +5,10 @@ import { useI18n } from "vue-i18n";
 import { usePlatformStore } from "@/features/platform/store";
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
 import {
+  maintenanceServiceNames,
+  validAvailabilityChanges,
+} from "@/shared/api/maintenance-observation";
+import {
   requestConfirmation,
   resolveConfirmation,
 } from "@/shared/ui/confirmation";
@@ -30,29 +34,27 @@ function matches(state: MaintenanceState) {
   const rows = state.services;
   if (
     !proposal ||
-    !rows ||
+    !Array.isArray(rows) ||
     proposal.step !== "READY" ||
     !Number.isSafeInteger(proposal.version) ||
     proposal.version < 1 ||
     !/^[0-9a-f]{64}$/.test(proposal.planSha256) ||
     !(Date.parse(proposal.offeredUntil) > Date.now()) ||
-    rows.length !== 5 ||
-    new Set(rows.map((row) => row.service)).size !== 5 ||
+    rows.length !== maintenanceServiceNames.length ||
+    !maintenanceServiceNames.every((name) =>
+      rows.some((row) => row.service === name),
+    ) ||
     !rows.every((row) => row.status === "READY" || row.status === "INTERVAL")
   )
     return false;
   const changes = proposal.changes;
   return (
+    validAvailabilityChanges(changes) &&
     changes.length > 0 &&
     changes.length === rows.filter((row) => row.status === "INTERVAL").length &&
-    new Set(changes.map((item) => item.service)).size === changes.length &&
     changes.every(
       (item) =>
         item.status === "PENDING" &&
-        Object.is(item.afterSeconds, 10) &&
-        Number.isInteger(item.beforeSeconds) &&
-        item.beforeSeconds >= 0 &&
-        item.beforeSeconds < 10 &&
         rows.some(
           (row) =>
             row.service === item.service &&

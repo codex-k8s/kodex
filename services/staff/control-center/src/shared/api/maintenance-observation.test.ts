@@ -105,3 +105,59 @@ it("не фиксирует счётчики отклонённого ответ
     }),
   ).toBe(false);
 });
+
+const change = {
+  service: "control-plane",
+  beforeSeconds: 0,
+  afterSeconds: 10,
+  status: "PENDING",
+} as const;
+
+function proposal(changes: unknown, version = 23): MaintenanceState {
+  return {
+    ...current,
+    availability: {
+      ...current.availability,
+      version,
+      changes,
+    } as MaintenanceState["availability"],
+  };
+}
+
+it("при возврате с обслуживания допускает перестановку, но отклоняет подмену службы повтором", () => {
+  const other = { ...change, service: "secret-broker" };
+  const initial = proposal([change, other]);
+  expect(acceptMaintenanceRead(undefined, initial)).toBe(true);
+  expect(acceptMaintenanceRead(initial, proposal([other, change]))).toBe(true);
+  expect(acceptMaintenanceRead(initial, proposal([change, change]))).toBe(
+    false,
+  );
+});
+
+it.each([
+  { changes: undefined },
+  { changes: [null] },
+  { changes: [change, change] },
+  { changes: [{ ...change, service: "other" }] },
+  { changes: [{ ...change, status: "READY" }] },
+  { changes: [{ ...change, beforeSeconds: -1 }] },
+  { changes: [{ ...change, beforeSeconds: 10 }] },
+  { changes: [{ ...change, afterSeconds: 11 }] },
+])(
+  "отклоняет повреждённый первый план без записи версии, пример $#",
+  ({ changes }) => {
+    expect(acceptMaintenanceRead(undefined, proposal(changes, 24))).toBe(false);
+    expect(acceptMaintenanceRead(undefined, current)).toBe(true);
+  },
+);
+
+it("не принимает наблюдения по неизвестной службе или пустую строку", () => {
+  for (const row of [null, { service: "unknown", status: "READY" }]) {
+    expect(
+      acceptMaintenanceRead(undefined, {
+        ...current,
+        services: [row] as MaintenanceState["services"],
+      }),
+    ).toBe(false);
+  }
+});

@@ -1,5 +1,38 @@
 import { acceptMaintenanceVersions } from "./maintenance-link";
-import type { MaintenanceState } from "./generated/openapi/types.gen";
+import type {
+  AvailabilityChange,
+  MaintenanceState,
+  MaintenanceServiceObservation,
+} from "./generated/openapi/types.gen";
+
+export const maintenanceServiceNames = [
+  "control-api-gateway",
+  "control-plane",
+  "secret-broker",
+  "egress-gateway",
+  "staff-control-center",
+] as const;
+
+// Один и тот же перечень определяет строки экрана, предложение и подтверждение.
+export function validAvailabilityChanges(
+  changes: AvailabilityChange[],
+): boolean {
+  return (
+    Array.isArray(changes) &&
+    changes.length <= maintenanceServiceNames.length &&
+    changes.every(
+      (item: AvailabilityChange | null) =>
+        item !== null &&
+        maintenanceServiceNames.includes(item.service) &&
+        Number.isInteger(item.beforeSeconds) &&
+        item.beforeSeconds >= 0 &&
+        item.beforeSeconds < 10 &&
+        Object.is(item.afterSeconds, 10) &&
+        ["PENDING", "CHECKING", "VERIFIED"].includes(item.status),
+    ) &&
+    new Set(changes.map((item) => item.service)).size === changes.length
+  );
+}
 
 // Режим, копия и подготовка служб меняются независимо. Продление предложения
 // не меняет версию операции. Отзыв прав убирает недоступные секции целиком.
@@ -14,6 +47,17 @@ function currentMaintenanceRead(
       (entry) =>
         entry && (!Number.isSafeInteger(entry.version) || entry.version < 1),
     )
+  )
+    return false;
+  if (next.availability && !validAvailabilityChanges(next.availability.changes))
+    return false;
+  if (
+    next.services !== undefined &&
+    (!Array.isArray(next.services) ||
+      !next.services.every(
+        (row: MaintenanceServiceObservation | null) =>
+          row !== null && maintenanceServiceNames.includes(row.service),
+      ))
   )
     return false;
   if (!before) return true;

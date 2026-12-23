@@ -1738,6 +1738,7 @@ test("готовность служб требует подтверждения 
   );
   const now = new Date().toISOString();
   let granted = false;
+  let duplicate = false;
   let version = 1;
   let writes = 0;
   let phase = "READY";
@@ -1764,7 +1765,7 @@ test("готовность служб требует подтверждения 
             "control-plane",
             "secret-broker",
             "egress-gateway",
-            "staff-control-center",
+            duplicate ? "secret-broker" : "staff-control-center",
           ].map((service, index) => {
             const change = index === 0 && phase !== "SUCCEEDED";
             return {
@@ -1817,6 +1818,11 @@ test("готовность служб требует подтверждения 
   await expect(apply).toHaveCount(0);
   granted = true;
   const refresh = panel.getByRole("button", { name: "Проверить состояние" });
+  duplicate = true;
+  await refresh.click();
+  await expect(services.locator(".preparation")).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  duplicate = false;
   await refresh.click();
   await apply.focus();
   await page.keyboard.press("Enter");

@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
 import type { MaintenanceServiceObservation } from "@/shared/api/generated/openapi/types.gen";
+import { maintenanceServiceNames as targets } from "@/shared/api/maintenance-observation";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
 const props = defineProps<{
@@ -17,13 +18,6 @@ function onToggle(event: Event): void {
   if (event.currentTarget instanceof HTMLDetailsElement)
     emit("observe", event.currentTarget.open);
 }
-const targets = [
-  "control-api-gateway",
-  "control-plane",
-  "secret-broker",
-  "egress-gateway",
-  "staff-control-center",
-] as const;
 const rows = computed(() =>
   targets.map((service) => {
     const matches = props.services.filter((item) => item.service === service);
