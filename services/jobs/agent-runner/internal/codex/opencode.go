@@ -344,26 +344,17 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		defer stop()
 		proof, captureErr := captureNativeCheckpoint(checkpointContext, input, server, sessionID, generation, string(key), mcpToken, namespace)
 		if captureErr != nil {
-			resultErr = errors.Join(resultErr, atProviderStage(providerStageArchiveCapture, captureErr))
+			stage := providerStageArchiveCapture
+			if errors.Is(captureErr, native.ErrWriterActive) {
+				stage = providerStageProcessStop
+			}
+			resultErr = errors.Join(atProviderStage(stage, captureErr), resultErr)
 			if server.Stop() != nil {
 				resultErr = errors.Join(resultErr, atProviderStage(providerStageProcessStop, native.ErrWriterActive))
 			}
 			return
 		}
-		checkpoint := proof.Checkpoint
-		result.NativeSession, result.nativeCapture = &checkpoint, proof
-		if input.WorkspaceStorage != nil && native.RemoveManagedHome(nativeData) != nil {
-			resultErr = errors.Join(resultErr, atProviderStage(providerStageArchiveCapture, native.ErrCheckpoint))
-		}
-		if native.RemoveManagedHome(home) != nil {
-			if resultErr == nil {
-				resultErr = native.ErrCheckpoint
-			}
-			return
-		}
-		// Quiescence seals the combined native/files boundary, never merely a stopped process.
-		// Quiescence запечатывает общую native/files boundary, не только остановленный процесс.
-		result.workspaceJoin = newWorkspaceJoinProof(input)
+		resultErr = errors.Join(resultErr, finishCapturedWorkspace(input, &result, proof, nativeData, home, native.RemoveManagedHome))
 	}()
 	candidate := sha256.Sum256([]byte(input.OrganizationRef + "\x00" + input.SessionRef))
 	boundSessionID := "ses_" + hex.EncodeToString(candidate[:16])
@@ -466,6 +457,27 @@ func executeOpenCodeTurn(ctx context.Context, input model.Input, prompt []byte, 
 		return result, errOpenCodeProvider
 	}
 	return result, nil
+}
+
+// finishCapturedWorkspace preserves the verified writer join across a subsequent private HOME cleanup failure.
+// The durable live directory must be removed before sealing. Neither cleanup operation can grant a capture.
+// finishCapturedWorkspace сохраняет подтверждение остановки записи при последующем сбое очистки временного HOME.
+// До подтверждения удаляется постоянная рабочая копия базы. Очистка сама по себе не подтверждает снимок.
+func finishCapturedWorkspace(input model.Input, result *Result, proof *nativeCaptureProof, nativeData, home string, remove func(string) error) error {
+	if proof == nil || !proof.sealed || !proof.bound(input) {
+		return atProviderStage(providerStageArchiveCapture, native.ErrCheckpoint)
+	}
+	checkpoint := proof.Checkpoint
+	result.NativeSession, result.nativeCapture = &checkpoint, proof
+	if input.WorkspaceStorage != nil && remove(nativeData) != nil {
+		_ = remove(home)
+		return atProviderStage(providerStageArchiveCapture, native.ErrCheckpoint)
+	}
+	result.workspaceJoin = newWorkspaceJoinProof(input)
+	if remove(home) != nil {
+		return atProviderStage(providerStageHomePrepare, native.ErrCheckpoint)
+	}
+	return nil
 }
 
 // cleanupOpenCodePreparation removes current text only before any native process may have started.

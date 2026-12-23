@@ -115,9 +115,19 @@ func publishWorkspaceQuiescence(input model.Input, result codex.Result) error {
 	if err != nil {
 		return rejectedWorkspaceQuiescence("WRITER_ACK", err)
 	}
+	if !ack.Matches(input) {
+		return rejectedWorkspaceQuiescence("WRITER_ACK", nil)
+	}
 	record, ok := result.WorkspaceQuiescence(input, ack)
 	if !ok {
-		return rejectedWorkspaceQuiescence("PROVIDER_JOIN", nil)
+		stage := "PROVIDER_JOIN"
+		if diagnostic := result.ProviderDiagnostic(input); diagnostic != nil {
+			switch diagnostic.Stage {
+			case "ARCHIVE_CAPTURE", "ARCHIVE_RESTORE", "PROCESS_STOP", "PROCESS_START", "HOME_PREPARE":
+				stage = diagnostic.Stage
+			}
+		}
+		return rejectedWorkspaceQuiescence(stage, nil)
 	}
 	raw, err := runtimecontract.EncodeWorkspaceQuiescence(record)
 	if err != nil {
@@ -139,7 +149,7 @@ func logWorkspaceQuiescenceRejection(stage string) {
 // closedWorkspaceQuiescenceStage принимает только назначенные runner этапы остановки.
 func closedWorkspaceQuiescenceStage(stage string) string {
 	switch stage {
-	case "EXECUTOR_UNAVAILABLE", "EXECUTOR_JOIN", "WRITER_ACK", "PROVIDER_JOIN", "RECORD_ENCODE", "RECORD_WRITE":
+	case "ARCHIVE_CAPTURE", "ARCHIVE_RESTORE", "PROCESS_STOP", "PROCESS_START", "HOME_PREPARE", "BROKER_STREAM", "BROKER_ARCHIVE", "BROKER_TUPLE", "BROKER_FRAME", "EXECUTOR_UNAVAILABLE", "EXECUTOR_JOIN", "WRITER_ACK", "PROVIDER_JOIN", "RECORD_ENCODE", "RECORD_WRITE":
 		return stage
 	default:
 		return "UNKNOWN"

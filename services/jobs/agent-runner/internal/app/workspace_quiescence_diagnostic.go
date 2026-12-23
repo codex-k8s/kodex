@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/codex"
 	"os"
 )
 
@@ -60,4 +61,27 @@ func writeWorkspaceQuiescenceFailure(path string, cause error) error {
 		return err
 	}
 	return writeTerminationRecord(path, raw, true)
+}
+
+// workspaceBrokerFailure refines only a missing provider proof, preserving earlier writer or executor errors.
+// workspaceBrokerFailure уточняет лишь отсутствие подтверждения провайдера, сохраняя исходные ошибки записи и исполнителя.
+func workspaceBrokerFailure(err, executionErr error) error {
+	var failure *workspaceQuiescenceError
+	if !errors.As(err, &failure) || failure == nil || failure.stage != "PROVIDER_JOIN" {
+		return err
+	}
+	var stage string
+	switch codex.BrokerResponseFailureCategory(executionErr) {
+	case "ARCHIVE_PROOF":
+		stage = "BROKER_ARCHIVE"
+	case "PROVIDER_TUPLE", "DIAGNOSTIC_TUPLE":
+		stage = "BROKER_TUPLE"
+	case "STREAM_READ", "TERMINAL_ABSENT":
+		stage = "BROKER_STREAM"
+	case "UNKNOWN", "TERMINAL_RESULT", "ACTIVITY_DELIVERY":
+		return err
+	default:
+		stage = "BROKER_FRAME"
+	}
+	return &workspaceQuiescenceError{stage: stage, cause: err}
 }
