@@ -16,8 +16,8 @@ interface AttachmentScope {
   purpose: AttachmentSetPurpose | readonly AttachmentSetPurpose[];
 }
 
-async function findVersion(
-  item: AttachmentSetItem,
+export async function findVersion(
+  item: Pick<AttachmentSetItem, "artifactRef" | "artifactRevision" | "digest">,
   projectRef: string | undefined,
   signal: AbortSignal,
 ): Promise<Artifact> {

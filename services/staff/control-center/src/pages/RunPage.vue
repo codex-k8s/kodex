@@ -12,6 +12,7 @@ import { useServerMessage } from "@/shared/ui/server-message";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import VoiceTextarea from "@/shared/ui/VoiceTextarea.vue";
 import {
+  Files,
   Bot,
   ListChecks,
   Sparkles,
@@ -434,6 +435,12 @@ function mutationCurrent(generation: number, ref: string): boolean {
 const downloadBusyRef = ref("");
 const problem = ref<AppProblem>();
 const artifactProblem = ref<AppProblem>();
+const filesOpen = ref(false);
+const filesTrigger = ref<HTMLButtonElement>();
+function closeFiles() {
+  filesOpen.value = false;
+  void nextTick(() => filesTrigger.value?.focus());
+}
 const activityOpen = ref(false);
 const activityVisible = computed(() => activityOpen.value || fullChat.value);
 const activityNodeRef = ref<string>();
@@ -835,16 +842,21 @@ const workspaceReadinessFailures = computed(() => {
       snapshot?.work.executionRootRefs.includes(cached.rootRunRef)
         ? cached
         : undefined;
-    if (
-      runWorkspaceSnapshotFailed(current, organizationRef) ||
-      (exact?.ref === runRef &&
-        runWorkspaceSnapshotFailed(exact, organizationRef)) ||
-      snapshot?.executions.some(
-        ({ run }) =>
-          run.ref === runRef &&
-          run.sessionRef === sessionRef &&
-          runWorkspaceSnapshotFailed(run, organizationRef),
+    const previous = snapshot?.executions.find(
+      ({ run }) => run.ref === runRef && run.sessionRef === sessionRef,
+    )?.run;
+    const latest = [
+      exact?.ref === runRef ? exact : undefined,
+      current,
+      previous,
+    ]
+      .filter((r): r is Run =>
+        Boolean(r && r.sessionReadiness?.sessionRef === sessionRef),
       )
+      .sort((a, b) => b.version - a.version)[0];
+    if (
+      runWorkspaceSnapshotFailed(latest, organizationRef) ||
+      latest?.sessionReadiness?.reason === "WORKSPACE_WRITER_UNCONFIRMED"
     )
       failures.add(sessionRef);
   }
@@ -1009,6 +1021,13 @@ const activityDraftContext = () =>
   ]);
 // В общем чате и отдельной сессии может совпадать адресат, но у них разные
 // черновики. Переход туда и обратно также завершает подготовку прежнего хода.
+watch(
+  [runTabOwner, activityDraftContext],
+  () => {
+    filesOpen.value = false;
+  },
+  { flush: "sync" },
+);
 let continuationGeneration = 0;
 watch(
   [runTabOwner, activityDraftContext],
@@ -1260,6 +1279,16 @@ const continuationNotice = computed<
     return {
       message: "runs.delivery.reasons.ACCESS_REVOKED",
       action: "REFRESH",
+    };
+  if (
+    activityTarget.value?.sessionReadiness?.sessionRef ===
+      activityTarget.value?.sessionRef &&
+    activityTarget.value?.sessionReadiness?.reason ===
+      "WORKSPACE_WRITER_UNCONFIRMED"
+  )
+    return {
+      message: "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+      action: "START_NEW",
     };
   if (workspaceSendBlocked.value)
     return { message: workspaceSnapshotMessage, action: "START_NEW" };
@@ -1669,6 +1698,79 @@ watch(
   },
   { flush: "post" },
 );
+const blockedDescription = useId();
+const writerBlocked = computed(
+  () =>
+    continuationNotice.value?.message ===
+    "serverMessages.WORKSPACE_WRITER_UNCONFIRMED",
+);
+const blockedReason = computed(() =>
+  writerBlocked.value
+    ? [
+        translator.t("runs.closedWriter"),
+        turn.value.trim() ? translator.t("runs.unsentDraft") : "",
+      ]
+        .join(" ")
+        .trim()
+    : undefined,
+);
+const draftDialog = ref(false);
+const copyResult = ref("");
+const draftDestination = computed(() => {
+  const target = activityTarget.value;
+  if (
+    !writerBlocked.value ||
+    !target?.projectRef ||
+    target.target.type !== "AGENT" ||
+    !startAgain.value ||
+    deliveryAccessRevoked.value ||
+    !runTabOwner()
+  )
+    return "";
+  return JSON.stringify([
+    target.projectRef,
+    target.target.type,
+    target.target.ref,
+    true,
+  ]);
+});
+const newChatDraft = useTabValue(
+  () => (draftDestination.value ? runTabOwner() : ""),
+  () => draftDestination.value,
+  "launch-task",
+  "",
+  tabString,
+);
+watch(
+  [draftDestination, activityDraftContext, runTabOwner],
+  () => {
+    draftDialog.value = false;
+    copyResult.value = "";
+  },
+  { flush: "sync" },
+);
+function startNewChat(transfer = false) {
+  const next = startAgain.value;
+  if (!draftDestination.value || !next) return;
+  if (turn.value.trim() && !transfer) {
+    draftDialog.value = true;
+    return;
+  }
+  if (transfer && turn.value.trim() && newChatDraft.value !== turn.value)
+    newChatDraft.value = [newChatDraft.value, turn.value]
+      .filter(Boolean)
+      .join("\n\n");
+  draftDialog.value = false;
+  void router.push(next.path);
+}
+async function copyBlockedDraft() {
+  try {
+    await navigator.clipboard.writeText(turn.value);
+    copyResult.value = "runs.copiedDraft";
+  } catch {
+    copyResult.value = "runs.copyManually";
+  }
+}
 const historyOnly = computed(() => {
   const reason = continuationNotice.value?.message;
   if (
@@ -2821,6 +2923,19 @@ onBeforeUnmount(() => {
     </template>
     <template #actions>
       <template v-if="fullChat && run">
+        <button
+          v-if="run.projectRef"
+          ref="filesTrigger"
+          type="button"
+          class="icon-button"
+          :title="$t('runs.chatFiles')"
+          :aria-label="$t('runs.chatFiles')"
+          :aria-expanded="filesOpen"
+          @click="filesOpen = !filesOpen"
+          @keydown.esc="closeFiles"
+        >
+          <Files :size="18" aria-hidden="true" />
+        </button>
         <StatusBadge
           v-if="chatState"
           :state="chatState"
@@ -2872,7 +2987,10 @@ onBeforeUnmount(() => {
       </RouterLink>
       <RouterLink
         v-if="
-          fullChat && continuationNotice?.action === 'START_NEW' && startAgain
+          fullChat &&
+          !writerBlocked &&
+          continuationNotice?.action === 'START_NEW' &&
+          startAgain
         "
         class="icon-button"
         :aria-label="$t(startAgain.label)"
@@ -3208,6 +3326,9 @@ onBeforeUnmount(() => {
             :key="runRef"
             :open="true"
             :run="mainChatExecution?.run ?? run"
+            :files-open="filesOpen"
+            @close-files="closeFiles"
+            @retry-files="refreshLogicalChat()"
             :activity-runs="activityRuns"
             :launch-notice="launchNotice"
             :nodes="activityNodes"
@@ -3311,7 +3432,49 @@ onBeforeUnmount(() => {
                 class="run-chat-actions run-chat-actions--notice"
                 :class="{ 'run-chat-actions--history': historyOnly }"
               >
-                <span role="status">{{ $t(continuationNotice.message) }}</span>
+                <span :id="blockedDescription" role="status">{{
+                  blockedReason || $t(continuationNotice.message)
+                }}</span>
+                <button
+                  v-if="draftDestination"
+                  type="button"
+                  class="button button--ghost"
+                  @click="startNewChat()"
+                >
+                  {{ $t("runs.newAgentChat") }}
+                </button>
+                <ModalDialog
+                  v-if="draftDialog && draftDestination"
+                  :title="$t('runs.newAgentChat')"
+                  size="sm"
+                  @close="draftDialog = false"
+                >
+                  <p>{{ $t("runs.draftWarning") }}</p>
+                  <p v-if="copyResult" role="status">{{ $t(copyResult) }}</p>
+                  <template #actions>
+                    <button
+                      class="button"
+                      type="button"
+                      @click="draftDialog = false"
+                    >
+                      {{ $t("common.cancel") }}
+                    </button>
+                    <button
+                      class="button"
+                      type="button"
+                      @click="copyBlockedDraft"
+                    >
+                      {{ $t("runs.copyDraft") }}
+                    </button>
+                    <button
+                      class="button button--primary"
+                      type="button"
+                      @click="startNewChat(true)"
+                    >
+                      {{ $t("runs.transferDraft") }}
+                    </button>
+                  </template>
+                </ModalDialog>
                 <RouterLink
                   v-if="
                     fullChat &&
@@ -3335,6 +3498,7 @@ onBeforeUnmount(() => {
                 </RouterLink>
                 <RouterLink
                   v-else-if="
+                    !writerBlocked &&
                     continuationNotice.action === 'START_NEW' &&
                     startAgain &&
                     (!fullChat || runRetryStorageUnavailable(activityTarget))
@@ -3379,6 +3543,10 @@ onBeforeUnmount(() => {
                   ref="chatComposer"
                   v-model="turn"
                   name="run-continuation"
+                  :send-block-reason="blockedReason"
+                  :description-id="
+                    blockedReason ? blockedDescription : undefined
+                  "
                   :suggestion-list-id="
                     mentionCandidates.length ? mentionMenuId : undefined
                   "

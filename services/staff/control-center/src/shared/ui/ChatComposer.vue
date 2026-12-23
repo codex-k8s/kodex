@@ -13,6 +13,8 @@ const props = defineProps<{
   disabled?: boolean;
   suggestionListId?: string;
   sendLabel?: string;
+  sendBlockReason?: string;
+  descriptionId?: string;
   sendDisabled?: boolean;
   sendType?: "button" | "submit";
 }>();
@@ -23,6 +25,30 @@ const emit = defineEmits<{
   send: [];
 }>();
 const field = ref<{ focus(): void; focusAt(position: number): void }>();
+const sendButton = ref<HTMLButtonElement>();
+function onKeydown(event: KeyboardEvent) {
+  emit("keydown", event);
+  if (
+    event.defaultPrevented ||
+    event.key !== "Enter" ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    !event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    event.metaKey
+  )
+    return;
+  event.preventDefault();
+  if (
+    event.repeat ||
+    props.suggestionListId ||
+    props.disabled ||
+    props.sendDisabled
+  )
+    return;
+  sendButton.value?.click();
+}
 function updateCaret(event: Event): void {
   if (event.target instanceof HTMLTextAreaElement)
     emit("caret", event.target.selectionStart);
@@ -44,6 +70,7 @@ defineExpose({
         :name="name"
         :aria-label="label"
         :aria-controls="suggestionListId"
+        :aria-describedby="descriptionId"
         :aria-autocomplete="suggestionListId ? 'list' : undefined"
         :placeholder="placeholder ?? label"
         :maxlength="maxlength"
@@ -51,7 +78,7 @@ defineExpose({
         chat
         rows="2"
         @update:model-value="emit('update:modelValue', $event)"
-        @keydown="emit('keydown', $event)"
+        @keydown="onKeydown"
         @keyup="updateCaret"
         @input="updateCaret"
         @click="updateCaret"
@@ -59,11 +86,16 @@ defineExpose({
       >
         <template v-if="sendLabel" #actions>
           <button
+            ref="sendButton"
             class="button button--primary chat-composer__send"
             :type="sendType ?? 'button'"
             :disabled="disabled || sendDisabled"
             :aria-label="sendLabel"
-            :title="sendLabel"
+            :aria-describedby="descriptionId"
+            :title="
+              sendBlockReason || $t('runs.sendShortcut', { action: sendLabel })
+            "
+            aria-keyshortcuts="Control+Enter"
             @click="sendType !== 'submit' && emit('send')"
           >
             <Send :size="18" aria-hidden="true" />

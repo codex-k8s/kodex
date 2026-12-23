@@ -211,7 +211,7 @@ describe("AssistantWorkspace layout", () => {
   });
   it("блокирует composer во время создания и связывает ввод с точным черновиком диалога", () => {
     const composer = template.match(
-      /<ChatComposer[^]*?name="assistant-message"[^]*?@keydown="handleComposerKeydown"\s*>/,
+      /<ChatComposer[^]*?name="assistant-message"[^]*?@update:model-value="updateMessage"\s*>/,
     )?.[0];
     expect(composer).toBeDefined();
     expect(composer).toContain(':key="currentDraftKey"');

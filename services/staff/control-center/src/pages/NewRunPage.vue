@@ -621,13 +621,6 @@ const canSubmit = computed(
     (attachmentState.value.count === 0 || targetSupportsFiles.value) &&
     (sessionMode.value === "NEW" || Boolean(form.sessionRef)),
 );
-function submitChatOnEnter(event: KeyboardEvent): void {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-  event.preventDefault();
-  if (event.target instanceof HTMLTextAreaElement)
-    event.target.form?.requestSubmit();
-}
-
 const artifactLoader = computed(() =>
   createArtifactPickerLoader(projectRef.value),
 );
@@ -1710,7 +1703,6 @@ watch(
             :send-label="$t('common.send')"
             :send-disabled="!canSubmit"
             send-type="submit"
-            @keydown="submitChatOnEnter"
           >
             <template #context>
               <NewRunNotificationChannels
