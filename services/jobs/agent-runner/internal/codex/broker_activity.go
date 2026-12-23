@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -151,19 +152,38 @@ func (writer *brokerFrameWriter) frame(frame brokerFrame) error {
 		return errProviderBrokerResponseInvalid
 	}
 	encoded = append(encoded, '\n')
-	if connection, ok := writer.writer.(net.Conn); ok {
-		if connection.SetWriteDeadline(time.Now().Add(brokerFrameWriteTimeout)) != nil {
-			return errProviderBrokerFailed
-		}
-	}
-	if _, err := io.Copy(writer.writer, bytes.NewReader(encoded)); err != nil {
-		return errProviderBrokerFailed
+	if err := writer.writeFrame(encoded); err != nil {
+		return err
 	}
 	writer.sequence++
 	if !nativeStream {
 		writer.bytes += len(encoded)
 	}
 	writer.terminal = frame.Kind == brokerFrameTerminal
+	return nil
+}
+
+// writeFrame owns the writer lock through a single bounded deadline extension. Only the unwritten
+// suffix may be continued. A torn frame permanently closes this stream to subsequent observations.
+// writeFrame удерживает блокировку на время одного ограниченного продления срока. Повторно
+// передаётся только незаписанный хвост. Оборванный кадр навсегда закрывает поток для новых событий.
+func (writer *brokerFrameWriter) writeFrame(encoded []byte) error {
+	connection, socket := writer.writer.(net.Conn)
+	if socket && connection.SetWriteDeadline(time.Now().Add(brokerFrameWriteTimeout)) != nil {
+		return errProviderBrokerFailed
+	}
+	source := bytes.NewReader(encoded)
+	_, err := io.Copy(writer.writer, source)
+	if socket && errors.Is(err, os.ErrDeadlineExceeded) && source.Len() > 0 &&
+		connection.SetWriteDeadline(time.Now().Add(2*brokerFrameWriteTimeout)) == nil {
+		_, err = io.Copy(writer.writer, source)
+	}
+	if err != nil || source.Len() != 0 {
+		if source.Len() != len(encoded) {
+			writer.terminal = true
+		}
+		return errProviderBrokerFailed
+	}
 	return nil
 }
 
