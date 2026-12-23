@@ -72,13 +72,12 @@ async function render(timing: StageTimerValue | undefined) {
           runs: {
             stageTiming: {
               IMAGE_PREPARATION: "Подготовка",
-              TURN: "Выполнение",
+              TURN: "Лимит времени на выполнение хода",
               POD_STARTUP: "Запуск",
               WORKSPACE: "Запуск · рабочая область",
-              REGISTRY: "Запуск · загрузка образа",
-              PLACEMENT: "Запуск · выбор узла",
+              REGISTRY: "Лимит времени на запуск · загрузка образа",
+              PLACEMENT: "Лимит времени на запуск · выбор узла",
               until: "до {time}",
-              left: "осталось {remaining}",
               paused: "пауза · осталось {remaining}",
               confirming: "ждём подтверждения",
             },
@@ -126,7 +125,8 @@ describe("Срок стадии в чате", () => {
       source.event.progress = progress;
       const markup = await render(currentStageTiming(source));
       expect(markup).toContain(label);
-      expect(markup).toContain("осталось 01:01");
+      expect(markup).not.toContain("осталось");
+      expect(markup).toContain("до ");
     }
     source.events.push({
       ...source.event,
@@ -134,7 +134,7 @@ describe("Срок стадии в чате", () => {
       stageTiming: { stage: "TURN", deadlineAt },
     });
     const markup = await render(currentStageTiming(source));
-    expect(markup).toContain("Выполнение");
+    expect(markup).toContain("Лимит времени на выполнение хода");
     expect(markup).not.toContain("рабочая область");
   });
   it("не выводит в таймер произвольный текст и не принимает статус чужого этапа", async () => {
@@ -157,7 +157,8 @@ describe("Срок стадии в чате", () => {
     });
     expect(currentStageTiming(source)).toEqual(turn);
     const markup = await render(turn);
-    expect(markup).toContain("осталось 01:01");
+    expect(markup).not.toContain("осталось");
+    expect(markup).toContain("до ");
     expect(markup).toContain(deadlineAt);
     vi.setSystemTime(new Date(deadlineAt));
     expect(await render(turn)).toContain("ждём подтверждения");

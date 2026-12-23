@@ -14,10 +14,8 @@ const until = computed(() =>
   deadline.value === undefined
     ? undefined
     : new Date(deadline.value).toLocaleString(locale.value, {
-        ...(new Date(now.value).toDateString() ===
-        new Date(deadline.value).toDateString()
-          ? {}
-          : { day: "numeric", month: "short" }),
+        day: "numeric",
+        month: "short",
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -30,13 +28,18 @@ onMounted(() => {
   watch(
     deadline,
     (end, _, onCleanup) => {
-      now.value = Date.now();
-      if (end === undefined || end <= now.value) return;
-      const interval = window.setInterval(() => {
+      let timer: number | undefined;
+      function updateDeadline() {
         now.value = Date.now();
-        if (now.value >= end) window.clearInterval(interval);
-      }, 1000);
-      onCleanup(() => window.clearInterval(interval));
+        if (end === undefined || end <= now.value) return;
+        // Браузер ограничивает задержку одного таймера знаковым 32-битным числом.
+        timer = window.setTimeout(
+          updateDeadline,
+          Math.min(end - now.value, 2_147_483_647),
+        );
+      }
+      updateDeadline();
+      onCleanup(() => window.clearTimeout(timer));
     },
     { immediate: true },
   );
@@ -44,7 +47,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="run-stage-timer" role="timer" aria-live="off">
+  <div class="run-stage-timer" role="status">
     <span>{{
       t(`runs.stageTiming.${timing.startupStep ?? timing.stage}`)
     }}</span>
@@ -59,11 +62,6 @@ onMounted(() => {
       <time :datetime="timing.deadlineAt">{{
         t("runs.stageTiming.until", { time: until })
       }}</time>
-      <span>{{
-        t("runs.stageTiming.left", {
-          remaining: remainingTime(left / 1000, locale),
-        })
-      }}</span>
     </template>
     <span v-else>{{ t("runs.stageTiming.confirming") }}</span>
   </div>
