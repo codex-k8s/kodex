@@ -417,7 +417,11 @@ async function createBackup(
       return showBackupConflict();
     }
     if (!mounted) return;
-    await platform.requestBackup({ action, targetSha256 }, version, !!selected);
+    await platform.requestBackup(
+      { action, targetSha256 },
+      version,
+      selected ? (preview.channelFingerprint ?? "") : false,
+    );
   } catch (error) {
     problem.value = asProblem(error);
   } finally {

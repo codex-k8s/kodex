@@ -134,7 +134,11 @@ async function request() {
       return;
     }
     try {
-      await platform.requestAvailability({ planSha256 }, version, separate);
+      await platform.requestAvailability(
+        { planSha256 },
+        version,
+        separate ? (fingerprint ?? "") : false,
+      );
     } catch {
       // Даже при потере ответа сверяем квитанцию чтением. Повторного POST нет.
     }

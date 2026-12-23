@@ -251,7 +251,7 @@ async function createBackup(
       await platform.requestBackup(
         { action, targetSha256: plan.targetSha256 },
         plan.version,
-        true,
+        original.channelFingerprint ?? "",
       );
     } catch (error) {
       if ([401, 403].includes(asProblem(error).status)) {

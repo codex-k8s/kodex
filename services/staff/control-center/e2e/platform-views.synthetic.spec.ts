@@ -1484,6 +1484,7 @@ test("обслуживание через отдельный сервис про
     expect(new URL(route.request().url()).pathname).toBe(
       "/maintenance/api/v1/administration/backups",
     );
+    expect(route.request().headers()["x-kodex-maintenance-window"]).toBe(proof);
     expect(route.request().headers()["if-match"]).toBe(
       '"' + String(backupVersion++) + '"',
     );
