@@ -327,7 +327,11 @@ func checkRuntimeLeaseUpdate(t *testing.T, parent context.Context, repository *R
 	if err := update.QueryRow(ctx, queryAssistantLockedReadLeaseID, lease.LeaseRef).Scan(&leaseID); err != nil {
 		t.Fatal("resolve disposable runtime authorization lease")
 	}
-	if _, err := update.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID, time.Now().UTC().Add(expiresIn)); err != nil {
+	if expiresIn < 0 {
+		if affected, err := update.Exec(ctx, queryAssistantCurrentConfigurationRestoreExpiry, lease.LeaseRef, time.Now().UTC().Add(expiresIn)); err != nil || affected.RowsAffected() != 1 {
+			t.Fatal("expire disposable lease")
+		}
+	} else if affected, err := update.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID); err != nil || affected.RowsAffected() != 1 {
 		t.Fatal("hold exact disposable lease update")
 	}
 
