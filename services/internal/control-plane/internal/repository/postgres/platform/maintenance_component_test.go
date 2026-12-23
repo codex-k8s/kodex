@@ -63,6 +63,12 @@ func readMaintenanceQueue(t *testing.T, operator *pgx.Conn) maintenanceQueueObse
 //go:embed testdata/sql/maintenance_lock_wait.sql
 var maintenanceLockWait string
 
+// initialLeaseFixture sets the longest supported startup window on a disposable claimed lease.
+// initialLeaseFixture задаёт самое длинное окно запуска на тестовой действующей аренде.
+//
+//go:embed testdata/sql/runtime_initial_lease_fixture.sql
+var initialLeaseFixture string
+
 // maintenanceExpireLease moves a synthetic lease past its deadline without changing its state or fence.
 // maintenanceExpireLease переносит срок тестовой аренды в прошлое, сохраняя состояние и fence.
 //
@@ -316,8 +322,19 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	}
 	lease = claimed.RuntimeItems[0]
 	leaseRef := stringMap(lease, "leaseRef")
+	var activeID string
+	var initial, renewed time.Time
+	if err := pool.QueryRow(ctx, initialLeaseFixture, leaseRef).Scan(&activeID, &initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, activeID).Scan(&renewed); err != nil || !renewed.Equal(initial) {
+		t.Fatalf("early heartbeat changed the startup window: %v", err)
+	}
 	if affected, err := pool.Exec(ctx, maintenanceExpireLease, leaseRef); err != nil || affected.RowsAffected() != 1 {
 		t.Fatalf("expire existing lease fixture: %v", err)
+	}
+	if err := pool.QueryRow(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, activeID).Scan(&renewed); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("heartbeat accepted after expiry: %v", err)
 	}
 	claim.Mutation.IdempotencyKey = "maintenance-process-expiry"
 	recovered, err := service.Execute(ctx, claim)

@@ -1316,7 +1316,7 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 			} else if err := persistRuntimeContinuationNotice(ctx, tx, scope, runtimeRevisionID, continuationNotice); err != nil {
 				return commandOutcome{}, fmt.Errorf("persist continuation notice: %w", err)
 			}
-			expiresAt := time.Now().UTC().Add(30 * time.Second)
+			expiresAt := time.Now().UTC().Add(initialExecutionLease(preparedImages != nil && workspaceBinding != nil, environmentPolicy.Resources.PodStartupSeconds))
 			if _, err := tx.Exec(ctx, queryRuntimeClaimexecutionInsertRuntimeLeasesRefRunIdWorkloadInstance,
 				leaseRef, scope.organizationID, runID, nodeID, runtimeRevisionID,
 				payload.WorkloadInstance, hex.EncodeToString(fenceDigest[:]), generation,
@@ -2076,12 +2076,21 @@ func (repository *Repository) lease(ctx context.Context, tx pgx.Tx, scope scope,
 	return map[string]any{"leaseID": leaseID, "runID": runID, "nodeID": nodeID, "rootRunID": rootRunID, "projectID": projectID, "projectRef": projectRef, "runRef": runRef, "nodeRef": nodeRef, "turnRef": turnRef, "runtimeRevisionID": runtimeRevisionID, "generation": generation}, nil
 }
 
-// renewExecution requires the typed live locked lease, updates expiry to application UTC now plus
-// thirty seconds and returns the lease readback in caller transaction. No new runtime revision,
-// eligibility refresh or explicit deadline cap is added by this method.
-// renewExecution требует типизированный live locked lease, обновляет expiry до UTC now приложения
-// плюс тридцать секунд и возвращает lease readback в транзакции caller. Не добавляет новую runtime
-// revision, eligibility refresh либо явное ограничение deadline этим методом.
+// initialExecutionLease gives prepared workspace turns a bounded cold-start window only
+// when the published environment requests it. A shorter startup timer still wins in the controller.
+// initialExecutionLease учитывает явно заданное в окружении время холодного старта только
+// для подготовленных запусков с хранилищем. Более короткий таймер контроллера сохраняется.
+func initialExecutionLease(preparedWorkspace bool, startupSeconds *int64) time.Duration {
+	if !preparedWorkspace || startupSeconds == nil {
+		return 30 * time.Second
+	}
+	return time.Duration(min(60, max(30, *startupSeconds))) * time.Second
+}
+
+// renewExecution returns the persisted expiry of a still live fenced lease. An early heartbeat
+// must not shorten the initial window or add thirty seconds to each previous heartbeat.
+// renewExecution возвращает записанный срок действующей аренды после проверки поколения и ограждения.
+// Раннее продление не сокращает исходное окно и не накапливает по тридцать секунд за запрос.
 func (repository *Repository) renewExecution(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.LeaseInput)
 	if !ok {
@@ -2091,8 +2100,12 @@ func (repository *Repository) renewExecution(ctx context.Context, tx pgx.Tx, sco
 	if err != nil {
 		return commandOutcome{}, err
 	}
-	expires := time.Now().UTC().Add(30 * time.Second)
-	if _, err := tx.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, lease["leaseID"], expires); err != nil {
+	var expires time.Time
+	err = tx.QueryRow(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, lease["leaseID"]).Scan(&expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return commandOutcome{}, errs.ErrForbidden
+	}
+	if err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
 	return commandOutcome{result: command.Result{Runtime: map[string]any{"leaseRef": payload.LeaseRef, "fence": payload.Fence, "generation": payload.Generation, "expiresAt": expires}}, projectID: stringMap(lease, "projectID"), projectRef: stringMap(lease, "projectRef"), resourceKind: "RUNTIME_LEASE", resourceRef: payload.LeaseRef, summary: "i18n:RUNTIME_LEASE_RENEWED"}, nil

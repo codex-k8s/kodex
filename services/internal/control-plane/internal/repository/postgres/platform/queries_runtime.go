@@ -52,8 +52,8 @@ var (
 	// queryRuntimeLeaseForUpdateSelectRuntimeLeasesOrganizationIdRef содержит чтение аренды по организации и ссылке с блокировкой только её строки; наличие строки не доказывает действующий CLAIMED или совпадение ограждения вызывающего.
 	//go:embed sql/runtime_lease_for_update_select_runtime_leases_organization_id_ref.sql
 	queryRuntimeLeaseForUpdateSelectRuntimeLeasesOrganizationIdRef string
-	// queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt embeds expiry/time replacement by resolved lease ID; ownership, current generation/fence, deadline and permitted renewal duration are checked before this ID-only write.
-	// queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt содержит замену срока и времени обновления по разрешённому ID аренды; владение, текущее поколение и ограждение, дедлайн и допустимую длительность продления проверяют до записи по ID.
+	// queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt returns the live locked lease expiry after a monotonic renewal.
+	// queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt возвращает срок действующей заблокированной аренды без сокращения окна.
 	//go:embed sql/runtime_renewexecution_update_runtime_leases_expires_at_updated_at.sql
 	queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt string
 	// queryRuntimeReportprogressUpdateRunNodesProgressSummaryVersion embeds progress-summary replacement and version advancement by resolved node ID; caller eligibility and progress sanitization are outside this statement.

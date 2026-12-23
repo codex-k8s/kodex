@@ -167,10 +167,6 @@ func testRuntimeFilesConcurrentLeaseRenew(t *testing.T, parent context.Context, 
 			if err := renew.QueryRow(ctx, queryAssistantLockedReadLeaseID, stringMap(lease, "leaseRef")).Scan(&leaseID); err != nil {
 				t.Fatal("resolve disposable lease")
 			}
-			expires := time.Now().UTC().Add(30 * time.Second)
-			if operation == "expiry" {
-				expires = time.Now().UTC().Add(-time.Second)
-			}
 			if operation == "capability" {
 				if err := renew.QueryRow(ctx, queryRuntimeFilesLockFixtureAgent, stringMap(lease, "leaseRef")).Scan(&agentID, &originalCapabilities); err != nil {
 					t.Fatal("lock fixture file agent", err)
@@ -187,7 +183,11 @@ func testRuntimeFilesConcurrentLeaseRenew(t *testing.T, parent context.Context, 
 				if _, err := renew.Exec(ctx, queryRuntimeFilesSetFixtureCapabilities, agentID, revoked); err != nil {
 					t.Fatal("hold exact capability revoke", err)
 				}
-			} else if _, err := renew.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID, expires); err != nil {
+			} else if operation == "expiry" {
+				if affected, err := renew.Exec(ctx, maintenanceExpireLease, stringMap(lease, "leaseRef")); err != nil || affected.RowsAffected() != 1 {
+					t.Fatal("expire disposable lease")
+				}
+			} else if affected, err := renew.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID); err != nil || affected.RowsAffected() != 1 {
 				t.Fatal("hold exact renew update")
 			}
 			defer func() {
