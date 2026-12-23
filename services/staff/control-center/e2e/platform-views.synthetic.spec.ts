@@ -1308,6 +1308,92 @@ test("копия базы требует свежего подтверждени
   expect(writes).toBe(2);
 });
 
+test("обслуживание отменяет запоздалый фоновый вход при восстановлении отдельного канала", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await installViews(page, false);
+  const proof = "b".repeat(64);
+  await page.addInitScript((fingerprint) => {
+    sessionStorage.setItem(
+      "kodex.maintenance.check",
+      String(Date.now()) + "." + fingerprint,
+    );
+    sessionStorage.setItem("kodex.maintenance.preferred", fingerprint);
+  }, proof);
+  let available = false;
+  await page.route("**/maintenance/v1/check", (route) =>
+    route.fulfill({
+      contentType: "text/plain",
+      body: proof,
+      headers: { "content-length": "64" },
+    }),
+  );
+  await page.route("**/maintenance/api/v1/administration", (route) =>
+    available
+      ? route.fulfill({
+          json: {
+            profile: "WEB_ONLY",
+            coreReady: true,
+            coreSummary: "",
+            assistant: bootstrap.assistant,
+            optionalAdapters: [],
+            incidents: [],
+            observedAt: new Date().toISOString(),
+            releaseUpdate: { status: "NOT_CHECKED" },
+            maintenance: {
+              enabled: true,
+              version: 4,
+              channelState: "PROBE_REQUIRED",
+              channelFingerprint: proof,
+              changedAt: new Date().toISOString(),
+            },
+          },
+        })
+      : route.fulfill({ status: 503, body: "Unavailable" }),
+  );
+  let release!: () => void;
+  const pending = new Promise<void>((complete) => {
+    release = complete;
+  });
+  await page.route("**/api/v1/bootstrap", async (route) => {
+    await pending;
+    await route.fulfill({
+      json: { ...bootstrap, nextActions: ["EDIT"] },
+      headers: { ETag: '"1"' },
+    });
+  });
+  await page.goto("/administration");
+  await expect(
+    page.getByText(/для проверки прав нужен работающий шлюз/),
+  ).toBeVisible();
+  const started = page.waitForRequest("**/api/v1/bootstrap");
+  await page.clock.fastForward(15100);
+  await started;
+  available = true;
+  const aborted = page.waitForEvent(
+    "requestfailed",
+    (request) => new URL(request.url()).pathname === "/api/v1/bootstrap",
+  );
+  try {
+    await page
+      .getByRole("button", { name: "Проверить отдельный канал" })
+      .click();
+    const recovery = page.locator(".auth-gate .recovery");
+    await expect(recovery).toBeVisible();
+    await recovery.getByText("Проверить файлы релиза", { exact: true }).click();
+    await recovery.getByLabel("Ожидаемый тег").fill("v0.1.0-prealpha.8");
+    await aborted;
+  } finally {
+    release();
+  }
+  await page.clock.fastForward(16000);
+  await expect(page.getByLabel("Ожидаемый тег")).toHaveValue(
+    "v0.1.0-prealpha.8",
+  );
+  await expect(page.locator(".maintenance-panel")).toHaveCount(0);
+});
+
 test("обслуживание через отдельный сервис проверяет сеанс и не повторяет запись", async ({
   page,
 }) => {
@@ -1315,6 +1401,7 @@ test("обслуживание через отдельный сервис про
   await installViews(page, false);
   let bootOffline = false;
   let relayStatus = 200;
+  let release: { status: string } | undefined = { status: "NOT_CHECKED" };
   await page.route("**/api/v1/bootstrap", (route) =>
     bootOffline
       ? route.fulfill({ status: 502, body: "Bad Gateway" })
@@ -1360,6 +1447,7 @@ test("обслуживание через отдельный сервис про
         assistant: bootstrap.assistant,
         optionalAdapters: [],
         incidents: [],
+        releaseUpdate: release,
         maintenance: {
           enabled: true,
           channelState: "PROBE_REQUIRED",
@@ -1477,6 +1565,15 @@ test("обслуживание через отдельный сервис про
   await expect(resumed).toHaveAccessibleName("Сервис обслуживания");
   expect(reads).toBeGreaterThan(previousReads);
   expect(calls).toEqual([]);
+  // Выбор файлов не теряется при очередной сверке того же окна.
+  const bundle = resumed.locator(".release-bundle");
+  await bundle.getByText("Проверить файлы релиза", { exact: true }).click();
+  const manual = bundle.getByLabel("Ожидаемый тег");
+  await manual.fill("v0.1.0-prealpha.8");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
   // Работающая отдельная панель не должна исчезнуть при первом фоновом
   // опросе основного API, пока оператор подтверждает действие.
   const resumedAction = "Создать и проверить восстановление";
@@ -1486,6 +1583,19 @@ test("обслуживание через отдельный сервис про
   await expect(page.getByText(/Каждые 15 секунд/)).toHaveCount(0);
   await page.clock.fastForward(10000);
   await expect(resumed).toBeVisible();
+  await expect(manual).toHaveValue("v0.1.0-prealpha.8");
+  release = { status: "INVALID" };
+  await page.clock.fastForward(11000);
+  await expect(bundle).toHaveCount(0);
+  await expect(resumed).toBeVisible();
+  release = { status: "NOT_CHECKED" };
+  await page.clock.fastForward(11000);
+  await bundle.getByText("Проверить файлы релиза", { exact: true }).click();
+  await expect(manual).toHaveValue("");
+  release = undefined;
+  await page.clock.fastForward(11000);
+  await expect(bundle).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 840 });
   await resumed.getByRole("button", { name: resumedAction }).click();
   await expect(page.getByRole("dialog")).toContainText(targetSha256);
   await expect(back).toBeDisabled();

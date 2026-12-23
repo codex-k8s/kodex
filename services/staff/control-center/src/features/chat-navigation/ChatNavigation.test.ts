@@ -146,6 +146,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 
 async function navigation(hidden = false) {
@@ -306,46 +307,59 @@ it.each(["отказ", "таймер", "возврат"])(
   },
 );
 
-it("после резервного чтения учитывает поздний снимок прав и изменение сотрудника", async () => {
-  const { platform, realtime } = await navigation();
-  realtime.platformState.state = "recovering";
-  await vi.advanceTimersByTimeAsync(400);
-  expect(reads.getProjectAssistant).toHaveBeenCalledTimes(2);
-  platform.applyPlatformSnapshot("PROJECT", undefined, {
-    catalog: { projects, nextActions: [] },
-  });
-  await vi.advanceTimersByTimeAsync(600);
-  platform.applyPlatformSnapshot("AGENT", undefined, {
-    catalog: { agents: [] },
-  });
-  platform.runs[run.ref] = run;
-  platform.runs[retry.ref] = retry;
-  platform.markRealtimeSnapshot("RUN", undefined, { runs: [run, retry] });
-  await vi.advanceTimersByTimeAsync(600);
-  platform.applyPlatformSnapshot("MEMBERSHIP", undefined, {
-    catalog: { memberships: [], nextActions: [] },
-  });
-  await vi.advanceTimersByTimeAsync(600);
-  expect(reads.getProjectAssistant).toHaveBeenCalledTimes(2);
-  platform.applyRealtimeAvailability(
-    ["AGENT", "MEMBERSHIP", "PROJECT", "RUN"],
-    undefined,
-  );
-  realtime.platformState.state = "live";
-  await vi.advanceTimersByTimeAsync(5);
-  expect(reads.getProjectAssistant).toHaveBeenCalledTimes(4);
-  expect(reads.getProject).toHaveBeenCalledTimes(2);
-  expect(reads.listAssistantConversations).toHaveBeenCalledTimes(4);
-  expect(reads.listProjects).toHaveBeenCalledTimes(1);
-  // Состав сессий логической работы нельзя доказать снимком физических запусков.
-  expect(reads.listRuns).toHaveBeenCalledTimes(3);
-  expect(reads.listChatPins).toHaveBeenCalledTimes(1);
-  platform.applyPlatformSnapshot("AGENT", undefined, {
-    catalog: { agents: [] },
-  });
-  await vi.advanceTimersByTimeAsync(5);
-  expect(reads.getProjectAssistant).toHaveBeenCalledTimes(6);
-});
+it.each([
+  { random: 0, delay: 400 },
+  { random: 0.9999, delay: 1599 },
+])(
+  "после резервного чтения учитывает поздний снимок прав и изменение сотрудника при задержке $delay мс",
+  async ({ random, delay }) => {
+    vi.spyOn(Math, "random").mockReturnValue(random);
+    const { platform, realtime } = await navigation();
+    realtime.platformState.state = "recovering";
+    await vi.advanceTimersByTimeAsync(400);
+    expect(reads.getProjectAssistant).toHaveBeenCalledTimes(2);
+    platform.applyPlatformSnapshot("PROJECT", undefined, {
+      catalog: { projects, nextActions: [] },
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    platform.applyPlatformSnapshot("AGENT", undefined, {
+      catalog: { agents: [] },
+    });
+    platform.runs[run.ref] = run;
+    platform.runs[retry.ref] = retry;
+    const due = Date.now() + delay;
+    platform.markRealtimeSnapshot("RUN", undefined, { runs: [run, retry] });
+    await vi.advanceTimersByTimeAsync(600);
+    platform.applyPlatformSnapshot("MEMBERSHIP", undefined, {
+      catalog: { memberships: [], nextActions: [] },
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(reads.getProjectAssistant).toHaveBeenCalledTimes(2);
+    platform.applyRealtimeAvailability(
+      ["AGENT", "MEMBERSHIP", "PROJECT", "RUN"],
+      undefined,
+    );
+    realtime.platformState.state = "live";
+    await vi.advanceTimersByTimeAsync(5);
+    expect(reads.getProjectAssistant).toHaveBeenCalledTimes(4);
+    expect(reads.getProject).toHaveBeenCalledTimes(2);
+    expect(reads.listAssistantConversations).toHaveBeenCalledTimes(4);
+    expect(reads.listProjects).toHaveBeenCalledTimes(1);
+    // Подтверждение доступа не ускоряет уже назначенное чтение дерева.
+    if (due > Date.now()) {
+      expect(reads.listRuns).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(due - Date.now());
+    }
+    // Состав сессий логической работы нельзя доказать снимком физических запусков.
+    expect(reads.listRuns).toHaveBeenCalledTimes(3);
+    expect(reads.listChatPins).toHaveBeenCalledTimes(1);
+    platform.applyPlatformSnapshot("AGENT", undefined, {
+      catalog: { agents: [] },
+    });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(reads.getProjectAssistant).toHaveBeenCalledTimes(6);
+  },
+);
 
 it("не выполняет отложенное чтение закрытого дерева", async () => {
   const { realtime } = await navigation();

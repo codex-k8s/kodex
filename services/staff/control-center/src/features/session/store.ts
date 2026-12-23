@@ -429,7 +429,10 @@ export const useSessionStore = defineStore("session", () => {
     phase.value = "unauthenticated";
   }
 
-  async function probe(mode?: "maintenance" | "resume-service"): Promise<void> {
+  async function probe(
+    mode?: "maintenance" | "resume-service",
+    backgroundSignal?: AbortSignal,
+  ): Promise<void> {
     // До ответа защищённого маршрута доступна только проверка соединения.
     // Возврат в основное приложение требует штатной пары bootstrap и session.
     if (
@@ -449,6 +452,8 @@ export const useSessionStore = defineStore("session", () => {
         loginFailed.value)
     )
       return;
+    const signal = background ? backgroundSignal : undefined;
+    if (signal?.aborted) return;
     const current = ++generation;
     loginFailed.value = false;
     if (!background) {
@@ -459,11 +464,11 @@ export const useSessionStore = defineStore("session", () => {
       try {
         const started = performance.now();
         const [response, observed] = await Promise.all([
-          unwrap(getBootstrapState({ signal: requestSignal() })),
-          unwrap(getOwnerSession({ signal: requestSignal() })),
+          unwrap(getBootstrapState({ signal: requestSignal(signal) })),
+          unwrap(getOwnerSession({ signal: requestSignal(signal) })),
         ]);
         const serverRevision = ownerSessionRevision(response.etag);
-        if (current !== generation) return;
+        if (current !== generation || signal?.aborted) return;
         if (observed.data.sessionRevision !== serverRevision)
           throw new Error("Browser session revision does not match bootstrap");
         requireRuntimeOrganizationRef(response.data.organizationRef);
@@ -483,14 +488,14 @@ export const useSessionStore = defineStore("session", () => {
         resetUnauthorizedNotification();
         return;
       } catch (error) {
-        if (current !== generation) return;
+        if (current !== generation || signal?.aborted) return;
         const normalized = asProblem(error);
         const retryDelay = sessionRetryDelay(normalized, attempt);
         if (!background && retryDelay !== undefined) {
           await new Promise<void>((resolve) =>
             globalThis.setTimeout(resolve, retryDelay),
           );
-          if (current !== generation) return;
+          if (current !== generation || signal?.aborted) return;
           continue;
         }
         problem.value = normalized;
