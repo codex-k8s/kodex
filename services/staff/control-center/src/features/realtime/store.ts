@@ -40,6 +40,7 @@ import {
   asProblem,
   notifyAuthoritativeUnauthorized,
 } from "@/shared/api/problem";
+import { spaceBootstrapStarts } from "./bootstrap-spacing";
 import { requestRealtimeTicket } from "./ticket";
 import { retireWebSocket } from "./socket-lifecycle";
 import { decodeReleaseUpdateObservation } from "./release-update-observation";
@@ -1390,6 +1391,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.ticketController = controller;
     let ticket: string;
     try {
+      if (!platformSnapshotReady && !releaseUpdate && !telegramChannel) {
+        const slot = spaceBootstrapStarts(controller.signal);
+        if (slot) await slot;
+        if (!activeTicketRequest(controller)) return;
+      }
       ticket = await requestRealtimeTicket(controller.signal);
       if (!activeTicketRequest(controller)) return;
     } catch (error) {

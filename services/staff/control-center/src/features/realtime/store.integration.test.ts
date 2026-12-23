@@ -1226,6 +1226,70 @@ describe("browser-session realtime multiplexer", () => {
     },
   );
 
+  it("разносит начало полных синхронизаций вкладок, не ожидая окончания работы первого сокета", async () => {
+    let tail = Promise.resolve();
+    const locks = {
+      request: vi.fn(
+        (_name: string, _options: LockOptions, start: () => Promise<void>) =>
+          (tail = tail.then(start)),
+      ),
+    };
+    vi.stubGlobal("navigator", { onLine: true, locks });
+    const first = useRealtimeStore();
+    first.openPlatform();
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    first.refreshSession();
+    await flushProcessing();
+    expect(locks.request).toHaveBeenCalledTimes(2);
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    runScheduled(700);
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(2);
+    runScheduled(700);
+    first.closeAll();
+  });
+
+  it.each([true, false])(
+    "при зависании другой вкладки учитывает отмену подписки (%s)",
+    async (cancel) => {
+      let waiting: AbortSignal | undefined;
+      vi.stubGlobal("navigator", {
+        onLine: true,
+        locks: {
+          request: (_name: string, options: LockOptions) => {
+            waiting = options.signal;
+            return new Promise<void>(() => {});
+          },
+        },
+      });
+      const store = useRealtimeStore();
+      store.openPlatform();
+      await flushProcessing();
+      expect(ticketApi.requestRealtimeTicket).not.toHaveBeenCalled();
+      if (cancel) store.closeAll();
+      else runScheduled(7500);
+      await flushProcessing();
+      expect(waiting?.aborted).toBe(true);
+      expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(
+        cancel ? 0 : 1,
+      );
+      store.closeAll();
+    },
+  );
+
+  it("при запрете Web Locks выдача билета проходит обычным путём один раз", async () => {
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      locks: { request: () => Promise.reject(new Error("denied")) },
+    });
+    const store = useRealtimeStore();
+    store.openPlatform();
+    await flushProcessing();
+    expect(ticketApi.requestRealtimeTicket).toHaveBeenCalledTimes(1);
+    store.closeAll();
+  });
+
   it("выдерживает Retry-After билета при подписке и восстанавливается после серии ограничений", async () => {
     const store = useRealtimeStore();
     const limited = new AppProblem({
