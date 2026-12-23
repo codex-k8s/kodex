@@ -1271,6 +1271,7 @@ export const serverTokenTranslations = {
     "Доступ к Проекту обновлён",
     "Project access updated",
   ],
+  PROJECT_FOLDER_CREATED: ["Папка проекта создана", "Project folder created"],
   PROJECT_CREATED: ["Проект создан", "Project created"],
   PROJECT_UPDATED: ["Проект обновлён", "Project updated"],
   PROJECT_ICON_CHANGED: ["Иконка проекта изменена", "Project icon changed"],

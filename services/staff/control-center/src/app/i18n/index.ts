@@ -1747,6 +1747,11 @@ const ru = {
     calendar: "Планирование",
   },
   chatNavigation: {
+    archive: "В архив на этом устройстве · {name}",
+    unarchive: "Вернуть из архива · {name}",
+    archived: "Архив",
+    archiveError:
+      "Браузер не смог сохранить архив. Проверьте разрешение на хранение данных.",
     sessionNumber: "Сессия {index}",
     dialogues: "Диалоги",
     activeDialogs: "Активные",
@@ -3536,6 +3541,17 @@ const ru = {
       "Для этого формата безопасный встроенный предпросмотр недоступен.",
     binding: "Прямой доступ сотрудников",
     bindingCount: "Связей: {count}",
+    createDirectory: "Создать папку",
+    directoryName: "Название папки",
+    directoryConflict:
+      "Папка с таким именем уже существует. Выберите другое имя.",
+    directoryInvalid:
+      "Введите название до 120 символов без начальных и конечных пробелов, служебных символов и разделителей пути.",
+    directoryTooLong: "Слишком длинный путь. Сократите название папки.",
+    sortBy: "Сортировать файлы",
+    sortDate: "Сначала новые",
+    sortName: "По названию",
+    sortSize: "Сначала большие",
     loadedOfTotal: "Загружено {loaded} из {total}",
     bindingTargetTotal: "Видимых сотрудников: {count}",
     bindingReasons: {
@@ -8357,6 +8373,10 @@ const en = {
     calendar: "Planning",
   },
   chatNavigation: {
+    archive: "Archive on this device · {name}",
+    unarchive: "Restore from archive · {name}",
+    archived: "Archive",
+    archiveError: "Cannot save archive. Check browser storage permissions.",
     sessionNumber: "Session {index}",
     dialogues: "Dialogs",
     activeDialogs: "Active",
@@ -9994,6 +10014,17 @@ const en = {
       "A safe built-in preview is unavailable for this format.",
     binding: "Direct employee access",
     bindingCount: "Bindings: {count}",
+    createDirectory: "Create folder",
+    directoryName: "Folder name",
+    directoryConflict:
+      "A folder with this name already exists. Choose another name.",
+    directoryInvalid:
+      "Enter up to 120 characters without leading or trailing spaces, reserved characters or path separators.",
+    directoryTooLong: "Path is too long. Shorten the folder name.",
+    sortBy: "Sort files",
+    sortDate: "Newest first",
+    sortName: "By name",
+    sortSize: "Largest first",
     loadedOfTotal: "Loaded {loaded} of {total}",
     bindingTargetTotal: "Visible employees: {count}",
     bindingReasons: {

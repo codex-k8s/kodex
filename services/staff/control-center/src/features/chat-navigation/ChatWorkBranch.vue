@@ -14,6 +14,7 @@ import type {
   LogicalWorkSession,
 } from "@/shared/api/generated/openapi/types.gen";
 import ChatNavRow from "./ChatNavRow.vue";
+import ChatArchiveButton from "./ChatArchiveButton.vue";
 import ChatPinButton from "./ChatPinButton.vue";
 import { pinKey } from "./pins";
 
@@ -27,8 +28,10 @@ const props = defineProps<{
   expanded: Readonly<Record<string, boolean>>;
   pinned: ReadonlySet<string>;
   pinDisabled: boolean;
+  archived?: boolean;
 }>();
 const emit = defineEmits<{
+  archive: [];
   open: [key: string];
   expand: [key: string, open: boolean];
   pin: [identity: ChatPinIdentity];
@@ -89,6 +92,12 @@ const group = computed<ChatPinIdentity>(() => ({
       @expand="emit('expand', work.key, !open)"
       @open="emit('open', work.key)"
     >
+      <ChatArchiveButton
+        v-if="!work.earliestActiveRootRef"
+        :title="work.title"
+        :archived="archived"
+        @toggle="emit('archive')"
+      />
       <ChatPinButton
         v-if="open"
         branch

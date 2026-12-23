@@ -32,7 +32,7 @@ function onKeydown(event: KeyboardEvent) {
     event.defaultPrevented ||
     event.key !== "Enter" ||
     event.isComposing ||
-    event.keyCode === 229 ||
+    event.code === "Process" ||
     !event.ctrlKey ||
     event.shiftKey ||
     event.altKey ||

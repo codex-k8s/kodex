@@ -5,6 +5,7 @@ import {
 } from "@/shared/api/artifact-upload";
 import { requestSignal } from "@/shared/api/client";
 import {
+  createProjectFolder,
   changeArtifactBinding,
   deleteArtifact,
   downloadArtifactRevision,
@@ -99,7 +100,25 @@ export interface ArtifactBulkReceipt {
   status: "SUCCEEDED" | "FAILED";
 }
 
+export async function createDirectory(
+  projectRef: string,
+  parentPath: string,
+  name: string,
+) {
+  const { data } = await mutateWithRetry((headers) =>
+    createProjectFolder({
+      headers: { ...headers },
+      path: { projectRef },
+      body: { parentPath, name },
+    }),
+  );
+  if (data.path !== parentPath + "/dir:" + name)
+    throw new Error("Unexpected project directory");
+  return data.path;
+}
+
 interface ArtifactListBaseFilters {
+  projectFolder?: string;
   lifecycleState?: Artifact["lifecycleState"];
   scanState?: Artifact["scanState"];
   type?: "TEXT" | "DOCUMENT" | "IMAGE";
@@ -264,6 +283,9 @@ export async function loadArtifactPage(
         listArtifacts({
           path: { projectRef },
           query: {
+            ...(filters.projectFolder
+              ? { projectFolder: filters.projectFolder }
+              : {}),
             lifecycleState: filters.lifecycleState ?? "ACTIVE",
             pageSize: Math.min(
               100,

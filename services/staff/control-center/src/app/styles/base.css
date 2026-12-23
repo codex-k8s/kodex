@@ -632,6 +632,61 @@ p {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.app-content:has(.files-page--collection) > .breadcrumbs li {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.app-content:has(.files-page--collection) > .breadcrumbs a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-ancestors {
+  width: 3.6rem;
+  min-height: 26px;
+  padding-block: 0;
+}
+@media (min-width: 761px) and (min-height: 600px) {
+  .app-content:has(.files-page--collection) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+    padding-bottom: 16px;
+  }
+  .files-page--collection,
+  .files-page--collection .files-workspace,
+  .files-page--collection .files-workspace__layout {
+    min-height: 0;
+    flex: 1 1 0;
+  }
+  .files-page--collection,
+  .files-page--collection .files-workspace.files-workspace {
+    display: flex;
+    flex-direction: column;
+  }
+  .files-page--collection .files-workspace__layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .files-page--collection .files-workspace > .empty-state {
+    overflow: auto;
+  }
+  .files-page--collection .upload-queue {
+    max-height: 24vh;
+    overflow: auto;
+  }
+}
+@media (max-width: 760px) {
+  .files-page--collection .files-workspace__layout .file-details {
+    position: fixed;
+    inset: auto 0 var(--mobile-tabs-height);
+    z-index: 20;
+    max-height: 70dvh;
+    overflow: auto;
+    padding: 16px;
+    box-shadow: 0 -4px 16px #0001;
+  }
+}
 .page-frame {
   width: 100%;
   min-width: 0;
@@ -1675,4 +1730,15 @@ time,
   .files-detail-actions .button {
     width: 100%;
   }
+}
+
+.chat-local-archive summary {
+  cursor: pointer;
+  min-height: 32px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.chat-local-archive summary:hover {
+  color: var(--accent);
 }

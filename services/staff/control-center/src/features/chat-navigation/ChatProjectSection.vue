@@ -3,6 +3,7 @@ import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
 import { measuredListPages } from "@/shared/ui/cursor-list";
 import { useRoute } from "vue-router";
 import { computed, onBeforeUnmount, watch } from "vue";
+import { useChatArchive } from "./archive";
 import ChatWorkBranch from "./ChatWorkBranch.vue";
 import { isAssistantMessage } from "./read-through";
 import { usePlatformStore } from "@/features/platform/store";
@@ -206,6 +207,22 @@ const workRows = computed(() =>
     })
     .sort((left, right) => compareLastUse(props.lastUsed, left, right)),
 );
+const {
+  archived,
+  update: archive,
+  problem: archiveProblem,
+} = useChatArchive(
+  () => props.owner,
+  () => JSON.stringify([props.projectRef, props.section]),
+);
+const isArchived = (work: LogicalWork) =>
+  !work.earliestActiveRootRef && archived(work.rootRunRef, work.latestRunRef);
+const mainRows = computed(() =>
+  groupTargetWorks(workRows.value.filter((work) => !isArchived(work))),
+);
+const archiveRows = computed(() =>
+  groupTargetWorks(workRows.value.filter(isArchived)),
+);
 const targetWorks = computed(() => groupTargetWorks(workRows.value));
 const route = useRoute();
 function toggleBranch(key: string, open: boolean) {
@@ -326,6 +343,9 @@ onBeforeUnmount(() => clearTimeout(timer));
 
 <template>
   <div class="chat-project-section">
+    <p v-if="archiveProblem" role="alert">
+      {{ $t("chatNavigation.archiveError") }}
+    </p>
     <ProblemNotice
       v-if="assistantProblem"
       :problem="assistantProblem"
@@ -389,7 +409,7 @@ onBeforeUnmount(() => clearTimeout(timer));
           class="chat-navigation__group"
         >
           <MeasuredListPage
-            v-for="page in measuredListPages(targetWorks.get(target.key) ?? [])"
+            v-for="page in measuredListPages(mainRows.get(target.key) ?? [])"
             :key="page.offset"
             plain
             :enabled="
@@ -405,6 +425,7 @@ onBeforeUnmount(() => clearTimeout(timer));
               v-for="work in page.items"
               :key="work.key"
               :work="work"
+              @archive="archive(work.rootRunRef, work.latestRunRef, false)"
               :expanded="expanded"
               :pinned="pinned"
               :pin-disabled="pinDisabled"
@@ -413,6 +434,28 @@ onBeforeUnmount(() => clearTimeout(timer));
               @pin="emit('pin', $event)"
             />
           </MeasuredListPage>
+          <details
+            v-if="archiveRows.has(target.key)"
+            class="chat-local-archive"
+          >
+            <summary>
+              {{ $t("chatNavigation.archived") }} ·
+              {{ archiveRows.get(target.key)?.length }}
+            </summary>
+            <ChatWorkBranch
+              v-for="work in archiveRows.get(target.key)"
+              :key="work.key"
+              :work="work"
+              archived
+              :expanded="expanded"
+              :pinned="pinned"
+              :pin-disabled="pinDisabled"
+              @archive="archive(work.rootRunRef, work.latestRunRef, true)"
+              @open="emit('open', $event)"
+              @expand="toggleBranch"
+              @pin="emit('pin', $event)"
+            />
+          </details>
         </div>
       </div>
     </MeasuredListPage>

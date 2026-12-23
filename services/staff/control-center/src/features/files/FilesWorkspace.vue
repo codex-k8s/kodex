@@ -6,6 +6,8 @@ import {
 import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import {
+  FolderPlus,
+  Folder,
   Download,
   Eye,
   RefreshCw,
@@ -31,6 +33,10 @@ import {
   artifactProblemKey,
   maximumUploadBytes,
 } from "@/shared/api/artifact-upload";
+import { tabOwnerKey, useTabValue, tabString } from "@/shared/lib/tab-state";
+import ModalDialog from "@/shared/ui/ModalDialog.vue";
+import { useProjectFolders } from "./project-folders";
+import { projectDirectory } from "./vfs-location";
 import { RouterLink } from "vue-router";
 
 import {
@@ -98,11 +104,15 @@ import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 const props = defineProps<{
   projectRef: string;
   mode: FileCollectionMode;
+  folder?: string;
   initialArtifactRef?: string;
   initialTab?: Exclude<FileTab, "TRASH">;
   embedded?: boolean;
 }>();
-const emit = defineEmits<{ selection: [ref: string] }>();
+const emit = defineEmits<{
+  selection: [ref: string];
+  folder: [path: string, deepLink?: boolean];
+}>();
 const maximumTextPreviewBytes = 256 << 10;
 const platform = usePlatformStore();
 const fieldId = useId();
@@ -120,10 +130,68 @@ const pageSize = useAdaptiveCursorPageSize({
   minimum: 8,
   maximum: 100,
 });
-const activeTab = ref<Exclude<FileTab, "TRASH">>(props.initialTab ?? "FILES");
-const kind = ref<FileKind>("ALL");
+const saved = useTabValue(
+  () =>
+    props.folder
+      ? tabOwnerKey(
+          platform.bootstrap?.organizationRef,
+          platform.bootstrap?.currentUser.ref,
+        )
+      : "",
+  () => props.folder ?? "",
+  "file-list",
+  "",
+  tabString,
+);
+const [
+  lastTab,
+  lastKind,
+  lastState,
+  lastSource,
+  lastSort,
+  lastQuery,
+  lastOffset,
+] = new URLSearchParams(saved.value).getAll("s");
+const sortBy = ref(
+  lastSort === "name" || lastSort === "size" ? lastSort : "date",
+);
+const activeTab = ref<Exclude<FileTab, "TRASH">>(
+  props.initialTab ??
+    (lastTab === "RESULTS" || lastTab === "KNOWLEDGE" ? lastTab : "FILES"),
+);
+const kind = ref<FileKind>(
+  lastKind === "DOCUMENT" || lastKind === "TEXT" || lastKind === "IMAGE"
+    ? lastKind
+    : "ALL",
+);
 const scanState = ref<"ALL" | Artifact["scanState"]>("ALL");
 const source = ref<FileSource>("ALL");
+if (
+  lastState &&
+  [
+    "PENDING",
+    "SCANNING",
+    "CLEAN",
+    "QUARANTINED",
+    "NOT_SCANNED",
+    "FAILED",
+  ].includes(lastState)
+)
+  scanState.value = lastState as Artifact["scanState"];
+source.value =
+  artifactSourcesForTab(activeTab.value).find((s) => s === lastSource) ?? "ALL";
+const {
+  folders,
+  writable,
+  failure: folderFailure,
+  refresh: refreshFolders,
+  creating,
+  name: folderName,
+  error: folderError,
+  busy: folderBusy,
+  open: openDirectory,
+  submit: submitDirectory,
+} = useProjectFolders(props, () => activeTab.value === "FILES");
 const selectedRef = ref(props.initialArtifactRef ?? "");
 watch(selectedRef, (value) => emit("selection", value));
 const selectedRefs = ref<string[]>([]);
@@ -172,13 +240,15 @@ const sourceOptions = computed(() =>
 
 const collection = useAsyncEntityCollection(
   async (request) => {
-    const cacheCompatible = !trashMode.value && !request.query.trim();
+    const cacheCompatible =
+      !props.folder && !trashMode.value && !request.query.trim();
     const page = await loadArtifactPage(
       props.projectRef,
       request,
       cacheCompatible
         ? { lifecycleState: "ACTIVE", allSources: true }
         : {
+            projectFolder: props.folder,
             lifecycleState: trashMode.value ? "DELETED" : "ACTIVE",
             ...(trashMode.value && source.value === "ALL"
               ? { allSources: true as const }
@@ -234,7 +304,7 @@ function artifactListItem(artifact: Artifact): ArtifactListItem {
 }
 
 function applyRealtimeSnapshot(): boolean {
-  if (trashMode.value || query.value.trim()) return false;
+  if (props.folder || trashMode.value || query.value.trim()) return false;
   const snapshot = platform.realtimeSnapshot("ARTIFACT", props.projectRef);
   if (!snapshot) return false;
   applySnapshot({
@@ -275,13 +345,79 @@ watch(
 );
 
 const project = computed(() => platform.projects[props.projectRef]);
-const canUpload = computed(() =>
-  project.value?.nextActions.includes("UPLOAD_ARTIFACT"),
+const canUpload = computed(
+  () =>
+    project.value?.nextActions.includes("UPLOAD_ARTIFACT") &&
+    (!props.folder || writable.value),
 );
 const loadedArtifacts = computed(() =>
   items.value.map((item) => item.artifact),
 );
-const filteredArtifacts = computed(() => loadedArtifacts.value);
+const visibleFolders = computed(() =>
+  kind.value === "ALL" && source.value === "ALL" && scanState.value === "ALL"
+    ? folders.value.filter((item) =>
+        item.name
+          .toLocaleLowerCase()
+          .includes(query.value.trim().toLocaleLowerCase()),
+      )
+    : [],
+);
+const filteredArtifacts = computed(() => {
+  if (sortBy.value === "date") return loadedArtifacts.value;
+  return [...loadedArtifacts.value].sort((a, b) =>
+    sortBy.value === "name"
+      ? a.fileName.localeCompare(b.fileName, locale.value, { numeric: true })
+      : b.sizeBytes - a.sizeBytes,
+  );
+});
+if (lastQuery) query.value = lastQuery;
+let restoringOffset = Number(lastOffset) || 0;
+watch(
+  [
+    scrollRoot,
+    initialLoading,
+    loadingMore,
+    items,
+    visibleFolders,
+    sortBy,
+    hasMore,
+  ],
+  async () => {
+    await nextTick();
+    if (
+      disposed ||
+      initialLoading.value ||
+      loadingMore.value ||
+      !scrollRoot.value ||
+      loadError.value
+    )
+      return;
+    if (restoringOffset) {
+      const el = scrollRoot.value;
+      el.scrollTop = restoringOffset;
+      if (el.scrollTop >= restoringOffset - 1 || !hasMore.value)
+        restoringOffset = 0;
+    }
+    if (hasMore.value && (restoringOffset || sortBy.value !== "date"))
+      void loadMore();
+  },
+  { flush: "post" },
+);
+function persistList() {
+  const params = new URLSearchParams();
+  for (const s of [
+    activeTab.value,
+    kind.value,
+    scanState.value,
+    source.value,
+    sortBy.value,
+    query.value,
+    String(scrollRoot.value?.scrollTop ?? 0),
+  ])
+    params.append("s", s);
+  saved.value = params.toString();
+}
+
 const selectedArtifact = computed(() => {
   const artifact =
     platform.artifacts[selectedRef.value] ??
@@ -312,6 +448,12 @@ watch(
           artifact.lifecycleState !== (trashMode.value ? "DELETED" : "ACTIVE")
         )
           throw new Error("Artifact deep-link eligibility mismatch");
+        if (props.folder) {
+          const path = projectDirectory(props.projectRef, artifact.folderPath)
+            ? artifact.folderPath
+            : filesPath.value;
+          if (path !== props.folder) emit("folder", path, true);
+        }
       } catch (error) {
         if (controller.signal.aborted || selectedRef.value !== value) return;
         selectedRef.value = "";
@@ -656,7 +798,10 @@ watch([activeTab, kind, scanState, source], () => {
 watch(query, (value) => {
   if (!value.trim()) applyRealtimeSnapshot();
 });
-watch(artifactRealtimeRevision, () => applyRealtimeSnapshot());
+watch(artifactRealtimeRevision, () => {
+  if (props.folder) refresh();
+  else applyRealtimeSnapshot();
+});
 watch(
   () => props.mode,
   () => {
@@ -784,6 +929,9 @@ async function uploadQueueItem(item: UploadQueueItem): Promise<void> {
   });
   try {
     const artifact = await uploadArtifactItem(props.projectRef, item.file, {
+      ...(props.folder && props.folder !== filesPath.value
+        ? { folderPath: props.folder }
+        : {}),
       signal: controller.signal,
       onProgress: (progress) => {
         const queued = uploadQueue.value.find(
@@ -1263,6 +1411,7 @@ onMounted(() => {
   if (!applyRealtimeSnapshot()) refresh();
 });
 onBeforeUnmount(() => {
+  if (props.folder) persistList();
   disposed = true;
   for (const controller of uploadControllers.values()) controller.abort();
   uploadControllers.clear();
@@ -1388,6 +1537,11 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </label>
+      <select v-if="folder" v-model="sortBy" :aria-label="$t('files.sortBy')">
+        <option value="date">{{ $t("files.sortDate") }}</option>
+        <option value="name">{{ $t("files.sortName") }}</option>
+        <option value="size">{{ $t("files.sortSize") }}</option>
+      </select>
       <span class="files-workspace__count mono">
         {{
           total === undefined
@@ -1395,6 +1549,14 @@ onBeforeUnmount(() => {
             : $t("files.loadedOfTotal", { loaded: items.length, total })
         }}
       </span>
+      <button
+        v-if="canUpload && folder"
+        class="button"
+        type="button"
+        @click="openDirectory"
+      >
+        <FolderPlus :size="16" />{{ $t("files.createDirectory") }}
+      </button>
       <button
         v-if="canUpload && !trashMode"
         class="button button--primary"
@@ -1406,6 +1568,47 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <ProblemNotice
+      v-if="folderFailure"
+      :problem="folderFailure"
+      @retry="refreshFolders"
+    />
+    <Teleport to="body"
+      ><ModalDialog
+        v-if="creating"
+        :title="$t('files.createDirectory')"
+        :busy="folderBusy"
+        size="sm"
+        @close="creating = false"
+      >
+        <form class="directory-form" @submit.prevent="submitDirectory">
+          <label
+            >{{ $t("files.directoryName")
+            }}<input
+              v-model="folderName"
+              autofocus
+              :disabled="folderBusy"
+              @input="folderError = ''"
+          /></label>
+          <p v-if="folderError" role="alert" class="field-error">
+            {{ folderError }}
+          </p>
+          <footer>
+            <button
+              type="button"
+              class="button"
+              :disabled="folderBusy"
+              @click="creating = false"
+            >
+              {{ $t("common.cancel") }}
+            </button>
+            <button class="button button--primary" :disabled="folderBusy">
+              {{ $t("files.createDirectory") }}
+            </button>
+          </footer>
+        </form>
+      </ModalDialog></Teleport
+    >
     <section v-if="uploadQueue.length > 0" class="upload-queue">
       <header>
         <div>
@@ -1608,7 +1811,11 @@ onBeforeUnmount(() => {
       :loading="initialLoading && items.length === 0"
       :problem="items.length === 0 ? listProblem : undefined"
       :empty="
-        items.length === 0 && !hasMore && !query.trim() && !selectedArtifact
+        items.length === 0 &&
+        !visibleFolders.length &&
+        !hasMore &&
+        !query.trim() &&
+        !selectedArtifact
       "
       :empty-title="$t('files.emptyTitle')"
       :empty-text="$t('files.emptyText')"
@@ -1622,8 +1829,17 @@ onBeforeUnmount(() => {
         }"
       >
         <div ref="scrollRoot" class="files-workspace__scroll">
+          <button
+            v-for="child in visibleFolders"
+            :key="child.path"
+            type="button"
+            class="directory-row"
+            @click="emit('folder', child.path)"
+          >
+            <Folder :size="22" />{{ child.name }}
+          </button>
           <section
-            v-if="filteredArtifacts.length === 0"
+            v-if="!visibleFolders.length && filteredArtifacts.length === 0"
             class="empty-state files-workspace__filtered-empty"
           >
             <h2>
@@ -1634,7 +1850,7 @@ onBeforeUnmount(() => {
             </p>
           </section>
 
-          <div v-else class="files-list" role="list">
+          <div v-if="filteredArtifacts.length" class="files-list" role="list">
             <div class="files-list__head desktop-only" aria-hidden="true">
               <span>{{ $t("files.file") }}</span>
               <span class="files-list__binding">{{ $t("files.usedBy") }}</span>
@@ -1821,6 +2037,14 @@ onBeforeUnmount(() => {
               <h2>{{ selectedArtifact.fileName }}</h2>
               <StatusBadge :state="selectedArtifact.scanState" />
             </div>
+            <button
+              type="button"
+              class="icon-button"
+              :aria-label="$t('common.close')"
+              @click="selectedRef = ''"
+            >
+              <X :size="16" />
+            </button>
           </header>
           <dl>
             <div>
@@ -2017,6 +2241,42 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.directory-row {
+  display: flex;
+  width: 100%;
+  padding: 12px 16px;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  color: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.directory-row svg {
+  color: var(--accent);
+  flex: none;
+}
+.directory-row:hover {
+  background: var(--panel);
+}
+.directory-form,
+.directory-form label {
+  display: grid;
+  gap: 12px;
+}
+.directory-form footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.file-details header .icon-button {
+  margin-left: auto;
+  flex: none;
+}
 .files-workspace {
   position: relative;
   display: grid;
@@ -2217,7 +2477,7 @@ onBeforeUnmount(() => {
 .files-workspace__scroll {
   container: file-list / inline-size;
   min-width: 0;
-  max-height: 68vh;
+  min-height: 0;
   overflow: auto;
   background: var(--canvas);
 }
@@ -2355,7 +2615,7 @@ onBeforeUnmount(() => {
 }
 .file-details {
   min-width: 0;
-  max-height: 68vh;
+  min-height: 0;
   overflow: auto;
   padding: 16px;
   border-left: 1px solid var(--border);

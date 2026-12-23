@@ -119,3 +119,38 @@ export function resultFolderLabel(parent: string): string {
     return "";
   return parts.map((part) => part.slice(4)).join(" / ");
 }
+
+export function validDirectoryName(name: string) {
+  return Boolean(
+    name &&
+    name.trim() === name &&
+    name !== "." &&
+    name !== ".." &&
+    Array.from(name).length <= 120 &&
+    !/[\\/:*?"<>|]/u.test(name) &&
+    !Array.from(name).some(
+      (c) =>
+        c.charCodeAt(0) < 32 ||
+        (c.charCodeAt(0) >= 127 && c.charCodeAt(0) <= 159),
+    ),
+  );
+}
+export function projectDirectory(
+  project: string,
+  path: unknown,
+): path is string {
+  const root = "/projects/" + project + "/files";
+  return (
+    typeof path === "string" &&
+    (path === root ||
+      (path.startsWith(root + "/") &&
+        path
+          .slice(root.length + 1)
+          .split("/")
+          .every(
+            (part) =>
+              part.startsWith("dir:") && validDirectoryName(part.slice(4)),
+          ))) &&
+    new TextEncoder().encode(path).length <= 1000
+  );
+}

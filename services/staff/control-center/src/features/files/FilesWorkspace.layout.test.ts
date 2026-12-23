@@ -47,10 +47,11 @@ describe("FilesWorkspace contract", () => {
     expect(source).toContain("useCursorInfiniteScroll");
   });
 
-  it("не резервирует пустую высоту при коротком списке", () => {
+  it("оставляет высоту таблицы и панели доступной области окна", () => {
     expect(source).not.toContain("min-height: 640px");
     expect(source).not.toContain("min-height: 540px");
-    expect(source).toContain("max-height: 68vh");
+    expect(source).not.toContain("max-height: 68vh");
+    expect(source).toContain("visibleFolders");
   });
 
   it("использует один toolbar для раздела, типа, состояния и источника", () => {

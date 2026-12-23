@@ -172,19 +172,26 @@ class BackupTest(unittest.TestCase):
         with patch.object(rehearsal, 'docker', return_value=proof(new)) as query:
             self.assertEqual(rehearsal.trial(query), str(new))
             query.assert_called_once()
+        def migrated(version):
+            return proof(version, catalogSHA256=rehearsal.MIGRATED[version])
+
+        with self.assertRaises(wizard.Rejected):
+            rehearsal.check(migrated(new))
+        with self.assertRaises(wizard.Rejected):
+            rehearsal.check(proof(new), migrated=True)
         counts = b'1|2|3\n'
         for i in range(len(versions) - 1):
             sequence = versions[i:]
             start = sequence[0]
             answers = [proof(start), counts]
             for target in sequence[1:]:
-                answers.extend([b'', proof(target), counts])
+                answers.extend([b'', migrated(target), counts])
             with patch.object(rehearsal, 'docker', side_effect=answers) as query:
                 self.assertEqual(rehearsal.trial(query), ' → '.join(map(str, sequence)))
         with self.assertRaises(wizard.Rejected):
             rehearsal.check(proof(private, catalogSHA256='08bffdf824b061874208c1bf40f67b65c79b097eb3ba4bc1482515fa43f2fbf0'))
         with patch.object(
-            rehearsal, 'docker', side_effect=[proof(predecessor), b'1|2|3\n', b'', proof(new), b'1|2|4\n']
+            rehearsal, 'docker', side_effect=[proof(predecessor), b'1|2|3\n', b'', migrated(new), b'1|2|4\n']
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)
