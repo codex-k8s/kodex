@@ -296,7 +296,7 @@ elif script not in {
             'QUEUE_FIXTURE_STATE': str(directory / 'prepared-release-serving'),
         }
 
-        def invoke(action='upgrade', *, fail_check=0, recover=False, extra=(), wizard_readback=False):
+        def invoke(action='upgrade', *, fail_check=0, recover=False, extra=(), wizard_readback=False, wizard_upgrade=False):
             arguments = [
                 'bash', str(installer / 'portable-release.sh'), '--mode', action,
                 '--render-sha256', render_sha,
@@ -314,6 +314,17 @@ elif script not in {
                 ]
                 if action == 'upgrade':
                     arguments += ['--preimage-directory', str(preimage)]
+            if wizard_upgrade:
+                import portable_wizard as wizard
+                config = dict(context="synthetic-context", render=str(render),
+                              render_sha256=render_sha, kubeconfig=str(kubeconfig))
+                target = dict(clusterUID=SCOPE["cluster_uid"], namespaceUID=SCOPE["namespace_uid"])
+                command = wizard.installation_command(
+                    config, "queue-upgrade", directory, target=target,
+                    completion=(prior, completion.digest(prior.read_bytes())),
+                    queue=(source_receipt, completion.digest(source_receipt.read_bytes())))
+                self.assertEqual(command[1:4], ["--portable-release", "--mode", "upgrade"])
+                arguments = ["bash", str(installer / "portable-release.sh"), *command[2:]]
             if wizard_readback:
                 import portable_wizard as wizard
                 config = dict(context="synthetic-context", render=str(preimage / "candidate-render.yaml"),
@@ -379,6 +390,17 @@ elif script not in {
                 self.assertNotIn('PARKED_QUEUE_VERIFIED', result.stdout)
                 self.assertEqual('deploy:prepare-preflight' in log, check == 5)
                 self.assertEqual((preimage / 'upgrade-started.sha256').is_file(), check == 5)
+
+    def test_graphical_upgrade_uses_same_readbacks_and_preimage_as_cli(self):
+        for check in (0, 2, 5):
+            outcomes = []
+            for graphical in (False, True):
+                with self.subTest(check=check, graphical=graphical), tempfile.TemporaryDirectory() as temporary:
+                    invoke, preimage, _ = self.installer_fixture(Path(temporary))
+                    result, log = invoke(fail_check=check, wizard_upgrade=graphical)
+                    self.assertEqual(result.returncode, 1 if check else 0, result.stderr)
+                    outcomes.append((log, result.stdout, (preimage / "upgrade-started.sha256").exists()))
+            self.assertEqual(outcomes[0], outcomes[1])
 
     def test_graphical_readback_checks_queue_before_and_after_without_reapplying(self):
         for interruption, code in (("after-upgrade", 0), ("before-upgrade", 76)):

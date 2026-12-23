@@ -9,6 +9,7 @@ import threading
 import time
 
 import portable_wizard as wizard
+import portable_queue_upgrade as queue_upgrade
 import provider_catalog_service as routes
 import portable_availability as availability
 import portable_backup as backup
@@ -29,7 +30,11 @@ class Review:
     readback_only: bool = False
     workload: dict | None = dataclass_field(default=None, hash=False)
 
+    upgrade: queue_upgrade.Approval | None = None
+
     def details(self):
+        if self.upgrade:
+            return self.summary.replace("Кластер  выполните проверку установки\n", "") + "\n" + self.upgrade.summary()
         if self.readback_only:
             return self.summary.rsplit("\n", 1)[0] + "\nЗапуск служб уже начат. Нажмите «Сверить состояние» для проверки целевого манифеста."
         if not self.workload:
@@ -57,6 +62,8 @@ ACTIONS = {
     "resume-plan": "Проверить продолжение",
     "resume": "Продолжить установку",
     "upgrade-readback": "Сверить обновление…",
+    "queue-plan": "Проверить очередь…",
+    "queue-upgrade": "Обновить без миграций…",
 }
 RESUME_STAGES = {
     "published": "Первая политика уже опубликована",
@@ -125,24 +132,34 @@ def execute(action, fields, approved=None, storage_class=None):
         checked = state / "preflight.json"
         if saved.exists():
             wizard.require(wizard.read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
-        if action == "upgrade-readback":
+        if action in {"upgrade-readback", "queue-plan", "queue-upgrade"}:
             wizard.require(isinstance(approved, Review) and not approved.receipt
                            and not approved.readback_only, "UPGRADE_READBACK_INPUT")
             render = wizard.path_of(config["render"])
-            wizard.require(render.name == "candidate-render.yaml" and render.resolve() == render
+            wizard.require((action != "upgrade-readback" or render.name == "candidate-render.yaml") and render.resolve() == render
                            and render.parent != state, "UPGRADE_READBACK_INPUT")
             wizard.private_directory(render.parent)
             wizard.require(wizard.checksum(wizard.read_file(render, wizard.RENDER_SIZE_LIMIT, private=True))
                            == config["render_sha256"], "UPGRADE_READBACK_INPUT")
             expected = {key: fields.get(key, "") for key in ("clusterUID", "namespaceUID")}
+            if action == "queue-upgrade":
+                wizard.require(approved.upgrade is not None, "UPGRADE_EVIDENCE_REQUIRED")
+                expected = dict(clusterUID=approved.upgrade.cluster, namespaceUID=approved.upgrade.namespace)
             wizard.require(all(wizard.UID.fullmatch(uid) for uid in expected.values()), "UPGRADE_READBACK_INPUT")
             plan = wizard.plan(config, state)
             if portable:
                 wizard.verify_portable_plan(portable, config, plan)
-            wizard.require(preview(state, config, plan) == approved, "PREFLIGHT_PLAN_MISMATCH")
+            wizard.require(preview(state, config, plan) == replace(approved, upgrade=None), "PREFLIGHT_PLAN_MISMATCH")
             target = wizard.target_state(config)
             wizard.require(target["hasInstallation"] and all(target[k] == v for k,v in expected.items()),
                            "READBACK_TARGET_MISMATCH")
+            if action == "queue-plan":
+                evidence = queue_upgrade.checked_queue(
+                    config, state, target, plan["schemaHeads"]["control-plane"], fields["maintenance_version"],
+                    wizard.path_of(fields["completion_path"]), fields["completion_digest"], capture=True)
+                return replace(approved, upgrade=evidence)
+            if action == "queue-upgrade":
+                return queue_upgrade.apply(config, state, target, plan["schemaHeads"]["control-plane"], approved.upgrade)
             return wizard.installer(config, action, state, target=target)
         if action == "plan":
             plan = wizard.plan(config, state)
@@ -468,8 +485,10 @@ def main():
             button.state(["disabled" if disabled else "!disabled"])
         for key, button in buttons.items():
             disabled = busy or (key not in {"plan", "preflight"} and not (reviewed and reviewed.receipt))
-            if key == "upgrade-readback":
+            if key in {"upgrade-readback", "queue-plan", "queue-upgrade"}:
                 disabled = busy or not reviewed or reviewed.receipt or reviewed.readback_only
+            if key == "queue-upgrade":
+                disabled = disabled or reviewed.upgrade is None
             if key in {"apply", "resume", "resume-plan"} and reviewed and reviewed.readback_only:
                 disabled = True
             if key in {"apply", "resume"} and any(values["resume_stage"].get() == RESUME_STAGES[stage]
@@ -631,7 +650,7 @@ def main():
         if action in ACTIONS and fields["portable"] and fields["config"]:
             status.set("Выберите один профиль установки.")
             return
-        if action == "upgrade-readback":
+        if action in {"upgrade-readback", "queue-plan"}:
             if not reviewed or reviewed.receipt or reviewed.readback_only:
                 return
             for key, title in (("clusterUID", "кластера (kube-system)"), ("namespaceUID", "пространства kodex-system")):
@@ -642,9 +661,35 @@ def main():
                 if not wizard.UID.fullmatch(fields[key]):
                     status.set("Проверьте UID в исходном плане обновления.")
                     return
-            if not messagebox.askokcancel(ACTIONS[action],
+            if action == "queue-plan":
+                version = simpledialog.askinteger(ACTIONS[action], "Версия включённого обслуживания в Control Center",
+                                                  minvalue=1, maxvalue=2**53-1, parent=root)
+                if version is None:
+                    return
+                path = filedialog.askopenfilename(title="Выберите квитанцию обновления без смены схемы")
+                if not path:
+                    return
+                digest = simpledialog.askstring(ACTIONS[action], "SHA-256 квитанции из плана обновления", parent=root)
+                if digest is None:
+                    return
+                if not wizard.HEX.fullmatch(digest.strip()):
+                    status.set("Проверьте SHA-256 квитанции обновления.")
+                    return
+                fields.update(maintenance_version=version, completion_path=path, completion_digest=digest.strip())
+                if not messagebox.askokcancel(ACTIONS[action],
+                        f"Будет сохранена квитанция очереди в новом подкаталоге queue-upgrade. "
+                        f"Службы не изменятся.\n{reviewed.details()}\nКластер  {fields['clusterUID']}"
+                        f"\nkodex-system  {fields['namespaceUID']}\nОбслуживание  версия {version}", default="cancel"):
+                    return
+            elif not messagebox.askokcancel(ACTIONS[action],
                     f"Только проверка служб и очереди. Обновление не повторится.\n{reviewed.details()}"
                     f"\nКластер  {fields['clusterUID']}\nkodex-system  {fields['namespaceUID']}", default="cancel"):
+                return
+        if action == "queue-upgrade":
+            if not reviewed or not reviewed.upgrade or not messagebox.askokcancel(ACTIONS[action],
+                    "Будут обновлены службы. Возможен перерыв доступа. Обслуживание останется включённым. "
+                    "Подтверждаю наличие свежей отдельной резервной копии и сверку исходной и целевой версий."
+                    + "\n" + reviewed.details(), default="cancel"):
                 return
         selected = storage.get()
         detail = RESUME_STAGES[fields["resume_stage"]] if action == "resume" else selected
@@ -705,6 +750,10 @@ def main():
                     "ROUTE_TARGET_UNAVAILABLE": "Проверьте чистоту Git, версию схемы, права и параметры поэтапного обновления.",
                     "ROUTE_SERVICE_START_UNKNOWN": "Не удалось подтвердить запуск. Проверьте состояние обработчика.",
                     "ROUTE_SERVICE_STOP_UNKNOWN": "Не удалось подтвердить остановку. Проверьте состояние обработчика.",
+                    "UPGRADE_EVIDENCE_REQUIRED": "Проверьте квитанцию обновления без смены схемы, её SHA-256 и обе UID.",
+                    "UPGRADE_QUEUE_CHANGED": "Сверьте версию обслуживания и очередь. Дождитесь завершения работ и решений.",
+                    "UPGRADE_ATTEMPT_EXISTS": "Найдена прошлая попытка. Сначала сверьте её результат. Не повторяйте применение.",
+                    "QUEUE_UPGRADE_FAILED": "Обновление не подтверждено. Оставьте обслуживание включённым. Сверьте журнал и попытку в queue-upgrade/preimage.",
                     "UPGRADE_READBACK_INPUT": "Рассчитайте план по candidate-render.yaml из защищённой папки попытки. Для журнала выберите отдельный каталог.",
                     "UPGRADE_READBACK_FAILED": "Состояние служб или очереди не подтверждено. Оставьте обслуживание включённым и сверьте журнал.",
                     "READBACK_TARGET_MISMATCH": "Установка не совпала с исходным планом. Проверьте контекст и обе UID.",
@@ -784,7 +833,10 @@ def main():
                 status.set((routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS)[action]+" · "+str(value))
                 toggle()
                 return
-            if ok and action == "upgrade-readback":
+            if ok and action in {"upgrade-readback", "queue-upgrade"}:
+                if action == "queue-upgrade":
+                    reviewed = None
+                    summary.set("Подтверждение сохранено в queue-upgrade/verified.json.")
                 status.set(f"Службы и очередь проверены. Ожидающих работ верхнего уровня — {value['parkedRoots']}. Обслуживание остаётся включённым.")
                 toggle()
                 return
@@ -795,6 +847,10 @@ def main():
                 summary.set(value.details())
                 storage.set(value.classes[0] if len(value.classes) == 1 else "")
                 storage.configure(values=value.classes)
+                if value.upgrade:
+                    status.set("Очередь проверена. Сверьте план. Службы ещё не изменены.")
+                    toggle()
+                    return
                 if value.workload:
                     value = wizard.WORKLOAD_RESUME_READY
             elif reviewed and reviewed.workload and value in {"READ_BACK", "ORIGINAL_READ_BACK", "RESUMED_AND_READ_BACK"}:

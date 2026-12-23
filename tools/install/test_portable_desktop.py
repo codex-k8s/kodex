@@ -60,6 +60,56 @@ class DesktopTest(unittest.TestCase):
                 desktop.execute("upgrade-readback", fields, review)
             run.assert_called_once()
 
+    def test_queue_upgrade_binds_approval_to_observation_and_never_retries(self):
+        from contextlib import nullcontext
+        from test_installation_parked_queue import SCOPE, SCHEMA_HEAD, INITIAL_ROW
+        from portable_queue_upgrade import completion, parked
+        inputs = self.state / "evidence"
+        inputs.mkdir(mode=0o700)
+        render = inputs / "render.yaml"
+        render.touch(mode=0o600)
+        digest = wizard.checksum(b"")
+        fields = self.fields | dict(render=str(render), render_sha256=digest, clusterUID=SCOPE["cluster_uid"],
+                                    namespaceUID=SCOPE["namespace_uid"], maintenance_version=6,
+                                    completion_path=str(inputs / "receipt.json"), completion_digest="e"*64)
+        candidate = self.candidate | dict(schemaHeads={"control-plane": SCHEMA_HEAD}, renderSHA256=digest)
+        target = dict(hasInstallation=True, clusterUID=fields["clusterUID"], namespaceUID=fields["namespaceUID"],
+                      kubeconfigSHA256="d"*64)
+        proof = SCOPE | dict(origin="SAME_SCHEMA_IMAGE_UPGRADE", evidence={"prepared_render_sha256": digest})
+        snapshot = SCOPE | dict(observation=INITIAL_ROW, schema=parked.SCHEMA, context="fixture", queueSQLSHA256="b"*64)
+        with patch.object(wizard, "plan", return_value=candidate), patch.object(
+                wizard, "target_state", return_value=target), patch.object(
+                wizard, "sealed_connection", side_effect=lambda config: nullcontext((config, {"kubeconfigSHA256":"d"*64}))), patch.object(
+                completion, "load", return_value=proof), patch.object(parked, "State"), patch.object(
+                parked, "observe", side_effect=lambda *_: snapshot.copy()), patch.object(
+                wizard, "installer", side_effect=wizard.Rejected("QUEUE_UPGRADE_FAILED")) as run:
+            review = desktop.execute("plan", fields)
+            with self.assertRaises(wizard.Rejected):
+                desktop.execute("queue-upgrade", fields, review)
+            for changed in (dict(origin="FORWARD_MIGRATION_UPGRADE"), dict(namespace_uid=fields["clusterUID"]),
+                            dict(evidence={"prepared_render_sha256": "a"*64})):
+                with self.subTest(changed=changed), patch.object(completion, "load", return_value=proof | changed), \
+                        self.assertRaisesRegex(wizard.Rejected, "UPGRADE_EVIDENCE_REQUIRED"):
+                    desktop.execute("queue-plan", fields, review)
+            prepared = desktop.execute("queue-plan", fields, review)
+            self.assertIn("Ожидающих работ  1", prepared.details())
+            self.assertEqual(prepared.upgrade.queue_digest, wizard.checksum(prepared.upgrade.queue.read_bytes()))
+            with self.assertRaisesRegex(wizard.Rejected, "UPGRADE_ATTEMPT_EXISTS"):
+                desktop.execute("queue-plan", fields, review)
+            snapshot["observation"] = INITIAL_ROW | {"parkedRoots": 2}
+            with self.assertRaisesRegex(wizard.Rejected, "UPGRADE_QUEUE_CHANGED"):
+                desktop.execute("queue-upgrade", fields, prepared)
+            run.assert_not_called()
+            snapshot["observation"] = INITIAL_ROW
+            with self.assertRaisesRegex(wizard.Rejected, "QUEUE_UPGRADE_FAILED"):
+                desktop.execute("queue-upgrade", fields, prepared)
+            attempt = self.state / "queue-upgrade"
+            self.assertTrue((attempt / "intent.json").is_file())
+            self.assertFalse((attempt / "verified.json").exists())
+            with self.assertRaisesRegex(wizard.Rejected, "UPGRADE_ATTEMPT_EXISTS"):
+                desktop.execute("queue-upgrade", fields, prepared)
+            run.assert_called_once()
+
     def test_upgrade_requires_positive_final_queue_proof(self):
         import json
         import sys
@@ -226,6 +276,48 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
         with patch.object(tk.Tk, '__init__', hidden), patch.object(
                 tk.Tk, 'mainloop', lambda root: loop(root, children, ttk, filedialog, messagebox)):
             desktop.main()
+
+    def test_hidden_upgrade_requires_fresh_plan_and_default_cancel(self):
+        import time
+        from tkinter import simpledialog
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            root.update()
+            controls = {item.cget("text"): item for item in children(root) if isinstance(item, ttk.Button)}
+            plan, check, apply = [controls[desktop.ACTIONS[k]] for k in ("plan", "queue-plan", "queue-upgrade")]
+            self.assertIn("disabled", apply.state())
+
+            def click(button):
+                button.invoke()
+                deadline = time.monotonic() + 4
+                while "disabled" in plan.state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertNotIn("disabled", plan.state())
+
+            review = desktop.Review(Path("/private"), "", "", "Контекст  fixture", ())
+            ids = ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"]
+            proof = desktop.queue_upgrade.Approval(*ids, 6, Path("/private/proof"), "a"*64, Path("/private/queue"),
+                                                   "b"*64, 2, (), "c"*64)
+            prepared = desktop.replace(review, upgrade=proof)
+            with patch.object(desktop, "execute", side_effect=[review, prepared, {"parkedRoots": 2}]) as execute, \
+                    patch.object(simpledialog, "askstring", side_effect=[*ids, proof.digest]), \
+                    patch.object(simpledialog, "askinteger", return_value=6), \
+                    patch.object(filedialog, "askopenfilename", return_value=str(proof.receipt)), \
+                    patch.object(messagebox, "askokcancel", side_effect=[True, False, True]) as confirm:
+                click(plan)
+                self.assertIn("disabled", apply.state())
+                click(check)
+                self.assertNotIn("disabled", apply.state())
+                click(apply)
+                self.assertEqual(execute.call_count, 2)
+                self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                self.assertIn(proof.queue_digest, confirm.call_args.args[1])
+                click(apply)
+                self.assertEqual(execute.call_args.args[0], "queue-upgrade")
+                self.assertEqual(execute.call_args.args[2], prepared)
+                self.assertIn("disabled", apply.state())
+        self.run_hidden(loop)
 
     def test_hidden_upgrade_readback_waits_for_plan_and_exact_confirmation(self):
         import time

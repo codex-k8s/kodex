@@ -265,14 +265,23 @@ class WorkloadInputs:
     inventory_sha256: str | None = None
 
 
-def installation_command(config, mode, state, *, target, completion=None, workload=None):
+def installation_command(config, mode, state, *, target, completion=None, workload=None, queue=None):
     native_mode = "resume-authority-published" if mode in RESUME_MODES else mode
     if mode in INITIAL_RESUME_MODES:
         native_mode = "resume-authority-bootstrap"
     if mode in WORKLOAD_RESUME_MODES:
         native_mode = "resume-workloads"
+    if mode == "queue-upgrade":
+        native_mode = "upgrade"
     cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", native_mode,
            "--render", config["render"], "--render-sha256", config["render_sha256"]]
+    require((mode == "queue-upgrade") == (queue is not None), "UPGRADE_EVIDENCE_REQUIRED")
+    if mode == "queue-upgrade":
+        require(completion is not None and workload is None and UID.fullmatch(target["clusterUID"]) and
+                UID.fullmatch(target["namespaceUID"]) and HEX.fullmatch(queue[1]) and HEX.fullmatch(completion[1]),
+                "UPGRADE_EVIDENCE_REQUIRED")
+        cmd += ["--preimage-directory", str(state / "preimage"), "--allow-reconciled-bootstrap-completion",
+                "--parked-queue-receipt", str(queue[0]), "--parked-queue-sha256", queue[1]]
     if mode == "upgrade-readback":
         # Для потерянного ответа разрешена только сверка сохранённой попытки.
         # Квитанции и их отпечатки проверяет тот же установщик, что и в CLI.
@@ -323,8 +332,8 @@ def installation_command(config, mode, state, *, target, completion=None, worklo
     return cmd
 
 
-def invoke_installer(config, mode, state, *, target, completion=None, workload=None):
-    cmd = installation_command(config, mode, state, target=target, completion=completion, workload=workload)
+def invoke_installer(config, mode, state, *, target, completion=None, workload=None, queue=None):
+    cmd = installation_command(config, mode, state, target=target, completion=completion, workload=workload, queue=queue)
     variables = os.environ | {environment: config.get(name, "") for name, (_, environment) in TLS_IPS.items()}
     with tempfile.NamedTemporaryFile(prefix=mode + "-", suffix=".log", dir=state, delete=False) as log:
         print(f"{mode} → {log.name}", file=sys.stderr, flush=True)
@@ -355,7 +364,7 @@ def invoke_installer(config, mode, state, *, target, completion=None, workload=N
                     break
         require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
-        if mode == "upgrade-readback":
+        if mode in {"upgrade-readback", "queue-upgrade"}:
             last = b""
             for line in log:
                 if line.strip():
@@ -385,12 +394,14 @@ def invoke_installer(config, mode, state, *, target, completion=None, workload=N
     return None
 
 
-def installer(config, mode, state, *, target=None, completion=None, workload=None):
+def installer(config, mode, state, *, target=None, completion=None, workload=None, queue=None):
     if mode == "plan":
         return invoke_installer(config, mode, state, target=target)
     with sealed_connection(config) as (pinned, fingerprints):
         require(all(target[name] == value for name, value in fingerprints.items()), "CONNECTION_MATERIAL_CHANGED")
         options = {"workload": workload} if workload is not None else {}
+        if queue is not None:
+            options["queue"] = queue
         return invoke_installer(pinned, mode, state, target=target, completion=completion, **options)
 
 

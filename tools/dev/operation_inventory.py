@@ -125,10 +125,10 @@ PROFILES.update({
         "Часть. Исходный манифест или одно исправление маршрутов Kubernetes API либо группы egress-gateway. Проверка --resume-check-only, привязка --expected-resume-inventory-sha256, подтверждение и однократное применение. Сочетания исправлений, смена образов, наблюдаемости, BuildKit, ClamAV и песочницы доступны через CLI",
         "test_portable_desktop.py, test_portable_wizard.py, test_upgrade_delivery.py, test_authority_registry.py, test_kubernetes_api_profile.py"),
     "обновление установки": ("Обновить установку и сверить состояние после прерывания",
-        "Оператор цели, kubeconfig, обе UID, исходный SHA-256 рендера и сохранённая попытка",
-        "Мастер → Установка → Рассчитать план → Сверить обновление…",
+        "Оператор цели, kubeconfig, обе UID, SHA-256 рендера, версия обслуживания и квитанция обновления",
+        "Мастер → Установка → Рассчитать план → Проверить очередь… → Обновить без миграций… либо Сверить обновление…",
         "portable-release.sh → deploy-platform.sh → bootstrap_upgrade.py и installation_parked_queue.py",
-        "После прерывания обновления с сохранённой очередью проверяются службы и очередь. Применение и миграции остаются в CLI",
+        "Часть. Мастер применяет подготовленное обновление одной схемы с проверкой очереди и сверяет прерванную попытку. Подготовка квитанции обновления и миграции остаются в CLI",
         "test_bootstrap_upgrade.py, test_installation_parked_queue.py, test_portable_desktop.py"),
     "проверка выпуска в браузере": ("Проверить файлы официального релиза, Ed25519, тег, коммит, образы, хеши и совместимость со снимком установки",
         "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
@@ -152,7 +152,7 @@ PROFILES.update({
         "organization.manage для всей организации. Запись на узле требует прав оператора, доверенного ключа и приватного каталога",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сверить квитанцию подготовки. Мастер → Выпуск → Подготовить обновление",
         "check-update.mjs stage → stage-receipt.json → verify-stage --output-lock. В браузере ReleaseUpdatePanelComparison и ReleaseUpdatePanelHandoff",
-        "Часть. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Автовыбор старшего тега и применение остаются в CLI",
+        "Часть. Мастер для точного тега выполняет record, stage и verify-stage. Веб сверяет квитанцию, независимые хеши и файл для рендера. Автовыбор старшего тега и подготовка рендера остаются в CLI",
         "test_portable_release_acquisition.py, test_portable_desktop.py, release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
@@ -714,6 +714,7 @@ def registered_paths():
         "копия базы": "maintenance_backup.py maintenance_backup_queue.py portable_backup.py portable_rehearsal.py",
         "маршруты": "provider_catalog_online.py provider_route_review.py",
         "мастер": "portable_desktop.py portable_wizard.py",
+        "обновление установки": "portable_queue_upgrade.py",
         "материалы": (
             "egress_bootstrap_projection.py egress_secret_access.py email_projection.py generate-material.sh "
             "materialize-secrets.sh reconcile-pull-docker-config.sh"
@@ -1362,7 +1363,7 @@ def report():
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
-        "Мастер готовит комплект для точного тега при совпадении схем. Для обновления с сохранённой очередью мастер [проверяет прерванную попытку](image-only-upgrade-2067.md). Применение через `upgrade` остаётся в CLI. "
+        "Мастер готовит комплект для точного тега при совпадении схем. Мастер [обновляет службы с сохранённой очередью и сверяет прерванную попытку](image-only-upgrade-2067.md). Подготовка рендера и квитанции обновления остаётся в CLI. "
         "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
         "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "
