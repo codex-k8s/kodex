@@ -56,6 +56,7 @@ ACTIONS = {
     "apply": "Установить",
     "resume-plan": "Проверить продолжение",
     "resume": "Продолжить установку",
+    "upgrade-readback": "Сверить обновление…",
 }
 RESUME_STAGES = {
     "published": "Первая политика уже опубликована",
@@ -124,6 +125,25 @@ def execute(action, fields, approved=None, storage_class=None):
         checked = state / "preflight.json"
         if saved.exists():
             wizard.require(wizard.read_json(saved) == config, "WORK_DIRECTORY_PROFILE_CHANGED")
+        if action == "upgrade-readback":
+            wizard.require(isinstance(approved, Review) and not approved.receipt
+                           and not approved.readback_only, "UPGRADE_READBACK_INPUT")
+            render = wizard.path_of(config["render"])
+            wizard.require(render.name == "candidate-render.yaml" and render.resolve() == render
+                           and render.parent != state, "UPGRADE_READBACK_INPUT")
+            wizard.private_directory(render.parent)
+            wizard.require(wizard.checksum(wizard.read_file(render, wizard.RENDER_SIZE_LIMIT, private=True))
+                           == config["render_sha256"], "UPGRADE_READBACK_INPUT")
+            expected = {key: fields.get(key, "") for key in ("clusterUID", "namespaceUID")}
+            wizard.require(all(wizard.UID.fullmatch(uid) for uid in expected.values()), "UPGRADE_READBACK_INPUT")
+            plan = wizard.plan(config, state)
+            if portable:
+                wizard.verify_portable_plan(portable, config, plan)
+            wizard.require(preview(state, config, plan) == approved, "PREFLIGHT_PLAN_MISMATCH")
+            target = wizard.target_state(config)
+            wizard.require(target["hasInstallation"] and all(target[k] == v for k,v in expected.items()),
+                           "READBACK_TARGET_MISMATCH")
+            return wizard.installer(config, action, state, target=target)
         if action == "plan":
             plan = wizard.plan(config, state)
             if portable:
@@ -177,7 +197,7 @@ def execute(action, fields, approved=None, storage_class=None):
 
 def main():
     import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
 
     os.umask(0o077)
     root = tk.Tk()
@@ -448,6 +468,8 @@ def main():
             button.state(["disabled" if disabled else "!disabled"])
         for key, button in buttons.items():
             disabled = busy or (key not in {"plan", "preflight"} and not (reviewed and reviewed.receipt))
+            if key == "upgrade-readback":
+                disabled = busy or not reviewed or reviewed.receipt or reviewed.readback_only
             if key in {"apply", "resume", "resume-plan"} and reviewed and reviewed.readback_only:
                 disabled = True
             if key in {"apply", "resume"} and any(values["resume_stage"].get() == RESUME_STAGES[stage]
@@ -609,6 +631,21 @@ def main():
         if action in ACTIONS and fields["portable"] and fields["config"]:
             status.set("Выберите один профиль установки.")
             return
+        if action == "upgrade-readback":
+            if not reviewed or reviewed.receipt or reviewed.readback_only:
+                return
+            for key, title in (("clusterUID", "кластера (kube-system)"), ("namespaceUID", "пространства kodex-system")):
+                uid = simpledialog.askstring(ACTIONS[action], f"UID {title} из исходного плана", parent=root)
+                if uid is None:
+                    return
+                fields[key] = uid.strip()
+                if not wizard.UID.fullmatch(fields[key]):
+                    status.set("Проверьте UID в исходном плане обновления.")
+                    return
+            if not messagebox.askokcancel(ACTIONS[action],
+                    f"Только проверка служб и очереди. Обновление не повторится.\n{reviewed.details()}"
+                    f"\nКластер  {fields['clusterUID']}\nkodex-system  {fields['namespaceUID']}", default="cancel"):
+                return
         selected = storage.get()
         detail = RESUME_STAGES[fields["resume_stage"]] if action == "resume" else selected
         if action == "resume" and fields["resume_stage"] in wizard.WORKLOAD_PROFILES:
@@ -668,6 +705,9 @@ def main():
                     "ROUTE_TARGET_UNAVAILABLE": "Проверьте чистоту Git, версию схемы, права и параметры поэтапного обновления.",
                     "ROUTE_SERVICE_START_UNKNOWN": "Не удалось подтвердить запуск. Проверьте состояние обработчика.",
                     "ROUTE_SERVICE_STOP_UNKNOWN": "Не удалось подтвердить остановку. Проверьте состояние обработчика.",
+                    "UPGRADE_READBACK_INPUT": "Рассчитайте план по candidate-render.yaml из защищённой папки попытки. Для журнала выберите отдельный каталог.",
+                    "UPGRADE_READBACK_FAILED": "Состояние служб или очереди не подтверждено. Оставьте обслуживание включённым и сверьте журнал.",
+                    "READBACK_TARGET_MISMATCH": "Установка не совпала с исходным планом. Проверьте контекст и обе UID.",
                     "STORAGE_PROBE_FAILED": "Запись или чтение тома не подтверждены. Проверьте журнал пробы.",
                     "PRIVATE_WORK_DIRECTORY_REQUIRED": "Выберите свой каталог с правами 0700.",
                     "ABSOLUTE_PATH_REQUIRED": "Укажите абсолютные пути в обязательных полях.",
@@ -742,6 +782,10 @@ def main():
                 return
             if action in routes.ACTIONS or action in copies_service.ACTIONS or action in copies_service.READINESS:
                 status.set((routes.ACTIONS|copies_service.READINESS|copies_service.ACTIONS)[action]+" · "+str(value))
+                toggle()
+                return
+            if ok and action == "upgrade-readback":
+                status.set(f"Службы и очередь проверены. Ожидающих работ верхнего уровня — {value['parkedRoots']}. Обслуживание остаётся включённым.")
                 toggle()
                 return
             if not ok:

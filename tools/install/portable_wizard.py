@@ -273,6 +273,17 @@ def installation_command(config, mode, state, *, target, completion=None, worklo
         native_mode = "resume-workloads"
     cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", native_mode,
            "--render", config["render"], "--render-sha256", config["render_sha256"]]
+    if mode == "upgrade-readback":
+        # Для потерянного ответа разрешена только сверка сохранённой попытки.
+        # Квитанции и их отпечатки проверяет тот же установщик, что и в CLI.
+        render = path_of(config["render"])
+        require(render.name == "candidate-render.yaml" and render.resolve() == render and
+                UID.fullmatch(target["clusterUID"]) and UID.fullmatch(target["namespaceUID"]) and
+                completion is None and workload is None, "UPGRADE_READBACK_INPUT")
+        private_directory(render.parent)
+        cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", "readback",
+               "--readback-upgrade-from", str(render.parent), "--render-sha256", config["render_sha256"],
+               "--expected-installation-namespace", target["namespaceUID"]]
     if mode != "plan":
         cmd += ["--kubeconfig", config["kubeconfig"], "--context", config["context"],
                 "--expected-cluster-uid", target["clusterUID"]]
@@ -344,6 +355,19 @@ def invoke_installer(config, mode, state, *, target, completion=None, workload=N
                     break
         require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
+        if mode == "upgrade-readback":
+            last = b""
+            for line in log:
+                if line.strip():
+                    last = line
+            try:
+                proof = json.loads(last, object_pairs_hook=unique_fields)
+                require(isinstance(proof, dict) and proof.get("status") == "PARKED_QUEUE_VERIFIED"
+                        and type(proof.get("parkedRoots")) is int and proof["parkedRoots"] >= 0,
+                        "UPGRADE_READBACK_FAILED")
+            except (ValueError, UnicodeError):
+                raise Rejected("UPGRADE_READBACK_FAILED") from None
+            return proof
         keywords = {"plan": "PLANNED", "preflight": "PREFLIGHT_PASSED",
                     "preflight-install": "PREFLIGHT_PASSED", "resume-plan": RESUME_READY,
                     "initial-resume-plan": INITIAL_RESUME_READY, "workload-resume-plan": WORKLOAD_RESUME_READY}

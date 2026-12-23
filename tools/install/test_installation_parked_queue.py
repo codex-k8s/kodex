@@ -296,7 +296,7 @@ elif script not in {
             'QUEUE_FIXTURE_STATE': str(directory / 'prepared-release-serving'),
         }
 
-        def invoke(action='upgrade', *, fail_check=0, recover=False, extra=()):
+        def invoke(action='upgrade', *, fail_check=0, recover=False, extra=(), wizard_readback=False):
             arguments = [
                 'bash', str(installer / 'portable-release.sh'), '--mode', action,
                 '--render-sha256', render_sha,
@@ -314,6 +314,14 @@ elif script not in {
                 ]
                 if action == 'upgrade':
                     arguments += ['--preimage-directory', str(preimage)]
+            if wizard_readback:
+                import portable_wizard as wizard
+                config = dict(context="synthetic-context", render=str(preimage / "candidate-render.yaml"),
+                              render_sha256=render_sha, kubeconfig=str(kubeconfig))
+                target = dict(clusterUID=SCOPE["cluster_uid"], namespaceUID=SCOPE["namespace_uid"])
+                command = wizard.installation_command(config, "upgrade-readback", directory, target=target)
+                self.assertEqual(command[1:4], ["--portable-release", "--mode", "readback"])
+                arguments = ["bash", str(installer / "portable-release.sh"), *command[2:]]
             before = len(log.read_text().splitlines()) if log.exists() else 0
             result = subprocess.run(
                 [*arguments, *extra], env=environment | {'QUEUE_FIXTURE_FAIL_CHECK': str(fail_check)},
@@ -371,6 +379,18 @@ elif script not in {
                 self.assertNotIn('PARKED_QUEUE_VERIFIED', result.stdout)
                 self.assertEqual('deploy:prepare-preflight' in log, check == 5)
                 self.assertEqual((preimage / 'upgrade-started.sha256').is_file(), check == 5)
+
+    def test_graphical_readback_checks_queue_before_and_after_without_reapplying(self):
+        for interruption, code in (("after-upgrade", 0), ("before-upgrade", 76)):
+            with self.subTest(interruption=interruption), tempfile.TemporaryDirectory() as temporary:
+                invoke, _, _ = self.installer_fixture(Path(temporary), interruption=interruption)
+                self.assertEqual(invoke()[0].returncode, 75)
+                for _ in range(2):
+                    result, calls = invoke(wizard_readback=True)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual(calls, ["queue:verify", "deploy:readback"] + (
+                        ["queue:verify"] if code == 0 else []))
+                    self.assertEqual("PARKED_QUEUE_VERIFIED" in result.stdout, code == 0)
 
     def test_interrupted_upgrade_readback_reuses_saved_evidence_without_retry(self):
         for interruption, readback_code in (('before-upgrade', 76), ('after-upgrade', 0)):

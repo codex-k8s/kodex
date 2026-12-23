@@ -25,6 +25,54 @@ class DesktopTest(unittest.TestCase):
         render.start()
         self.addCleanup(render.stop)
 
+    def test_readback_of_interrupted_upgrade_pins_scope_and_never_reapplies(self):
+        attempt = self.state / "attempt"
+        attempt.mkdir(mode=0o700)
+        render = attempt / "candidate-render.yaml"
+        render.touch(mode=0o600)
+        render.write_bytes(b"fixture")
+        fields = self.fields | dict(render=str(render), render_sha256=wizard.checksum(b"fixture"),
+                                    clusterUID="11111111-1111-1111-1111-111111111111",
+                                    namespaceUID="22222222-2222-2222-2222-222222222222")
+        target = {key: fields[key] for key in ("clusterUID", "namespaceUID")}
+        target["hasInstallation"] = True
+        receipt = {"status": "PARKED_QUEUE_VERIFIED", "parkedRoots": 2}
+        with patch.object(wizard, "plan", return_value=self.candidate), patch.object(
+                wizard, "target_state", return_value=target), patch.object(wizard, "installer", return_value=receipt) as run:
+            review = desktop.execute("plan", fields)
+            with self.assertRaises(wizard.Rejected):
+                desktop.execute("upgrade-readback", fields)
+            for changed in (dict(clusterUID=""), dict(namespaceUID=fields["clusterUID"]), dict(render="/wrong")):
+                with self.assertRaises(wizard.Rejected):
+                    desktop.execute("upgrade-readback", fields | changed, review)
+            run.assert_not_called()
+            self.assertEqual(desktop.execute("upgrade-readback", fields, review), receipt)
+            args = wizard.installation_command(*run.call_args.args, **run.call_args.kwargs)
+            for key, value in (("--mode", "readback"), ("--readback-upgrade-from", str(attempt)),
+                               ("--expected-cluster-uid", fields["clusterUID"]),
+                               ("--expected-installation-namespace", fields["namespaceUID"]),
+                               ("--render-sha256", fields["render_sha256"])):
+                self.assertEqual(args[args.index(key)+1], value)
+            self.assertNotIn("--render", args)
+            self.assertNotIn("--preimage-directory", args)
+            render.write_bytes(b"changed")
+            with self.assertRaises(wizard.Rejected):
+                desktop.execute("upgrade-readback", fields, review)
+            run.assert_called_once()
+
+    def test_upgrade_requires_positive_final_queue_proof(self):
+        import json
+        import sys
+        for response, ok in ((None, False), (True, False), (-1, False), (0, True), (2, True)):
+            proof = json.dumps(dict(status="PARKED_QUEUE_VERIFIED", parkedRoots=response))
+            with patch.object(wizard, "installation_command", return_value=[sys.executable, "-c", f"print({proof!r})"]):
+                if ok:
+                    result = wizard.invoke_installer(self.config, "upgrade-readback", self.state, target={})
+                    self.assertEqual(result["parkedRoots"], response)
+                else:
+                    with self.assertRaisesRegex(wizard.Rejected, "UPGRADE_READBACK_FAILED"):
+                        wizard.invoke_installer(self.config, "upgrade-readback", self.state, target={})
+
     def test_apply_requires_original_preview_after_restart(self):
         with patch.object(wizard, "preflight", return_value=self.receipt) as prepare:
             review = desktop.execute("preflight", self.fields)
@@ -178,6 +226,43 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
         with patch.object(tk.Tk, '__init__', hidden), patch.object(
                 tk.Tk, 'mainloop', lambda root: loop(root, children, ttk, filedialog, messagebox)):
             desktop.main()
+
+    def test_hidden_upgrade_readback_waits_for_plan_and_exact_confirmation(self):
+        import time
+        from tkinter import simpledialog
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            root.update()
+            controls = {item.cget("text"): item for item in children(root) if isinstance(item, ttk.Button)}
+            plan = controls[desktop.ACTIONS["plan"]]
+            check = controls[desktop.ACTIONS["upgrade-readback"]]
+            self.assertIn("disabled", check.state())
+            def click(button):
+                button.invoke()
+                deadline = time.monotonic() + 4
+                while "disabled" in plan.state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertNotIn("disabled", plan.state())
+            review = desktop.Review(Path("/private"), "", "", "Контекст  fixture", ())
+            ids = ["11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"]
+            with patch.object(desktop, "execute", side_effect=[review, {"parkedRoots": 1}]) as execute, patch.object(
+                    simpledialog, "askstring", side_effect=[None, "invalid", *ids, *ids]), patch.object(
+                    messagebox, "askokcancel", side_effect=[False, True]) as confirm:
+                click(plan)
+                self.assertNotIn("disabled", check.state())
+                for _ in range(3):
+                    click(check)
+                    execute.assert_called_once()
+                self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                for uid in ids:
+                    self.assertIn(uid, confirm.call_args.args[1])
+                click(check)
+                self.assertEqual(execute.call_count, 2)
+                self.assertEqual(execute.call_args.args[0], "upgrade-readback")
+                self.assertEqual(execute.call_args.args[1]["namespaceUID"], ids[1])
+                self.assertEqual(root.state(), "withdrawn")
+        self.run_hidden(loop)
 
     def test_hidden_workload_resume_requires_preview_and_cancel_preserves_selection(self):
         import time

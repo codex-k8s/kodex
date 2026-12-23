@@ -124,9 +124,12 @@ PROFILES.update({
         "portable_wizard.resume_workloads → portable-release.sh --mode resume-workloads → authority_registry.py preflight-workloads → deploy-platform.sh",
         "Часть. Исходный манифест или одно исправление маршрутов Kubernetes API либо группы egress-gateway. Проверка --resume-check-only, привязка --expected-resume-inventory-sha256, подтверждение и однократное применение. Сочетания исправлений, смена образов, наблюдаемости, BuildKit, ClamAV и песочницы доступны через CLI",
         "test_portable_desktop.py, test_portable_wizard.py, test_upgrade_delivery.py, test_authority_registry.py, test_kubernetes_api_profile.py"),
-    "обновление установки": missing("Обновить существующую установку с проверкой завершения bootstrap и миграций",
-        "Оператор цели, kubeconfig, исходный и целевой выпуск, квитанция установки", "portable-release.sh → deploy-platform.sh → bootstrap_upgrade.py",
-        "сравнение версий и схемы, план с резервной копией, подтверждение, продолжение после сбоя и сверка", "test_bootstrap_upgrade.py"),
+    "обновление установки": ("Обновить установку и сверить состояние после прерывания",
+        "Оператор цели, kubeconfig, обе UID, исходный SHA-256 рендера и сохранённая попытка",
+        "Мастер → Установка → Рассчитать план → Сверить обновление…",
+        "portable-release.sh → deploy-platform.sh → bootstrap_upgrade.py и installation_parked_queue.py",
+        "После прерывания обновления с сохранённой очередью проверяются службы и очередь. Применение и миграции остаются в CLI",
+        "test_bootstrap_upgrade.py, test_installation_parked_queue.py, test_portable_desktop.py"),
     "проверка выпуска в браузере": ("Проверить файлы официального релиза, Ed25519, тег, коммит, образы, хеши и совместимость со снимком установки",
         "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить с релизом",
@@ -1323,7 +1326,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.2.4", "updated: 2026-12-23", "---",
+        "status: approved", "owner: developer", "version: 1.2.5", "updated: 2026-12-23", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) выполнена по исходникам "
         "ревизии `d7ff0f047f0ac65997343372a326b4edd2dda525`. Начальная точка сравнения "
@@ -1352,7 +1355,7 @@ def report():
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
-        "Мастер готовит комплект для точного тега при совпадении схем. Применение через `upgrade` остаётся в CLI. "
+        "Мастер готовит комплект для точного тега при совпадении схем. Для обновления с сохранённой очередью мастер [проверяет прерванную попытку](image-only-upgrade-2067.md). Применение через `upgrade` остаётся в CLI. "
         "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
         "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "
