@@ -67,6 +67,66 @@ const privateChatFixtureVersion int64 = 20261222000100
 //go:embed testdata/private_chat_catalog.json
 var privateChatCatalogPinJSON []byte
 
+// providerRouteDecisionFixtureVersion pins the first version that supports an installation review.
+// providerRouteDecisionFixtureVersion закрепляет первую версию с проверкой плана установки.
+const providerRouteDecisionFixtureVersion int64 = 20261222000200
+
+// providerRouteDecisionCatalogJSON records the empty installation and backup role catalogs.
+// providerRouteDecisionCatalogJSON хранит каталоги чистой установки и профиля резервного копирования.
+//
+//go:embed testdata/provider_route_decisions_catalog.json
+var providerRouteDecisionCatalogJSON []byte
+
+// runtimeFileRunTargetFixtureVersion pins the exact run visibility migration.
+// runtimeFileRunTargetFixtureVersion закрепляет миграцию проверки доступа к точному запуску.
+const runtimeFileRunTargetFixtureVersion int64 = 20261222000700
+
+// runtimeFileRunTargetCatalogJSON binds both schema profiles to the ordered migration history.
+// runtimeFileRunTargetCatalogJSON связывает оба профиля схемы с упорядоченной историей миграций.
+//
+//go:embed testdata/runtime_file_run_target_catalog.json
+var runtimeFileRunTargetCatalogJSON []byte
+
+// availabilityFixtureVersion pins the migration for confirming service readiness changes.
+// availabilityFixtureVersion закрепляет миграцию подтверждения плана готовности служб.
+const availabilityFixtureVersion int64 = 20261222000600
+
+// availabilityCatalogJSON records both qualified catalogs and the ordered migration history.
+// availabilityCatalogJSON хранит проверенные каталоги обоих профилей и историю миграций.
+//
+//go:embed testdata/installation_availability_catalog.json
+var availabilityCatalogJSON []byte
+
+// backupRehearsalFixtureVersion pins the migration for testing the last confirmed archive.
+// backupRehearsalFixtureVersion закрепляет миграцию проверки последней подтверждённой копии.
+const backupRehearsalFixtureVersion int64 = 20261222000500
+
+// backupRehearsalCatalogJSON records both qualified catalogs and the ordered migration history.
+// backupRehearsalCatalogJSON хранит проверенные каталоги обоих профилей и историю миграций.
+//
+//go:embed testdata/backup_rehearsal_catalog.json
+var backupRehearsalCatalogJSON []byte
+
+// skillFileVisibilityFixtureVersion pins the migration that bounds access checks to the referenced skill files.
+// skillFileVisibilityFixtureVersion закрепляет миграцию отбора адресованных файлов навыка перед проверкой прав.
+const skillFileVisibilityFixtureVersion int64 = 20261222000400
+
+// skillFileVisibilityCatalogJSON records both qualified catalogs and the ordered migration history.
+// skillFileVisibilityCatalogJSON хранит проверенные каталоги обоих профилей и историю миграций.
+//
+//go:embed testdata/skill_file_visibility_catalog.json
+var skillFileVisibilityCatalogJSON []byte
+
+// installationBackupFixtureVersion pins the first owner backup offer schema.
+// installationBackupFixtureVersion закрепляет первую схему предложений резервного копирования.
+const installationBackupFixtureVersion int64 = 20261222000300
+
+// installationBackupCatalogJSON includes the installer-only worker relations.
+// installationBackupCatalogJSON включает закрытые таблицы исполнителя установки.
+//
+//go:embed testdata/installation_backup_catalog.json
+var installationBackupCatalogJSON []byte
+
 // sessionDeliveryLimitsFixtureVersion requires one file limit for launches and streamed follow-ups.
 // sessionDeliveryLimitsFixtureVersion требует единый предел размера файла для запуска и потоковой досылки.
 const sessionDeliveryLimitsFixtureVersion int64 = 20261218000200
@@ -190,6 +250,18 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = resultPurgeCatalogPinJSON
 	case privateChatFixtureVersion:
 		raw = privateChatCatalogPinJSON
+	case runtimeFileRunTargetFixtureVersion:
+		raw = runtimeFileRunTargetCatalogJSON
+	case availabilityFixtureVersion:
+		raw = availabilityCatalogJSON
+	case backupRehearsalFixtureVersion:
+		raw = backupRehearsalCatalogJSON
+	case skillFileVisibilityFixtureVersion:
+		raw = skillFileVisibilityCatalogJSON
+	case installationBackupFixtureVersion:
+		raw = installationBackupCatalogJSON
+	case providerRouteDecisionFixtureVersion:
+		raw = providerRouteDecisionCatalogJSON
 	case sessionDeliveryLimitsFixtureVersion:
 		raw = sessionDeliveryLimitsCatalogPinJSON
 	case agentFileLimitsFixtureVersion:
@@ -220,7 +292,8 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == chatResumeFixtureVersion || version == chatPinsFixtureVersion || version == workMessageCancelFixtureVersion ||
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
-		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion
+		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
+		version == runtimeFileRunTargetFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

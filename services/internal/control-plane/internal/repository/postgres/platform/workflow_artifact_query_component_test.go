@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -61,14 +63,17 @@ func seedWorkflowArtifactBoundaryCatalog(t *testing.T, ctx context.Context, pool
 		key := fmt.Sprintf("query-noise-agent-%02d", index)
 		createLifecycleAgent(t, ctx, service, owner, projectRef, key, key)
 	}
+	var populated, empty string
 	for index := range 220 {
 		key := fmt.Sprintf("query-noise-%03d", index)
 		run := execute(command.LaunchRun, key, nil, command.LaunchRunInput{ProjectRef: projectRef,
 			Task: "Unrelated isolated catalog history.", Target: entity.RunTarget{Type: "AGENT", Ref: agentRef}}).Run
 		if index >= 32 {
+			empty = run.Ref
 			execute(command.CancelRun, key+"-cancel", &run.Version, command.RunCommandInput{RunRef: run.Ref, Reason: "Unrelated isolated catalog history."})
 			continue
 		}
+		populated = run.Ref
 		items := execute(command.ClaimExecution, key+"-claim", nil, command.LeaseInput{WorkloadInstance: "query-boundary-fixture", Limit: 1}).RuntimeItems
 		if len(items) != 1 || stringMap(items[0], "runRef") != run.Ref || stringMap(items[0], "agentRef") != agentRef {
 			t.Fatal("unrelated catalog fixture claimed a different execution")
@@ -113,6 +118,32 @@ func seedWorkflowArtifactBoundaryCatalog(t *testing.T, ctx context.Context, pool
 		t.Fatal("analyze exact isolated catalog")
 	}
 	t.Log("unrelated native catalog ready: runs=220 artifacts=320 agents=15")
+	recent, total, next, err := service.ListArtifacts(ctx, owner, query.Filter{ProjectRef: projectRef, Page: query.Page{Size: 20}})
+	if err != nil || len(recent) != 20 || total != 320 || next == "" {
+		t.Fatalf("unexpected first file page: size=%d total=%d err=%v", len(recent), total, err)
+	}
+	overview, err := service.GetOverview(ctx, owner, projectRef)
+	if err != nil || !reflect.DeepEqual(recent, overview.RecentArtifacts) {
+		t.Fatalf("recent files differ from the authorized catalog: %v", err)
+	}
+	for _, sample := range []struct {
+		ref   string
+		count int
+	}{{populated, 10}, {empty, 0}} {
+		read, cancel := context.WithTimeout(ctx, 5*time.Second)
+		page, total, next, err := service.ListArtifacts(read, owner, query.Filter{
+			ProjectRef: projectRef, ResourceRef: sample.ref, Page: query.Page{Size: 20},
+		})
+		cancel()
+		if err != nil || len(page) != sample.count || total != int64(sample.count) || next != "" {
+			t.Fatalf("run file page mismatch: items=%d total=%d expected=%d err=%v", len(page), total, sample.count, err)
+		}
+		for _, item := range page {
+			if item.ProjectRef != projectRef || item.RunRef != sample.ref {
+				t.Fatal("file from another project or run")
+			}
+		}
+	}
 }
 
 // workflowArtifactBoundaryProbe rechecks real owner evidence within five seconds and always rolls

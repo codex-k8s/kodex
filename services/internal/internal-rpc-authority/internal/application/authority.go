@@ -58,16 +58,17 @@ type VerifyCommand struct {
 // и завершения запросов. Локальные ожидающие квитанции поддерживают повтор, но не заменяют устойчивое
 // состояние проверки.
 type Authority struct {
-	domain         atomic.Pointer[service.Authority]
-	available      atomic.Bool
-	restoreBlocked atomic.Bool
-	attestor       repository.SnapshotAttestor
-	activationMu   sync.Mutex
-	pendingReceipt repository.SnapshotAttestationReceipt
-	pendingState   repository.SnapshotState
-	now            func() time.Time
-	admissionMu    sync.RWMutex
-	inflight       atomic.Int64
+	domain          atomic.Pointer[service.Authority]
+	available       atomic.Bool
+	restoreBlocked  atomic.Bool
+	attestor        repository.SnapshotAttestor
+	activationMu    sync.Mutex
+	pendingReceipt  repository.SnapshotAttestationReceipt
+	pendingDeadline time.Time
+	pendingState    repository.SnapshotState
+	now             func() time.Time
+	admissionMu     sync.RWMutex
+	inflight        atomic.Int64
 }
 
 // NewAuthority requires a domain and independent attestor, stores the initial domain and starts with
@@ -203,12 +204,10 @@ func (application *Authority) ActivateReplacement(
 	return application.ReplaceActivatedSnapshot(domain)
 }
 
-// activateDomain serializes activation attempts, reuses a pending receipt only for identical snapshot
-// coordinates with more than five seconds left, and clears it only after durable activation succeeds.
-// Failed persistence retains the receipt for retry.
-// activateDomain сериализует попытки активации, использует ожидающую квитанцию лишь для одинаковых
-// координат снимка с запасом более пяти секунд и очищает её только после успешной устойчивой активации.
-// Ошибка сохранения оставляет квитанцию для повтора.
+// activateDomain serializes retries for the same snapshot. The local reuse budget starts before
+// attestation and never extends the authoritative database deadline. Only persistence clears the cache.
+// activateDomain сериализует повторы для одного снимка. Местный срок повтора отсчитывается до запроса
+// аттестации и не продлевает срок в базе. Только успешное сохранение очищает кэш.
 func (application *Authority) activateDomain(
 	ctx context.Context,
 	domain *service.Authority,
@@ -219,27 +218,37 @@ func (application *Authority) activateDomain(
 
 	state := domain.SnapshotState()
 	receipt := application.pendingReceipt
+	started := application.now()
 	if !sameSnapshotState(application.pendingState, state) ||
-		receipt.ReceiptID == "" ||
-		!receipt.ExpiresAt.After(application.now().Add(5*time.Second)) {
+		!hasActivationBudget(receipt, application.pendingDeadline, started) {
 		var err error
 		receipt, err = application.attestor.Attest(ctx, state)
 		if err != nil {
 			return failure.Wrap(failure.SnapshotRejected, attestationError, err)
 		}
-		if receipt.ReceiptID == "" ||
-			!receipt.ExpiresAt.After(application.now().Add(5*time.Second)) {
-			return failure.New(failure.SnapshotRejected, "snapshot readback receipt is expired")
+		deadline := started.Add(service.AuthorizationMetadataLKGWindow)
+		if receipt.ReceiptID == application.pendingReceipt.ReceiptID ||
+			!hasActivationBudget(receipt, deadline, application.now()) {
+			return failure.New(failure.SnapshotRejected, "snapshot readback receipt is expired or repeated")
 		}
 		application.pendingReceipt = receipt
+		application.pendingDeadline = deadline
 		application.pendingState = cloneSnapshotState(state)
 	}
 	if err := domain.ActivateSnapshot(ctx, receipt.ReceiptID); err != nil {
 		return err
 	}
 	application.pendingReceipt = repository.SnapshotAttestationReceipt{}
+	application.pendingDeadline = time.Time{}
 	application.pendingState = repository.SnapshotState{}
 	return nil
+}
+
+// hasActivationBudget reserves five seconds for the database write under both deadlines.
+// hasActivationBudget оставляет пять секунд на запись в базу в пределах обоих сроков.
+func hasActivationBudget(receipt repository.SnapshotAttestationReceipt, deadline, now time.Time) bool {
+	margin := now.Add(5 * time.Second)
+	return receipt.ReceiptID != "" && deadline.After(margin) && receipt.ExpiresAt.After(margin)
 }
 
 // sameSnapshotState compares source, predecessor, key/policy/signer pins and ordered history for receipt

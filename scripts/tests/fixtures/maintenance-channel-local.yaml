@@ -1,0 +1,37 @@
+# Только k3d-kodex. Запросы с явным заголовком тестовой вкладки идут на закрытый порт без приложения.
+# Ограничение NetworkPolicy, проверка SSO, TLS и целевой идентичности сервера остаются включёнными.
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransport
+metadata: {name: qa-maintenance-2531, namespace: kodex-system}
+spec:
+  serverName: control-maintenance.kodex-system.svc.cluster.local
+  insecureSkipVerify: false
+  rootCAs: [{secret: control-maintenance-backend-tls}]
+  certificatesSecrets: [control-maintenance-ingress-client-tls]
+  forwardingTimeouts:
+    dialTimeout: 1s
+---
+apiVersion: v1
+kind: Service
+metadata: {name: qa-maintenance-2531, namespace: kodex-system}
+spec:
+  selector: {app.kubernetes.io/name: control-maintenance}
+  ports: [{name: https, protocol: TCP, port: 9443, targetPort: 9443}]
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata: {name: qa-maintenance-2531, namespace: kodex-system}
+spec:
+  entryPoints: [websecure]
+  tls: {secretName: staff-control-center-public-tls}
+  routes:
+    - kind: Rule
+      match: Host(`control.127.0.0.2.nip.io`) && Header(`X-Kodex-QA-2531`, `simulate-unavailable`) && Method(`GET`) && (Path(`/api/v1/bootstrap`) || Path(`/api/v1/administration`))
+      priority: 600
+      middlewares: [{name: oauth2-control-center-auth}]
+      services: [{name: qa-maintenance-2531, port: 9443, scheme: https, serversTransport: qa-maintenance-2531}]
+    - kind: Rule
+      match: Host(`control.127.0.0.2.nip.io`) && Header(`X-Kodex-QA-2531`, `simulate-main-route`) && Method(`GET`) && Path(`/api/v1/administration`)
+      priority: 600
+      middlewares: [{name: oauth2-control-center-auth}]
+      services: [{name: qa-maintenance-2531, port: 9443, scheme: https, serversTransport: qa-maintenance-2531}]

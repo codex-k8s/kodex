@@ -25,7 +25,7 @@ export async function readWithRetry<T>(
       continue;
     }
     skippedMs = 0;
-    if (waitMs > 0) await delay(waitMs, signal);
+    if (waitMs > 0) await waitForRead(waitMs, signal);
     try {
       assertOwnerRequest(scope);
       signal?.throwIfAborted();
@@ -50,8 +50,12 @@ export async function readWithRetry<T>(
   throw lastProblem ?? asProblem(new Error("Read request did not start"));
 }
 
-function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+export function waitForRead(
+  milliseconds: number,
+  signal?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const timer = globalThis.setTimeout(() => {
       signal?.removeEventListener("abort", abort);
       resolve();

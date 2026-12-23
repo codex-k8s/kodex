@@ -84,6 +84,14 @@ const ListProviderRouteRegistrationsOperation = "platform.query.provider-route-r
 // SubmitProviderRouteRegistrationOperation подаёт проект маршрута для принятия установочного решения.
 const SubmitProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.submit"
 
+// ApproveProviderRouteRegistrationOperation confirms only a versioned operator-verified installation plan.
+// ApproveProviderRouteRegistrationOperation подтверждает только версионный план, проверенный установщиком.
+const ApproveProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.approve"
+
+// DeclineProviderRouteRegistrationOperation rejects a pending version without granting any network access.
+// DeclineProviderRouteRegistrationOperation отклоняет ожидающую редакцию без изменения сетевого доступа.
+const DeclineProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.decline"
+
 // CancelProviderRouteRegistrationOperation withdraws a still pending version of a route request.
 // CancelProviderRouteRegistrationOperation отзывает ожидающую редакцию заявки на маршрут.
 const CancelProviderRouteRegistrationOperation = "platform.command.provider-route-registrations.cancel"
@@ -123,6 +131,14 @@ const SetProjectIconOperation = "platform.command.projects.icon.set"
 // SetWorkflowIconOperation selects one workflow icon mutation within its owning project.
 // SetWorkflowIconOperation выбирает изменение иконки процесса в проекте-владельце.
 const SetWorkflowIconOperation = "platform.command.workflows.icon.set"
+
+// RequestInstallationAvailabilityOperation confirms one operator-proposed readiness plan.
+// RequestInstallationAvailabilityOperation подтверждает один предложенный оператором план готовности.
+const RequestInstallationAvailabilityOperation = "platform.command.maintenance.availability"
+
+// RequestInstallationBackupOperation permits confirming a single installation backup offer.
+// RequestInstallationBackupOperation разрешает подтверждение одного предложения копии установки.
+const RequestInstallationBackupOperation = "platform.command.maintenance.backup"
 
 // SetMaintenanceModeOperation identifies the installation administrator's versioned admission change.
 // SetMaintenanceModeOperation обозначает версионное изменение допуска администратором установки.
@@ -178,11 +194,15 @@ func ControlAPIGatewayOperations() map[string]string {
 		ListProviderRouteRegistrationsOperation:                   controlplanev1.PlatformQueryService_ListProviderRouteRegistrations_FullMethodName,
 		SubmitProviderRouteRegistrationOperation:                  controlplanev1.PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName,
 		CancelProviderRouteRegistrationOperation:                  controlplanev1.PlatformCommandService_CancelProviderRouteRegistration_FullMethodName,
+		ApproveProviderRouteRegistrationOperation:                 controlplanev1.PlatformCommandService_ApproveProviderRouteRegistration_FullMethodName,
+		DeclineProviderRouteRegistrationOperation:                 controlplanev1.PlatformCommandService_DeclineProviderRouteRegistration_FullMethodName,
 		ListWorkMessagesOperation:                                 controlplanev1.PlatformQueryService_ListWorkMessages_FullMethodName,
 		SendWorkMessageOperation:                                  controlplanev1.PlatformCommandService_SendWorkMessage_FullMethodName,
 		CancelWorkMessageOperation:                                controlplanev1.PlatformCommandService_CancelWorkMessage_FullMethodName,
 		SetProjectIconOperation:                                   controlplanev1.PlatformCommandService_SetProjectIcon_FullMethodName,
 		SetWorkflowIconOperation:                                  controlplanev1.PlatformCommandService_SetWorkflowIcon_FullMethodName,
+		RequestInstallationAvailabilityOperation:                  controlplanev1.PlatformCommandService_RequestInstallationAvailability_FullMethodName,
+		RequestInstallationBackupOperation:                        controlplanev1.PlatformCommandService_RequestInstallationBackup_FullMethodName,
 		SetMaintenanceModeOperation:                               controlplanev1.PlatformCommandService_SetMaintenanceMode_FullMethodName,
 		ListSearchServicesOperation:                               controlplanev1.PlatformQueryService_ListSearchServices_FullMethodName,
 		SetSearchServiceOperation:                                 controlplanev1.PlatformCommandService_SetSearchService_FullMethodName,

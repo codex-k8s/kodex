@@ -271,13 +271,16 @@ describe("RunActivityDrawer", () => {
   );
   it.each([
     "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+    "RUNTIME_IMAGE_PREPARATION_NODE_CHANGED",
     "RUNTIME_RECIPE_REFRESH_FAILED",
   ] as const)("в чате один отказ %s, в отладке три события", async (code) => {
     const text = serverTokenTranslations[code][0];
     const fromGateway =
-      code === "RUNTIME_RECIPE_REFRESH_FAILED"
-        ? serverTokenTranslations[code][1]
-        : "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.";
+      code === "RUNTIME_IMAGE_PREPARATION_NODE_CHANGED"
+        ? "Нода для запуска стала недоступна во время подготовки образа."
+        : code === "RUNTIME_RECIPE_REFRESH_FAILED"
+          ? serverTokenTranslations[code][1]
+          : "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.";
     const failure = {
       state: "FAILED",
       safeErrorCode: code,

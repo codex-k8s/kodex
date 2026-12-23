@@ -75,8 +75,8 @@ var (
 	// queryQueriesGetworkflowSelectWorkflowsOrganizationIdRefProjectId читает процесс организации, ref опубликованной версии и координатора лишь после catalog workflow.view; membership manage/launch подсказки не разрешают исполнение и изменение.
 	//go:embed sql/queries_getworkflow_select_workflows_organization_id_ref_project_id.sql
 	queryQueriesGetworkflowSelectWorkflowsOrganizationIdRefProjectId string
-	// queryQueriesListrunsSelectRunsOrganizationIdRefProjectId lists scoped run/session/root/parent/retry metadata, usage and root artifact/gate refs with state/text filters and descending created-at/ref keyset pagination. Nonprivileged rows require catalog run.view; cancel/launch fields are independent presentation hints.
-	// queryQueriesListrunsSelectRunsOrganizationIdRefProjectId перечисляет scoped run/session/root/parent/retry метаданные, расход и root artifact/gate refs с state/text фильтрами и убывающей created-at/ref keyset-пагинацией. Непривилегированные строки требуют catalog run.view; cancel/launch поля остаются отдельными подсказками.
+	// queryQueriesListrunsSelectRunsOrganizationIdRefProjectId reads metadata only for the run.view IDs selected in this read snapshot. Action hints do not grant rights.
+	// queryQueriesListrunsSelectRunsOrganizationIdRefProjectId читает данные только для ключей run.view из того же снимка. Подсказки действий не дают полномочий.
 	//go:embed sql/queries_listruns_select_runs_organization_id_ref_project_id.sql
 	queryQueriesListrunsSelectRunsOrganizationIdRefProjectId string
 	// queryQueriesGetrunSelectRunsOrganizationIdRefProjectId reads an exact organization run with lineage, session, input attachments and usage under authority-project and catalog run.view checks, hiding inactive project rows. Cancel/target-launch booleans are separately derived from catalog permissions and do not issue a command grant.

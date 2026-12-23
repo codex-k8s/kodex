@@ -31,18 +31,19 @@ AND (COALESCE(consumer.spec->>'ExecutionMode','')=''  OR (consumer.spec->>'Execu
     producer.root_run_id=consumer.root_run_id AND EXISTS (
       SELECT 1 FROM jsonb_array_elements(consumer.spec->'Steps') step
       CROSS JOIN LATERAL jsonb_array_elements(step->'ResultRequirements') requirement
-      CROSS JOIN LATERAL jsonb_array_elements(consumer.workflow_inputs) input
-      JOIN control_plane.run_nodes source ON source.id::text=input->>'sourceNodeId'
+      -- Явно выбираем элемент зависимостей шага, чтобы не читать runs.input.
+      CROSS JOIN LATERAL jsonb_array_elements(consumer.workflow_inputs) dependency(value)
+      JOIN control_plane.run_nodes source ON source.id::text=dependency.value->>'sourceNodeId'
         AND source.organization_id=m.organization_id AND source.root_run_id=consumer.root_run_id
         AND source.workflow_step_origin_node_id IS NULL AND source.workflow_business_attempt=1
-        AND source.workflow_step_key=input->>'stepKey'
+        AND source.workflow_step_key=dependency.value->>'stepKey'
       CROSS JOIN LATERAL jsonb_array_elements(source.workflow_attempts) journal
       CROSS JOIN LATERAL jsonb_array_elements(journal->'results') result
       WHERE step->>'Key'=consumer.workflow_step_key AND requirement->>'Kind'='DEPLOYMENT'
         AND requirement->>'Operation'='ssh.compose.deploy' AND requirement->>'TargetRef'=@target_ref
         AND requirement->>'Repository'=@owner||'/'||@repository
-        AND requirement->>'SubjectStepKey'=input->>'stepKey' AND step->'DependsOn' ? (input->>'stepKey')
-        AND journal=input->'receipt' AND journal->>'accepted'='true'
+        AND requirement->>'SubjectStepKey'=dependency.value->>'stepKey' AND step->'DependsOn' ? (dependency.value->>'stepKey')
+        AND journal=dependency.value->'receipt' AND journal->>'accepted'='true'
         AND result->>'kind'='INTEGRATION_RECEIPT' AND result->>'receiptRef'=receipt.ref
         AND result->>'repository'=@owner||'/'||@repository
         AND result->>'headSha'=receipt.result_summary::jsonb->>'sha'

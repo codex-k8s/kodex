@@ -146,6 +146,22 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(transform(resources, BUNDLED, "app.example.invalid")[:-1], before)
             self.assertEqual(resources, before)
 
+    def test_maintenance_channel_uses_the_installed_image_and_bundled_sso(self):
+        for source in self.renders.values():
+            raw=yaml.safe_dump_all(source)
+            for key, value in (("INGRESS_CLASS","traefik"), ("INGRESS_NAMESPACE","ingress"), ("INGRESS_POD_NAME","traefik")):
+                raw=raw.replace("__KODEX_" + key + "__",value)
+            resources=list(yaml.safe_load_all(raw.replace("0"*64,"a"*64)))
+            profile=BUNDLED | {"maintenance_channel":True}
+            rendered=transform(resources,profile,"app.example.invalid")
+            channel,=[r for r in rendered if r["kind"]=="Deployment" and r["metadata"]["name"]=="control-maintenance"]
+            self.assertEqual(channel["spec"]["replicas"],0)
+            owner,=[r for r in rendered if r["kind"]=="Deployment" and r["metadata"]["name"]=="control-plane"]
+            self.assertIn({"name":"CONTROL_PLANE_MAINTENANCE_CHANNEL_ENABLED","value":"true"},
+                          next(c for c in owner["spec"]["template"]["spec"]["containers"] if c["name"]=="control-plane")["env"])
+            with self.assertRaises(Rejected):
+                transform(resources,profile | {"maintenance_channel":"true"},"app.example.invalid")
+
     def test_two_public_origins_share_only_the_native_gateway_routes(self):
         primary = "https://app.example.invalid"
         secondary = "https://inside.example.invalid"

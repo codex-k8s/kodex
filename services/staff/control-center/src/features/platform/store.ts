@@ -1,3 +1,4 @@
+import { acceptMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
 import { computed, reactive, ref } from "vue";
@@ -6,6 +7,12 @@ import {
   isSearchResult,
 } from "@/shared/api/search-result";
 
+import {
+  maintenanceRoute,
+  recentMaintenanceLink,
+  verifyMaintenanceLink,
+  rememberMaintenanceLink,
+} from "@/shared/api/maintenance-link";
 import { requestSignal } from "@/shared/api/client";
 import {
   assertRuntimeResourceIdentity,
@@ -85,6 +92,8 @@ import {
   updateAgent,
   updateBranding,
   setMaintenanceMode,
+  requestInstallationAvailability,
+  requestInstallationBackup,
   updateIntegrationConnection,
   updateProject,
   updateRoleImageRecipe,
@@ -114,6 +123,8 @@ import type {
   IntegrationDefinition,
   InstructionVersion,
   MaintenanceState,
+  RequestInstallationAvailabilityRequest,
+  RequestInstallationBackupRequest,
   ManagedConfigurationSummary,
   Membership,
   NextAction,
@@ -266,6 +277,7 @@ export const usePlatformStore = defineStore("platform", () => {
   const bootstrap = ref<BootstrapState>();
   const overview = ref<Overview>();
   const administration = ref<AdministrationState>();
+  const administrationViaService = ref(false);
   let maintenanceReadSequence = 0;
   let appliedMaintenanceRead = 0;
   const branding = ref<Branding>();
@@ -340,6 +352,8 @@ export const usePlatformStore = defineStore("platform", () => {
   // за результат проверки права на отдельный открытый запуск.
   const runCatalogInvalidation = ref<{ projectRef?: string }>();
   const realtimeAvailableKinds = ref<PlatformResourceKind[]>([]);
+  // Пустой ответ после отзыва отличается от ожидания первого списка.
+  const realtimeAvailabilityKnown = ref(false);
   const assistant = ref<SystemAssistant>();
   const auditEvents = ref<AuditEvent[]>([]);
   const auditNextPageToken = ref<string>();
@@ -1673,8 +1687,16 @@ export const usePlatformStore = defineStore("platform", () => {
     const previous = administration.value?.maintenance;
     if (sequence < appliedMaintenanceRead) return previous;
     appliedMaintenanceRead = sequence;
-    if (previous && current && previous.version > current.version)
-      return previous;
+    if (!acceptMaintenanceRead(previous, current))
+      throw new AppProblem({
+        status: 0,
+        code: "MAINTENANCE_READ_MISMATCH",
+        retryable: true,
+        kind: "conflict",
+      });
+    // После отзыва права панель размонтируется и уже не сможет очистить отметку.
+    if (!current?.enabled || current.channelState !== "PROBE_REQUIRED")
+      rememberMaintenanceLink();
     return current;
   }
 
@@ -1682,42 +1704,128 @@ export const usePlatformStore = defineStore("platform", () => {
     const read = ++maintenanceReadSequence;
     await query(
       "administration",
-      async () =>
-        (await unwrap(getAdministration({ signal: requestSignal() }))).data,
-      (value) => {
-        administration.value = {
-          ...value,
-          maintenance: maintenanceFromRead(read, value.maintenance),
-        };
+      async () => {
+        const scope = ownerRequestSignal();
+        try {
+          const { data: value } = await unwrap(
+            getAdministration({ signal: requestSignal(scope) }),
+          );
+          return { value, separate: false };
+        } catch (error) {
+          const failure = asProblem(error);
+          const expected = recentMaintenanceLink();
+          if (
+            !expected ||
+            !failure.retryable ||
+            ![502, 503, 504].includes(failure.status) ||
+            !(await verifyMaintenanceLink(expected, requestSignal(scope, 4000)))
+          )
+            throw error;
+          assertOwnerRequest(scope);
+          const { data: value } = await unwrap(
+            getAdministration({
+              ...maintenanceRoute(true),
+              signal: requestSignal(scope),
+              cache: "no-store",
+            }),
+          );
+          assertOwnerRequest(scope);
+          if (
+            !value.maintenance?.enabled ||
+            value.maintenance.channelState !== "PROBE_REQUIRED" ||
+            value.maintenance.channelFingerprint !== expected ||
+            recentMaintenanceLink() !== expected
+          ) {
+            rememberMaintenanceLink();
+            throw error;
+          }
+          return { value, separate: true };
+        }
+      },
+      ({ value, separate }) => {
+        const maintenance = maintenanceFromRead(read, value.maintenance);
+        if (read !== appliedMaintenanceRead) return;
+        administrationViaService.value = separate;
+        administration.value = { ...value, maintenance };
         assistant.value = value.assistant;
       },
     );
   }
 
-  async function refreshMaintenance(): Promise<MaintenanceState | undefined> {
+  async function refreshMaintenance(
+    separate = false,
+  ): Promise<MaintenanceState | undefined> {
     const signal = ownerRequestSignal();
     const read = ++maintenanceReadSequence;
     const { data } = await unwrap(
-      getAdministration({ signal: requestSignal(signal), cache: "no-store" }),
+      getAdministration({
+        ...maintenanceRoute(separate),
+        signal: requestSignal(signal),
+        cache: "no-store",
+      }),
     );
     assertOwnerRequest(signal);
     const previous = administration.value;
-    if (previous) {
-      administration.value = {
-        ...previous,
-        maintenance: maintenanceFromRead(read, data.maintenance),
-      };
-    }
-    return administration.value?.maintenance;
+    if (!previous) return;
+    const maintenance = maintenanceFromRead(read, data.maintenance);
+    // Для передачи управления нужен ответ именно этого канала.
+    // Более свежий снимок, уже показанный в панели, не заменяет проверку.
+    if (read !== appliedMaintenanceRead || maintenance !== data.maintenance)
+      throw new Error("Superseded maintenance service response");
+    administration.value = { ...previous, maintenance };
+    return administration.value.maintenance;
+  }
+
+  async function requestAvailability(
+    body: RequestInstallationAvailabilityRequest,
+    version: number,
+    separate = false,
+  ): Promise<void> {
+    const signal = ownerRequestSignal();
+    const { data } = await mutate(
+      (headers) =>
+        requestInstallationAvailability({
+          ...maintenanceRoute(separate),
+          body,
+          headers: versionedHeaders(headers),
+          signal: requestSignal(signal),
+        }),
+      version,
+    );
+    assertOwnerRequest(signal);
+    if (data.version !== version + 1)
+      throw new Error("Installation availability receipt version mismatch");
+  }
+
+  async function requestBackup(
+    body: RequestInstallationBackupRequest,
+    version: number,
+    separate = false,
+  ): Promise<void> {
+    const signal = ownerRequestSignal();
+    const { data } = await mutate(
+      (headers) =>
+        requestInstallationBackup({
+          ...maintenanceRoute(separate),
+          body,
+          headers: versionedHeaders(headers),
+          signal: requestSignal(signal),
+        }),
+      version,
+    );
+    assertOwnerRequest(signal);
+    if (data.version !== version + 1)
+      throw new Error("Installation backup receipt version mismatch");
   }
 
   async function saveMaintenance(
     enabled: boolean,
     version: number,
     key: string,
-  ): Promise<void> {
+  ): Promise<number> {
     const signal = ownerRequestSignal();
-    const { data: receipt } = await mutateWithRetry(
+    // При обрыве связи панель сверяет режим чтением, без повторного переключения.
+    const { data: receipt } = await mutate(
       (headers) =>
         setMaintenanceMode({
           headers: versionedHeaders(headers),
@@ -1738,6 +1846,7 @@ export const usePlatformStore = defineStore("platform", () => {
       (current.version === receipt.version && current.enabled !== enabled)
     )
       throw new Error("Maintenance readback does not match the saved version");
+    return receipt.version;
   }
 
   async function loadAudit(
@@ -3108,6 +3217,7 @@ export const usePlatformStore = defineStore("platform", () => {
       throw new Error("Realtime availability project scope changed");
     const available = new Set(kinds);
     setSnapshotValue(realtimeAvailableKinds, [...available]);
+    realtimeAvailabilityKnown.value = true;
     for (const key of Object.keys(realtimeCatalogSnapshots)) {
       const [kind, scope = ""] = key.split(":", 2);
       if (
@@ -3357,6 +3467,8 @@ export const usePlatformStore = defineStore("platform", () => {
 
   function clearOwnerState(): void {
     resetOwnerRequests();
+    realtimeAvailabilityKnown.value = false;
+    realtimeAvailableKinds.value = [];
     cancelSearch();
     platformReloadPromise = undefined;
     platformReloadScope = undefined;
@@ -3410,6 +3522,7 @@ export const usePlatformStore = defineStore("platform", () => {
     bootstrap.value = undefined;
     overview.value = undefined;
     administration.value = undefined;
+    administrationViaService.value = false;
     branding.value = undefined;
     capabilities.value = [];
     searchResults.value = [];
@@ -3452,6 +3565,7 @@ export const usePlatformStore = defineStore("platform", () => {
     bootstrap,
     overview,
     administration,
+    administrationViaService,
     branding,
     capabilities,
     runtimes,
@@ -3565,6 +3679,8 @@ export const usePlatformStore = defineStore("platform", () => {
     loadAdministration,
     refreshMaintenance,
     saveMaintenance,
+    requestAvailability,
+    requestBackup,
     loadBranding,
     saveBranding,
     loadAudit,
@@ -3604,6 +3720,7 @@ export const usePlatformStore = defineStore("platform", () => {
     realtimeSnapshot,
     realtimeRuns,
     realtimeAvailableKinds,
+    realtimeAvailabilityKnown,
     runCatalogInvalidation,
     applyRealtimeAvailability,
     applySpeechAvailability,

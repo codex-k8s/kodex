@@ -1,4 +1,4 @@
-"""Идентичность materializer для immutable image upgrade."""
+"""Идентичность materializer при обновлении выпуска с миграцией или без неё."""
 import argparse
 import copy
 import json
@@ -91,13 +91,19 @@ def recipe(resources, job, script):
     return source, completion.fingerprint({'release_lock_sha256': lock, 'job': job, 'script': script})
 
 
-def version(resources):
-    """Назначает одной release source свой Job и неизменяемый script ConfigMap."""
+def original_recipe(resources):
+    """Проверяет исходный рендер без переименования архивных ресурсов."""
     job = document(resources, 'Job', JOB, JOB_PREFIX)
     script = document(resources, 'ConfigMap', SCRIPT, SCRIPT_PREFIX)
     require(job['metadata']['name'] == JOB and script['metadata']['name'] == SCRIPT and script_volume(job).get('name') == SCRIPT and
             all(RECIPE not in r['metadata'].get('annotations', {}) for r in (job, script)), 'MATERIALIZER_ALREADY_VERSIONED')
     source, sha = recipe(resources, job, script)
+    return job, script, source, sha
+
+
+def version(resources):
+    """Назначает одной release source свой Job и неизменяемый script ConfigMap."""
+    job, script, source, sha = original_recipe(resources)
     job['metadata']['name'] = JOB_PREFIX + source
     script['metadata']['name'] = SCRIPT_PREFIX + sha[:24]
     script['immutable'] = True
@@ -145,6 +151,7 @@ def verify_live(state, job, script, actual, require_script=False):
                 not live_script['metadata'].get('deletionTimestamp'), 'MATERIALIZER_LIVE_SCRIPT_DRIFT')
     require(live_script is not None or (actual is None and not require_script), 'MATERIALIZER_LIVE_SCRIPT_REQUIRED')
     selected_uid = actual['metadata']['uid'] if actual is not None else None
+    require(actual is None or not actual['metadata'].get('deletionTimestamp'), 'MATERIALIZER_SELECTED_JOB_CHANGED')
     desired_source = source_sha(job)
     jobs = writer_inventory(state, 'jobs')
     selected = [row['metadata']['uid'] for row in jobs if row['metadata']['name'] == job['metadata']['name']]
@@ -160,7 +167,8 @@ def verify_live(state, job, script, actual, require_script=False):
                 'MATERIALIZER_PREVIOUS_JOB_NOT_TERMINAL')
     for pod in writer_inventory(state, 'pods'):
         owners = [row for row in pod['metadata'].get('ownerReferences', []) if row.get('controller') is True]
-        require(pod['kind'] == 'Pod' and len(owners) == 1 and owners[0].get('kind') == 'Job',
+        require(pod['kind'] == 'Pod' and len(owners) == 1 and owners[0].get('kind') == 'Job' and
+                completion.uuid_value(owners[0].get('uid')),
                 'MATERIALIZER_PREVIOUS_POD_OWNER_REQUIRED')
         if owners[0].get('uid') == selected_uid:
             continue

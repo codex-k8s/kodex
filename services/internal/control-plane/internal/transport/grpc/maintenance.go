@@ -20,3 +20,29 @@ func (server *Server) SetMaintenanceMode(ctx context.Context, request *controlpl
 			return &controlplanev1.SetMaintenanceModeResponse{Version: result.MaintenanceVersion}
 		})
 }
+
+// RequestInstallationBackup returns the receipt version without awaiting archive creation.
+// RequestInstallationBackup возвращает версию квитанции до создания архива.
+func (server *Server) RequestInstallationBackup(ctx context.Context, request *controlplanev1.RequestInstallationBackupRequest) (*controlplanev1.RequestInstallationBackupResponse, error) {
+	if request == nil {
+		return nil, transportError(errs.ErrInvalid)
+	}
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_RequestInstallationBackup_FullMethodName,
+		command.RequestInstallationBackup, request.GetMutation(), command.InstallationBackupInput{Action: request.GetAction(), TargetSHA256: request.GetTargetSha256()},
+		func(result command.Result) *controlplanev1.RequestInstallationBackupResponse {
+			return &controlplanev1.RequestInstallationBackupResponse{Version: result.BackupVersion}
+		})
+}
+
+// RequestInstallationAvailability returns the committed request version before the operator runs.
+// RequestInstallationAvailability возвращает версию зарегистрированной заявки до начала работы оператора.
+func (server *Server) RequestInstallationAvailability(ctx context.Context, request *controlplanev1.RequestInstallationAvailabilityRequest) (*controlplanev1.RequestInstallationAvailabilityResponse, error) {
+	if request == nil {
+		return nil, transportError(errs.ErrInvalid)
+	}
+	return executeResponse(ctx, server.service, controlplanev1.PlatformCommandService_RequestInstallationAvailability_FullMethodName,
+		command.RequestInstallationAvailability, request.GetMutation(), command.InstallationAvailabilityInput{PlanSHA256: request.GetPlanSha256()},
+		func(result command.Result) *controlplanev1.RequestInstallationAvailabilityResponse {
+			return &controlplanev1.RequestInstallationAvailabilityResponse{Version: result.AvailabilityVersion}
+		})
+}

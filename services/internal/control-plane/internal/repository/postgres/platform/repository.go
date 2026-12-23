@@ -67,6 +67,7 @@ type Repository struct {
 	projectPurgeStorageIdentity     string
 	clamavSettings                  *clamavsettings.Store
 	searchServices                  *searchservices.Store
+	maintenanceChannel              maintenanceChannelStore
 	skillScanner                    skillpolicy.Scanner
 	artifactScanner                 artifactpolicy.Scanner
 	artifactAntivirusDisabled       bool

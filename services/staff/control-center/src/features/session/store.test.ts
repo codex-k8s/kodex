@@ -4,6 +4,12 @@ import { watch } from "vue";
 import type { BootstrapState } from "@/shared/api/generated/openapi/types.gen";
 import type { OwnerSessionMetadata } from "@/shared/api/generated/openapi/types.gen";
 
+import {
+  rememberMaintenanceLink,
+  preferMaintenanceService,
+  prefersMaintenanceService,
+} from "@/shared/api/maintenance-link";
+
 const api = vi.hoisted(() => ({
   beginOwnerAuthorization: vi.fn(),
   completeOwnerAuthorization: vi.fn(),
@@ -175,6 +181,47 @@ afterEach(() => {
 });
 
 describe("BFF session lifecycle", () => {
+  test("при возврате на отдельный канал приложение ждёт проверенной пары ответов", async () => {
+    const session = useSessionStore();
+    const proof = "a".repeat(64);
+    rememberMaintenanceLink(proof);
+    preferMaintenanceService(proof);
+    await session.probe("resume-service");
+    expect(session.phase).toBe("maintenance");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+    expect(api.getBootstrapState).not.toHaveBeenCalled();
+    expect(api.getOwnerSession).not.toHaveBeenCalled();
+    api.getBootstrapState.mockRejectedValueOnce({
+      status: 502,
+      kind: "unavailable",
+      retryable: true,
+    });
+    await session.probe("maintenance");
+    expect(session.phase).toBe("error");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+    expect(prefersMaintenanceService()).toBe(true);
+    await session.probe("maintenance");
+    expect(session.phase).toBe("authenticated");
+    expect(prefersMaintenanceService()).toBe(false);
+  });
+
+  test.each(["другое окно", "истечение", "без переключения"])(
+    "проверка связи не подменяет вход — %s",
+    async (scenario) => {
+      const session = useSessionStore();
+      const proof = "a".repeat(64);
+      rememberMaintenanceLink(proof);
+      if (scenario !== "без переключения") preferMaintenanceService(proof);
+      if (scenario === "другое окно") rememberMaintenanceLink("b".repeat(64));
+      if (scenario === "истечение") vi.setSystemTime(Date.now() + 600000);
+      await session.probe("resume-service");
+      expect(api.getBootstrapState).toHaveBeenCalledOnce();
+      expect(api.getOwnerSession).toHaveBeenCalledOnce();
+      expect(session.phase).toBe("authenticated");
+      expect(prefersMaintenanceService()).toBe(false);
+    },
+  );
+
   test("материализует проверенный bootstrap до authenticated", async () => {
     const session = useSessionStore();
     const observed: Array<string | undefined> = [];
@@ -226,6 +273,37 @@ describe("BFF session lifecycle", () => {
     expect(session.phase).toBe("error");
     expect(session.authenticatedBootstrap).toBeUndefined();
   });
+  test.each([false, true])(
+    "после ошибки bootstrap фоновый ответ не открывает интерфейс (был вход %s)",
+    async (signedIn) => {
+      const session = useSessionStore();
+      if (signedIn) {
+        await session.probe();
+        session.takeAuthenticatedBootstrap();
+      }
+      api.getBootstrapState.mockRejectedValueOnce({
+        status: 502,
+        kind: "unavailable",
+        retryable: false,
+      });
+      await session.probe();
+      expect(session.phase).toBe("error");
+      const calls = api.getOwnerSession.mock.calls.length;
+      window.dispatchEvent(new Event("kodex:session-probe-requested"));
+      window.dispatchEvent(new Event("focus"));
+      await session.refreshMetadata();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe("error");
+      expect(session.connectionIdentity).toBe("");
+      expect(api.getOwnerSession).toHaveBeenCalledTimes(calls);
+      await session.probe("maintenance");
+      expect(session.phase).toBe("authenticated");
+      expect(session.authenticatedBootstrap?.organizationRef).toBe(
+        "org_synthetic",
+      );
+    },
+  );
+
   test("две вкладки делят один refresh и завершаются на исходной absolute границе", async () => {
     const absolute = Date.now() + 60_000;
     const initial = metadata({
@@ -272,6 +350,83 @@ describe("BFF session lifecycle", () => {
     session.invalidate();
     await vi.advanceTimersByTimeAsync(600_000);
     expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+  });
+  test("после 429 на PUT обе вкладки выдерживают Retry-After даже при фокусе", async () => {
+    api.renewOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 7,
+    });
+    const first = useSessionStore();
+    const otherPinia = createPinia();
+    const second = useSessionStore(otherPinia);
+    try {
+      await Promise.all([first.probe(), second.probe()]);
+      const initial = first.connectionIdentity;
+      await vi.advanceTimersByTimeAsync(10_000);
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(6_999);
+      expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+      expect(first.connectionIdentity).toBe(initial);
+      expect(second.connectionIdentity).toBe(initial);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(api.renewOwnerSession).toHaveBeenCalledTimes(2);
+      expect(first.phase).toBe("authenticated");
+      expect(second.phase).toBe("authenticated");
+    } finally {
+      disposePinia(otherPinia);
+    }
+  });
+  test("отличает замеченное в другой вкладке продление от собственного", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    expect(session.renewedElsewhere).toBe(false);
+    version++;
+    await session.refreshMetadata();
+    expect(session.renewedElsewhere).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.renewedElsewhere).toBe(false);
+  });
+  test("повтор GET после 429 не продлевает сеанс и не опережает Retry-After", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    api.getOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 4,
+    });
+    await session.refreshMetadata();
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(3);
+    expect(api.renewOwnerSession).not.toHaveBeenCalled();
+  });
+  test("длинная пауза после 429 не переносит окончание сеанса", async () => {
+    api.getOwnerSession.mockResolvedValue({
+      data: metadata({
+        expiresAt: new Date(Date.now() + 12_000).toISOString(),
+      }),
+    });
+    api.renewOwnerSession.mockRejectedValueOnce({
+      status: 429,
+      code: "RATE_LIMITED",
+      kind: "unavailable",
+      retryable: true,
+      retryAfterSeconds: 20,
+    });
+    const session = useSessionStore();
+    await session.probe();
+    await vi.advanceTimersByTimeAsync(32_000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.phase).toBe("unauthenticated");
   });
   test("не повторяет окончательный forbidden", async () => {
     api.renewOwnerSession.mockRejectedValue({
@@ -402,6 +557,29 @@ describe("BFF session lifecycle", () => {
     expect(session.phase).toBe("error");
     expect(api.getOwnerSession).toHaveBeenCalledTimes(1);
     expect(session.authenticatedBootstrap).toBeUndefined();
+  });
+  test("панель обслуживания не мигает и не повторяет фоновый запрос при изоляции", async () => {
+    const session = useSessionStore();
+    const unavailable = { status: 502, kind: "unavailable", retryable: true };
+    api.getBootstrapState.mockRejectedValueOnce({
+      ...unavailable,
+      retryable: false,
+    });
+    await session.probe();
+    expect(session.phase).toBe("error");
+    api.getBootstrapState.mockRejectedValueOnce(unavailable);
+    const refresh = session.probe("maintenance");
+    expect(session.phase).toBe("error");
+    expect(session.problem).toBeDefined();
+    await refresh;
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
+    expect(api.getOwnerSession).toHaveBeenCalledTimes(2);
+    expect(session.phase).toBe("error");
+    await session.probe("maintenance");
+    expect(session.phase).toBe("authenticated");
+    expect(session.problem).toBeUndefined();
+    await session.probe("maintenance");
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(3);
   });
   test("повторяет временно недоступный probe", async () => {
     api.getBootstrapState.mockRejectedValueOnce({

@@ -1,3 +1,7 @@
+import type {
+  ProviderRouteReview,
+  DeclineProviderRouteRegistrationData,
+} from "@/shared/api/generated/openapi/types.gen";
 import { isRecord } from "@/shared/lib/exact-object";
 import type { ProviderRouteRegistration } from "@/shared/api/generated/openapi/types.gen";
 import {
@@ -74,6 +78,93 @@ export function decodeProviderRouteRegistration(
     state,
     submittedAt,
     updatedAt,
+    ...(value.review !== undefined
+      ? { review: decodeRouteReview(value.review, state) }
+      : {}),
     ...(problemCode ? { problemCode } : {}),
   };
+}
+
+export type DeclineReason =
+  DeclineProviderRouteRegistrationData["body"]["reasonCode"];
+export const declineReasons = [
+  "NETWORK_POLICY",
+  "UNSUPPORTED_MODELS",
+  "DUPLICATE_ROUTE",
+  "BUSINESS_POLICY",
+] as const satisfies readonly DeclineReason[];
+const reviewProblems = [
+  ...declineReasons,
+  "DNS_FAILED",
+  "TLS_FAILED",
+  "ADDRESS_DENIED",
+  "CATALOG_CONFLICT",
+  "TARGET_CHANGED",
+  "COMPONENT_UNAVAILABLE",
+] as const satisfies readonly ProviderRouteReview["reasonCode"][];
+const reviewSteps = [
+  "WAITING",
+  "CHECKING",
+  "VERIFIED",
+  "CHECK_FAILED",
+  "APPROVED",
+  "CATALOG",
+  "EGRESS",
+  "BROKER",
+  "CONTROL_PLANE",
+  "VERIFYING",
+  "PUBLISHED",
+  "RECOVERY_REQUIRED",
+  "DECLINED",
+  "CANCELLED",
+] as const satisfies readonly ProviderRouteReview["step"][];
+
+function decodeRouteReview(
+  value: unknown,
+  state: ProviderRouteRegistration["state"],
+): ProviderRouteReview {
+  if (!isRecord(value)) throw new Error("Missing route review");
+  const step = reviewSteps.find((s) => s === value.step);
+  const reasonCode = reviewProblems.find(
+    (reason) => reason === value.reasonCode,
+  );
+  const { baseUrl, protocol, modelIds, addresses, expiresAt, planSha256 } =
+    value;
+  if (
+    !step ||
+    typeof baseUrl !== "string" ||
+    !baseUrl.startsWith("https://") ||
+    typeof protocol !== "string" ||
+    !Array.isArray(modelIds) ||
+    !modelIds.length ||
+    !modelIds.every((id: unknown) => typeof id === "string") ||
+    (value.reasonCode !== undefined && !reasonCode)
+  )
+    throw new Error("Invalid route review");
+  const review: ProviderRouteReview = {
+    step,
+    baseUrl,
+    protocol,
+    modelIds,
+    reasonCode,
+  };
+  if (step === "VERIFIED") {
+    if (
+      state !== "SUBMITTED" ||
+      typeof planSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(planSha256) ||
+      typeof expiresAt !== "string" ||
+      !Number.isFinite(Date.parse(expiresAt)) ||
+      !Array.isArray(addresses) ||
+      !addresses.length ||
+      addresses.length > 32 ||
+      !addresses.every(
+        (ip: unknown) =>
+          typeof ip === "string" && /^[a-f0-9.:]+\/(32|128)$/.test(ip),
+      )
+    )
+      throw new Error("Invalid route verification evidence");
+    return { ...review, addresses, expiresAt, planSha256 };
+  }
+  return review;
 }

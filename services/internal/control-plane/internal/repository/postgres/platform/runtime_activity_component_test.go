@@ -32,6 +32,13 @@ const diagnosticFixtureRequestRef = "request_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 // исполнения, повтор финансовых данных и историю начала и завершения инструментов, отклоняя
 // активность после закрытия аренды.
 func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
+	t.Run("private", func(t *testing.T) { verifyRuntimeActivity(t, "") })
+	t.Run("shared", func(t *testing.T) { verifyRuntimeActivity(t, "SYSTEM_ASSISTANT") })
+}
+
+// verifyRuntimeActivity runs the same tool and model history in an isolated personal or delegated chat.
+// verifyRuntimeActivity проверяет одинаковую историю инструментов и модели в отдельном личном или делегированном чате.
+func verifyRuntimeActivity(t *testing.T, source string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -62,7 +69,7 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Activity isolation", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "activity-agent", "Activity operator")
-	run := execute(command.LaunchRun, owner, "run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Owner input must remain visible.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
+	run := execute(command.LaunchRun, owner, "run", nil, command.LaunchRunInput{ProjectRef: project.Ref, Source: source, Task: "Owner input must remain visible.", Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}}).Run
 	claims := execute(command.ClaimExecution, worker, "claim", nil, command.LeaseInput{WorkloadInstance: "activity-runtime", Limit: 1}).RuntimeItems
 	if len(claims) != 1 {
 		t.Fatal("execution missing")
@@ -131,11 +138,18 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	verifyDiagnosticModelInput(t, ctx, service, owner, progress, lease, run.Ref, counts)
 	// Для того же узла проверяем, что outbox и административное чтение другого субъекта
 	// не получают вывод инициатора, а обычная история самого инициатора его сохраняет.
+	beforeTool := counts()
 	finished := execute(command.RecordRunToolCall, tool, "tool-completed", nil, command.RunToolCallInput{
 		LeaseRef: lease.LeaseRef, Fence: lease.Fence, Generation: lease.Generation,
 		CallRef: "tcl_activity_detail", Tool: runtimecontract.NativeToolKindDynamicTool, State: "SUCCEEDED", Revision: 2, DurationMS: 14, SafeResult: "COMPLETED",
 		SafeParameters: map[string]any{"namespace": "workspace", "argument_count": 1, "argument_shape": "OBJECT", "tool": runtimecontract.WorkspaceToolExecute, "codex_item_id": "workspace-fixture", "workspaceActivity": map[string]any{"command": "bash", "exitCode": 0}, runtimecontract.UserActivityKey: map[string]any{"request": "bash script.sh", "stdout": "Command report", "stderr": ""}},
 	}).Event
+	// Запись инструмента должна будить только подписчиков запуска. Лишнее
+	// сообщение организации заставит каждую вкладку перечитать три каталога.
+	afterTool := counts()
+	if afterTool[2]-beforeTool[2] != 1 || afterTool[4]-beforeTool[4] != 1 {
+		t.Fatalf("unexpected tool event or wake count: before %v, after %v", beforeTool, afterTool)
+	}
 	var clean bool
 	if err := pool.QueryRow(ctx, `SELECT position('Command report' in convert_from(outbox.payload,'UTF8'))=0
  FROM control_plane.outbox_events outbox JOIN control_plane.run_events event USING (event_id)
@@ -152,10 +166,14 @@ func TestRuntimeActivityMessagesAndToolLifecycleComponent(t *testing.T) {
 	}) {
 		t.Fatal("initiator lost command output", err)
 	}
-	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref)
+	verifyDiagnosticRoleChange(t, ctx, r, service, owner, project.Ref, run.Ref, source == "")
 	message := entity.RunMessage{Ref: "msg_activity_commentary", Phase: "COMMENTARY", Revision: 1, Text: "Проверяю текущую задачу.\n" + strings.Repeat("Длинный опубликованный текст. ", 200), Source: entity.MessageSource{Origin: "CALLBACK_CONTINUATION"}}
 	lease.Message = &message
+	beforeMessage := counts()
 	first := execute(command.ReportExecutionProgress, progress, "message", nil, lease).Event
+	if afterMessage := counts(); afterMessage[2]-beforeMessage[2] != 1 || afterMessage[4]-beforeMessage[4] != 2 {
+		t.Fatalf("message lost run or platform wake: before %v, after %v", beforeMessage, afterMessage)
+	}
 	if first.Delta.Execution == nil || first.Delta.Execution.SessionRef == "" || first.Delta.Execution.TurnNumber != 1 || first.Delta.Execution.Attempt != 1 || first.Delta.Message == nil || first.Delta.Message.Text != message.Text {
 		t.Fatal("published message lost exact pins or text")
 	}
@@ -311,7 +329,7 @@ func verifyDiagnosticModelInput(t *testing.T, ctx context.Context, service *serv
 // downgrade, ensuring ordinary run visibility does not grant model-input or debug history reads.
 // verifyDiagnosticRoleChange проверяет одного интерактивного субъекта до и после понижения роли.
 // Доступ к обычной истории запуска сохраняется, а диагностическая лента и вход модели закрываются.
-func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, projectRef, runRef string) {
+func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *Repository, service *serviceplatform.Service, owner value.Principal, projectRef, runRef string, private bool) {
 	t.Helper()
 	input := port.ProofPrincipalInput{
 		ExternalActorID: "20000000-0000-4000-8000-000000009261", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
@@ -342,6 +360,17 @@ func verifyDiagnosticRoleChange(t *testing.T, ctx context.Context, repository *R
 	operator.CredentialACR = "component-interactive"
 	operator.CredentialAMR = []string{"pwd"}
 	filter := query.ModelInputFilter{RunRef: runRef, RequestRef: diagnosticFixtureRequestRef}
+	if private {
+		if snapshot, err := service.GetRunModelInputs(ctx, operator, filter); !errors.Is(err, errs.ErrNotFound) || snapshot.Selected != nil || len(snapshot.Part) != 0 {
+			t.Fatal("administrator obtained model input from another user's private chat", err)
+		}
+		for _, debug := range []bool{false, true} {
+			if events, _, _, err := service.ListRunEvents(ctx, operator, query.Filter{ResourceRef: runRef, Debug: debug}); !errors.Is(err, errs.ErrNotFound) || len(events) != 0 {
+				t.Fatal("administrator obtained events from another user's private chat", err)
+			}
+		}
+		return
+	}
 	if snapshot, err := service.GetRunModelInputs(ctx, operator, filter); err != nil || snapshot.Selected == nil || snapshot.Selected.Status != "CAPTURED" || len(snapshot.Part) == 0 {
 		t.Fatal("scoped administrator could not read the captured snapshot", err)
 	}

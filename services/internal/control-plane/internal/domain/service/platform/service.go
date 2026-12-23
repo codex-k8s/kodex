@@ -1589,7 +1589,8 @@ func (service *Service) executeResolved(ctx context.Context, input command.Comma
 			return command.Result{}, errs.ErrInvalid
 		}
 	}
-	if input.Kind == command.SubmitProviderRouteRegistration || input.Kind == command.CancelProviderRouteRegistration {
+	if input.Kind == command.SubmitProviderRouteRegistration || input.Kind == command.CancelProviderRouteRegistration ||
+		input.Kind == command.ApproveProviderRouteRegistration || input.Kind == command.DeclineProviderRouteRegistration {
 		if err := normalizeProviderRouteRegistrationCommand(&input); err != nil {
 			return command.Result{}, err
 		}
@@ -1870,7 +1871,7 @@ func knownCommand(kind command.Kind) bool {
 	case command.CreateRuntimeEnvironmentDraft, command.CreateOrganizationRuntimeEnvironmentDraft, command.SaveRuntimeEnvironmentDraft, command.ValidateRuntimeEnvironmentDraft,
 		command.PrepareEnvironmentDraftImpact, command.PublishRuntimeEnvironmentDraft, command.DiscardRuntimeEnvironmentDraft, command.RebindRuntimeEnvironment, command.RebindRuntimeSecret, command.BindInteractionIdentity, command.RevokeInteractionIdentity:
 		return true
-	case command.UpdateBranding, command.SetMaintenanceMode, command.SubmitProviderRouteRegistration, command.CancelProviderRouteRegistration:
+	case command.UpdateBranding, command.SetMaintenanceMode, command.RequestInstallationAvailability, command.RequestInstallationBackup, command.SubmitProviderRouteRegistration, command.CancelProviderRouteRegistration, command.ApproveProviderRouteRegistration, command.DeclineProviderRouteRegistration:
 		return true
 	case command.CompleteOnboarding, command.CreateProject, command.CreateProjectFile, command.CreateProjectFileRevision, command.UpdateProject, command.TrashProject, command.RestoreProject, command.PurgeProject, command.ResolveProjectPurgeRecovery,
 		command.AddPlatformMembership, command.ChangePlatformMembership, command.RemovePlatformMembership,

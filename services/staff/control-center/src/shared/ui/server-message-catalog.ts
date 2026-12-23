@@ -99,8 +99,8 @@ export const serverTokenTranslations = {
     "The workspace image failed its checks. Try running again. If the problem persists, contact your administrator.",
   ],
   RUNTIME_IMAGE_PREPARATION_NODE_CHANGED: [
-    "Нода для запуска стала недоступна во время подготовки образа.",
-    "The assigned node became unavailable while preparing the image.",
+    "Не удалось подтвердить готовность узла перед запуском. Повторите запуск. Если ошибка повторится, обратитесь к администратору.",
+    "Could not confirm that the node was ready before the run. Try running again. If the problem persists, contact your administrator.",
   ],
   RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED: [
     "Истекло время подготовки образов. Исполнение не началось.",
@@ -1191,6 +1191,47 @@ export const serverTokenTranslations = {
   MEMORY_RECORD_CHANGED: ["Запись памяти изменена", "Memory record changed"],
   NEW_ASSISTANT_CONVERSATION: ["Новый диалог", "New conversation"],
   OIDC_USER_NAME: ["Пользователь", "User"],
+  INSTALLATION_AVAILABILITY_REQUESTED: [
+    "Принят план готовности служб",
+    "Service readiness plan accepted",
+  ],
+  INSTALLATION_AVAILABILITY_APPLYING: [
+    "Выполняется план готовности служб",
+    "Applying service readiness plan",
+  ],
+  INSTALLATION_AVAILABILITY_SUCCEEDED: [
+    "Готовность служб подтверждена",
+    "Service readiness verified",
+  ],
+  INSTALLATION_AVAILABILITY_FAILED: [
+    "Подготовка служб остановлена",
+    "Service preparation stopped",
+  ],
+  INSTALLATION_BACKUP_REQUESTED: [
+    "Копия базы. Заявка принята",
+    "Database backup. Requested",
+  ],
+  INSTALLATION_BACKUP_CREATING: [
+    "Копия базы. Создаём архив",
+    "Database backup. Creating archive",
+  ],
+  INSTALLATION_BACKUP_VERIFYING: [
+    "Копия базы. Сверяем архив",
+    "Database backup. Checking archive",
+  ],
+  INSTALLATION_BACKUP_TESTING: [
+    "Копия базы. Проверяем восстановление",
+    "Database backup. Testing restore",
+  ],
+  INSTALLATION_BACKUP_SUCCEEDED: [
+    "Копия базы. Готово",
+    "Database backup. Complete",
+  ],
+  INSTALLATION_BACKUP_FAILED: ["Копия базы. Ошибка", "Database backup. Failed"],
+  INSTALLATION_BACKUP_UNCONFIRMED: [
+    "Копия базы. Требуется сверка",
+    "Database backup. Verification required",
+  ],
   INSTALLATION_MAINTENANCE_CHANGED: [
     "Изменён режим обслуживания",
     "Maintenance mode changed",
@@ -1264,6 +1305,14 @@ export const serverTokenTranslations = {
   MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED: [
     "Заявка на модельный маршрут отправлена",
     "Model provider route request submitted",
+  ],
+  MODEL_PROVIDER_ROUTE_REGISTRATION_APPROVED: [
+    "Заявка на модельный маршрут одобрена",
+    "Model provider route request approved",
+  ],
+  MODEL_PROVIDER_ROUTE_REGISTRATION_DECLINED: [
+    "Заявка на модельный маршрут отклонена",
+    "Model provider route request declined",
   ],
   MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED: [
     "Заявка на модельный маршрут отозвана",

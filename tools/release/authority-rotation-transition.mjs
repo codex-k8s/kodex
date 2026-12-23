@@ -19,7 +19,7 @@ import {readSourceMigrationReceipt} from './authority-source-migration-receipt.m
 import {workloadPods} from '../dev/component-manifest.mjs';
 import {catalogPolicyTransition, catalogPolicySource, validateCatalogPolicy, isPortableAuthorityTransition, authorityPolicySource, validateAuthorityPolicy, authorityPolicyTransitionConfiguration, authorityPolicyReadbackContract, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, writeAuthorityPrivatePlan, syncAuthorityJournalDirectory, parseAuthorityPrivateJSON, readAuthorityPrivateText} from './authority-catalog-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
-import {runtimeInspectionAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {personalIntegrationsAuthorityTransition,planPersonalIntegrationsAuthorityRegistry,validatePersonalIntegrationsAuthorityRegistry} from './authority-personal-integrations-source.mjs';
 import {activeDeploymentPods,isProvenStoppedPod} from './stable-archive-transition.mjs';
 import {componentServingReady,readCombinedComponentServingScope,readComponentServingInventories,readComponentServingInventory} from './portable-component-migration.mjs';
@@ -319,6 +319,11 @@ export async function readWorkChatAuthorityTerminal(input,kube,io={}){return rea
 export async function readRuntimeInspectionAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeInspectionAuthorityTransition);}
 export async function readRuntimeWebReadAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,runtimeWebReadAuthorityTransition);}
 export async function readProviderRouteRegistrationAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,providerRouteRegistrationAuthorityTransition);}
+export async function readSearchAndRouteAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,searchAndRouteAuthorityTransition);}
+export async function readAvailabilityAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,availabilityAuthorityTransition);}
+export async function readBackupAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,backupAuthorityTransition);}
+export async function readRouteBackupAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,routeBackupAuthorityTransition);}
+export async function readRouteDecisionAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,routeDecisionAuthorityTransition);}
 export async function readSearchServicesAuthorityTerminal(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,searchServicesAuthorityTransition);}
 export async function readTelegramAuthorityDelivered(input,kube,io={}){return readPortableAuthorityTerminal(input,kube,io,telegramPolicyTransition,'delivered');}
 // Новые личные readers используют отдельный fixed owner/late custody protocol;
@@ -454,7 +459,7 @@ export async function main(args,io={}){
  const inspect=io.inspectSource??inspectSource;
  const executeKube=io.run??((command,argv,input)=>runRaw(command,argv,input,io.execFileSync??execFileSync));
  const command=args.shift(),options={};requireValue(['plan','apply','observe','resume'].includes(command),'INVALID_COMMAND');
- while(args.length){const key=args.shift();requireValue(['--context','--kubeconfig','--portable-target','--policy-transition','--introduced-plan','--introduced-evidence','--introduced-publication','--personal-prerequisites','--migration-plan','--migration-evidence','--maintenance-plan','--maintenance-evidence','--traffic-plan','--traffic-evidence','--source','--revision','--action','--registry-file','--source-delivery-plan','--source-migration-receipt','--output','--plan','--evidence','--intent-id','--source-revision','--source-digest-sha256','--confirm','--k3s-sudo'].includes(key)&&!options[key],'INVALID_ARGUMENT');options[key]=key==='--k3s-sudo'?true:args.shift();}
+ while(args.length){const key=args.shift();requireValue(['--context','--kubeconfig','--portable-target','--policy-transition','--check-predecessor','--introduced-plan','--introduced-evidence','--introduced-publication','--personal-prerequisites','--migration-plan','--migration-evidence','--maintenance-plan','--maintenance-evidence','--traffic-plan','--traffic-evidence','--source','--revision','--action','--registry-file','--source-delivery-plan','--source-migration-receipt','--output','--plan','--evidence','--intent-id','--source-revision','--source-digest-sha256','--confirm','--k3s-sudo'].includes(key)&&!options[key],'INVALID_ARGUMENT');options[key]=key==='--k3s-sudo'?true:args.shift();}
  const loadedPlan=command==='plan'?null:readAuthorityPrivateJSON(options['--plan']);
  const profile=options['--policy-transition']??loadedPlan?.policyTransition?.profile;
  requireValue(profile===undefined||isRotationPortable(profile),'CATALOG_POLICY_TRANSITION_REQUIRED');
@@ -480,6 +485,14 @@ export async function main(args,io={}){
  if(catalog&&command!=='plan')requireValue(loadedPlan.kubeconfig===kubeconfig&&(!options['--portable-target']||fingerprint(readAuthorityPrivateJSON(options['--portable-target']))===fingerprint(targetProfile)),'CATALOG_AUTHORITY_TARGET_DRIFT');
  const catalogTarget=catalog?readCatalogTarget(targetProfile,options['--context'],get,profile):undefined;
  if(catalog&&command!=='plan')verifyCatalogTransition(loadedPlan.policyTransition,catalogTarget.transition);
+ // До остановки API проверяем исходную проекцию и точное продолжение реестра.
+ // Подготовка rotate заново проверит их под допуском изоляции.
+ if(Object.hasOwn(options,'--check-predecessor')){
+  requireValue(options['--check-predecessor']==='true'&&workChat&&command==='plan'&&options['--action']==='status',
+    'WORK_CHAT_PREFLIGHT_SCOPE_REJECTED');
+  await readWorkChatPredecessor(catalogTarget);
+  advanceWorkChatAuthorityRegistry(catalogTarget.registry.data['key-delivery-targets.yaml'],workChatRegistrySource());
+ }
  requireValue(catalog||ns.metadata.labels?.['app.kubernetes.io/part-of']==='kodex'&&ns.metadata.labels?.['kodex.dev/environment']==='staging','STAGING_NAMESPACE_REQUIRED');
 	validateRotationPrerequisites(get('serviceaccount','internal-rpc-authority-migrator'),get('networkpolicy','internal-rpc-authority-migrator'),get('networkpolicy','internal-rpc-authority-postgresql-from-migrator'));
 	requireValue(kube('auth','can-i','create','jobs','-n',namespace).trim()==='yes'&&
@@ -637,7 +650,12 @@ export async function main(args,io={}){
    requireValue(fingerprint(fresh)===fingerprint(plan.maintenance),'CATALOG_API_ADMISSION_DRIFT');
  };
 	 if(command==='apply'){
-  const confirmation=profile===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-AUTHORITY'
+  const confirmation=profile===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-AUTHORITY'
+      :profile===availabilityAuthorityTransition?'APPLY-AVAILABILITY-AUTHORITY'
+      :profile===backupAuthorityTransition?'APPLY-BACKUP-AUTHORITY'
+      :profile===routeBackupAuthorityTransition?'APPLY-ROUTES-AND-BACKUP-AUTHORITY'
+      :profile===routeDecisionAuthorityTransition?'APPLY-ROUTE-DECISION-AUTHORITY'
+      :profile===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-AUTHORITY'
       :profile===providerRouteRegistrationAuthorityTransition?'APPLY-PROVIDER-ROUTE-REGISTRATION-AUTHORITY'
     :profile===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-AUTHORITY'
     :profile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY':workChat?'APPLY-WORK-CHAT-AUTHORITY'

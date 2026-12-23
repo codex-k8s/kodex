@@ -4,6 +4,7 @@
 import argparse
 import copy
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -33,7 +34,7 @@ PROOF_SCHEMA = 'kodex.model-provider-tls-proof/v1'
 SHA = re.compile(r'[a-f0-9]{64}')
 SOURCE = re.compile(r'[a-f0-9]{40}')
 REGISTRATION_FIELDS = ('schema', 'provider_id', 'base_url', 'api', 'route_kind', 'route_version', 'models')
-MODEL_FIELDS = ('id', 'context_window_tokens', 'maximum_output_tokens', 'reasoning_effort', 'thinking_budget_tokens')
+MODEL_FIELDS = ('id', 'context_window_tokens', 'maximum_output_tokens', 'image_input', 'reasoning_effort', 'thinking_budget_tokens')
 
 
 def load_model_installer():
@@ -334,7 +335,7 @@ def export_request(state, ref, output):
     return {key: request[key] for key in ('ref', 'version', 'state', 'registrationSha256')}
 
 
-def create_plan(state, source, registration_path, tls_proof, output, request_ref):
+def create_plan(state, source, registration_path, tls_proof, output, request_ref, *, review_attempt=None):
     """Строит immutable append-only план от свежего mounted catalogue и точного Git-снимка."""
     source_identity(source)
     binding = target(state)
@@ -380,6 +381,9 @@ def create_plan(state, source, registration_path, tls_proof, output, request_ref
             'basePolicy': {'name': base['metadata']['name'], 'uid': base['metadata']['uid'], 'seal': seal(base),
                            'digest': egress_base_digest(deployments['egress-gateway'])},
             'catalog': catalog, 'deployments': resources, 'replay': replay, 'postgres': postgres}
+    if review_attempt is not None:
+        require(SHA.fullmatch(review_attempt), 'PROVIDER_PUBLICATION_REVIEW_INVALID')
+        plan['reviewAttemptSha256'] = review_attempt
     raw = compact(plan)
     write_durable(output, raw)
     return publication(plan, 'PLANNED', digest(raw))
@@ -405,7 +409,8 @@ def egress_base_digest(deployment):
 def load_plan(path, expected, state):
     """Сверяет immutable bytes плана и точную установку до использования readback."""
     plan = bootstrap_completion.pinned_json(path, expected, 1 << 20)
-    require(set(plan) == {'schema', 'context', 'sourceSha', 'clusterUID', 'namespaceUID', 'registrationSha256',
+    require(isinstance(plan, dict) and ('reviewAttemptSha256' not in plan or SHA.fullmatch(plan['reviewAttemptSha256']))
+            and set(plan) - {'reviewAttemptSha256'} == {'schema', 'context', 'sourceSha', 'clusterUID', 'namespaceUID', 'registrationSha256',
                           'definitionKey', 'requestRef', 'requestVersion', 'operatorTLSProofSha256', 'priorCatalog',
                           'basePolicy', 'catalog', 'deployments', 'replay', 'postgres'} and
             plan['schema'] == PLAN_SCHEMA and plan['context'] == state.context and
@@ -431,18 +436,42 @@ def egress_policy_matches(response, desired_catalog, desired_base):
     raw = response.read(4097)
     if len(raw) > 4096:
         return False
-    value = exact_json(raw)
-    return (value.get('modelProviderCatalogDigest') == desired_catalog and value.get('digest') == desired_base and
-            value.get('policyState') == 'ACTIVE' and value.get('processState') == 'READY' and value.get('resolverState') == 'CONFIGURED')
+    try:
+        value = exact_json(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(value, dict)
+        and value.get('modelProviderCatalogDigest') == desired_catalog
+        and value.get('digest') == desired_base
+        and value.get('policyState') == 'ACTIVE'
+        and value.get('processState') == 'READY'
+        and value.get('resolverState') == 'CONFIGURED'
+    )
 
 
-def owner_definition_ready(state, plan, provider):
-    """Проверяет ровно включённый Git-owned дескриптор в авторитетной базе."""
+def consumer_ready(state, name, pods, catalog_digest, base_digest):
+    """Проверяет обслуживаемую политику либо готовность каждой реплики между двумя чтениями состава группы."""
+    require(name in COMPONENTS and pods, 'PROVIDER_PUBLICATION_COHORT_DRIFT')
+    try:
+        if name == 'egress-gateway':
+            return all(technical_pod_readback(
+                state, pod, '/policy', lambda response: egress_policy_matches(response, catalog_digest, base_digest)
+            ) for pod in pods)
+        return all(technical_pod_readback(state, pod, '/readyz', lambda response: response.status == 204)
+                   for pod in pods)
+    except (OSError, http.client.HTTPException, subprocess.SubprocessError):
+        return False
+
+
+def owner_definition_ready(state, plan, provider, *, staged=False):
+    """Сверяет точный дескриптор и доступность с ожидаемой фазой публикации."""
+    visibility = 'NOT enabled' if staged else 'enabled'
     definition = plan['definitionKey'].encode().hex()
     descriptor = compact(provider).hex()
     statement = (
         'BEGIN READ ONLY; SET LOCAL statement_timeout=\'5s\'; '
-        'SELECT count(*) = 1 FROM control_plane.provider_definitions WHERE enabled '
+        f'SELECT count(*) = 1 FROM control_plane.provider_definitions WHERE {visibility} '
         f"AND stable_key = convert_from(decode('{definition}', 'hex'), 'UTF8') AND adapter_key = stable_key "
         "AND capabilities->>'managedBy' = 'git' "
         f"AND capabilities->'modelProvider' = convert_from(decode('{descriptor}', 'hex'), 'UTF8')::jsonb; ROLLBACK;\n"
@@ -452,7 +481,7 @@ def owner_definition_ready(state, plan, provider):
     return result.stdout.strip() == b't' and postgres_binding(state) == plan['postgres']
 
 
-def observed_catalog(state, plan, plan_sha, *, broker_resume=None):
+def observed_catalog(state, plan, plan_sha, *, broker_resume=None, staged=False, online=False):
     """Сверяет exact mounted bytes и живой cohort до terminal PUBLISHED."""
     prior = plan['priorCatalog']
     prior_resource, prior_raw, previous = live_catalog(state, prior['name'])
@@ -508,15 +537,11 @@ def observed_catalog(state, plan, plan_sha, *, broker_resume=None):
             require(cohort[name][:2] == (deployment['metadata']['uid'], deployment['metadata']['resourceVersion']),
                     'PROVIDER_PUBLICATION_COHORT_DRIFT')
             pods = cohort[name][3]
-            if name == 'egress-gateway':
-                require(all(technical_pod_readback(state, pod, '/policy',
-                            lambda response: egress_policy_matches(response, catalog_digest, base['digest']))
-                            for pod in pods), 'PROVIDER_PUBLICATION_EGRESS_NOT_READY')
-            if name == 'secret-broker':
-                require(all(technical_pod_readback(state, pod, '/readyz', lambda response: response.status == 204)
-                            for pod in pods), 'PROVIDER_PUBLICATION_BROKER_NOT_READY')
+            if online or name != 'control-plane':
+                require(consumer_ready(state, name, pods, catalog_digest, base['digest']),
+                        'PROVIDER_PUBLICATION_COMPONENT_NOT_READY')
             if name == 'control-plane':
-                require(owner_definition_ready(state, plan, provider), 'PROVIDER_PUBLICATION_DEFINITION_NOT_READY')
+                require(owner_definition_ready(state, plan, provider, staged=staged), 'PROVIDER_PUBLICATION_DEFINITION_NOT_READY')
         require(read_cohort(state, eligible) == cohort and target(state) ==
                 {field: plan[field] for field in ('clusterUID', 'namespaceUID')}, 'PROVIDER_PUBLICATION_COHORT_DRIFT')
         current, current_raw, _ = live_catalog(state, desired_name)
@@ -705,8 +730,9 @@ def maintenance_readback(state, closed_plan, evidence):
     return {'maintenanceID': value['maintenanceID'], 'deploymentUID': value['deploymentUID'], 'serviceUID': facts['uid']}
 
 
-def phase_operation(state, plan, step):
+def phase_operation(state, plan, step, *, online=False):
     """Возвращает точный preimage либо доказывает уже наблюдённый результат фазы."""
+    require(not online or step in ('catalog', *COMPONENTS), 'PROVIDER_PUBLICATION_ONLINE_STEP_INVALID')
     desired = plan['catalog']
     desired_name = desired['metadata']['name']
     if step == 'catalog':
@@ -723,19 +749,19 @@ def phase_operation(state, plan, step):
     facts = metadata(deployment)
     require(facts['uid'] == intent['uid'], 'PROVIDER_PUBLICATION_DEPLOYMENT_REPLACED')
     fingerprint = deployment_seal(deployment)
-    before = intent['stopped'] if step == 'control-plane' else intent['before']
+    before = intent['stopped'] if step == 'control-plane' and not online else intent['before']
     after = intent['stopped'] if step == 'stop-control-plane' else intent['after']
     if fingerprint == after:
         if step == 'stop-control-plane':
             require_stopped(state, deployment)
         return None, None, facts['resourceVersion']
     require(fingerprint == before, 'PROVIDER_PUBLICATION_DEPLOYMENT_DRIFT')
-    if step == 'control-plane':
+    if step == 'control-plane' and not online:
         require_stopped(state, deployment)
     expected = copy.deepcopy(deployment)
     operations = [{'op': 'test', 'path': '/metadata/uid', 'value': facts['uid']},
                   {'op': 'test', 'path': '/metadata/resourceVersion', 'value': facts['resourceVersion']}]
-    if name == 'control-plane':
+    if name == 'control-plane' and not online:
         replicas = 0 if step == 'stop-control-plane' else intent['replicas']
         operations.append({'op': 'replace', 'path': '/spec/replicas', 'value': replicas})
         expected['spec']['replicas'] = replicas
@@ -876,11 +902,14 @@ def apply_next(state, plan, plan_sha, directory, closed_plan, closed_evidence, r
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest='mode', required=True)
-    for mode in ('extract', 'export-request', 'plan', 'approve', 'readback', 'apply-next', 'reconcile'):
+    for mode in ('extract', 'check-next', 'serve', 'export-request', 'plan', 'approve', 'readback', 'apply-next', 'reconcile'):
         child = modes.add_parser(mode)
         child.add_argument('--context', required=True)
         child.add_argument('--kubeconfig', type=Path, required=True)
-        if mode in ('approve', 'readback', 'apply-next', 'reconcile'):
+        if mode in ('check-next', 'serve'):
+            child.add_argument('--source-sha', required=True)
+            child.add_argument('--state-directory', type=Path, required=True)
+        elif mode in ('approve', 'readback', 'apply-next', 'reconcile'):
             child.add_argument('--plan', type=Path, required=True)
             child.add_argument('--plan-sha256', required=True)
             if mode in ('apply-next', 'reconcile'):
@@ -902,6 +931,20 @@ def main():
         state = State(args.context, args.kubeconfig)
         if args.mode == 'extract':
             result = extract(state, args.output)
+        elif args.mode == 'serve':
+            import signal
+            import sys
+            from provider_catalog_online import serve
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+            from portable_wizard import Rejected as ConnectionRejected
+            try:
+                serve(state, args.source_sha, args.state_directory)
+            except ConnectionRejected:
+                raise Rejected('PROVIDER_PUBLICATION_CONNECTION_REQUIRED') from None
+            return
+        elif args.mode == 'check-next':
+            from provider_route_review import check_next
+            result = check_next(state, args.source_sha, args.state_directory)
         elif args.mode == 'export-request':
             result = export_request(state, args.request_ref, args.output)
         elif args.mode == 'plan':

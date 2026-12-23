@@ -1900,6 +1900,13 @@ func (repository *Repository) claimOrdinaryIntegrationInvocationsTx(ctx context.
 			return nil, err
 		}
 	}
+	var pending bool
+	if err := tx.QueryRow(ctx, queryIntegrationClaimPending, scope.organizationID).Scan(&pending); err != nil {
+		return nil, errs.ErrUnavailable
+	}
+	if !pending {
+		return []map[string]any{}, nil
+	}
 	candidateLimit := limit
 	if sshLane {
 		candidateLimit = sshComposeAdmissionScanLimit
@@ -2024,7 +2031,7 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 		len(payload.ResultSummary) > 64<<10 ||
 		payload.Success && (payload.SafeErrorCode != "" || payload.EffectKey == "" || payload.InputDigest == "" ||
 			payload.ProviderEffectRef == "" || len(payload.ResponseDigest) != sha256.Size*2 || payload.ResultSummary == "") ||
-		!payload.Success && (!safeIntegrationErrorCode(payload.SafeErrorCode) || payload.EffectKey != "" ||
+		!payload.Success && (payload.EffectKey != "" ||
 			payload.InputDigest != "" || payload.ProviderEffectRef != "" || payload.ResponseDigest != "") {
 		return commandOutcome{}, errs.ErrInvalid
 	}
@@ -2039,6 +2046,9 @@ func (repository *Repository) completeIntegrationInvocationTx(ctx context.Contex
 		return commandOutcome{}, errs.ErrNotFound
 	} else if err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
+	}
+	if !payload.Success && !safeInvocationError(operation, payload.SafeErrorCode, payload.ResultSummary) {
+		return commandOutcome{}, errs.ErrInvalid
 	}
 	if (operation == repositoryBundleOperation) != bundle {
 		return commandOutcome{}, errs.ErrForbidden
@@ -2179,6 +2189,12 @@ func integrationGateContextSummary(connectionName, capabilityName, operation str
 		name = strings.TrimSpace(operation)
 	}
 	return truncate(strings.TrimSpace(connectionName)+" · "+name, 1000)
+}
+
+// safeInvocationError additionally admits empty reader failures for the operation read from owner state.
+// safeInvocationError дополнительно допускает отказ чтения без данных для операции, которую установил владелец состояния.
+func safeInvocationError(operation, code, summary string) bool {
+	return safeIntegrationErrorCode(code) || summary == "" && integrationpackage.CrawlReadFailure(operation, code)
 }
 
 // safeIntegrationErrorCode allows only the closed integration failure-code set plus the email

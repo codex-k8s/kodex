@@ -111,8 +111,9 @@ func TestActivateSnapshotReusesPendingReceiptUntilWatermarkPersists(t *testing.T
 // activationAttestor — воспроизводимая локальная оснастка аттестации со счётчиком вызовов и сменой
 // синтетической квитанции после первого выпуска; удалённой проверки здесь нет.
 type activationAttestor struct {
-	now   time.Time
-	calls int
+	onCall func()
+	now    time.Time
+	calls  int
 }
 
 // Attest returns a five-minute fixture receipt relative to the configured clock and records the call;
@@ -124,6 +125,9 @@ func (attestor *activationAttestor) Attest(
 	repository.SnapshotState,
 ) (repository.SnapshotAttestationReceipt, error) {
 	attestor.calls++
+	if attestor.onCall != nil {
+		attestor.onCall()
+	}
 	receiptID := "82d62007-3a12-4c43-8a0b-1dbf694f55b4"
 	if attestor.calls > 1 {
 		receiptID = "76932eaf-7d68-4a4d-a8dc-22d4ffc7aa72"
@@ -260,4 +264,77 @@ func (*activationStore) Freshness(_ context.Context, state repository.SnapshotSt
 // токена не сохраняется.
 func (*activationStore) RegisterIssuedContext(context.Context, repository.SnapshotState, repository.IssuedContextBinding) error {
 	return nil
+}
+
+// TestActivationRefreshesReceiptWhileWaitingForPromotion bounds retries even when
+// the receipt itself lasts five minutes and promotion has not yet been observed.
+// TestActivationRefreshesReceiptWhileWaitingForPromotion ограничивает повторы,
+// когда квитанция действует пять минут, а публикация ещё не подтверждена.
+func TestActivationRefreshesReceiptWhileWaitingForPromotion(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 22, 20, 37, 0, 0, time.UTC)
+	store := &activationStore{activationErrors: []error{
+		repository.ErrSnapshotRollback, repository.ErrSnapshotRollback,
+	}}
+	attestor := &activationAttestor{now: now}
+	application, err := NewAuthority(newActivationAuthority(t, now, store), attestor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	application.now = func() time.Time { return now }
+	for _, delay := range []time.Duration{0, 24 * time.Second} {
+		now = now.Add(delay)
+		if application.ActivateSnapshot(context.Background()) == nil {
+			t.Fatal("snapshot admitted before promotion")
+		}
+	}
+	now = now.Add(time.Second)
+	if err := application.ActivateSnapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if attestor.calls != 2 || len(store.receiptIDs) != 3 ||
+		store.receiptIDs[0] != store.receiptIDs[1] || store.receiptIDs[1] == store.receiptIDs[2] {
+		t.Fatalf("unexpected activation retries: calls=%d ids=%v", attestor.calls, store.receiptIDs)
+	}
+}
+
+// TestActivationRejectsStaleAttestation bounds both clocks and refuses a replayed
+// identifier even if a subsequent exchange reports a new expiration.
+// TestActivationRejectsStaleAttestation ограничивает оба срока и исключает повтор
+// идентификатора даже при получении нового срока во время следующего обмена.
+func TestActivationRejectsStaleAttestation(t *testing.T) {
+	t.Parallel()
+	for _, problem := range []string{"slow", "expiring", "repeated"} {
+		t.Run(problem, func(t *testing.T) {
+			now := time.Date(2026, time.December, 22, 20, 37, 0, 0, time.UTC)
+			store := &activationStore{activationErrors: []error{repository.ErrSnapshotRollback}}
+			attestor := &activationAttestor{now: now}
+			application, err := NewAuthority(newActivationAuthority(t, now, store), attestor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			application.now = func() time.Time { return now }
+			if application.ActivateSnapshot(context.Background()) == nil {
+				t.Fatal("snapshot admitted before promotion")
+			}
+			now = now.Add(31 * time.Second)
+			attestor.now = now
+			switch problem {
+			case "slow":
+				attestor.onCall = func() { now = now.Add(25 * time.Second) }
+			case "expiring":
+				attestor.now = now.Add(-5*time.Minute + 5*time.Second)
+			case "repeated":
+				attestor.calls = 0
+			}
+			if application.ActivateSnapshot(context.Background()) == nil || len(store.receiptIDs) != 1 {
+				t.Fatal("unusable receipt reached snapshot activation")
+			}
+			attestor.onCall = nil
+			attestor.now = now
+			if err := application.ActivateSnapshot(context.Background()); err != nil {
+				t.Fatalf("fresh attestation did not restore activation: %v", err)
+			}
+		})
+	}
 }

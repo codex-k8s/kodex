@@ -207,8 +207,10 @@ func (runtime *runtime) Run(ctx context.Context) error {
 				runtime.setAssistantUnavailable(ctx)
 			}
 		case <-poll.C:
-			if err := runtime.reconcileWorkspaceStorage(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				runtime.logger.WarnContext(ctx, "runtime workspace storage reconciliation is unavailable")
+			previous := runtime.imagePreparation
+			reportFirst := previous.reportable(time.Now()) && len(runtime.capacity) < cap(runtime.capacity)
+			if !reportFirst {
+				runtime.sweepWorkspaces(ctx)
 			}
 			if len(runtime.capacity) >= cap(runtime.capacity) {
 				poll.Reset(idleBackoff.Next(true))
@@ -222,8 +224,22 @@ func (runtime *runtime) Run(ctx context.Context) error {
 				claimDegraded = false
 				runtime.logger.InfoContext(ctx, "runtime claim delivery restored")
 			}
-			poll.Reset(idleBackoff.Next(err == nil && claimed > 0))
+			progress := claimed > 0 || runtime.imagePreparation.newTaskAfter(previous, time.Now())
+			poll.Reset(idleBackoff.Next(err == nil && progress))
+			if reportFirst {
+				runtime.sweepWorkspaces(ctx)
+			}
 		}
+	}
+}
+
+// sweepWorkspaces runs one bounded pass per poll, after any live image report.
+// The same loop retains exclusive ownership of all polls and cancellation.
+// sweepWorkspaces выполняет один ограниченный обход за цикл после срочного отчёта о подготовке образа.
+// Опрос и отмена остаются в одном последовательном цикле.
+func (runtime *runtime) sweepWorkspaces(ctx context.Context) {
+	if err := runtime.reconcileWorkspaceStorage(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		runtime.logger.WarnContext(ctx, "runtime workspace storage reconciliation is unavailable")
 	}
 }
 

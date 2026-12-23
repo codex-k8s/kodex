@@ -275,8 +275,8 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				message = filetransfer.ErrDownloadDenied.Error()
 			} else if errors.Is(callErr, filetransfer.ErrDownloadContent) {
 				message = filetransfer.ErrDownloadContent.Error()
-			} else if errors.Is(callErr, errReadRange) {
-				message = errReadRange.Error()
+			} else if diagnostic, ok := safeWorkspaceDiagnostic(callErr, handler.store.input); ok {
+				message = diagnostic
 			} else if errors.Is(callErr, errPackageArchiveDenied) {
 				message = errPackageArchiveDenied.Error()
 			} else if errors.Is(callErr, errPackageInstall) {
@@ -310,12 +310,15 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	case <-ctx.Done():
 		return nil, errFiles
 	}
-	argumentCount, valid := closedToolArguments(handler.store.input, name, arguments)
-	if !valid {
+	argumentCount, command, validationErr := validateToolArguments(handler.store.input, name, arguments)
+	if validationErr != nil {
+		return nil, validationErr
+	}
+	if handler.closed.Load() {
 		return nil, errFiles
 	}
-	if handler.closed.Load() || handler.authorize(ctx, id+"-before") != nil {
-		return nil, errFiles
+	if handler.authorize(ctx, id+"-before") != nil {
+		return nil, errAdmission
 	}
 	call := runtimecontract.NativeToolCall{CallID: id, Revision: 1, Kind: runtimecontract.NativeToolKindDynamicTool, State: runtimecontract.NativeToolStateRunning}
 	call.SafeParameters = workspaceActivity(name, argumentCount, arguments, nil, nil)
@@ -442,20 +445,7 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	case runtimecontract.WorkspaceToolInstall:
 		result, err = handler.install(ctx, id, arguments)
 	case runtimecontract.WorkspaceToolExecute:
-		var params struct {
-			Command   string   `json:"command"`
-			Arguments []string `json:"arguments"`
-			Directory string   `json:"directory"`
-			Timeout   int      `json:"timeout_seconds"`
-		}
-		if internalrpcauth.DecodeStrictJSON(arguments, &params) != nil || !runtimecontract.RuntimeWorkspaceCommandAllowed(handler.store.input, params.Command) {
-			return nil, errExecutor
-		}
-		request := ExecutorRequest{Action: "RUN", Binding: handler.store.input.InputDigest, Command: params.Command, Arguments: params.Arguments, Directory: params.Directory, TimeoutSeconds: params.Timeout}
-		if !validCommandArguments(request) || request.TimeoutSeconds > handler.store.input.EnvironmentPolicy.Resources.CommandTimeoutSeconds() {
-			return nil, errExecutor
-		}
-		commandResult, commandErr := handler.execute(ctx, request)
+		commandResult, commandErr := handler.execute(ctx, command)
 		if commandErr != nil || commandResult.Status == "UNKNOWN" {
 			handler.closed.Store(true)
 			return nil, errExecutor
@@ -471,11 +461,20 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 		return nil, errFiles
 	}
 	if err != nil {
+		// Directory existence and file-format diagnostics also disclose a read result.
+		// Сведения о наличии файла и его формате тоже относятся к результату чтения.
+		if (err == errMissing || err == errReadContent || err == errInvalidPath) &&
+			(!handler.store.input.EnvironmentPolicy.Resources.EffectiveWorkspacePermissions().Read || handler.authorize(ctx, id+"-after") != nil) {
+			return nil, errAccess
+		}
 		return nil, err
 	}
 	if handler.authorize(ctx, id+"-after") != nil {
 		if name == runtimecontract.WorkspaceToolCheckout {
 			return nil, checkoutRejected(checkoutOwnerAfterDenied)
+		}
+		if name == runtimecontract.WorkspaceToolList || name == runtimecontract.WorkspaceToolRead {
+			return nil, errAccess
 		}
 		return nil, errFiles
 	}
@@ -520,38 +519,6 @@ func (handler *Handler) Ready(ctx context.Context) error {
 		return errExecutor
 	}
 	return nil
-}
-
-// closedToolArguments enforces the producer catalog's exact case-sensitive field names,
-// required selectors and non-null object values before typed decoding or owner admission.
-// It composes the existing duplicate/depth decoder instead of introducing another JSON parser.
-// closedToolArguments проверяет exact case-sensitive field names, required selectors и non-null
-// object values каталога producer до typed decode либо owner admission. Использует существующий
-// duplicate/depth decoder без нового JSON parser.
-func closedToolArguments(input runtimecontract.RunnerInput, name string, raw json.RawMessage) (int, bool) {
-	var fields map[string]json.RawMessage
-	if internalrpcauth.DecodeStrictJSON(raw, &fields) != nil || fields == nil {
-		return 0, false
-	}
-	for _, tool := range Tools(input) {
-		if tool["name"] != name {
-			continue
-		}
-		schema := tool["inputSchema"].(map[string]any)
-		properties := schema["properties"].(map[string]any)
-		for key, value := range fields {
-			if _, exists := properties[key]; !exists || string(value) == "null" {
-				return 0, false
-			}
-		}
-		for _, key := range schema["required"].([]string) {
-			if _, exists := fields[key]; !exists {
-				return 0, false
-			}
-		}
-		return len(fields), true
-	}
-	return 0, false
 }
 
 // workspaceRequestKey canonicalizes only bounded scalar JSON-RPC IDs for own-request cancellation.

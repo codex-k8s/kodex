@@ -41,7 +41,7 @@ RUNTIME_IMAGE_PREPARATION_REGISTRY_UNAVAILABLE:
 RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED:
   other: "The image failed its pre-execution check. Check the image admission status in the environment settings."
 RUNTIME_IMAGE_PREPARATION_NODE_CHANGED:
-  other: "The assigned node became unavailable while preparing the image."
+  other: "Could not confirm that the node was ready before the run. Try running again. If the problem persists, contact your administrator."
 RUNTIME_IMAGE_PREPARATION_DEADLINE_EXCEEDED:
   other: "Image preparation timed out before execution started."
 RUNTIME_IMAGE_PREPARATION_WORKSPACE_UNAVAILABLE:
@@ -244,6 +244,10 @@ PROVIDER_ACCOUNT_UPDATED:
   other: Model account updated
 MODEL_PROVIDER_ROUTE_REGISTRATION_SUBMITTED:
   other: "Model provider route request submitted"
+MODEL_PROVIDER_ROUTE_REGISTRATION_APPROVED:
+  other: "Model provider route request approved"
+MODEL_PROVIDER_ROUTE_REGISTRATION_DECLINED:
+  other: "Model provider route request declined"
 MODEL_PROVIDER_ROUTE_REGISTRATION_CANCELLED:
   other: "Model provider route request withdrawn"
 MODEL_PROVIDER_ROUTE_INSTALLATION_TRANSITIONED:
@@ -266,6 +270,28 @@ PROVIDER_CREDENTIAL_REFRESH_COMMITTED:
   other: Refreshed model credentials activated
 INSTALLATION_MAINTENANCE:
   other: New runs are paused during maintenance
+INSTALLATION_AVAILABILITY_REQUESTED:
+  other: Service readiness plan accepted
+INSTALLATION_AVAILABILITY_APPLYING:
+  other: Applying service readiness plan
+INSTALLATION_AVAILABILITY_SUCCEEDED:
+  other: Service readiness verified
+INSTALLATION_AVAILABILITY_FAILED:
+  other: Service preparation stopped
+INSTALLATION_BACKUP_REQUESTED:
+  other: "Database backup. Requested"
+INSTALLATION_BACKUP_CREATING:
+  other: "Database backup. Creating archive"
+INSTALLATION_BACKUP_VERIFYING:
+  other: "Database backup. Checking archive"
+INSTALLATION_BACKUP_TESTING:
+  other: "Database backup. Testing restore"
+INSTALLATION_BACKUP_SUCCEEDED:
+  other: "Database backup. Complete"
+INSTALLATION_BACKUP_FAILED:
+  other: "Database backup. Failed"
+INSTALLATION_BACKUP_UNCONFIRMED:
+  other: "Database backup. Verification required"
 INSTALLATION_MAINTENANCE_CHANGED:
   other: Maintenance mode changed
 INSTALLATION_OWNER_NAME:
@@ -920,6 +946,10 @@ PERMISSION_AGENT_AVATAR_MANAGE_NAME:
   other: Manage AI employee avatars
 PERMISSION_AGENT_AVATAR_MANAGE_DESCRIPTION:
   other: Set and remove a prepared image artifact for an assigned AI employee
+PERMISSION_PROVIDER_ROUTE_APPROVE_NAME:
+  other: "Review provider routes"
+PERMISSION_PROVIDER_ROUTE_APPROVE_DESCRIPTION:
+  other: "Approve verified plans and decline requests as an installation administrator."
 PERMISSION_PROVIDER_ACCOUNT_VIEW_NAME:
   other: View provider accounts
 PERMISSION_PROVIDER_ACCOUNT_VIEW_DESCRIPTION:

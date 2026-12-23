@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 import fcntl
 import hashlib
 import ipaddress
@@ -20,8 +21,11 @@ import yaml
 
 import bootstrap_completion
 import clamav_profile
+import egress_secret_access
+import kubernetes_api_profile
 import image_policy_inputs
 import portable_storage_probe as storage_probe
+from deployment_profile import Rejected as ProfileRejected
 from portable_preflight import DEPENDENCY_FAILURE_HELP, PREFLIGHT_REJECTION
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,7 +33,17 @@ FORMAT = "kodex.portable-wizard/v1"
 PREFLIGHT_FORMAT = "kodex.portable-wizard-preflight/v1"
 PORTABLE_FORMAT = "kodex.portable-install-profile/v1"
 RESUME_READY = "PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"
+INITIAL_RESUME_READY = "INITIAL_AUTHORITY_RESUME_PREFLIGHT_PASSED"
 RESUME_MODES = {"resume-plan", "resume"}
+INITIAL_RESUME_MODES = {"initial-resume-plan", "initial-resume"}
+WORKLOAD_RESUME_READY = "WORKLOAD_BOOTSTRAP_RESUME_PREFLIGHT_PASSED"
+WORKLOAD_RESUME_MODES = {"workload-resume-plan", "workload-resume"}
+WORKLOAD_PROFILES = {
+    "workloads": (None, None),
+    "workloads-api": (kubernetes_api_profile.transform, "--repair-kubernetes-api-endpoints"),
+    "workloads-egress": (egress_secret_access.transform, "--repair-egress-secret-access"),
+}
+WORKLOAD_ATTEMPT = "workload-resume"
 PORTABLE_FIELDS = {"schema", "identity", "tls", "render_sha256", "source_sha", "release_lock_sha256", "options"}
 RENDER_SIZE_LIMIT = 32 * 1024 * 1024
 KUBECONFIG_SIZE_LIMIT = 4 * 1024 * 1024
@@ -243,10 +257,42 @@ def render_options(config):
     return result
 
 
-def installation_command(config, mode, state, *, target, completion=None):
+@dataclass(frozen=True)
+class WorkloadInputs:
+    stage: str
+    previous: Path
+    previous_sha256: str
+    inventory_sha256: str | None = None
+
+
+def installation_command(config, mode, state, *, target, completion=None, workload=None, queue=None):
     native_mode = "resume-authority-published" if mode in RESUME_MODES else mode
+    if mode in INITIAL_RESUME_MODES:
+        native_mode = "resume-authority-bootstrap"
+    if mode in WORKLOAD_RESUME_MODES:
+        native_mode = "resume-workloads"
+    if mode == "queue-upgrade":
+        native_mode = "upgrade"
     cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", native_mode,
            "--render", config["render"], "--render-sha256", config["render_sha256"]]
+    require((mode == "queue-upgrade") == (queue is not None), "UPGRADE_EVIDENCE_REQUIRED")
+    if mode == "queue-upgrade":
+        require(completion is not None and workload is None and UID.fullmatch(target["clusterUID"]) and
+                UID.fullmatch(target["namespaceUID"]) and HEX.fullmatch(queue[1]) and HEX.fullmatch(completion[1]),
+                "UPGRADE_EVIDENCE_REQUIRED")
+        cmd += ["--preimage-directory", str(state / "preimage"), "--allow-reconciled-bootstrap-completion",
+                "--parked-queue-receipt", str(queue[0]), "--parked-queue-sha256", queue[1]]
+    if mode == "upgrade-readback":
+        # Для потерянного ответа разрешена только сверка сохранённой попытки.
+        # Квитанции и их отпечатки проверяет тот же установщик, что и в CLI.
+        render = path_of(config["render"])
+        require(render.name == "candidate-render.yaml" and render.resolve() == render and
+                UID.fullmatch(target["clusterUID"]) and UID.fullmatch(target["namespaceUID"]) and
+                completion is None and workload is None, "UPGRADE_READBACK_INPUT")
+        private_directory(render.parent)
+        cmd = [str(ROOT / "install.sh"), "--portable-release", "--mode", "readback",
+               "--readback-upgrade-from", str(render.parent), "--render-sha256", config["render_sha256"],
+               "--expected-installation-namespace", target["namespaceUID"]]
     if mode != "plan":
         cmd += ["--kubeconfig", config["kubeconfig"], "--context", config["context"],
                 "--expected-cluster-uid", target["clusterUID"]]
@@ -256,11 +302,20 @@ def installation_command(config, mode, state, *, target, completion=None):
     if mode == "apply":
         cmd += ["--preimage-directory", str(preimage), "--expected-installation-namespace",
                 target["namespaceUID"] or "absent"]
-    if mode in RESUME_MODES:
+    if mode in WORKLOAD_RESUME_MODES:
+        require(workload is not None and workload.stage in WORKLOAD_PROFILES, "WORKLOAD_PROFILE_REQUIRED")
+        cmd += ["--previous-render", str(workload.previous), "--previous-render-sha256", workload.previous_sha256,
+                "--preserve-observability-profile", "--buildkit-runtime-profile", "standard"]
+        if flag := WORKLOAD_PROFILES[workload.stage][1]:
+            cmd.append(flag)
+        if mode == "workload-resume":
+            require(HEX.fullmatch(workload.inventory_sha256 or ""), "WORKLOAD_REVIEW_REQUIRED")
+            cmd += ["--expected-resume-inventory-sha256", workload.inventory_sha256]
+    if mode in RESUME_MODES | INITIAL_RESUME_MODES | WORKLOAD_RESUME_MODES:
         require(completion is not None, "RESUME_COMPLETION_RECEIPT_REQUIRED")
-    if mode == "resume":
+    if mode in {"resume", "initial-resume", "workload-resume"}:
         cmd += ["--preimage-directory", str(preimage)]
-    if mode == "resume-plan":
+    if mode in {"resume-plan", "initial-resume-plan", "workload-resume-plan"}:
         cmd += ["--resume-check-only"]
     if completion is not None:
         receipt, digest = completion
@@ -277,8 +332,8 @@ def installation_command(config, mode, state, *, target, completion=None):
     return cmd
 
 
-def invoke_installer(config, mode, state, *, target, completion=None):
-    cmd = installation_command(config, mode, state, target=target, completion=completion)
+def invoke_installer(config, mode, state, *, target, completion=None, workload=None, queue=None):
+    cmd = installation_command(config, mode, state, target=target, completion=completion, workload=workload, queue=queue)
     variables = os.environ | {environment: config.get(name, "") for name, (_, environment) in TLS_IPS.items()}
     with tempfile.NamedTemporaryFile(prefix=mode + "-", suffix=".log", dir=state, delete=False) as log:
         print(f"{mode} → {log.name}", file=sys.stderr, flush=True)
@@ -309,28 +364,45 @@ def invoke_installer(config, mode, state, *, target, completion=None):
                     break
         require(result == 0, mode.upper().replace("-", "_") + "_FAILED")
         log.seek(0)
+        if mode in {"upgrade-readback", "queue-upgrade"}:
+            last = b""
+            for line in log:
+                if line.strip():
+                    last = line
+            try:
+                proof = json.loads(last, object_pairs_hook=unique_fields)
+                require(isinstance(proof, dict) and proof.get("status") == "PARKED_QUEUE_VERIFIED"
+                        and type(proof.get("parkedRoots")) is int and proof["parkedRoots"] >= 0,
+                        "UPGRADE_READBACK_FAILED")
+            except (ValueError, UnicodeError):
+                raise Rejected("UPGRADE_READBACK_FAILED") from None
+            return proof
         keywords = {"plan": "PLANNED", "preflight": "PREFLIGHT_PASSED",
-                    "preflight-install": "PREFLIGHT_PASSED", "resume-plan": RESUME_READY}
+                    "preflight-install": "PREFLIGHT_PASSED", "resume-plan": RESUME_READY,
+                    "initial-resume-plan": INITIAL_RESUME_READY, "workload-resume-plan": WORKLOAD_RESUME_READY}
         if (keyword := keywords.get(mode)) is not None:
             entries = []
             for line in log:
                 if line.startswith(b"{"):
-                    body = json.loads(line)
+                    body = json.loads(line, object_pairs_hook=unique_fields)
                     if body.get("status") == keyword:
                         entries.append(body)
             require(len(entries) == 1, "INSTALLER_RECEIPT_REJECTED")
-            if mode != "resume-plan":
+            if mode not in {"resume-plan", "initial-resume-plan", "workload-resume-plan"}:
                 require(entries[0]["renderSHA256"] == config["render_sha256"], "INSTALLER_RECEIPT_REJECTED")
             return entries[0]
     return None
 
 
-def installer(config, mode, state, *, target=None, completion=None):
+def installer(config, mode, state, *, target=None, completion=None, workload=None, queue=None):
     if mode == "plan":
         return invoke_installer(config, mode, state, target=target)
     with sealed_connection(config) as (pinned, fingerprints):
         require(all(target[name] == value for name, value in fingerprints.items()), "CONNECTION_MATERIAL_CHANGED")
-        return invoke_installer(pinned, mode, state, target=target, completion=completion)
+        options = {"workload": workload} if workload is not None else {}
+        if queue is not None:
+            options["queue"] = queue
+        return invoke_installer(pinned, mode, state, target=target, completion=completion, **options)
 
 
 def kubectl_bytes(config, *args):
@@ -635,7 +707,14 @@ def interactive_storage_probe(config, state, receipt):
     print(f"Квитанция — {result['receipt']}")
 
 
+def workload_started(state):
+    attempt = state / WORKLOAD_ATTEMPT
+    return attempt.exists() or attempt.is_symlink()
+
+
 def reconcile(config, state):
+    if workload_started(state):
+        return check_installed(config, state)
     receipt = load_preflight(config, state)
     preimage = state / "preimage"
     if preimage.exists() or preimage.is_symlink():
@@ -662,6 +741,8 @@ def reconcile(config, state):
 
 
 def check_installed(config, state):
+    if workload_started(state):
+        return resume_workloads(config, state)
     candidate = plan(config, state)
     target = target_state(config)
     if (state / "preflight.json").exists():
@@ -692,8 +773,8 @@ def initial_completion(config, state):
     return (path, digest), receipt
 
 
-def resume_installation(config, state, *, check_only=False):
-    """Перед продолжением проверяет исходный план и пытается прочитать конечное состояние."""
+def resume_context(config, state):
+    """Сверяет исходный план, подключение и идентичность цели по завершённым начальным задачам."""
     preflight_receipt = load_preflight(config, state)
     saved_target = preflight_receipt["target"]
     require(not saved_target["hasInstallation"] and preflight_receipt["preflight"]["installationDryRun"] == "PASS",
@@ -708,7 +789,13 @@ def resume_installation(config, state, *, check_only=False):
             and target["namespaceUID"] == receipt["namespace_uid"]
             and saved_target["namespaceUID"] in (None, target["namespaceUID"]),
             "RESUME_TARGET_MISMATCH")
-    options = {"target": target, "completion": completion}
+    return preflight_receipt, candidate, {"target": target, "completion": completion}
+
+
+def resume_installation(config, state, *, check_only=False, initial=False):
+    """Перед продолжением проверяет исходный план и пытается прочитать конечное состояние."""
+    require(not workload_started(state), "WORKLOAD_READBACK_REQUIRED")
+    preflight_receipt, candidate, options = resume_context(config, state)
     result = {"sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
     try:
         installer(config, "readback", state, **options)
@@ -719,13 +806,100 @@ def resume_installation(config, state, *, check_only=False):
         return result | {"status": "READ_BACK"}
     storage = check_storage(config, candidate["storage"])
     verify_storage_receipt(preflight_receipt["preflight"], storage)
+    mode = "initial-resume" if initial else "resume"
     if check_only:
-        proof = installer(config, "resume-plan", state, **options)
+        proof = installer(config, mode + "-plan", state, **options)
         return result | proof
     attempt = Path(tempfile.mkdtemp(prefix="resume-", dir=state))
-    installer(config, "resume", attempt, **options)
+    installer(config, mode, attempt, **options)
     # Штатный resume включает конечный readback с теми же render и completion pins.
     return result | {"status": "RESUMED_AND_READ_BACK", "attempt": attempt.name}
+
+
+def workload_render(stage, raw):
+    """Применяет только один штатный профиль к защищённому снимку первой установки."""
+    transform, _ = WORKLOAD_PROFILES[stage]
+    if transform is None:
+        return raw
+    try:
+        resources = [row for row in yaml.safe_load_all(raw) if row is not None]
+        require(len(resources) <= 10000, "WORKLOAD_PROFILE_REQUIRED")
+        desired = transform(resources)
+        require(desired != resources, "WORKLOAD_PROFILE_UNCHANGED")
+        return yaml.safe_dump_all(desired, sort_keys=False).encode()
+    except (yaml.YAMLError, ProfileRejected, ValueError, TypeError, KeyError, IndexError):
+        raise Rejected("WORKLOAD_PROFILE_REQUIRED") from None
+
+
+def resume_workloads(config, state, stage=None, *, approval=None):
+    """Проверка, одна подтверждённая попытка либо сверка её результата под блокировкой каталога."""
+    attempt = state / WORKLOAD_ATTEMPT
+    started = workload_started(state)
+    if started:
+        private_directory(attempt)
+        require((attempt / "intent.json").is_file(), "WORKLOAD_READBACK_REQUIRED")
+        intent = read_json(attempt / "intent.json")
+        require(isinstance(intent, dict) and isinstance(intent.get("stage"), str)
+                and isinstance(intent.get("inventorySHA256"), str) and HEX.fullmatch(intent["inventorySHA256"])
+                and (stage is None or stage == intent["stage"]), "WORKLOAD_READBACK_REQUIRED")
+        stage = intent["stage"]
+    require(stage in WORKLOAD_PROFILES, "WORKLOAD_PROFILE_REQUIRED")
+    receipt, candidate, options = resume_context(config, state)
+    target = options["target"]
+    require(target["hasInstallation"], "RESUME_TARGET_MISMATCH")
+    previous = state / "preimage" / "candidate-render.yaml"
+    try:
+        raw = read_file(previous, 16 << 20, private=True)
+    except OSError:
+        raise Rejected("WORKLOAD_PREDECESSOR_MISMATCH") from None
+    require(checksum(raw) == config["render_sha256"], "WORKLOAD_PREDECESSOR_MISMATCH")
+    desired = workload_render(stage, raw)
+    pins = {"schema": "kodex.workload-resume/v1", "stage": stage, "sourceSHA": candidate["sourceSHA"],
+            "previousSHA256": config["render_sha256"], "renderSHA256": checksum(desired),
+            "preflightSHA256": checksum(read_file(state / "preflight.json", 256 * 1024, private=True)),
+            "clusterUID": target["clusterUID"], "namespaceUID": target["namespaceUID"],
+            "completionSHA256": options["completion"][1]}
+    if started:
+        require(all(intent.get(key) == value for key, value in pins.items()), "WORKLOAD_READBACK_REQUIRED")
+    with tempfile.NamedTemporaryFile(dir=state, suffix=".yaml") as snapshot:
+        snapshot.write(desired)
+        snapshot.flush()
+        selected = config | {"render": snapshot.name, "render_sha256": pins["renderSHA256"]}
+        if desired != raw:
+            require(plan(selected, state) == candidate | {"renderSHA256": pins["renderSHA256"]}, "RESUME_PLAN_MISMATCH")
+        result = {"sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
+        # Успешная установка не подлежит первичному ремонту. После записи намерения
+        # сверяем строго выбранный результат, даже если исходный план был другим.
+        for check in ([config, selected] if not started and desired != raw else [selected]):
+            try:
+                installer(check, "readback", state, **options)
+            except Rejected as error:
+                if str(error) != "READBACK_FAILED":
+                    raise
+            else:
+                return result | {"status": "ORIGINAL_READ_BACK" if check is config else "READ_BACK"}
+        require(not started, "WORKLOAD_OUTCOME_UNKNOWN")
+        storage = check_storage(config, candidate["storage"])
+        verify_storage_receipt(receipt["preflight"], storage)
+        source = WorkloadInputs(stage, previous, pins["previousSHA256"])
+        proof = installer(selected, "workload-resume-plan", state, workload=source, **options)
+        require(isinstance(proof, dict) and proof.get("status") == WORKLOAD_RESUME_READY
+                and type(proof.get("deployments")) is int and proof["deployments"] > 0
+                and proof.get("migrations") == "VERIFIED_NOT_REPEATED"
+                and proof.get("authorityHistory") == "PRESERVED_NOT_REPLAYED"
+                and isinstance(proof.get("inventorySHA256"), str)
+                and HEX.fullmatch(proof["inventorySHA256"]), "INSTALLER_RECEIPT_REJECTED")
+        review = pins | {"status": WORKLOAD_RESUME_READY, "deployments": proof["deployments"],
+                         "inventorySHA256": proof["inventorySHA256"]}
+        if approval is None:
+            return review
+        require(approval == review, "WORKLOAD_REVIEW_REQUIRED")
+        attempt.mkdir(mode=0o700)
+        sync_directory(state)
+        write_json(attempt / "intent.json", pins | {"inventorySHA256": review["inventorySHA256"]})
+        installer(selected, "workload-resume", attempt,
+                  workload=replace(source, inventory_sha256=review["inventorySHA256"]), **options)
+        return result | {"status": "RESUMED_AND_READ_BACK", "attempt": attempt.name}
 
 
 def ask(label):
@@ -1021,6 +1195,57 @@ def run(args, state):
     return actions[args.phase](config, state)
 
 
+def failure_help(code):
+    if code == "WORK_DIRECTORY_IN_USE":
+        return ("В этом рабочем каталоге уже выполняется операция. "
+                "Дождитесь её завершения и сверьте результат перед повтором.")
+    return DEPENDENCY_FAILURE_HELP.get(code) or CONNECTION_FILE_HELP.get(code) or {
+        "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
+        "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
+        "PORTABLE_PROFILE_EXPORT_CONFLICT": "Для другого переносимого профиля используйте новый рабочий каталог.",
+        "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
+        "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
+        "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
+        "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
+        "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
+        "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
+        "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
+        "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
+        "PREFLIGHT_PLAN_MISMATCH": "План изменился. Повторите предварительную проверку в новом приватном каталоге.",
+        "STORAGE_PROBE_ARGUMENTS_REJECTED": "Параметр --storage-class используется только с --phase probe-storage.",
+        "STORAGE_PROBE_CLASS_SELECTION_REQUIRED": "Укажите --storage-class из списка в квитанции preflight.json.",
+        "STORAGE_PROBE_CLASS_UNSUPPORTED": "Для пробы нужен динамический класс с политикой удаления Delete.",
+        "STORAGE_PROBE_TARGET_CHANGED": "Сверьте контекст, UID кластера и TLS-снимок с preflight.json.",
+        "STORAGE_PROBE_RECOVERY_MISMATCH": "Для очистки используйте исходный кластер и класс из активной квитанции.",
+        "STORAGE_PROBE_IMAGE_UNAVAILABLE": "Используйте точный штатный render с закреплённым образом PostgreSQL.",
+        "STORAGE_PROBE_CREATE_UNCONFIRMED": "Результат создания неопределён. Повторите пробу с тем же каталогом для контрольного чтения.",
+        "STORAGE_CLASS_MISSING": "Сверьте классы хранения в журнале плана с классами в целевом кластере.",
+        "PREFLIGHT_STORAGE_MISMATCH": "Классы хранения изменились. Сверьте их и повторите предварительную проверку.",
+        "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
+        "READBACK_NAMESPACE_MISSING": "Проверьте наличие пространства имён kodex-system в выбранном контексте.",
+        "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
+        "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
+        "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
+        "RESUME_TARGET_MISMATCH": "Сверьте UID кластера, UID namespace, kubeconfig и CA с исходной попыткой.",
+        "WORKLOAD_PROFILE_REQUIRED": "Проверьте исходный манифест и соответствие выбранному исправлению.",
+        "WORKLOAD_PROFILE_UNCHANGED": "Исправление уже есть в плане. Выберите запуск служб без изменений.",
+        "WORKLOAD_PREDECESSOR_MISMATCH": "Сверьте исходный снимок preimage/candidate-render.yaml и его SHA-256.",
+        "WORKLOAD_REVIEW_REQUIRED": "Повторите проверку продолжения и сверьте план и состав ресурсов.",
+        "WORKLOAD_READBACK_REQUIRED": "Найдена попытка запуска служб. Проверьте workload-resume/intent.json и нажмите «Сверить состояние».",
+        "WORKLOAD_OUTCOME_UNKNOWN": "Результат не подтверждён. Сверьте журналы и состояние установки. Повторный запуск заблокирован.",
+        "WORKLOAD_RESUME_PLAN_FAILED": "Сверьте журнал, права, завершённые задачи, первую публикацию, состав служб и отсутствие бизнес-запусков.",
+        "WORKLOAD_RESUME_FAILED": "Проверьте журнал в workload-resume и нажмите «Сверить состояние». Повторный запуск заблокирован.",
+        "INITIAL_RESUME_PLAN_FAILED": "Сверьте журнал. Нужны остановленный издатель, пустая история полномочий и завершённые миграции. Если права уже опубликованы, проверьте продолжение после публикации.",
+        "INITIAL_RESUME_FAILED": "Проверьте журнал попытки и состояние издателя. Сверьте результат перед продолжением.",
+        "RESUME_PLAN_FAILED": "Откройте журнал проверки. Если рабочие компоненты уже запущены, сверьтесь с разделом о продолжении частично запущенного графа.",
+        "RESUME_FAILED": "Откройте журнал попытки и повторите проверку результата перед продолжением.",
+        "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
+        "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
+        "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",
+        "PORTABLE_TARGET_INPUTS_REJECTED": "Оставьте в целевом JSON только локальные пути, контекст и настройки входа.",
+    }.get(code)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-directory", required=True, help="Существующий приватный каталог с правами 0700")
@@ -1043,41 +1268,7 @@ def main():
     except (Rejected, storage_probe.ProbeError) as error:
         code = str(error)
         print(f"Portable wizard rejected: {code}", file=sys.stderr)
-        help_text = DEPENDENCY_FAILURE_HELP.get(code) or CONNECTION_FILE_HELP.get(code) or {
-            "RENDER_FILE_UNAVAILABLE": "Проверьте путь к render.yaml и права чтения файла.",
-            "RENDER_DIGEST_MISMATCH": "Сверьте SHA-256 с ведомостью поставки используемого render.",
-            "PORTABLE_PROFILE_EXPORT_CONFLICT": "Для другого переносимого профиля используйте новый рабочий каталог.",
-            "KUBECONFIG_CONTEXT_MISMATCH": "Укажите активный контекст выбранного kubeconfig.",
-            "KUBECONFIG_VIEW_FAILED": "Проверьте контекст и пути к CA и клиентским сертификатам в kubeconfig.",
-            "KUBERNETES_TLS_REQUIRED": "Используйте HTTPS для API Kubernetes с проверкой его сертификата.",
-            "KUBERNETES_READ_FAILED": "Проверьте доступ к API контекста и права оператора на чтение.",
-            "MANAGED_TLS_PUBLIC_ADDRESSES_REQUIRED": "Укажите IPv4 или IPv6, на которые указывает публичный DNS.",
-            "PREFLIGHT_INSTALL_FAILED": "Откройте показанный журнал проверки. После исправления повторите preflight.",
-            "PREFLIGHT_RECEIPT_REQUIRED": "Перед применением выполните preflight в этом же каталоге.",
-            "PREFLIGHT_TARGET_MISMATCH": "Сверьте целевой кластер. Для изменившейся цели создайте новый план.",
-            "PREFLIGHT_PLAN_MISMATCH": "План изменился. Повторите предварительную проверку в новом приватном каталоге.",
-            "STORAGE_PROBE_ARGUMENTS_REJECTED": "Параметр --storage-class используется только с --phase probe-storage.",
-            "STORAGE_PROBE_CLASS_SELECTION_REQUIRED": "Укажите --storage-class из списка в квитанции preflight.json.",
-            "STORAGE_PROBE_CLASS_UNSUPPORTED": "Для пробы нужен динамический класс с политикой удаления Delete.",
-            "STORAGE_PROBE_TARGET_CHANGED": "Сверьте контекст, UID кластера и TLS-снимок с preflight.json.",
-            "STORAGE_PROBE_RECOVERY_MISMATCH": "Для очистки используйте исходный кластер и класс из активной квитанции.",
-            "STORAGE_PROBE_IMAGE_UNAVAILABLE": "Используйте точный штатный render с закреплённым образом PostgreSQL.",
-            "STORAGE_PROBE_CREATE_UNCONFIRMED": "Результат создания неопределён. Повторите пробу с тем же каталогом для контрольного чтения.",
-            "STORAGE_CLASS_MISSING": "Сверьте классы хранения в журнале плана с классами в целевом кластере.",
-            "PREFLIGHT_STORAGE_MISMATCH": "Классы хранения изменились. Сверьте их и повторите предварительную проверку.",
-            "READBACK_TARGET_MISMATCH": "Сверьте UID кластера и пространства имён с квитанцией предварительной проверки.",
-            "READBACK_NAMESPACE_MISSING": "Проверьте наличие пространства имён kodex-system в выбранном контексте.",
-            "RESUME_APPLY_INTENT_REQUIRED": "Откройте каталог той попытки, которая начала установку.",
-            "RESUME_COMPLETION_RECEIPT_REQUIRED": "Нужна квитанция bootstrap-completion.json из исходной попытки. Сверьте этап восстановления в инструкции установки.",
-            "RESUME_COMPLETION_RECEIPT_REJECTED": "Проверьте исходную квитанцию начальных задач и её права доступа.",
-            "RESUME_TARGET_MISMATCH": "Сверьте UID кластера, UID namespace, kubeconfig и CA с исходной попыткой.",
-            "RESUME_PLAN_FAILED": "Откройте журнал проверки. Если рабочие компоненты уже запущены, сверьтесь с разделом о продолжении частично запущенного графа.",
-            "RESUME_FAILED": "Откройте журнал попытки и повторите проверку результата перед продолжением.",
-            "WORK_DIRECTORY_PROFILE_CHANGED": "Укажите новый приватный каталог, чтобы проверить другой профиль.",
-            "PORTABLE_PROFILE_REJECTED": "Используйте неизменённый portable-profile.json, полученный при экспорте.",
-            "PORTABLE_PROFILE_PLAN_MISMATCH": "Сверьте исходную ревизию, ведомость поставки и параметры render.",
-            "PORTABLE_TARGET_INPUTS_REJECTED": "Оставьте в целевом JSON только локальные пути, контекст и настройки входа.",
-        }.get(code)
+        help_text = failure_help(code)
         if help_text:
             print(help_text, file=sys.stderr)
         if isinstance(error, storage_probe.ProbeError) and (state / storage_probe.ACTIVE).is_file():

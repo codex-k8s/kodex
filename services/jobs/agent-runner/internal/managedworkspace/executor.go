@@ -533,7 +533,7 @@ func validCommandArguments(request ExecutorRequest) bool {
 		}
 		total += len(value)
 	}
-	return total <= 32768
+	return total <= 32768 && !serviceCommand(request.Command, request.Arguments)
 }
 
 // runCommand executes one selected binary with an explicit secret-free environment and a

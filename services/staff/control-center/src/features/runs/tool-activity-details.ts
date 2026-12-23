@@ -22,6 +22,9 @@ const engineFailures = new Map<string, [string, string]>([
   ["CAPTCHA", ["Требуется проверка CAPTCHA", "CAPTCHA required"]],
   ["RATE_LIMITED", ["Достигнут лимит запросов", "Rate limit reached"]],
   ["ACCESS_DENIED", ["Источник отклонил запрос", "Access denied"]],
+  ["TIMEOUT", ["Истекло время ожидания", "Timed out"]],
+  ["PROXY_ERROR", ["Ошибка прокси", "Proxy error"]],
+  ["UNAVAILABLE", ["Источник недоступен", "Source unavailable"]],
   ["PARSE_ERROR", ["Не удалось разобрать ответ", "Could not parse response"]],
 ]);
 const workspaceNames = new Map<string, [string, string]>([
@@ -190,6 +193,30 @@ export function toolActivityDetails(
               detail.unresponsiveCount,
             ),
           );
+        if (
+          count(detail.resultCount) &&
+          count(detail.unresponsiveCount) &&
+          !Object.hasOwn(detail, "error")
+        ) {
+          if (
+            detail.searchStatus === "NO_MATCH" &&
+            detail.resultCount === 0 &&
+            detail.unresponsiveCount === 0
+          )
+            output.push(
+              ru ? "Подходящих результатов нет" : "No matching results",
+            );
+          if (detail.searchStatus === "PARTIAL" && detail.unresponsiveCount > 0)
+            output.push(
+              ru ? "Ответили не все источники" : "Some sources did not respond",
+            );
+          if (
+            detail.searchStatus === "UNAVAILABLE" &&
+            detail.resultCount === 0 &&
+            detail.unresponsiveCount > 0
+          )
+            output.push(ru ? "Источники недоступны" : "Sources unavailable");
+        }
         output.push(...engineFailureLines(detail, ru));
         let visibleSources = 0;
         if (Array.isArray(detail.sources))

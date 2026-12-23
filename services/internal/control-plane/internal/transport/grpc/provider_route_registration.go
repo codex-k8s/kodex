@@ -13,11 +13,11 @@ import (
 // ListProviderRouteRegistrations разрешает защищённый запрос и возвращает квитанции организации.
 func (server *Server) ListProviderRouteRegistrations(ctx context.Context, _ *cp.ListProviderRouteRegistrationsRequest) (*cp.ListProviderRouteRegistrationsResponse, error) {
 	return queryResponse(ctx, cp.PlatformQueryService_ListProviderRouteRegistrations_FullMethodName, func(p value.Principal) (*cp.ListProviderRouteRegistrationsResponse, error) {
-		items, err := server.service.ListProviderRouteRegistrations(ctx, p)
+		page, err := server.service.ListProviderRouteRegistrations(ctx, p)
 		if err != nil {
 			return nil, err
 		}
-		return &cp.ListProviderRouteRegistrationsResponse{Items: castResponseItems(items, castProviderRouteRegistration)}, nil
+		return &cp.ListProviderRouteRegistrationsResponse{CanDecide: page.CanDecide, Items: castResponseItems(page.Items, castProviderRouteRegistration)}, nil
 	})
 }
 
@@ -41,10 +41,37 @@ func (server *Server) CancelProviderRouteRegistration(ctx context.Context, reque
 		})
 }
 
+// ApproveProviderRouteRegistration confirms the digest from the protected plan.
+// ApproveProviderRouteRegistration подтверждает отпечаток проверенного плана.
+func (server *Server) ApproveProviderRouteRegistration(ctx context.Context, request *cp.ApproveProviderRouteRegistrationRequest) (*cp.ApproveProviderRouteRegistrationResponse, error) {
+	return executeResponse(ctx, server.service, cp.PlatformCommandService_ApproveProviderRouteRegistration_FullMethodName, command.ApproveProviderRouteRegistration,
+		request.GetMutation(), command.ProviderRouteRegistrationInput{Ref: request.GetRef(), PlanSHA256: request.GetPlanSha256()},
+		func(result command.Result) *cp.ApproveProviderRouteRegistrationResponse {
+			return &cp.ApproveProviderRouteRegistrationResponse{Registration: castProviderRouteRegistration(*result.ProviderRouteRegistration)}
+		})
+}
+
+// DeclineProviderRouteRegistration records a reason without changing the catalog.
+// DeclineProviderRouteRegistration сохраняет причину без изменения каталога.
+func (server *Server) DeclineProviderRouteRegistration(ctx context.Context, request *cp.DeclineProviderRouteRegistrationRequest) (*cp.DeclineProviderRouteRegistrationResponse, error) {
+	return executeResponse(ctx, server.service, cp.PlatformCommandService_DeclineProviderRouteRegistration_FullMethodName, command.DeclineProviderRouteRegistration,
+		request.GetMutation(), command.ProviderRouteRegistrationInput{Ref: request.GetRef(), ReasonCode: request.GetReasonCode()},
+		func(result command.Result) *cp.DeclineProviderRouteRegistrationResponse {
+			return &cp.DeclineProviderRouteRegistrationResponse{Registration: castProviderRouteRegistration(*result.ProviderRouteRegistration)}
+		})
+}
+
 // castProviderRouteRegistration exposes only the safe receipt projection at the application boundary.
 // castProviderRouteRegistration выдаёт на прикладной границе только безопасную проекцию квитанции.
 func castProviderRouteRegistration(item entity.ProviderRouteRegistration) *cp.ProviderRouteRegistration {
-	return &cp.ProviderRouteRegistration{
+	var review *cp.ProviderRouteReview
+	if r := item.Review; r != nil {
+		review = &cp.ProviderRouteReview{Step: r.Step, BaseUrl: r.BaseURL, Protocol: r.Protocol, ModelIds: r.ModelIDs, Addresses: r.Addresses, PlanSha256: r.PlanSHA256, ReasonCode: r.ReasonCode}
+		if r.ExpiresAt != nil {
+			review.ExpiresAt = timestamp(*r.ExpiresAt)
+		}
+	}
+	return &cp.ProviderRouteRegistration{Review: review,
 		Ref: item.Ref, ProviderId: item.ProviderID, DefinitionKey: item.DefinitionKey,
 		RegistrationSha256: item.RegistrationSHA256, State: item.State, Version: item.Version,
 		ProblemCode: item.ProblemCode, SubmittedAt: timestamp(item.SubmittedAt), UpdatedAt: timestamp(item.UpdatedAt),

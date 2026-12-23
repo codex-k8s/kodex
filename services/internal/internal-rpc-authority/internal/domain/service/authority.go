@@ -34,9 +34,9 @@ const (
 	// maxProofTTL bounds upstream proof claims to fifteen seconds during issuance time validation; authorization-context lifetime is governed separately by the operation binding.
 	// maxProofTTL ограничивает claims upstream proof пятнадцатью секундами при проверке времени выдачи; срок authorization context отдельно задаётся привязкой операции.
 	maxProofTTL = 15 * time.Second
-	// authorizationMetadataLKGWindow caps an accepted database-observed metadata lease remainder at thirty seconds. It does not permit offline issuance when the authoritative freshness read fails.
-	// authorizationMetadataLKGWindow ограничивает принимаемый остаток наблюдённой БД аренды метаданных тридцатью секундами. При отказе авторитетного чтения свежести автономная выдача не разрешается.
-	authorizationMetadataLKGWindow = 30 * time.Second
+	// AuthorizationMetadataLKGWindow caps an accepted database-observed metadata lease remainder at thirty seconds. It does not permit offline issuance when the authoritative freshness read fails.
+	// AuthorizationMetadataLKGWindow ограничивает принимаемый остаток наблюдённой БД аренды метаданных тридцатью секундами. При отказе авторитетного чтения свежести автономная выдача не разрешается.
+	AuthorizationMetadataLKGWindow = 30 * time.Second
 )
 
 var (
@@ -916,7 +916,7 @@ func (authority *Authority) freshMetadataDeadline(ctx context.Context) (time.Tim
 		return time.Time{}, failure.Wrap(failure.PersistenceUnavailable, "authorization snapshot freshness unavailable", err)
 	}
 	remaining := freshness.ValidUntil.Sub(freshness.ObservedAt)
-	if !uuidPattern.MatchString(freshness.ReceiptID) || remaining <= 0 || remaining > authorizationMetadataLKGWindow {
+	if !uuidPattern.MatchString(freshness.ReceiptID) || remaining <= 0 || remaining > AuthorizationMetadataLKGWindow {
 		return time.Time{}, failure.New(failure.PersistenceUnavailable, "authorization metadata freshness rejected")
 	}
 	// До запроса сохраняется monotonic clock: сетевой RTT расходует, а не

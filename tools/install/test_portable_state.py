@@ -86,6 +86,140 @@ class FixtureState(State):
         return b'{}'
 
 
+def image_update(name='control-api-gateway'):
+    """Готовая предыдущая установка и рендер со сменой ровно одного закреплённого образа."""
+    manifest = Path(__file__).resolve().parents[2] / 'deploy/k8s/base' / name / 'deployment.yaml'
+    desired = yaml.safe_load(manifest.read_text().replace('0' * 64, 'b' * 64))
+    desired['metadata']['namespace'] = 'kodex-system'
+    desired['metadata']['labels']['app.kubernetes.io/part-of'] = 'kodex'
+    previous = live(desired)
+    previous['metadata'].update(uid='33333333-3333-3333-3333-333333333333', generation=13,
+                                annotations={'deployment.kubernetes.io/revision': '7'})
+    main = next(c for c in previous['spec']['template']['spec']['containers'] if c['name'] == name)
+    main['image'] = main['image'].replace('b' * 64, 'a' * 64)
+    count = previous['spec']['replicas']
+    previous['status'] = dict(observedGeneration=13, replicas=count, availableReplicas=count,
+                              readyReplicas=count, updatedReplicas=count)
+    return desired, previous
+
+
+class ImageUpdateState(FixtureState):
+    """Имитирует потерю ответа после одного условного PATCH и отдельную сверку с API."""
+
+    def __init__(self, previous, scope):
+        super().__init__([previous])
+        self.scope = scope
+        self.interrupt = lambda current: None
+        self.updates = 0
+
+    def call(self, args, value=None):
+        if args[:2] == ['get', 'namespace']:
+            field = {'kube-system': 'cluster_uid', 'kodex-system': 'namespace_uid'}[args[2]]
+            return json.dumps({'metadata': {'name': args[2], 'uid': self.scope[field]}}).encode()
+        if 'patch' not in args or '--dry-run=server' in args:
+            return super().call(args, value)
+        self.updates += 1
+        super().call(args, value)
+        current = next(iter(self.objects.values()))
+        current['metadata']['generation'] += 1
+        current['metadata']['annotations']['deployment.kubernetes.io/revision'] = '8'
+        current['status']['observedGeneration'] = current['metadata']['generation']
+        self.interrupt(current)
+        raise subprocess.TimeoutExpired(['kubectl', *args], 20)
+
+
+class ImageUpdateTests(unittest.TestCase):
+    scope = {'cluster_uid': '11111111-1111-1111-1111-111111111111',
+             'namespace_uid': '22222222-2222-2222-2222-222222222222'}
+
+    def test_wait_for_new_generation_keeps_single_patch_and_fenced_inventory(self):
+        for name in ('control-api-gateway', 'staff-control-center'):
+            desired, before = image_update(name)
+            state = ImageUpdateState(before, self.scope)
+            inventory = state.inventory([desired])
+            state.preflight_apply(desired)
+            state.interrupt = lambda current: current['status'].update(observedGeneration=13)
+
+            def observed(_):
+                self.assertEqual(inventory[key(desired)]['seal'], seal(before))
+                state.objects[key(desired)]['status']['observedGeneration'] = 14
+
+            with self.subTest(name=name), patch('portable_state.time.sleep', side_effect=observed) as pause:
+                state.apply(desired, inventory, image_scope=self.scope)
+                pause.assert_called_once()
+            self.assertEqual(state.updates, 1)
+            self.assertEqual(len(state.writes), 1)
+            self.assertEqual(state.writes[0][1][:2], [
+                {'op': 'test', 'path': '/metadata/uid', 'value': before['metadata']['uid']},
+                {'op': 'test', 'path': '/metadata/resourceVersion', 'value': '1'},
+            ])
+            self.assertEqual(inventory[key(desired)]['seal'], seal(state.get(desired)))
+            self.assertNotEqual(inventory[key(desired)]['seal'], seal(before))
+
+    def test_timeout_never_confirms_another_writer_changed_content_or_incomplete_rollout(self):
+        desired, before = image_update()
+        for reason, change in (
+            ('no-effect', lambda row: row.update(before)),
+            ('recreated', lambda row: row['metadata'].update(uid=self.scope['namespace_uid'])),
+            ('next-generation', lambda row: row['metadata'].update(generation=15)),
+            ('old-version', lambda row: row['metadata'].update(resourceVersion='1')),
+            ('invalid-version', lambda row: row['metadata'].update(resourceVersion=True)),
+            ('terminating', lambda row: row['metadata'].update(deletionTimestamp='2026-01-01T00:00:00Z')),
+            ('wrong-owner', lambda row: row['metadata'].update(ownerReferences=[{'uid': 'foreign'}])),
+            ('labels', lambda row: row['metadata']['labels'].update(foreign='true')),
+            ('revision', lambda row: row['metadata']['annotations'].update({'deployment.kubernetes.io/revision': '9'})),
+            ('executable', lambda row: row['spec']['template']['spec']['containers'][0].update(command=['other'])),
+            ('failed-rollout', lambda row: row['status'].update(availableReplicas=1)),
+            ('denied', self.reject_write),
+        ):
+            state = ImageUpdateState(before, self.scope)
+            inventory = state.inventory([desired])
+            approved = copy.deepcopy(inventory)
+            state.interrupt = change
+            with self.subTest(reason=reason), patch('portable_state.time.monotonic', side_effect=[0, 61]), \
+                    patch('portable_state.time.sleep') as wait, self.assertRaises(Rejected):
+                state.apply(desired, inventory, image_scope=self.scope)
+            wait.assert_not_called()
+            self.assertEqual(inventory, approved)
+            self.assertEqual(state.updates, 1)
+
+    @staticmethod
+    def reject_write(_):
+        raise Rejected('KUBERNETES_OPERATION_FAILED_RECONCILE_REQUIRED')
+
+    def test_only_authorized_rolling_image_change_can_be_rejoined(self):
+        for reason in ('no-receipt', 'other-namespace', 'other-cluster', 'late-replacement', 'same-image', 'repository',
+                       'spec', 'strategy', 'not-ready'):
+            desired, before = image_update()
+            primary = before['spec']['template']['spec']['containers'][0]
+            scope = self.scope.copy()
+            if reason == 'no-receipt':
+                scope = None
+            elif reason == 'other-namespace':
+                scope['namespace_uid'] = self.scope['cluster_uid']
+            elif reason == 'other-cluster':
+                scope['cluster_uid'] = self.scope['namespace_uid']
+            elif reason == 'same-image':
+                primary['image'] = desired['spec']['template']['spec']['containers'][0]['image']
+            elif reason == 'repository':
+                primary['image'] = 'other.example.invalid/image@sha256:' + 'a' * 64
+            elif reason == 'spec':
+                primary['args'] = ['--changed']
+            elif reason == 'strategy':
+                before['spec']['strategy']['rollingUpdate']['maxUnavailable'] = 1
+            elif reason == 'not-ready':
+                before['status']['availableReplicas'] = 1
+            state = ImageUpdateState(before, self.scope.copy())
+            if reason == 'late-replacement':
+                state.interrupt = lambda _: state.scope.update(namespace_uid=self.scope['cluster_uid'])
+            inventory = state.inventory([desired])
+            approved = copy.deepcopy(inventory)
+            with self.subTest(reason=reason), self.assertRaises(subprocess.TimeoutExpired if not scope else Rejected):
+                state.apply(desired, inventory, image_scope=scope)
+            self.assertEqual(inventory, approved)
+            self.assertEqual(state.updates, 0 if reason in ('other-cluster', 'other-namespace') else 1)
+
+
 class InitialEgressFenceTest(unittest.TestCase):
     def test_initial_owner_publication_preserves_exact_policy_readback(self):
         root = Path(__file__).resolve().parents[2]

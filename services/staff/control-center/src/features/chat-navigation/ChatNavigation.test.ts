@@ -270,7 +270,9 @@ it("читает дерево двух раскрытых проектов од�
       nextActions: [],
     },
   });
-  await vi.advanceTimersByTimeAsync(600);
+  await vi.advanceTimersByTimeAsync(399);
+  expect(reads.listRuns).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1201);
   expect(reads.listRuns).toHaveBeenCalledTimes(3);
   expect(reads.listChatPins).toHaveBeenCalledTimes(2);
   expect(reads.listProjects).toHaveBeenCalledTimes(2);

@@ -12,7 +12,7 @@ import { inspectSource } from "./application-source.mjs";
 import { validateRotationPolicy } from "./authority-rotation-transition.mjs";
 import { readAuthorityPolicyEnvironment, renderAuthorityPolicyEnvironment, verifyAuthorityPolicyEnvironmentReadback } from "./authority-policy-environment.mjs";
 import { telegramPolicyTransition } from './authority-telegram-transition.mjs';
-import { runtimeInspectionAuthorityTransition, searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
+import { runtimeInspectionAuthorityTransition, searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition, runtimeWebReadAuthorityTransition, usesImmutableCatalogProjection, workChatAuthorityTransition } from './authority-work-chat-transition.mjs';
 import { catalogPolicyTransition, validateCatalogPolicy, isPortableAuthorityTransition, validateAuthorityPolicy, readAuthorityPrivateJSON, readCatalogTarget, catalogKubeconfig, verifyCatalogTransition, readCatalogMaintenance, verifyCatalogAdmission, openCatalogProjectionJournal, validateCatalogProjectionEvents, readAuthorityPrivateText, parseAuthorityPrivateJSON, writeAuthorityPrivatePlan } from './authority-catalog-transition.mjs';
 
 const namespace="kodex-system";
@@ -26,6 +26,11 @@ const immutableProjectionIssues={
   [runtimeInspectionAuthorityTransition]:'2510',
   [runtimeWebReadAuthorityTransition]:'2514',
   [providerRouteRegistrationAuthorityTransition]:'2512',
+  [searchAndRouteAuthorityTransition]:'2532',
+  [routeDecisionAuthorityTransition]:'2530',
+  [availabilityAuthorityTransition]:'2531',
+  [backupAuthorityTransition]:'2531',
+  [routeBackupAuthorityTransition]:'2531',
   [searchServicesAuthorityTransition]:'2519',
 };
 function requireValue(ok,code){if(!ok)throw new Error(code);}
@@ -317,7 +322,12 @@ async function catalogProjectionMain(command,options,{source,revision,kubeconfig
       acknowledged.get('CP_POINTER_CAS')===current.deployment.metadata.uid&&acknowledged.get('CREATE_PROJECTION')===projection.metadata.uid,'POLICY_PROJECTION_READBACK_MISMATCH');
     process.stdout.write(JSON.stringify({status:'APPLIED',target:'control-plane',policySHA256:plan.renderedPolicySHA256})+'\n');return;
   }
-  const confirmation=transitionProfile===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-PROJECTION'
+  const confirmation=transitionProfile===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-PROJECTION'
+      :transitionProfile===availabilityAuthorityTransition?'APPLY-AVAILABILITY-PROJECTION'
+      :transitionProfile===backupAuthorityTransition?'APPLY-BACKUP-PROJECTION'
+      :transitionProfile===routeBackupAuthorityTransition?'APPLY-ROUTES-AND-BACKUP-PROJECTION'
+      :transitionProfile===routeDecisionAuthorityTransition?'APPLY-ROUTE-DECISION-PROJECTION'
+      :transitionProfile===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-PROJECTION'
       :transitionProfile===providerRouteRegistrationAuthorityTransition?'APPLY-PROVIDER-ROUTE-REGISTRATION-PROJECTION'
     :transitionProfile===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-PROJECTION'
     :transitionProfile===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION'

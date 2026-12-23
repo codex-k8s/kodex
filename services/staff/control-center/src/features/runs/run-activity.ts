@@ -163,6 +163,7 @@ export interface RunChatNotice {
 
 const imageFailureCodes = [
   "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",
+  "RUNTIME_IMAGE_PREPARATION_NODE_CHANGED",
   "RUNTIME_RECIPE_REFRESH_FAILED",
 ] as const;
 type ImageFailureCode = (typeof imageFailureCodes)[number];
@@ -174,6 +175,14 @@ export function isImageFailureCode(code?: string): code is ImageFailureCode {
 // HTTP уже может содержать перевод шлюза, тогда как поток передаёт ключ.
 // Меняем только точную служебную сводку. Текст сотрудника остаётся авторским.
 const imageFailureSummaries = new Map<string, ImageFailureCode>([
+  [
+    "Нода для запуска стала недоступна во время подготовки образа.",
+    "RUNTIME_IMAGE_PREPARATION_NODE_CHANGED",
+  ],
+  [
+    "The assigned node became unavailable while preparing the image.",
+    "RUNTIME_IMAGE_PREPARATION_NODE_CHANGED",
+  ],
   [
     "Образ не прошёл проверку перед запуском. Проверьте допуск образа в настройках окружения.",
     "RUNTIME_IMAGE_PREPARATION_IMAGE_REJECTED",

@@ -15,19 +15,8 @@ import bootstrap_upgrade as upgrade
 import authority_registry as authority
 import release_materializer as materializer
 from deployment_profile import Rejected
-from test_bootstrap_completion import State, uuid, write
-from test_bootstrap_upgrade import fixture, controller_defaults, pin_materializer
-
-
-class MaterializerState(State):
-    def call(self, args):
-        if args[:3] == ['-n','kodex-system','get'] and 'app.kubernetes.io/name=' + materializer.JOB in args:
-            self.calls.append(args)
-            rows = getattr(self, 'materializer_pods', []) if args[3] == 'pods' else [
-                r for r in self.current.values() if r['kind'] == 'Job' and
-                r['metadata'].get('labels', {}).get(materializer.NAME_LABEL) == materializer.JOB]
-            return json.dumps({'items':rows}).encode()
-        return super().call(args)
+from test_bootstrap_completion import uuid, write
+from test_bootstrap_upgrade import MaterializerState, fixture, controller_defaults, pin_materializer
 
 
 class ImageUpgradeTests(unittest.TestCase):
@@ -455,8 +444,29 @@ class ImageUpgradeTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
                 upgrade.validate(forward | {'from_schema_heads': forward['from_schema_heads'] | {'control-plane': invalid}})
 
+    def test_each_schema_requires_its_proved_predecessor(self):
+        for target, predecessor, skipped in (
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
+            (upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA),
+            (upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA),
+            (upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA),
+            (upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA, upgrade.PRIVATE_CHAT_IMAGE_SCHEMA),
+            (upgrade.ROUTE_DECISION_IMAGE_SCHEMA, upgrade.PRIVATE_CHAT_IMAGE_SCHEMA, upgrade.DELIVERY_LIMITS_IMAGE_SCHEMA),
+        ):
+            _, _, _, _, profile, _, _ = self.prepared(target)
+            forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
+            forward['schema'] = upgrade.SCHEMA
+            for mode in ('plain', 'backup'):
+                with self.subTest(target=target, mode=mode):
+                    forward['schema_profile'] = mode
+                    forward['from_schema_heads']['control-plane'] = predecessor
+                    self.assertEqual(upgrade.validate(forward), forward)
+                    forward['from_schema_heads']['control-plane'] = skipped
+                    with self.assertRaisesRegex(Rejected, 'UPGRADE_SCHEMA_PATH_REJECTED'):
+                        upgrade.validate(forward)
+
     def test_private_chat_requires_the_proved_session_delivery_predecessor(self):
-        _, _, _, _, profile, _, _ = self.prepared(upgrade.CURRENT_IMAGE_SCHEMA)
+        _, _, _, _, profile, _, _ = self.prepared(upgrade.PRIVATE_CHAT_IMAGE_SCHEMA)
         forward = {key: value for key, value in profile.items() if key != 'upgrade_kind'}
         forward['schema'] = upgrade.SCHEMA
         for mode in ('plain', 'backup'):

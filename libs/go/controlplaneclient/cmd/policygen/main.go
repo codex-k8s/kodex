@@ -107,6 +107,18 @@ const providerRouteRegistrationPolicyRevision uint64 = 125
 // searchServicesPolicyRevision добавляет только чтение состояния поиска и версионное изменение числа реплик.
 const searchServicesPolicyRevision uint64 = 126
 
+// routeDecisionPolicyRevision binds the two user decisions to separate authenticated RPCs.
+// routeDecisionPolicyRevision связывает два решения пользователя с разными защищёнными RPC.
+const routeDecisionPolicyRevision uint64 = 127
+
+// installationAvailabilityPolicyRevision separates deployment preparation from database backups.
+// installationAvailabilityPolicyRevision отделяет подготовку служб от резервного копирования.
+const installationAvailabilityPolicyRevision uint64 = 129
+
+// installationBackupPolicyRevision isolates the owner confirmation from admission changes.
+// installationBackupPolicyRevision отделяет подтверждение владельца от смены допуска.
+const installationBackupPolicyRevision uint64 = 128
+
 // document is the versioned policy envelope written as JSON.
 // document задаёт версионированную оболочку политики в JSON.
 type document struct {
@@ -186,15 +198,25 @@ func main() {
 	output := flag.String("output", "", "path to the resulting authority-policy.json")
 	oidcIssuer := flag.String("oidc-issuer", "", "exact OIDC issuer for this installation")
 	oidcAudience := flag.String("oidc-audience", "kodex-control-api", "exact Control Center OIDC audience")
-	policyRevision := flag.Uint64("policy-revision", searchServicesPolicyRevision, "version of the authority policy to generate")
+	policyRevision := flag.Uint64("policy-revision", installationAvailabilityPolicyRevision, "version of the authority policy to generate")
 	flag.Parse()
 	if *output == "" || *oidcIssuer == "" || *oidcAudience == "" {
 		fatal("output path, OIDC issuer and audience are required")
 	}
-	if *policyRevision < predecessorPolicyRevision || *policyRevision > searchServicesPolicyRevision {
+	if *policyRevision < predecessorPolicyRevision || *policyRevision > installationAvailabilityPolicyRevision {
 		fatal("unsupported authority policy revision")
 	}
 	gatewayOperations := controlplaneclient.ControlAPIGatewayOperations()
+	if *policyRevision < installationAvailabilityPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.RequestInstallationAvailabilityOperation)
+	}
+	if *policyRevision < installationBackupPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.RequestInstallationBackupOperation)
+	}
+	if *policyRevision < routeDecisionPolicyRevision {
+		delete(gatewayOperations, controlplaneclient.ApproveProviderRouteRegistrationOperation)
+		delete(gatewayOperations, controlplaneclient.DeclineProviderRouteRegistrationOperation)
+	}
 	if *policyRevision < searchServicesPolicyRevision {
 		delete(gatewayOperations, controlplaneclient.ListSearchServicesOperation)
 		delete(gatewayOperations, controlplaneclient.SetSearchServiceOperation)
@@ -431,7 +453,7 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
 	case controlplaneclient.SubmitProviderRouteRegistrationOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
-	case controlplaneclient.CancelProviderRouteRegistrationOperation:
+	case controlplaneclient.CancelProviderRouteRegistrationOperation, controlplaneclient.ApproveProviderRouteRegistrationOperation, controlplaneclient.DeclineProviderRouteRegistrationOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case controlplaneclient.ListProviderModelOffersOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
@@ -451,7 +473,7 @@ func operationRequestProfile(operationID, fullMethod string) requestProfile {
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "REQUIRED", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case controlplaneclient.ReadBrandingOperation, controlplaneclient.ListChatPinsOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "FORBIDDEN", Attempt: "FORBIDDEN", Idempotency: "FORBIDDEN"}
-	case controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation, controlplaneclient.ReplaceChatPinsOperation,
+	case controlplaneclient.RequestInstallationAvailabilityOperation, controlplaneclient.RequestInstallationBackupOperation, controlplaneclient.UpdateBrandingOperation, controlplaneclient.SetMaintenanceModeOperation, controlplaneclient.ReplaceChatPinsOperation,
 		controlplaneclient.SetSearchServiceOperation, controlplaneclient.SetArtifactScanningOperation:
 		return requestProfile{Mode: "UNARY_PROTO_SHA256", Resource: "FORBIDDEN", Version: "REQUIRED", Attempt: "FORBIDDEN", Idempotency: "REQUIRED"}
 	case "platform.integrations.ssh.setup.begin", "platform.integrations.ssh.setup.get", "platform.integrations.ssh.setup.cancel",

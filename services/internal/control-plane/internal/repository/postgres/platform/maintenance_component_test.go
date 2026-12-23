@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,6 +139,12 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 		t.Fatalf("create second run: %v", err)
 	}
 
+	preview, err := service.GetAdministration(ctx, owner)
+	if err != nil || preview.Maintenance == nil || preview.Maintenance.Enabled ||
+		preview.Maintenance.Version != 1 || preview.Maintenance.ActiveRuns != 1 || preview.Maintenance.QueuedRuns != 1 {
+		t.Fatalf("read workload before pausing admission: %v %v", preview.Maintenance, err)
+	}
+
 	initialVersion, closedVersion := int64(1), int64(2)
 	change := command.Command{
 		Kind: command.SetMaintenanceMode, Principal: gateOwner, Mutation: value.Mutation{IdempotencyKey: "maintenance-close", ExpectedVersion: &initialVersion},
@@ -145,6 +152,8 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	}
 	projectScoped := change
 	projectScoped.Principal.ProjectRef = gateTestProjectID(t, ctx, repository, owner, project.Project.Ref)
+	testInstallationBackupReceipt(t, operator, service, owner, projectScoped.Principal.ProjectRef)
+	testInstallationAvailabilityReceipt(t, operator, service, owner, projectScoped.Principal.ProjectRef)
 	if _, err := service.Execute(ctx, projectScoped); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("project-scoped request changed installation admission: %v", err)
 	}
@@ -196,10 +205,26 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	administration, err := restartedService.GetAdministration(ctx, owner)
+	channel := &channelObservation{}
+	restarted.ConfigureMaintenanceChannel(channel)
+	if err := restarted.ReconcileMaintenanceChannel(ctx); err != nil || !channel.enabled || channel.version != 2 {
+		t.Fatalf("project active mode: %v", err)
+	}
+	viewer := owner
+	viewer.CallerWorkload = "control-api-gateway"
+	viewer.Permission = "platform.query.administration.get"
+	administration, err := restartedService.GetAdministration(ctx, viewer)
 	state := administration.Maintenance
 	if err != nil || state == nil || !state.Enabled || state.Version != 2 || state.ActiveRuns != 1 || state.QueuedRuns != 1 {
 		t.Fatalf("read persisted maintenance and queue: %v %v", state, err)
+	}
+	if len(state.Services) != 1 || state.ChannelState != "PROBE_REQUIRED" || state.ChannelFingerprint == "" {
+		t.Fatalf("missing channel proof: %v", state)
+	}
+	channel.failed = true
+	unavailable, err := restartedService.GetAdministration(ctx, viewer)
+	if err != nil || unavailable.Maintenance == nil || unavailable.Maintenance.ChannelState != "UNAVAILABLE" || unavailable.Maintenance.ChannelFingerprint != "" {
+		t.Fatalf("projection failure affected admission: %v", err)
 	}
 	before := readMaintenanceQueue(t, operator)
 	if !before.MaintenanceEnabled || before.MaintenanceVersion != closedVersion ||
@@ -229,6 +254,13 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	result, err := service.Execute(ctx, reopen)
 	if err != nil || result.MaintenanceVersion != 3 {
 		t.Fatalf("reopen admission: version=%d err=%v", result.MaintenanceVersion, err)
+	}
+	if err := restarted.ReconcileMaintenanceChannel(ctx); err != nil || channel.enabled || channel.version != 3 {
+		t.Fatalf("project reopened mode: %v", err)
+	}
+	idle, err := restartedService.GetAdministration(ctx, viewer)
+	if err != nil || idle.Maintenance == nil || idle.Maintenance.ChannelState != "IDLE" || idle.Maintenance.ChannelFingerprint != "" {
+		t.Fatalf("stale channel after reopening: %v", err)
 	}
 	stale := reopen
 	stale.Mutation.IdempotencyKey = "maintenance-stale-reopen"
@@ -351,5 +383,182 @@ func testMaintenanceAdmissionRace(t *testing.T, ctx context.Context, pool *pgxpo
 	finished := <-updated
 	if finished.err != nil || finished.version != 2 {
 		t.Fatalf("close maintenance gate after current transaction: %v", finished)
+	}
+}
+
+// channelObservation records the mode actually read by the restarted worker.
+// channelObservation сохраняет режим, прочитанный перезапущенным обработчиком.
+type channelObservation struct {
+	enabled, failed bool
+	version         int64
+}
+
+// Reconcile records committed mode changes without contacting an external cluster.
+// Reconcile фиксирует подтверждённое изменение режима без внешнего кластера.
+func (o *channelObservation) Reconcile(_ context.Context, enabled bool, version int64) error {
+	o.enabled = enabled
+	o.version = version
+	return nil
+}
+
+// Fingerprint simulates an observation bound to the latest committed version.
+// Fingerprint имитирует проверку последней зафиксированной версии.
+func (o *channelObservation) Fingerprint(_ context.Context, version int64) (string, error) {
+	if version != o.version || o.failed {
+		return "", errs.ErrUnavailable
+	}
+	return "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", nil
+}
+
+// Services returns a single safe observation for the installation read test.
+// Services возвращает одно безопасное наблюдение для проверки чтения состояния установки.
+func (o *channelObservation) Services(context.Context) []platformrepo.MaintenanceServiceObservation {
+	return []platformrepo.MaintenanceServiceObservation{{Service: "control-plane", Status: "UNAVAILABLE"}}
+}
+
+// maintenanceBackupOffer simulates an installer offer in the isolated database.
+// maintenanceBackupOffer создаёт предложение установщика в изолированной базе.
+//
+//go:embed testdata/sql/installation_backup_offer.sql
+var maintenanceBackupOffer string
+
+// testInstallationBackupReceipt checks access, exact target, replay and the independence of mode and archive versions.
+// testInstallationBackupReceipt проверяет доступ, точность цели, повторы и независимость версий режима и архива.
+func testInstallationBackupReceipt(t *testing.T, operator *pgx.Conn, service *platformservice.Service, owner value.Principal, project string) {
+	t.Helper()
+	ctx := t.Context()
+	if result, err := operator.Exec(ctx, maintenanceBackupOffer); err != nil || result.RowsAffected() != 1 {
+		t.Fatalf("offer installation backup: %v", err)
+	}
+	state, err := service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Backup == nil || state.Maintenance.Backup.Step != "READY" {
+		t.Fatalf("missing backup offer: %v", err)
+	}
+	offer := state.Maintenance.Backup
+	owner.Permission = "platform.command.maintenance.backup"
+	request := command.Command{Kind: command.RequestInstallationBackup, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "maintenance-backup-request", ExpectedVersion: &offer.Version}, Payload: command.InstallationBackupInput{Action: "CREATE_AND_TEST", TargetSHA256: offer.TargetSHA256}}
+	bad := request
+	bad.Payload = command.InstallationBackupInput{Action: "TEST_LATEST", TargetSHA256: offer.TargetSHA256}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("rehearsal without archive: %v", err)
+	}
+	bad.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("b", 64)}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("wrong backup target: %v", err)
+	}
+	bad.Payload = command.InstallationBackupInput{Action: "RESTORE", TargetSHA256: offer.TargetSHA256}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("unsupported backup action: %v", err)
+	}
+	for range 2 {
+		receipt, err := service.Execute(ctx, request)
+		if err != nil || receipt.BackupVersion != offer.Version+1 {
+			t.Fatalf("request or replay backup: %d %v", receipt.BackupVersion, err)
+		}
+		bad = request
+		bad.Principal.Permission = "platform.command.maintenance.set"
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("unrelated permission replayed receipt: %v", err)
+		}
+		bad = request
+		bad.Principal.ProjectRef = project
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("project authority replayed receipt: %v", err)
+		}
+	}
+	bad = request
+	bad.Mutation.IdempotencyKey = "maintenance-backup-duplicate"
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale backup request: %v", err)
+	}
+	state, err = service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Version != 1 || state.Maintenance.Backup == nil || state.Maintenance.Backup.Step != "REQUESTED" || state.Maintenance.Backup.Version != offer.Version+1 {
+		t.Fatalf("backup receipt or maintenance mode changed: %v", err)
+	}
+	var version int64
+	if err := operator.QueryRow(ctx, maintenanceBackupRehearsal).Scan(&version); err != nil {
+		t.Fatalf("complete backup: %v", err)
+	}
+	request.Mutation = value.Mutation{IdempotencyKey: "maintenance-rehearsal", ExpectedVersion: &version}
+	request.Payload = command.InstallationBackupInput{Action: "TEST_LATEST", TargetSHA256: offer.TargetSHA256}
+	for range 2 {
+		receipt, err := service.Execute(ctx, request)
+		if err != nil || receipt.BackupVersion != version+1 {
+			t.Fatalf("request or replay rehearsal: %d %v", receipt.BackupVersion, err)
+		}
+	}
+	state, err = service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Backup == nil {
+		t.Fatalf("missing rehearsal: %v", err)
+	}
+	trial := state.Maintenance.Backup
+	if trial.Step != "REQUESTED" || trial.Action == nil || *trial.Action != "TEST_LATEST" || trial.RehearsalUntil == nil || trial.ArchiveBytes == nil || *trial.ArchiveBytes != 12345 || trial.ArchiveSHA256 == nil || *trial.ArchiveSHA256 != strings.Repeat("d", 64) {
+		t.Fatal("archive evidence lost when starting rehearsal")
+	}
+	request.Mutation.IdempotencyKey = "stale-rehearsal"
+	if _, err := service.Execute(ctx, request); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale rehearsal: %v", err)
+	}
+}
+
+// maintenanceBackupRehearsal completes the original job and offers a trial on the disposable database.
+// maintenanceBackupRehearsal завершает исходное задание и предлагает пробу в изолированной базе.
+//
+//go:embed testdata/sql/installation_backup_rehearsal.sql
+var maintenanceBackupRehearsal string
+
+// maintenanceAvailabilityOffer models the operator with two changes, including a zero starting interval.
+// maintenanceAvailabilityOffer моделирует предложение оператора с двумя изменениями, включая нулевой интервал.
+//
+//go:embed testdata/sql/installation_availability_offer.sql
+var maintenanceAvailabilityOffer string
+
+// testInstallationAvailabilityReceipt checks owner scope, the reviewed digest and single execution across retries.
+// testInstallationAvailabilityReceipt проверяет область владельца, отпечаток плана и однократное исполнение при повторах.
+func testInstallationAvailabilityReceipt(t *testing.T, operator *pgx.Conn, service *platformservice.Service, owner value.Principal, project string) {
+	t.Helper()
+	ctx := t.Context()
+	if result, err := operator.Exec(ctx, maintenanceAvailabilityOffer); err != nil || result.RowsAffected() != 1 {
+		t.Fatalf("offer readiness plan: %v", err)
+	}
+	state, err := service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Availability == nil {
+		t.Fatalf("missing readiness plan: %v", err)
+	}
+	offer := state.Maintenance.Availability
+	if offer.Step != "READY" || len(offer.Changes) != 2 || offer.Changes[0].Service != "control-api-gateway" || offer.Changes[0].BeforeSeconds != 0 || offer.Changes[1].Service != "egress-gateway" || offer.Changes[1].BeforeSeconds != 9 || offer.Changes[1].AfterSeconds != 10 {
+		t.Fatal("readiness changes do not match offer")
+	}
+	owner.Permission = "platform.command.maintenance.availability"
+	request := command.Command{Kind: command.RequestInstallationAvailability, Principal: owner, Mutation: value.Mutation{IdempotencyKey: "maintenance-availability-request", ExpectedVersion: &offer.Version}, Payload: command.InstallationAvailabilityInput{PlanSHA256: offer.PlanSHA256}}
+	bad := request
+	bad.Payload = command.InstallationAvailabilityInput{PlanSHA256: strings.Repeat("c", 64)}
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("unreviewed readiness plan: %v", err)
+	}
+	for range 2 {
+		bad = request
+		bad.Principal.Permission = "platform.command.maintenance.backup"
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("backup authority allowed preparation: %v", err)
+		}
+		bad = request
+		bad.Principal.ProjectRef = project
+		if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("project authority allowed preparation: %v", err)
+		}
+		receipt, err := service.Execute(ctx, request)
+		if err != nil || receipt.AvailabilityVersion != offer.Version+1 {
+			t.Fatalf("readiness receipt: %v", err)
+		}
+	}
+	bad = request
+	bad.Mutation.IdempotencyKey = "maintenance-availability-duplicate"
+	if _, err := service.Execute(ctx, bad); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale readiness request: %v", err)
+	}
+	state, err = service.GetAdministration(ctx, owner)
+	if err != nil || state.Maintenance == nil || state.Maintenance.Version != 1 || state.Maintenance.Availability == nil || state.Maintenance.Availability.Step != "REQUESTED" || state.Maintenance.Availability.Version != offer.Version+1 {
+		t.Fatalf("readiness state after replay: %v", err)
 	}
 }

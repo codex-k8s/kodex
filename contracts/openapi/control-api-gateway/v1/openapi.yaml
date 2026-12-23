@@ -1521,6 +1521,7 @@ paths:
                 type: object
                 required: [items]
                 properties:
+                  canDecide: { type: boolean }
                   items:
                     type: array
                     maxItems: 100
@@ -1563,6 +1564,64 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
         default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-route-registrations/{registrationRef}/approve:
+    post:
+      tags: [Agents]
+      operationId: approveProviderRouteRegistration
+      parameters:
+        - name: registrationRef
+          in: path
+          required: true
+          schema: { type: string, pattern: "^preg_[A-Za-z0-9_-]{24}$" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [planSha256]
+              properties:
+                planSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+      responses:
+        "200":
+          description: Одобрена проверенная редакция заявки
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/provider-route-registrations/{registrationRef}/decline:
+    post:
+      tags: [Agents]
+      operationId: declineProviderRouteRegistration
+      parameters:
+        - name: registrationRef
+          in: path
+          required: true
+          schema: { type: string, pattern: "^preg_[A-Za-z0-9_-]{24}$" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reasonCode]
+              properties:
+                reasonCode: { type: string, enum: [NETWORK_POLICY, UNSUPPORTED_MODELS, DUPLICATE_ROUTE, BUSINESS_POLICY] }
+      responses:
+        "200":
+          description: Заявка отклонена с указанием причины
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderRouteRegistrationReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/model-discovery:
     get:
       tags: [Agents]
@@ -1575,6 +1634,14 @@ paths:
         - name: providerId
           in: query
           schema: { type: string, maxLength: 128 }
+        - name: modelId
+          in: query
+          description: Точная модель выбранного провайдера. Требует providerId.
+          schema: { type: string, minLength: 1, maxLength: 512 }
+        - name: searchScope
+          in: query
+          description: Для PROVIDER возвращается одна запись на провайдера. MODEL ищет по названию и коду модели. Без параметра поиск охватывает также провайдера и семейство.
+          schema: { type: string, enum: [PROVIDER, MODEL] }
         - name: family
           in: query
           schema: { type: string, maxLength: 128 }
@@ -7478,6 +7545,56 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AdministrationState" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/availability:
+    post:
+      tags: [Administration]
+      operationId: requestInstallationAvailability
+      description: Принимает заявку владельца на увеличение интервалов готовности по проверенному плану.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequestInstallationAvailabilityRequest" }
+      responses:
+        "202":
+          description: Версия принятой заявки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: { type: integer, format: int64, minimum: 1 }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/administration/backups:
+    post:
+      tags: [Administration]
+      operationId: requestInstallationBackup
+      description: Принимает заявку владельца на копию базы, сверку и необязательное пробное восстановление.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequestInstallationBackupRequest" }
+      responses:
+        "202":
+          description: Версия принятой заявки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version: { type: integer, format: int64, minimum: 1 }
         default: { $ref: "#/components/responses/Problem" }
   /api/v1/administration/maintenance:
     put:
@@ -16475,6 +16592,24 @@ components:
         problemCode:
           type: string
           enum: [DECLINED_BY_OPERATOR, CATALOG_CHANGED, DEPLOYMENT_STATE_UNKNOWN, TLS_PROOF_FAILED]
+        review: { $ref: "#/components/schemas/ProviderRouteReview" }
+    ProviderRouteReview:
+      type: object
+      required: [step]
+      properties:
+        step: { type: string, enum: [WAITING, CHECKING, VERIFIED, CHECK_FAILED, APPROVED, CATALOG, EGRESS, BROKER, CONTROL_PLANE, VERIFYING, PUBLISHED, RECOVERY_REQUIRED, DECLINED, CANCELLED] }
+        baseUrl: { type: string, maxLength: 2048 }
+        protocol: { type: string, maxLength: 64 }
+        modelIds:
+          type: array
+          items: { type: string, maxLength: 128 }
+        addresses:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 49 }
+        planSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        expiresAt: { type: string, format: date-time }
+        reasonCode: { type: string, enum: [NETWORK_POLICY, UNSUPPORTED_MODELS, DUPLICATE_ROUTE, BUSINESS_POLICY, DNS_FAILED, TLS_FAILED, ADDRESS_DENIED, CATALOG_CONFLICT, TARGET_CHANGED, COMPONENT_UNAVAILABLE] }
     SubmitProviderRouteRegistration:
       type: object
       additionalProperties: false
@@ -16504,6 +16639,7 @@ components:
               id: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$" }
               context_window_tokens: { type: integer, minimum: 1, maximum: 2000000 }
               maximum_output_tokens: { type: integer, minimum: 1, maximum: 2000000 }
+              image_input: { type: boolean, enum: [true], x-enum-varnames: [ProviderRouteImageInputEnabled] }
               reasoning_effort:
                 type: object
                 additionalProperties: false
@@ -25638,6 +25774,59 @@ components:
         mirrorUrl: { type: string, maxLength: 512, minLength: 1 }
         artifactMode: { type: string, enum: [required, disabled] }
         scanTimeoutSeconds: { type: integer, minimum: 1, maximum: 60 }
+    RequestInstallationAvailabilityRequest:
+      type: object
+      additionalProperties: false
+      required: [planSha256]
+      properties:
+        planSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    InstallationAvailabilityStatus:
+      type: object
+      additionalProperties: false
+      required: [version, planSha256, step, offeredUntil, updatedAt, changes]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        planSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        step: { type: string, enum: [READY, REQUESTED, APPLYING, SUCCEEDED, FAILED] }
+        offeredUntil: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+        problem: { type: string, enum: [AUTHORITY_EXPIRED, TARGET_CHANGED, RECEIPT_REQUIRED, SERVICE_UNAVAILABLE] }
+        changes:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { $ref: "#/components/schemas/AvailabilityChange" }
+    AvailabilityChange:
+      type: object
+      additionalProperties: false
+      required: [service, beforeSeconds, afterSeconds, status]
+      properties:
+        service: { type: string, enum: [control-api-gateway, control-plane, secret-broker, egress-gateway, staff-control-center] }
+        beforeSeconds: { type: integer, format: int32, minimum: 0, maximum: 9 }
+        afterSeconds: { type: integer, format: int32, enum: [10] }
+        status: { type: string, enum: [PENDING, CHECKING, VERIFIED] }
+    RequestInstallationBackupRequest:
+      type: object
+      additionalProperties: false
+      required: [action, targetSha256]
+      properties:
+        action: { type: string, enum: [CREATE, CREATE_AND_TEST, TEST_LATEST] }
+        targetSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    InstallationBackupStatus:
+      type: object
+      additionalProperties: false
+      required: [version, targetSha256, step, offeredUntil, updatedAt]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        targetSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        step: { type: string, enum: [READY, REQUESTED, CREATING, VERIFYING, TESTING, SUCCEEDED, FAILED, UNCONFIRMED] }
+        offeredUntil: { $ref: "#/components/schemas/Timestamp" }
+        updatedAt: { $ref: "#/components/schemas/Timestamp" }
+        action: { type: string, enum: [CREATE, CREATE_AND_TEST, TEST_LATEST] }
+        problem: { type: string, enum: [AUTHORITY_EXPIRED, TARGET_CHANGED, STORAGE_LOW, RECEIPT_REQUIRED, TRIAL_FAILED, SERVICE_UNAVAILABLE] }
+        archiveSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        archiveBytes: { type: integer, format: int64, minimum: 6, maximum: 2147483648 }
+        rehearsalUntil: { $ref: "#/components/schemas/Timestamp" }
     SetMaintenanceModeRequest:
       type: object
       additionalProperties: false
@@ -25654,6 +25843,26 @@ components:
         changedAt: { $ref: "#/components/schemas/Timestamp" }
         activeRuns: { type: integer, format: int64, minimum: 0 }
         queuedRuns: { type: integer, format: int64, minimum: 0 }
+        availability: { $ref: "#/components/schemas/InstallationAvailabilityStatus" }
+        backup: { $ref: "#/components/schemas/InstallationBackupStatus" }
+        channelState: { type: string, enum: [IDLE, PREPARING, PROBE_REQUIRED, UNAVAILABLE] }
+        channelFingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: 'Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.' }
+
+        services:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/MaintenanceServiceObservation" }
+
+    MaintenanceServiceObservation:
+      type: object
+      additionalProperties: false
+      required: [service, status]
+      properties:
+        service: { type: string, enum: [control-api-gateway, control-plane, secret-broker, egress-gateway, staff-control-center] }
+        status: { type: string, enum: [READY, UNAVAILABLE, UNSTABLE, STRATEGY, INTERVAL] }
+        desired: { type: integer, format: int32, minimum: 0 }
+        available: { type: integer, format: int32, minimum: 0 }
+        minReadySeconds: { type: integer, format: int32, minimum: 0 }
 
     ReleaseUpdateStatus:
       type: object

@@ -1,5 +1,7 @@
 -- name: catalog_runs_count :one
-SELECT count(*)
+-- Проверяем права один раз для общего числа и ограниченного набора ключей страницы.
+WITH visible AS MATERIALIZED (
+SELECT r.id, r.created_at, r.ref
 FROM control_plane.runs r
 LEFT JOIN control_plane.projects p ON p.id=r.project_id AND p.organization_id=r.organization_id
 JOIN control_plane.sessions s ON s.id=r.session_id AND s.organization_id=r.organization_id
@@ -24,3 +26,11 @@ WHERE r.organization_id=$1::uuid
       WHERE target.organization_id=r.organization_id AND target.kind='RUN' AND target.id=r.id
         AND control_plane.catalog_resource_visible(r.organization_id, $3::uuid, 'run.view', target.kind,
             target.id, target.project_id, target.owner_id, target.related_ids, transaction_timestamp()))
+)
+SELECT count(*), ARRAY(
+    SELECT page.id::text FROM visible page
+    WHERE $7::timestamptz IS NULL OR (page.created_at, page.ref) < ($7::timestamptz, $8::text)
+    ORDER BY page.created_at DESC, page.ref DESC
+    LIMIT $9
+)
+FROM visible

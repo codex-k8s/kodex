@@ -40,6 +40,7 @@ import {
   asProblem,
   notifyAuthoritativeUnauthorized,
 } from "@/shared/api/problem";
+import { spaceBootstrapStarts } from "./bootstrap-spacing";
 import { requestRealtimeTicket } from "./ticket";
 import { retireWebSocket } from "./socket-lifecycle";
 import { decodeReleaseUpdateObservation } from "./release-update-observation";
@@ -61,11 +62,14 @@ interface ActiveRun {
 }
 
 interface SessionConnection {
-  waitingForTicketLimit?: boolean;
+  retryTicketAt?: number;
   ticketController?: AbortController;
   socket?: WebSocket;
   handshakeTimer?: number;
-  resumeTimer?: number;
+  responseTimer?: number;
+  resumeDeadline?: number;
+  stableAfter?: number;
+  transientFailures: number;
   timer?: number;
   requestRef?: string;
   resumeRunRefs?: Set<string>;
@@ -85,7 +89,9 @@ interface TelegramChannelWatch {
 }
 
 interface ReleaseUpdateWatch {
-  notify: (report: ReleaseUpdateStatus | null) => void;
+  notify: (report: ReleaseUpdateStatus | null, reason?: "INTERRUPTED") => void;
+  interrupted?: boolean;
+  expiresAt?: number;
   socket?: WebSocket;
   requestRef?: string;
   expiryTimer?: number;
@@ -122,6 +128,16 @@ const fastReconnectLimit = 6;
 export const gatewayRecoveryIntervalMs = 30_000;
 export const webSocketHandshakeTimeoutMs = 10_000;
 export const sessionResumeTimeoutMs = 30_000;
+// Шлюз отправляет heartbeat каждые 15 с. Оставляем запас на чтение
+// каталогов и графов даже при нескольких одновременных подписках.
+const heartbeatTimeoutMs = 60_000;
+// Два периода heartbeat после полной готовности отличают восстановление от
+// короткого успешного подключения между двумя сбоями чтения каталога.
+const recoveryStabilityMs = 30_000;
+const maximumRetryJitterMs = 3_000;
+// На время разрыва форма скрыта. Восстановление возможно только в пределах
+// исходного допуска и короткого ожидания нового защищённого ответа.
+const releaseUpdatePauseMs = 30_000;
 
 export type PlatformSequenceOutcome =
   | "applied"
@@ -254,7 +270,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
   const activeRuns = new Map<string, ActiveRun>();
   const runConsumers = new Map<string, Set<symbol>>();
   const screenRunConsumer = Symbol("run-screen");
-  const session: SessionConnection = { attempt: 0, stopped: false };
+  const session: SessionConnection = {
+    attempt: 0,
+    transientFailures: 0,
+    stopped: false,
+  };
   let platformWanted = false;
   let telegramChannel: TelegramChannelWatch | undefined;
   let releaseUpdate: ReleaseUpdateWatch | undefined;
@@ -288,10 +308,48 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.handshakeTimer = undefined;
   }
 
-  function clearResumeTimer(): void {
-    if (session.resumeTimer !== undefined)
-      window.clearTimeout(session.resumeTimer);
-    session.resumeTimer = undefined;
+  function releaseSocket(transient = false): WebSocket | undefined {
+    const socket = session.socket;
+    session.socket = undefined;
+    session.requestRef = undefined;
+    session.resumeRunRefs = undefined;
+    session.resumeReady = false;
+    session.resumeDeadline = undefined;
+    session.stableAfter = undefined;
+    clearRunRecoveries();
+    clearHandshakeTimer();
+    if (session.responseTimer !== undefined)
+      window.clearTimeout(session.responseTimer);
+    session.responseTimer = undefined;
+    releaseUpdateDisconnected(socket, transient);
+    return socket;
+  }
+
+  function watchResponse(socket: WebSocket): void {
+    // Только принятые начальные снимки дают ещё до 30 с ожидания.
+    // Жёсткая граница не сдвигается ни при повторах, ни при смене каталога.
+    const deadline = session.resumeDeadline;
+    const wait =
+      deadline === undefined
+        ? heartbeatTimeoutMs
+        : Math.max(
+            0,
+            Math.min(sessionResumeTimeoutMs, deadline - performance.now()),
+          );
+    if (session.responseTimer !== undefined)
+      window.clearTimeout(session.responseTimer);
+    const timer = window.setTimeout(() => {
+      if (session.responseTimer !== timer || !activeSocket(socket)) return;
+      releaseSocket(true);
+      retireWebSocket(
+        socket,
+        deadline === undefined
+          ? "SESSION_HEARTBEAT_TIMEOUT"
+          : "SESSION_RESUME_TIMEOUT",
+      );
+      scheduleReconnect(deadline === undefined);
+    }, wait);
+    session.responseTimer = timer;
   }
 
   function sessionResumeConfirmed(): boolean {
@@ -303,10 +361,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function completeSessionResume(): void {
-    if (!sessionResumeConfirmed()) return;
-    // Бюджет ограничивает последовательные отказы, а не успешные восстановления.
+    const socket = session.socket;
+    if (!socket || !sessionResumeConfirmed()) return;
+    // После полного подтверждения начинаем заново бюджет ошибок протокола.
+    // Паузу для временных сбоев сбрасываем только при устойчивом потоке.
     session.attempt = 0;
-    clearResumeTimer();
+    session.stableAfter ??= performance.now() + recoveryStabilityMs;
+    session.resumeDeadline = undefined;
+    watchResponse(socket);
     subscribeTelegramChannel();
     subscribeReleaseUpdate();
     for (const [runRef, active] of activeRuns)
@@ -346,18 +408,37 @@ export const useRealtimeStore = defineStore("realtime", () => {
       session.stopped = true;
       return;
     }
+    if (transientOutage)
+      session.transientFailures = Math.min(
+        session.transientFailures + 1,
+        fastReconnectLimit,
+      );
+    const attempt = transientOutage
+      ? Math.max(session.attempt, session.transientFailures)
+      : session.attempt;
     const delay = exhausted
       ? gatewayRecoveryIntervalMs
-      : Math.min(10_000, 500 * 2 ** Math.min(session.attempt, 5));
-    session.waitingForTicketLimit = retryAfterSeconds > 0;
-    session.timer = window.setTimeout(
-      () => {
-        session.timer = undefined;
-        session.waitingForTicketLimit = false;
-        void connect();
-      },
-      Math.max(delay, retryAfterSeconds * 1000),
-    );
+      : Math.min(10_000, 500 * 2 ** Math.min(attempt, 5));
+    // Общий сбой иначе одновременно запускает полные снимки во всех вкладках.
+    // Браузер может группировать фоновые таймеры с точностью до секунды.
+    const spread =
+      typeof document !== "undefined" && document.hidden
+        ? maximumRetryJitterMs
+        : Math.min(delay, maximumRetryJitterMs);
+    const jitter = transientOutage ? Math.floor(Math.random() * spread) : 0;
+    const wait = Math.max(delay, retryAfterSeconds * 1000) + jitter;
+    if (retryAfterSeconds > 0) session.retryTicketAt = Date.now() + wait;
+    waitForReconnect(wait);
+  }
+
+  function waitForReconnect(delay: number): void {
+    const timer = window.setTimeout(() => {
+      if (session.timer !== timer) return;
+      session.timer = undefined;
+      session.retryTicketAt = undefined;
+      void connect();
+    }, delay);
+    session.timer = timer;
   }
 
   function send(value: unknown): boolean {
@@ -399,10 +480,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
   ): () => void {
     const watch: TelegramChannelWatch = { projectRef, audience, notify };
     telegramChannel = watch;
+    updateVisibility();
     subscribeTelegramChannel();
     return () => {
       if (telegramChannel !== watch) return;
       telegramChannel = undefined;
+      updateVisibility();
       if (watch.socket === session.socket && watch.requestRef)
         send({
           type: "UNWATCH_TELEGRAM_CHANNEL",
@@ -432,6 +515,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
   function clearReleaseUpdateExpiry(watch: ReleaseUpdateWatch): void {
     if (watch.expiryTimer !== undefined) window.clearTimeout(watch.expiryTimer);
     watch.expiryTimer = undefined;
+    watch.expiresAt = undefined;
+    watch.interrupted = false;
   }
 
   function watchReleaseUpdate(
@@ -440,23 +525,51 @@ export const useRealtimeStore = defineStore("realtime", () => {
     const watch: ReleaseUpdateWatch = { notify };
     if (releaseUpdate) clearReleaseUpdateExpiry(releaseUpdate);
     releaseUpdate = watch;
+    updateVisibility();
     subscribeReleaseUpdate();
     return () => {
       if (releaseUpdate !== watch) return;
       releaseUpdate = undefined;
+      updateVisibility();
       clearReleaseUpdateExpiry(watch);
       if (watch.socket === session.socket && watch.requestRef)
         send({ type: "UNWATCH_RELEASE_UPDATE", requestRef: watch.requestRef });
     };
   }
 
-  function releaseUpdateDisconnected(socket: WebSocket): void {
-    const watch = releaseUpdate;
-    if (!watch || watch.socket !== socket) return;
+  function clearReleaseUpdate(watch: ReleaseUpdateWatch): void {
     clearReleaseUpdateExpiry(watch);
+    watch.notify(null);
+  }
+
+  function releaseUpdateDisconnected(
+    socket: WebSocket | undefined,
+    transient: boolean,
+  ): void {
+    const watch = releaseUpdate;
+    if (!watch || (!watch.interrupted && (!socket || watch.socket !== socket)))
+      return;
     watch.socket = undefined;
     watch.requestRef = undefined;
-    watch.notify(null);
+    if (transient) interruptReleaseUpdate(watch);
+    else clearReleaseUpdate(watch);
+  }
+
+  function interruptReleaseUpdate(watch: ReleaseUpdateWatch): void {
+    if (watch.interrupted) return;
+    const now = Date.now();
+    const deadline = Math.min(
+      watch.expiresAt ?? Infinity,
+      now + releaseUpdatePauseMs,
+    );
+    if (deadline <= now) {
+      clearReleaseUpdate(watch);
+      return;
+    }
+    clearReleaseUpdateExpiry(watch);
+    watch.interrupted = true;
+    watch.notify(null, "INTERRUPTED");
+    expireReleaseUpdate(watch, deadline);
   }
 
   function expireReleaseUpdate(
@@ -465,16 +578,20 @@ export const useRealtimeStore = defineStore("realtime", () => {
   ): void {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      watch.notify(null);
+      clearReleaseUpdate(watch);
       return;
     }
-    watch.expiryTimer = window.setTimeout(
+    watch.expiresAt = deadline;
+    // Отсчёт продолжается и при потере сокета. Поздний таймер предыдущего
+    // ответа не должен отозвать новый результат той же подписки.
+    const timer = window.setTimeout(
       () => {
-        if (releaseUpdate === watch && watch.socket === session.socket)
+        if (releaseUpdate === watch && watch.expiryTimer === timer)
           expireReleaseUpdate(watch, deadline);
       },
       Math.min(remaining, 2_147_483_647),
     );
+    watch.expiryTimer = timer;
   }
 
   function applyReleaseUpdateEnvelope(
@@ -493,17 +610,26 @@ export const useRealtimeStore = defineStore("realtime", () => {
       failProtocol(socket, "INVALID_RELEASE_UPDATE_WATCH_STATUS");
       return;
     }
-    if (observation.outcome === "UNSUPPORTED") return;
-    clearReleaseUpdateExpiry(watch);
+    if (observation.outcome === "UNSUPPORTED" && !watch.interrupted) return;
+    if (observation.outcome === "UNAVAILABLE") {
+      interruptReleaseUpdate(watch);
+      return;
+    }
     if (observation.outcome !== "READY") {
-      watch.notify(null);
+      clearReleaseUpdate(watch);
       return;
     }
+    const now = Date.now();
     const deadline = observation.validUntil;
-    if (deadline !== undefined && deadline <= Date.now()) {
-      watch.notify(null);
+    if (deadline !== undefined && deadline <= now) {
+      clearReleaseUpdate(watch);
       return;
     }
+    // Фоновая вкладка могла задержать таймер. Старые поля истекли даже
+    // тогда, когда пришёл новый разрешённый ответ с тем же содержимым.
+    if (watch.expiresAt !== undefined && watch.expiresAt <= now)
+      clearReleaseUpdate(watch);
+    else clearReleaseUpdateExpiry(watch);
     watch.notify(observation.report);
     if (deadline !== undefined) expireReleaseUpdate(watch, deadline);
   }
@@ -732,6 +858,11 @@ export const useRealtimeStore = defineStore("realtime", () => {
         );
       }
       if (activeSocket(socket)) {
+        if (
+          envelope.mode === "BOOTSTRAP" &&
+          session.resumeDeadline !== undefined
+        )
+          watchResponse(socket);
         platformSequence.value = cursor;
         if (
           envelope.mode === "DELTA" &&
@@ -870,6 +1001,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
         return false;
       }
       if (!keepLive) state[runRef] = recovering;
+      if (
+        activeSocket(socket) &&
+        session.resumeDeadline !== undefined &&
+        envelope.requestRef === session.requestRef
+      )
+        watchResponse(socket);
       return true;
     }
     if (envelope.type === "RUN_EVENT") {
@@ -953,6 +1090,12 @@ export const useRealtimeStore = defineStore("realtime", () => {
           attempt: 0,
           lastHeartbeat: envelope.serverTime,
         });
+      if (
+        sessionResumeConfirmed() &&
+        session.stableAfter !== undefined &&
+        performance.now() >= session.stableAfter
+      )
+        session.transientFailures = 0;
       completeSessionResume();
       return true;
     }
@@ -1021,6 +1164,13 @@ export const useRealtimeStore = defineStore("realtime", () => {
         problemCode: envelope.code,
         problemTitle: envelope.title,
       });
+      // Шлюз отправляет полный набор каталогов только при SESSION_RESUME.
+      // После ошибки курсора следующий heartbeat не восстанавливает снимок.
+      if (envelope.retryable && envelope.code === "PLATFORM_UNAVAILABLE") {
+        const socket = releaseSocket(true);
+        if (socket) retireWebSocket(socket, "PLATFORM_UNAVAILABLE");
+        scheduleReconnect(true);
+      }
       return true;
     }
     return false;
@@ -1108,6 +1258,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
           envelope.telegramChannelWatch === true;
         session.releaseUpdateWatchSupported =
           envelope.releaseUpdateWatch === true;
+        if (!session.releaseUpdateWatchSupported && releaseUpdate?.interrupted)
+          clearReleaseUpdate(releaseUpdate);
         session.resumeRunRefs = undefined;
         completeSessionResume();
       }
@@ -1149,14 +1301,79 @@ export const useRealtimeStore = defineStore("realtime", () => {
     }
     if (processPlatformEnvelope(socket, envelope)) return;
     if (await processRunEnvelope(socket, envelope)) return;
-    if (processStreamProblem(envelope)) return;
+    if (!activeSocket(socket) || processStreamProblem(envelope)) return;
     failProtocol(socket, "INVALID_SESSION_ENVELOPE");
   }
 
+  // Короткое переключение вкладок не должно расходовать новые билеты.
+  // Долгая фоновая вкладка перестаёт запрашивать все каталоги при каждом событии.
+  let hiddenTimer: number | undefined;
+  let hiddenPaused = false;
+
+  function clearHiddenTimer(): void {
+    if (hiddenTimer !== undefined) window.clearTimeout(hiddenTimer);
+    hiddenTimer = undefined;
+  }
+
+  function updateVisibility(): void {
+    clearHiddenTimer();
+    if (typeof document === "undefined") return;
+    if (
+      document.visibilityState !== "hidden" ||
+      releaseUpdate ||
+      telegramChannel
+    ) {
+      if (!hiddenPaused) return;
+      hiddenPaused = false;
+      void connect();
+      return;
+    }
+    if (hiddenPaused || session.stopped || !hasConsumers()) return;
+    const timer = window.setTimeout(() => {
+      if (hiddenTimer !== timer) return;
+      hiddenTimer = undefined;
+      if (
+        document.visibilityState !== "hidden" ||
+        releaseUpdate ||
+        telegramChannel ||
+        session.stopped ||
+        !hasConsumers()
+      )
+        return;
+      hiddenPaused = true;
+      platformSnapshotReady = false;
+      platformBootstrapCursor = undefined;
+      disconnect("DOCUMENT_HIDDEN");
+      markOffline();
+    }, 45_000);
+    hiddenTimer = timer;
+  }
+
+  function markConnecting(): void {
+    if (platformWanted)
+      Object.assign(platformState, {
+        state: "connecting",
+        attempt: session.attempt,
+      });
+    for (const runRef of activeRuns.keys())
+      state[runRef] = { state: "connecting", attempt: session.attempt };
+  }
+
   async function connect(): Promise<void> {
+    if (hiddenPaused) return;
+    if (hiddenTimer === undefined) updateVisibility();
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;
-    if (session.ticketController || session.waitingForTicketLimit) return;
+    if (session.ticketController || session.timer !== undefined) return;
+    // Ограничение относится к выдаче билета для сеанса во всех проектах.
+    // Смена области и восстановление документа отменяют прежний callback,
+    // но новая попытка по-прежнему ждёт остаток Retry-After.
+    const wait = (session.retryTicketAt ?? 0) - Date.now();
+    if (wait > 0) {
+      waitForReconnect(wait);
+      return;
+    }
+    session.retryTicketAt = undefined;
     if (
       session.socket &&
       (session.socket.readyState === WebSocket.CONNECTING ||
@@ -1168,20 +1385,17 @@ export const useRealtimeStore = defineStore("realtime", () => {
       scheduleReconnect(true);
       return;
     }
-    if (platformWanted)
-      Object.assign(platformState, {
-        state: "connecting",
-        attempt: session.attempt,
-      });
-    for (const runRef of activeRuns.keys())
-      state[runRef] = { state: "connecting", attempt: session.attempt };
+    markConnecting();
 
-    if (session.timer !== undefined) window.clearTimeout(session.timer);
-    session.timer = undefined;
     const controller = new AbortController();
     session.ticketController = controller;
     let ticket: string;
     try {
+      if (!platformSnapshotReady && !releaseUpdate && !telegramChannel) {
+        const slot = spaceBootstrapStarts(controller.signal);
+        if (slot) await slot;
+        if (!activeTicketRequest(controller)) return;
+      }
       ticket = await requestRealtimeTicket(controller.signal);
       if (!activeTicketRequest(controller)) return;
     } catch (error) {
@@ -1250,20 +1464,8 @@ export const useRealtimeStore = defineStore("realtime", () => {
           state: "recovering",
           attempt: session.attempt,
         });
-      clearResumeTimer();
-      session.resumeTimer = window.setTimeout(() => {
-        session.resumeTimer = undefined;
-        if (
-          !activeSocket(socket) ||
-          (session.resumeReady &&
-            (!platformWanted || platformState.state === "live"))
-        )
-          return;
-        clearRunRecoveries();
-        session.socket = undefined;
-        retireWebSocket(socket, "SESSION_RESUME_TIMEOUT");
-        scheduleReconnect();
-      }, sessionResumeTimeoutMs);
+      session.resumeDeadline = performance.now() + 2 * sessionResumeTimeoutMs;
+      watchResponse(socket);
     });
     socket.addEventListener("message", (message) => {
       if (!activeSocket(socket)) return;
@@ -1293,28 +1495,27 @@ export const useRealtimeStore = defineStore("realtime", () => {
     });
     socket.addEventListener("close", (event) => {
       if (session.socket !== socket) return;
-      releaseUpdateDisconnected(socket);
-      clearRunRecoveries();
-      clearHandshakeTimer();
-      clearResumeTimer();
-      session.socket = undefined;
-      session.requestRef = undefined;
-      session.resumeRunRefs = undefined;
-      session.resumeReady = false;
+      const transient = [1006, 1011, 1012, 1013].includes(event.code);
+      // Штатные закрытия приложения уже сняли socket в disconnect. Для
+      // оставшегося чистого закрытия без причины тоже будет новый билет.
+      const rejoining =
+        event.code === 1000 &&
+        event.reason === "" &&
+        session.attempt < fastReconnectLimit &&
+        !session.stopped &&
+        hasConsumers();
+      releaseSocket(transient || rejoining);
       // После потери транспорта или перезапуска шлюза сохраняем редкие
       // попытки. Для нарушений протокола остаётся ограниченная серия.
-      if (!session.stopped && hasConsumers())
-        scheduleReconnect([1006, 1011, 1012, 1013].includes(event.code));
+      if (!session.stopped && hasConsumers()) scheduleReconnect(transient);
     });
     socket.addEventListener("error", () => {
       if (activeSocket(socket)) socket.close();
     });
     session.handshakeTimer = window.setTimeout(() => {
-      session.handshakeTimer = undefined;
       if (!activeSocket(socket) || socket.readyState !== WebSocket.CONNECTING)
         return;
-      clearRunRecoveries();
-      session.socket = undefined;
+      releaseSocket(true);
       retireWebSocket(socket, "HANDSHAKE_TIMEOUT");
       scheduleReconnect(true);
     }, webSocketHandshakeTimeoutMs);
@@ -1398,27 +1599,19 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function disconnect(reason: string): void {
-    session.waitingForTicketLimit = false;
-    clearRunRecoveries();
     session.ticketController?.abort();
     session.ticketController = undefined;
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
-    clearHandshakeTimer();
-    clearResumeTimer();
-    const socket = session.socket;
-    session.socket = undefined;
-    session.requestRef = undefined;
-    session.resumeRunRefs = undefined;
-    session.resumeReady = false;
     session.attempt = 0;
-    if (socket) {
-      releaseUpdateDisconnected(socket);
-      retireWebSocket(socket, reason);
-    }
+    session.transientFailures = 0;
+    const socket = releaseSocket(reason === "SESSION_RENEWED");
+    if (socket) retireWebSocket(socket, reason);
   }
 
   function closeAll(): void {
+    clearHiddenTimer();
+    hiddenPaused = false;
     session.stopped = true;
     telegramChannel = undefined;
     if (releaseUpdate) {
@@ -1443,14 +1636,32 @@ export const useRealtimeStore = defineStore("realtime", () => {
       problemCode: undefined,
       problemTitle: undefined,
     });
+    session.retryTicketAt = undefined;
     disconnect("STORE_CLOSED");
   }
 
-  function refreshSession(): void {
+  function refreshSession(renewedElsewhere = false): void {
     platformSnapshotReady = false;
     platformBootstrapCursor = undefined;
     disconnect("SESSION_RENEWED");
     session.stopped = false;
+    // Старая подписка закрывается сразу. После общего продления вкладки
+    // запрашивают новые билеты и полные снимки в разное время.
+    if (
+      renewedElsewhere &&
+      !hiddenPaused &&
+      hasConsumers() &&
+      !documentRequestSignal().aborted &&
+      !releaseUpdate &&
+      !telegramChannel
+    ) {
+      markConnecting();
+      waitForReconnect(
+        Math.max((session.retryTicketAt ?? 0) - Date.now(), 0) +
+          Math.floor(Math.random() * maximumRetryJitterMs),
+      );
+      return;
+    }
     void connect();
   }
 
@@ -1465,7 +1676,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   function handleOnline(): void {
-    if (session.waitingForTicketLimit) return;
+    if (session.retryTicketAt !== undefined) return;
     if (session.timer !== undefined) window.clearTimeout(session.timer);
     session.timer = undefined;
     void connect();
@@ -1481,10 +1692,14 @@ export const useRealtimeStore = defineStore("realtime", () => {
     session.stopped = false;
     void connect();
   }
+  if (typeof document !== "undefined")
+    document.addEventListener("visibilitychange", updateVisibility);
   window.addEventListener(documentRequestsSuspended, suspendDocument);
   window.addEventListener(documentRequestsResumed, resumeDocument);
   window.addEventListener("online", handleOnline);
   onScopeDispose(() => {
+    if (typeof document !== "undefined")
+      document.removeEventListener("visibilitychange", updateVisibility);
     window.removeEventListener(documentRequestsSuspended, suspendDocument);
     window.removeEventListener(documentRequestsResumed, resumeDocument);
     window.removeEventListener("online", handleOnline);

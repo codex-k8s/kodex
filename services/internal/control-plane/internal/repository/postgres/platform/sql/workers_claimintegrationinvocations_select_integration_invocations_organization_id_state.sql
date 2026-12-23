@@ -47,10 +47,24 @@ WHERE i.organization_id=$1::uuid
   ) OR (n.state='SUCCEEDED' AND control_plane.workflow_evidence_execution_assigned(i.organization_id,n.id,i.id)) OR (
     -- После остановки OpenCode одобренное действие нужно завершить до выдачи новой
     -- аренды модели. Допуск привязан к checkpoint исходной истёкшей аренды.
-    NOT ($5::boolean OR $7::boolean OR $9::boolean)
-    AND ((n.state='QUEUED' AND r.state='RUNNING' AND n.finished_at IS NULL)
-      OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
-        AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code))
+    ((NOT ($5::boolean OR $7::boolean OR $9::boolean)
+      AND ((n.state='QUEUED' AND r.state='RUNNING' AND n.finished_at IS NULL)
+        OR (n.state='FAILED' AND r.state='FAILED' AND n.finished_at IS NOT NULL
+          AND n.safe_error_code='PROVIDER_UNAVAILABLE' AND r.safe_error_code=n.safe_error_code)))
+    OR (
+      -- После последнего согласования корень уже RUNNING. Для SSH продолжение
+      -- создаётся только по итогу действия, поэтому до него проверяем исходный ход.
+      $5::boolean AND root.state='RUNNING' AND r.state='SUCCEEDED' AND n.state='SUCCEEDED'
+      AND n.finished_at IS NOT NULL AND i.operation='ssh.compose.deploy' AND i.risk='WRITE'
+      AND ((i.state='READY' AND i.generation=0 AND NOT i.ssh_compose_recovery)
+        OR (i.state='UNKNOWN_OUTCOME' AND i.generation>0))
+      AND i.ssh_compose_snapshot->>'deploymentRef'=i.ref
+      AND i.ssh_compose_snapshot->>'deploymentEffectKey'=i.effect_key
+      AND i.ssh_compose_snapshot->>'deploymentInputDigest'=i.input_digest
+      AND NOT EXISTS (SELECT 1 FROM control_plane.run_edges continuation
+        WHERE continuation.organization_id=i.organization_id AND continuation.root_run_id=root.id
+          AND continuation.source_node_id=n.id AND continuation.type='CONTINUES')
+    ))
     AND i.risk<>'READ' AND i.approval_policy='HUMAN_EACH_EFFECT'
     AND n.type='AGENT_EXECUTION' AND n.materialization_state='MATERIALIZED'
     AND n.run_id=r.id AND n.root_run_id=root.id AND r.id<>root.id
@@ -92,10 +106,10 @@ WHERE i.organization_id=$1::uuid
         AND revision.generation=(SELECT max(latest.generation) FROM control_plane.runtime_revisions latest
           WHERE latest.node_id=n.id AND latest.organization_id=i.organization_id)
     ))
-    -- Провайдер остановился вокруг согласования. Действие принадлежит
-    -- завершённой попытке, поэтому сверяем её намерение, версию и аренду.
+    -- При остановке провайдера и штатном завершении хода SSH действие принадлежит
+    -- завершённой попытке. Сверяем её намерение, версию и аренду.
     -- Обычная проверка работника ниже продолжает действовать и при сверке.
-    OR (n.state='FAILED' AND initiator.active AND initiator.organization_id=i.organization_id
+    OR (n.state IN ('FAILED','SUCCEEDED') AND initiator.active AND initiator.organization_id=i.organization_id
       AND c.organization_id=i.organization_id AND c.lifecycle_state='ACTIVE'
       AND g.organization_id=i.organization_id AND g.connection_id=c.id AND g.risk=i.risk
       AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_leases active WHERE active.node_id=n.id AND active.state='CLAIMED')
@@ -112,7 +126,8 @@ WHERE i.organization_id=$1::uuid
         JOIN control_plane.run_nodes anchor ON anchor.id=COALESCE(n.workflow_step_origin_node_id,n.id)
           AND anchor.organization_id=i.organization_id AND anchor.root_run_id=root.id AND anchor.agent_id=n.agent_id
           AND anchor.workflow_step_key=n.workflow_step_key AND anchor.workflow_business_attempt=1
-        JOIN control_plane.session_turns turn ON turn.id=n.turn_id AND turn.state='FAILED' AND turn.completed_at IS NOT NULL
+        JOIN control_plane.session_turns turn ON turn.id=n.turn_id AND turn.completed_at IS NOT NULL
+          AND ((n.state='FAILED' AND turn.state='FAILED') OR (n.state='SUCCEEDED' AND turn.state='COMPLETED'))
           AND turn.organization_id=i.organization_id AND turn.session_id=r.session_id AND turn.run_id=r.id
         JOIN control_plane.runtime_revisions revision ON revision.organization_id=i.organization_id AND revision.project_id=r.project_id
           AND revision.node_id=n.id AND revision.run_id=r.id AND revision.root_run_id=root.id AND revision.agent_id=n.agent_id
@@ -131,6 +146,12 @@ WHERE i.organization_id=$1::uuid
           AND intent.value->>'scopeDigest'=i.resource_scope_digest
           AND n.workflow_captured_artifacts->>'runtimeRevisionId'=revision.id::text
           AND n.workflow_captured_artifacts->>'leaseId'=lease.id::text
+          AND (n.state='FAILED' OR (
+            i.ssh_compose_snapshot->>'originRuntimeRevisionId'=revision.id::text
+            AND i.ssh_compose_snapshot->>'originLeaseId'=lease.id::text
+            AND i.ssh_compose_snapshot->>'originGeneration'=revision.generation::text
+            AND g.target_kind='AGENT' AND g.target_ref=agent.ref
+          ))
           AND NOT EXISTS (SELECT 1 FROM control_plane.runtime_revisions later WHERE later.node_id=n.id AND later.generation>revision.generation)
           AND intent.value->>'schema'='kodex.workflow-effect-intent.v1'
           AND intent.value->>'invocationRef'=i.ref AND intent.value->>'effectKey'=i.effect_key

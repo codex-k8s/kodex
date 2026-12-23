@@ -15,6 +15,9 @@ spec:
             - name: INTERNAL_RPC_AUTHORITY_ISSUER_SOCKET
               value: /run/kodex/internal-rpc-authority/issuer.sock
         - name: internal-rpc-authority-issuer
+          lifecycle:
+            preStop:
+              sleep: {seconds: 40}
           image: ghcr.io/codex-k8s/kodex/internal-rpc-authority@sha256:0000000000000000000000000000000000000000000000000000000000000000
           command: [/usr/local/bin/internal-rpc-authority-issuer]
           env:
@@ -74,6 +77,9 @@ spec:
             - {name: control-plane-issuer-restore-credential, mountPath: /var/run/secrets/kodex/internal-rpc-authority/restore/credential, readOnly: true}
             - {name: control-plane-issuer-restore-ack, mountPath: /var/run/secrets/kodex/internal-rpc-authority/restore/ack, readOnly: true}
         - name: control-plane-platform-worker-grant-agent
+          lifecycle:
+            preStop:
+              sleep: {seconds: 40}
           image: ghcr.io/codex-k8s/kodex/internal-rpc-authority@sha256:0000000000000000000000000000000000000000000000000000000000000000
           command: [/usr/local/bin/internal-rpc-authority-platform-worker-grant-agent]
           env:

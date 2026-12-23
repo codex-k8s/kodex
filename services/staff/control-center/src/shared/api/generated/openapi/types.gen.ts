@@ -2464,6 +2464,18 @@ export type ProviderRouteRegistration = {
     submittedAt: string;
     updatedAt: string;
     problemCode?: 'DECLINED_BY_OPERATOR' | 'CATALOG_CHANGED' | 'DEPLOYMENT_STATE_UNKNOWN' | 'TLS_PROOF_FAILED';
+    review?: ProviderRouteReview;
+};
+
+export type ProviderRouteReview = {
+    step: 'WAITING' | 'CHECKING' | 'VERIFIED' | 'CHECK_FAILED' | 'APPROVED' | 'CATALOG' | 'EGRESS' | 'BROKER' | 'CONTROL_PLANE' | 'VERIFYING' | 'PUBLISHED' | 'RECOVERY_REQUIRED' | 'DECLINED' | 'CANCELLED';
+    baseUrl?: string;
+    protocol?: string;
+    modelIds?: Array<string>;
+    addresses?: Array<string>;
+    planSha256?: string;
+    expiresAt?: string;
+    reasonCode?: 'NETWORK_POLICY' | 'UNSUPPORTED_MODELS' | 'DUPLICATE_ROUTE' | 'BUSINESS_POLICY' | 'DNS_FAILED' | 'TLS_FAILED' | 'ADDRESS_DENIED' | 'CATALOG_CONFLICT' | 'TARGET_CHANGED' | 'COMPONENT_UNAVAILABLE';
 };
 
 export type SubmitProviderRouteRegistration = {
@@ -2477,6 +2489,7 @@ export type SubmitProviderRouteRegistration = {
         id: string;
         context_window_tokens: number;
         maximum_output_tokens: number;
+        image_input?: true;
         reasoning_effort?: {
             allowed_efforts: Array<ProviderRegistrationReasoningEffort>;
             default_effort: ProviderRegistrationReasoningEffort;
@@ -6511,6 +6524,45 @@ export type SetArtifactScanningRequest = {
     scanTimeoutSeconds: number;
 };
 
+export type RequestInstallationAvailabilityRequest = {
+    planSha256: string;
+};
+
+export type InstallationAvailabilityStatus = {
+    version: number;
+    planSha256: string;
+    step: 'READY' | 'REQUESTED' | 'APPLYING' | 'SUCCEEDED' | 'FAILED';
+    offeredUntil: Timestamp;
+    updatedAt: Timestamp;
+    problem?: 'AUTHORITY_EXPIRED' | 'TARGET_CHANGED' | 'RECEIPT_REQUIRED' | 'SERVICE_UNAVAILABLE';
+    changes: Array<AvailabilityChange>;
+};
+
+export type AvailabilityChange = {
+    service: 'control-api-gateway' | 'control-plane' | 'secret-broker' | 'egress-gateway' | 'staff-control-center';
+    beforeSeconds: number;
+    afterSeconds: 10;
+    status: 'PENDING' | 'CHECKING' | 'VERIFIED';
+};
+
+export type RequestInstallationBackupRequest = {
+    action: 'CREATE' | 'CREATE_AND_TEST' | 'TEST_LATEST';
+    targetSha256: string;
+};
+
+export type InstallationBackupStatus = {
+    version: number;
+    targetSha256: string;
+    step: 'READY' | 'REQUESTED' | 'CREATING' | 'VERIFYING' | 'TESTING' | 'SUCCEEDED' | 'FAILED' | 'UNCONFIRMED';
+    offeredUntil: Timestamp;
+    updatedAt: Timestamp;
+    action?: 'CREATE' | 'CREATE_AND_TEST' | 'TEST_LATEST';
+    problem?: 'AUTHORITY_EXPIRED' | 'TARGET_CHANGED' | 'STORAGE_LOW' | 'RECEIPT_REQUIRED' | 'TRIAL_FAILED' | 'SERVICE_UNAVAILABLE';
+    archiveSha256?: string;
+    archiveBytes?: number;
+    rehearsalUntil?: Timestamp;
+};
+
 export type SetMaintenanceModeRequest = {
     enabled: boolean;
 };
@@ -6521,6 +6573,22 @@ export type MaintenanceState = {
     changedAt: Timestamp;
     activeRuns?: number;
     queuedRuns?: number;
+    availability?: InstallationAvailabilityStatus;
+    backup?: InstallationBackupStatus;
+    channelState?: 'IDLE' | 'PREPARING' | 'PROBE_REQUIRED' | 'UNAVAILABLE';
+    /**
+     * Отпечаток отдельного канала для сверки в браузере. Не даёт прав управления.
+     */
+    channelFingerprint?: string;
+    services?: Array<MaintenanceServiceObservation>;
+};
+
+export type MaintenanceServiceObservation = {
+    service: 'control-api-gateway' | 'control-plane' | 'secret-broker' | 'egress-gateway' | 'staff-control-center';
+    status: 'READY' | 'UNAVAILABLE' | 'UNSTABLE' | 'STRATEGY' | 'INTERVAL';
+    desired?: number;
+    available?: number;
+    minReadySeconds?: number;
 };
 
 export type ReleaseUpdateStatus = {
@@ -9095,6 +9163,7 @@ export type ListProviderRouteRegistrationsResponses = {
      * Недавние заявки организации, доступные управляющему подключениями
      */
     200: {
+        canDecide?: boolean;
         items: Array<ProviderRouteRegistration>;
     };
 };
@@ -9162,6 +9231,74 @@ export type CancelProviderRouteRegistrationResponses = {
 
 export type CancelProviderRouteRegistrationResponse = CancelProviderRouteRegistrationResponses[keyof CancelProviderRouteRegistrationResponses];
 
+export type ApproveProviderRouteRegistrationData = {
+    body: {
+        planSha256: string;
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        registrationRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-route-registrations/{registrationRef}/approve';
+};
+
+export type ApproveProviderRouteRegistrationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ApproveProviderRouteRegistrationError = ApproveProviderRouteRegistrationErrors[keyof ApproveProviderRouteRegistrationErrors];
+
+export type ApproveProviderRouteRegistrationResponses = {
+    /**
+     * Одобрена проверенная редакция заявки
+     */
+    200: ProviderRouteRegistrationReceipt;
+};
+
+export type ApproveProviderRouteRegistrationResponse = ApproveProviderRouteRegistrationResponses[keyof ApproveProviderRouteRegistrationResponses];
+
+export type DeclineProviderRouteRegistrationData = {
+    body: {
+        reasonCode: 'NETWORK_POLICY' | 'UNSUPPORTED_MODELS' | 'DUPLICATE_ROUTE' | 'BUSINESS_POLICY';
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'If-Match': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        registrationRef: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-route-registrations/{registrationRef}/decline';
+};
+
+export type DeclineProviderRouteRegistrationErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type DeclineProviderRouteRegistrationError = DeclineProviderRouteRegistrationErrors[keyof DeclineProviderRouteRegistrationErrors];
+
+export type DeclineProviderRouteRegistrationResponses = {
+    /**
+     * Заявка отклонена с указанием причины
+     */
+    200: ProviderRouteRegistrationReceipt;
+};
+
+export type DeclineProviderRouteRegistrationResponse = DeclineProviderRouteRegistrationResponses[keyof DeclineProviderRouteRegistrationResponses];
+
 export type ListModelDiscoveryData = {
     body?: never;
     path?: never;
@@ -9170,6 +9307,14 @@ export type ListModelDiscoveryData = {
         pageSize?: number;
         pageToken?: string;
         providerId?: string;
+        /**
+         * Точная модель выбранного провайдера. Требует providerId.
+         */
+        modelId?: string;
+        /**
+         * Для PROVIDER возвращается одна запись на провайдера. MODEL ищет по названию и коду модели. Без параметра поиск охватывает также провайдера и семейство.
+         */
+        searchScope?: 'PROVIDER' | 'MODEL';
         family?: string;
         minimumContextTokens?: number;
         inputModality?: string;
@@ -16705,6 +16850,70 @@ export type GetAdministrationResponses = {
 };
 
 export type GetAdministrationResponse = GetAdministrationResponses[keyof GetAdministrationResponses];
+
+export type RequestInstallationAvailabilityData = {
+    body: RequestInstallationAvailabilityRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/availability';
+};
+
+export type RequestInstallationAvailabilityErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RequestInstallationAvailabilityError = RequestInstallationAvailabilityErrors[keyof RequestInstallationAvailabilityErrors];
+
+export type RequestInstallationAvailabilityResponses = {
+    /**
+     * Версия принятой заявки
+     */
+    202: {
+        version: number;
+    };
+};
+
+export type RequestInstallationAvailabilityResponse = RequestInstallationAvailabilityResponses[keyof RequestInstallationAvailabilityResponses];
+
+export type RequestInstallationBackupData = {
+    body: RequestInstallationBackupRequest;
+    headers: {
+        'X-CSRF-Token': string;
+        'Idempotency-Key': string;
+        'If-Match': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/administration/backups';
+};
+
+export type RequestInstallationBackupErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type RequestInstallationBackupError = RequestInstallationBackupErrors[keyof RequestInstallationBackupErrors];
+
+export type RequestInstallationBackupResponses = {
+    /**
+     * Версия принятой заявки
+     */
+    202: {
+        version: number;
+    };
+};
+
+export type RequestInstallationBackupResponse = RequestInstallationBackupResponses[keyof RequestInstallationBackupResponses];
 
 export type SetMaintenanceModeData = {
     body: SetMaintenanceModeRequest;

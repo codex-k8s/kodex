@@ -40,7 +40,7 @@ func TestMaintainServedSnapshotUsesExistingReadbackBeforeRefresh(t *testing.T) {
 	lastRefresh := now.Add(-snapshotReadbackRefreshInterval / 2)
 	stub := &snapshotMaintenanceStub{}
 
-	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now)
+	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now, time.Second)
 	if err != nil {
 		t.Fatalf("maintain served snapshot: %v", err)
 	}
@@ -60,6 +60,7 @@ func TestMaintainServedSnapshotRefreshesBeforeReceiptExpiry(t *testing.T) {
 		stub,
 		now.Add(-snapshotReadbackRefreshInterval),
 		now,
+		time.Second,
 	)
 	if err != nil {
 		t.Fatalf("refresh served snapshot: %v", err)
@@ -78,7 +79,7 @@ func TestMaintainServedSnapshotKeepsValidReceiptAfterTransientRefreshFailure(t *
 		activationErr: status.Error(codes.Unavailable, "readback unavailable"),
 	}
 
-	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now)
+	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now, time.Second)
 	if err != nil {
 		t.Fatalf("maintain served snapshot: %v", err)
 	}
@@ -96,7 +97,7 @@ func TestMaintainServedSnapshotRejectsNonTransportRefreshFailureImmediately(t *t
 		activationErr: status.Error(codes.PermissionDenied, "readback rejected"),
 	}
 
-	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now)
+	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now, time.Second)
 	if err == nil {
 		t.Fatal("non-transport readback failure used last-known-good state")
 	}
@@ -115,7 +116,7 @@ func TestMaintainServedSnapshotRejectsExpiredReceiptAfterRefreshFailure(t *testi
 		activationErr: status.Error(codes.Unavailable, "readback unavailable"),
 	}
 
-	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now)
+	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, lastRefresh, now, time.Second)
 	if err == nil {
 		t.Fatal("expired receipt was accepted after failed refresh")
 	}
@@ -130,7 +131,7 @@ func TestMaintainServedSnapshotRecoversRejectedReadbackImmediately(t *testing.T)
 	now := time.Date(2026, time.August, 13, 16, 0, 0, 0, time.UTC)
 	stub := &snapshotMaintenanceStub{readyErr: errors.New("receipt expired")}
 
-	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, now, now.Add(time.Second))
+	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, now, now.Add(time.Second), time.Second)
 	if err != nil {
 		t.Fatalf("recover served snapshot: %v", err)
 	}
@@ -148,7 +149,7 @@ func TestMaintainServedSnapshotKeepsFailureClosed(t *testing.T) {
 		activationErr: status.Error(codes.Unavailable, "readback unavailable"),
 	}
 
-	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, now, now.Add(time.Second))
+	refreshedAt, err := maintainServedSnapshot(context.Background(), stub, now, now.Add(time.Second), time.Second)
 	if err == nil {
 		t.Fatal("unavailable readback was accepted")
 	}
@@ -178,5 +179,54 @@ func TestReplacementFailurePreservesOnlyAuthoritativeBoundedReceipt(t *testing.T
 				t.Fatal("replacement failure changed fixed served receipt policy")
 			}
 		})
+	}
+}
+
+// slowSnapshotRefresh exhausts the activation request and requires a live context for authoritative readiness.
+// slowSnapshotRefresh исчерпывает срок активации и требует действующий контекст для авторитетной проверки готовности.
+type slowSnapshotRefresh struct {
+	checked bool
+}
+
+// ActivateSnapshot waits until the caller's activation budget is exhausted.
+// ActivateSnapshot дожидается истечения срока активации, заданного вызывающим кодом.
+func (*slowSnapshotRefresh) ActivateSnapshot(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// ServedStateReady rejects a cancelled or unbounded check even though the fixture still has a valid receipt.
+// ServedStateReady отклоняет отменённую или неограниченную проверку даже при действующей тестовой квитанции.
+func (s *slowSnapshotRefresh) ServedStateReady(ctx context.Context) error {
+	s.checked = true
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded readiness check")
+	}
+	return ctx.Err()
+}
+
+// TestRefreshTimeoutChecksExistingReceipt requires a bounded, independently cancellable read without renewing the receipt.
+// TestRefreshTimeoutChecksExistingReceipt требует отдельной ограниченной проверки, которая не продлевает срок квитанции.
+func TestRefreshTimeoutChecksExistingReceipt(t *testing.T) {
+	now := time.Now()
+	previous := now.Add(-snapshotReadbackRefreshInterval)
+	stub := &slowSnapshotRefresh{}
+	updated, err := maintainServedSnapshot(t.Context(), stub, previous, now, 15*time.Millisecond)
+	if err != nil || updated != previous || !stub.checked {
+		t.Fatalf("freshness was not independently checked: %v", err)
+	}
+}
+
+// TestCancelledSnapshotMaintenanceStops checks that a stopped worker cannot reopen readiness through a fresh child context.
+// TestCancelledSnapshotMaintenanceStops проверяет, что после остановки обработчика новый дочерний контекст не откроет допуск.
+func TestCancelledSnapshotMaintenanceStops(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	now := time.Now()
+	previous := now.Add(-snapshotReadbackRefreshInterval)
+	stub := &snapshotMaintenanceStub{}
+	updated, err := maintainServedSnapshot(ctx, stub, previous, now, time.Second)
+	if !errors.Is(err, context.Canceled) || updated != previous || stub.readyCalls != 0 || stub.activations != 0 {
+		t.Fatalf("unexpected work after cancellation: %v", err)
 	}
 }

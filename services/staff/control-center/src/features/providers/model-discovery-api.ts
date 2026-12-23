@@ -12,6 +12,8 @@ export async function loadModelDiscovery(
   pageToken: string,
   signal: AbortSignal,
   filters: ModelDiscoveryFilters = defaultModelDiscoveryFilters(),
+  pageSize = 20,
+  searchScope?: "MODEL" | "PROVIDER",
 ): Promise<ModelDiscoveryPage> {
   const minimumContextTokens = filters.minimumContextTokens;
   if (
@@ -24,7 +26,9 @@ export async function loadModelDiscovery(
     await unwrap(
       listModelDiscovery({
         query: {
-          pageSize: 20,
+          pageSize,
+          ...(searchScope ? { searchScope } : {}),
+          ...(filters.modelId ? { modelId: filters.modelId } : {}),
           ...(query.trim() ? { query: query.trim() } : {}),
           ...(pageToken ? { pageToken } : {}),
           ...(filters.providerId.trim()

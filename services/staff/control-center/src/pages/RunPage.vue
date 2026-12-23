@@ -3,6 +3,7 @@ import {
   chatReadThrough,
   trackReadMessages,
 } from "@/features/chat-navigation/read-through";
+import SessionArchiveStatus from "@/features/runs/SessionArchiveStatus.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
@@ -43,6 +44,7 @@ import {
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
+import { waitForRead } from "@/shared/api/read-retry";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
 import NewRunNotificationChannels from "@/features/new-run/components/NewRunNotificationChannels.vue";
 import {
@@ -1624,17 +1626,48 @@ const canChooseRecipients = computed(
 );
 // Оставляем историю и действия заголовка, если сессия заведомо закрыта.
 // Черновик, файлы и выбор другого исполнителя должны остаться доступны.
+const awaitingRecipientAccess = computed(
+  () =>
+    (!activityTarget.value &&
+      (targetReadLoading.value || graphTargetLoading.value)) ||
+    (resolvingDefaultRecipients.value && !defaultRecipientProblem.value) ||
+    Boolean(
+      attachmentTargetKey.value &&
+      !attachmentAccess.value &&
+      !attachmentPreflightProblem.value,
+    ),
+);
 const awaitingInitialAccess = computed(
   () =>
     !turn.value &&
     !turnAttachmentState.value.count &&
     ((!logicalChat.value && logicalChatLoading.value) ||
-      (!activityTarget.value &&
-        (targetReadLoading.value || graphTargetLoading.value)) ||
-      (resolvingDefaultRecipients.value && !defaultRecipientProblem.value) ||
-      (attachmentTargetKey.value &&
-        !attachmentAccess.value &&
-        !attachmentPreflightProblem.value)),
+      awaitingRecipientAccess.value),
+);
+// При выборе из списка или через @ не размонтируем редактор и меню с
+// клавиатурным фокусом. До окончания проверок доступен только набор текста.
+const editingRecipients = ref(false);
+const checkingRecipientSelection = computed(
+  () =>
+    editingRecipients.value &&
+    canChooseRecipients.value &&
+    !!logicalChat.value &&
+    !turnAttachmentState.value.count &&
+    awaitingRecipientAccess.value,
+);
+watch(
+  [logicalChatKey, selectedChatSessionRef],
+  () => {
+    editingRecipients.value = false;
+  },
+  { flush: "sync" },
+);
+watch(
+  [editingRecipients, awaitingRecipientAccess],
+  ([, pending]) => {
+    if (!pending) editingRecipients.value = false;
+  },
+  { flush: "post" },
 );
 const historyOnly = computed(() => {
   const reason = continuationNotice.value?.message;
@@ -1674,8 +1707,18 @@ const recipientSummary = computed(() => {
 function setRecipients(refs: string[]): void {
   if (!canChooseRecipients.value) return;
   const recipients = selectChatRecipients(participants.value, refs);
-  if (recipients.length)
-    chatRecipients.value = recipients.map((session) => session.sessionRef);
+  if (!recipients.length) return;
+  editingRecipients.value = true;
+  chatRecipients.value = recipients.map((session) => session.sessionRef);
+}
+function selectAllRecipients(): void {
+  if (
+    !canChooseRecipients.value ||
+    participants.value.length > broadcastSessionLimit
+  )
+    return;
+  editingRecipients.value = true;
+  chatRecipients.value = [];
 }
 
 const mentionCaret = ref<number>();
@@ -1807,6 +1850,7 @@ function clarifyMessage(message: WorkMessage): void {
 }
 async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   if (
+    checkingRecipientSelection.value ||
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
     unresolvedSession.value
@@ -2020,35 +2064,64 @@ const attachmentStatusKey = computed(() => {
     ? "runs.delivery.attachmentSessionPreparing"
     : "runs.delivery.activeFilesUnavailable";
 });
+// Переходы между попытками подключения не меняют права. Сверяем
+// восстановление потока вместе с курсором, в том же цикле обновления.
+const turnAttachmentReconnected = ref(0);
+let turnAttachmentRetryAt = 0;
+let nextAttachmentCursorCheck = 0;
+watch(
+  () => realtime.platformState.state,
+  (state) => {
+    if (state === "live") turnAttachmentReconnected.value++;
+  },
+  { flush: "sync" },
+);
 watch(
   [
     turnAttachmentScopeKey,
     retryAttachmentAccess,
     () => realtime.platformSequence,
-    () => realtime.platformState.state,
+    turnAttachmentReconnected,
   ],
-  async ([scopeKey], previous, onCleanup) => {
+  async ([scopeKey, retry, , reconnected], previous, onCleanup) => {
+    const cursorOnly =
+      scopeKey === previous[0] &&
+      retry === previous[1] &&
+      reconnected === previous[3];
+    if (!cursorOnly) nextAttachmentCursorCheck = 0;
     canRetryTurnAttachments.value = false;
     if (scopeKey !== previous[0]) eligibleTurnAttachmentScope.value = "";
     const scope = turnAttachmentScope.value;
     if (!scope?.actor || !scope.organization || !scopeKey) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
     let eligible = false;
     try {
+      // Первое событие проверяем сразу. Новые курсоры отменяют прежний
+      // ответ, но не сдвигают срок следующей сверки. Смена цели, ручной
+      // повтор и возврат связи ждут только серверный Retry-After.
+      const remaining =
+        Math.max(turnAttachmentRetryAt, nextAttachmentCursorCheck) - Date.now();
+      if (remaining > 0) await waitForRead(remaining, signal);
+      signal.throwIfAborted();
+      if (cursorOnly) nextAttachmentCursorCheck = Date.now() + 400;
       const { projectRef, runRef, targetRef, targetType } = scope;
       const result = await loadAttachmentEligibility(
         { projectRef, runRef, targetRef, targetType },
-        controller.signal,
+        signal,
       );
       eligible = result.eligible && result.runVersion === scope.runVersion;
     } catch (error) {
       // Повторяем только проверку доступа. Текст остаётся в черновике,
       // а явный отказ сервера не предлагает бессмысленную повторную проверку.
-      if (!controller.signal.aborted)
-        canRetryTurnAttachments.value = asProblem(error).retryable;
+      if (signal.aborted) return;
+      const failure = asProblem(error);
+      if (failure.status === 429 && failure.retryAfterSeconds)
+        turnAttachmentRetryAt = Date.now() + failure.retryAfterSeconds * 1000;
+      canRetryTurnAttachments.value = failure.retryable;
     }
-    if (!controller.signal.aborted)
+    if (!signal.aborted)
       eligibleTurnAttachmentScope.value = eligible ? scopeKey : "";
   },
   { immediate: true },
@@ -3172,6 +3245,23 @@ onBeforeUnmount(() => {
             @select-session="selectActivitySession"
           >
             <template #composer>
+              <SessionArchiveStatus
+                v-if="
+                  chatDebug &&
+                  logicalChat &&
+                  !logicalChatProblem &&
+                  !refreshProblem &&
+                  !targetReadProblem &&
+                  !unresolvedSession &&
+                  !unresolvedGraphTarget &&
+                  targetedChatSession &&
+                  platform.bootstrap?.organizationRef
+                "
+                :key="targetedChatScope"
+                :chat="logicalChat"
+                :session-ref="targetedChatSession.sessionRef"
+                :organization="platform.bootstrap.organizationRef"
+              />
               <ProblemNotice
                 v-if="
                   logicalChatProblem ||
@@ -3278,7 +3368,10 @@ onBeforeUnmount(() => {
                 />
               </div>
               <form
-                v-if="!historyOnly && !awaitingInitialAccess"
+                v-if="
+                  !historyOnly &&
+                  (!awaitingInitialAccess || checkingRecipientSelection)
+                "
                 class="run-continuation"
                 @submit.prevent="submitChat()"
               >
@@ -3309,6 +3402,7 @@ onBeforeUnmount(() => {
                     )
                   "
                   :send-disabled="
+                    checkingRecipientSelection ||
                     broadcastSessionLimitExceeded ||
                     resolvingDefaultRecipients ||
                     workspaceSendBlocked ||
@@ -3385,7 +3479,7 @@ onBeforeUnmount(() => {
                           "
                           class="button button--ghost"
                           type="button"
-                          @click="chatRecipients = []"
+                          @click="selectAllRecipients()"
                         >
                           {{ $t("runs.allSessions") }}
                         </button>
@@ -3423,7 +3517,7 @@ onBeforeUnmount(() => {
                       </li>
                     </ul>
                   </template>
-                  <template #actions>
+                  <template v-if="!checkingRecipientSelection" #actions>
                     <button
                       v-if="
                         retryWorkMode &&
@@ -3556,7 +3650,7 @@ onBeforeUnmount(() => {
                     </button>
                     <ChatDebugButton v-if="canDebug" v-model="debugMode" />
                   </template>
-                  <template #attachments>
+                  <template v-if="!checkingRecipientSelection" #attachments>
                     <NewRunNotificationChannels
                       v-if="continuationNotificationChannels?.length"
                       :key="activityDraftContext()"

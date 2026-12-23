@@ -45,19 +45,8 @@ LEFT JOIN control_plane.attachment_sets input_attachment_set ON input_attachment
 WHERE r.organization_id=@organization_id::uuid
   AND (r.project_id IS NULL OR p.lifecycle = 'ACTIVE')
   AND (@project_ref='' OR p.ref=@project_ref)
-  AND (@query='' OR
-       strpos(lower(r.title),lower(@query)) > 0 OR
-       strpos(lower(r.task),lower(@query)) > 0 OR
-       strpos(lower(COALESCE(r.presentation_metadata->>'activitySummary','')),lower(@query)) > 0 OR
-       strpos(lower(r.result_summary),lower(@query)) > 0 OR
-       strpos(lower(sub.display_name),lower(@query)) > 0 OR
-       strpos(lower(COALESCE(a.name,w.name,sa.name,r.target_ref)),lower(@query)) > 0)
-  AND (@cursor_at::timestamptz IS NULL OR (r.created_at, r.ref) < (@cursor_at::timestamptz, @cursor_ref::text))
-  AND (cardinality(@states::text[]) = 0 OR r.state = ANY(@states::text[]))
   AND (@authority_project_id='' OR r.project_id = NULLIF(@authority_project_id,'')::uuid)
-  AND EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
-      WHERE target.organization_id=r.organization_id AND target.kind='RUN' AND target.id=r.id
-        AND control_plane.catalog_resource_visible(r.organization_id, @actor_id::uuid, 'run.view', target.kind,
-            target.id, target.project_id, target.owner_id, target.related_ids, transaction_timestamp()))
+  -- Только ключи, полученные при подсчёте доступных запусков в том же снимке.
+  AND r.id=ANY(@visible_ids::text[]::uuid[])
 ORDER BY r.created_at DESC, r.ref DESC
 LIMIT @limit

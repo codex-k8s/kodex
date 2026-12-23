@@ -18,6 +18,18 @@ type runtimeImagePreparationOffer struct {
 	expiresAt time.Time
 }
 
+// reportable only prioritizes live observations. The owner still verifies the exact fence and receipt.
+// reportable даёт приоритет только действующим наблюдениям. Владелец по-прежнему проверяет барьер и квитанцию.
+func (offer *runtimeImagePreparationOffer) reportable(now time.Time) bool {
+	return offer != nil && offer.expiresAt.After(now) && offer.work.DeadlineUnix > now.Unix()
+}
+
+// newTaskAfter resets idle polling once per physical task, never for a renewed reporting lease alone.
+// newTaskAfter сбрасывает задержку при смене физической задачи, но не при одном лишь продлении аренды отчёта.
+func (offer *runtimeImagePreparationOffer) newTaskAfter(previous *runtimeImagePreparationOffer, now time.Time) bool {
+	return offer.reportable(now) && (previous == nil || previous.work.TaskRef != offer.work.TaskRef)
+}
+
 // attachImagePreparation re-observes one live owner offer before claiming and supplies only a typed report.
 // attachImagePreparation перечитывает одно действующее предложение владельца перед захватом и передаёт типизированный отчёт.
 func (runtime *runtime) attachImagePreparation(ctx context.Context, request *cp.ClaimExecutionRequest, previous *runtimeImagePreparationOffer) error {

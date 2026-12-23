@@ -29,6 +29,8 @@ func TestInvocationFailureLogIsClosedAndSingle(t *testing.T) {
 		{name: "success"},
 		{name: "local rejection", class: "INTEGRATION_REQUEST_REJECTED", level: "INFO", err: &integration.SafeError{Code: "INTEGRATION_REQUEST_REJECTED"}},
 		{name: "provider rejection", class: "INTEGRATION_REQUEST_REJECTED", level: "INFO", err: fmt.Errorf("synthetic-private-detail: %w", &integration.SafeError{Code: "INTEGRATION_REQUEST_REJECTED", ProviderHTTPStatus: 422}), status: 422},
+		{name: "reader rejection", class: "CRAWL_POLICY", level: "INFO", err: &integration.SafeError{Code: "CRAWL_POLICY", ProviderHTTPStatus: 422}, status: 422},
+		{name: "reader unexpected detail", class: "INTEGRATION_UNAVAILABLE", level: "WARN", err: &integration.SafeError{Code: "CRAWL_synthetic-private-detail", ProviderHTTPStatus: 422}, status: 422},
 		{name: "authentication", class: "INTEGRATION_AUTH_REJECTED", level: "INFO", err: &integration.SafeError{Code: "INTEGRATION_AUTH_REJECTED", ProviderHTTPStatus: 401}, status: 401},
 		{name: "transport", class: "INTEGRATION_UNAVAILABLE", level: "WARN", err: errors.New("synthetic-private-detail")},
 		{name: "unknown", class: "integration_outcome_unknown", level: "WARN", err: &integration.UnknownOutcomeError{}},

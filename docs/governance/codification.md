@@ -4,8 +4,8 @@ title: Кодификация документов и задач
 type: governance
 status: approved
 owner: manager
-version: 2.2.28
-updated: 2026-11-17
+version: 2.2.29
+updated: 2026-12-22
 ---
 
 # Кодификация документов и задач
@@ -159,6 +159,10 @@ updated: 2026-07-28
 | `OPS-MODEL-INPUT-2515` | `docs/operations/model-input-inspection-2515.md` |
 | `OPS-MATTERMOST-NOTIFICATIONS-2513` | `docs/operations/mattermost-run-notifications-2513.md` |
 | `ACC-RUNTIME-MODEL-2510` | `docs/acceptance/runtime-model-inspection-2510.md` |
+| `QA-OPS-2529` | `docs/acceptance/operations-2529.md` |
+| `QA-SEARXNG-2551` | `docs/acceptance/searxng-2551.md` |
+| `QA-CRAWL-2552` | `docs/acceptance/crawl-2552.md` |
+| `QA-RUNTIME-CONTEXT-2553` | `docs/acceptance/runtime-context-2553.md` |
 | `OPS-DOC-MODEL-DISCOVERY-DELIVERY-2139` | `docs/operations/model-discovery-authority-delivery-2139.md` |
 | `OPS-DOC-EVICTED-METADATA-2033` | `docs/operations/evicted-pod-metadata-recovery-2033.md` |
 | `OPS-AUTHORITY-DATABASE-1093` | `docs/operations/authority-database-boundary-1093.md` |

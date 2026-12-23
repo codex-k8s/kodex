@@ -6,6 +6,7 @@ metadata:
     app.kubernetes.io/name: staff-control-center
     app.kubernetes.io/component: staff-frontend
 spec:
+  minReadySeconds: 10
   replicas: 2
   revisionHistoryLimit: 2
   strategy:

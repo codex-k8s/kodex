@@ -156,9 +156,13 @@ func SearchFiltered(query, cursor string, size int, filter querytype.ModelDiscov
 		return strings.Compare(groupKey(a, filter.GroupBy), groupKey(b, filter.GroupBy))
 	})
 	result := entity.ModelDiscoveryPage{Items: []entity.ModelDiscoveryRecord{}, Source: catalogSource, GroupBy: filter.GroupBy}
+	seenProviders := make(map[string]bool)
 	for _, record := range records {
-		if !matchesFilters(record, filter) || query != "" && !strings.Contains(strings.ToLower(record.ProviderID+" "+record.ProviderName+" "+record.ModelID+" "+record.Name+" "+record.Family), query) {
+		if !matchesFilters(record, filter) || seenProviders[record.ProviderID] || !matchesDiscoveryText(record, filter.SearchScope, query) {
 			continue
+		}
+		if filter.SearchScope == "PROVIDER" {
+			seenProviders[record.ProviderID] = true
 		}
 		index := result.Total
 		result.Total++

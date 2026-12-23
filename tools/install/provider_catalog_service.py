@@ -1,0 +1,122 @@
+"""Локальное управление обработчиком проверенных маршрутов, без удалённого запуска команд."""
+
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import portable_wizard as wizard
+
+ACTIONS = {
+    'routes-start': 'Включить публикацию',
+    'routes-status': 'Проверить состояние',
+    'routes-stop': 'Остановить публикацию',
+}
+HELP = {
+    'IDLE': 'Ожидание заявок.',
+    'RETRY': 'Сверка не завершена. Проверьте подключение и доступность служб. Повтор через 30 секунд.',
+    'CHECK_FAILED': 'Не пройдена проверка. Причина доступна в заявке.',
+    'RECOVERY_REQUIRED': 'Требуется сверка результата изменения.',
+    'SUBMITTED': 'Прежний план утратил силу. После новой проверки потребуется повторное решение.',
+    'PUBLISHED': 'Маршрут опубликован.',
+    'VERIFIED': 'Заявка готова к рассмотрению.',
+    'AWAITING_READBACK': 'Ожидание подтверждения от служб.',
+}
+
+
+def unit_name(directory, context):
+    return 'kodex-provider-routes-' + wizard.checksum((str(directory) + '\0' + context).encode())[:24] + '.service'
+
+
+def command(args):
+    """Не передаёт дочернему процессу ввод и не возвращает текст ошибок с данными оператора."""
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        raise wizard.Rejected('ROUTE_SERVICE_UNAVAILABLE') from None
+
+
+def service(action, fields):
+    wizard.require(action in ACTIONS, 'UNKNOWN_OPERATION')
+    base = wizard.path_of(fields['state'])
+    wizard.private_directory(base)
+    context = fields['context']
+    wizard.require(wizard.CONTEXT_NAME.fullmatch(context), 'INVALID_KUBERNETES_CONTEXT')
+    folder = base / ('provider-routes-' + wizard.checksum(context.encode())[:16])
+    unit = unit_name(folder, context)
+    control = ['systemctl', '--user']
+    if action == 'routes-stop':
+        result = command([*control, 'stop', unit])
+        wizard.require(result.returncode == 0, 'ROUTE_SERVICE_STOP_UNKNOWN')
+        return 'Обработчик остановлен. Журнал и принятые решения сохранены.'
+    if action == 'routes-status':
+        status = command([*control, 'is-active', unit])
+        if (
+            status.returncode == 3 and status.stdout.strip() in (b'inactive', b'failed')
+        ) or status.returncode == 4:
+            return 'Обработчик не запущен.'
+        wizard.require(status.returncode == 0 and status.stdout.strip() == b'active', 'ROUTE_SERVICE_UNAVAILABLE')
+        wizard.private_directory(folder)
+        if not (folder / 'status.json').exists():
+            return 'Ожидание первой проверки.'
+        record = wizard.read_json(folder / 'status.json')
+        if not 0 <= time.time() - record['updated'] < 300:
+            return 'Процесс работает, свежего подтверждения нет. Проверьте соединение и права.'
+        return HELP.get(record['step'], 'Выполняется поэтапное обновление каталога.')
+    import provider_catalog_rollout as rollout
+    from deployment_profile import Rejected
+    from provider_catalog_online import next_publication, publication_plan, require_rolling
+
+    config = dict(context=context, kubeconfig=fields['kubeconfig'])
+    folder.mkdir(mode=0o700, exist_ok=True)
+    wizard.private_directory(folder)
+    source = command(['git', '-C', str(wizard.ROOT), 'rev-parse', 'HEAD']).stdout.decode().strip()
+    try:
+        rollout.source_identity(source)
+        with wizard.sealed_connection(config) as (pinned, _):
+            state = rollout.State(context, pinned['kubeconfig'])
+            identity = {'context': context, **rollout.target(state)}
+            if (folder / 'installation.json').exists():
+                wizard.require(wizard.read_json(folder / 'installation.json') == identity, 'ROUTE_TARGET_CHANGED')
+            binding = rollout.postgres_binding(state)
+            active = next_publication(state, binding)
+            if not active:
+                for deployment in rollout.snapshot(state)[0].values():
+                    require_rolling(deployment)
+            else:
+                publication_plan(state, source, folder, binding, active)
+            if not (folder / 'installation.json').exists():
+                rollout.write_durable(folder / 'installation.json', rollout.compact(identity))
+    except (Rejected, OSError, ValueError, subprocess.SubprocessError):
+        raise wizard.Rejected('ROUTE_TARGET_UNAVAILABLE') from None
+    result = command(
+        [
+            'systemd-run',
+            '--user',
+            '--quiet',
+            '--collect',
+            '--unit=' + unit,
+            '--service-type=exec',
+            '--expand-environment=no',
+            '--property=Restart=on-failure',
+            '--property=RestartSec=30s',
+            '--property=UMask=0077',
+            '--property=NoNewPrivileges=yes',
+            '--property=PrivateTmp=yes',
+            '--',
+            sys.executable,
+            '-B',
+            str(Path(rollout.__file__).resolve()),
+            'serve',
+            '--source-sha',
+            source,
+            '--context',
+            context,
+            '--kubeconfig',
+            config['kubeconfig'],
+            '--state-directory',
+            str(folder),
+        ]
+    )
+    wizard.require(result.returncode == 0, 'ROUTE_SERVICE_START_UNKNOWN')
+    return 'Запуск запрошен. Проверьте состояние после первого цикла.'

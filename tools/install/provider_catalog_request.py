@@ -13,7 +13,7 @@ REQUEST_REF = re.compile(r'preg_[A-Za-z0-9_-]{24}')
 HEX_SHA = re.compile(r'[a-f0-9]{64}')
 REQUEST_STATES = ('SUBMITTED', 'CANCELLED', 'APPROVED', 'APPLYING', 'RECONCILIATION_REQUIRED', 'PUBLISHED', 'DECLINED')
 PIN_FIELDS = ('planSha256', 'catalogSha256', 'clusterUID', 'namespaceUID')
-TRANSITIONS = {'approve': (('SUBMITTED',), 'APPROVED'), 'begin': (('APPROVED',), 'APPLYING'),
+TRANSITIONS = {'invalidate': (('APPROVED',), 'SUBMITTED'), 'approve': (('SUBMITTED',), 'APPROVED'), 'begin': (('APPROVED',), 'APPLYING'),
                'reconcile': (('APPLYING',), 'RECONCILIATION_REQUIRED'),
                'resume': (('RECONCILIATION_REQUIRED',), 'APPLYING'),
                'publish': (('APPLYING', 'RECONCILIATION_REQUIRED'), 'PUBLISHED')}
@@ -85,9 +85,23 @@ def pins(plan, plan_sha):
             'clusterUID': plan['clusterUID'], 'namespaceUID': plan['namespaceUID']}
 
 
-def request_for_plan(state, plan, plan_sha):
+def request_for_plan(state, plan, plan_sha, *, invalidation_binding=None):
     """Сверяет application request и неизменяемые installation pins."""
-    value, _ = read_request(state, plan['postgres'], plan['requestRef'])
+    binding = plan['postgres']
+    if invalidation_binding is not None:
+        # После замены Pod той же базы можно только отозвать неиспользованное
+        # решение. Исходный план остаётся неизменным, в том числе для аудита.
+        require('reviewAttemptSha256' in plan and isinstance(binding, dict)
+                and set(binding) == {'podUID', 'statefulSetUID', 'backend'}
+                and uuid_value(binding['podUID']) and uuid_value(binding['statefulSetUID'])
+                and isinstance(invalidation_binding, dict) and uuid_value(invalidation_binding.get('podUID'))
+                and (binding | {'podUID': invalidation_binding['podUID']}) == invalidation_binding,
+                'PROVIDER_PUBLICATION_POSTGRES_DRIFT')
+        binding = invalidation_binding
+    value, _ = read_request(state, binding, plan['requestRef'])
+    if invalidation_binding is not None:
+        require(value['state'] == 'APPROVED' and value['version'] == plan['requestVersion'] + 1,
+                'PROVIDER_PUBLICATION_REQUEST_DRIFT')
     require(value['registrationSha256'] == plan['registrationSha256'] and
             value['version'] >= plan['requestVersion'] and value['state'] not in ('CANCELLED', 'DECLINED'),
             'PROVIDER_PUBLICATION_REQUEST_DRIFT')
@@ -99,12 +113,15 @@ def request_for_plan(state, plan, plan_sha):
     return value
 
 
-def transition(state, plan, plan_sha, before, action, descriptor=None):
+def transition(state, plan, plan_sha, before, action, descriptor=None, *, invalidation_binding=None):
     """Выполняет один owner CAS. Потерянный ответ разрешается только точным readback."""
     predecessors, successor = TRANSITIONS[action]
     require(before['state'] in predecessors and (descriptor is not None) == (action == 'publish'),
             'PROVIDER_PUBLICATION_TRANSITION_INVALID')
-    require(request_for_plan(state, plan, plan_sha) == before, 'PROVIDER_PUBLICATION_REQUEST_DRIFT')
+    require(invalidation_binding is None or action == 'invalidate', 'PROVIDER_PUBLICATION_TRANSITION_INVALID')
+    binding = plan['postgres'] if invalidation_binding is None else invalidation_binding
+    require(request_for_plan(state, plan, plan_sha, invalidation_binding=invalidation_binding) == before,
+            'PROVIDER_PUBLICATION_REQUEST_DRIFT')
     pin = pins(plan, plan_sha)
     descriptor_sql = 'NULL::jsonb' if descriptor is None else (
         sql_text(json.dumps(descriptor, ensure_ascii=False, separators=(',', ':'), allow_nan=False)) + '::jsonb')
@@ -114,13 +131,18 @@ def transition(state, plan, plan_sha, before, action, descriptor=None):
     statement = ("BEGIN; SET LOCAL statement_timeout = '10s'; SET LOCAL lock_timeout = '5s'; "
                  f"SELECT control_plane.transition_model_provider_route_registration({', '.join(args)}) "
                  f"WHERE {postgres_guard(plan['postgres'])}; COMMIT;\n")
+    if action == 'invalidate':
+        pin = {key: None for key in PIN_FIELDS}
     expected = {**before, **pin, 'state': successor, 'version': before['version'] + 1}
     ack = None
     try:
-        ack = execute(state, plan['postgres'], statement)
+        ack = execute(state, binding, statement)
     except (Rejected, OSError, subprocess.SubprocessError, ValueError):
         pass
-    after = request_for_plan(state, plan, plan_sha)
+    if action == 'invalidate':
+        after, _ = read_request(state, binding, plan['requestRef'])
+    else:
+        after = request_for_plan(state, plan, plan_sha)
     require(after == expected, 'PROVIDER_PUBLICATION_TRANSITION_UNCONFIRMED')
     require(ack is None or ack == {key: expected[key] for key in ('ref', 'version', 'state', 'registrationSha256')},
             'PROVIDER_PUBLICATION_TRANSITION_RECEIPT_INVALID')

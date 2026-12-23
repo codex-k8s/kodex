@@ -70,13 +70,24 @@ type Administration struct {
 	FileLimits           *entity.FileLimits
 }
 
-// MaintenanceState contains the versioned installation admission and a snapshot of run counts while closed.
-// MaintenanceState содержит версию допуска установки и снимок числа запусков при закрытом допуске.
+// MaintenanceState contains the versioned installation admission and the queue snapshot before and after the pause.
+// MaintenanceState содержит версию допуска установки и снимок очереди до и после приостановки.
 type MaintenanceState struct {
-	Enabled                bool
-	Version                int64
-	ChangedAt              time.Time
-	ActiveRuns, QueuedRuns int64
+	Availability                     *InstallationAvailabilityStatus
+	Backup                           *InstallationBackupStatus
+	Enabled                          bool
+	Version                          int64
+	ChangedAt                        time.Time
+	ActiveRuns, QueuedRuns           int64
+	ChannelState, ChannelFingerprint string
+	Services                         []MaintenanceServiceObservation
+}
+
+// MaintenanceServiceObservation carries rollout counters without the underlying workload configuration.
+// MaintenanceServiceObservation передаёт показатели выпуска без внутренней конфигурации службы.
+type MaintenanceServiceObservation struct {
+	Service, Status                     string
+	Desired, Available, MinReadySeconds *int32
 }
 
 // ReleaseUpdate contains the safe, installation-level observation available to organization administrators.
@@ -866,7 +877,7 @@ type Repository interface {
 	// ListProviderDefinitions возвращает страницы доступного principal каталога провайдеров и готовности,
 	// не credentials аккаунтов или результат успешной внешней проверки.
 	ListProviderDefinitions(context.Context, value.Principal, query.Filter) ([]entity.ProviderDefinition, string, error)
-	ListProviderRouteRegistrations(context.Context, value.Principal) ([]entity.ProviderRouteRegistration, error)
+	ListProviderRouteRegistrations(context.Context, value.Principal) (entity.ProviderRoutePage, error)
 	// ListModelCapabilities resolves the model catalog for exact provider-definition/account selectors and
 	// filter, preserving catalog revision/digest/status rather than inventing supported models.
 	// ListModelCapabilities разрешает каталог моделей точных провайдера, аккаунта и фильтра, сохраняя
@@ -1388,4 +1399,39 @@ type Repository interface {
 	// Ready проверяет необходимую готовность repository и схемы для обслуживания границы владельца;
 	// здоровье всех downstream-адаптеров, провайдеров и live-сценариев не утверждает.
 	Ready(context.Context) error
+}
+
+// InstallationAvailabilityStatus exposes only the exact proposed changes and the durable progress.
+// InstallationAvailabilityStatus показывает только точные изменения плана и сохранённый прогресс.
+type InstallationAvailabilityStatus struct {
+	Version      int64
+	PlanSHA256   string
+	Step         string
+	OfferedUntil time.Time
+	UpdatedAt    time.Time
+	Problem      *string
+	Changes      []AvailabilityChange
+}
+
+// AvailabilityChange names one reviewed deployment and its minimum readiness intervals in seconds.
+// AvailabilityChange указывает проверяемую службу и интервалы устойчивой готовности в секундах.
+type AvailabilityChange struct {
+	Service                     string
+	BeforeSeconds, AfterSeconds int32
+	Status                      string
+}
+
+// InstallationBackupStatus contains only the operator offer and verifiable archive metadata.
+// InstallationBackupStatus содержит только предложение оператора и проверяемые сведения об архиве.
+type InstallationBackupStatus struct {
+	Version        int64
+	TargetSHA256   string
+	Step           string
+	OfferedUntil   time.Time
+	UpdatedAt      time.Time
+	Action         *string
+	Problem        *string
+	ArchiveSHA256  *string
+	ArchiveBytes   *int64
+	RehearsalUntil *time.Time
 }

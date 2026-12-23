@@ -293,6 +293,44 @@ describe("providers store", () => {
     expect(personal.accounts.map((item) => item.ref)).toEqual(["pacc_private"]);
   });
 
+  it("после публикации заменяет снимок каталога и отбрасывает ответ после потери доступа", async () => {
+    const store = useProvidersStore();
+    const entry = {
+      key: "opencode-new",
+      name: "Новый",
+      description: "",
+      authorizationMethods: [],
+      modelIds: [],
+      defaultModelId: "",
+      available: false,
+      ready: false,
+      readinessBlockers: [],
+    };
+    store.applySnapshot([account()], "", [], [entry], "old");
+    api.loadProviderDefinitions.mockResolvedValueOnce({
+      items: [{ ...entry, available: true }],
+      nextPageToken: "fresh",
+    });
+    await store.refreshPublishedDefinitions(7);
+    store.restoreSnapshot();
+    expect(store.definitions[0]?.available).toBe(true);
+    expect(store.definitionsNextPageToken).toBe("fresh");
+    expect(store.accounts).toHaveLength(1);
+    expect(api.loadProviderAccounts).not.toHaveBeenCalled();
+    const pending = deferred<{
+      items: (typeof entry)[];
+      nextPageToken: string;
+    }>();
+    api.loadProviderDefinitions.mockReturnValueOnce(pending.promise);
+    const read = store.refreshPublishedDefinitions();
+    store.applyUnavailableCatalog();
+    pending.resolve({ items: [entry], nextPageToken: "stale" });
+    await read;
+    expect(store.snapshotDefinitions[0]?.available).toBe(true);
+    expect(store.definitionsNextPageToken).toBe("");
+    expect(store.definitionsLoadingMore).toBe(false);
+  });
+
   it("добавляет cursor-страницу definitions без дублей", async () => {
     api.loadProviderAccounts.mockResolvedValue({
       items: [],

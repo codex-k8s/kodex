@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/codex-k8s/kodex/libs/go/observability"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/maintenancechannel"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/searchservices"
 	"io"
@@ -233,6 +234,13 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		return errors.New("configure search services client")
 	}
 	repository.ConfigureSearchServices(searchStore)
+	if config.MaintenanceChannelEnabled {
+		channel, err := maintenancechannel.InCluster(config.KubernetesAPITimeout)
+		if err != nil {
+			return errors.New("configure maintenance channel client")
+		}
+		repository.ConfigureMaintenanceChannel(channel)
+	}
 	providerControl, err := controlplaneclient.Dial(startup, controlplaneclient.Config{
 		RPCProfile: config.RPCProfile, CallerWorkload: "control-plane",
 		Target: config.SecretBrokerTarget, TLSServerName: config.SecretBrokerTLSServerName,
@@ -469,6 +477,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 	dependenciesJoined = false
 	workers := serviceruntime.StartWorkers(lifecycle,
 		grpcLifecycle.serve,
+		runMaintenanceChannel(repository, readiness, config.MaintenanceChannelEnabled),
 		serveHTTP(technical),
 		monitorReadiness(service, repository, publisher, readiness, slog.Default(), config),
 		emailProjection.Run,

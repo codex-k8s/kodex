@@ -1046,6 +1046,41 @@ test("публикация заявки проверяется точно и з�
   expect(fixture.failures).toEqual([]);
 });
 
+test("маршрут доступен для подключения до появления рабочей модели", async ({
+  page,
+}) => {
+  const definition: ProviderDefinition = {
+    key: "opencode-new-route",
+    name: "New route",
+    description: "Fixture",
+    authorizationMethods: ["API_KEY"],
+    modelIds: [],
+    defaultModelId: "",
+    available: true,
+    ready: false,
+    readinessBlockers: ["ELIGIBLE_PROVIDER_MODEL_MISSING"],
+  };
+  const fixture = await install(page, false, false, [
+    definition,
+    {
+      ...definition,
+      key: "opencode-disabled",
+      available: false,
+      readinessBlockers: ["PROVIDER_DISABLED"],
+    },
+  ]);
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const rows = page.locator(".provider-readiness__row");
+  const connectable = rows.filter({ hasText: definition.key });
+  await expect(connectable).toContainText("Нет модели");
+  await expect(connectable).toContainText("Можно подключить аккаунт");
+  await expect(connectable).not.toContainText("Недоступно");
+  const disabled = rows.filter({ hasText: "opencode-disabled" });
+  await expect(disabled).toContainText("Недоступно");
+  await expect(disabled).not.toContainText("Можно подключить аккаунт");
+  expect(fixture.writes).toEqual([]);
+});
+
 test("отправленная заявка переживает reload и требует проверки установленной редакции", async ({
   page,
 }) => {
@@ -1111,10 +1146,12 @@ test("отправленная заявка переживает reload и тр�
     }
     await route.fulfill({ status: 201, json: { registration } });
   });
+  let catalogReads = 0;
   await page.route("**/api/v1/provider-definitions?**", async (route) => {
     if (
       new URL(route.request().url()).searchParams.get("query") !== definitionKey
     ) {
+      catalogReads++;
       await route.fallback();
       return;
     }
@@ -1158,26 +1195,25 @@ test("отправленная заявка переживает reload и тр�
   await expect(dialog).toHaveCount(0);
   expect(submissionKeys).toEqual([expect.any(String), submissionKeys[0]]);
   await page.reload();
-  await expect(
-    page.getByText("Ожидает решения оператора установки"),
-  ).toBeVisible();
+  await expect(page.getByText("Заявка отправлена")).toBeVisible();
   await expect(page.getByText(registrationRef, { exact: true })).toBeVisible();
   const cancel = page.getByRole("button", { name: "Отменить заявку" });
   await expect(cancel).toBeVisible();
-  const verify = page.getByRole("button", {
-    name: "Проверить установленный маршрут",
-  });
-  await expect(verify).toHaveCount(0);
+  const connect = page
+    .getByRole("region", { name: "Заявки на маршруты" })
+    .getByRole("button", {
+      name: "Подключить аккаунт по заявке",
+    });
+  await expect(connect).toHaveCount(0);
+  const readsBeforePublication = catalogReads;
   await cancel.click();
   await expect(cancel).toHaveCount(0);
+  await expect.poll(() => catalogReads).toBeGreaterThan(readsBeforePublication);
   expect(cancellationConditions).toEqual(['"1"']);
   if (!registration) throw new Error("Registration receipt missing");
-  await verify.click();
+  await connect.click();
   await expect(page.getByText("Маршрут пока не опубликован.")).toBeVisible();
-  const connect = page.getByRole("button", {
-    name: "Подключить аккаунт по заявке",
-  });
-  await expect(connect).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   installed.definition = {
     key: definitionKey,
     name: "Проверенный маршрут",
@@ -1190,7 +1226,6 @@ test("отправленная заявка переживает reload и тр�
     readinessBlockers: [],
     registrationSha256: registration.registrationSha256,
   };
-  await verify.click();
   await connect.click();
   await expect(
     page
@@ -1221,6 +1256,8 @@ test("заявка перезаполняет степени и бюджет п�
   const api = dialog.getByLabel("Протокол API");
   const submit = dialog.getByRole("button", { name: "Скачать заявку JSON" });
   const effort = dialog.getByLabel("Степень рассуждений по умолчанию");
+  const image = dialog.getByRole("checkbox", { name: "Принимает изображения" });
+  await image.check();
   await api.selectOption("RESPONSES");
   await dialog.getByRole("checkbox", { name: "xhigh", exact: true }).check();
   await dialog.getByRole("checkbox", { name: "low", exact: true }).check();
@@ -1234,6 +1271,7 @@ test("заявка перезаполняет степени и бюджет п�
     api: "RESPONSES",
     models: [
       {
+        image_input: true,
         reasoning_effort: {
           allowed_efforts: ["low", "xhigh"],
           default_effort: "xhigh",
@@ -1256,7 +1294,8 @@ test("заявка перезаполняет степени и бюджет п�
   await effort.selectOption("low");
 
   await api.selectOption("MESSAGES");
-  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await expect(dialog.getByRole("checkbox")).toHaveCount(1);
+  await expect(image).toBeChecked();
   const budget = dialog.getByLabel(
     "Бюджет рассуждений в токенах (необязательно)",
   );
@@ -1279,6 +1318,7 @@ test("заявка перезаполняет степени и бюджет п�
         context_window_tokens: 8192,
         maximum_output_tokens: 4096,
         thinking_budget_tokens: 2048,
+        image_input: true,
       },
     ],
   });
@@ -1391,6 +1431,15 @@ test("ожидание списка учётных записей не выгл�
   page,
 }) => {
   const fixture = await install(page, false, true);
+  // Оба источника ещё ожидаются. Время первого HTTP-ответа не зависит от скорости браузера.
+  let releaseAccounts!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    releaseAccounts = resolve;
+  });
+  await page.route(/\/api\/v1\/provider-accounts(?:\?|$)/, async (route) => {
+    await waiting;
+    await route.fallback();
+  });
   await page.goto(
     "/e2e/fixtures/impact.html?kind=provider&realtime=1&providerSnapshot=pending",
   );
@@ -1399,6 +1448,7 @@ test("ожидание списка учётных записей не выгл�
   await expect(workspace.locator(".empty-state")).toHaveCount(0);
   await expect.poll(fixture.realtimeReady).toBe(true);
   fixture.completeProviderBootstrap();
+  releaseAccounts();
   await expect(workspace.locator(".provider-account-row")).toHaveCount(1);
   await expect(workspace.locator(".skeleton-stack")).toHaveCount(0);
   await page.unrouteAll({ behavior: "wait" });
@@ -1556,3 +1606,112 @@ for (const width of [390, 2900]) {
     expect(fixture.failures).toEqual([]);
   });
 }
+
+test("решение привязано к проверенным адресам и праву на текущую заявку", async ({
+  page,
+}) => {
+  await install(page, false, false, []);
+  const path = "/api/v1/provider-route-registrations";
+  const ref = "preg_0123456789ABCDEFGHIJKLMN";
+  const routeInfo = {
+    baseUrl: "https://models.example.com/v1",
+    protocol: "CHAT_COMPLETIONS",
+    modelIds: ["test/model"],
+  };
+  const item = {
+    ref,
+    providerId: "reviewed-model",
+    definitionKey: "opencode-reviewed-model",
+    registrationSha256: "b".repeat(64),
+    version: 1,
+    state: "SUBMITTED",
+    submittedAt: "2026-12-14T09:00:00Z",
+    updatedAt: "2026-12-14T09:00:00Z",
+  };
+  let canDecide = false;
+  let plan = "a".repeat(64);
+  let expiry = Date.now() - 10000;
+  let state = "SUBMITTED";
+  let attempts = 0;
+  const receipt = () => ({
+    ...item,
+    state,
+    version: state === "SUBMITTED" ? 1 : 2,
+    ...(state === "DECLINED" ? { problemCode: "DECLINED_BY_OPERATOR" } : {}),
+    review: {
+      ...routeInfo,
+      step: state === "SUBMITTED" ? "VERIFIED" : state,
+      ...(state === "SUBMITTED"
+        ? {
+            addresses: ["203.0.113.1/32"],
+            expiresAt: new Date(expiry).toISOString(),
+            planSha256: plan,
+          }
+        : state === "DECLINED"
+          ? { reasonCode: "DUPLICATE_ROUTE" }
+          : {}),
+    },
+  });
+  await page.route("**" + path, async (route) => {
+    await route.fulfill({ json: { canDecide, items: [receipt()] } });
+  });
+  await page.route("**" + path + "/" + ref + "/*", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    expect(request.headers()["idempotency-key"]).toBeTruthy();
+    expect(request.headers()["if-match"]).toBe('"1"');
+    attempts++;
+    if (request.url().endsWith("/approve")) {
+      expect(request.postDataJSON()).toEqual({ planSha256: plan });
+      state = "APPROVED";
+    } else {
+      expect(request.url()).toContain("/decline");
+      expect(request.postDataJSON()).toEqual({ reasonCode: "DUPLICATE_ROUTE" });
+      state = "DECLINED";
+    }
+    await route.fulfill({ json: { registration: receipt() } });
+  });
+  await page.goto("/e2e/fixtures/impact.html?kind=provider&realtime=1");
+  const region = page.getByRole("region", { name: "Заявки на маршруты" });
+  const approval = region.getByRole("button", {
+    name: "Одобрить",
+    exact: true,
+  });
+  await expect(region.getByText(item.providerId)).toBeVisible();
+  await expect(approval).toHaveCount(0);
+  canDecide = true;
+  await region.getByRole("button", { name: "Обновить заявки" }).click();
+  await approval.click();
+  const dialog = page.getByRole("dialog", { name: "Проверка маршрута" });
+  const approve = dialog.getByRole("button", { name: "Одобрить", exact: true });
+  await expect(approve).toBeDisabled();
+  await expect(dialog.getByText(/Срок подтверждения истёк/)).toBeVisible();
+  expiry = Date.now() + 600000;
+  await dialog.getByRole("button", { name: "Обновить заявки" }).click();
+  await expect(dialog.getByText("203.0.113.1/32")).toBeVisible();
+  await expect(dialog.getByText("test/model")).toBeVisible();
+  await expect(approve).toBeDisabled();
+  const consent = dialog.getByRole("checkbox");
+  await consent.check();
+  await expect(approve).toBeEnabled();
+  plan = "c".repeat(64);
+  await expect(consent).not.toBeChecked({ timeout: 15000 });
+  expect(attempts).toBe(0);
+  await consent.check();
+  await approve.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(region.getByText(/Одобрена. Маршрут/)).toBeVisible();
+  await expect(approval).toHaveCount(0);
+  state = "SUBMITTED";
+  await page.reload();
+  await region.getByRole("button", { name: "Отклонить" }).click();
+  const decline = dialog.getByRole("button", { name: "Отклонить" });
+  await expect(decline).toBeDisabled();
+  await dialog.getByRole("combobox").selectOption("DUPLICATE_ROUTE");
+  await decline.click();
+  await expect(region.getByText("Такой маршрут уже есть")).toBeVisible();
+  await expect(region.getByText("Публикация маршрута отклонена.")).toHaveCount(
+    0,
+  );
+  expect(attempts).toBe(2);
+});

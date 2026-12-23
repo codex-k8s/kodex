@@ -166,9 +166,12 @@ if [[ "$mode" == apply || "$mode" == upgrade ]] || ((${#completion_arguments[@]}
 fi
 # Prepared upgrade render не является fresh-install input: bootstrap effects не повторяются.
 if [[ "$mode" == apply ]]; then
-  yq -N -o=json -I=0 'select(.apiVersion == "batch/v1" and .kind == "Job" and
-    .metadata.namespace == "kodex-system" and
-    (.metadata.name | test("^release-materializer-[a-f0-9]{40}$")))' "$render_file" |
+  # У прежнего forward был отдельный профиль, но ещё не было версионного имени Job.
+  yq -N -o=json -I=0 'select(.metadata.namespace == "kodex-system" and
+    ((.apiVersion == "batch/v1" and .kind == "Job" and
+      (.metadata.name | test("^release-materializer-[a-f0-9]{40}$"))) or
+     (.apiVersion == "v1" and .kind == "ConfigMap" and
+      (.metadata.name | test("^kodex-bootstrap-upgrade-[a-f0-9]{24}$")))))' "$render_file" |
     jq -se 'length == 0' >/dev/null || fail 'prepared upgrade render requires verified completion receipt and upgrade mode'
 fi
 # Отдельный каталог нельзя применять поверх установленной встроенной политики без отдельного перехода.
@@ -190,7 +193,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import bootstrap_completion
 receipt = bootstrap_completion.load(sys.argv[2], sys.argv[3], sys.argv[4] == 'true')
-print('adoption' if receipt['origin'] == bootstrap_completion.ADOPTION_ORIGIN else 'legacy')
+print('adoption' if receipt['origin'] == bootstrap_completion.ADOPTION_ORIGIN else receipt['origin'])
 PYORIGIN
   )
   [[ "$completion_origin" != adoption ]] || migration_adoption=true
@@ -314,8 +317,14 @@ render_filter() {
 }
 
 portable_apply_file() {
+  local image_arguments=()
+  # Это две отдельные фазы с одним Deployment и обязательной последующей проверкой готовности.
+  if [[ "$mode" == upgrade && "${completion_origin:-}" == SAME_SCHEMA_IMAGE_UPGRADE &&
+        ( "${2:-}" == provider-probe-api || "${2:-}" == provider-probe-client ) ]]; then
+    image_arguments=("${completion_arguments[@]}")
+  fi
   python3 "$repository_root/tools/install/portable_state.py" apply \
-    --context "$context" --render "$render_file" --inventory "$portable_inventory" --manifest "$1"
+    --context "$context" --render "$render_file" --inventory "$portable_inventory" --manifest "$1" "${image_arguments[@]}"
 }
 
 portable_delete() {
@@ -339,7 +348,7 @@ apply_render() {
   fi
   output=$(render_filter "$name" "$expression")
   if [[ -n "${profile_mode:-}" ]]; then
-    portable_apply_file "$output"
+    portable_apply_file "$output" "$name"
   else
     kubectl --context "$context" apply --server-side --field-manager=kodex-install \
       -f "$output" >/dev/null

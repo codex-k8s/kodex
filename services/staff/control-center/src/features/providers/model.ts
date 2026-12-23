@@ -79,11 +79,14 @@ export function safeVerificationUri(value: string | undefined): string | null {
 export function readableProviderBlocker(
   code: string,
 ):
+  | "MODEL_MISSING"
   | "PROVIDER_UNAVAILABLE"
   | "AUTHORIZATION_UNAVAILABLE"
   | "RUNTIME_UNAVAILABLE"
   | "UNKNOWN" {
   switch (code) {
+    case "ELIGIBLE_PROVIDER_MODEL_MISSING":
+      return "MODEL_MISSING";
     case "AUTH_MATERIAL_UNAVAILABLE":
       return "AUTHORIZATION_UNAVAILABLE";
     case "PROVIDER_DISABLED":

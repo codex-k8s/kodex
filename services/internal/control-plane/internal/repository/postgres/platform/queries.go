@@ -118,7 +118,7 @@ func (repository *Repository) GetOverview(ctx context.Context, principal value.P
 	if err != nil {
 		return platformrepo.Overview{}, err
 	}
-	artifacts, _, _, err := repository.ListArtifacts(ctx, principal, filter)
+	artifacts, _, _, err := repository.listArtifactPage(ctx, principal, filter, false)
 	if err != nil {
 		return platformrepo.Overview{}, err
 	}
@@ -1231,22 +1231,29 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 	}
 	// Все строки одной страницы читаются в одной транзакции с неизменными полномочиями.
 	var page continuationPage
+	var total int64
 	return authorizedCatalogWithTotal(ctx, repository, scope, "RUN", filter,
 		func(ctx context.Context, tx pgx.Tx, cursor string, limit int32) ([]entity.Run, error) {
 			cursorAt, cursorRef, err := parseRunCatalogPosition(cursor)
 			if err != nil {
 				return nil, err
 			}
+			var visibleIDs []string
+			err = tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID,
+				filter.Query, filter.States, scope.authorityProjectID, cursorAt, cursorRef, limit).Scan(&total, &visibleIDs)
+			if err != nil || len(visibleIDs) > int(limit) {
+				return nil, errs.ErrUnavailable
+			}
+			if len(visibleIDs) == 0 {
+				return nil, nil
+			}
 			rows, err := tx.Query(ctx, queryQueriesListrunsSelectRunsOrganizationIdRefProjectId, pgx.StrictNamedArgs{
 				"organization_id":      scope.organizationID,
 				"project_ref":          filter.ProjectRef,
 				"role":                 scope.role,
 				"actor_id":             scope.actorID,
-				"query":                filter.Query,
+				"visible_ids":          visibleIDs,
 				"limit":                limit,
-				"cursor_at":            cursorAt,
-				"cursor_ref":           cursorRef,
-				"states":               filter.States,
 				"authority_project_id": scope.authorityProjectID,
 			})
 			if err != nil {
@@ -1294,12 +1301,7 @@ func (repository *Repository) ListRuns(ctx context.Context, principal value.Prin
 			}
 			item.NextActions = runActions(item.State, allowed("run.cancel") || allowed("run.cancel.own"), false)
 			return repository.projectContinuationAction(ctx, tx, scope, item, &page)
-		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
-			var total int64
-			err := tx.QueryRow(ctx, queryCatalogRunsCount, scope.organizationID, filter.ProjectRef, scope.actorID, filter.Query, filter.States, scope.authorityProjectID).Scan(&total)
-			if err != nil {
-				return 0, errs.ErrUnavailable
-			}
+		}, func(context.Context, pgx.Tx) (int64, error) {
 			return total, nil
 		}, runCatalogPosition)
 }
@@ -2231,6 +2233,14 @@ func (repository *Repository) GetOwnerGate(ctx context.Context, principal value.
 // применяет текущие действия и видимые bindings. Неверные фильтры и ошибки чтения исключают
 // страницу.
 func (repository *Repository) ListArtifacts(ctx context.Context, principal value.Principal, filter query.Filter) ([]entity.Artifact, int64, string, error) {
+	return repository.listArtifactPage(ctx, principal, filter, true)
+}
+
+// listArtifactPage preserves the same eligibility, snapshot time and bindings for the catalog and
+// the overview. The overview discards totals, so it avoids evaluating every older file's ACL.
+// listArtifactPage сохраняет одинаковые проверки прав, время снимка и привязки в каталоге и обзоре.
+// Обзор не показывает общее количество и пропускает проверку прав на всю историю ради счётчика.
+func (repository *Repository) listArtifactPage(ctx context.Context, principal value.Principal, filter query.Filter, includeTotal bool) ([]entity.Artifact, int64, string, error) {
 	scope, err := repository.resolveScope(ctx, principal)
 	if err != nil {
 		return nil, 0, "", err
@@ -2314,6 +2324,9 @@ func (repository *Repository) ListArtifacts(ctx context.Context, principal value
 			item.NextActions = permittedArtifactActions(item.ScanState, item.LifecycleState, allowed)
 			return projectArtifactBindingRefs(ctx, tx, scope, item)
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
+			if !includeTotal {
+				return 0, nil
+			}
 			var total int64
 			err := tx.QueryRow(ctx, queryCatalogArtifactsCount, pgx.StrictNamedArgs{
 				"authority_project": scope.authorityProjectID, "organization_id": scope.organizationID,
@@ -3290,6 +3303,15 @@ func (repository *Repository) GetAdministration(ctx context.Context, principal v
 			return platformrepo.Administration{}, err
 		}
 		result.FileLimits = &limits
+		if repository.maintenanceChannel != nil {
+			result.Maintenance, err = repository.observeChannel(ctx, scope, result.Maintenance)
+			if err != nil {
+				return platformrepo.Administration{}, err
+			}
+			if result.Maintenance == nil {
+				return platformrepo.Administration{}, errs.ErrForbidden
+			}
+		}
 		if repository.clamavSettings != nil {
 			settings, _ := repository.clamavSettings.Get(ctx)
 			result.ArtifactScanning = &settings

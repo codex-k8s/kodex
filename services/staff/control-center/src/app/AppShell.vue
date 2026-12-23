@@ -894,7 +894,7 @@ watch(
   () => session.connectionIdentity,
   (next, previous) => {
     if (next && previous && next !== previous && realtimeStarted.value)
-      realtime.refreshSession();
+      realtime.refreshSession(session.renewedElsewhere);
   },
 );
 onMounted(() => {

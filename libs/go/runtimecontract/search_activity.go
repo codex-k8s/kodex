@@ -33,6 +33,9 @@ func SearchActivityGrant(grant RunnerIntegrationGrant) bool {
 	case searchCapability:
 		return grant.DefinitionVersion == "1.0.0" && closedString(grant.DefinitionDigest, "c0618006a05e2044c8d041dfe0e2ad42a0a6642b4ba3fa1afef9044b0313c2d5", "f32b691f0e54742db91b96696f74ddf25612470d794f7ed59368f6973e7159c0")
 	case readerCapability:
+		if grant.DefinitionVersion == "1.2.0" {
+			return closedString(grant.DefinitionDigest, "be4c826242c564ec535f4ee228202e8dae1a3f101514d98e513139394d32c61b", "7408903aa30ed20ef17dceff9d785e5b65a589e4219ce532d175176d84a8c88a")
+		}
 		return grant.DefinitionVersion == "1.1.0" && closedString(grant.DefinitionDigest, "a97ae93ca78e7c0e1b971b29944e2c2580c5ba93d6dfe5c59beaa3e727132ac6", "ed67ddb5d69378f2997792b572b6042625f1d538e8de657d968b4a6681d6dc29")
 	}
 	return false
@@ -155,6 +158,12 @@ func searchFailureCodes(rows []json.RawMessage) map[string]any {
 			codes[name] = "RATE_LIMITED"
 		case "access denied":
 			codes[name] = "ACCESS_DENIED"
+		case "timeout":
+			codes[name] = "TIMEOUT"
+		case "proxy error":
+			codes[name] = "PROXY_ERROR"
+		case "unavailable":
+			codes[name] = "UNAVAILABLE"
 		case "parsing error":
 			codes[name] = "PARSE_ERROR"
 		}
@@ -171,11 +180,23 @@ func validSearchFailures(fields map[string]any) bool {
 		return false
 	}
 	for name, code := range codes {
-		if !searchEngine(name) || !closedString(code, "CAPTCHA", "RATE_LIMITED", "ACCESS_DENIED", "PARSE_ERROR") {
+		if !searchEngine(name) || !closedString(code, "CAPTCHA", "RATE_LIMITED", "ACCESS_DENIED", "PARSE_ERROR", "TIMEOUT", "PROXY_ERROR", "UNAVAILABLE") {
 			return false
 		}
 	}
 	return true
+}
+
+// validSearchStatus ties the optional outcome to measured counts and never infers it from an old receipt.
+// validSearchStatus связывает необязательный итог с измеренными счётчиками и не выводит его из старой квитанции.
+func validSearchStatus(fields map[string]any, status any) bool {
+	if fields["error"] != nil || !boundedInteger(fields["resultCount"], 0, 32768) || !boundedInteger(fields["unresponsiveCount"], 0, 32768) {
+		return false
+	}
+	empty := boundedInteger(fields["resultCount"], 0, 0)
+	failed := !boundedInteger(fields["unresponsiveCount"], 0, 0)
+	return status == "MATCH" && !empty && !failed || status == "NO_MATCH" && empty && !failed ||
+		status == "PARTIAL" && failed || status == "UNAVAILABLE" && empty && failed
 }
 
 // appendSearchResponse decodes the two approved response shapes and ignores all other documents.
@@ -186,6 +207,7 @@ func appendSearchResponse(fields map[string]any, key, body string) {
 			URL    string `json:"url"`
 			Engine string `json:"engine"`
 		} `json:"results"`
+		Status       string            `json:"search_status"`
 		Unresponsive []json.RawMessage `json:"unresponsive_engines"`
 		Markdown     *string           `json:"markdown"`
 	}
@@ -204,6 +226,9 @@ func appendSearchResponse(fields map[string]any, key, body string) {
 	fields["resultCount"] = len(data.Results)
 	if data.Unresponsive != nil {
 		fields["unresponsiveCount"] = len(data.Unresponsive)
+		if validSearchStatus(fields, data.Status) {
+			fields["searchStatus"] = data.Status
+		}
 		if codes := searchFailureCodes(data.Unresponsive); len(codes) != 0 {
 			fields["engineFailures"] = codes
 		}
@@ -264,6 +289,8 @@ func ValidSearchActivity(key string, value any) bool {
 			valid = key == searchCapability && boundedInteger(v, 1, 10)
 		case "resultCount", "unresponsiveCount":
 			valid = key == searchCapability && boundedInteger(v, 0, 32768)
+		case "searchStatus":
+			valid = key == searchCapability && validSearchStatus(fields, v)
 		case "engineFailures":
 			valid = key == searchCapability && validSearchFailures(fields)
 		case "url":

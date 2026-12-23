@@ -83,6 +83,21 @@ for (const width of [1440, 390]) {
         expect(route.request().headers()).not.toHaveProperty(
           "x-kodex-project-id",
         );
+        if (url.searchParams.has("searchScope")) {
+          const items = [model("glm-5.3")];
+          if (
+            url.searchParams.get("searchScope") === "MODEL" &&
+            !url.searchParams.has("providerId")
+          ) {
+            items.push({
+              ...model("glm-5.3"),
+              providerId: "another",
+              providerName: "Второй провайдер",
+            });
+          }
+          await route.fulfill({ json: catalog(items) });
+          return;
+        }
         requests.push(url);
         const query = url.searchParams.get("query");
         if (query === "old-owner") {
@@ -138,13 +153,44 @@ for (const width of [1440, 390]) {
       page.getByRole("heading", { name: "glm-5.3", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText("Исполнение не проверено", { exact: true }),
+      page.getByText("Исполнение не проверено", { exact: true }).first(),
     ).toBeVisible();
     await expect(
       page.getByText("Есть доступный аккаунт этого маршрута", { exact: true }),
     ).toHaveCount(0);
-    await page.getByLabel("Найти модель или провайдера").fill("glm");
-    await page.getByLabel("Код провайдера").fill("zai-coding-plan");
+    const label = "Найти модель или провайдера";
+    const trigger = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const enterText = async (name: string, text: string) => {
+      await trigger(name).click();
+      const input = page.getByRole("combobox", { name, exact: true });
+      await input.fill(text);
+      return input;
+    };
+    const search = async (query: string) => {
+      const field = await enterText(label, query);
+      await field.press("Escape");
+      await expect(trigger(label)).toContainText(query);
+    };
+    await enterText(label, "glm");
+    await expect(page.getByRole("option", { name: /glm-5.3/ })).toHaveCount(2);
+    await page.getByRole("option", { name: /Второй провайдер/ }).click();
+    await expect(trigger("Провайдер")).toContainText("Второй провайдер");
+    await expect
+      .poll(() =>
+        requests.some(
+          ({ searchParams: params }) =>
+            params.get("providerId") === "another" &&
+            params.get("modelId") === "glm-5.3",
+        ),
+      )
+      .toBe(true);
+    const provider = await enterText("Провайдер", "zai");
+    await expect(
+      page.getByRole("option", { name: /Z.ai Coding Plan/ }),
+    ).toBeVisible();
+    await provider.press("Enter");
+    await expect(trigger("Модель")).not.toContainText("glm-5.3");
     await page.getByLabel("Семейство модели").fill("glm");
     await page.getByLabel("Минимальный контекст, токены").fill("1000000");
     await page.getByLabel("Входная модальность").fill("image");
@@ -153,14 +199,16 @@ for (const width of [1440, 390]) {
     await page.getByLabel("Рассуждения").selectOption("SUPPORTED");
     await page.getByLabel("Кеш upstream").selectOption("UNKNOWN");
     await page.getByLabel("Группировать").selectOption("FAMILY");
-    await page.getByRole("button", { name: "Найти", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "glm", exact: true }),
     ).toBeVisible();
-    const filtered = requests.at(-1);
-    expect(filtered && Object.fromEntries(filtered.searchParams)).toEqual({
+    const filtered = requests.find(
+      ({ searchParams: p }) =>
+        p.get("groupBy") === "FAMILY" && !p.has("pageToken"),
+    );
+    if (!filtered) throw new Error("Missing first page of filtered results");
+    expect(Object.fromEntries(filtered.searchParams)).toEqual({
       pageSize: "20",
-      query: "glm",
       providerId: "zai-coding-plan",
       family: "glm",
       minimumContextTokens: "1000000",
@@ -171,39 +219,35 @@ for (const width of [1440, 390]) {
       cache: "UNKNOWN",
       groupBy: "FAMILY",
     });
-    // Изменённая форма не подменяет applied filters следующей страницы.
-    await page.getByLabel("Код провайдера").fill("unsaved-provider");
-    await page.getByRole("button", { name: "Показать ещё" }).click();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     await expect(
       page.getByRole("heading", { name: "glm-5.3-flash", exact: true }),
     ).toBeVisible();
-    expect(requests.at(-1)?.searchParams.get("providerId")).toBe(
-      "zai-coding-plan",
-    );
-    expect(requests.at(-1)?.searchParams.get("pageToken")).toBe("catalog-next");
+    const last = requests.at(-1);
+    if (!last) throw new Error("Missing last request");
+    expect(Object.fromEntries(last.searchParams)).toEqual({
+      ...Object.fromEntries(filtered.searchParams),
+      pageToken: "catalog-next",
+    });
     await page.getByText("Источник и ревизия", { exact: true }).click();
     await expect(page.locator("time")).toHaveAttribute(
       "datetime",
       "2026-11-14T04:03:01Z",
     );
-    await page.getByLabel("Найти модель или провайдера").fill("old-owner");
-    await page.getByRole("button", { name: "Найти", exact: true }).click();
+    await search("old-owner");
     await expect.poll(() => Boolean(pending)).toBe(true);
     await page.getByRole("button", { name: "Сменить synthetic owner" }).click();
-    await expect(
-      page.getByRole("heading", { name: "glm-5.3-flash", exact: true }),
-    ).toHaveCount(0);
-    await expect(page.locator("time")).toHaveCount(0);
-    await expect(page.getByLabel("Найти модель или провайдера")).toHaveValue(
-      "",
-    );
-    await expect(page.getByLabel("Код провайдера")).toHaveValue("");
+    await expect(trigger(label)).not.toContainText("old-owner");
+    await expect(trigger("Провайдер")).not.toContainText("Z.ai");
     await expect(page.getByLabel("Группировать")).toHaveValue("PROVIDER");
-    await expect(
-      page.getByRole("button", { name: "Найти", exact: true }),
-    ).toBeEnabled();
-    await page.getByLabel("Найти модель или провайдера").fill("new-owner");
-    await page.getByRole("button", { name: "Найти", exact: true }).click();
+    await trigger("Провайдер").click();
+    const providerField = page.getByRole("combobox", {
+      name: "Провайдер",
+      exact: true,
+    });
+    await expect(providerField).toHaveValue("");
+    await providerField.press("Escape");
+    await search("new-owner");
     await expect(
       page.getByRole("heading", { name: "new-owner-model", exact: true }),
     ).toBeVisible();
@@ -216,9 +260,8 @@ for (const width of [1440, 390]) {
       ["empty", "По этому запросу моделей нет."],
       ["error", "Каталог недоступен. Повторите поиск."],
     ] as const) {
-      await page.getByLabel("Найти модель или провайдера").fill(query);
-      await page.getByRole("button", { name: "Найти", exact: true }).click();
-      await expect(page.getByText(expected, { exact: true })).toBeVisible();
+      await search(query);
+      await expect(page.getByText(expected)).toBeVisible();
     }
     expect(
       await page.evaluate(

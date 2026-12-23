@@ -37,10 +37,10 @@ func (fixture *sshComposeComponentFixture) sourceActor(t *testing.T, sourceRef s
 		entity.AccessScope{Kind: "PROJECT", ProjectRef: fixture.projectRef})
 	targets := make([]entity.AccessBinding, 0, len(targetRefs))
 	for index, targetRef := range targetRefs {
-		targets = append(targets, receiptAccessBinding(t, fixture.ctx, fixture.service, fixture.owner, subject, "ssh-source-actor-target-"+strconv.Itoa(index), []string{"integration.manage"},
+		targets = append(targets, receiptAccessBinding(t, fixture.ctx, fixture.service, fixture.owner, subject, "ssh-source-actor-target-"+strconv.Itoa(index), []string{"integration.view", "integration.manage"},
 			entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: targetRef}))
 	}
-	source := receiptAccessBinding(t, fixture.ctx, fixture.service, fixture.owner, subject, "ssh-source-actor-source", []string{"integration.manage"},
+	source := receiptAccessBinding(t, fixture.ctx, fixture.service, fixture.owner, subject, "ssh-source-actor-source", []string{"integration.view", "integration.manage"},
 		entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "INTEGRATION", ResourceRef: sourceRef})
 	return resolvedTestPrincipal(t, fixture.ctx, fixture.repository, input, "control-api-gateway"), source, targets
 }

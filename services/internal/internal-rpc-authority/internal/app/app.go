@@ -644,6 +644,7 @@ func runSnapshotReload(
 	defer ticker.Stop()
 	lastReadbackRefresh := time.Now()
 	readbackRefreshDeferred := false
+	var incident snapshotIncident
 	for {
 		select {
 		case <-ctx.Done():
@@ -664,9 +665,8 @@ func runSnapshotReload(
 		})
 		if err != nil {
 			authorityApplication.SetAvailable(false)
-			if readiness.Set(conditionSnapshot, false) {
-				logger.Error("authority snapshot reload rejected", "error_class", "snapshot")
-			}
+			readiness.Set(conditionSnapshot, false)
+			incident.report(logger, "authority snapshot reload rejected", "snapshot", current.SourceRevision, false, err)
 			continue
 		}
 		if loaded.Policy.SourceRevision == current.SourceRevision &&
@@ -674,17 +674,17 @@ func runSnapshotReload(
 			loaded.Policy.KeySetRevision == current.KeySetRevision &&
 			loaded.Policy.PolicyRevision == current.PolicyRevision &&
 			loaded.Policy.SignerGeneration == current.SignerGeneration {
-			probeCtx, probeCancel := context.WithTimeout(ctx, config.ReadinessTimeout)
 			previousReadbackRefresh := lastReadbackRefresh
 			lastReadbackRefresh, err = maintainServedSnapshot(
-				probeCtx,
+				ctx,
 				authorityApplication,
 				lastReadbackRefresh,
 				time.Now(),
+				config.ReadinessTimeout,
 			)
-			probeCancel()
 			if err == nil {
 				authorityApplication.SetAvailable(true)
+				incident = snapshotIncident{}
 				if readiness.Set(conditionSnapshot, true) {
 					logger.Info("authority snapshot readiness restored")
 				}
@@ -700,9 +700,8 @@ func runSnapshotReload(
 				}
 			} else {
 				authorityApplication.SetAvailable(false)
-				if readiness.Set(conditionSnapshot, false) {
-					logger.Error("served snapshot readback unavailable", "error_class", "readback_attestor")
-				}
+				readiness.Set(conditionSnapshot, false)
+				incident.report(logger, "served snapshot readback unavailable", "readback_attestor", current.SourceRevision, false, err)
 			}
 			continue
 		}
@@ -720,15 +719,15 @@ func runSnapshotReload(
 			retained := retainServedSnapshotAfterReplacementFailure(probeCtx, authorityApplication, err)
 			probeCancel()
 			authorityApplication.SetAvailable(retained)
-			if readiness.Set(conditionSnapshot, retained) {
-				if retained {
-					logger.Warn("replacement readback deferred with bounded served snapshot", "error_class", "readback_attestor")
-				} else {
-					logger.Error("authority snapshot activation rejected", "error_class", "snapshot")
-				}
+			readiness.Set(conditionSnapshot, retained)
+			if retained {
+				incident.report(logger, "replacement readback deferred with bounded served snapshot", "readback_attestor", loaded.Policy.SourceRevision, true, err)
+			} else {
+				incident.report(logger, "authority snapshot activation rejected", "snapshot", loaded.Policy.SourceRevision, false, err)
 			}
 			continue
 		}
+		incident = snapshotIncident{}
 		lastReadbackRefresh = time.Now()
 		readbackRefreshDeferred = false
 		readiness.Set(conditionSnapshot, true)
@@ -748,24 +747,38 @@ func retainServedSnapshotAfterReplacementFailure(ctx context.Context, runtime sn
 	return allowsReadbackLastKnownGood(err) && runtime.ServedStateReady(ctx) == nil
 }
 
-// maintainServedSnapshot first checks current readiness when the local refresh interval has not elapsed, otherwise or after a failed check it attempts activation immediately. Successful activation returns now; only a permitted transient failure with a successful served-state check preserves lastRefresh, reusing an earlier check if already made. Other activation/readiness errors are returned, sometimes joined; no local timestamp is advanced on deferred or failed refresh.
-// maintainServedSnapshot сначала проверяет текущую готовность, если локальный интервал обновления не истёк; иначе либо после неуспешной проверки сразу пытается активировать снимок. Успешная активация возвращает now; только допустимая временная ошибка с успешной проверкой обслуживаемого состояния сохраняет lastRefresh, переиспользуя уже сделанную проверку. Остальные ошибки активации и готовности возвращаются, иногда объединёнными; при отложенном или неудачном обновлении локальная временная метка не продвигается.
+// checkSnapshot bounds one activation or authoritative read, preserving service shutdown and any earlier parent deadline.
+// checkSnapshot ограничивает одно обращение к службе активации или хранилищу с учётом отмены службы и срока родителя.
+func checkSnapshot(ctx context.Context, timeout time.Duration, check func(context.Context) error) error {
+	probe, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := probe.Err(); err != nil {
+		return err
+	}
+	return check(probe)
+}
+
+// maintainServedSnapshot schedules at most one activation and one readiness check, each with a separate request deadline.
+// Only a successful activation advances the timestamp. A transient failure requires fresh authoritative confirmation of the served receipt.
+// maintainServedSnapshot выполняет не более одной активации и одной проверки готовности с отдельным сроком каждого запроса.
+// Только успешная активация обновляет время. Временная ошибка требует подтверждения действующей квитанции у владельца состояния.
 func maintainServedSnapshot(
 	ctx context.Context,
 	runtime snapshotMaintenance,
 	lastRefresh time.Time,
 	now time.Time,
+	timeout time.Duration,
 ) (time.Time, error) {
 	servedStateChecked := false
 	var servedStateErr error
 	if now.Sub(lastRefresh) < snapshotReadbackRefreshInterval {
 		servedStateChecked = true
-		servedStateErr = runtime.ServedStateReady(ctx)
+		servedStateErr = checkSnapshot(ctx, timeout, runtime.ServedStateReady)
 		if servedStateErr == nil {
 			return lastRefresh, nil
 		}
 	}
-	if err := runtime.ActivateSnapshot(ctx); err != nil {
+	if err := checkSnapshot(ctx, timeout, runtime.ActivateSnapshot); err != nil {
 		if !allowsReadbackLastKnownGood(err) {
 			return lastRefresh, fmt.Errorf(
 				"refresh served snapshot readback: %w",
@@ -773,7 +786,7 @@ func maintainServedSnapshot(
 			)
 		}
 		if !servedStateChecked {
-			servedStateErr = runtime.ServedStateReady(ctx)
+			servedStateErr = checkSnapshot(ctx, timeout, runtime.ServedStateReady)
 		}
 		if servedStateErr == nil {
 			return lastRefresh, nil

@@ -190,17 +190,21 @@ class Fence:
         except (BrokenPipeError, OSError):
             raise Rejected('PROVIDER_PROFILE_FENCE_LOST') from None
 
+    def acquire(self):
+        """Проверяет эксклюзивность обслуживания до старта наблюдения за соединением."""
+        self.send(RECONCILE_FENCE_SQL if self.reconcile else FENCE_SQL)
+        require(self.line() == b't', 'PROVIDER_PROFILE_MAINTENANCE_BUSY')
+        state = json.loads(self.line())
+        counts = ('leases','runs','nodes','volume_grants') if self.reconcile else ('leases','runs','nodes')
+        require(set(state) == {'pid',*counts} and type(state['pid']) is int and state['pid'] > 0 and
+                all(type(state[k]) is int and state[k] == 0 for k in counts), 'ACTIVE_RUNTIME_REJECTED')
+        self.pid = state['pid']
+
     def __enter__(self):
         self.error = tempfile.TemporaryFile()
         self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.error)
         try:
-            self.send(RECONCILE_FENCE_SQL if self.reconcile else FENCE_SQL)
-            require(self.line() == b't', 'PROVIDER_PROFILE_MAINTENANCE_BUSY')
-            state = json.loads(self.line())
-            counts = ('leases','runs','nodes','volume_grants') if self.reconcile else ('leases','runs','nodes')
-            require(set(state) == {'pid',*counts} and type(state['pid']) is int and state['pid'] > 0 and
-                    all(type(state[k]) is int and state[k] == 0 for k in counts), 'ACTIVE_RUNTIME_REJECTED')
-            self.pid = state['pid']
+            self.acquire()
             self.deadline = time.monotonic()+self.MAX_LIFETIME_SECONDS
             self.worker = threading.Thread(target=self.keepalive, name='provider-profile-fence', daemon=True)
             self.worker.start()

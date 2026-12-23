@@ -1,0 +1,62 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: control-maintenance}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [control-maintenance, control-api-gateway, control-plane, secret-broker, egress-gateway, staff-control-center]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [control-maintenance]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [control-maintenance-window]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: control-maintenance}
+subjects:
+  - {kind: ServiceAccount, name: control-plane, namespace: kodex-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: control-maintenance}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: control-maintenance}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: control-maintenance}}
+  policyTypes: [Ingress, Egress]
+  egress: []
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: __KODEX_INGRESS_NAMESPACE__}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: __KODEX_INGRESS_POD_NAME__}}
+      ports: [{protocol: TCP, port: 8443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: control-maintenance-api}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: control-maintenance, kodex.dev/maintenance-channel: v1}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: control-api-gateway, app.kubernetes.io/component: external-gateway}}
+      ports: [{protocol: TCP, port: 8443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: control-api-from-maintenance}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: control-api-gateway, app.kubernetes.io/component: external-gateway}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: control-maintenance, kodex.dev/maintenance-channel: v1}}
+      ports: [{protocol: TCP, port: 8443}]

@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import AsyncEntityPicker from "@/shared/ui/AsyncEntityPicker.vue";
+import { useDiscoverySelections } from "./model-discovery-picker";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
 import { measuredListPages } from "@/shared/ui/cursor-list";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ModelDiscoveryModel } from "@/shared/api/generated/openapi/types.gen";
 import { useModelDiscovery } from "./model-discovery";
@@ -20,6 +22,7 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 const {
+  ownerGeneration,
   query,
   filters,
   groups,
@@ -35,6 +38,22 @@ const {
 } = useModelDiscovery();
 
 const expanded = ref(false);
+const { fields, options, choose, clear, typeSearch } = useDiscoverySelections(
+  filters,
+  query,
+  (kind) => t("modelDiscovery." + kind),
+);
+watch(
+  [expanded, query, () => ({ ...filters })],
+  ([open], [wasOpen], onCleanup) => {
+    if (!open || !wasOpen) return;
+    cancelSearch();
+    loaded.value = false;
+    const timer = setTimeout(() => void search(), 300);
+    onCleanup(() => clearTimeout(timer));
+  },
+);
+
 const sections = computed(() =>
   groups.value.map(({ id, label, items: rows }) => ({
     id,
@@ -53,19 +72,32 @@ function opened(event: Event): void {
   <details class="model-discovery" @toggle="opened">
     <summary>{{ t("modelDiscovery.title") }}</summary>
     <p>{{ t("modelDiscovery.notice") }}</p>
-    <form class="model-discovery__search" @submit.prevent="search()">
-      <label>
-        <span>{{ t("modelDiscovery.search") }}</span>
-        <input v-model="query" type="search" maxlength="200" />
-      </label>
-      <button type="submit" :disabled="loading">
-        {{ t("modelDiscovery.find") }}
-      </button>
+    <form class="model-discovery__search" @submit.prevent>
+      <div :key="ownerGeneration" class="model-discovery__pickers">
+        <div
+          v-for="{ kind, load } in fields"
+          :key="kind"
+          class="model-discovery__picker"
+        >
+          <span>{{ t("modelDiscovery." + kind) }}</span>
+          <AsyncEntityPicker
+            :key="kind === 'model' ? filters.providerId : kind"
+            :model-value="options[kind]?.ref"
+            :selected="options[kind]"
+            :load-page="load"
+            :trigger-label="t('modelDiscovery.' + kind)"
+            :placeholder="t('modelDiscovery.searchHint')"
+            :search-placeholder="t('modelDiscovery.' + kind)"
+            :search-text="kind === 'search' ? query : undefined"
+            :max-search-length="200"
+            :debounce-ms="300"
+            @update:search-text="kind === 'search' && typeSearch($event)"
+            @update:model-value="$event === null && clear(kind)"
+            @select="choose(kind, $event)"
+          />
+        </div>
+      </div>
       <fieldset class="model-discovery__filters">
-        <label
-          ><span>{{ t("modelDiscovery.provider") }}</span
-          ><input v-model="filters.providerId" maxlength="128"
-        /></label>
         <label
           ><span>{{ t("modelDiscovery.family") }}</span
           ><input v-model="filters.family" maxlength="128"
@@ -398,7 +430,16 @@ function opened(event: Event): void {
   gap: 0.75rem;
   flex-wrap: wrap;
 }
+.model-discovery__pickers {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+.model-discovery__picker,
 .model-discovery__search label {
+  min-width: 0;
   display: grid;
   gap: 0.4rem;
 }

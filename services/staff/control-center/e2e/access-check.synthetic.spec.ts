@@ -362,3 +362,68 @@ test("симуляция сохранённой роли сравнивает д
   await expect(page.getByText("Запрещено", { exact: true })).toBeVisible();
   await page.unrouteAll({ behavior: "wait" });
 });
+
+for (const owner of [false, true]) {
+  test(
+    owner
+      ? "владелец может делегировать решения о маршрутах"
+      : "назначить роль для решений о маршрутах без прав владельца нельзя",
+    async ({ page }) => {
+      const subject = {
+        ref: "member",
+        kind: "USER",
+        displayName: "Проверяющий",
+        active: true,
+        oidcGroupRefs: [],
+      };
+      const permission = "provider.route.approve";
+      await page.route("https://kodex.test/**", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === "/config/runtime-config.json")
+          return route.fulfill({ json: syntheticRuntimeConfig() });
+        if (url.pathname === "/e2e/fixtures/access-check.json")
+          return route.fulfill({
+            json: {
+              owner,
+              subject,
+              permissions: [
+                {
+                  key: permission,
+                  risk: "APPROVE",
+                  resourceKinds: ["ORGANIZATION"],
+                  allowedScopes: ["ORGANIZATION"],
+                },
+              ],
+              binding: {
+                subject,
+                conditions: { requireOwner: false },
+                scope: { kind: "ORGANIZATION" },
+                roleVersion: {
+                  ref: "role_version",
+                  roleRef: "role",
+                  name: "Решения",
+                  revision: 1,
+                  permissionKeys: [permission],
+                  allowedScopes: ["ORGANIZATION"],
+                },
+              },
+            },
+          });
+        return forwardSyntheticStaticRequest(route);
+      });
+      const path = "/e2e/fixtures/access-check.html";
+      const dialog = page.getByRole("dialog");
+      const save = dialog.getByRole("button", { name: /Сохранить/ });
+      await page.goto(path);
+      const warning = dialog.getByText(/Только владелец может назначить роль/);
+      if (owner) {
+        await expect(save).toBeEnabled();
+        await expect(warning).toHaveCount(0);
+      } else {
+        await expect(warning).toBeVisible();
+        await expect(save).toBeDisabled();
+      }
+      await page.unrouteAll({ behavior: "wait" });
+    },
+  );
+}

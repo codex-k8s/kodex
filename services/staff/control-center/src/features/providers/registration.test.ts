@@ -162,6 +162,19 @@ describe("заявка на модельный маршрут", () => {
     });
   });
 
+  it("учитывает приём изображений в отпечатке публикации", async () => {
+    const { registration } = buildProviderRegistration({
+      ...draft,
+      models: [{ ...model, imageInput: true }],
+    });
+    if (!registration) throw new Error("Missing test registration");
+    await expect(providerRegistrationReference(registration)).resolves.toEqual({
+      providerId: "test-provider",
+      sha256:
+        "439a26e71fcdf79e50f881383f99210faa3b6081617c359d070bfe2f2c8252cd",
+    });
+  });
+
   it("восстанавливает из вкладки только точный ID и hex SHA-256", () => {
     const reference = { providerId: "test-provider", sha256: "a1".repeat(32) };
     expect(decodeProviderRegistrationReference(reference)).toEqual(reference);

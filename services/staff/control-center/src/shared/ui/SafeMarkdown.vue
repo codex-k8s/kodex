@@ -23,7 +23,11 @@ const opaqueRefPattern =
   /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 
 function safeText(value: string): string {
-  return props.literal ? value : value.replace(opaqueRefPattern, "—");
+  if (props.literal) return value;
+  // Публичное имя команды совпадает с формой служебной ссылки на запуск.
+  return value.replace(opaqueRefPattern, (ref) =>
+    ref === "run_workspace_tool" ? ref : "—",
+  );
 }
 
 function executionLocalPath(raw: string): string | undefined {

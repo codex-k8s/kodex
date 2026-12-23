@@ -1,0 +1,311 @@
+"""Проверка учёта новых режимов в консольных точках входа."""
+
+import re
+import unittest
+from unittest.mock import patch
+
+from operation_inventory import (
+    AUTHORITY, BACKUP, CONTROL, MAIL, MODE_PROFILES, PORTABLE, PROFILES, REPORT, RESTORE_OPERATOR, ROOT, UPDATE,
+    group_modes, inventory, profile, report, scan, surface,
+)
+
+
+class InventoryTest(unittest.TestCase):
+    def test_python_modes(self):
+        modes, flags = surface("driver.py", """
+for mode in ('plan', 'approve'):
+    child = sub.add_parser(mode)
+    child.add_argument('--profile', choices=('local','cloud'))
+sub.add_parser('recover')
+""")
+        self.assertEqual(modes, ["approve", "cloud", "local", "plan", "recover"])
+        self.assertEqual(flags, ["--profile"])
+
+    def test_commands_in_helpers(self):
+        modes, flags = surface("main.go", """
+const restoreCommand = "restore-db"
+    commandAbort command = "abort"
+    case "check", "status", restoreCommand:
+    flags.String("plan", "", "")
+""")
+        self.assertEqual(modes, ["abort", "check", "restore-db", "status"])
+        self.assertEqual(flags, ["-plan"])
+
+    def test_script(self):
+        modes, flags = surface("install.sh", 'case "$mode" in plan|apply|resume) run --checked ;; esac')
+        self.assertEqual(modes, ["apply", "plan", "resume"])
+        self.assertEqual(flags, ["--checked"])
+        self.assertEqual(surface("cli.mjs", 'if (action === "rollback") run("--target")'),
+                         (["rollback"], ["--target"]))
+
+    def test_desktop_actions_declared_by_separate_panels(self):
+        for name in ("portable_availability", "provider_catalog_service", "portable_restore_targets"):
+            self.assertEqual(surface(f"tools/install/{name}.py", 'ACTIONS = {"inspect": "Проверка", "apply": "Применить"}'),
+                             (["apply", "inspect"], []))
+
+    def test_independent_operator_actions(self):
+        source = 'ACTIONS = {"copies-start": "Начать"}\nREADINESS = {"readiness-stop": "Остановить"}'
+        self.assertEqual(surface("tools/install/maintenance_backup_service.py", source)[0],
+                         ["copies-start", "readiness-stop"])
+
+    def test_release_phase_lists_and_adjacent_literals(self):
+        modes, flags = surface("release.mjs", """
+const phase=args.shift();
+requireValue(['plan', 'apply',
+  'readback'].includes(phase) && options['--plan'], 'invalid');
+if (options['--action']==='restore') run('utf8', 'true');
+if (args[0] !== "resume") fail('unknown');
+""")
+        self.assertEqual(modes, ["apply", "plan", "readback", "restore", "resume"])
+        self.assertEqual(flags, ["--action", "--plan"])
+
+    def test_policy_substeps(self):
+        modes, _ = surface("tools/install/portable_policy.py", """
+ACTIONS = {"policy-plan": "План"}
+PROFILES = {}
+STEPS = {"close": "Закрыть", "isolate": "Изолировать", "project": "Сменить"}
+""")
+        self.assertEqual(modes, ["close", "isolate", "policy-plan", "project"])
+
+    def test_build_wrappers(self):
+        make = "A := x\n.PHONY: run\nrun check: tools\n\t@node cli.mjs --verify\n"
+        self.assertEqual(surface("Makefile", make), (["check", "run"], ["--verify"]))
+        package = '{"name": "tool", "scripts": {"test:all": "node task --quiet"}, "extra": "--ignored"}'
+        self.assertEqual(surface("frontend/package.json", package), (["test:all"], ["--quiet"]))
+
+    def test_policy_profiles(self):
+        source = 'ACTIONS = {"policy-plan": "План"}\nSTEPS = {}\nPROFILES = {"INSTALLATION_BACKUP_127_128": "127 → 128"}'
+        self.assertEqual(surface("tools/install/portable_policy.py", source)[0],
+                         ["INSTALLATION_BACKUP_127_128", "policy-plan"])
+
+    def test_go_selector_and_bound_flags(self):
+        modes, declared, other = scan("main.go", """
+options := flag.NewFlagSet("secret-draft-keys", flag.ContinueOnError)
+switch args[0] {
+case "generate", "check":
+    options.StringVar(&file, "output-file", "", "")
+    options.Int64Var(&revision, "expected-revision", 0, "")
+    options.Bool("confirm", false, "")
+    options.Var(&custom, "custom-input", "")
+    return run("git", "--porcelain")
+}
+switch failureClass(err) {
+case "dns_temporary", "timeout":
+    return errors.New("unavailable")
+}
+""")
+        self.assertEqual(modes, ["check", "generate"])
+        self.assertEqual(declared, ["-confirm", "-custom-input", "-expected-revision", "-output-file"])
+        self.assertEqual(other, ["--porcelain"])
+
+    def test_go_compound_dispatch_and_argument_validation(self):
+        modes, declared, other = scan("main.go", """
+if len(args)==2 && args[0]=="broker" && args[1]=="bootstrap" { return setup() }
+if *mode != "apply" && strings.Contains(context,"prod") { return fail("invalid") }
+if arguments[1] != "--proof-file" { return fail("rejected") }
+""")
+        self.assertEqual(modes, ["apply", "broker bootstrap"])
+        self.assertEqual(declared, ["--proof-file"])
+        self.assertEqual(other, [])
+
+    def test_python_selectors_and_child_arguments(self):
+        modes, declared, other = scan("tools/commands.py", """
+PHASES = ("read", "restart")
+for name in PHASES:
+    child = sub.add_parser(name)
+    child.add_argument("-p", "--plan")
+    for flag in ('--context', '--receipt'):
+        child.add_argument(flag)
+if args.mode == "restart":
+    run('helper', '--internal', 'utf8')
+""")
+        self.assertEqual(modes, ["read", "restart"])
+        self.assertEqual(declared, ["--context", "--plan", "--receipt", "-p"])
+        self.assertEqual(other, ["--internal"])
+
+    def test_javascript_list_set_and_switch(self):
+        modes, declared, other = scan("release.mjs", """
+const late = ['verify', 'resume'];
+const commands = new Set(['apply', ...late]);
+const allowed = new Set(['--context', ...(command === 'resume' ? ['--pin'] : [])]);
+if (!commands.has(command)) fail('invalid');
+switch (args[0]) { case 'stop': break; case 'open': break; }
+switch (state) { case 'unknown': break; }
+run('--child');
+""")
+        self.assertEqual(modes, ["apply", "open", "resume", "stop", "verify"])
+        self.assertEqual(declared, ["--context", "--pin"])
+        self.assertEqual(other, ["--child"])
+
+    def test_shell_groups_do_not_include_auxiliary_cases(self):
+        modes, declared, other = scan("run.sh", """
+case "$1" in --mode) shift 2 ;; --stage) shift 2 ;; esac
+case "$mode" in apply|verify) run --child ;; esac
+case "$stage" in data|network) step ;; esac
+case "$result" in changed|unchanged) log ;; esac
+""")
+        self.assertEqual(modes, ["apply", "data", "network", "verify"])
+        self.assertEqual(declared, ["--mode", "--stage"])
+        self.assertEqual(other, ["--child"])
+
+    def test_dispatcher_scope_does_not_conflate_internal_states(self):
+        self.assertEqual(surface("cli.go", """
+switch command {
+case "plan",
+     "apply":
+    return nil
+}
+""")[0], ["apply", "plan"])
+        self.assertEqual(surface("deploy.mjs", """
+const mode=args.shift();
+if (!["plan", "apply"].includes(mode)) fail("invalid");
+const phase = isCurrent ? 'after' : 'before';
+if (phase === 'before') read();
+""")[0], ["apply", "plan"])
+        self.assertEqual(surface("dev.sh", """
+command_name=${1:-}
+case "$command_name" in up|down) ;; esac
+for stage in data network; do
+    if [[ "$stage" == data ]]; then verify; fi
+done
+""")[0], ["down", "up"])
+
+    def test_explicit_mappings_reject_unknown_and_removed_modes(self):
+        for path, groups in MODE_PROFILES.items():
+            modes = [name for names in groups.values() for name in names]
+            with self.subTest(path=path):
+                self.assertEqual(len(modes), len(set(modes)))
+                with self.assertRaisesRegex(ValueError, "review command mapping"):
+                    group_modes(path, [*modes, "new-action"])
+                with self.assertRaisesRegex(ValueError, "review command mapping"):
+                    group_modes(path, modes[1:])
+        for path in ("tools/release/new.mjs", "tools/install/new.py", "infra/new.sh", "tools/dev/new.py", "services/internal/new/cmd/cli/main.go"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                profile(path)
+
+    def test_report_exposes_drift_in_commands_and_options(self):
+        def render(modes, flags):
+            row = ("tools/dev/example.sh", "стенд", modes, flags, [])
+            with patch("operation_inventory.inventory", return_value=[row]):
+                return report()
+        before = render(["read"], ["--plan"])
+        self.assertNotEqual(before, render(["read", "apply"], ["--plan"]))
+        self.assertNotEqual(before, render(["read"], ["--plan", "--target"]))
+
+
+class RepositoryInventoryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = list(inventory())
+        cls.entries = {(path, mode): key for path, key, modes, _, _ in cls.rows for mode in modes}
+        cls.flags = {path: set(declared) for path, _, _, declared, _ in cls.rows}
+        cls.paths = {path: key for path, key, _, _, _ in cls.rows}
+
+    def test_every_profile_has_sources_and_verification(self):
+        self.assertEqual(set(PROFILES), {key for _, key, _, _, _ in self.rows})
+        for key, fields in PROFILES.items():
+            self.assertEqual(len(fields), 6, key)
+            self.assertTrue(all(fields), key)
+        for path, key, _, flags, other in self.rows:
+            self.assertTrue((ROOT / path).is_file(), path)
+            self.assertFalse(set(flags).intersection(other), path)
+            self.assertIn(key, PROFILES)
+        with patch("operation_inventory.inventory", return_value=self.rows):
+            self.assertEqual(report(), REPORT.read_text(), "Review the CLI inventory and regenerate it")
+
+    def test_report_links_and_columns(self):
+        document = REPORT.read_text()
+        for link in re.findall(r"\]\(([^)]+)\)", document):
+            if not link.startswith(("https://", "#")):
+                self.assertTrue((REPORT.parent / link).is_file(), link)
+        profiles, entries = document.split("## Точки входа и обёртки")
+        for table, separators in ((profiles, 8), (entries, 6)):
+            for row in table.splitlines():
+                if row.startswith("|"):
+                    self.assertEqual(len(re.findall(r"(?<!\\)\|", row)), separators, row[:140])
+
+    def test_service_go_dispatchers(self):
+        self.assertEqual(self.entries[CONTROL, "broker bootstrap"], "потоки")
+        self.assertEqual(self.entries[CONTROL, "up"], "миграция")
+        self.assertEqual(self.entries[CONTROL, "up-personal-integrations"], "миграция профиля")
+        self.assertEqual(self.entries[CONTROL, "up-workspace-backup-compatible"], "миграция с резервом")
+        self.assertEqual(self.entries[CONTROL, "restore-workspace-backup-acl"], "ремонт прав копии")
+        self.assertEqual(self.entries[MAIL, "status"], "проверка БД")
+        self.assertEqual(self.entries[RESTORE_OPERATOR, "prepare"], "начало восстановления доверия")
+        self.assertEqual(self.entries[RESTORE_OPERATOR, "complete"], "завершение восстановления доверия")
+        self.assertEqual(self.entries[AUTHORITY, "freshness-activate"], "активация доверия")
+        self.assertEqual(self.entries[AUTHORITY, "rotation-abort"], "прерывание ротации")
+        self.assertEqual(self.entries[AUTHORITY, "legacy-provenance-repair"], "происхождение")
+        self.assertTrue({"--expected-version", "--intent-id", "--source-digest-sha256"} <= self.flags[AUTHORITY])
+        draft = "services/internal/secret-broker/cmd/secret-draft-keys/main.go"
+        self.assertEqual(self.entries[draft, "rotate"], "смена ключей")
+        self.assertTrue({"-expected-revision", "-input-file", "-output-file"} <= self.flags[draft])
+        runtime = "services/internal/control-plane/cmd/runtime-secret-maintenance/main.go"
+        self.assertEqual({name for path, name in self.entries if path == runtime}, {"apply", "plan", "reset"})
+        self.assertNotIn("--porcelain", self.flags[runtime])
+
+    def test_release_download_desktop_and_cli_share_only_acquisition(self):
+        source = "tools/install/portable_release_acquisition.py"
+        acquire = self.entries[UPDATE, "acquire"]
+        self.assertEqual(acquire, "получение выпуска")
+        self.assertEqual(self.entries["install.sh", "--signed-release"], acquire)
+        for action in ("release-review", "release-save", "release-readback"):
+            self.assertEqual(self.entries[source, action], acquire)
+        for action in ("stage", "verify-stage"):
+            self.assertEqual(self.entries[source, "release-stage"], self.entries[UPDATE, action])
+        for action in ("prepare", "stage", "verify-stage"):
+            self.assertNotEqual(self.entries[UPDATE, action], acquire)
+        self.assertNotEqual(self.entries[PORTABLE, "upgrade"], acquire)
+        with self.assertRaises(ValueError):
+            group_modes(source, [*MODE_PROFILES[source][acquire], "release-upgrade"])
+
+    def test_remote_backup_is_not_the_local_copy_action(self):
+        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 14)
+        self.assertEqual(self.entries[BACKUP, "serve"], "фоновый резерв")
+        self.assertEqual(self.entries[BACKUP, "backup"], "резерв по запросу")
+        self.assertEqual(self.entries[BACKUP, "inspect-verification"], "чтение резерва")
+        self.assertEqual(self.entries[BACKUP, "verify"], "сверка резерва")
+        self.assertEqual(self.entries[BACKUP, "fingerprint-targets"], "отпечаток целей")
+        for action in ("targets-check", "targets-save", "targets-readback"):
+            self.assertEqual(self.entries["tools/install/portable_restore_targets.py", action], "отпечаток целей")
+        self.assertEqual(self.entries[BACKUP, "preflight-restore"], "готовность восстановления")
+        for command in ("preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup"):
+            self.assertEqual(self.entries["tools/install/portable_backup_catalog.py", command],
+                             self.entries[BACKUP, command])
+        self.assertEqual(self.entries[BACKUP, "restore-drill"], "пробное восстановление")
+        self.assertEqual(self.entries[BACKUP, "cleanup-restore-drill"], "очистка пробы")
+        self.assertEqual(self.paths["tools/install/portable_rehearsal.py"], "копия базы")
+        self.assertEqual(self.paths["tools/dev/restore-image-admission-script.mjs"], "диагностика стенда")
+        self.assertEqual(self.paths["tools/release/pin-backup-controller-release.sh"], "сборка выпуска")
+        self.assertEqual(self.paths["tools/release/generate-workspace-backup-compatibility.py"], "доказательства схемы")
+
+    def test_wrappers_and_installation(self):
+        self.assertEqual(self.entries["install.sh", "--signed-release"], self.entries[UPDATE, "acquire"])
+        self.assertTrue({"--tag", "--public-key", "--state-dir", "--candidate-lock-sha256"} <= self.flags[UPDATE])
+        self.assertNotIn("--profile", self.flags[UPDATE])
+        self.assertEqual(self.entries[PORTABLE, "upgrade"], "обновление установки")
+        self.assertEqual(self.entries[PORTABLE, "resume-authority-published"], "продолжение")
+        self.assertEqual(self.entries[PORTABLE, "resume-authority-bootstrap"], "продолжение")
+        self.assertEqual(self.entries[PORTABLE, "resume-workloads"], "восстановление установки")
+        self.assertNotIn((PORTABLE, "prepare-preflight"), self.entries)
+        self.assertIn("--resume-check-only", self.flags[PORTABLE])
+        self.assertIn("--bootstrap-completion-receipt", self.flags["tools/install/bootstrap_upgrade.py"])
+        self.assertEqual(self.entries["tools/install/deployment_profile.py", "render"], "профиль установки")
+        self.assertEqual(self.paths["tools/install/maintenance_channel.py"], "канал")
+        self.assertEqual(self.entries["tools/release/component-api-maintenance.mjs", "cancel"], "отмена остановки")
+        self.assertEqual(self.entries["tools/release/authority-rotation-transition.mjs", "abort"], "прерывание ротации")
+        self.assertEqual(self.entries[UPDATE, "verify"], "проверка выпуска в браузере")
+        self.assertNotEqual(self.entries[UPDATE, "verify"], self.entries[UPDATE, "verify-stage"])
+        self.assertIn(("dev.sh", "full-e2e"), self.entries)
+        self.assertIn(("tools/dev/deploy-local.sh", "runtime-rbac"), self.entries)
+
+    def test_personal_actions_and_nonstandard_entrypoints(self):
+        self.assertEqual(self.entries["tools/dev/managed-kubernetes-identity.py", "export"], "файл Kubernetes")
+        self.assertEqual(self.entries["tools/dev/managed-kubernetes-resource-material.py", "upload"], "данные Secret")
+        forwarding = "tools/dev/managed-kubernetes-port-forward.mjs"
+        self.assertEqual(self.entries[forwarding, "forward"], "локальный туннель")
+        self.assertIn("--map", self.flags[forwarding])
+        self.assertIn(("tools/release/shims/docker", "build"), self.entries)
+        self.assertEqual(self.entries["tools/dev/managed-kubernetes-file.mjs", "cleanup-repair"], "очистка файла")
+        for path in ("tools/dev/provider-network-probe.go", "tools/release/validate-host-cidr.go", "tools/release/shims/docker"):
+            self.assertIn(path, self.paths)

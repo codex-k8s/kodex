@@ -1999,6 +1999,8 @@ type Result struct {
 	PreviousImagePreparationRetired bool  `json:"-"`
 	BrandingVersion                 int64 `json:"brandingVersion,omitempty"`
 	MaintenanceVersion              int64 `json:"maintenanceVersion,omitempty"`
+	AvailabilityVersion             int64 `json:"availabilityVersion,omitempty"`
+	BackupVersion                   int64 `json:"backupVersion,omitempty"`
 	EmailMailboxOwnership           *entity.EmailMailboxOwnershipView
 	// PersonalTelegramDestination holds the safe, owner-scoped receipt of a setup change.
 	// PersonalTelegramDestination хранит безопасную квитанцию изменения в области владельца.
@@ -2097,4 +2099,25 @@ type RuntimeSchedulingCapacity struct {
 	ObservedAt time.Time
 	Nodes      []RuntimeNodeCapacity
 	Overhead   RuntimeNodeCapacity
+}
+
+// RequestInstallationAvailability records an owner decision about one readiness plan.
+// RequestInstallationAvailability фиксирует решение владельца об одном плане готовности.
+const RequestInstallationAvailability Kind = "REQUEST_INSTALLATION_AVAILABILITY"
+
+// InstallationAvailabilityInput selects an operator offer without accepting deployment data.
+// InstallationAvailabilityInput выбирает предложение оператора без приёма конфигурации служб.
+type InstallationAvailabilityInput struct {
+	PlanSHA256 string
+}
+
+// RequestInstallationBackup accepts one installer offer without changing traffic or admission.
+// RequestInstallationBackup принимает предложение установщика без изменения трафика и допуска.
+const RequestInstallationBackup Kind = "REQUEST_INSTALLATION_BACKUP"
+
+// InstallationBackupInput pins the reviewed target and the optional trial restore.
+// InstallationBackupInput закрепляет проверенную цель и выбор пробного восстановления.
+type InstallationBackupInput struct {
+	Action       string
+	TargetSHA256 string
 }

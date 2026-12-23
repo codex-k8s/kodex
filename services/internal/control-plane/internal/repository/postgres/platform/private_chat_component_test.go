@@ -106,12 +106,25 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 	shared := execute(command.LaunchRun, owner, "shared", nil, command.LaunchRunInput{
 		ProjectRef: project.Ref, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Shared analysis",
 	}).Run
+	other := execute(command.CreateProject, owner, "other-project", nil, command.ProjectInput{Name: "Chat privacy second", Language: "en"}).Project
 	for _, test := range []struct {
-		actor value.Principal
-		want  int64
-	}{{owner, 1}, {member, 2}} {
+		actor    value.Principal
+		want     int64
+		projects int
+	}{{owner, 1, 2}, {member, 2, 1}} {
 		if run, err := service.GetRun(ctx, test.actor, shared.Ref); err != nil || run.Ref != shared.Ref {
 			t.Fatalf("shared workflow unavailable: %v", err)
+		}
+		cards, _, _, err := service.ListProjects(ctx, test.actor, query.Filter{Query: "Chat privacy", Page: query.Page{Size: 10}})
+		if err != nil || len(cards) != test.projects {
+			t.Fatalf("unexpected project coverage: count=%d err=%v", len(cards), err)
+		}
+		counts := make(map[string]int32)
+		for _, card := range cards {
+			counts[card.Ref] = card.ActiveRunCount
+		}
+		if count, ok := counts[other.Ref]; int64(counts[project.Ref]) != test.want || ok != (test.projects == 2) || count != 0 {
+			t.Fatalf("project cards mixed private and shared runs: want=%d got=%d", test.want, counts[project.Ref])
 		}
 		filter := query.Filter{ProjectRef: project.Ref, Page: query.Page{Size: 10}}
 		runs, total, _, err := service.ListRuns(ctx, test.actor, filter)

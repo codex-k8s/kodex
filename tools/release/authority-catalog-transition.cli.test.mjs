@@ -16,7 +16,7 @@ import {fingerprint} from './scoped-release.mjs';
 import {telegramCreateSourceFixture} from './fixtures/telegram-introduction-synthetic.mjs';
 import {planTelegramResourceCreate,telegramResourceCreateStep,telegramResourceCreateHeader} from './telegram-resource-create.mjs';
 import {telegramPolicyTransition,telegramPolicySource,telegramRegistrySource} from './authority-telegram-transition.mjs';
-import {searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
+import {searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition,workChatPolicySource,workChatRegistrySource} from './authority-work-chat-transition.mjs';
 import {renderAuthorityPolicyEnvironment} from './authority-policy-environment.mjs';
 import {catalogPolicyTransition,readCatalogTarget,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {fixture,uid,prepareAdmission} from './fixtures/authority-catalog-synthetic.mjs';
@@ -247,14 +247,19 @@ test('work chat planner reads only its pinned OIDC dependency and rejects a repl
   assert.equal(f.effects.length,0);
 });
 
-const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,providerRouteRegistrationAuthorityTransition,searchServicesAuthorityTransition];
+const catalogTransitionProfiles=[catalogPolicyTransition,telegramPolicyTransition,workChatAuthorityTransition,runtimeInspectionAuthorityTransition,runtimeWebReadAuthorityTransition,providerRouteRegistrationAuthorityTransition,searchServicesAuthorityTransition,routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition];
 for(const authorityTransition of catalogTransitionProfiles)test(`public rotation ${authorityTransition} keeps registry/publisher/Job single across three lost ACKs and allows readers behind isolation`,async t=>{
   const f=cliFixture(t,{authorityTransition}),telegram=authorityTransition===telegramPolicyTransition,workChat=usesImmutableCatalogProjection(authorityTransition),
     introductionFlags=telegram?await prepareTelegramIntroduction(f):[],admission=prepareAdmission(f),args=f.args();args[args.indexOf('--action')+1]='rotate';args.push(...admission.flags,...introductionFlags);
   await rotationMain(args,f.io);
   const plan=JSON.parse(readFileSync(f.output,'utf8')),evidence=join(f.directory,'authority.jsonl');
   f.losses.add('registry');f.losses.add('publisher');f.losses.add('job');
-  const confirmation=authorityTransition===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-AUTHORITY'
+  const confirmation=authorityTransition===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-AUTHORITY'
+      :authorityTransition===availabilityAuthorityTransition?'APPLY-AVAILABILITY-AUTHORITY'
+      :authorityTransition===backupAuthorityTransition?'APPLY-BACKUP-AUTHORITY'
+      :authorityTransition===routeBackupAuthorityTransition?'APPLY-ROUTES-AND-BACKUP-AUTHORITY'
+      :authorityTransition===routeDecisionAuthorityTransition?'APPLY-ROUTE-DECISION-AUTHORITY'
+      :authorityTransition===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-AUTHORITY'
       :authorityTransition===providerRouteRegistrationAuthorityTransition?'APPLY-PROVIDER-ROUTE-REGISTRATION-AUTHORITY'
     :authorityTransition===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-AUTHORITY'
     :authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-AUTHORITY'
@@ -262,7 +267,10 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public rotation
   const apply=['apply','--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',f.output,'--evidence',evidence,'--confirm',confirmation];
   await rotationMain(apply,f.io);
   assert.equal(JSON.parse(f.registry.data['authority-policy.json']).policy_revision,
-    authorityTransition===searchServicesAuthorityTransition?126
+    authorityTransition===availabilityAuthorityTransition?129
+    :[backupAuthorityTransition,routeBackupAuthorityTransition].includes(authorityTransition)?128
+    :[routeDecisionAuthorityTransition,searchAndRouteAuthorityTransition].includes(authorityTransition)?127
+      :authorityTransition===searchServicesAuthorityTransition?126
       :authorityTransition===providerRouteRegistrationAuthorityTransition?125
       :authorityTransition===runtimeWebReadAuthorityTransition?124:authorityTransition===runtimeInspectionAuthorityTransition?123:workChat?121:telegram?107:106);
   assert.equal(f.effects.filter(key=>key.startsWith('configmap/')).length,1);
@@ -285,7 +293,12 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public CP proje
     '--portable-target',f.profilePath,...admission.flags,'--output',output],f.io);
   f.losses.add('projection');f.losses.add('pointer');
   const flags=['--kubeconfig',f.kubeconfig,'--context',f.profile.context,'--plan',output,'--evidence',evidence];
-  const confirmation=authorityTransition===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-PROJECTION'
+  const confirmation=authorityTransition===searchAndRouteAuthorityTransition?'APPLY-SEARCH-AND-ROUTES-PROJECTION'
+      :authorityTransition===availabilityAuthorityTransition?'APPLY-AVAILABILITY-PROJECTION'
+      :authorityTransition===backupAuthorityTransition?'APPLY-BACKUP-PROJECTION'
+      :authorityTransition===routeBackupAuthorityTransition?'APPLY-ROUTES-AND-BACKUP-PROJECTION'
+      :authorityTransition===routeDecisionAuthorityTransition?'APPLY-ROUTE-DECISION-PROJECTION'
+      :authorityTransition===searchServicesAuthorityTransition?'APPLY-SEARCH-SERVICES-PROJECTION'
       :authorityTransition===providerRouteRegistrationAuthorityTransition?'APPLY-PROVIDER-ROUTE-REGISTRATION-PROJECTION'
     :authorityTransition===runtimeWebReadAuthorityTransition?'APPLY-RUNTIME-WEB-READ-PROJECTION'
     :authorityTransition===runtimeInspectionAuthorityTransition?'APPLY-RUNTIME-INSPECTION-PROJECTION'
@@ -301,7 +314,10 @@ for(const authorityTransition of catalogTransitionProfiles)test(`public CP proje
     const plan=JSON.parse(readFileSync(output));
     assert.equal(plan.predecessor.uid,oldProjection.metadata.uid);
     assert.equal(plan.projection.metadata.labels['kodex.dev/policy-projection-issue'],
-      authorityTransition===searchServicesAuthorityTransition?'2519'
+      authorityTransition===searchAndRouteAuthorityTransition?'2532'
+      :[availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition].includes(authorityTransition)?'2531'
+      :authorityTransition===routeDecisionAuthorityTransition?'2530'
+      :authorityTransition===searchServicesAuthorityTransition?'2519'
       :authorityTransition===providerRouteRegistrationAuthorityTransition?'2512'
         :authorityTransition===runtimeWebReadAuthorityTransition?'2514':authorityTransition===runtimeInspectionAuthorityTransition?'2510':workChat?'2487':'2143');
   }
@@ -579,4 +595,14 @@ test('CP projection invalid successful ACK и missing after intent не дают
   await assert.rejects(()=>projectionMain(['resume',...flags],f.io),mode==='invalid-ack'?/CREATE_ACK_INVALID/:/MISSING_AFTER_CREATE_INTENT/);
   assert.equal(f.effects.length,1);assert.equal(f.effects[0].startsWith('configmap/'),true);
  }
+});
+
+test('проверка исходной политики до остановки API отклоняет уже сменившийся реестр',async t=>{
+  const f=cliFixture(t,{authorityTransition:searchAndRouteAuthorityTransition});
+  const args=[...f.args(),'--check-predecessor','true'];
+  await rotationMain(args,f.io);
+  assert.deepEqual(f.effects,[]);
+  f.registry.data['authority-policy.json']=f.desired.raw;
+  await assert.rejects(rotationMain(args,f.io),/POLICY|PROJECTION/);
+  assert.deepEqual(f.effects,[]);
 });

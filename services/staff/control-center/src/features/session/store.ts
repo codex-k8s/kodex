@@ -1,3 +1,8 @@
+import {
+  preferMaintenanceService,
+  prefersMaintenanceService,
+  rememberMaintenanceLink,
+} from "@/shared/api/maintenance-link";
 import { defineStore } from "pinia";
 import { computed, onScopeDispose, ref } from "vue";
 import { clearProviderLifecycleAttempts } from "@/features/providers/lifecycle-attempt";
@@ -79,6 +84,7 @@ import {
 
 export type SessionPhase =
   | "checking"
+  | "maintenance"
   | "authenticated"
   | "unauthenticated"
   | "access-pending"
@@ -155,6 +161,7 @@ export const useSessionStore = defineStore("session", () => {
   const metadata = ref<OwnerSessionMetadata>();
   let timing: BrowserSessionTiming | undefined;
   let metadataRequest: Promise<void> | undefined;
+  const renewedElsewhere = ref(false);
   const connectionIdentity = computed(() =>
     phase.value === "authenticated" && metadata.value
       ? browserSessionIdentity(metadata.value)
@@ -169,6 +176,9 @@ export const useSessionStore = defineStore("session", () => {
     expiresAt: number;
   }>();
   let generation = 0;
+  // Метаданные могут обновить только проверенную пару bootstrap и сессии.
+  // Во время сбоя сообщение соседней вкладки не открывает пустую оболочку.
+  let bootstrapGeneration: number | undefined;
   const loginFailed = ref(false);
   let loginRedirectRequest: Promise<void> | undefined;
   let loginCompletionRequest: Promise<LoginCompletion> | undefined;
@@ -178,6 +188,7 @@ export const useSessionStore = defineStore("session", () => {
   let renewalController: AbortController | undefined;
   let renewalRetryTimer: number | undefined;
   let renewalFailures = 0;
+  let retrySessionAt = 0;
   let loggingOut = false;
   const tabId = crypto.randomUUID();
   const renewalChannel =
@@ -196,7 +207,7 @@ export const useSessionStore = defineStore("session", () => {
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
-    if (phase.value !== "authenticated" && phase.value !== "error") return;
+    if (!canObserveSession()) return;
     if (
       timing &&
       timing.renewAt <= Date.now() &&
@@ -232,6 +243,7 @@ export const useSessionStore = defineStore("session", () => {
   function acceptMetadata(
     value: OwnerSessionMetadata,
     elapsedMs: number,
+    observed = false,
   ): void {
     const next = browserSessionTiming(value, Date.now(), elapsedMs);
     if (
@@ -239,6 +251,12 @@ export const useSessionStore = defineStore("session", () => {
       value.version < metadata.value.version
     )
       throw new Error("Browser session metadata moved backwards");
+    if (
+      !metadata.value ||
+      browserSessionIdentity(metadata.value) !== browserSessionIdentity(value)
+    )
+      renewedElsewhere.value =
+        observed && metadata.value?.generation === value.generation;
     metadata.value = value;
     timing = next;
     revision.value = value.sessionRevision;
@@ -277,6 +295,7 @@ export const useSessionStore = defineStore("session", () => {
   function canObserveSession(): boolean {
     return (
       !loggingOut &&
+      bootstrapGeneration === generation &&
       (phase.value === "authenticated" || phase.value === "error")
     );
   }
@@ -293,7 +312,7 @@ export const useSessionStore = defineStore("session", () => {
     if (!canObserveSession()) return;
     if (metadataRequest) return await metadataRequest;
     if (renewalRequest) await renewalRequest;
-    if (!canObserveSession()) return;
+    if (!canObserveSession() || retrySessionAt > Date.now()) return;
     const existing = currentMetadataRequest();
     if (existing) return await existing;
     const current = generation;
@@ -304,12 +323,12 @@ export const useSessionStore = defineStore("session", () => {
           getOwnerSession({ signal: requestSignal() }),
         );
         if (!isCurrentSession(current)) return;
-        acceptMetadata(response.data, performance.now() - started);
+        acceptMetadata(response.data, performance.now() - started, true);
         phase.value = "authenticated";
         renewalFailures = 0;
         startRenewal();
       } catch (error) {
-        if (isCurrentSession(current)) handleRenewalFailure(error);
+        if (isCurrentSession(current)) handleRenewalFailure(error, "metadata");
       }
     })();
     metadataRequest = pending;
@@ -320,7 +339,10 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
-  function handleRenewalFailure(error: unknown): void {
+  function handleRenewalFailure(
+    error: unknown,
+    operation: "metadata" | "renewal",
+  ): void {
     const normalized = asProblem(error);
     if (normalized.code === ingressProxyRecoveryCode) {
       problem.value = normalized;
@@ -335,18 +357,39 @@ export const useSessionStore = defineStore("session", () => {
       return;
     }
     const delay = sessionRenewalRetryDelaysMs[renewalFailures];
+    const minimum =
+      normalized.status === 429
+        ? (normalized.retryAfterSeconds ?? 1) * 1000
+        : 0;
+    const retryDelay =
+      Math.max(delay ?? 0, minimum) + Math.floor(Math.random() * 250);
+    if (normalized.retryable && minimum > 0) {
+      // Пауза PUT общая для вкладок. Записываем только срок следующей попытки
+      // под своим lease, без сообщения об успешном продлении и смены версии.
+      retrySessionAt = Date.now() + retryDelay;
+      if (operation === "renewal") renewalCoordinator.complete(retryDelay);
+    }
     if (normalized.retryable && delay !== undefined) {
       renewalFailures += 1;
       const boundedDelay = Math.min(
-        delay + Math.floor(Math.random() * 250),
+        retryDelay,
         Math.max(0, timing.deadline - Date.now()),
       );
       if (renewalRetryTimer !== undefined)
         window.clearTimeout(renewalRetryTimer);
-      renewalRetryTimer = window.setTimeout(() => {
+      const current = generation;
+      const timer = window.setTimeout(() => {
+        if (timer !== renewalRetryTimer || !isCurrentSession(current)) return;
         renewalRetryTimer = undefined;
-        void renew();
+        if (!timing || timing.deadline <= Date.now()) {
+          setUnauthenticated();
+          return;
+        }
+        // Ошибка фонового чтения не должна инициировать досрочное продление.
+        if (operation === "metadata") void refreshMetadata();
+        else void renew();
       }, boundedDelay);
+      renewalRetryTimer = timer;
     } else {
       problem.value = normalized;
       phase.value = normalized.kind === "forbidden" ? "forbidden" : "error";
@@ -362,6 +405,7 @@ export const useSessionStore = defineStore("session", () => {
     timing = undefined;
     window.sessionStorage.removeItem(authorizationStateKey);
     recordLoginReturnPath(window.sessionStorage);
+    rememberMaintenanceLink();
     window.sessionStorage.removeItem(sessionRevisionKey);
     window.sessionStorage.removeItem(environmentDraftReauthKey);
     window.sessionStorage.removeItem(
@@ -385,11 +429,32 @@ export const useSessionStore = defineStore("session", () => {
     phase.value = "unauthenticated";
   }
 
-  async function probe(): Promise<void> {
+  async function probe(mode?: "maintenance" | "resume-service"): Promise<void> {
+    // До ответа защищённого маршрута доступна только проверка соединения.
+    // Возврат в основное приложение требует штатной пары bootstrap и session.
+    if (
+      mode === "resume-service" &&
+      phase.value === "checking" &&
+      prefersMaintenanceService()
+    ) {
+      phase.value = "maintenance";
+      return;
+    }
+    // Во время изоляции шлюза панель остаётся видимой. До проверки обеих
+    // частей сеанса переход в приложение по-прежнему закрыт.
+    const background = mode === "maintenance";
+    if (
+      background &&
+      ((phase.value !== "error" && phase.value !== "maintenance") ||
+        loginFailed.value)
+    )
+      return;
     const current = ++generation;
     loginFailed.value = false;
-    phase.value = "checking";
-    problem.value = undefined;
+    if (!background) {
+      phase.value = "checking";
+      problem.value = undefined;
+    }
     for (let attempt = 0; ; attempt += 1) {
       try {
         const started = performance.now();
@@ -409,7 +474,10 @@ export const useSessionStore = defineStore("session", () => {
           sessionRevisionKey,
           String(serverRevision),
         );
+        preferMaintenanceService();
         authenticatedBootstrap.value = response.data;
+        bootstrapGeneration = current;
+        problem.value = undefined;
         phase.value = "authenticated";
         startRenewal();
         resetUnauthorizedNotification();
@@ -418,7 +486,7 @@ export const useSessionStore = defineStore("session", () => {
         if (current !== generation) return;
         const normalized = asProblem(error);
         const retryDelay = sessionRetryDelay(normalized, attempt);
-        if (retryDelay !== undefined) {
+        if (!background && retryDelay !== undefined) {
           await new Promise<void>((resolve) =>
             globalThis.setTimeout(resolve, retryDelay),
           );
@@ -725,6 +793,7 @@ export const useSessionStore = defineStore("session", () => {
       renewalBus.observeRevision(parsedRevision);
       window.sessionStorage.setItem(sessionRevisionKey, String(parsedRevision));
       authenticatedBootstrap.value = bootstrap.data;
+      bootstrapGeneration = current;
       phase.value = "authenticated";
       startRenewal();
       resetUnauthorizedNotification();
@@ -888,6 +957,9 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   async function renew(): Promise<void> {
+    // Повторная попытка уже запланирована. Даже вход в Web Locks может
+    // заменить этот таймер более ранним при конкуренции нескольких вкладок.
+    if (retrySessionAt > Date.now() && renewalRetryTimer !== undefined) return;
     if (coordinatedRenewalRequest) return await coordinatedRenewalRequest;
     const current = generation;
     const pending = renewalCoordinator
@@ -917,11 +989,16 @@ export const useSessionStore = defineStore("session", () => {
       setUnauthenticated();
       return;
     }
+    if (retrySessionAt > Date.now()) {
+      if (renewalRetryTimer === undefined)
+        scheduleRenewal(retrySessionAt - Date.now());
+      return;
+    }
     if (metadata.value.renewalMode === "REAUTHENTICATION") {
       scheduleRenewal(timing.deadline - Date.now());
       return;
     }
-    if (timing.renewAt > Date.now() && renewalFailures === 0) {
+    if (timing.renewAt > Date.now()) {
       scheduleRenewal(timing.renewAt - Date.now());
       return;
     }
@@ -968,7 +1045,7 @@ export const useSessionStore = defineStore("session", () => {
         scheduleRenewal(Math.max(0, nextRenewalAt - Date.now()));
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (isCurrentSession(current)) handleRenewalFailure(error);
+        if (isCurrentSession(current)) handleRenewalFailure(error, "renewal");
       } finally {
         renewalCoordinator.release();
       }
@@ -1012,6 +1089,7 @@ export const useSessionStore = defineStore("session", () => {
 
   function cancelRenewal(): Promise<void> | undefined {
     renewalFailures = 0;
+    retrySessionAt = 0;
     if (renewalTimer !== undefined) {
       window.clearTimeout(renewalTimer);
       renewalTimer = undefined;
@@ -1033,6 +1111,7 @@ export const useSessionStore = defineStore("session", () => {
     loginFailed,
     canLogout,
     connectionIdentity,
+    renewedElsewhere,
     refreshMetadata,
     probe,
     beginLogin,

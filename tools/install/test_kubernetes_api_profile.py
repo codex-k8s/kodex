@@ -75,6 +75,15 @@ class APIEndpointProfile(unittest.TestCase):
             wrong = copy.deepcopy(desired);wrong[-1]['spec']['podSelector'] = {}
             with self.assertRaisesRegex(Rejected, 'EXACT_BOOTSTRAP_PROFILE_DELTA_REQUIRED'):
                 registry.verify_workload_resume(state, wrong, previous, repair_api_endpoints=True)
+            name = profile.REPAIR[0]
+            state.current[name] = copy.deepcopy(registry.one(desired, 'NetworkPolicy', name))
+            self.assertEqual(registry.verify_workload_resume(state, desired, previous, repair_api_endpoints=True)['deployments'], 1)
+            state.current[name]['spec']['egress'][-1]['ports'][0]['port'] = 8443
+            with self.assertRaisesRegex(Rejected, 'LIVE_SECURITY_SPEC_DRIFT'):
+                registry.verify_workload_resume(state, desired, previous, repair_api_endpoints=True)
+            state.current.pop(name)
+            with self.assertRaisesRegex(Rejected, 'EXISTING_API_POLICY_REQUIRED'):
+                registry.verify_workload_resume(state, desired, previous, repair_api_endpoints=True)
             state.published_state['snapshot_count'] = 2
             with self.assertRaisesRegex(Rejected, 'EXACT_PUBLISHED_INITIAL_AUTHORITY_REQUIRED'):
                 registry.verify_workload_resume(state, desired, previous, repair_api_endpoints=True)

@@ -142,9 +142,16 @@ func captureRuntimeFileCatalog(ctx context.Context, tx pgx.Tx, current scope, sn
 	if string(skillFiles) == "null" {
 		skillFiles = []byte("[]")
 	}
-	if _, err := tx.Exec(ctx, queryRuntimeFilesCaptureEntries, pgx.StrictNamedArgs{
-		"catalog_id": catalogID, "inputs": inputs, "skills": skillFiles,
-	}); err != nil {
+	// Один план для всего набора, включая вложенные запросы видимости.
+	// Условия доступа и результат сканирования проверяются для каждого файла.
+	// Порядок соединений выбирает PostgreSQL с учётом истории запусков.
+	err = withWorkflowEvidenceGenericPlan(ctx, tx, func() error {
+		_, err := tx.Exec(ctx, queryRuntimeFilesCaptureEntries, pgx.StrictNamedArgs{
+			"catalog_id": catalogID, "inputs": inputs, "skills": skillFiles,
+		})
+		return err
+	})
+	if err != nil {
 		return errors.Join(errs.ErrUnavailable, err)
 	}
 	rows, err := tx.Query(ctx, queryRuntimeFilesCaptureDigests, pgx.StrictNamedArgs{"catalog_id": catalogID})

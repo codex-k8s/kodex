@@ -42,11 +42,14 @@ func TestSetMaintenanceModeRejectsIncompleteCommand(t *testing.T) {
 // TestMaintenancePublicProjection сохраняет необязательные числа, включая подтверждённый ноль, при преобразовании ответа шлюзом.
 func TestMaintenancePublicProjection(t *testing.T) {
 	changedAt := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
+	zero := int32(0)
+	channel, proof := "PROBE_REQUIRED", strings.Repeat("a", 64)
 	active, queued := int64(0), int64(3)
 	for _, state := range []*cp.MaintenanceState{
 		nil,
 		{Version: 1, ChangedAt: timestamppb.New(changedAt)},
-		{Enabled: true, Version: 2, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
+		{Version: 1, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
+		{Enabled: true, Version: 2, Services: []*cp.MaintenanceServiceObservation{{Service: "control-plane", Status: "UNSTABLE", Available: &zero}, {Service: "egress-gateway", Status: "UNAVAILABLE"}}, ChannelState: &channel, ChannelFingerprint: &proof, ChangedAt: timestamppb.New(changedAt), ActiveRuns: &active, QueuedRuns: &queued},
 	} {
 		recorder := httptest.NewRecorder()
 		writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{
@@ -78,11 +81,79 @@ func TestMaintenancePublicProjection(t *testing.T) {
 		if view == nil || view.Enabled != state.Enabled || view.Version != state.Version || !view.ChangedAt.Equal(changedAt) {
 			t.Fatal("maintenance mode and version were not preserved")
 		}
-		if state.Enabled && (view.ActiveRuns == nil || *view.ActiveRuns != active || view.QueuedRuns == nil || *view.QueuedRuns != queued) {
+		if len(state.Services) > 0 && (view.Services == nil || len(*view.Services) != 2 || (*view.Services)[0].Available == nil || *(*view.Services)[0].Available != 0 || (*view.Services)[1].Available != nil) {
+			t.Fatal("zero and unobserved availability must be distinct")
+		}
+		if state.ChannelState == nil && (view.ChannelState != nil || view.ChannelFingerprint != nil) || state.ChannelState != nil && (view.ChannelState == nil || string(*view.ChannelState) != channel || view.ChannelFingerprint == nil || *view.ChannelFingerprint != proof) {
+			t.Fatal("maintenance check binding changed")
+		}
+		if state.ActiveRuns != nil && (view.ActiveRuns == nil || *view.ActiveRuns != active || view.QueuedRuns == nil || *view.QueuedRuns != queued) {
 			t.Fatal("authoritative run counts were lost")
 		}
-		if !state.Enabled && (view.ActiveRuns != nil || view.QueuedRuns != nil) {
-			t.Fatal("open admission has no queue count projection")
+		if state.ActiveRuns == nil && (view.ActiveRuns != nil || view.QueuedRuns != nil) {
+			t.Fatal("absent queue counts must not be reported as zero")
 		}
+	}
+}
+
+// TestBackupBoundary rejects attempts to specify executable options and verifies archive metadata on readback.
+// TestBackupBoundary отклоняет параметры запуска и проверяет сведения об архиве при повторном чтении.
+func TestBackupBoundary(t *testing.T) {
+	server := &Server{}
+	digest := strings.Repeat("a", 64)
+	for _, body := range []string{
+		`{"action":"RESTORE","targetSha256":"` + digest + `"}`,
+		`{"action":"CREATE","targetSha256":"` + digest + `","path":"local"}`,
+		`{"action":"CREATE_AND_TEST","targetSha256":"invalid"}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/administration/backups", strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+		server.RequestInstallationBackup(recorder, request, generated.RequestInstallationBackupParams{IfMatch: `"2"`, IdempotencyKey: "backup-request"})
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("invalid backup request returned %d", recorder.Code)
+		}
+	}
+	size := int64(2147483648)
+	action := "TEST_LATEST"
+	now := timestamppb.Now()
+	backup := &cp.InstallationBackupStatus{Version: 8, RehearsalUntil: now, Step: "SUCCEEDED", Action: &action, ArchiveBytes: &size, ArchiveSha256: &digest, TargetSha256: digest, OfferedUntil: now, UpdatedAt: now}
+	recorder := httptest.NewRecorder()
+	writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{Maintenance: &cp.MaintenanceState{Version: 1, ChangedAt: now, Backup: backup}}}, nil, "state", "")
+	var state generated.AdministrationState
+	if err := json.Unmarshal(recorder.Body.Bytes(), &state); err != nil || state.Maintenance == nil || state.Maintenance.Backup == nil {
+		t.Fatalf("missing backup readback: %v", err)
+	}
+	result := state.Maintenance.Backup
+	if result.ArchiveBytes == nil || *result.ArchiveBytes != size || result.ArchiveSha256 == nil || *result.ArchiveSha256 != digest || result.Action == nil || string(*result.Action) != action || result.Version != 8 || result.RehearsalUntil == nil {
+		t.Fatal("archive metadata changed")
+	}
+}
+
+// TestAvailabilityBoundary excludes raw patch options and preserves the zero interval for owner confirmation.
+// TestAvailabilityBoundary исключает прямые параметры изменения и сохраняет нулевой интервал для подтверждения.
+func TestAvailabilityBoundary(t *testing.T) {
+	server := &Server{}
+	digest := strings.Repeat("a", 64)
+	for _, body := range []string{
+		`{"planSha256":"` + digest + `","patch":{}}`,
+		`{"planSha256":"` + digest + `","service":"control-plane"}`,
+		`{"planSha256":"` + strings.Repeat("x", 64) + `"}`,
+		`{}`,
+	} {
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/administration/availability", strings.NewReader(body))
+		recorder := httptest.NewRecorder()
+		server.RequestInstallationAvailability(recorder, request, generated.RequestInstallationAvailabilityParams{IfMatch: `"2"`, IdempotencyKey: "availability-request"})
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("invalid availability request returned %d", recorder.Code)
+		}
+	}
+	before := int32(0)
+	now := timestamppb.Now()
+	plan := &cp.InstallationAvailabilityStatus{Version: 1, PlanSha256: digest, Step: "READY", OfferedUntil: now, UpdatedAt: now, Changes: []*cp.AvailabilityChange{{Service: "control-plane", BeforeSeconds: &before, AfterSeconds: 10, Status: "PENDING"}}}
+	recorder := httptest.NewRecorder()
+	writeReadRPCResult(recorder, &cp.GetAdministrationResponse{State: &cp.AdministrationState{Maintenance: &cp.MaintenanceState{Version: 1, ChangedAt: now, Availability: plan}}}, nil, "state", "")
+	var state generated.AdministrationState
+	if err := json.Unmarshal(recorder.Body.Bytes(), &state); err != nil || state.Maintenance == nil || state.Maintenance.Availability == nil || len(state.Maintenance.Availability.Changes) != 1 || !strings.Contains(recorder.Body.String(), `"beforeSeconds":0`) {
+		t.Fatalf("missing readiness plan or zero interval: %v", err)
 	}
 }

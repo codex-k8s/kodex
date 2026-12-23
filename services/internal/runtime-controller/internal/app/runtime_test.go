@@ -751,3 +751,30 @@ func TestStandaloneTurnLimit(t *testing.T) {
 		}
 	}
 }
+
+// TestImagePreparationPolling checks the strict lease boundary and separates a new task
+// from renewal so repeated offers cannot permanently suppress the idle delay.
+// TestImagePreparationPolling проверяет строгую границу аренды и отличает смену задачи
+// от продления, чтобы повторные предложения не отключали задержку простоя навсегда.
+func TestImagePreparationPolling(t *testing.T) {
+	now := time.Unix(100, 0)
+	first := &runtimeImagePreparationOffer{
+		work:      runtimecontract.RuntimeImagePreparationWork{TaskRef: "task-1", DeadlineUnix: 130},
+		expiresAt: now.Add(15 * time.Second), fence: "initial",
+	}
+	renewed := *first
+	renewed.fence, renewed.expiresAt = "renewed", now.Add(20*time.Second)
+	next := renewed
+	next.work.TaskRef = "task-2"
+	expired := next
+	expired.work.DeadlineUnix = now.Unix()
+	var idle *runtimeImagePreparationOffer
+	if idle.reportable(now) || idle.newTaskAfter(first, now) || expired.reportable(now) ||
+		first.reportable(first.expiresAt) || first.newTaskAfter(nil, first.expiresAt) {
+		t.Fatal("an expired or missing offer must not take priority")
+	}
+	if !first.newTaskAfter(nil, now) || !next.newTaskAfter(first, now) || !renewed.reportable(first.expiresAt) ||
+		renewed.newTaskAfter(first, now) || first.newTaskAfter(first, now) {
+		t.Fatal("only a fresh physical preparation should reset polling")
+	}
+}

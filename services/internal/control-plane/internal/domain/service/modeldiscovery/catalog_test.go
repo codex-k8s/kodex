@@ -184,3 +184,38 @@ func TestCatalogBoundsRejectBeforePaging(t *testing.T) {
 		t.Fatal("malformed cursor accepted")
 	}
 }
+
+// TestPickerScopes verifies provider pagination, scoped cursors and exact offer selection on the shipped snapshot.
+// TestPickerScopes проверяет страницы провайдеров, привязку курсоров и точный выбор предложения на снимке поставки.
+func TestPickerScopes(t *testing.T) {
+	f := query.ModelDiscoveryFilter{SearchScope: "PROVIDER"}
+	first, err := SearchFiltered("", "", 2, f, nil)
+	if err != nil || len(first.Items) != 2 || first.NextPageToken == "" || first.Total < 100 {
+		t.Fatal("missing providers", err)
+	}
+	second, err := SearchFiltered("", first.NextPageToken, 2, f, nil)
+	if err != nil || len(second.Items) != 2 || second.Total != first.Total {
+		t.Fatal("invalid provider page", err)
+	}
+	seen := map[string]bool{}
+	for _, r := range append(first.Items, second.Items...) {
+		if seen[r.ProviderID] {
+			t.Fatal("duplicate provider")
+		}
+		seen[r.ProviderID] = true
+	}
+	r := first.Items[0]
+	f.SearchScope = "MODEL"
+	if _, err = SearchFiltered("", first.NextPageToken, 2, f, nil); err != ErrQuery {
+		t.Fatal("provider cursor reused for models")
+	}
+	f.ModelID = r.ModelID
+	if _, err = SearchFiltered("", "", 2, f, nil); err != ErrQuery {
+		t.Fatal("missing provider accepted")
+	}
+	f.ProviderID = r.ProviderID
+	model, err := SearchFiltered(r.Name, "", 2, f, nil)
+	if err != nil || model.Total != 1 || model.Items[0].ModelID != r.ModelID || model.Items[0].ProviderID != r.ProviderID {
+		t.Fatal("missing exact offer", err)
+	}
+}

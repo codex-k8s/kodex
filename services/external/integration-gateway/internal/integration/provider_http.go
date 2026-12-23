@@ -281,6 +281,9 @@ func (adapter *Adapter) callProviderResponse(ctx context.Context, call providerC
 			}
 			return &providerResponse{Body: responseBody, Header: response.Header.Clone(), StatusCode: response.StatusCode}, nil
 		}
+		if response.StatusCode == http.StatusUnprocessableEntity && isCrawlRead(call.Capability) {
+			return nil, crawlReadFailure(call, responseBody)
+		}
 		if mutation && response.StatusCode >= http.StatusInternalServerError {
 			return nil, &UnknownOutcomeError{stage: "provider_status"}
 		}

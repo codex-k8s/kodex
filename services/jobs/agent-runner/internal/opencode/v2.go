@@ -124,6 +124,11 @@ type Input struct {
 	// WorkDelivery binds an owner-claimed user message to its record at model transport.
 	// WorkDelivery связывает принятое платформой сообщение с записью владельца на границе модели.
 	WorkDelivery bool
+	// WorkManifest marks a runner-generated delivery manifest suffix. Free-form user text
+	// cannot declare its own attachment paths to the current runtime projection.
+	// WorkManifest отмечает добавленный исполнителем манифест. Обычный текст сообщения
+	// не может объявить свои пути вложений для сводки текущего хода.
+	WorkManifest bool
 }
 
 // nativeFile is the exact URI-based prompt input accepted by the pinned v2 API.
@@ -176,6 +181,14 @@ func encodeNativePrompt(input Input) (nativePrompt, error) {
 			return nativePrompt{}, ErrProtocol
 		}
 		prompt.Metadata["kodexWorkDelivery"] = "1"
+		if input.WorkManifest {
+			index := strings.LastIndex(input.Text, "\n\n")
+			if index < 0 || !json.Valid([]byte(input.Text[index+2:])) {
+				return nativePrompt{}, ErrProtocol
+			}
+			digest := sha256.Sum256([]byte(input.Text[index+2:]))
+			prompt.Metadata["kodexWorkManifest"] = hex.EncodeToString(digest[:])
+		}
 	}
 	prompt.Resume = input.Resume
 	return prompt, nil

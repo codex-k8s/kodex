@@ -39,8 +39,10 @@ import (
 // issuerUID и issuerGID закрепляют ожидаемые peer credentials локального издателя полномочий, передаваемые всем внутренним клиентам; числовые проверки socket identity не выдают browser user прикладное разрешение.
 const issuerUID, issuerGID = 29001, 29000
 
-// Run loads configuration, constructs telemetry, identity/session/RPC/NATS dependencies and checks the local infrastructure barrier before starting public/technical HTTP and readiness/refresh workers. On the normal worker-stop path it drains requests, cancels serving contexts and closes resources in the declared order; startup errors return at their existing cleanup points.
-// Run загружает конфигурацию, создаёт telemetry, identity, session, RPC и NATS dependencies и проверяет local infrastructure barrier до запуска public и technical HTTP и readiness и refresh workers. При штатном выходе workers завершаются запросы, отменяются serving contexts и ресурсы закрываются в объявленном порядке; startup errors возвращаются в прежних точках cleanup.
+// Run builds the gateway and opens both listeners before starting workers. Startup failures release constructed clients.
+// Once serving, only a confirmed join of HTTP handlers, hijacked sockets and workers allows shared clients to close.
+// Run собирает шлюз и открывает оба порта до запуска рабочих циклов. При ошибке запуска созданные клиенты закрываются.
+// После запуска закрывать общие клиенты можно только после выхода HTTP-обработчиков, владельцев сокетов и рабочих циклов.
 func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultErr error) {
 	config, err := loadConfig()
 	if err != nil {
@@ -73,7 +75,13 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
-	defer func() { resultErr = errors.Join(resultErr, control.Close()) }()
+	dependenciesJoined := true
+	closeClient := func(close func() error) {
+		if dependenciesJoined {
+			resultErr = errors.Join(resultErr, close())
+		}
+	}
+	defer closeClient(control.Close)
 	speech, err := sttclient.Dial(startup, sttclient.Config{
 		RPCProfile: config.RPCProfile,
 		Target:     config.STTTarget, TLSServerName: config.STTTLSServerName, CAFile: config.STTCAFile,
@@ -83,7 +91,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
-	defer func() { resultErr = errors.Join(resultErr, speech.Close()) }()
+	defer closeClient(speech.Close)
 	secrets, err := secretbrokerclient.Dial(startup, secretbrokerclient.Config{
 		RPCProfile: config.RPCProfile,
 		Target:     config.SecretBrokerTarget, TLSServerName: config.SecretBrokerTLSServerName, CAFile: config.SecretBrokerCAFile,
@@ -94,12 +102,16 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
-	defer func() { resultErr = errors.Join(resultErr, secrets.Close()) }()
+	defer closeClient(secrets.Close)
 	bus, err := connectNATSStartup(startup, config, logger, connectNATS)
 	if err != nil {
 		return err
 	}
-	defer bus.Close()
+	defer func() {
+		if dependenciesJoined {
+			bus.Close()
+		}
+	}()
 	revocations, err := sessionrevocation.New(startup, bus, config.NATSReplicas, config.RPCTimeout)
 	if err != nil {
 		return err
@@ -162,6 +174,9 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	if err != nil {
 		return err
 	}
+	if err := internalobservability.RegisterWebSockets(metrics.Register, realtime.OpenConnections); err != nil {
+		return err
+	}
 	if err := errors.Join(
 		realtime.Check(startup),
 		revocations.Check(startup),
@@ -190,18 +205,37 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 	readiness := serviceruntime.NewReadiness()
 	requests, cancelRequests := servingContext(lifecycle)
 	defer cancelRequests()
-	public := &http.Server{Addr: config.HTTPListen, Handler: secureHeaders(telemetry.HTTPMiddleware(internalobservability.Route, businessMetrics.ObserveHTTP, api.Handler())), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}, BaseContext: func(net.Listener) context.Context { return requests }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: config.RequestTimeout, WriteTimeout: 0, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	certificate, err := tls.LoadX509KeyPair(config.TLSCertificateFile, config.TLSPrivateKeyFile)
+	if err != nil {
+		return err
+	}
+	handlers := &publicHandlers{next: telemetry.HTTPMiddleware(internalobservability.Route, businessMetrics.ObserveHTTP, api.Handler())}
+	public := &http.Server{Addr: config.HTTPListen, Handler: secureHeaders(handlers), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}, BaseContext: func(net.Listener) context.Context { return requests }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: config.RequestTimeout, WriteTimeout: 0, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	technicalMux := httpserver.ProbeMux(readiness.Ready)
 	technicalMux.Handle("/metrics", metrics.PrometheusHandler())
 	technical := &http.Server{Addr: config.TechnicalListen, Handler: technicalMux, BaseContext: func(net.Listener) context.Context { return lifecycle }, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	var listen net.ListenConfig
+	publicListener, err := listen.Listen(startup, "tcp", public.Addr)
+	if err != nil {
+		return err
+	}
+	technicalListener, err := listen.Listen(startup, "tcp", technical.Addr)
+	if err != nil {
+		return errors.Join(err, publicListener.Close())
+	}
 	readiness.Set(false, "dependencies_starting")
-	workers := serviceruntime.StartWorkers(lifecycle, httpWorker(public, true, config), httpWorker(technical, false, config), readinessWorker(realtime, revocations, browserState, oidc, readiness, metrics, logger, config), oidcRefreshWorker(oidc, logger, config))
-	err = workers.Wait(context.WithoutCancel(lifecycle))
-	// HTTP-запросы уже завершены либо принудительно закрыты по бюджету.
-	// Отмена закрывает также контексты hijacked WebSocket до закрытия клиентов.
+	dependenciesJoined = false
+	dependenciesJoined, err = runGatewayWorkers(lifecycle, shutdownBase, config.ShutdownTimeout, handlers, security.StopAdmission, realtime,
+		httpWorker(public, publicListener), httpDrainWorker(public, config.ShutdownTimeout),
+		httpWorker(technical, technicalListener), httpDrainWorker(technical, config.ShutdownTimeout),
+		readinessWorker(realtime, revocations, browserState, oidc, readiness, metrics, logger, config),
+		oidcRefreshWorker(oidc, logger, config),
+	)
 	cancelRequests()
-	security.StopAdmission()
-	shutdownErr := serviceruntime.RunShutdown(shutdownBase, serviceruntime.ShutdownOperation{Name: "public HTTP server", Timeout: config.ShutdownTimeout, Run: public.Shutdown}, serviceruntime.ShutdownOperation{Name: "technical HTTP server", Timeout: config.ShutdownTimeout, Run: technical.Shutdown}, serviceruntime.ShutdownOperation{Name: "gateway workers", Timeout: config.ShutdownTimeout, Run: workers.Wait}, serviceruntime.ShutdownOperation{Name: "tracing", Timeout: config.ShutdownTimeout, Run: telemetry.ShutdownTracing}, serviceruntime.ShutdownOperation{Name: "error reporting", Timeout: config.ShutdownTimeout, Run: telemetry.FlushSentry})
+	shutdownErr := serviceruntime.RunShutdown(shutdownBase,
+		serviceruntime.ShutdownOperation{Name: "tracing", Timeout: config.ShutdownTimeout, Run: telemetry.ShutdownTracing},
+		serviceruntime.ShutdownOperation{Name: "error reporting", Timeout: config.ShutdownTimeout, Run: telemetry.FlushSentry},
+	)
 	return errors.Join(err, shutdownErr)
 }
 
@@ -247,35 +281,6 @@ func connectNATS(config Config, logger *slog.Logger) (*nats.Conn, error) {
 		return nil, natsStartupFailure(natsStageVerify, err)
 	}
 	return connection, nil
-}
-
-// httpWorker runs the supplied HTTP or TLS server, treats ErrServerClosed as normal and on cancellation performs bounded drain with forced Close on failure before joining Serve. It leaves hijacked-connection cancellation to the process-owned serving context.
-// httpWorker запускает переданный HTTP либо TLS server, считает ErrServerClosed штатным и при отмене выполняет ограниченный drain с принудительным Close при отказе до join Serve. Отмена hijacked connections остаётся у принадлежащего процессу serving context.
-func httpWorker(server *http.Server, tlsEnabled bool, config Config) serviceruntime.Worker {
-	return func(ctx context.Context) error {
-		done := make(chan error, 1)
-		go func() {
-			if tlsEnabled {
-				done <- server.ListenAndServeTLS(config.TLSCertificateFile, config.TLSPrivateKeyFile)
-			} else {
-				done <- server.ListenAndServe()
-			}
-		}()
-		select {
-		case err := <-done:
-			if errors.Is(err, http.ErrServerClosed) {
-				return nil
-			}
-			return err
-		case <-ctx.Done():
-			err := shutdownHTTPServer(ctx, server, config.ShutdownTimeout)
-			serveErr := <-done
-			if !errors.Is(serveErr, http.ErrServerClosed) {
-				err = errors.Join(err, serveErr)
-			}
-			return err
-		}
-	}
 }
 
 // readinessWorker checks realtime, revocation and browser-state dependencies

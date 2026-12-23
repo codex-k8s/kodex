@@ -121,3 +121,28 @@ func stringSet(values []string) map[string]struct{} {
 	}
 	return result
 }
+
+// TestInstallationProgressMessages covers audit messages assembled by the installation workers
+// from the operation step. A literal scan of control-plane sources cannot find these identifiers.
+// TestInstallationProgressMessages проверяет сообщения аудита, которые исполнитель установки
+// формирует из текущего шага. Поиск строк в исходниках Control Plane эти ключи не обнаружит.
+func TestInstallationProgressMessages(t *testing.T) {
+	t.Parallel()
+	texts, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for prefix, steps := range map[string][]string{
+		"INSTALLATION_BACKUP_":       {"REQUESTED", "CREATING", "VERIFYING", "TESTING", "SUCCEEDED", "FAILED", "UNCONFIRMED"},
+		"INSTALLATION_AVAILABILITY_": {"REQUESTED", "APPLYING", "SUCCEEDED", "FAILED"},
+	} {
+		for _, step := range steps {
+			id := prefix + step
+			for _, locale := range []string{"ru", "en"} {
+				if text := texts.Localize(locale, id, nil); text == id || strings.TrimSpace(text) == "" {
+					t.Errorf("missing installation progress message %s in %s", id, locale)
+				}
+			}
+		}
+	}
+}

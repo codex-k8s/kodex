@@ -16,6 +16,9 @@ spec:
         - {name: internal-rpc-authority-resolver-key, mountPath: /var/run/secrets/kodex/internal-rpc-authority/proof-signer, readOnly: true}
         - {name: internal-rpc-authority-resolver-trust, mountPath: /var/run/config/kodex/internal-rpc-authority/authority-proof-trust, readOnly: true}
       - name: internal-rpc-authority-verifier
+        lifecycle:
+          preStop:
+            sleep: {seconds: 40}
         env:
         - name: DEPLOYMENT_ENVIRONMENT
         - name: OTEL_EXPORTER_OTLP_ENDPOINT

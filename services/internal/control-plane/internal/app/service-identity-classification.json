@@ -548,6 +548,16 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.maintenance.availability",
+      "source_binding_sha256": "87ce84849732daef173a7baaf56026e75509330694bc5fd7ad9cb7c85053d1e8",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.maintenance.backup",
+      "source_binding_sha256": "d71b136b9e4d5103481f714ff2d633c015189246e787a24717771aafcd27cfaf",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.maintenance.set",
       "actor_mode": "USER_CREDENTIAL_REQUIRED",
       "source_binding_sha256": "bcfcf583687687728f90f32c65a44608e3851e3c5b147c5b22d5635c36f83d52"
@@ -798,8 +808,18 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.provider-route-registrations.approve",
+      "source_binding_sha256": "b97d452247b12504f236bc74c999810876ccd5834b63a68cd11882d239e3853e",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.provider-route-registrations.cancel",
       "source_binding_sha256": "878e2cd06bd99c90246cecc472fa07b76a10e794df841eea96378e00fba58769",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.provider-route-registrations.decline",
+      "source_binding_sha256": "eefc886c2a561e9ee025dfba90ae14ba35985992f7e01d5909c00646b35196d0",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

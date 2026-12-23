@@ -15,6 +15,10 @@ import (
 	businessmetrics "github.com/codex-k8s/kodex/services/external/integration-gateway/internal/observability/metrics"
 )
 
+// sshComposeUnavailableCode is the owner-approved failure code for a failed probe, read or confirmed deployment.
+// sshComposeUnavailableCode задаёт допустимый у владельца код отказа проверки, чтения или подтверждённого сбоя развёртывания.
+const sshComposeUnavailableCode = "INTEGRATION_UNAVAILABLE"
+
 // sshComposeWorker owns the typed broker channel and one independent cancellable deployment slot.
 // sshComposeWorker владеет typed broker channel и одним отдельным отменяемым deployment slot.
 type sshComposeWorker struct {
@@ -105,7 +109,7 @@ func (worker *sshComposeWorker) test(ctx context.Context, claim *cp.IntegrationC
 	defer clear(projected.GetPrivateKey())
 	_, err = integration.RunSSHCompose(ctx, target, projected.GetPrivateKey(), projected.GetPermit(), nil, nil)
 	if err != nil {
-		return "", &integration.SafeError{Code: "INTEGRATION_PROVIDER_UNAVAILABLE"}
+		return "", &integration.SafeError{Code: sshComposeUnavailableCode}
 	}
 	return "SSH Compose target ready", nil
 }
@@ -179,9 +183,17 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 		deploymentBundle = nil
 	}
 	response, err := integration.RunSSHCompose(operation, snapshot.Target, projected.GetPrivateKey(), permit, deploymentBundle, renewal)
-	if err != nil {
+	return sshComposeResult(claim, snapshot, bundle, response, err)
+}
+
+// sshComposeResult keeps an unconfirmed deployment uncertain. A failed independent read
+// has no external effect to reconcile and must finish without a success receipt.
+// sshComposeResult сохраняет неопределённость неподтверждённого развёртывания.
+// Самостоятельное чтение при сбое завершается без квитанции и без внешнего эффекта для сверки.
+func sshComposeResult(claim *cp.IntegrationInvocationClaim, snapshot sshcompose.Snapshot, bundle *sshcompose.Bundle, response sshcompose.Response, transportErr error) (integration.Result, error) {
+	if transportErr != nil {
 		if claim.GetOperation() != "ssh.compose.deploy" {
-			return integration.Result{}, &integration.SafeError{Code: "INTEGRATION_PROVIDER_UNAVAILABLE"}
+			return integration.Result{}, &integration.SafeError{Code: sshComposeUnavailableCode}
 		}
 		return integration.Result{}, &integration.UnknownOutcomeError{}
 	}
@@ -200,19 +212,27 @@ func (worker *sshComposeWorker) execute(ctx context.Context, claim *cp.Integrati
 			output["merged_sha"], output["tree_sha"], output["bundle_sha256"] = bundle.MergedSHA, bundle.TreeSHA, sshcompose.Digest(raw)
 		}
 	case "ssh.compose.deploy", "ssh.compose.status":
-		if response.Receipt == nil {
-			return integration.Result{}, &integration.UnknownOutcomeError{}
-		}
 		receipt := response.Receipt
-		if receipt.TargetRef != snapshot.Target.Ref || receipt.ProjectRef != snapshot.Target.ProjectRef || receipt.DeploymentRef != snapshot.DeploymentRef || receipt.InputDigest != snapshot.DeploymentInputDigest || receipt.EffectKey != snapshot.DeploymentEffectKey ||
+		if receipt == nil || receipt.Version != sshcompose.ProtocolVersion || receipt.Generation < 1 ||
+			receipt.TargetRef != snapshot.Target.Ref || receipt.ProjectRef != snapshot.Target.ProjectRef || receipt.DeploymentRef != snapshot.DeploymentRef || receipt.InputDigest != snapshot.DeploymentInputDigest || receipt.EffectKey != snapshot.DeploymentEffectKey ||
 			receipt.MergedSHA != snapshot.MergedSHA || receipt.TreeSHA != snapshot.TreeSHA || receipt.BundleSHA256 != snapshot.BundleSHA256 || receipt.Image != snapshot.Target.RuntimeImage {
-			return integration.Result{}, &integration.UnknownOutcomeError{}
-		}
-		if claim.GetOperation() == "ssh.compose.deploy" && (receipt.State != "SUCCEEDED" || !receipt.HealthOK) {
-			if receipt.State == "FAILED" || receipt.State == "CANCELLED" {
-				return integration.Result{}, &integration.SafeError{Code: "INTEGRATION_PROVIDER_UNAVAILABLE"}
+			if claim.GetOperation() == "ssh.compose.status" {
+				return integration.Result{}, &integration.SafeError{Code: "INTEGRATION_RESPONSE_INVALID"}
 			}
 			return integration.Result{}, &integration.UnknownOutcomeError{}
+		}
+		if claim.GetOperation() == "ssh.compose.deploy" {
+			recovery := claim.GetWorkMode() == cp.IntegrationInvocationWorkMode_INTEGRATION_INVOCATION_WORK_MODE_RECOVER_READ_ONLY
+			generation := claim.GetLease().GetGeneration()
+			if (!recovery && receipt.Generation != generation) || (recovery && receipt.Generation >= generation) {
+				return integration.Result{}, &integration.UnknownOutcomeError{}
+			}
+			if receipt.State == "FAILED" || receipt.State == "CANCELLED" {
+				return integration.Result{}, &integration.SafeError{Code: sshComposeUnavailableCode}
+			}
+			if receipt.State != "SUCCEEDED" || !receipt.HealthOK {
+				return integration.Result{}, &integration.UnknownOutcomeError{}
+			}
 		}
 		raw, _ := json.Marshal(receipt)
 		output = map[string]any{"receipt": string(raw)}

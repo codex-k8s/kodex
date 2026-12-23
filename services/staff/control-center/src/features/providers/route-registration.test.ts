@@ -37,6 +37,47 @@ describe("заявки на маршруты провайдеров", () => {
     ).toThrow();
   });
 
+  it("следит за публикацией до подтверждения и прекращает чтение при отзыве доступа", async () => {
+    vi.useFakeTimers();
+    const scope = effectScope();
+    try {
+      const enabled = ref(true);
+      const onPublished = vi.fn();
+      api.listProviderRouteRegistrations
+        .mockReset()
+        .mockResolvedValueOnce({ items: [submitted], canDecide: true })
+        .mockResolvedValueOnce({
+          canDecide: true,
+          items: [{ ...submitted, state: "APPROVED", version: 2 }],
+        })
+        .mockResolvedValueOnce({
+          canDecide: true,
+          items: [{ ...submitted, state: "PUBLISHED", version: 4 }],
+        });
+      const state = scope.run(() =>
+        useProviderRouteRegistrations(
+          () => "owner",
+          () => enabled.value,
+          onPublished,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(state?.items.value[0]?.state).toBe("APPROVED");
+      expect(onPublished).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(state?.items.value[0]?.state).toBe("PUBLISHED");
+      expect(onPublished).toHaveBeenCalledTimes(1);
+      state?.accept({ ...submitted, ref: "preg_other" });
+      enabled.value = false;
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(state?.items.value).toEqual([]);
+      expect(api.listProviderRouteRegistrations).toHaveBeenCalledTimes(3);
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("отменяет чтение и не применяет старый снимок при смене организации", async () => {
     api.listProviderRouteRegistrations.mockReset();
     let response: ((items: (typeof submitted)[]) => void) | undefined;
@@ -46,7 +87,7 @@ describe("заявки на маршруты провайдеров", () => {
           response = resolve;
         }),
       )
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce({ items: [], canDecide: false });
     const owner = ref("first");
     const scope = effectScope();
     const registrations = scope.run(() =>
@@ -68,7 +109,10 @@ describe("заявки на маршруты провайдеров", () => {
 
   it("отменяет только текущую неподтверждённую редакцию", async () => {
     api.listProviderRouteRegistrations.mockReset();
-    api.listProviderRouteRegistrations.mockResolvedValue([submitted]);
+    api.listProviderRouteRegistrations.mockResolvedValue({
+      items: [submitted],
+      canDecide: true,
+    });
     api.cancelProviderRouteRegistration.mockReset();
     api.cancelProviderRouteRegistration.mockResolvedValue({
       ...submitted,
@@ -103,7 +147,7 @@ describe("заявки на маршруты провайдеров", () => {
   it("убирает прежние заявки при отзыве доступа", async () => {
     api.listProviderRouteRegistrations.mockReset();
     api.listProviderRouteRegistrations
-      .mockResolvedValueOnce([submitted])
+      .mockResolvedValueOnce({ items: [submitted], canDecide: true })
       .mockRejectedValueOnce(
         new AppProblem({
           status: 403,

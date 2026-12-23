@@ -399,6 +399,88 @@ function auditEvent(ref: string, occurredAt: string): AuditEvent {
 }
 
 describe("platform store", () => {
+  it.each([false, true])(
+    "не засчитывает ответ со старой версией окна или операции как подтверждение канала (%s)",
+    async (separate) => {
+      vi.stubGlobal("window", {
+        location: { origin: "https://control.example" },
+      });
+      const store = usePlatformStore();
+      const now = "2026-12-22T00:00:00Z";
+      const proof = "1".repeat(64);
+      const maintenance = {
+        enabled: true,
+        version: 7,
+        changedAt: now,
+        channelFingerprint: proof,
+        channelState: "PROBE_REQUIRED",
+        backup: {
+          version: 12,
+          action: "CREATE",
+          targetSha256: proof,
+          step: "SUCCEEDED",
+          archiveSha256: proof,
+          offeredUntil: now,
+          updatedAt: now,
+        },
+        availability: {
+          version: 5,
+          planSha256: proof,
+          step: "APPLYING",
+          changes: [],
+          offeredUntil: now,
+          updatedAt: now,
+        },
+      } satisfies NonNullable<AdministrationState["maintenance"]>;
+      store.administration = {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        assistant: { ref: "ast_fixture" } as SystemAssistant,
+        optionalAdapters: [],
+        incidents: [],
+        observedAt: now,
+        maintenance,
+      };
+      for (const change of [
+        { version: 6 },
+        { channelFingerprint: "2".repeat(64) },
+        { backup: { ...maintenance.backup, version: 11 } },
+        { backup: { ...maintenance.backup, archiveSha256: "2".repeat(64) } },
+        { availability: { ...maintenance.availability, version: 4 } },
+        {
+          availability: {
+            ...maintenance.availability,
+            planSha256: "2".repeat(64),
+          },
+        },
+      ]) {
+        getAdministrationMock.mockResolvedValueOnce({
+          data: { maintenance: { ...maintenance, ...change } },
+          response: new Response(null, { status: 200 }),
+        });
+        await expect(store.refreshMaintenance(separate)).rejects.toMatchObject({
+          code: "MAINTENANCE_READ_MISMATCH",
+        });
+        expect(store.administration.maintenance).toEqual(maintenance);
+      }
+      // Отключение полномочий удаляет данные сразу.
+      getAdministrationMock.mockResolvedValueOnce({
+        data: {
+          maintenance: {
+            ...maintenance,
+            backup: undefined,
+            availability: undefined,
+          },
+        },
+        response: new Response(null, { status: 200 }),
+      });
+      await store.refreshMaintenance(separate);
+      expect(store.administration.maintenance?.backup).toBeUndefined();
+      expect(store.administration.maintenance?.availability).toBeUndefined();
+    },
+  );
+
   it("запоздавшая загрузка не восстанавливает карточку после отзыва доступа", async () => {
     const store = usePlatformStore();
     const previous: AdministrationState = {

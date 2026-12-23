@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import type { ReleaseUpdateStatus } from "@/shared/api/generated/openapi/types.gen";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { isStableUpdateTag } from "@/shared/lib/release-update-tag";
+import ReleaseUpdatePanelBundle from "./ReleaseUpdatePanelBundle.vue";
 
 const props = defineProps<{ update: ReleaseUpdateStatus }>();
 const { locale, t } = useI18n();
@@ -130,6 +131,7 @@ const guide = computed(() => {
         {{ t("administration.releaseUpdate.tagGuide") }}
       </a>
     </div>
+    <ReleaseUpdatePanelBundle :update="update" />
   </section>
 </template>
 

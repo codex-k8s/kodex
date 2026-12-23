@@ -35,6 +35,7 @@ class FakeState:
         self.calls.append(args)
         if 'exec'in args:
             assert args[-1].startswith('SELECT ')
+            if args[-1] == registry.BOOTSTRAP_BUSINESS_SQL:return b'{"runs":0,"turns":0}'
             if args[-1] == registry.STATE_SQL:return json.dumps(self.state).encode()
             digest=hashlib.sha256(self.current[registry.REGISTRY]['data']['key-delivery-targets.yaml'].encode()).hexdigest()
             assert args[-1] == registry.published_state_sql(digest)
@@ -109,6 +110,26 @@ class AuthorityRegistry(unittest.TestCase):
             with self.subTest(change=change), patch.object(registry, 'verify_schemas'), self.assertRaises(Rejected):
                 registry.verify_workload_resume(state, target, previous)
 
+    def test_workload_resume_with_receipt_requires_known_materializer_state(self):
+        previous = registry.transform(fixture(), {'schema': 'kodex.authority-registry/v1', 'source_revision': 1})
+        job = copy.deepcopy(previous[1])
+        name = job['metadata']['name'] = registry.release_materializer.JOB
+        previous.append(job)
+        state = FakeState(previous)
+        state.current[registry.PUBLISHER]['spec']['replicas'] = 2
+        state.published_state = dict(rotation_count=1, snapshot_count=1, fence_allows=True, matching_count=1)
+        with patch.object(registry, 'verify_completed_bootstrap'):
+            for status, expected in (({}, False), (dict(active=1), True),
+                                     (dict(conditions=[dict(type='Failed', status='True')]), False),
+                                     (dict(conditions=[dict(type='Complete', status='True')]), True)):
+                state.current[name]['status'] = status
+                with self.subTest(status=status):
+                    if expected:
+                        registry.verify_workload_resume(state, previous, previous, completion={}, preserve_observability_profile=True)
+                    else:
+                        with self.assertRaisesRegex(Rejected, 'JOB_REQUIRES_RECONCILIATION'):
+                            registry.verify_workload_resume(state, previous, previous, completion={}, preserve_observability_profile=True)
+
     def test_initial_resume_preserves_only_unstarted_installation_warm(self):
         image = 'pull.example.invalid/runner@sha256:' + 'a' * 64
         names = ['role-runtime', 'provider-runtime', 'provider-credential-relay']
@@ -129,6 +150,16 @@ class AuthorityRegistry(unittest.TestCase):
         with patch.object(registry.provider_sandbox_profile, 'source_policy', return_value=dict(data=dict(nodeReadbackImage=image))):
             state=State();registry.verify_initial_runtime(state, [])
             self.assertEqual(len(state.calls), 2)
+            state.pods = []
+            registry.verify_initial_runtime(state, [])
+            self.assertEqual(state.calls[-1][-1], registry.BOOTSTRAP_BUSINESS_SQL)
+            for history in ({'runs':1,'turns':0}, {'runs':0,'turns':1}, {'runs':False,'turns':0}, {}):
+                state.history = history
+                with self.subTest(history=history), self.assertRaisesRegex(Rejected, 'EMPTY_BOOTSTRAP_BUSINESS_HISTORY_REQUIRED'):
+                    registry.verify_initial_runtime(state, [])
+            state.pods = None
+            with self.assertRaisesRegex(Rejected, 'EMPTY_RUNTIME_REQUIRED_FOR_INITIAL_RESUME'):
+                registry.verify_initial_runtime(state, [])
             changes = [
                 lambda s:s.pods.append(copy.deepcopy(pod)),
                 lambda s:s.pods[0]['metadata'].update(name='business'),

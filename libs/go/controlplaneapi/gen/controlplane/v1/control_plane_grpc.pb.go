@@ -4539,6 +4539,8 @@ const (
 	PlatformCommandService_CreateProviderAccount_FullMethodName                      = "/controlplane.v1.PlatformCommandService/CreateProviderAccount"
 	PlatformCommandService_SubmitProviderRouteRegistration_FullMethodName            = "/controlplane.v1.PlatformCommandService/SubmitProviderRouteRegistration"
 	PlatformCommandService_CancelProviderRouteRegistration_FullMethodName            = "/controlplane.v1.PlatformCommandService/CancelProviderRouteRegistration"
+	PlatformCommandService_ApproveProviderRouteRegistration_FullMethodName           = "/controlplane.v1.PlatformCommandService/ApproveProviderRouteRegistration"
+	PlatformCommandService_DeclineProviderRouteRegistration_FullMethodName           = "/controlplane.v1.PlatformCommandService/DeclineProviderRouteRegistration"
 	PlatformCommandService_CreateProviderModelOffer_FullMethodName                   = "/controlplane.v1.PlatformCommandService/CreateProviderModelOffer"
 	PlatformCommandService_UpdateProviderModelOffer_FullMethodName                   = "/controlplane.v1.PlatformCommandService/UpdateProviderModelOffer"
 	PlatformCommandService_StartProviderAccountDeviceAuthorization_FullMethodName    = "/controlplane.v1.PlatformCommandService/StartProviderAccountDeviceAuthorization"
@@ -4617,6 +4619,8 @@ const (
 	PlatformCommandService_RejectManagedConfigurationGitWriteBack_FullMethodName     = "/controlplane.v1.PlatformCommandService/RejectManagedConfigurationGitWriteBack"
 	PlatformCommandService_CancelManagedConfigurationGitWriteBack_FullMethodName     = "/controlplane.v1.PlatformCommandService/CancelManagedConfigurationGitWriteBack"
 	PlatformCommandService_UpdateBranding_FullMethodName                             = "/controlplane.v1.PlatformCommandService/UpdateBranding"
+	PlatformCommandService_RequestInstallationAvailability_FullMethodName            = "/controlplane.v1.PlatformCommandService/RequestInstallationAvailability"
+	PlatformCommandService_RequestInstallationBackup_FullMethodName                  = "/controlplane.v1.PlatformCommandService/RequestInstallationBackup"
 	PlatformCommandService_SetMaintenanceMode_FullMethodName                         = "/controlplane.v1.PlatformCommandService/SetMaintenanceMode"
 	PlatformCommandService_SetSearchService_FullMethodName                           = "/controlplane.v1.PlatformCommandService/SetSearchService"
 	PlatformCommandService_SetArtifactScanning_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SetArtifactScanning"
@@ -4746,6 +4750,8 @@ type PlatformCommandServiceClient interface {
 	CreateProviderAccount(ctx context.Context, in *CreateProviderAccountRequest, opts ...grpc.CallOption) (*CreateProviderAccountResponse, error)
 	SubmitProviderRouteRegistration(ctx context.Context, in *SubmitProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*SubmitProviderRouteRegistrationResponse, error)
 	CancelProviderRouteRegistration(ctx context.Context, in *CancelProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*CancelProviderRouteRegistrationResponse, error)
+	ApproveProviderRouteRegistration(ctx context.Context, in *ApproveProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*ApproveProviderRouteRegistrationResponse, error)
+	DeclineProviderRouteRegistration(ctx context.Context, in *DeclineProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*DeclineProviderRouteRegistrationResponse, error)
 	CreateProviderModelOffer(ctx context.Context, in *CreateProviderModelOfferRequest, opts ...grpc.CallOption) (*CreateProviderModelOfferResponse, error)
 	UpdateProviderModelOffer(ctx context.Context, in *UpdateProviderModelOfferRequest, opts ...grpc.CallOption) (*UpdateProviderModelOfferResponse, error)
 	StartProviderAccountDeviceAuthorization(ctx context.Context, in *StartProviderAccountDeviceAuthorizationRequest, opts ...grpc.CallOption) (*StartProviderAccountDeviceAuthorizationResponse, error)
@@ -4825,6 +4831,8 @@ type PlatformCommandServiceClient interface {
 	RejectManagedConfigurationGitWriteBack(ctx context.Context, in *RejectManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(ctx context.Context, in *CancelManagedConfigurationGitWriteBackRequest, opts ...grpc.CallOption) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(ctx context.Context, in *UpdateBrandingRequest, opts ...grpc.CallOption) (*UpdateBrandingResponse, error)
+	RequestInstallationAvailability(ctx context.Context, in *RequestInstallationAvailabilityRequest, opts ...grpc.CallOption) (*RequestInstallationAvailabilityResponse, error)
+	RequestInstallationBackup(ctx context.Context, in *RequestInstallationBackupRequest, opts ...grpc.CallOption) (*RequestInstallationBackupResponse, error)
 	SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error)
 	SetSearchService(ctx context.Context, in *SetSearchServiceRequest, opts ...grpc.CallOption) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(ctx context.Context, in *SetArtifactScanningRequest, opts ...grpc.CallOption) (*SetArtifactScanningResponse, error)
@@ -6005,6 +6013,26 @@ func (c *platformCommandServiceClient) CancelProviderRouteRegistration(ctx conte
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) ApproveProviderRouteRegistration(ctx context.Context, in *ApproveProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*ApproveProviderRouteRegistrationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApproveProviderRouteRegistrationResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ApproveProviderRouteRegistration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) DeclineProviderRouteRegistration(ctx context.Context, in *DeclineProviderRouteRegistrationRequest, opts ...grpc.CallOption) (*DeclineProviderRouteRegistrationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeclineProviderRouteRegistrationResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_DeclineProviderRouteRegistration_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) CreateProviderModelOffer(ctx context.Context, in *CreateProviderModelOfferRequest, opts ...grpc.CallOption) (*CreateProviderModelOfferResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateProviderModelOfferResponse)
@@ -6785,6 +6813,26 @@ func (c *platformCommandServiceClient) UpdateBranding(ctx context.Context, in *U
 	return out, nil
 }
 
+func (c *platformCommandServiceClient) RequestInstallationAvailability(ctx context.Context, in *RequestInstallationAvailabilityRequest, opts ...grpc.CallOption) (*RequestInstallationAvailabilityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestInstallationAvailabilityResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RequestInstallationAvailability_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) RequestInstallationBackup(ctx context.Context, in *RequestInstallationBackupRequest, opts ...grpc.CallOption) (*RequestInstallationBackupResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestInstallationBackupResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_RequestInstallationBackup_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *platformCommandServiceClient) SetMaintenanceMode(ctx context.Context, in *SetMaintenanceModeRequest, opts ...grpc.CallOption) (*SetMaintenanceModeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetMaintenanceModeResponse)
@@ -6939,6 +6987,8 @@ type PlatformCommandServiceServer interface {
 	CreateProviderAccount(context.Context, *CreateProviderAccountRequest) (*CreateProviderAccountResponse, error)
 	SubmitProviderRouteRegistration(context.Context, *SubmitProviderRouteRegistrationRequest) (*SubmitProviderRouteRegistrationResponse, error)
 	CancelProviderRouteRegistration(context.Context, *CancelProviderRouteRegistrationRequest) (*CancelProviderRouteRegistrationResponse, error)
+	ApproveProviderRouteRegistration(context.Context, *ApproveProviderRouteRegistrationRequest) (*ApproveProviderRouteRegistrationResponse, error)
+	DeclineProviderRouteRegistration(context.Context, *DeclineProviderRouteRegistrationRequest) (*DeclineProviderRouteRegistrationResponse, error)
 	CreateProviderModelOffer(context.Context, *CreateProviderModelOfferRequest) (*CreateProviderModelOfferResponse, error)
 	UpdateProviderModelOffer(context.Context, *UpdateProviderModelOfferRequest) (*UpdateProviderModelOfferResponse, error)
 	StartProviderAccountDeviceAuthorization(context.Context, *StartProviderAccountDeviceAuthorizationRequest) (*StartProviderAccountDeviceAuthorizationResponse, error)
@@ -7018,6 +7068,8 @@ type PlatformCommandServiceServer interface {
 	RejectManagedConfigurationGitWriteBack(context.Context, *RejectManagedConfigurationGitWriteBackRequest) (*RejectManagedConfigurationGitWriteBackResponse, error)
 	CancelManagedConfigurationGitWriteBack(context.Context, *CancelManagedConfigurationGitWriteBackRequest) (*CancelManagedConfigurationGitWriteBackResponse, error)
 	UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error)
+	RequestInstallationAvailability(context.Context, *RequestInstallationAvailabilityRequest) (*RequestInstallationAvailabilityResponse, error)
+	RequestInstallationBackup(context.Context, *RequestInstallationBackupRequest) (*RequestInstallationBackupResponse, error)
 	SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error)
 	SetSearchService(context.Context, *SetSearchServiceRequest) (*SetSearchServiceResponse, error)
 	SetArtifactScanning(context.Context, *SetArtifactScanningRequest) (*SetArtifactScanningResponse, error)
@@ -7373,6 +7425,12 @@ func (UnimplementedPlatformCommandServiceServer) SubmitProviderRouteRegistration
 func (UnimplementedPlatformCommandServiceServer) CancelProviderRouteRegistration(context.Context, *CancelProviderRouteRegistrationRequest) (*CancelProviderRouteRegistrationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CancelProviderRouteRegistration not implemented")
 }
+func (UnimplementedPlatformCommandServiceServer) ApproveProviderRouteRegistration(context.Context, *ApproveProviderRouteRegistrationRequest) (*ApproveProviderRouteRegistrationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApproveProviderRouteRegistration not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) DeclineProviderRouteRegistration(context.Context, *DeclineProviderRouteRegistrationRequest) (*DeclineProviderRouteRegistrationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeclineProviderRouteRegistration not implemented")
+}
 func (UnimplementedPlatformCommandServiceServer) CreateProviderModelOffer(context.Context, *CreateProviderModelOfferRequest) (*CreateProviderModelOfferResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateProviderModelOffer not implemented")
 }
@@ -7606,6 +7664,12 @@ func (UnimplementedPlatformCommandServiceServer) CancelManagedConfigurationGitWr
 }
 func (UnimplementedPlatformCommandServiceServer) UpdateBranding(context.Context, *UpdateBrandingRequest) (*UpdateBrandingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateBranding not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RequestInstallationAvailability(context.Context, *RequestInstallationAvailabilityRequest) (*RequestInstallationAvailabilityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestInstallationAvailability not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) RequestInstallationBackup(context.Context, *RequestInstallationBackupRequest) (*RequestInstallationBackupResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestInstallationBackup not implemented")
 }
 func (UnimplementedPlatformCommandServiceServer) SetMaintenanceMode(context.Context, *SetMaintenanceModeRequest) (*SetMaintenanceModeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetMaintenanceMode not implemented")
@@ -9643,6 +9707,42 @@ func _PlatformCommandService_CancelProviderRouteRegistration_Handler(srv interfa
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_ApproveProviderRouteRegistration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApproveProviderRouteRegistrationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ApproveProviderRouteRegistration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ApproveProviderRouteRegistration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ApproveProviderRouteRegistration(ctx, req.(*ApproveProviderRouteRegistrationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_DeclineProviderRouteRegistration_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeclineProviderRouteRegistrationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).DeclineProviderRouteRegistration(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_DeclineProviderRouteRegistration_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).DeclineProviderRouteRegistration(ctx, req.(*DeclineProviderRouteRegistrationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_CreateProviderModelOffer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateProviderModelOfferRequest)
 	if err := dec(in); err != nil {
@@ -11047,6 +11147,42 @@ func _PlatformCommandService_UpdateBranding_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PlatformCommandService_RequestInstallationAvailability_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestInstallationAvailabilityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RequestInstallationAvailability(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RequestInstallationAvailability_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RequestInstallationAvailability(ctx, req.(*RequestInstallationAvailabilityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_RequestInstallationBackup_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestInstallationBackupRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).RequestInstallationBackup(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_RequestInstallationBackup_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).RequestInstallationBackup(ctx, req.(*RequestInstallationBackupRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PlatformCommandService_SetMaintenanceMode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SetMaintenanceModeRequest)
 	if err := dec(in); err != nil {
@@ -11545,6 +11681,14 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformCommandService_CancelProviderRouteRegistration_Handler,
 		},
 		{
+			MethodName: "ApproveProviderRouteRegistration",
+			Handler:    _PlatformCommandService_ApproveProviderRouteRegistration_Handler,
+		},
+		{
+			MethodName: "DeclineProviderRouteRegistration",
+			Handler:    _PlatformCommandService_DeclineProviderRouteRegistration_Handler,
+		},
+		{
 			MethodName: "CreateProviderModelOffer",
 			Handler:    _PlatformCommandService_CreateProviderModelOffer_Handler,
 		},
@@ -11855,6 +11999,14 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateBranding",
 			Handler:    _PlatformCommandService_UpdateBranding_Handler,
+		},
+		{
+			MethodName: "RequestInstallationAvailability",
+			Handler:    _PlatformCommandService_RequestInstallationAvailability_Handler,
+		},
+		{
+			MethodName: "RequestInstallationBackup",
+			Handler:    _PlatformCommandService_RequestInstallationBackup_Handler,
 		},
 		{
 			MethodName: "SetMaintenanceMode",

@@ -63,6 +63,7 @@ import ProviderAccountLifecyclePanel from "./ProviderAccountLifecyclePanel.vue";
 import ProviderLifecycleRecovery from "./ProviderLifecycleRecovery.vue";
 import ProviderModelOffersPanel from "./ProviderModelOffersPanel.vue";
 import ProviderRegistrationDialog from "./ProviderRegistrationDialog.vue";
+import ProviderRouteDecisionDialog from "./ProviderRouteDecisionDialog.vue";
 import ProviderRouteRegistrationsPanel from "./ProviderRouteRegistrationsPanel.vue";
 import type { ProviderRouteRegistration } from "./route-registration";
 import { submitProviderRouteRegistration } from "./route-registration-api";
@@ -262,14 +263,37 @@ const savedRegistration = useTabValue<ProviderRegistrationReference | null>(
 const routeRegistrations = useProviderRouteRegistrations(
   () => registrationOwner.value,
   () => canPrepareRegistration.value,
+  () => void store.refreshPublishedDefinitions(definitionsPageSize.value),
 );
 const {
+  canDecide: canDecideRoutes,
   items: submittedRegistrations,
   loading: registrationListLoading,
   problem: registrationListProblem,
   cancellingRef: cancellingRegistrationRef,
   cancelProblem: registrationCancelProblem,
 } = routeRegistrations;
+const decisionTarget = shallowRef<{ ref: string; decline: boolean }>();
+const decisionItem = computed(() =>
+  canDecideRoutes.value && canPrepareRegistration.value
+    ? submittedRegistrations.value.find(
+        (item) =>
+          item.ref === decisionTarget.value?.ref && item.state === "SUBMITTED",
+      )
+    : undefined,
+);
+watch(decisionItem, (item) => {
+  if (!item) decisionTarget.value = undefined;
+});
+function reviewRegistration(item: ProviderRouteRegistration, decline: boolean) {
+  if (canDecideRoutes.value && item.state === "SUBMITTED")
+    decisionTarget.value = { ref: item.ref, decline };
+}
+function acceptDecision(item: ProviderRouteRegistration) {
+  decisionTarget.value = undefined;
+  routeRegistrations.accept(item);
+  void routeRegistrations.refresh();
+}
 const selectedRouteRegistration = shallowRef<{
   ref: string;
   version: number;
@@ -309,6 +333,7 @@ watch(
   [registrationOwner, canPrepareRegistration],
   () => {
     closeRegistration();
+    decisionTarget.value = undefined;
     selectedRouteRegistration.value = undefined;
     resetRegistrationPublication();
   },
@@ -379,6 +404,7 @@ async function exportRegistration(
 
 async function submitRegistration(
   registration: ProviderRegistration,
+  review = false,
 ): Promise<void> {
   if (
     !registrationOpen.value ||
@@ -418,6 +444,10 @@ async function submitRegistration(
     routeRegistrations.accept(item);
     void routeRegistrations.refresh();
     closeRegistration();
+    if (review) {
+      await nextTick();
+      if (owner === registrationOwner.value) reviewRegistration(item, false);
+    }
   } catch (error) {
     if (isCurrent()) registrationSubmitProblem.value = asProblem(error);
   } finally {
@@ -440,10 +470,11 @@ function verifySubmittedRegistration(item: ProviderRouteRegistration): void {
     version: item.version,
     reference: { providerId: item.providerId, sha256: item.registrationSha256 },
   };
-  void checkRegistrationPublication();
+  void checkRegistrationPublication(true);
 }
 
-async function checkRegistrationPublication(): Promise<void> {
+async function checkRegistrationPublication(connect = false): Promise<void> {
+  const generation = createGeneration;
   const reference = publicationReference.value;
   if (!reference || !canPrepareRegistration.value || registrationChecking.value)
     return;
@@ -463,11 +494,13 @@ async function checkRegistrationPublication(): Promise<void> {
       providerRegistrationDefinitionKey(reference),
       controller.signal,
     );
-    if (isCurrent())
-      registrationStatus.value = providerRegistrationPublication(
-        reference,
-        definition,
-      );
+    if (!isCurrent()) return;
+    registrationStatus.value = providerRegistrationPublication(
+      reference,
+      definition,
+    );
+    if (connect && generation === createGeneration && !createOpen.value)
+      openPublishedRegistration();
   } catch {
     if (isCurrent()) registrationStatus.value = { state: "READ_FAILED" };
   } finally {
@@ -611,6 +644,16 @@ function providerName(definitionKey: string): string {
     (item) => item.key === definitionKey,
   );
   return definitionTitle(definitionKey, definition?.name);
+}
+
+function needsModel(definition: ProviderDefinition): boolean {
+  return (
+    definition.available &&
+    !definition.ready &&
+    definition.readinessBlockers.length === 1 &&
+    readableProviderBlocker(definition.readinessBlockers[0] ?? "") ===
+      "MODEL_MISSING"
+  );
 }
 
 function blockerLabel(code: string): string {
@@ -1029,6 +1072,8 @@ onBeforeUnmount(() => {
 
     <ProviderRouteRegistrationsPanel
       v-if="canPrepareRegistration"
+      :can-decide="canDecideRoutes"
+      @decide="reviewRegistration"
       :items="submittedRegistrations"
       :loading="registrationListLoading"
       :problem="registrationListProblem"
@@ -1065,7 +1110,7 @@ onBeforeUnmount(() => {
           class="button button--secondary"
           type="button"
           :disabled="registrationChecking"
-          @click="checkRegistrationPublication"
+          @click="checkRegistrationPublication()"
         >
           {{ $t("providers.registration.checkPublication") }}
         </button>
@@ -1144,11 +1189,27 @@ onBeforeUnmount(() => {
             </td>
             <td :data-label="$t('common.status')">
               <StatusBadge
+                v-if="needsModel(definition)"
+                state="PENDING"
+                tone="warning"
+                :label="$t('providers.noEligibleModel')"
+              />
+              <StatusBadge
+                v-else
                 :state="definition.ready ? 'READY' : 'UNAVAILABLE'"
               />
             </td>
             <td :data-label="$t('common.details')">
-              <span v-if="!definition.readinessBlockers.length">{{
+              <span
+                v-if="
+                  needsModel(definition) &&
+                  canCreate &&
+                  availableDefinitions.includes(definition)
+                "
+              >
+                {{ $t("providers.connectForModels") }}
+              </span>
+              <span v-else-if="!definition.readinessBlockers.length">{{
                 $t("providers.noReadinessBlockers")
               }}</span>
               <ul v-else>
@@ -1453,7 +1514,17 @@ onBeforeUnmount(() => {
       :problem="localProblem"
     />
 
+    <ProviderRouteDecisionDialog
+      v-if="decisionItem && decisionTarget"
+      :item="decisionItem"
+      :decline="decisionTarget.decline"
+      :loading="registrationListLoading"
+      @close="decisionTarget = undefined"
+      @refresh="routeRegistrations.refresh"
+      @decided="acceptDecision"
+    />
     <ProviderRegistrationDialog
+      :can-decide="canDecideRoutes"
       v-if="registrationOpen && canPrepareRegistration"
       :initial-model="registrationModel"
       :export-busy="registrationExporting"

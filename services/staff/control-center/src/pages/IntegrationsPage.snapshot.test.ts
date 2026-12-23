@@ -13,10 +13,15 @@ import {
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 
+import * as sdk from "@/shared/api/generated/openapi/sdk.gen";
 import { usePlatformStore } from "@/features/platform/store";
 import IntegrationsPage from "./IntegrationsPage.vue";
 import type { IntegrationConnection } from "@/shared/api/generated/openapi/types.gen";
 import { selectProjectRef } from "@/shared/project-context";
+
+vi.mock("@/shared/config/runtime", () => ({
+  runtimeConfig: () => ({ requestTimeoutMs: 10000 }),
+}));
 
 const connection: IntegrationConnection = {
   ref: "int_fixture_connected",
@@ -56,6 +61,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   selectProjectRef(undefined);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -117,6 +124,49 @@ async function mount(seed?: (platform: Platform) => void) {
 }
 
 describe("Список организационных подключений из realtime", () => {
+  it.each(["снимок", "отзыв", "выход"])(
+    "однократное чтение при задержке, очистка списка после события %s",
+    async (event) => {
+      vi.useFakeTimers();
+      const read = vi
+        .spyOn(sdk, "listIntegrationConnections")
+        .mockResolvedValue({
+          data: { items: [connection], nextPageToken: "" },
+          response: new Response(),
+          request: new Request(
+            "https://kodex.test/api/v1/integration-connections",
+          ),
+        });
+      const { state, platform } = await mount();
+      expect(read).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(state.connections.value).toEqual([connection]);
+      expect(state.grantsLoading.value).toBe(false);
+      if (event === "отзыв") platform.applyRealtimeAvailability([], undefined);
+      if (event === "выход") platform.clearOwnerState();
+      if (event === "снимок") snapshot(platform, []);
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(state.connections.value).toEqual([]);
+      expect(read).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["отзыв", "выход", "снимок"])(
+    "не запускает отложенное чтение после события %s",
+    async (event) => {
+      vi.useFakeTimers();
+      const read = vi.spyOn(sdk, "listIntegrationConnections");
+      const { state, platform } = await mount();
+      if (event === "отзыв") platform.applyRealtimeAvailability([], undefined);
+      if (event === "выход") platform.clearOwnerState();
+      if (event === "снимок") snapshot(platform, []);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(read).not.toHaveBeenCalled();
+      expect(state.connections.value).toEqual([]);
+    },
+  );
+
   it("отличает ожидание первого снимка от пустого списка разрешений", async () => {
     const { state, platform } = await mount();
     expect(state.grantsLoading.value).toBe(true);

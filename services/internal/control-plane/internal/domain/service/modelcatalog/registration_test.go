@@ -28,6 +28,13 @@ func TestRegistrationSHA256MatchesBrowser(t *testing.T) {
 		setup  func(*runtimecontract.ModelProviderConfiguration)
 	}{
 		{
+			name:   "image input",
+			digest: "439a26e71fcdf79e50f881383f99210faa3b6081617c359d070bfe2f2c8252cd",
+			setup: func(profile *runtimecontract.ModelProviderConfiguration) {
+				profile.Models[0].ImageInput = true
+			},
+		},
+		{
 			name:   "explicit port and route version",
 			digest: "15d34bd6edd07a82fc81cc5ce9ad006cbe23bbb7b05b83d1808e5245e3ee9899",
 			setup: func(profile *runtimecontract.ModelProviderConfiguration) {

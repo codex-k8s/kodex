@@ -1267,10 +1267,35 @@ func castAdministration(value repository.Administration) *controlplanev1.Adminis
 	if maintenance := value.Maintenance; maintenance != nil {
 		result.Maintenance = &controlplanev1.MaintenanceState{
 			Enabled: maintenance.Enabled, Version: maintenance.Version, ChangedAt: timestamp(maintenance.ChangedAt),
+			ActiveRuns: &maintenance.ActiveRuns, QueuedRuns: &maintenance.QueuedRuns,
 		}
-		if maintenance.Enabled {
-			result.Maintenance.ActiveRuns = &maintenance.ActiveRuns
-			result.Maintenance.QueuedRuns = &maintenance.QueuedRuns
+		if plan := maintenance.Availability; plan != nil {
+			status := &controlplanev1.InstallationAvailabilityStatus{
+				Version: plan.Version, PlanSha256: plan.PlanSHA256, Step: plan.Step,
+				OfferedUntil: timestamp(plan.OfferedUntil), UpdatedAt: timestamp(plan.UpdatedAt), Problem: plan.Problem,
+			}
+			for _, change := range plan.Changes {
+				status.Changes = append(status.Changes, &controlplanev1.AvailabilityChange{
+					Service: change.Service, BeforeSeconds: &change.BeforeSeconds, AfterSeconds: change.AfterSeconds, Status: change.Status,
+				})
+			}
+			result.Maintenance.Availability = status
+		}
+		if backup := maintenance.Backup; backup != nil {
+			result.Maintenance.Backup = &controlplanev1.InstallationBackupStatus{
+				Version: backup.Version, TargetSha256: backup.TargetSHA256, Step: backup.Step,
+				OfferedUntil: timestamp(backup.OfferedUntil), UpdatedAt: timestamp(backup.UpdatedAt),
+				Action: backup.Action, Problem: backup.Problem, ArchiveSha256: backup.ArchiveSHA256, ArchiveBytes: backup.ArchiveBytes, RehearsalUntil: optionalTimestamp(backup.RehearsalUntil),
+			}
+		}
+		for _, item := range maintenance.Services {
+			result.Maintenance.Services = append(result.Maintenance.Services, &controlplanev1.MaintenanceServiceObservation{Service: item.Service, Status: item.Status, Desired: item.Desired, Available: item.Available, MinReadySeconds: item.MinReadySeconds})
+		}
+		if maintenance.ChannelState != "" {
+			result.Maintenance.ChannelState = &maintenance.ChannelState
+			if maintenance.ChannelFingerprint != "" {
+				result.Maintenance.ChannelFingerprint = &maintenance.ChannelFingerprint
+			}
 		}
 	}
 	for _, item := range value.OptionalAdapters {

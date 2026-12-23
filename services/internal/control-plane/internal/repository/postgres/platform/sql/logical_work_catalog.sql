@@ -193,6 +193,10 @@ WITH RECURSIVE scoped_runs AS MATERIALIZED (
     JOIN control_plane.run_events event ON event.organization_id = execution.organization_id
        AND event.root_run_id = execution.id
        AND event.actor_kind IN ('AGENT', 'SYSTEM_ASSISTANT')
+       -- ReportExecutionProgress записывает сообщения отдельными TURN_PROGRESS.
+       -- До разбора JSON отсекаем вызовы инструментов и служебные события.
+       AND event.type = 'TURN_PROGRESS'
+       AND event.message_kind IN ('INTERMEDIATE_MESSAGE', 'FINAL_MESSAGE')
        AND event.safe_delta #>> '{Message,Phase}' IN ('COMMENTARY', 'FINAL')
        AND btrim(event.safe_delta #>> '{Message,Text}') <> ''
     JOIN visible_runs member ON member.root_run_id = execution.id

@@ -158,6 +158,8 @@ export function useWorkMessages(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let forbidden = false;
+  let retryAt = 0;
+  let unchangedPolls = 0;
   let generation = 0;
   const isCurrent = (expected: string, observed: number, signal: AbortSignal) =>
     !disposed &&
@@ -168,7 +170,20 @@ export function useWorkMessages(
   function schedule(): void {
     clearTimeout(timer);
     const pending = items.value.some(pendingMessage);
-    if (disposed || forbidden || !key() || !(activeWork() || pending)) return;
+    if (
+      disposed ||
+      forbidden ||
+      !key() ||
+      !(activeWork() || pending || retryAt)
+    )
+      return;
+    const interval =
+      pending || readProblem.value
+        ? Math.min(
+            activeIntervalMs,
+            pendingIntervalMs * 2 ** Math.floor(unchangedPolls / 3),
+          )
+        : activeIntervalMs;
     timer = setTimeout(
       () => {
         timer = undefined;
@@ -179,7 +194,7 @@ export function useWorkMessages(
           schedule();
         else void refresh();
       },
-      pending || readProblem.value ? pendingIntervalMs : activeIntervalMs,
+      Math.max(interval, retryAt - Date.now()),
     );
   }
 
@@ -187,6 +202,11 @@ export function useWorkMessages(
     const scope = context();
     const expected = key();
     if (!scope || reading || disposed) return;
+    if (Date.now() < retryAt) {
+      if (timer === undefined) schedule();
+      return;
+    }
+    retryAt = 0;
     const request = new AbortController();
     reading = request;
     const signal = AbortSignal.any([request.signal, ownerRequestSignal()]);
@@ -216,6 +236,21 @@ export function useWorkMessages(
         }
       } while (page.length === pageSize && !signal.aborted);
       if (!signal.aborted && key() === expected) {
+        // После нескольких одинаковых квитанций увеличиваем паузу. В том числе
+        // если работа остановилась, но получатель ещё ожидает завершения.
+        const unchanged =
+          readback.length === items.value.length &&
+          readback.every((message, index) => {
+            const previous = items.value[index];
+            return (
+              previous?.ref === message.ref &&
+              previous.version === message.version
+            );
+          });
+        unchangedPolls =
+          unchanged && readback.some(pendingMessage)
+            ? Math.min(9, unchangedPolls + 1)
+            : 0;
         items.value = readback;
         readProblem.value = undefined;
         forbidden = false;
@@ -223,6 +258,9 @@ export function useWorkMessages(
     } catch (error) {
       if (signal.aborted || key() !== expected) return;
       const failure = asProblem(error);
+      if (failure.status === 429) {
+        retryAt = Date.now() + (failure.retryAfterSeconds ?? 30) * 1000;
+      }
       if ([401, 403, 404].includes(failure.status)) {
         items.value = [];
         forbidden = true;
@@ -252,6 +290,7 @@ export function useWorkMessages(
       assertMessage(message, scope.rootRunRef);
       reading?.abort();
       reading = undefined;
+      unchangedPolls = 0;
       const messages = new Map(items.value.map((entry) => [entry.ref, entry]));
       if (message.version >= (messages.get(message.ref)?.version ?? 0))
         messages.set(message.ref, message);
@@ -358,6 +397,8 @@ export function useWorkMessages(
     key,
     () => {
       generation++;
+      retryAt = 0;
+      unchangedPolls = 0;
       reading?.abort();
       reading = undefined;
       clearTimeout(timer);
@@ -371,6 +412,7 @@ export function useWorkMessages(
     { immediate: true, flush: "sync" },
   );
   watch(activeWork, (active, previous) => {
+    unchangedPolls = 0;
     if (previous && !active) void refresh();
     else schedule();
   });

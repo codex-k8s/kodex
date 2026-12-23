@@ -1220,6 +1220,7 @@ test.afterEach(async ({ context }) => {
 test("две вкладки сохраняют проекты и деревья независимо с общими закреплениями", async ({
   context,
   page: first,
+  browserName,
 }) => {
   const { unexpected, pinWrites } = await installChatNavigationFixture(context);
   const exceptions: string[] = [];
@@ -1244,7 +1245,33 @@ test("две вкладки сохраняют проекты и деревья 
     name: "Ширина левой панели",
   });
   await expect(firstResize).toHaveAttribute("aria-valuenow", "348");
-  await expect(firstSidebar).toHaveCSS("scrollbar-width", "thin");
+  // В Firefox без окна полосы прокрутки могут быть скрыты даже при
+  // явно заданном thin. Сравниваем с таким же стилем у контрольного элемента
+  // и отдельно проверяем применимое правило боковой панели.
+  const scrollbar =
+    browserName === "firefox"
+      ? await firstSidebar.evaluate((sidebar) => {
+          const declared = Array.from(document.styleSheets).some((sheet) =>
+            Array.from(sheet.cssRules).some(
+              (rule) =>
+                rule instanceof CSSStyleRule &&
+                rule.selectorText.includes(".sidebar") &&
+                sidebar.matches(rule.selectorText) &&
+                rule.style.getPropertyValue("scrollbar-width") === "thin",
+            ),
+          );
+          if (!declared) throw new Error("Missing thin sidebar scrollbar rule");
+          const probe = document.createElement("aside");
+          probe.style.setProperty("scrollbar-width", "thin", "important");
+          document.body.append(probe);
+          const width =
+            getComputedStyle(probe).getPropertyValue("scrollbar-width");
+          probe.remove();
+          return width;
+        })
+      : "thin";
+  expect(["thin", "none"]).toContain(scrollbar);
+  await expect(firstSidebar).toHaveCSS("scrollbar-width", scrollbar);
   await first.bringToFront();
   await firstResize.press("ArrowRight");
   await expect(firstResize).toHaveAttribute("aria-valuenow", "360");
@@ -1577,6 +1604,15 @@ test("Ход работы собирает логическую историю �
   });
   const { unexpected, sentMessages, completeWork } =
     await installChatNavigationFixture(context, "ACTIVITY");
+  // Остановку разрешаем только для выбранного участника. У координатора
+  // и остальных запусков остаются исходные действия без CANCEL.
+  await page.route(`**/api/v1/runs/${participantRun.ref}`, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          json: { ...participantRun, nextActions: ["CANCEL"] } satisfies Run,
+        })
+      : route.fallback(),
+  );
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -1679,9 +1715,39 @@ test("Ход работы собирает логическую историю �
   await input.fill("@");
   await input.press("ArrowDown");
   await expect(suggestion).toBeFocused();
-  await suggestion.press("Enter");
-  await expect(input).toHaveValue("");
+  let resolveAccess!: () => void;
+  let checking = false;
+  const access = new Promise<void>((resolve) => {
+    resolveAccess = resolve;
+  });
+  await page.route(
+    "**/messages/attachment-preflight",
+    async (route) => {
+      checking = true;
+      await access;
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  try {
+    await suggestion.press("Enter");
+    await expect.poll(() => checking).toBe(true);
+    await expect(input).toHaveValue("");
+    await expect(input).toBeFocused();
+    await input.fill("Проверка черновика");
+    await expect(send).toBeDisabled();
+    await input.evaluate((field) => field.closest("form")?.requestSubmit());
+    await expect(input).toHaveValue("Проверка черновика");
+    expect(sentMessages).toEqual([]);
+  } finally {
+    resolveAccess();
+  }
+  await expect(send).toBeEnabled();
   await expect(input).toBeFocused();
+  await expect(
+    activity.getByRole("button", { name: "Остановить", exact: true }),
+  ).toHaveCount(0);
+  await input.fill("");
   const picker = activity.locator(".chat-choice__trigger").first();
   await expect(picker).toContainText("Координатор");
   await picker.click();
@@ -2848,4 +2914,74 @@ test("помощник проверяет исправленную редакц�
   expect(commands).toEqual(["draft", "validation", "application"]);
   expect(launches).toEqual([]);
   expect(unexpected).toEqual([]);
+});
+
+test("хранение сессии проверяет права и закрывает прошлый снимок при отказе", async ({
+  context,
+  page,
+}) => {
+  await page.clock.install();
+  await installChatNavigationFixture(context, "CONTINUATION");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const run = alpha.run;
+  await page.goto(`/projects/${alpha.project.ref}/runs/${run.ref}?chat=1`);
+  const debug = page.getByRole("button", { name: "Режим отладки" });
+  await expect(debug).toBeVisible();
+  const summary = page.getByText("Хранение сессии", { exact: true });
+  await expect(summary).toHaveCount(0);
+  await debug.click();
+  await expect(summary).toBeVisible();
+  let requests = 0;
+  let outcome: "success" | "mismatch" | "denied" = "success";
+  await page.route(`**/api/v1/runs/${run.ref}`, (route) => {
+    requests++;
+    expect(route.request().method()).toBe("GET");
+    if (outcome === "denied")
+      return route.fulfill({ status: 403, body: "Forbidden" });
+    return route.fulfill({
+      json: {
+        ...run,
+        sessionReadiness: {
+          sessionRef:
+            outcome === "mismatch" ? "session_other_work" : run.sessionRef,
+          storageState: "ERROR",
+          reason: "STORAGE_NOT_LIVE",
+          latestArchiveTask: {
+            ref: "task_archive_view",
+            kind: "RESTORE",
+            state: "DEAD_LETTER",
+            attempt: 5,
+            maximumAttempts: 5,
+            safeErrorCode: "SESSION_ARCHIVE_PVC_REPLACED",
+          },
+        },
+      },
+    });
+  });
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  const details = page.locator("details.session-storage");
+  await expect(details).toContainText("Том сессии заменён");
+  await expect(details).toContainText("Попыток использовано 5 из 5");
+  await expect(details).not.toContainText("SESSION_ARCHIVE");
+  expect(
+    await details.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+  outcome = "mismatch";
+  await page.clock.fastForward(11000);
+  await expect(details).toContainText("Состояние сессии не подтверждено");
+  await expect(details).not.toContainText("task_archive_view");
+  outcome = "success";
+  const refresh = details.getByRole("button", { name: "Обновить" });
+  await refresh.click();
+  await expect(details).toContainText("task_archive_view");
+  outcome = "denied";
+  await refresh.click();
+  await expect(details).toContainText("Состояние сессии не подтверждено");
+  await expect(details).not.toContainText("task_archive_view");
+  await summary.click();
+  const stopped = requests;
+  await page.clock.fastForward(12000);
+  expect(requests).toBe(stopped);
+  await page.unrouteAll({ behavior: "wait" });
 });

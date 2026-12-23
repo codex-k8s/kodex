@@ -248,7 +248,9 @@ function ensureProjectWorks(projectRef: string): void {
           ...platform.realtimeRuns(),
           ...platform.realtimeRuns(projectRef),
         ]),
-      () => current.invalidate(),
+      // Одно событие запуска приходит во все окна. Разносим автоматическое
+      // обновление дерева, не задерживая открытие чата и прокрутку.
+      () => current.invalidate(400 + Math.floor(Math.random() * 1200)),
     );
     return current;
   });

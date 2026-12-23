@@ -10,17 +10,22 @@ import type { ProviderRouteRegistration } from "./route-registration";
 export function useProviderRouteRegistrations(
   owner: () => string,
   enabled: () => boolean,
+  onPublished?: () => void,
 ) {
   const items = shallowRef<ProviderRouteRegistration[]>([]);
+  const canDecide = ref(false);
   const loading = ref(false);
   const problem = shallowRef<AppProblem>();
   const cancelProblem = shallowRef<AppProblem>();
   const cancellingRef = ref<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let listRequest: AbortController | undefined;
   let cancelRequest: AbortController | undefined;
   let cancelAttempt: { ref: string; version: number; key: string } | undefined;
 
   function invalidateListing(): void {
+    clearTimeout(timer);
+    timer = undefined;
     listRequest?.abort();
     listRequest = undefined;
     loading.value = false;
@@ -31,6 +36,7 @@ export function useProviderRouteRegistrations(
     cancelRequest?.abort();
     cancelRequest = undefined;
     cancelAttempt = undefined;
+    canDecide.value = false;
     items.value = [];
     problem.value = undefined;
     cancelProblem.value = undefined;
@@ -39,22 +45,65 @@ export function useProviderRouteRegistrations(
 
   async function refresh(): Promise<void> {
     if (!enabled() || listRequest) return;
+    clearTimeout(timer);
     const request = new AbortController();
     listRequest = request;
     loading.value = true;
     problem.value = undefined;
     try {
       const readback = await listProviderRouteRegistrations(request.signal);
-      if (listRequest === request) items.value = readback;
+      if (listRequest === request) {
+        const published = readback.items.some(
+          (entry) =>
+            entry.state === "PUBLISHED" &&
+            items.value.some(
+              (known) =>
+                known.ref === entry.ref &&
+                known.registrationSha256 === entry.registrationSha256 &&
+                known.version < entry.version &&
+                known.state !== "PUBLISHED",
+            ),
+        );
+        items.value = readback.items;
+        canDecide.value = readback.canDecide;
+        if (published) onPublished?.();
+      }
     } catch (error) {
       if (listRequest === request) {
+        canDecide.value = false;
         const failure = asProblem(error);
         if (failure.status === 401 || failure.status === 403) items.value = [];
         problem.value = failure;
       }
     } finally {
-      if (listRequest === request) invalidateListing();
+      if (listRequest === request) {
+        invalidateListing();
+        scheduleReadback();
+      }
     }
+  }
+
+  function scheduleReadback(): void {
+    if (
+      !enabled() ||
+      !items.value.some((item) =>
+        [
+          "SUBMITTED",
+          "APPROVED",
+          "APPLYING",
+          "RECONCILIATION_REQUIRED",
+        ].includes(item.state),
+      )
+    )
+      return;
+    timer = setTimeout(
+      () => {
+        if (typeof document !== "undefined" && document.hidden)
+          scheduleReadback();
+        else void refresh();
+      },
+      problem.value ? 30000 : 10000,
+    );
   }
 
   function accept(item: ProviderRouteRegistration): void {
@@ -66,6 +115,7 @@ export function useProviderRouteRegistrations(
       items.value = items.value.map((known) =>
         known.ref === item.ref ? item : known,
       );
+    scheduleReadback();
   }
 
   async function cancel(item: ProviderRouteRegistration): Promise<void> {
@@ -124,6 +174,7 @@ export function useProviderRouteRegistrations(
 
   return {
     items,
+    canDecide,
     loading,
     problem,
     cancelProblem,

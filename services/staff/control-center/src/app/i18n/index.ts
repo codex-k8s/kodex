@@ -1,3 +1,7 @@
+import { releaseBundleMessages } from "@/features/administration/release-bundle-messages";
+import { handoffMessages } from "@/features/administration/ReleaseUpdatePanelHandoffMessages";
+import { installationMessages } from "@/features/administration/ReleaseUpdatePanelMessages";
+import { reconnectMessages } from "@/features/administration/release-reconnect-messages";
 import { podStartupMessages } from "@/features/runtime/pod-startup-messages";
 import { launchImageMessages } from "@/features/new-run/launch-image-messages";
 import { packageFileMessages } from "@/features/managed-configurations/package-file-messages";
@@ -9,11 +13,13 @@ import { kubernetesPortForwardMessages } from "@/features/runs/kubernetes-port-f
 import { kubernetesStreamInputMessages } from "@/features/runs/kubernetes-stream-input-messages";
 import { kubernetesChildGateMessages } from "@/features/workboard/kubernetes-child-gate-messages";
 import { kubernetesResourceMaterialMessages } from "@/features/integrations/kubernetes-resource-material-messages";
+import { routeReviewMessages } from "@/features/providers/route-review-messages";
 import { modelDiscoveryMessages } from "@/features/providers/model-discovery-messages";
 import { kubernetesIdentitySetupMessages } from "@/features/integrations/kubernetes-identity-setup-messages";
 import { kubernetesGrantMessages } from "@/features/integrations/kubernetes-grant-messages";
 import { personalEmailMessages } from "@/features/integrations/personal-email-messages";
 import { telegramNotificationsMessages } from "@/features/telegram-notifications/messages";
+import { archiveMessages } from "@/features/runs/archive-messages";
 import { modelMeasurementMessages } from "@/features/runs/model-measurement-messages";
 import { approvalConsentMessages } from "@/features/integrations/approval-consent-messages";
 import { createI18n } from "vue-i18n";
@@ -51,7 +57,9 @@ const ru = {
   launchImage: launchImageMessages.ru,
   packageFile: packageFileMessages.ru,
   searchServices: searchServicesMessages.ru,
+  routeReview: routeReviewMessages.ru,
   modelDiscovery: modelDiscoveryMessages.ru,
+  sessionArchive: archiveMessages.ru,
   modelMeasurements: modelMeasurementMessages.ru,
   integrationConsents: approvalConsentMessages.ru,
   credentialPolicy: {
@@ -1146,6 +1154,8 @@ const ru = {
     newConnection: "Подключение",
     newConnectionHint:
       "Выберите существующее подключение с тем же типом адаптера. Подтверждение создаёт или меняет его привязку к этой ревизии и не запускает интеграцию.",
+    connectionBindingEffects:
+      "При смене привязки Kodex отключит разрешения и сбросит результат проверки подключения. Если нужны учётные данные, задайте их заново. Затем проверьте связь и назначьте разрешения.",
     connectionAlreadyBound: "Уже привязано к этой конфигурации",
     bindNewConnection: "Привязать подключение",
     detach: "Отсоединить от Git",
@@ -1378,8 +1388,20 @@ const ru = {
     title: "Вход в Kodex",
     description: "Войдите через настроенного провайдера организации.",
     checking: "Проверяем защищённую сессию…",
+    sessionRecovering:
+      "Сервер не ответил при проверке входа. Каждые 15 секунд проверяем связь без повторной отправки задания.",
     sessionUnavailable:
       "Сервер не ответил при проверке входа. Попробуйте ещё раз через минуту. Повторная проверка не отправит задание заново.",
+    maintenanceService: "Сервис обслуживания",
+    maintenanceNoAccess:
+      "Не удалось подтвердить доступ к операциям. До проверки сеанса команды недоступны.",
+    maintenanceGatewayUnavailable:
+      "До проверки сеанса команды недоступны. Сервис обслуживания отвечает, но для проверки прав нужен работающий шлюз API. Дождитесь восстановления связи и проверьте результат предыдущей заявки перед повтором.",
+    maintenanceUnconfirmed:
+      "Заявка не подтверждена. Сверьте состояние копии перед новой отправкой.",
+    waitingTitle: "Восстанавливаем связь с Kodex",
+    waitingForAdministration:
+      "Каждые 15 секунд проверяем связь с основным сервером. После восстановления откроем панель без повторной отправки команд.",
     recheck: "Проверить сессию ещё раз",
     signIn: "Войти",
     logout: "Выйти",
@@ -4515,6 +4537,8 @@ const ru = {
         "Условие доступно только полномочиям, для которых его разрешает серверный реестр.",
       invalidWindow: "Дата окончания должна быть позже даты начала.",
       operationCount: "Типизированных операций: {count}",
+      routeApprovalOwner:
+        "Только владелец может назначить роль с правом одобрять маршруты провайдеров. Выберите другую роль или обратитесь к владельцу.",
       permissionRegistryUnavailable:
         "Эта версия роли содержит устаревшие полномочия. Выпустите новую версию роли без них либо выберите другую актуальную роль. Существующее назначение не изменено.",
       create: "Создать привязку",
@@ -4904,7 +4928,7 @@ const ru = {
       action: "Подготовить заявку на провайдера",
       title: "Заявка на новый маршрут провайдера",
       handoff:
-        "Отправьте параметры на проверку оператору установки. Аккаунт и API-ключ можно настроить после публикации маршрута.",
+        "Система проверит адрес, сертификат и совместимость маршрута. После одобрения и публикации можно подключить аккаунт с API-ключом.",
       requests: {
         title: "Заявки на маршруты",
         reference: "Идентификатор заявки",
@@ -4912,19 +4936,18 @@ const ru = {
         refresh: "Обновить заявки",
         empty: "Заявок на маршруты пока нет.",
         cancel: "Отменить заявку",
-        verify: "Проверить установленный маршрут",
         states: {
-          SUBMITTED: "Ожидает решения оператора установки",
+          SUBMITTED: "Заявка отправлена",
           CANCELLED: "Отменена",
-          APPROVED: "Одобрена к установке",
-          APPLYING: "Выполняется установка",
-          PUBLISHED: "Установка подтверждена",
-          DECLINED: "Отклонена оператором",
+          APPROVED: "Одобрена. Маршрут ещё не опубликован",
+          APPLYING: "Идёт публикация маршрута",
+          PUBLISHED: "Маршрут опубликован",
+          DECLINED: "Заявка отклонена",
           RECONCILIATION_REQUIRED:
             "Результат установки требует сверки оператором",
         },
         problems: {
-          DECLINED_BY_OPERATOR: "Оператор отказал в установке маршрута.",
+          DECLINED_BY_OPERATOR: "Публикация маршрута отклонена.",
           CATALOG_CHANGED: "Редакция каталога изменилась после согласования.",
           DEPLOYMENT_STATE_UNKNOWN:
             "Фактическое состояние установки пока не подтверждено.",
@@ -5084,6 +5107,9 @@ const ru = {
     tableAvailability: "Способ авторизации",
     tableExternalAccount: "Внешняя подпись",
     tableUsage: "Использование",
+    noEligibleModel: "Нет модели",
+    connectForModels:
+      "Можно подключить аккаунт. Для запуска выберите доступную модель в настройках аккаунта.",
     noReadinessBlockers: "Нет ограничений",
     search: "Поиск учётных записей",
     searchPlaceholder: "Название или безопасная подпись",
@@ -5139,6 +5165,7 @@ const ru = {
     accountUnavailableHelp:
       "Сервер не вернул безопасное описание; запись нельзя использовать до восстановления готовности.",
     blockers: {
+      MODEL_MISSING: "Для запуска пока нет доступной модели.",
       PROVIDER_UNAVAILABLE: "Провайдер пока недоступен этой установке.",
       AUTHORIZATION_UNAVAILABLE:
         "Способ авторизации пока не готов к безопасной работе.",
@@ -5204,6 +5231,68 @@ const ru = {
     },
     maintenance: {
       title: "Режим обслуживания",
+      backup: {
+        waiting:
+          "Связь прервалась после отправки заявки на копию. Когда основной API ответит, проверим результат без повторной отправки.",
+        title: "Резервная копия базы",
+        description:
+          "Копия базы Control Plane останется в закрытом каталоге установки. Файлы проектов и настройки кластера в неё не входят. Запуски продолжат работу.",
+        trial: "Проверить восстановление в отдельной временной базе",
+        CREATE: "Создать копию",
+        CREATE_AND_TEST: "Создать и проверить восстановление",
+        TEST_LATEST: "Проверить сохранённую копию",
+        existingTrial: "Проверка сохранённой копии",
+        confirmTrial:
+          "Используем существующий архив объёмом {bytes} байт с SHA-256 {digest}. Новая копия не создаётся.",
+        expiredTrial:
+          "Срок сверки истёк. Результат предыдущей пробы не подтверждён.",
+        withTrial: "С пробным восстановлением",
+        withoutTrial: "Только копия и сверка",
+        offline:
+          "Исполнитель не подтвердил готовность. Проверьте службу копирования на компьютере установки.",
+        changed:
+          "Предложение изменилось. Проверьте состояние копии и подтвердите действие заново.",
+        confirm:
+          "В закрытом каталоге появится новый архив с конфиденциальными данными. Существующие копии сохранятся. Отпечаток источника и места хранения — {target}.",
+        testImpact:
+          "После сверки архив будет восстановлен в одноразовой базе без доступа к сети. Рабочая база останется без изменений.",
+        skipImpact: "Будет проверена только контрольная сумма архива.",
+        expiredCheck:
+          "Срок сверки истёк. Архив мог сохраниться. Проверьте прежнюю копию на компьютере установки. Подтверждение создаст отдельную копию.",
+        steps: {
+          READY: "Можно создать",
+          REQUESTED: "Заявка принята",
+          CREATING: "Создаём архив",
+          VERIFYING: "Сверяем архив",
+          TESTING: "Проверяем восстановление",
+          SUCCEEDED: "Готово",
+          FAILED: "Ошибка",
+          UNCONFIRMED: "Требуется сверка",
+        },
+        problems: {
+          AUTHORITY_EXPIRED:
+            "Истёк срок заявки или изменились права владельца. Сверьте результат.",
+          TARGET_CHANGED:
+            "Источник или копия не совпадают с заявкой. Проверьте архив и настройки установки.",
+          STORAGE_LOW: "Освободите место в каталоге резервных копий.",
+          RECEIPT_REQUIRED:
+            "Проверяем квитанцию на компьютере установки. Сверка длится до 40 минут с начала задания. Повторной выгрузки не будет.",
+          TRIAL_FAILED:
+            "Не удалось подтвердить восстановление. Проверьте архив и временную базу.",
+          SERVICE_UNAVAILABLE: "Проверьте доступность службы копирования.",
+        },
+      },
+      unverified: "Состояние не подтверждено",
+      impact:
+        "На момент проверки выполняется запусков — {active}, в очереди — {queued}.",
+      countsUnavailable:
+        "Сервер не сообщил число активных и ожидающих запусков.",
+      throttled:
+        "Сервер ограничил частоту запросов. Панель проверит состояние после паузы без повторной отправки команды.",
+      reconnecting:
+        "Связь с сервером прервалась. Проверим состояние автоматически. Повторно отправлять команду не будем.",
+      checkRequired:
+        "Проверьте состояние перед изменением режима. Повторная проверка не отправляет команду заново.",
       open: "Новые запуски доступны",
       closed: "Новые запуски приостановлены",
       openHint:
@@ -5215,6 +5304,84 @@ const ru = {
       version: "Версия режима для сверки очереди",
       copyVersion: "Скопировать версию режима обслуживания",
       versionCopied: "Версия скопирована",
+      services: {
+        settling:
+          "Число реплик совпало с целью. Дождитесь подтверждения новой версии и завершения старых реплик.",
+        title: "Готовность к обновлению · {ready} из {total}",
+        hint: "Пока список открыт, проверяем реплики и настройки обновления каждые 5 секунд. Новые запуски продолжаются, если обслуживание выключено.",
+        observed: "Последняя проверка в {time}.",
+        counts:
+          "Доступно реплик {available} · Целевое число {desired} · Время устойчивой готовности {seconds} с",
+        names: {
+          "control-api-gateway": "Шлюз API",
+          "control-plane": "Управление платформой",
+          "secret-broker": "Сервис секретов",
+          "egress-gateway": "Сетевой шлюз",
+          "staff-control-center": "Интерфейс Control Center",
+        },
+        states: {
+          READY: "Готово",
+          UNAVAILABLE: "Нет сведений",
+          UNSTABLE: "Проверьте реплики",
+          STRATEGY: "Проверьте стратегию выпуска",
+          INTERVAL: "Требуется не менее 10 с",
+        },
+      },
+      preparation: {
+        title: "Подготовка служб к обновлению",
+        apply: "Применить план готовности",
+        impact:
+          "Изменения для текущей установки — {changes}. При выпуске новой версии следующая реплика будет заменена только после устойчивой готовности предыдущей. Состав и число реплик сохранятся. План {plan}.",
+        interval: "{service} · {before} → {after} с",
+        hint: "План увеличит время проверки новых реплик. Более строгие настройки сохранятся.",
+        expired:
+          "План устарел или службы ещё не готовы. Дождитесь новой проверки.",
+        READY: "План готовности служб",
+        REQUESTED: "План принят. Ожидаем исполнителя установки.",
+        APPLYING: "Проверяем и применяем изменения",
+        SUCCEEDED: "Настройки готовности подтверждены",
+        FAILED: "Подготовка остановлена",
+        PENDING: "Ожидает",
+        CHECKING: "Нужна сверка",
+        VERIFIED: "Проверено",
+        AUTHORITY_EXPIRED:
+          "Срок подтверждения истёк или права изменились. Проверьте текущее состояние.",
+        TARGET_CHANGED: "Состав установки изменился. Проверьте новый план.",
+        RECEIPT_REQUIRED:
+          "Часть изменений могла примениться. Сверьте интервалы служб перед новым подтверждением.",
+        SERVICE_UNAVAILABLE:
+          "Не удалось проверить службы. Убедитесь, что исполнитель установки подключён.",
+        changed: "Состояние изменилось. Проверьте план ещё раз.",
+        unknown:
+          "Приём заявки не подтверждён. Проверьте состояние перед повтором.",
+      },
+      channel: "Сервис обслуживания",
+      checkChannel: "Проверить отдельный канал",
+      transfer: "Перейти на сервис обслуживания",
+      returnToPrimary: "Вернуться на основной канал",
+      returnFailed:
+        "Основной канал пока не подтвердил состояние операций. Панель остаётся на сервисе обслуживания. Попробуйте вернуться позже.",
+      viaService:
+        "Вы работаете через сервис обслуживания. Здесь можно проверить службы и запустить резервное копирование при наличии прав. Для завершения обслуживания вернитесь на основной канал.",
+      transferFailed:
+        "Панель получила данные через основной API. Связь с сервисом обслуживания пока не подтверждена.",
+      channelVerifiedAt: "Связь проверена в {time}",
+      link: {
+        lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
+        idle: "При включении обслуживания панель запустит сервис и переключится на него после проверки связи и прав.",
+        starting:
+          "Сервис запускается. Оставьте основной API доступным до проверки связи.",
+        checking: "Проверяем связь с сервисом для текущего обслуживания.",
+        verified:
+          "Связь подтверждена. Сервис проверяет доступность отдельного канала.",
+        restored:
+          "Сервис обслуживания отвечает. Доступ к операциям проверяется отдельно.",
+        unconfirmed:
+          "Связь с сервисом пока не подтверждена. Проверка продолжится автоматически.",
+        separate: "Сервис отвечает. Основной API недоступен.",
+        failed:
+          "Связь с сервисом не подтверждена. Сохраните доступ к основному API. Проверка повторится автоматически.",
+      },
       versionCopyFailed: "Не удалось скопировать. Выделите номер вручную.",
       enable: "Включить обслуживание",
       resume: "Выключить обслуживание",
@@ -5228,6 +5395,10 @@ const ru = {
     },
     releaseUpdate: {
       title: "Обновления",
+      bundle: releaseBundleMessages.ru,
+      handoff: handoffMessages.ru,
+      installation: installationMessages.ru,
+      reconnect: reconnectMessages.ru,
       channel: "Канал",
       channels: { stable: "Стабильный", rc: "С релиз-кандидатами" },
       current: "Установленная версия",
@@ -5351,8 +5522,11 @@ const ru = {
       "К сообщению можно приложить до 8 файлов общим объёмом до 512 МиБ. Уберите часть файлов, отправьте файл поменьше или попросите администратора увеличить лимит.",
     uploadTimeout:
       "Время ожидания загрузки истекло. Проверьте, появился ли файл, прежде чем отправлять его снова.",
+    empty: "Пустой файл",
+    unsupported: "Формат не поддерживается",
+    emptyFile: "Файл «{name}» пуст. Уберите его или выберите непустой файл.",
     invalidFile:
-      "Проверьте размер и формат файла «{name}». Поддерживаются непустые файлы {formats}.",
+      "Уберите файл «{name}» или выберите другой формат. В чате доступны {formats}.",
     uploadAccess: "Не удалось подтвердить право на загрузку файлов.",
     drop: "Отпустите файлы для загрузки",
     remove: "Убрать загруженный файл «{name}» из вложений",
@@ -6314,11 +6488,13 @@ const en = {
   kubernetesChildGate: kubernetesChildGateMessages.en,
   kubernetesResourceMaterial: kubernetesResourceMaterialMessages.en,
   personalEmail: personalEmailMessages.en,
+  routeReview: routeReviewMessages.en,
   modelDiscovery: modelDiscoveryMessages.en,
   telegramNotifications: telegramNotificationsMessages.en,
   launchImage: launchImageMessages.en,
   packageFile: packageFileMessages.en,
   searchServices: searchServicesMessages.en,
+  sessionArchive: archiveMessages.en,
   modelMeasurements: modelMeasurementMessages.en,
   integrationConsents: approvalConsentMessages.en,
   credentialPolicy: {
@@ -7103,6 +7279,8 @@ const en = {
     newConnection: "Connection",
     newConnectionHint:
       "Select an existing connection with the same adapter. Confirmation creates or changes its binding to this revision and does not run the integration.",
+    connectionBindingEffects:
+      "Changing a binding disables grants and clears the connection check result. Reconfigure credentials if required, then test the connection and grant access again.",
     connectionAlreadyBound: "Already bound to this configuration",
     bindNewConnection: "Bind connection",
     detach: "Detach from Git",
@@ -7804,8 +7982,20 @@ const en = {
     description:
       "Sign in with the identity provider configured for your organization.",
     checking: "Checking secure session…",
+    sessionRecovering:
+      "The server did not respond during sign-in verification. We will check again every 15 seconds without resubmitting your task.",
     sessionUnavailable:
       "The server did not respond during sign-in verification. Try again in a minute. Checking your session again will not resubmit your task.",
+    maintenanceService: "Maintenance service",
+    maintenanceNoAccess:
+      "Could not verify access to operations. Commands are unavailable until the session is verified.",
+    maintenanceGatewayUnavailable:
+      "Commands are unavailable until the session is verified. The maintenance service is responding, but access checks require a running API gateway. Wait for the connection to recover and check the previous request before retrying.",
+    maintenanceUnconfirmed:
+      "Request not confirmed. Check the backup status before submitting again.",
+    waitingTitle: "Reconnecting to Kodex",
+    waitingForAdministration:
+      "We check the main server every 15 seconds. Administration will reopen when the connection is restored. Commands will not be resubmitted.",
     recheck: "Check session again",
     signIn: "Sign in",
     logout: "Sign out",
@@ -10780,6 +10970,8 @@ const en = {
         "This condition works only for permissions that support it in the server registry.",
       invalidWindow: "The end date must be later than the start date.",
       operationCount: "Typed operations: {count}",
+      routeApprovalOwner:
+        "Only the owner can assign a role that allows provider route approval. Choose a different role or contact the owner.",
       permissionRegistryUnavailable:
         "This role version contains obsolete permissions. Publish a new role version without them or select another current role. The existing binding has not changed.",
       create: "Create binding",
@@ -11154,7 +11346,7 @@ const en = {
       action: "Prepare provider request",
       title: "New provider route request",
       handoff:
-        "Send the route details to the installation operator for review. You can connect an account and set up its API key once the route is published.",
+        "The system checks the address, certificate and route compatibility. Connect an account with an API key after approval and publication.",
       requests: {
         title: "Route requests",
         reference: "Request ID",
@@ -11162,19 +11354,18 @@ const en = {
         refresh: "Refresh requests",
         empty: "There are no route requests yet.",
         cancel: "Cancel request",
-        verify: "Check installed route",
         states: {
-          SUBMITTED: "Waiting for the installation operator",
+          SUBMITTED: "Request submitted",
           CANCELLED: "Cancelled",
-          APPROVED: "Approved for installation",
-          APPLYING: "Installation in progress",
-          PUBLISHED: "Installation confirmed",
-          DECLINED: "Declined by the operator",
+          APPROVED: "Approved. The route is pending publication",
+          APPLYING: "Publishing route",
+          PUBLISHED: "Route published",
+          DECLINED: "Request declined",
           RECONCILIATION_REQUIRED:
             "The operator needs to verify the installation result",
         },
         problems: {
-          DECLINED_BY_OPERATOR: "The operator declined to install the route.",
+          DECLINED_BY_OPERATOR: "Route publication was declined.",
           CATALOG_CHANGED: "The catalog revision changed after approval.",
           DEPLOYMENT_STATE_UNKNOWN:
             "The installation state has yet to be verified.",
@@ -11331,6 +11522,9 @@ const en = {
     tableAvailability: "Authorization method",
     tableExternalAccount: "External identity",
     tableUsage: "Usage",
+    noEligibleModel: "No model",
+    connectForModels:
+      "You can connect an account. To start a run, select an available model in the account settings.",
     noReadinessBlockers: "No blockers",
     search: "Search accounts",
     searchPlaceholder: "Name or safe label",
@@ -11385,6 +11579,7 @@ const en = {
     accountUnavailableHelp:
       "The server did not return a safe descriptor; this account cannot be used until readiness is restored.",
     blockers: {
+      MODEL_MISSING: "No model is available for runs yet.",
       PROVIDER_UNAVAILABLE: "The provider is unavailable in this installation.",
       AUTHORIZATION_UNAVAILABLE:
         "The authorization method is not ready for secure use.",
@@ -11448,6 +11643,67 @@ const en = {
     },
     maintenance: {
       title: "Maintenance mode",
+      backup: {
+        waiting:
+          "Connection lost after submitting the backup request. When the main API responds, we will check the result without sending another request.",
+        title: "Database backup",
+        description:
+          "The Control Plane database archive stays in the private installation directory. Project files and cluster configuration are excluded. Runs continue as usual.",
+        trial: "Test the restore in a separate temporary database",
+        CREATE: "Create backup",
+        CREATE_AND_TEST: "Create backup and test restore",
+        TEST_LATEST: "Test saved backup",
+        existingTrial: "Saved backup test",
+        confirmTrial:
+          "Use the existing {bytes}-byte archive with SHA-256 {digest}. No new backup will be created.",
+        expiredTrial:
+          "Verification timed out. The previous trial result is unconfirmed.",
+        withTrial: "With restore test",
+        withoutTrial: "Backup and verification only",
+        offline:
+          "The operator has not confirmed readiness. Check the backup service on the installation host.",
+        changed:
+          "The offer has changed. Check backup status and confirm again.",
+        confirm:
+          "A new archive containing confidential data will be stored privately. Existing copies will be kept. Source and storage fingerprint is {target}.",
+        testImpact:
+          "The verified archive will be restored in an isolated offline database. The live database will remain unchanged.",
+        skipImpact: "Only the archive checksum will be verified.",
+        expiredCheck:
+          "Verification timed out. An archive may already exist. Check the previous copy on the installation host. Confirming will create a separate backup.",
+        steps: {
+          READY: "Ready",
+          REQUESTED: "Requested",
+          CREATING: "Creating archive",
+          VERIFYING: "Checking archive",
+          TESTING: "Testing restore",
+          SUCCEEDED: "Complete",
+          FAILED: "Failed",
+          UNCONFIRMED: "Verification required",
+        },
+        problems: {
+          AUTHORITY_EXPIRED:
+            "The request expired or owner permissions changed. Verify the result.",
+          TARGET_CHANGED: "Source changed. Check the installation settings.",
+          STORAGE_LOW: "Free space in the backup directory.",
+          RECEIPT_REQUIRED:
+            "Checking the receipt on the installation host for up to 40 minutes from the start of the operation. The export will not be repeated.",
+          TRIAL_FAILED:
+            "Restore could not be verified. Check the archive and temporary database.",
+          SERVICE_UNAVAILABLE: "Check the backup service.",
+        },
+      },
+      unverified: "Status unconfirmed",
+      impact:
+        "At the last check, {active} runs were active and {queued} were queued.",
+      countsUnavailable:
+        "The server did not report active and queued run counts.",
+      throttled:
+        "The server is limiting requests. This panel will check the status after a pause without resending the command.",
+      reconnecting:
+        "Connection lost. We will automatically check the status without resending the command.",
+      checkRequired:
+        "Check the current status before changing the mode. Checking will not resend the command.",
       open: "New runs are enabled",
       closed: "New runs are paused",
       openHint: "Pause new runs to let existing work finish.",
@@ -11458,6 +11714,84 @@ const en = {
       version: "Maintenance version for queue verification",
       copyVersion: "Copy maintenance version",
       versionCopied: "Version copied",
+      services: {
+        settling:
+          "The replica count matches the target. Wait for the new version to be confirmed and old replicas to terminate.",
+        title: "Ready for update · {ready} of {total}",
+        hint: "Replica counts and update settings are checked every 5 seconds while this list is open. New runs can start unless maintenance is enabled.",
+        observed: "Last checked at {time}.",
+        counts:
+          "Available replicas {available} · Target {desired} · Minimum ready time {seconds} s",
+        names: {
+          "control-api-gateway": "API gateway",
+          "control-plane": "Control plane",
+          "secret-broker": "Secret broker",
+          "egress-gateway": "Egress gateway",
+          "staff-control-center": "Control Center",
+        },
+        states: {
+          READY: "Ready",
+          UNAVAILABLE: "Unknown",
+          UNSTABLE: "Check replicas",
+          STRATEGY: "Check rollout strategy",
+          INTERVAL: "At least 10 s required",
+        },
+      },
+      preparation: {
+        title: "Prepare services for update",
+        apply: "Apply readiness plan",
+        impact:
+          "Changes to this installation — {changes}. During an update the next replica will be replaced only after the previous replica remains ready. Pod templates and replica counts will stay the same. Plan {plan}.",
+        interval: "{service} · {before} → {after} s",
+        hint: "The plan extends readiness checks for new replicas. Stricter settings are preserved.",
+        expired:
+          "The plan has expired or services are not ready yet. Wait for the next check.",
+        READY: "Service readiness plan",
+        REQUESTED: "Plan accepted. Waiting for the installation worker.",
+        APPLYING: "Verifying and applying changes",
+        SUCCEEDED: "Readiness settings verified",
+        FAILED: "Preparation stopped",
+        PENDING: "Pending",
+        CHECKING: "Requires verification",
+        VERIFIED: "Verified",
+        AUTHORITY_EXPIRED:
+          "Approval expired or permissions changed. Check the current state.",
+        TARGET_CHANGED: "The installation changed. Review the new plan.",
+        RECEIPT_REQUIRED:
+          "Some changes may have been applied. Check the intervals before approving a new plan.",
+        SERVICE_UNAVAILABLE:
+          "The services could not be verified. Check the installation worker connection.",
+        changed: "The state changed. Review the plan again.",
+        unknown:
+          "Request acceptance is unconfirmed. Check status before trying again.",
+      },
+      channel: "Maintenance service",
+      checkChannel: "Check separate channel",
+      transfer: "Switch to maintenance service",
+      returnToPrimary: "Return to main connection",
+      returnFailed:
+        "The main connection could not confirm the operation status. The panel is still using the maintenance service. Try returning later.",
+      viaService:
+        "Using the maintenance service. You can check services and request a backup if authorized. Return to the main connection to end maintenance.",
+      transferFailed:
+        "The panel received an update from the main API. The maintenance service connection is still unverified.",
+      channelVerifiedAt: "Connection verified at {time}",
+      link: {
+        lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",
+        idle: "Enabling maintenance starts the service. This panel will switch to it after verifying the connection and permissions.",
+        starting:
+          "The service is starting. Keep the main API available until the check succeeds.",
+        checking: "Checking service connectivity for this maintenance window.",
+        verified:
+          "Connection verified. The service monitors the separate channel.",
+        restored:
+          "The maintenance service is responding. Access to operations is checked separately.",
+        unconfirmed:
+          "The maintenance connection has not been confirmed. Checks will continue automatically.",
+        separate: "The service is responding. The main API is unavailable.",
+        failed:
+          "Could not verify the connection. Keep the main API available. The check will retry automatically.",
+      },
       versionCopyFailed: "Copy failed. Select the number manually.",
       enable: "Enable maintenance",
       resume: "End maintenance",
@@ -11471,6 +11805,10 @@ const en = {
     },
     releaseUpdate: {
       title: "Updates",
+      bundle: releaseBundleMessages.en,
+      handoff: handoffMessages.en,
+      installation: installationMessages.en,
+      reconnect: reconnectMessages.en,
       channel: "Channel",
       channels: { stable: "Stable", rc: "Including release candidates" },
       current: "Installed version",
@@ -11593,8 +11931,11 @@ const en = {
       "Attach up to 8 files, 512 MiB in total. Remove some files, send a smaller file, or ask an administrator to raise the limit.",
     uploadTimeout:
       "The upload timed out. Check whether the file appeared before sending it again.",
+    empty: "Empty file",
+    unsupported: "Unsupported format",
+    emptyFile: "“{name}” is empty. Remove it or select a non-empty file.",
     invalidFile:
-      "Check the size and format of “{name}”. Supported non-empty files include {formats}.",
+      "Remove “{name}” or choose another format. Chat supports {formats}.",
     uploadAccess: "Unable to verify permission to upload files.",
     drop: "Drop files to upload",
     remove: "Remove uploaded file “{name}” from attachments",

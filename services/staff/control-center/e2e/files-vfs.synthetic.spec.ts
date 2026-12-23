@@ -850,21 +850,23 @@ test.describe("Передача оригиналов вложений", () => {
     await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
   });
 
-  test("Досылка отклоняет больше 8 МиБ или восьми файлов с пояснением", async ({
+  test("Досылка принимает оригинал больше 8 МиБ в пределах общего лимита", async ({
+    page,
+  }) => {
+    const uploads = await setup(page, true, "two=1");
+    await page.getByRole("button", { name: "Выбрать загруженные" }).click();
+    await page.getByRole("option", { name: /Большая таблица/ }).click();
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("Досылка отклоняет девятый файл до начала передачи", async ({
     page,
   }) => {
     const uploads = await setup(page);
     const input = page.locator(selector);
-    await input.setInputFiles({
-      name: "large.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.alloc(8 * 1024 * 1024 + 1),
-    });
     const alert = page.getByRole("alert");
-    await expect(alert).toHaveText(/8 МиБ.*администратора/);
-    await page
-      .getByRole("button", { name: /Убрать загруженный файл «large/ })
-      .click();
     await input.setInputFiles(
       Array.from({ length: 9 }, (_, i) => ({
         name: `notes-${String(i)}.md`,
@@ -877,6 +879,33 @@ test.describe("Передача оригиналов вложений", () => {
       page.getByRole("button", { name: "Отправить" }),
     ).toBeDisabled();
     expect(uploads).toHaveLength(0);
+  });
+
+  test("Вложение с неподдерживаемым типом приостанавливает остальные файлы", async ({
+    page,
+  }) => {
+    const uploads = await setup(page);
+    await page.locator(selector).setInputFiles([
+      { name: "пустой.md", mimeType: "text/markdown", buffer: Buffer.alloc(0) },
+      { name: "тест.csv", mimeType: "text/csv", buffer: Buffer.from("a,b") },
+      {
+        name: "готов.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("ok"),
+      },
+    ]);
+    const queue = page.locator(".attachment-composer__queue");
+    await expect(queue).toContainText("Пустой файл");
+    await expect(queue).toContainText("Формат не поддерживается");
+    await expect(queue).toContainText("Загрузка приостановлена");
+    await expect(page.getByRole("alert")).toHaveText(/пустой.md.*пуст/);
+    await queue.getByRole("button", { name: /Убрать .*пустой.md/ }).click();
+    await expect(page.getByRole("alert")).toHaveText(/тест.csv/);
+    expect(uploads).toHaveLength(0);
+    await queue.getByRole("button", { name: /Убрать .*тест.csv/ }).click();
+    await expect.poll(() => uploads.length).toBe(1);
+    await expect(queue).toContainText("Готов");
+    await expect(page.getByRole("button", { name: "Отправить" })).toBeEnabled();
   });
 
   test("Неподдерживаемый тип не загружается из перетаскивания", async ({
@@ -893,6 +922,9 @@ test.describe("Передача оригиналов вложений", () => {
       );
     });
     await expect(page.getByRole("alert")).toHaveText(/archive.zip/);
+    const queue = page.locator(".attachment-composer__queue");
+    await expect(queue).toContainText("Формат не поддерживается");
+    await expect(queue).not.toContainText("В очереди");
     await expect(
       page.getByRole("button", { name: "Отправить" }),
     ).toBeDisabled();

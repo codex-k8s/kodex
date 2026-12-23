@@ -10,6 +10,7 @@ import {
 } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { AppProblem } from "@/shared/api/problem";
 import type { MaintenanceState } from "@/shared/api/generated/openapi/types.gen";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 
@@ -125,4 +126,50 @@ it("перечитывает режим с пустой очередью пос�
   app.unmount();
   await vi.advanceTimersByTimeAsync(500);
   expect(mocks.refreshMaintenance).toHaveBeenCalledTimes(3);
+});
+
+it("выдерживает Retry-After даже при новых событиях и прекращает чтение после отзыва прав", async () => {
+  vi.useFakeTimers();
+  const realtime = reactive(mocks.realtime);
+  mocks.realtime = realtime;
+  const state = {
+    enabled: true,
+    version: 5,
+    changedAt: "2026-12-05T00:00:00Z",
+  };
+  mocks.refreshMaintenance
+    .mockRejectedValueOnce(
+      new AppProblem({
+        status: 429,
+        code: "RATE_LIMITED",
+        kind: "unavailable",
+        retryable: true,
+        retryAfterSeconds: 45,
+      }),
+    )
+    .mockRejectedValueOnce(
+      new AppProblem({
+        status: 403,
+        code: "FORBIDDEN",
+        kind: "forbidden",
+        retryable: false,
+      }),
+    );
+  const app = createNoopRenderer().createApp(
+    defineComponent({ setup: () => () => h(MaintenancePanel, { state }) }),
+  );
+  app.use(createI18n({ legacy: false, locale: "ru", missingWarn: false }));
+  app.provide(ssrContextKey, {});
+  app.mount({});
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(mocks.refreshMaintenance).toHaveBeenCalledOnce();
+  realtime.maintenanceChangeSequence++;
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(44999);
+  expect(mocks.refreshMaintenance).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(mocks.refreshMaintenance).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(mocks.refreshMaintenance).toHaveBeenCalledTimes(2);
+  app.unmount();
 });

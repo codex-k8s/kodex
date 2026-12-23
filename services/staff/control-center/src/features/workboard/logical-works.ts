@@ -96,12 +96,15 @@ export function useLogicalWorks(
   let currentRequest: AbortController | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let deferred = false;
+  let deferredWindow = 0;
   let cursorPageSize: number | undefined;
 
   function clear(): void {
     deferred = false;
+    deferredWindow = 0;
     currentRequest?.abort();
     clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     items.value = [];
     total.value = undefined;
     nextPageToken.value = undefined;
@@ -112,13 +115,29 @@ export function useLogicalWorks(
     loadingMore.value = false;
   }
 
+  // В фоне поиск по прямой ссылке и прокрутка могут запросить ещё страницу.
+  // Запоминаем только размер окна. При показе проверяем доступ с первой
+  // страницы, не продолжаем старый курсор и не дублируем обновление от сокета.
+  function deferWindow(minimum = items.value.length + pageSize()): void {
+    deferredWindow = Math.max(deferredWindow, minimum);
+    invalidate();
+  }
+
   async function load(more: boolean, keepWindow = false): Promise<void> {
     const requestOwner = owner();
     if (
       !requestOwner ||
-      (more && (loading.value || loadingMore.value || !nextPageToken.value))
+      (more &&
+        (deferredWindow > 0 ||
+          loading.value ||
+          loadingMore.value ||
+          !nextPageToken.value))
     )
       return;
+    if (more && hidden()) {
+      deferWindow();
+      return;
+    }
     currentRequest?.abort();
     const request = new AbortController();
     currentRequest = request;
@@ -133,7 +152,10 @@ export function useLogicalWorks(
     loadingMore.value = more;
     problem.value = undefined;
     try {
-      const minimum = keepWindow ? items.value.length : 0;
+      const minimum = keepWindow
+        ? Math.max(items.value.length, deferredWindow)
+        : 0;
+      deferredWindow = 0;
       const merged = [...(more ? items.value : [])];
       const seen = new Set(merged.map((work) => work.rootRunRef));
       const cursors = new Set<string>();
@@ -146,6 +168,10 @@ export function useLogicalWorks(
       let cursor = token;
       let expectedTotal: number | undefined;
       do {
+        if (cursor && hidden()) {
+          deferWindow(minimum);
+          return;
+        }
         if (cursor) cursors.add(cursor);
         const page = await read(selection, size, cursor, request.signal);
         if (!active()) return;
@@ -173,7 +199,8 @@ export function useLogicalWorks(
       if (!active()) return;
       const issue = asProblem(error);
       if (more && issue.status === 412) {
-        await load(false);
+        if (hidden()) deferWindow();
+        else await load(false);
         return;
       }
       if (
@@ -199,17 +226,19 @@ export function useLogicalWorks(
     },
     { immediate: true },
   );
-  function invalidate(): void {
-    clearTimeout(refreshTimer);
+  function invalidate(delay = 400): void {
+    // Не отодвигаем чтение при каждом событии. Иначе непрерывный поток
+    // одного проекта может оставить дерево без обновлений до конца работы.
     deferred = hidden();
-    if (deferred) return;
+    if (deferred || refreshTimer !== undefined) return;
     refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
       if (loading.value || loadingMore.value || hidden()) {
         invalidate();
         return;
       }
       void load(false, true);
-    }, 400);
+    }, delay);
   }
   function hidden(): boolean {
     return (

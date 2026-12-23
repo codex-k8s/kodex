@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 import copy
+import ipaddress
 import os
 from pathlib import Path
 import socket
@@ -66,6 +67,45 @@ class ModelProviderTLSProofTests(unittest.TestCase):
     def create(self, pins=None):
         return proof.create_proof(self.state, SOURCE, REQUEST, self.registration,
                                   PINS if pins is None else pins, self.output)
+
+    def automatic(self):
+        return proof.create_proof(self.state, SOURCE, REQUEST, self.registration, None, self.output)
+
+    def test_dns_full_set_and_image_registration(self):
+        self.document['models'][0]['image_input'] = True
+        self.write_registration()
+        addresses = {ipaddress.ip_interface(pin).ip for pin in PINS}
+        with patch.object(proof, 'resolve_exact', return_value=addresses) as resolve:
+            self.assertEqual(self.automatic()['state'], 'TLS_VERIFIED')
+        self.assertEqual(resolve.call_args_list, [call('models.example.com.')] * 2)
+        receipt = proof.rollout.exact_json(self.output.read_bytes())
+        self.assertEqual([entry['cidr'] for entry in receipt['verifiedPins']], PINS)
+        self.assertEqual(receipt['registrationSha256'], proof.rollout.digest(self.registration.read_bytes()))
+
+    def test_dns_mixed_networks_and_changed_answer(self):
+        external = ipaddress.ip_address('8.8.8.8')
+        for denied in ('10.0.0.1', '::1', '169.254.169.254', 'ff02::1', '::ffff:127.0.0.1'):
+            with patch.object(proof, 'resolve_exact', return_value={external, ipaddress.ip_address(denied)}):
+                with self.assertRaisesRegex(Rejected, 'PROVIDER_DNS_NON_PUBLIC'):
+                    self.automatic()
+        with patch.object(proof, 'resolve_exact', side_effect=Rejected('OIDC_DNS_FAILED')):
+            with self.assertRaisesRegex(Rejected, 'PROVIDER_DNS_FAILED'):
+                self.automatic()
+        self.socket.assert_not_called()
+        with patch.object(proof, 'resolve_exact', side_effect=[{external}, {ipaddress.ip_address('1.1.1.1')}]):
+            with self.assertRaisesRegex(Rejected, 'PROVIDER_DNS_CHANGED'):
+                self.automatic()
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_or_cancelled_request_never_resolves(self):
+        with patch.object(proof, 'resolve_exact') as resolve:
+            for endpoint in ('https://host.svc.cluster.local/v1', 'http://example.org/v1', 'https://a@b.example/v1'):
+                with self.assertRaises(Rejected):
+                    proof.resolve_registration_pins(endpoint)
+            self.request['state'] = 'CANCELLED'
+            with self.assertRaisesRegex(Rejected, 'PROVIDER_TLS_PROOF_REQUEST_DRIFT'):
+                self.automatic()
+            resolve.assert_not_called()
 
     def test_exact_publication_proof_from_literal_ipv4_and_ipv6(self):
         status = self.create()

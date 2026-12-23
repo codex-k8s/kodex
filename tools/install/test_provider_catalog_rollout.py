@@ -266,6 +266,12 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, 'PROVIDER_PUBLICATION_OBJECT_DISCOVERY_CHANGED'):
             rollout.workload_inventory(installation, 'secret-broker', uid)
 
+    def test_image_input_fingerprint(self):
+        request = rollout.exact_json(b'{"schema":"kodex.model-provider-registration/v1","provider_id":"test-provider","base_url":"https://api.example.com/v1","api":"CHAT_COMPLETIONS","route_kind":"DIRECT","models":[{"id":"research/model:7b","context_window_tokens":32768,"maximum_output_tokens":8192,"image_input":true}]}')
+        self.assertEqual(rollout.registration(request)[1], '439a26e71fcdf79e50f881383f99210faa3b6081617c359d070bfe2f2c8252cd')
+        del request['models'][0]['image_input']
+        self.assertNotEqual(rollout.registration(request)[1], '439a26e71fcdf79e50f881383f99210faa3b6081617c359d070bfe2f2c8252cd')
+
     def test_browser_registration_fingerprint(self):
         request = dict(models=[dict(maximum_output_tokens=8192, id='research/model:7b', context_window_tokens=32768),
                                dict(id='large/tool-model', context_window_tokens=2_000_000, maximum_output_tokens=1)],
@@ -487,10 +493,21 @@ class Tests(unittest.TestCase):
         value = {'modelProviderCatalogDigest': 'a' * 64, 'digest': 'b' * 64,
                  'policyState': 'ACTIVE', 'processState': 'READY', 'resolverState': 'CONFIGURED'}
         self.assertTrue(rollout.egress_policy_matches(Response(rollout.compact(value)), 'a' * 64, 'b' * 64))
+        for malformed in (b'[]', b'null', b'{', b'{"digest":1,"digest":2}', b'[' * 2000 + b']' * 2000):
+            self.assertFalse(rollout.egress_policy_matches(Response(malformed), 'a' * 64, 'b' * 64))
         for field in value:
             unhealthy = {**value, field: 'wrong'}
             self.assertFalse(rollout.egress_policy_matches(Response(rollout.compact(unhealthy)), 'a' * 64, 'b' * 64))
 
+
+    def test_one_unresponsive_replica_blocks_technical_readback(self):
+        for name in rollout.COMPONENTS:
+            with self.subTest(component=name), patch.object(
+                rollout, 'technical_pod_readback', side_effect=[True, TimeoutError()]
+            ) as readback:
+                pods = ['first', 'second']
+                self.assertFalse(rollout.consumer_ready(None, name, pods, 'a' * 64, 'b' * 64))
+                self.assertEqual([call.args[1] for call in readback.call_args_list], pods)
 
     def test_request_export_uses_two_equal_owner_reads(self):
         with tempfile.TemporaryDirectory() as directory:

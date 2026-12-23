@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 126 and .policy.authority_abi_version == 2 and
+  .policy_revision == 129 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -738,7 +738,7 @@ jq -e --slurpfile predecessor "$runtime_web_read_candidate" '
 search_candidate="$temporary_directory/authority-policy-126.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$search_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 126 --output "$search_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$provider_registration_candidate" '
@@ -758,6 +758,69 @@ jq -e --slurpfile predecessor "$provider_registration_candidate" '
     .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
 ' "$search_candidate" >/dev/null || fail 'search service policy changes a predecessor binding'
-cmp -s "$search_candidate" "$canonical" || fail 'generated revision 126 differs from the canonical publisher file'
+decision_candidate="$temporary_directory/authority-policy-127.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 127 --output "$decision_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$search_candidate" '
+  {
+    "platform.command.provider-route-registrations.approve": ["PlatformCommandService/ApproveProviderRouteRegistration", "REQUIRED"],
+    "platform.command.provider-route-registrations.decline": ["PlatformCommandService/DeclineProviderRouteRegistration", "REQUIRED"]
+  } as $operations |
+  .policy_revision == 127 and
+  ([.policy.operation_bindings[] | select($operations[.operation_id] != null)] as $decisions |
+    ($decisions | length) == 2 and all($decisions[]; .operation_id as $id |
+      .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+      .full_method == ("/controlplane.v1." + $operations[$id][0]) and
+      .authority_proof_producer_id == "control-plane.oidc" and .permission == $id and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"REQUIRED",version:$operations[$id][1],attempt:"FORBIDDEN",idempotency:$operations[$id][1]})) and
+  ((.policy_revision = 126 |
+    .policy.operation_bindings |= map(select($operations[.operation_id] == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select($operations[.] == null))) == $predecessor[0])
+' "$decision_candidate" >/dev/null || fail 'provider decisions policy changes a predecessor binding'
+backup_candidate="$temporary_directory/authority-policy-128.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 128 --output "$backup_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$decision_candidate" '
+  "platform.command.maintenance.backup" as $id |
+  .policy_revision == 128 and
+  ([.policy.operation_bindings[] | select(.operation_id == $id)] as $backup |
+   ($backup | length) == 1 and all($backup[];
+      .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+      .full_method == "/controlplane.v1.PlatformCommandService/RequestInstallationBackup" and
+      .authority_proof_producer_id == "control-plane.oidc" and .permission == $id and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"REQUIRED",attempt:"FORBIDDEN",idempotency:"REQUIRED"})) and
+  ((.policy_revision = 127 |
+    .policy.operation_bindings |= map(select(.operation_id != $id)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $id))) == $predecessor[0])
+' "$backup_candidate" >/dev/null || fail 'backup policy changes a predecessor binding'
+availability_candidate="$temporary_directory/authority-policy-129.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$availability_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$backup_candidate" '
+  "platform.command.maintenance.availability" as $id |
+  .policy_revision == 129 and
+  ([.policy.operation_bindings[] | select(.operation_id == $id)] as $availability |
+   ($availability | length) == 1 and all($availability[];
+      .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+      .full_method == "/controlplane.v1.PlatformCommandService/RequestInstallationAvailability" and
+      .authority_proof_producer_id == "control-plane.oidc" and .permission == $id and
+      .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false and
+      .request_profile == {mode:"UNARY_PROTO_SHA256",resource:"FORBIDDEN",version:"REQUIRED",attempt:"FORBIDDEN",idempotency:"REQUIRED"})) and
+  ((.policy_revision = 128 |
+    .policy.operation_bindings |= map(select(.operation_id != $id)) |
+    .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $id))) == $predecessor[0])
+' "$availability_candidate" >/dev/null || fail 'availability policy changes a predecessor binding'
+cmp -s "$availability_candidate" "$canonical" || fail 'generated revision 129 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

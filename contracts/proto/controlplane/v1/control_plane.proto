@@ -262,6 +262,8 @@ service PlatformCommandService {
   rpc CreateProviderAccount(CreateProviderAccountRequest) returns (CreateProviderAccountResponse);
   rpc SubmitProviderRouteRegistration(SubmitProviderRouteRegistrationRequest) returns (SubmitProviderRouteRegistrationResponse);
   rpc CancelProviderRouteRegistration(CancelProviderRouteRegistrationRequest) returns (CancelProviderRouteRegistrationResponse);
+  rpc ApproveProviderRouteRegistration(ApproveProviderRouteRegistrationRequest) returns (ApproveProviderRouteRegistrationResponse);
+  rpc DeclineProviderRouteRegistration(DeclineProviderRouteRegistrationRequest) returns (DeclineProviderRouteRegistrationResponse);
   rpc CreateProviderModelOffer(CreateProviderModelOfferRequest) returns (CreateProviderModelOfferResponse);
   rpc UpdateProviderModelOffer(UpdateProviderModelOfferRequest) returns (UpdateProviderModelOfferResponse);
   rpc StartProviderAccountDeviceAuthorization(StartProviderAccountDeviceAuthorizationRequest) returns (StartProviderAccountDeviceAuthorizationResponse);
@@ -341,6 +343,8 @@ service PlatformCommandService {
   rpc RejectManagedConfigurationGitWriteBack(RejectManagedConfigurationGitWriteBackRequest) returns (RejectManagedConfigurationGitWriteBackResponse);
   rpc CancelManagedConfigurationGitWriteBack(CancelManagedConfigurationGitWriteBackRequest) returns (CancelManagedConfigurationGitWriteBackResponse);
   rpc UpdateBranding(UpdateBrandingRequest) returns (UpdateBrandingResponse);
+  rpc RequestInstallationAvailability(RequestInstallationAvailabilityRequest) returns (RequestInstallationAvailabilityResponse);
+  rpc RequestInstallationBackup(RequestInstallationBackupRequest) returns (RequestInstallationBackupResponse);
   rpc SetMaintenanceMode(SetMaintenanceModeRequest) returns (SetMaintenanceModeResponse);
   rpc SetSearchService(SetSearchServiceRequest) returns (SetSearchServiceResponse);
   rpc SetArtifactScanning(SetArtifactScanningRequest) returns (SetArtifactScanningResponse);
@@ -10669,6 +10673,8 @@ message ListModelDiscoveryRequest {
   string reasoning = 9;
   string cache = 10;
   string group_by = 11;
+  string model_id = 12;
+  string search_scope = 13;
 }
 message ListModelDiscoveryResponse {
   repeated ModelDiscoveryModel models = 1;
@@ -10947,6 +10953,62 @@ message UpdateBrandingResponse {
   int64 version = 1;
 }
 
+// RequestInstallationAvailabilityRequest подтверждает неизменяемый план для пяти служб.
+message RequestInstallationAvailabilityRequest {
+  MutationContext mutation = 1;
+  string plan_sha256 = 2;
+}
+
+// RequestInstallationAvailabilityResponse подтверждает только сохранение заявки.
+message RequestInstallationAvailabilityResponse {
+  int64 version = 1;
+}
+
+// InstallationAvailabilityStatus показывает только проверяемые изменения и состояние исполнения.
+message InstallationAvailabilityStatus {
+  int64 version = 1;
+  string plan_sha256 = 2;
+  string step = 3;
+  google.protobuf.Timestamp offered_until = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  optional string problem = 6;
+  repeated AvailabilityChange changes = 7;
+}
+
+// AvailabilityChange содержит интервал до изменения и результат сверки одной службы.
+message AvailabilityChange {
+  string service = 1;
+  optional int32 before_seconds = 2;
+  int32 after_seconds = 3;
+  string status = 4;
+}
+
+// RequestInstallationBackupRequest закрепляет действие и предложение исполнителя установки.
+message RequestInstallationBackupRequest {
+  MutationContext mutation = 1;
+  string target_sha256 = 2;
+  string action = 3;
+}
+
+// RequestInstallationBackupResponse подтверждает только приём заявки.
+message RequestInstallationBackupResponse {
+  int64 version = 1;
+}
+
+// InstallationBackupStatus не содержит путь, содержимое архива и реквизиты подключения.
+message InstallationBackupStatus {
+  int64 version = 1;
+  string target_sha256 = 2;
+  string step = 3;
+  google.protobuf.Timestamp offered_until = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  optional string action = 6;
+  optional string problem = 7;
+  optional string archive_sha256 = 8;
+  optional int64 archive_bytes = 9;
+  google.protobuf.Timestamp rehearsal_until = 10;
+}
+
 // SetMaintenanceModeRequest явно включает или выключает допуск с ожидаемой версией.
 message SetMaintenanceModeRequest {
   MutationContext mutation = 1;
@@ -10963,9 +11025,15 @@ message MaintenanceState {
   bool enabled = 1;
   int64 version = 2;
   google.protobuf.Timestamp changed_at = 3;
-  // Числа активных и ожидающих запусков вычисляются только при закрытом допуске.
+  // Снимок активных и ожидающих запусков доступен до и после приостановки допуска.
   optional int64 active_runs = 4;
   optional int64 queued_runs = 5;
+  // Метка канала сверяет путь до службы и не даёт прав на команды.
+  optional string channel_state = 6;
+  optional string channel_fingerprint = 7;
+  repeated MaintenanceServiceObservation services = 8;
+  InstallationAvailabilityStatus availability = 10;
+  InstallationBackupStatus backup = 9;
 }
 
 // ReleaseUpdateStatus содержит безопасное наблюдение только для администратора организации.
@@ -11166,12 +11234,25 @@ message ProviderRouteRegistration {
   google.protobuf.Timestamp submitted_at = 7;
   google.protobuf.Timestamp updated_at = 8;
   string problem_code = 9;
+  ProviderRouteReview review = 10;
+}
+
+message ProviderRouteReview {
+  string step = 1;
+  string base_url = 2;
+  string protocol = 3;
+  repeated string model_ids = 4;
+  repeated string addresses = 5;
+  string plan_sha256 = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  string reason_code = 8;
 }
 
 message ListProviderRouteRegistrationsRequest {}
 
 message ListProviderRouteRegistrationsResponse {
   repeated ProviderRouteRegistration items = 1;
+  bool can_decide = 2;
 }
 
 message SubmitProviderRouteRegistrationRequest {
@@ -11191,6 +11272,26 @@ message CancelProviderRouteRegistrationRequest {
 }
 
 message CancelProviderRouteRegistrationResponse {
+  ProviderRouteRegistration registration = 1;
+}
+
+message ApproveProviderRouteRegistrationRequest {
+  MutationContext mutation = 1;
+  string ref = 2;
+  string plan_sha256 = 3;
+}
+
+message ApproveProviderRouteRegistrationResponse {
+  ProviderRouteRegistration registration = 1;
+}
+
+message DeclineProviderRouteRegistrationRequest {
+  MutationContext mutation = 1;
+  string ref = 2;
+  string reason_code = 3;
+}
+
+message DeclineProviderRouteRegistrationResponse {
   ProviderRouteRegistration registration = 1;
 }
 
@@ -11256,4 +11357,13 @@ message RuntimeWorkspacePackages {
   string python_index_url = 2;
   string node_registry_url = 3;
   repeated string artifact_domains = 4;
+}
+
+// MaintenanceServiceObservation содержит только результат проверки поэтапного выпуска без конфигурации Pod.
+message MaintenanceServiceObservation {
+  string service = 1;
+  string status = 2;
+  optional int32 desired = 3;
+  optional int32 available = 4;
+  optional int32 min_ready_seconds = 5;
 }

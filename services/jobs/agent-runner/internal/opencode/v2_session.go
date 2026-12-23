@@ -216,6 +216,12 @@ func (client *Client) ReadV2Final(ctx context.Context, sessionID, messageID stri
 		final.Time.Completed < final.Time.Created || final.Time.Completed > idle.Time.Created {
 		return "", ErrProtocol
 	}
+	return replyText(final)
+}
+
+// replyText limits the combined visible text without exposing tool payloads or reasoning.
+// replyText ограничивает общий размер видимого ответа, исключая результаты инструментов и рассуждения.
+func replyText(final v2Message) (string, error) {
 	var text strings.Builder
 	for _, part := range final.Content {
 		if part.Type != "text" {

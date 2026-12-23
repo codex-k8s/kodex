@@ -6,6 +6,7 @@ metadata:
     app.kubernetes.io/name: control-api-gateway
     app.kubernetes.io/component: external-gateway
 spec:
+  minReadySeconds: 10
   replicas: 3
   revisionHistoryLimit: 2
   strategy:

@@ -371,10 +371,22 @@ kubectl(){
             self.assertNotEqual(value.returncode,0)
             self.assertIn('upgrade requires',value.stderr)
 
-    def test_published_resume_check_uses_verified_inputs_and_stops_before_writes(self):
+    def test_resume_check_uses_verified_inputs_and_stops_before_writes(self):
+        for stage, preflight, status in (
+            ('published', 'preflight-published', 'PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED'),
+            ('bootstrap', 'preflight-resume', 'INITIAL_AUTHORITY_RESUME_PREFLIGHT_PASSED'),
+            ('workloads', 'preflight-workloads', 'WORKLOAD_BOOTSTRAP_RESUME_PREFLIGHT_PASSED'),
+        ):
+            with self.subTest(stage=stage):
+                self.check_resume_proof(stage, preflight, status)
+
+    def check_resume_proof(self, stage, preflight, status):
         cluster_uid = '12345678-1000-4000-8000-0123456789ab'
         namespace_uid = '12345678-2000-4000-8000-0123456789ab'
-        for scenario in ('matching', 'namespace-replaced', 'no-namespace-pin', 'with-preimage'):
+        scenarios = ['matching', 'namespace-replaced', 'no-namespace-pin', 'with-preimage']
+        if stage == 'workloads':
+            scenarios.extend(['inventory-denied', 'inventory-changed', 'previous-changed', 'approved', 'changed-before-resume'])
+        for scenario in scenarios:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 render = root / 'render.yaml'
@@ -390,8 +402,10 @@ kubectl(){
 case "$*" in
   'config current-context') printf 'synthetic\n' ;;
   *'get namespace kube-system '*) printf '%s' "$fixture_cluster" ;;
+  *'get namespace kodex-system kodex-runtime '*) printf '{"items":[]}' ;;
   *'get namespace kodex-system '*)
-    if [ "$fixture_scenario" = namespace-replaced ] && [ -f "$fixture_dir/proof" ]; then
+    if { [ "$fixture_scenario" = namespace-replaced ] && [ -f "$fixture_dir/proof" ]; } ||
+       { [ "$fixture_scenario" = changed-before-resume ] && [ -f "$fixture_dir/checked" ]; }; then
       printf '%s' "$fixture_cluster"
     else
       printf '%s' "$fixture_namespace"
@@ -406,46 +420,113 @@ case "$1" in
   -) cat >/dev/null; printf 'legacy\n' ;;
   */image_policy_inputs.py|*/portable_preflight.py|*/clamav_profile.py|*/ssh_identity_profile.py|*/ssh_qualification_profile.py|*/native_integration_egress.py|*/observability_qualification.py)
     printf '%s %s\n' "${1##*/}" "$2" >>"$fixture_dir/calls" ;;
+  */portable_state.py)
+    if [ "$2" = readback ]; then
+      printf 'state-readback\n' >>"$fixture_dir/calls"
+      exit 0
+    fi
+    [ "$2" = inventory ] && [ "$7" = --inventory ] || exit 95
+    [ "$fixture_scenario" != inventory-denied ] || exit 96
+    printf 'fixture inventory' > "$8" ;;
   */authority_registry.py)
-    [ "$2" = preflight-published ] && [ "$3" = --render ] && [ "$4" != "$fixture_dir/render.yaml" ] &&
+    [ "$2" = "$fixture_preflight" ] && [ "$3" = --render ] && [ "$4" != "$fixture_dir/render.yaml" ] &&
       [ "$(sha256sum "$4" | cut -d' ' -f1)" = "$fixture_render_sha" ] &&
-      [ "$7" = --bootstrap-completion-receipt ] && [ "$8" != "$fixture_dir/receipt.json" ] &&
+      [ "$5" = --context ] && [ "$6" = synthetic ] || exit 92
+    if [ "$2" = preflight-workloads ]; then
+      [ "$7" = --previous-render ] && [ "$8" != "$fixture_dir/render.yaml" ] &&
+        [ "$(sha256sum "$8" | cut -d' ' -f1)" = "$fixture_render_sha" ] &&
+        [ "$9" = --previous-render-sha256 ] && [ "${10}" = "$fixture_render_sha" ] &&
+        [ "${11}" = --buildkit-runtime-profile ] && [ "${12}" = standard ] &&
+        [ "${13}" = --preserve-observability-profile ] && [ "${14}" = --repair-egress-secret-access ] || exit 94
+      shift 16
+    fi
+    [ "$7" = --bootstrap-completion-receipt ] && [ "$8" != "$fixture_dir/receipt.json" ] &&
       [ "$(sha256sum "$8" | cut -d' ' -f1)" = "$fixture_receipt_sha" ] &&
       [ "$9" = --bootstrap-completion-sha256 ] && [ "${10}" = "$fixture_receipt_sha" ] || exit 92
     printf 'proof\n' >>"$fixture_dir/calls"
     touch "$fixture_dir/proof"
-    printf '{"status":"PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED"}\n' ;;
+    printf '{"status":"%s"}\n' "$fixture_status" ;;
   *) printf 'unexpected python3\n' >>"$fixture_dir/calls"; exit 93 ;;
 esac
 ''')
-                for executable in (kubectl, python):
+                portable = root / 'tools/install/portable-release.sh'
+                portable.parent.mkdir(parents=True)
+                portable.write_bytes((ROOT / 'tools/install/portable-release.sh').read_bytes())
+                platform = portable.with_name('deploy-platform.sh')
+                platform.write_text(r'''#!/bin/sh
+[ "$1" = --context ] && [ "$2" = synthetic ] && [ "$3" = --mode ] || exit 97
+if [ "$4" = resume-workloads ]; then
+  case " $* " in
+    *" --previous-render "*" --previous-render-sha256 "*" --preserve-observability-profile --repair-egress-secret-access "*" --bootstrap-completion-sha256 "*) ;;
+    *) exit 98 ;;
+  esac
+  printf 'updated' > "$fixture_dir/preimage/resource-inventory.json"
+fi
+printf 'phase-%s\n' "$4" >>"$fixture_dir/calls"
+[ "$4" != preflight ] || touch "$fixture_dir/checked"
+''')
+                for executable in (kubectl, python, platform):
                     executable.chmod(0o700)
                 render_sha = hashlib.sha256(render.read_bytes()).hexdigest()
                 receipt_sha = hashlib.sha256(receipt.read_bytes()).hexdigest()
                 env = {'PATH': str(root) + ':' + os.environ['PATH'], 'LANG': 'C', 'fixture_dir': directory,
                        'fixture_cluster': cluster_uid, 'fixture_namespace': namespace_uid, 'fixture_scenario': scenario,
+                       'fixture_status': status, 'fixture_preflight': preflight,
                        'fixture_render_sha': render_sha, 'fixture_receipt_sha': receipt_sha}
-                command = ['bash', str(ROOT / 'tools/install/portable-release.sh'), '--mode', 'resume-authority-published',
+                mode = 'resume-workloads' if stage == 'workloads' else 'resume-authority-' + stage
+                command = ['bash', str(portable), '--mode', mode,
                            '--resume-check-only', '--render', str(render), '--render-sha256', render_sha,
                            '--context', 'synthetic', '--expected-cluster-uid', cluster_uid,
                            '--bootstrap-completion-receipt', str(receipt), '--bootstrap-completion-sha256', receipt_sha]
+                if stage == 'workloads':
+                    command.extend(['--previous-render', str(render), '--previous-render-sha256', render_sha,
+                                    '--preserve-observability-profile', '--repair-egress-secret-access'])
                 if scenario != 'no-namespace-pin':
                     command.extend(['--expected-installation-namespace', namespace_uid])
-                if scenario == 'with-preimage':
+                if scenario == 'previous-changed':
+                    command[command.index('--previous-render-sha256') + 1] = 'a' * 64
+                applying = scenario in ('inventory-changed', 'approved', 'changed-before-resume')
+                if applying:
+                    command.remove('--resume-check-only')
+                    expected = 'a' * 64 if scenario == 'inventory-changed' else hashlib.sha256(b'fixture inventory').hexdigest()
+                    command.extend(['--expected-resume-inventory-sha256', expected])
+                if applying or scenario == 'with-preimage':
                     command.extend(['--preimage-directory', str(root / 'preimage')])
                 result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=5)
                 calls = (root / 'calls').read_text().splitlines() if (root / 'calls').exists() else []
                 self.assertFalse(any(call.startswith('unexpected') for call in calls))
-                self.assertFalse((root / 'preimage').exists())
+                self.assertEqual((root / 'preimage').exists(), applying)
+                phases = [call for call in calls if call.startswith('phase-') or call == 'state-readback']
+                if scenario == 'approved':
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(phases, ['phase-prepare-preflight', 'phase-preflight', 'phase-resume-workloads',
+                                              'state-readback', 'phase-readback'])
+                    self.assertEqual((root / 'preimage/resource-inventory.json').read_bytes(), b'updated')
+                    self.assertEqual((root / 'preimage/reviewed-resource-inventory.json').read_bytes(), b'fixture inventory')
+                    self.assertEqual((root / 'preimage/candidate-render.yaml').read_bytes(), render.read_bytes())
+                    self.assertEqual((root / 'preimage/bootstrap-completion-input.json').read_bytes(), receipt.read_bytes())
+                    continue
+                if scenario == 'changed-before-resume':
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('namespace UID mismatch', result.stderr)
+                    self.assertEqual(phases, ['phase-prepare-preflight', 'phase-preflight'])
+                    continue
+                self.assertEqual(phases, [])
                 if scenario == 'matching':
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn('PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED', result.stdout)
+                    self.assertIn(status, result.stdout)
+                    if stage == 'workloads':
+                        self.assertEqual(json.loads(result.stdout)['inventorySHA256'], hashlib.sha256(b'fixture inventory').hexdigest())
                 else:
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertNotIn('PUBLISHED_AUTHORITY_RESUME_PREFLIGHT_PASSED', result.stdout)
-                    reason = 'namespace UID mismatch' if scenario == 'namespace-replaced' else 'resume check requires'
-                    self.assertIn(reason, result.stderr)
-                self.assertEqual('proof' in calls, scenario in ('matching', 'namespace-replaced'))
+                    self.assertNotIn(status, result.stdout)
+                    if scenario == 'inventory-denied':
+                        self.assertEqual(result.returncode, 96)
+                    else:
+                        reason = {'namespace-replaced': 'namespace UID mismatch', 'inventory-changed': 'inventory mismatch',
+                                  'previous-changed': 'previous render digest mismatch'}.get(scenario, 'resume check requires')
+                        self.assertIn(reason, result.stderr)
+                self.assertEqual('proof' in calls, scenario in ('matching', 'namespace-replaced', 'inventory-denied', 'inventory-changed'))
 
     def test_upgrade_keeps_the_same_render_when_the_input_path_is_replaced(self):
         for mode in ('upgrade', 'prepare-preflight', 'preflight', 'resume-authority-bootstrap',
@@ -769,14 +850,15 @@ sys.exit(77)
 
     def test_prepared_render_is_rejected_by_both_entrypoints_before_inventory_or_effects(self):
         for entry in ('deploy-platform.sh', 'portable-release.sh'):
-            with self.subTest(entry=entry):
-                resource = {'apiVersion': 'batch/v1', 'kind': 'Job', 'metadata': {
-                    'namespace': 'kodex-system', 'name': 'release-materializer-' + 'b' * 40}}
-                result, calls, helpers = self.run_entrypoint(entry, resource)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertIn('prepared upgrade render requires verified completion receipt and upgrade mode', result.stderr)
-                self.assertTrue(all(call == 'config current-context' for call in calls))
-                self.assertEqual(helpers, [])
+            for api, kind, name in (('batch/v1', 'Job', 'release-materializer-' + 'b' * 40),
+                                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 24)):
+                with self.subTest(entry=entry, kind=kind):
+                    resource = {'apiVersion': api, 'kind': kind, 'metadata': {'namespace': 'kodex-system', 'name': name}}
+                    result, calls, helpers = self.run_entrypoint(entry, resource)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn('prepared upgrade render requires verified completion receipt and upgrade mode', result.stderr)
+                    self.assertTrue(all(call == 'config current-context' for call in calls))
+                    self.assertEqual(helpers, [])
 
     def test_legitimate_fresh_apply_consumes_same_private_snapshot_after_input_replacement(self):
         resource = {'apiVersion': 'batch/v1', 'kind': 'Job', 'metadata': {
@@ -797,6 +879,10 @@ sys.exit(77)
             for mode in ('apply', 'plan', 'upgrade', 'readback'):
                 for api, kind, name, namespace, blocked in (
                     ('batch/v1', 'Job', 'release-materializer-' + 'a' * 40, 'kodex-system', True),
+                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 24, 'kodex-system', True),
+                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 23, 'kodex-system', False),
+                    ('v1', 'ConfigMap', 'kodex-bootstrap-upgrade-' + 'a' * 24, 'other', False),
+                    ('v1', 'Service', 'kodex-bootstrap-upgrade-' + 'a' * 24, 'kodex-system', False),
                     ('batch/v1', 'Job', 'release-artifact-materializer', 'kodex-system', False),
                     ('batch/v1', 'Job', 'release-materializer-' + 'a' * 39, 'kodex-system', False),
                     ('batch/v1', 'Job', 'release-materializer-' + 'a' * 41, 'kodex-system', False),

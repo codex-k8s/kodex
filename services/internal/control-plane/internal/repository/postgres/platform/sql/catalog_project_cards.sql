@@ -6,14 +6,19 @@ WITH requested AS MATERIALIZED (
     FROM control_plane.projects p
     WHERE p.organization_id=@organization_id::uuid AND p.ref=ANY(@refs::text[])
       AND (@authority_project='' OR p.id=NULLIF(@authority_project,'')::uuid)
-), visible AS MATERIALIZED (
+-- До проверки видимости ограничиваем набор организацией и запрошенными проектами.
+-- Иначе план с вложенным циклом может повторять проверку всего каталога для каждого проекта.
+), requested_targets AS MATERIALIZED (
     SELECT target.*
     FROM control_plane.catalog_access_targets target
     JOIN requested p ON p.organization_id=target.organization_id AND p.id=target.project_id
     WHERE target.kind IN ('AGENT','WORKFLOW','RUN')
-      AND (control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,
+), visible AS MATERIALIZED (
+    SELECT target.*
+    FROM requested_targets target
+    WHERE control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,
           CASE target.kind WHEN 'AGENT' THEN 'agent.view' WHEN 'WORKFLOW' THEN 'workflow.view' ELSE 'run.view' END,
-          target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp()))
+          target.kind,target.id,target.project_id,target.owner_id,target.related_ids,statement_timestamp())
 ), visible_runs AS MATERIALIZED (
     SELECT r.* FROM control_plane.runs r JOIN visible target ON target.kind='RUN' AND target.id=r.id
     WHERE r.id=r.root_run_id
