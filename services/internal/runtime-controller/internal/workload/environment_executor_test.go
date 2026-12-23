@@ -15,6 +15,7 @@ import (
 	"github.com/google/cel-go/common/types"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/kubernetes/fake"
@@ -85,6 +86,13 @@ func TestRuntimeExecutorUsesConfiguredResourcesAndSharedEnvironmentVolumes(t *te
 			}
 			if !reflect.DeepEqual(pod.Spec.Containers[1].Resources, expectedProvider) || !reflect.DeepEqual(pod.Spec.Containers[0].Resources, smallResources()) || !reflect.DeepEqual(pod.Spec.Containers[2].Resources, smallResources()) {
 				t.Fatal("configured resource partition changed")
+			}
+
+			initial := smallResources()
+			initial.Limits[corev1.ResourceCPU] = resource.MustParse("1")
+			if len(pod.Spec.InitContainers) != 2 || !reflect.DeepEqual(pod.Spec.InitContainers[0].Resources, initial) ||
+				!reflect.DeepEqual(pod.Spec.InitContainers[1].Resources, initial) {
+				t.Fatal("workspace initialization must use one core within the helper budget")
 			}
 
 			for _, name := range []string{"scratch", "cache"} {
