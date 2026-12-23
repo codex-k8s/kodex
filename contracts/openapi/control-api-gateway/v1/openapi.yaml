@@ -5404,6 +5404,37 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/projects/{projectRef}/folders:
+    parameters: [{ $ref: "#/components/parameters/ProjectRef" }]
+    post:
+      tags: [Artifacts]
+      operationId: createProjectFolder
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [parentPath, name]
+              properties:
+                parentPath: { type: string, minLength: 1, maxLength: 1000 }
+                name: { type: string, minLength: 1, maxLength: 120 }
+      responses:
+        "201":
+          description: Созданная папка проекта
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path]
+                properties:
+                  path: { type: string, minLength: 1, maxLength: 1000 }
+        default: { $ref: "#/components/responses/Problem" }
+
   /api/v1/projects/{projectRef}/artifacts:
     parameters: [{ $ref: "#/components/parameters/ProjectRef" }]
     get:
@@ -5411,6 +5442,7 @@ paths:
       operationId: listArtifacts
       parameters:
         [
+          { name: projectFolder, in: query, schema: { type: string, minLength: 1, maxLength: 1000 } },
           { $ref: "#/components/parameters/RunRefQuery" },
           { $ref: "#/components/parameters/ArtifactLifecycleStateQuery" },
           { $ref: "#/components/parameters/ArtifactTypeQuery" },
@@ -5444,7 +5476,7 @@ paths:
           schema: { $ref: "#/components/schemas/OpaqueRef" }
         - name: folderPath
           in: query
-          description: Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+          description: Канонический путь папки проекта, сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
           required: false
           schema: { type: string, minLength: 1, maxLength: 1000 }
       requestBody:

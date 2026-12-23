@@ -40,7 +40,7 @@ function utcTime(value: unknown): number {
     : Number.NaN;
 }
 
-function isReleaseReport(value: unknown): value is ReleaseUpdateStatus {
+export function isReleaseReport(value: unknown): value is ReleaseUpdateStatus {
   return (
     isRecord(value) &&
     Object.keys(value).every((key) => reportFields.has(key)) &&

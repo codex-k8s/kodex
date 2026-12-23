@@ -47,10 +47,11 @@ describe("FilesWorkspace contract", () => {
     expect(source).toContain("useCursorInfiniteScroll");
   });
 
-  it("не резервирует пустую высоту при коротком списке", () => {
+  it("оставляет высоту таблицы и панели доступной области окна", () => {
     expect(source).not.toContain("min-height: 640px");
     expect(source).not.toContain("min-height: 540px");
-    expect(source).toContain("max-height: 68vh");
+    expect(source).not.toContain("max-height: 68vh");
+    expect(source).toContain("visibleFolders");
   });
 
   it("использует один toolbar для раздела, типа, состояния и источника", () => {
@@ -69,6 +70,17 @@ describe("FilesWorkspace contract", () => {
     expect(source).toContain("@media (max-width: 1500px)");
     expect(source).toContain("flex-basis: 100%");
     expect(source).toContain("width: 148px");
+  });
+
+  it("растягивает список с inline-size и переносит фильтры без обрезания", () => {
+    const css = readFileSync(
+      new URL("../../app/styles/base.css", import.meta.url),
+      "utf8",
+    );
+    expect(css).not.toMatch(/\.files-workspace\s*\{[^}]*align-items:\s*start/);
+    expect(source).toMatch(
+      /\.files-workspace__toolbar\s*\{[^}]*flex-wrap:\s*wrap/,
+    );
   });
 
   it("оставляет действиям отдельное место и сжимает текстовые колонки", () => {

@@ -57,10 +57,10 @@ spec:
             - {name: window, mountPath: /var/run/window, readOnly: true}
             - {name: tls, mountPath: /var/run/channel-tls, readOnly: true}
             - {name: gateway-ca, mountPath: /var/run/gateway-ca, readOnly: true}
-            - {name: tmp, mountPath: /tmp}
+            - {name: channel-tmp, mountPath: /tmp}
       volumes:
         - name: config
-          configMap: {name: control-maintenance-config-v3}
+          configMap: {name: control-maintenance-config-v4}
         - name: window
           configMap: {name: control-maintenance-window}
         - name: tls
@@ -70,5 +70,5 @@ spec:
             secretName: control-api-gateway-public-tls-material
             defaultMode: 0444
             items: [{key: ca.crt, path: ca.crt}]
-        - name: tmp
+        - name: channel-tmp
           emptyDir: {sizeLimit: 8Mi}

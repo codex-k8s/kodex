@@ -259,6 +259,12 @@ func InCluster(config Config) (*Manager, error) {
 	if err != nil {
 		return nil, errors.New("load Kubernetes runtime configuration")
 	}
+	// Share one bounded bucket across API groups. Concurrent BIND checks (Pod, PVC,
+	// consumers), startup probes and writer shutdown must fit the projection window.
+	// Общий лимит для всех групп API. Одновременные проверки BIND (Pod, PVC,
+	// потребители), готовность и остановка писателя должны уложиться в срок проекции.
+	restConfig.QPS = 20
+	restConfig.Burst = 30
 	restConfig.Timeout = 5 * time.Second
 	client, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
@@ -2631,8 +2637,8 @@ func (manager *Manager) runtimePod(input runtimecontract.RunnerInput, providerBi
 		Spec: corev1.PodSpec{ServiceAccountName: serviceAccountName, AutomountServiceAccountToken: boolPointer(false), EnableServiceLinks: boolPointer(false), RestartPolicy: corev1.RestartPolicyNever, TerminationGracePeriodSeconds: int64Pointer(150),
 			SecurityContext: runtimeWorkloadPodSecurityContext(),
 			InitContainers: []corev1.Container{
-				{Name: "workspace-prepare", Image: input.ImageReference, ImagePullPolicy: corev1.PullIfNotPresent, Args: []string{"runtime-prepare-workspace"}, SecurityContext: restrictedSecurityContext(10001), VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}}, Resources: smallResources()},
-				{Name: "workspace-init", Image: input.ImageReference, ImagePullPolicy: corev1.PullIfNotPresent, TerminationMessagePath: "/dev/termination-log", TerminationMessagePolicy: corev1.TerminationMessageReadFile, Args: []string{"runtime-init-workspace"}, SecurityContext: restrictedSecurityContext(10001), VolumeMounts: initMounts, Resources: smallResources()},
+				{Name: "workspace-prepare", Image: input.ImageReference, ImagePullPolicy: corev1.PullIfNotPresent, Args: []string{"runtime-prepare-workspace"}, SecurityContext: restrictedSecurityContext(10001), VolumeMounts: []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}}, Resources: workspaceInitResources()},
+				{Name: "workspace-init", Image: input.ImageReference, ImagePullPolicy: corev1.PullIfNotPresent, TerminationMessagePath: "/dev/termination-log", TerminationMessagePolicy: corev1.TerminationMessageReadFile, Args: []string{"runtime-init-workspace"}, SecurityContext: restrictedSecurityContext(10001), VolumeMounts: initMounts, Resources: workspaceInitResources()},
 			},
 			Containers: []corev1.Container{role, provider, relay}, Volumes: volumes}}
 	if !configureWorkspaceStoragePod(pod, input) || !configureManagedWorkspacePod(pod, input) {
@@ -3166,6 +3172,16 @@ func providerSandboxSecurityContext(uid int64, appArmorProfile string) *corev1.S
 			LocalhostProfile: stringPointer(appArmorProfile)}
 	}
 	return securityContext
+}
+
+// workspaceInitResources lets sequential initialization use one core before credential expiry.
+// Two concurrent helpers already account for that CPU limit. Scheduling requests and memory stay fixed.
+// workspaceInitResources даёт последовательным этапам подготовки одно ядро до истечения полномочий.
+// Такой лимит уже предусмотрен для двух одновременных помощников. Запросы планировщика и память прежние.
+func workspaceInitResources() corev1.ResourceRequirements {
+	resources := smallResources()
+	resources.Limits[corev1.ResourceCPU] = resource.MustParse("1")
+	return resources
 }
 
 // smallResources supplies the fixed lightweight helper-container CPU/memory requests and limits, not the provider's separately configured resource policy.

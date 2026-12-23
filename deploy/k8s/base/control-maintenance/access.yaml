@@ -41,14 +41,7 @@ metadata: {name: control-maintenance-api}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: control-maintenance, kodex.dev/maintenance-channel: v1}}
   policyTypes: [Egress]
-  egress:
-    - to:
-        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-          podSelector: {matchLabels: {k8s-app: kube-dns}}
-      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-    - to:
-        - podSelector: {matchLabels: {app.kubernetes.io/name: control-api-gateway, app.kubernetes.io/component: external-gateway}}
-      ports: [{protocol: TCP, port: 8443}]
+  egress: []
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -56,7 +49,4 @@ metadata: {name: control-api-from-maintenance}
 spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: control-api-gateway, app.kubernetes.io/component: external-gateway}}
   policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector: {matchLabels: {app.kubernetes.io/name: control-maintenance, kodex.dev/maintenance-channel: v1}}
-      ports: [{protocol: TCP, port: 8443}]
+  ingress: []

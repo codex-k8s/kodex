@@ -10,6 +10,7 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { projectDirectory } from "./vfs-location";
 import { useRoute, useRouter } from "vue-router";
 import type {
   VfsNode,
@@ -407,6 +408,31 @@ async function load(more = false): Promise<void> {
 function open(node: VfsNode): void {
   if (!node.directory) {
     selected.value = selected.value?.ref === node.ref ? undefined : node;
+    return;
+  }
+  if (
+    !props.embeddedLocation &&
+    lifecycleState.value === "ACTIVE" &&
+    node.projectRef &&
+    projectDirectory(node.projectRef, node.path)
+  ) {
+    const vfsReturn = router.resolve({
+      path: route.path,
+      query: {
+        view: "vfs",
+        vfsTrail: folders.value.length
+          ? JSON.stringify(folders.value)
+          : undefined,
+        vfsQuery: query.value || undefined,
+        vfsState: lifecycleState.value,
+        vfsKinds: kinds.value.join(",") || undefined,
+      },
+    }).fullPath;
+    void router.push({
+      name: "files",
+      params: { projectRef: node.projectRef },
+      query: { view: "artifacts", folder: node.path, vfsReturn },
+    });
     return;
   }
   if (query.value.trim())

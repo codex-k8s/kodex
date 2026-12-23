@@ -20,6 +20,8 @@ import { AppProblem } from "@/shared/api/problem";
 import { tabOwnerKey, useTabValue } from "@/shared/lib/tab-state";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { useChatArchive } from "./archive";
+import ChatArchiveButton from "./ChatArchiveButton.vue";
 import ChatNavRow from "./ChatNavRow.vue";
 import { useChatTreePage } from "./catalog";
 
@@ -187,6 +189,17 @@ watch(
       void load(true);
   },
 );
+const {
+  archived,
+  update: archive,
+  problem: archiveProblem,
+} = useChatArchive(owner, context);
+const localArchive = (item: Dialogue) =>
+  state.value !== "ARCHIVED" && archived(item.ref, item.updatedAt);
+const archivedItems = computed(() => items.value.filter(localArchive));
+const visibleItems = computed(() =>
+  items.value.filter((item) => !localArchive(item)),
+);
 </script>
 
 <template>
@@ -220,7 +233,7 @@ watch(
       </select></label
     >
     <MeasuredListPage
-      v-for="page in measuredListPages(items)"
+      v-for="page in measuredListPages(visibleItems)"
       :key="page.offset"
       plain
       :enabled="
@@ -237,8 +250,38 @@ watch(
         :path="assistantChatPath(scope, projectRef, item.ref)"
         :extra="dialogDetails(item)"
         :aria-name="item.title || $t('assistant.newConversation')"
-      />
+      >
+        <ChatArchiveButton
+          v-if="state !== 'ARCHIVED'"
+          :title="item.title || $t('assistant.newConversation')"
+          @toggle="archive(item.ref, item.updatedAt, false)"
+        />
+      </ChatNavRow>
     </MeasuredListPage>
+    <p v-if="archiveProblem" role="alert">
+      {{ $t("chatNavigation.archiveError") }}
+    </p>
+    <details v-if="archivedItems.length" class="chat-local-archive">
+      <summary>
+        {{ $t("chatNavigation.archived") }} · {{ archivedItems.length }}
+      </summary>
+      <ChatNavRow
+        v-for="item in archivedItems"
+        :key="item.ref"
+        :image="imageUrl"
+        :entity-ref="assistantRef"
+        :kind="scope === 'SYSTEM' ? 'kodex' : 'agent'"
+        :title="item.title || $t('assistant.newConversation')"
+        :path="assistantChatPath(scope, projectRef, item.ref)"
+        :extra="dialogDetails(item)"
+      >
+        <ChatArchiveButton
+          archived
+          :title="item.title || $t('assistant.newConversation')"
+          @toggle="archive(item.ref, item.updatedAt, true)"
+        />
+      </ChatNavRow>
+    </details>
     <ProblemNotice
       v-if="problem"
       :problem="problem"

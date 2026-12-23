@@ -685,9 +685,7 @@ OIDC_HOST="$oidc_host" yq -i '
   ) |
   with(select(.kind == "Deployment" and .metadata.name == "control-api-gateway");
     (.spec.template.spec.containers[] | select(.name == "control-api-gateway") |
-      .env[] | select(.name == "CONTROL_API_GATEWAY_RATE_LIMIT").value) = "1200" |
-    (.spec.template.spec.containers[] | select(.name == "control-api-gateway") |
-      .env[] | select(.name == "CONTROL_API_GATEWAY_PER_SUBJECT_WEBSOCKET_CONCURRENCY").value) = "16"
+      .env[] | select(.name == "CONTROL_API_GATEWAY_RATE_LIMIT").value) = "1200"
   ) |
   with(select(.kind == "Deployment" and .metadata.name == "control-plane");
     (.spec.template.spec.containers[] | select(.name == "control-plane") |

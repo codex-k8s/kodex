@@ -1779,15 +1779,22 @@ export const usePlatformStore = defineStore("platform", () => {
   async function requestAvailability(
     body: RequestInstallationAvailabilityRequest,
     version: number,
-    separate = false,
+    channel: false | string,
   ): Promise<void> {
     const signal = ownerRequestSignal();
     const { data } = await mutate(
       (headers) =>
         requestInstallationAvailability({
-          ...maintenanceRoute(separate),
+          ...maintenanceRoute(channel !== false),
           body,
-          headers: versionedHeaders(headers),
+          headers: {
+            ...versionedHeaders(headers),
+            ...(channel !== false
+              ? {
+                  "X-Kodex-Maintenance-Window": channel,
+                }
+              : {}),
+          },
           signal: requestSignal(signal),
         }),
       version,
@@ -1800,15 +1807,22 @@ export const usePlatformStore = defineStore("platform", () => {
   async function requestBackup(
     body: RequestInstallationBackupRequest,
     version: number,
-    separate = false,
+    channel: false | string,
   ): Promise<void> {
     const signal = ownerRequestSignal();
     const { data } = await mutate(
       (headers) =>
         requestInstallationBackup({
-          ...maintenanceRoute(separate),
+          ...maintenanceRoute(channel !== false),
           body,
-          headers: versionedHeaders(headers),
+          headers: {
+            ...versionedHeaders(headers),
+            ...(channel !== false
+              ? {
+                  "X-Kodex-Maintenance-Window": channel,
+                }
+              : {}),
+          },
           signal: requestSignal(signal),
         }),
       version,

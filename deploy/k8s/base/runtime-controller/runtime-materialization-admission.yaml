@@ -1006,7 +1006,8 @@ spec:
           size(container.resources.limits) == 2 &&
           quantity(string(container.resources.requests.cpu)).compareTo(quantity('25m')) == 0 &&
           quantity(string(container.resources.requests.memory)).compareTo(quantity('64Mi')) == 0 &&
-          quantity(string(container.resources.limits.cpu)).compareTo(quantity('500m')) == 0 &&
+          quantity(string(container.resources.limits.cpu)).compareTo(
+            quantity(container.name == 'workspace-init' ? '1' : '500m')) == 0 &&
           quantity(string(container.resources.limits.memory)).compareTo(quantity('256Mi')) == 0)
         )
       message: managed runtime support container resources are invalid

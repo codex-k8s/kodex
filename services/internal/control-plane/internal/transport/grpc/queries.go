@@ -458,7 +458,8 @@ func (server *Server) ListArtifacts(ctx context.Context, request *controlplanev1
 			sourceKinds = append(sourceKinds, enumSuffix(source, "ARTIFACT_SOURCE_"))
 		}
 		items, total, next, err := server.service.ListArtifacts(ctx, p, query.Filter{
-			ProjectRef: request.GetProjectRef(), ResourceRef: request.GetRunRef(), Query: request.GetQuery(),
+			ProjectFolder: request.GetProjectFolder(),
+			ProjectRef:    request.GetProjectRef(), ResourceRef: request.GetRunRef(), Query: request.GetQuery(),
 			State: lifecycleState, ArtifactType: artifactType, ScanState: scanState, SourceKind: sourceKind, SourceKinds: sourceKinds, Page: page(request.GetPage()),
 		})
 		if err != nil {

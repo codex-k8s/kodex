@@ -16,6 +16,10 @@ import (
 // в него могут попасть текст файла, потоки команды и исход процесса.
 func workspaceActivity(name string, count int, arguments json.RawMessage, value any, err error) map[string]any {
 	parameters := map[string]any{"namespace": "workspace", "tool": name, "argument_count": count, "argument_shape": "OBJECT"}
+	if name == runtimecontract.WorkspaceToolExecute && err != nil {
+		parameters["workspaceActivity"] = map[string]any{"commandOutcome": commandOutcome(err)}
+		return parameters
+	}
 	fields := runtimecontract.WorkspaceActivityRequest(name, arguments)
 	var request map[string]any
 	if fields == nil || json.Unmarshal(arguments, &request) != nil {
@@ -60,7 +64,20 @@ func workspaceActivity(name string, count int, arguments json.RawMessage, value 
 	} else {
 		switch result := value.(type) {
 		case CommandResult:
-			fields["status"], fields["exitCode"] = result.Status, result.ExitCode
+			fields["status"] = result.Status
+			switch result.Status {
+			case "TIMED_OUT":
+				fields["commandOutcome"] = "TIMEOUT"
+			case "CANCELLED":
+				fields["commandOutcome"] = "CANCELLED"
+			case "SUCCEEDED", "FAILED":
+				if result.ExitCode >= 0 && result.ExitCode <= 255 {
+					fields["commandOutcome"] = "PROCESS_EXIT"
+					fields["exitCode"] = result.ExitCode
+				} else {
+					fields["commandOutcome"] = "RESULT_UNCONFIRMED"
+				}
+			}
 			fields["outputBytes"], fields["truncated"] = len(result.Output), result.Truncated
 			if requestText, ok := detail["request"].(string); !ok || strings.Contains(requestText, "•••") {
 				// Команда могла прочитать закрытый источник без явной метки в выводе.

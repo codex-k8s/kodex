@@ -46,6 +46,8 @@ export interface BreadcrumbLabels {
 }
 
 export interface BreadcrumbContext {
+  fileFolder?: string;
+  fileReturn?: string;
   routeName?: string;
   project?: { ref: string; name: string };
   agentName?: string;
@@ -177,8 +179,25 @@ export function buildBreadcrumbs(
         },
         current(context.runName ?? labels.run),
       ];
-    case "files":
-      return [...project, current(labels.files)];
+    case "files": {
+      if (!context.project || !context.fileFolder)
+        return [...project, current(labels.files)];
+      const root = "/projects/" + context.project.ref + "/files";
+      let folder = root;
+      const nodes = [...project, current(labels.files)];
+      for (const part of context.fileFolder
+        .slice(root.length + 1)
+        .split("/")
+        .filter(Boolean)) {
+        const params = new URLSearchParams({ view: "artifacts", folder });
+        if (context.fileReturn) params.set("vfsReturn", context.fileReturn);
+        const parent = nodes.at(-1);
+        if (parent) parent.path = root + "?" + params.toString();
+        folder += "/" + part;
+        nodes.push(current(part.slice(4)));
+      }
+      return nodes;
+    }
     case "files-trash":
       return [
         ...project,

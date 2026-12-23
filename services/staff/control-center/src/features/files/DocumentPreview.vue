@@ -744,6 +744,10 @@ onBeforeUnmount(() => {
   max-width: 100%;
   overflow: auto;
 }
+.document-preview__tabs button {
+  flex: none;
+  white-space: nowrap;
+}
 .document-preview__tools button[aria-pressed="true"] {
   color: var(--accent);
   background: var(--accent-soft);

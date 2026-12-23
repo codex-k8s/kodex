@@ -226,3 +226,34 @@ func TestOpenCodeWorkspaceJoinRefusesLiveDescendant(t *testing.T) {
 		t.Fatal("live descendant supplied a writer proof")
 	}
 }
+
+// TestCapturedJoinAndCleanup separates a disposable HOME failure from an unsafe durable writer boundary.
+// TestCapturedJoinAndCleanup отделяет сбой очистки временного HOME от неопределённого состояния постоянного каталога.
+func TestCapturedJoinAndCleanup(t *testing.T) {
+	input, ack := workspaceJoinFixture()
+	input.Provider = "opencode"
+	path, _ := runtimecontract.NativeSessionExportPath("ses_native", 1)
+	checkpoint := runtimecontract.NativeSessionCheckpoint{SessionID: "ses_native", Version: runtimecontract.OpenCodeVersion, Generation: 1, RelativePath: path, SHA256: strings.Repeat("d", 64), SizeBytes: 800, WorkspaceRef: input.WorkspaceStorage.WorkspaceRef, WorkspaceGeneration: input.WorkspaceStorage.Generation}
+	proof := &nativeCaptureProof{Checkpoint: checkpoint, Schema: nativeCaptureSchema, ExecutionBindingDigest: input.ExecutionBindingDigest, RuntimeRevisionDigest: input.RuntimeRevisionDigest, InputDigest: input.InputDigest, LeaseRef: input.LeaseRef, LeaseGeneration: input.LeaseGeneration, OrganizationRef: input.OrganizationRef, ProjectRef: input.ProjectRef, AgentRef: input.AgentRef, SessionRef: input.SessionRef, TurnRef: input.TurnRef, Attempt: input.Attempt, sealed: true}
+	for _, fail := range []string{"private", "durable", ""} {
+		result := Result{}
+		err := finishCapturedWorkspace(input, &result, proof, "durable", "private", func(path string) error {
+			if path == fail {
+				return syscall.EACCES
+			}
+			return nil
+		})
+		if (err != nil) != (fail != "") {
+			t.Fatal("cleanup outcome changed")
+		}
+		projected := failedProviderResult(result)
+		if _, ok := projected.WorkspaceQuiescence(input, ack); ok != (fail != "durable") || !projected.HasVerifiedNativeCheckpoint(input) {
+			t.Fatal("cleanup confused workspace proof")
+		}
+	}
+	proof.sealed = false
+	result := Result{}
+	if finishCapturedWorkspace(input, &result, proof, "durable", "private", func(string) error { t.Fatal("unexpected cleanup"); return nil }) == nil {
+		t.Fatal("unsealed capture accepted")
+	}
+}

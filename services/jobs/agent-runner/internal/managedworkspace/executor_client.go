@@ -31,7 +31,11 @@ func NewExecutorClient() *ExecutorClient { return newExecutorClient(ExecutorSock
 // newExecutorClient сохраняет fixed production socket; тесты используют собственный Unix listener.
 func newExecutorClient(socket string) *ExecutorClient {
 	transport := &http.Transport{DisableCompression: true, MaxConnsPerHost: 1, MaxResponseHeaderBytes: 8192, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return dialExecutor(ctx, socket)
+		connection, err := dialExecutor(ctx, socket)
+		if err != nil {
+			return nil, errCommandConnect
+		}
+		return connection, nil
 	}}
 	client := &http.Client{Transport: transport, Timeout: (maximumCommandSeconds + 10) * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errExecutor }}
 	return &ExecutorClient{transport: transport, client: client}
@@ -82,10 +86,16 @@ func (client *ExecutorClient) Call(ctx context.Context, value ExecutorRequest) (
 	request.GetBody = nil
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.client.Do(request)
+	if errors.Is(err, errCommandConnect) {
+		return CommandResult{}, errCommandConnect
+	}
 	if err != nil {
 		return CommandResult{}, errExecutor
 	}
 	defer response.Body.Close()
+	if value.Action == "RUN" && response.StatusCode == http.StatusUnprocessableEntity {
+		return CommandResult{}, errCommandStart
+	}
 	raw, err = io.ReadAll(io.LimitReader(response.Body, maximumCommandOutput*12+4097))
 	var result executorResponse
 	if err != nil || response.StatusCode != http.StatusOK || len(raw) > maximumCommandOutput*12+4096 || internalrpcauth.DecodeStrictJSON(raw, &result) != nil {

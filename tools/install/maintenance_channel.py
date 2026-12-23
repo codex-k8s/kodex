@@ -1,5 +1,6 @@
 """Подготовка профиля отдельного канала по установленному Control Center без импорта секретов."""
 
+from copy import deepcopy
 import re
 import subprocess
 from pathlib import Path
@@ -70,6 +71,7 @@ def render(values):
     target['image'] = image
     require(resource(resources, 'NetworkPolicy', NAME)['ingress'] == ingress['ingress'])
     require(resource(resources, 'Ingress', NAME + '-api')['rules'][0]['host'] == host)
+    attach_listener(values, resources, result)
     return resources
 
 
@@ -89,3 +91,85 @@ def attach(resources):
     channel = render(resources)
     owner['env'].append({'name': FLAG, 'value': 'true'})
     resources.extend(channel)
+
+
+def attach_listener(values, resources, result):
+    """Тот же подписанный шлюз с локальным слушателем. У публичного сервиса остаётся свой селектор."""
+    gateway = 'control-api-gateway'
+    workload = resource(values, 'Deployment', gateway)
+    environment = 'kodex.dev/environment'
+    label = workload['template']['metadata']['labels'].get(environment)
+    require(isinstance(label, str) and label.strip())
+    result['template']['metadata']['labels'][environment] = label
+    pod = deepcopy(workload['template']['spec'])
+    require(pod['automountServiceAccountToken'] is False and pod['serviceAccountName'] == gateway)
+    api, issuer = pod['containers']
+    require(api['name'] == gateway and issuer['name'] == 'internal-rpc-authority-issuer')
+    require([c['name'] for c in pod['initContainers']] == ['internal-rpc-authority-socket-init'])
+    for container in [api, issuer, *pod['initContainers']]:
+        require(re.fullmatch(r'[^@]+@sha256:[0-9a-f]{64}', container['image'])
+                and not container['image'].endswith('0' * 64))
+    listen, = [e for e in api['env'] if e['name'] == 'CONTROL_API_GATEWAY_HTTP_LISTEN']
+    https, = [p for p in api['ports'] if p['name'] == 'https']
+    require(listen.get('value') == ':8443' and https['containerPort'] == 8443)
+    listen['value'] = '127.0.0.1:9443'
+    https.update(name='local-api', containerPort=9443)
+    channel = result['template']['spec']
+    require(not {v['name'] for v in pod['volumes']} & {v['name'] for v in channel['volumes']})
+    pod['serviceAccountName'] = NAME
+    if 'serviceAccount' in pod:
+        pod['serviceAccount'] = NAME
+    pod['containers'] = channel['containers'] + pod['containers']
+    pod['volumes'] = channel['volumes'] + pod['volumes']
+    result['template']['spec'] = pod
+    attach_network(values, resources, gateway)
+
+
+def attach_network(values, resources, gateway):
+    """Разрешаем только исходящие зависимости и встречные правила, без входа основного шлюза."""
+    key = 'app.kubernetes.io/name'
+    target = resource(resources, 'NetworkPolicy', NAME + '-api')
+    source = {'podSelector': deepcopy(target['podSelector'])}
+    for suffix in ('-exact-runtime-paths', '-internal-rpc-authority-exact-paths'):
+        net = resource(values, 'NetworkPolicy', gateway + suffix)
+        require(net['podSelector']['matchLabels'][key] == gateway)
+        for rule in net['egress']:
+            require(rule.get('to') and rule.get('ports'))
+            if any(peer.get('podSelector', {}).get('matchLabels', {}).get(key) == 'stt-tts-service'
+                   for peer in rule['to']):
+                continue
+            require(all('podSelector' in peer and peer['podSelector'] for peer in rule['to']))
+            if rule not in target['egress']:
+                target['egress'].append(deepcopy(rule))
+    peers = {'control-plane': 8443, 'secret-broker': 8443, 'kodex-nats': 4222, 'kodex-postgresql': 5432,
+             'internal-rpc-authority-readback-attestor': 8443, 'internal-rpc-authority-restore-controller': 8443}
+    for target_name, port in peers.items():
+        dest = {'matchLabels': {key: target_name}}
+        require(any(peer.get('podSelector', {}).get('matchLabels', {}).get(key) == target_name
+                    and {'port': port, 'protocol': 'TCP'} in rule['ports']
+                    for rule in target['egress'] for peer in rule['to']))
+        resources.append({
+            'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
+            'metadata': {'namespace': SYSTEM, 'name': NAME + '-to-' + target_name},
+            'spec': {'podSelector': dest, 'policyTypes': ['Ingress'],
+                     'ingress': [{'from': [deepcopy(source)], 'ports': [{'protocol': 'TCP', 'port': port}]}]},
+        })
+
+    # Для встроенного SSO нужна встречная сторона уже проверенного пути получения ключей.
+    namespace_key = 'kubernetes.io/metadata.name'
+    component = 'app.kubernetes.io/component'
+    (sso, ports), = [(peer, rule['ports']) for rule in target['egress'] for peer in rule['to']
+            if peer['podSelector'].get('matchLabels', {}).get(component)
+            in ('identity-provider', '__KODEX_OIDC_POD_COMPONENT__')
+            and len(rule['ports']) == 1 and rule['ports'][0]['protocol'] == 'TCP']
+    port = ports[0]['port']
+    require(port == '__KODEX_OIDC_TARGET_PORT__' or (type(port) is int and 1 <= port <= 65535))
+    namespace = sso['namespaceSelector']['matchLabels'][namespace_key]
+    require(namespace and sso['podSelector']['matchLabels'].get(key))
+    source['namespaceSelector'] = {'matchLabels': {namespace_key: SYSTEM}}
+    resources.append({
+        'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
+        'metadata': {'namespace': namespace, 'name': NAME + '-to-sso'},
+        'spec': {'podSelector': deepcopy(sso['podSelector']), 'policyTypes': ['Ingress'],
+                 'ingress': [{'from': [source], 'ports': deepcopy(ports)}]},
+    })

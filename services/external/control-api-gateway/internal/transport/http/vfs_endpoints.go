@@ -83,7 +83,23 @@ func validVFSUploadTargetPath(kind, path, project, target string) bool {
 	prefix := "/projects/" + project
 	switch kind {
 	case "PROJECT":
-		return target == project && path == prefix+"/files"
+		if target != project || !validVFSPath(path) {
+			return false
+		}
+		root := prefix + "/files"
+		if path == root {
+			return true
+		}
+		if !strings.HasPrefix(path, root+"/") {
+			return false
+		}
+		for _, part := range strings.Split(path[len(root)+1:], "/") {
+			name, ok := strings.CutPrefix(part, "dir:")
+			if !ok || name == "" || name == "." || name == ".." || strings.TrimSpace(name) != name || strings.ContainsAny(name, `\:*?"<>|`) {
+				return false
+			}
+		}
+		return true
 	case "AGENT":
 		return path == prefix+"/agents/"+target+"/workspace/inputs"
 	case "ENVIRONMENT":

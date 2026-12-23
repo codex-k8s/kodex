@@ -76,7 +76,7 @@ class SchemaGuideTest(unittest.TestCase):
         expected = (
             20261217000100, 20261217000300, 20261217000400, 20261218000100,
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100,
         )
         self.assertEqual(release.schema_steps(source), expected)
         upgrade = release.upgrade
@@ -100,8 +100,8 @@ class SchemaGuideTest(unittest.TestCase):
         fixture = SignedFixture(self)
         for source, expected in (
             (20261214000100, 'Прямой переход запрещён'),
-            (20261222000600, 'одного шага'),
-            (20261222000700, 'совпадает'),
+            (20261222000700, 'одного шага'),
+            (20261223000100, 'совпадает'),
             (20261217000200, 'путь к схеме мастера не найден'),
             (release.upgrade.CURRENT_IMAGE_SCHEMA + 1, 'Не выполняйте откат'),
         ):
@@ -123,12 +123,12 @@ class SchemaGuideTest(unittest.TestCase):
 
     def test_unknown_gaps_and_ambiguous_routes_never_suggest_a_plan(self):
         upgrade = release.upgrade
-        for predecessors in ((), (20261222000600, 20261222000500), (upgrade.CURRENT_IMAGE_SCHEMA,)):
+        for predecessors in ((), (20261222000700, 20261222000600), (upgrade.CURRENT_IMAGE_SCHEMA,)):
             with patch.dict(upgrade.EXACT_CATALOG_FORWARD, {upgrade.CURRENT_IMAGE_SCHEMA: predecessors}):
                 self.assertIsNone(release.schema_steps(20261214000100))
                 self.assertIn('Не включайте обслуживание', release.schema_notice(20261214000100))
         with patch.dict(upgrade.EXACT_CATALOG_PROOFS):
-            del upgrade.EXACT_CATALOG_PROOFS[20261222000600]
+            del upgrade.EXACT_CATALOG_PROOFS[20261222000700]
             self.assertIsNone(release.schema_steps(20261214000100))
         self.assertIsNone(release.schema_steps(20261217000200))
 

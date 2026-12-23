@@ -312,6 +312,8 @@ OWNER_GATE_NODE_NAME:
   other: Decision required
 OWNER_GATE_NODE_ROLE:
   other: Result review
+PROJECT_FOLDER_CREATED:
+  other: Project folder created
 ARTIFACT_UPLOADED:
   other: File uploaded
 ARTIFACT_DOWNLOADED:

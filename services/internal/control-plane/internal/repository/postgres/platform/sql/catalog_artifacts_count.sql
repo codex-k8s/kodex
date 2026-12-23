@@ -8,6 +8,10 @@ WHERE ar.organization_id=@organization_id::uuid
   AND (@project_ref='' OR ar.project_id=(
       SELECT project.id FROM control_plane.projects project
       WHERE project.organization_id=@organization_id::uuid AND project.ref=@project_ref))
+  AND (@project_folder='' OR COALESCE((
+       SELECT f.path FROM control_plane.project_file_locations l
+       JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
+       WHERE l.artifact_id=ar.id),'/projects/'||@project_ref||'/files')=@project_folder)
   AND (@run_ref='' OR ar.run_id=(
       SELECT run.id FROM control_plane.runs run
       WHERE run.organization_id=@organization_id::uuid AND run.ref=@run_ref))

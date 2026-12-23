@@ -1955,12 +1955,6 @@ function openCreatedDefinition(): void {
   });
 }
 
-function handleComposerKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
-  event.preventDefault();
-  void send("QUEUE");
-}
-
 async function openPlan(plan: AssistantPlan, event: MouseEvent): Promise<void> {
   store.clearReceipt();
   planTrigger.value = event.currentTarget as HTMLButtonElement;
@@ -3506,7 +3500,6 @@ onBeforeUnmount(() => {
                 :send-disabled="!canSend || !message.trim()"
                 @send="send('QUEUE')"
                 @update:model-value="updateMessage"
-                @keydown="handleComposerKeydown"
               >
                 <template #actions>
                   <button

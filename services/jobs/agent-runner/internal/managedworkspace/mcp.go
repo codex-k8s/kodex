@@ -284,6 +284,9 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			result = map[string]any{"isError": true, "content": []map[string]string{{"type": "text", "text": message}}}
 		} else {
+			if command, ok := value.(CommandResult); ok && (command.Status == "CANCELLED" || command.Status == "TIMED_OUT" || command.ExitCode < 0) {
+				value = map[string]any{"status": command.Status, "guidance": "Verify partial effects before retrying."}
+			}
 			encoded, e := json.Marshal(value)
 			if e != nil {
 				http.Error(w, "workspace result unavailable", http.StatusServiceUnavailable)
@@ -312,6 +315,15 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 	}
 	argumentCount, command, validationErr := validateToolArguments(handler.store.input, name, arguments)
 	if validationErr != nil {
+		if validationErr == errCommandDenied && !handler.closed.Load() && handler.authorize(ctx, id+"-before") == nil {
+			// Передаём только факт обработки запроса без запрещённой команды.
+			refusal := runtimecontract.NativeToolCall{CallID: id, Revision: 1, Kind: runtimecontract.NativeToolKindDynamicTool, State: runtimecontract.NativeToolStateRunning, SafeParameters: workspaceActivity(name, 0, nil, nil, nil)}
+			if handler.record(ctx, refusal) == nil {
+				refusal.Revision, refusal.State, refusal.SafeResult = 2, runtimecontract.NativeToolStateFailed, runtimecontract.NativeToolResultFailed
+				refusal.SafeParameters = workspaceActivity(name, 0, nil, nil, validationErr)
+				_ = handler.record(ctx, refusal)
+			}
+		}
 		return nil, validationErr
 	}
 	if handler.closed.Load() {
@@ -446,13 +458,16 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 		result, err = handler.install(ctx, id, arguments)
 	case runtimecontract.WorkspaceToolExecute:
 		commandResult, commandErr := handler.execute(ctx, command)
+		if commandErr == errCommandConnect || commandErr == errCommandStart {
+			return nil, commandErr
+		}
 		if commandErr != nil || commandResult.Status == "UNKNOWN" {
 			handler.closed.Store(true)
-			return nil, errExecutor
+			return nil, errCommandUnknown
 		}
 		if !slices.Contains([]string{"SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED"}, commandResult.Status) {
 			handler.closed.Store(true)
-			return nil, errExecutor
+			return nil, errCommandUnknown
 		}
 		result = commandResult
 	case runtimecontract.WorkspaceToolCheckout:
@@ -470,6 +485,9 @@ func (handler *Handler) call(ctx context.Context, id, name string, arguments jso
 		return nil, err
 	}
 	if handler.authorize(ctx, id+"-after") != nil {
+		if name == runtimecontract.WorkspaceToolExecute {
+			return nil, errCommandAfter
+		}
 		if name == runtimecontract.WorkspaceToolCheckout {
 			return nil, checkoutRejected(checkoutOwnerAfterDenied)
 		}

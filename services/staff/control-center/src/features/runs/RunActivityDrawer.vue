@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 
 import {
   buildRunActivityItems,
+  executionKey,
   ordinaryRunActiveTranscriptItemId,
   type PresentedRunEvent,
   type RunActivityItem,
@@ -22,11 +23,13 @@ import RunChatSessions from "@/features/runs/RunChatSessions.vue";
 import { currentStageTiming } from "@/features/runs/run-stage-timing";
 import { runtimeQueueMessage } from "@/shared/ui/runtime-queue";
 import RunStageTimer from "@/features/runs/RunStageTimer.vue";
+import ChatFilesPanel from "./ChatFilesPanel.vue";
 import RunTranscript from "@/features/runs/RunTranscript.vue";
 
 const props = withDefaults(
   defineProps<{
     open: boolean;
+    filesOpen?: boolean;
     run: Run;
     activityRuns?: readonly Run[];
     nodes: RunNode[];
@@ -69,6 +72,8 @@ const contextField = `run-activity-context-${useId()}`;
 const emit = defineEmits<{
   loadEarlier: [];
   download: [artifact: Artifact];
+  closeFiles: [];
+  retryFiles: [];
   selectSession: [nodeRef: string | undefined];
   readingPosition: [position: RunChatReadingPosition];
   cancelMessage: [message: WorkMessage];
@@ -262,6 +267,28 @@ const stageTiming = computed(() => {
     .filter(Boolean);
   return clocks.length === 1 ? clocks[0] : undefined;
 });
+const executionStates = computed(() => {
+  const states = new Map<string, string>();
+  const nodes = [
+    ...props.nodes,
+    ...props.otherExecutions.flatMap((x) => x.nodes),
+  ];
+  const byRef = new Map(nodes.map((node) => [node.ref, node]));
+  for (const { execution } of filteredItems.value) {
+    const key = executionKey(execution);
+    if (!key || !execution || states.has(key)) continue;
+    const node = byRef.get(execution.nodeRef);
+    if (
+      node &&
+      node.runRef === execution.runRef &&
+      node.turnRef === execution.turnRef &&
+      node.attempt === execution.attempt &&
+      node.type === "AGENT_EXECUTION"
+    )
+      states.set(key, node.state === "WAITING" ? "WAITING_HUMAN" : node.state);
+  }
+  return states;
+});
 const activeItemId = computed(() => {
   if (props.workSessions) return undefined;
   if (!selectedNodeRef.value && props.run.source !== "SYSTEM_ASSISTANT") {
@@ -311,7 +338,18 @@ watch(
 </script>
 
 <template>
-  <section v-if="open" class="run-activity-drawer">
+  <section v-if="open" class="run-activity-drawer" style="position: relative">
+    <ChatFilesPanel
+      v-if="filesOpen && run.projectRef"
+      :items="filteredItems"
+      :project-ref="run.projectRef"
+      :earlier-root="earlierRoot"
+      :history-busy="historyBusy"
+      :history-failed="historyFailed"
+      @close="emit('closeFiles')"
+      @earlier="emit('loadEarlier')"
+      @retry="emit('retryFiles')"
+    />
     <div
       v-if="
         !hideHistory &&
@@ -372,6 +410,7 @@ watch(
       @load-earlier="emit('loadEarlier')"
       :launch-notice="launchNotice"
       :active-item-id="activeItemId"
+      :execution-states="executionStates"
       :debug="debug"
       :reading-position="readingPosition"
       :command-busy="commandBusy"

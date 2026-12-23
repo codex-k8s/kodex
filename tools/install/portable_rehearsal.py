@@ -20,6 +20,7 @@ RESTORED = {
     20261222000500: '2e4d20a0f170a7024dc1538b90cec939526c82c0a6154af5c516240bb1348a5a',
     20261222000600: '80ad0c0a7455a7a6266f8e66c7029dd50c2cdfa63f9925b1333ad5dd06ed1c73',
     20261222000700: '0cb488c421b72fddba363b6c9a2b49a76e5d7ca07c94794aa8b0c3a44ee60442',
+    20261223000100: '1eae94e2f6bc11a73fc12ad4150c8acb7b965a396e4fce9c3f3376021e5dd0ba',
 }
 INVALID = 'REHEARSAL_CATALOG_INVALID'
 FAILED = 'REHEARSAL_FAILED'
@@ -31,13 +32,22 @@ MIGRATIONS = (
     (20261222000500, 'backup_rehearsal', '4e28b72245b1ae4d6949b5f73de6811246aa4e86b4281fdf7b43dfea2b8ffe51'),
     (20261222000600, 'installation_availability', '8231a59964baac314127e65f96ce6315a9f323cbfcfb682477a5ce514c21456e'),
     (20261222000700, 'runtime_file_run_target', '92be6c70c91fea291afe8bd0489ed216d06017e0070f1e7b20a92bd41876ca7f'),
+    (20261223000100, 'project_file_folders', '91c6aa0b9649a446316485fb80d314590409327d22a981c5add9dfb424f8523f'),
 )
 COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
  (SELECT count(*) FROM control_plane.artifacts),
  (SELECT count(*) FROM control_plane.model_provider_route_registrations);"""
 
 
-def check(raw):
+# PostgreSQL разворачивает BETWEEN в CHECK имени папки при pg_dump.
+# После исполнения исходной миграции вложенность AND отличается до следующего
+# восстановления. На каждом этапе допускается только его точный каталог.
+MIGRATED = RESTORED | {
+    20261223000100: '85d00bb413ce10d486209f08eb45060533f4e364f74e1cc8f8e2cb500e0d30ef',
+}
+
+
+def check(raw, *, migrated=False):
     value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
     version = value.get('gooseVersion')
     wizard.require(type(version) is int and version in RESTORED, INVALID)
@@ -47,7 +57,7 @@ def check(raw):
         serverVersionNum=180003,
         gooseVersion=version,
         historySHA256=upgrade.EXACT_CATALOG_PROOFS[version][0],
-        catalogSHA256=RESTORED[version],
+        catalogSHA256=(MIGRATED if migrated else RESTORED)[version],
         publicSequenceSafe=True,
     )
     wizard.require(json.dumps(value, sort_keys=True) == json.dumps(expected, sort_keys=True), INVALID)
@@ -74,7 +84,7 @@ def trial(query):
             + sql.split(b'-- +goose Down')[0]
             + f'\nINSERT INTO public.goose_db_version(version_id,is_applied) VALUES({target},true);COMMIT;'.encode()
         )
-        wizard.require(check(query(catalog)) == target and query(COUNTS) == before, INVALID)
+        wizard.require(check(query(catalog), migrated=True) == target and query(COUNTS) == before, INVALID)
         versions.append(target)
     wizard.require(versions[-1] == upgrade.CURRENT_IMAGE_SCHEMA, INVALID)
     return ' → '.join(map(str, versions))

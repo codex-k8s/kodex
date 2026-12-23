@@ -129,6 +129,10 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		return err
 	}
 	metrics := observability.NewMetrics("control_plane", version, nil)
+	operations := operationLatency()
+	if err := metrics.Register(operations); err != nil {
+		return errors.New("register control plane operation latency")
+	}
 	modelMetrics, err := modelmeasurement.New(metrics.Register)
 	if err != nil {
 		return errors.New("register model measurement metrics")
@@ -390,6 +394,7 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		grpc.MaxRecvMsgSize(runtimecontract.MaximumCompletionWireBytes),
 		grpc.ForceServerCodec(grpcserver.StrictProtoCodec()),
 		grpc.ChainUnaryInterceptor(
+			observeOperation(operations),
 			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(ctx context.Context, method string, code codes.Code, err error) {
 				slog.Default().With(errorclass.Cause(err)).ErrorContext(ctx, "unexpected gRPC failure", "method", method, "code", code.String())
 			})),

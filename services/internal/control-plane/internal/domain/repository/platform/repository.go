@@ -1069,6 +1069,10 @@ type Repository interface {
 	// GetAttachmentSet читает допустимый manifest вложений и ограниченную страницу элементов с курсором,
 	// сохраняя ревизии и хеши вместо разрешения отображаемых имён как путей.
 	GetAttachmentSet(context.Context, value.Principal, string, query.Page) (entity.AttachmentSet, string, error)
+	// CreateProjectFolder persists a project-scoped directory under a live upload grant.
+	// CreateProjectFolder сохраняет каталог проекта при действующем праве на загрузку.
+	CreateProjectFolder(context.Context, value.Principal, value.Mutation, string, string, string) (string, error)
+
 	// UploadArtifact accepts a rereadable upload under exact principal/mutation and returns owner artifact
 	// metadata; implementations own size/scan/storage/receipt checks rather than trusting supplied scan
 	// state.

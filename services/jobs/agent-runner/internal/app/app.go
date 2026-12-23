@@ -420,7 +420,7 @@ func runTurn(ctx context.Context, input model.Input, client *callback.Client, wo
 	logWorkspaceStop(ctx, runtime.logger, input, result, start, err)
 	if err != nil {
 		if runtime.workspaceFailure != nil {
-			_ = runtime.workspaceFailure(err)
+			_ = runtime.workspaceFailure(workspaceBrokerFailure(err, executionErr))
 		}
 		return completeMeasuredFailure(ctx, input, client, result, "RUNTIME_UNAVAILABLE")
 	}

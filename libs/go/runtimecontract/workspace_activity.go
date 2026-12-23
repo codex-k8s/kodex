@@ -140,6 +140,8 @@ func ValidWorkspaceActivity(tool string, value any) bool {
 			valid = tool == WorkspaceToolExecute
 		case "timeoutSeconds":
 			valid = tool == WorkspaceToolExecute && boundedInteger(v, 1, MaximumSynchronousMCPToolTimeoutSeconds)
+		case "commandOutcome":
+			valid = tool == WorkspaceToolExecute && closedString(v, "POLICY_DENIED", "ADMISSION_UNVERIFIED", "EXECUTOR_UNAVAILABLE", "START_FAILED", "RESULT_UNCONFIRMED", "RESULT_WITHHELD", "PROCESS_EXIT", "TIMEOUT", "CANCELLED")
 		case "exitCode":
 			valid = tool == WorkspaceToolExecute && boundedInteger(v, -1, 255)
 		case "outputBytes":

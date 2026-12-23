@@ -51,6 +51,14 @@ vi.mock("@/features/telegram-notifications/api", () => ({ readSubscription }));
 vi.mock("@/features/telegram-notifications/mattermost-api", () => ({
   readMattermostSubscription,
 }));
+vi.mock("@/features/projects/api", () => ({
+  loadProject: vi.fn((ref: string) =>
+    Promise.resolve({
+      ref,
+      nextActions: ["CREATE_RUN"],
+    }),
+  ),
+}));
 vi.mock("@/features/agents/catalog/api", () => ({ loadAssignedAgent }));
 vi.mock("@/features/new-run/attachment-eligibility", () => ({
   loadAttachmentEligibility,
@@ -722,6 +730,8 @@ it.each([
     );
     const run = platform.runs.run_one;
     if (!run) throw new Error("Synthetic run is missing");
+    if (reason === "WORKSPACE_WRITER_UNCONFIRMED")
+      loadAssignedAgent.mockResolvedValueOnce(platform.agents.agent_one);
     readChatRecipient.mockResolvedValueOnce({
       ...run,
       nextActions: ["OPEN"],
@@ -735,6 +745,7 @@ it.each([
     if (message === "runs.chatNoContinuation")
       expect(state.historyOnly.value).toBe(true);
     if (action === "START_NEW") {
+      await vi.waitFor(() => expect(state.startAgain.value).toBeDefined());
       expect(state.startAgain.value).toEqual({
         path: {
           name: "new-run",

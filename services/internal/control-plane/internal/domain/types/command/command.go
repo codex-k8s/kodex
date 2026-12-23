@@ -2108,7 +2108,8 @@ const RequestInstallationAvailability Kind = "REQUEST_INSTALLATION_AVAILABILITY"
 // InstallationAvailabilityInput selects an operator offer without accepting deployment data.
 // InstallationAvailabilityInput выбирает предложение оператора без приёма конфигурации служб.
 type InstallationAvailabilityInput struct {
-	PlanSHA256 string
+	MaintenanceFingerprint string `json:",omitempty"`
+	PlanSHA256             string
 }
 
 // RequestInstallationBackup accepts one installer offer without changing traffic or admission.
@@ -2118,6 +2119,7 @@ const RequestInstallationBackup Kind = "REQUEST_INSTALLATION_BACKUP"
 // InstallationBackupInput pins the reviewed target and the optional trial restore.
 // InstallationBackupInput закрепляет проверенную цель и выбор пробного восстановления.
 type InstallationBackupInput struct {
-	Action       string
-	TargetSHA256 string
+	MaintenanceFingerprint string `json:",omitempty"`
+	Action                 string
+	TargetSHA256           string
 }

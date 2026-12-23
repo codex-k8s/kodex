@@ -558,6 +558,35 @@ describe("BFF session lifecycle", () => {
     expect(api.getOwnerSession).toHaveBeenCalledTimes(1);
     expect(session.authenticatedBootstrap).toBeUndefined();
   });
+  test.each([true, false])(
+    "поздняя проверка входа не закрывает восстановленное окно, успешный ответ %s",
+    async (success) => {
+      const session = useSessionStore();
+      const proof = "a".repeat(64);
+      rememberMaintenanceLink(proof);
+      preferMaintenanceService(proof);
+      await session.probe("resume-service");
+      const controller = new AbortController();
+      if (!success)
+        api.getBootstrapState.mockRejectedValueOnce({
+          status: 503,
+          kind: "unavailable",
+          retryable: true,
+        });
+      const pending = session.probe("maintenance", controller.signal);
+      expect(api.getBootstrapState).toHaveBeenCalledOnce();
+      controller.abort();
+      await pending;
+      expect(session.phase).toBe("maintenance");
+      expect(session.authenticatedBootstrap).toBeUndefined();
+      expect(prefersMaintenanceService()).toBe(true);
+      await session.probe("maintenance", controller.signal);
+      expect(api.getBootstrapState).toHaveBeenCalledOnce();
+      await session.probe();
+      expect(session.phase).toBe("authenticated");
+      expect(prefersMaintenanceService()).toBe(false);
+    },
+  );
   test("панель обслуживания не мигает и не повторяет фоновый запрос при изоляции", async () => {
     const session = useSessionStore();
     const unavailable = { status: 502, kind: "unavailable", retryable: true };

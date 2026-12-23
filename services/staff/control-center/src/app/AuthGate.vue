@@ -55,24 +55,27 @@ watch(
   retrySession,
   (waiting, _, cleanup) => {
     if (!waiting || typeof window === "undefined") return;
-    let active = true;
+    // Сервис может подтвердить окно, пока основная проверка ещё в сети.
+    // Поздний ответ не должен закрыть форму или диалог оператора.
+    const controller = new AbortController();
+    const { signal } = controller;
     // Один фоновый запрос после паузы. Не пересоздаём канал на каждом цикле.
     let timer: number;
     function schedule() {
       timer = window.setTimeout(() => {
-        if (!active || !retrySession.value) return;
-        void session.probe("maintenance").finally(() => {
-          if (active && retrySession.value) schedule();
+        if (signal.aborted || !retrySession.value) return;
+        void session.probe("maintenance", signal).finally(() => {
+          if (!signal.aborted && retrySession.value) schedule();
         });
       }, 15000);
     }
     schedule();
     cleanup(() => {
-      active = false;
+      controller.abort();
       window.clearTimeout(timer);
     });
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 function startLogin(): void {

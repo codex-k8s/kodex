@@ -23,7 +23,7 @@ var errWorkMessagePumpUnavailable = errors.New("owner work message delivery is u
 // executeWorkMessagePump берёт первую запись новой аренды без вымышленного prompt и сверяет весь inbox.
 func executeWorkMessagePump(ctx context.Context, client *native.Client, sessionID, location, accessURL, localToken string,
 	commands <-chan runtimecontract.SessionDeliveryIntent, deliver func(runtimecontract.SessionDeliveryReceipt) error,
-	fileAccess *modelFileAccess) (native.TurnResult, string, error) {
+	fileAccess *modelFileAccess, publish func(native.SettledReply) error) (native.TurnResult, string, error) {
 	claim, done := context.WithTimeout(ctx, filetransfer.TotalTimeout+6*time.Second)
 	defer done()
 	intent, err := nextWorkMessageWake(claim, client, sessionID, commands, deliver, fileAccess)
@@ -66,7 +66,7 @@ func executeWorkMessagePump(ctx context.Context, client *native.Client, sessionI
 	startDelivery := func() (func(), func()) {
 		receipt.State = "ADMITTED"
 		_ = deliver(receipt)
-		join, reconcile := runBrokerDeliverySession(ctx, client, sessionID, commands, deliver, fileAccess)
+		join, reconcile := runBrokerDeliverySession(ctx, client, sessionID, commands, deliver, fileAccess, publish)
 		return join, func() {
 			reconcile()
 			intent.ReadbackOnly = true

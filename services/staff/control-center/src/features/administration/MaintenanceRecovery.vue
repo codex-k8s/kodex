@@ -5,6 +5,7 @@ import { usePlatformStore } from "@/features/platform/store";
 import { getAdministration } from "@/shared/api/generated/openapi/sdk.gen";
 import type {
   MaintenanceState,
+  ReleaseUpdateStatus,
   RequestInstallationBackupRequest,
 } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
@@ -21,11 +22,17 @@ import {
   resolveConfirmation,
 } from "@/shared/ui/confirmation";
 import { backupPlan } from "./backup-plan";
+import { isReleaseReport } from "@/features/realtime/release-update-observation";
+import ReleaseUpdatePanel from "./ReleaseUpdatePanel.vue";
 import MaintenanceBackup from "./MaintenanceBackup.vue";
 import MaintenancePreparation from "./MaintenancePreparation.vue";
 import MaintenanceServices from "./MaintenanceServices.vue";
 
-const props = defineProps<{ expected: string; verifiedAt: Date }>();
+const props = defineProps<{
+  expected: string;
+  verifiedAt: Date;
+  resuming?: boolean;
+}>();
 const emit = defineEmits<{
   activity: [verify: (() => Promise<boolean>) | undefined, busy: boolean];
 }>();
@@ -33,6 +40,7 @@ const { t } = useI18n();
 const platform = usePlatformStore();
 const preparing = ref(false);
 const snapshot = shallowRef<MaintenanceState>();
+const release = shallowRef<ReleaseUpdateStatus>();
 const observed = ref<Date>();
 const servicesOpen = ref(false);
 const backupOpen = ref(true);
@@ -59,6 +67,7 @@ function clear() {
   read?.abort();
   window.clearTimeout(expiry);
   snapshot.value = undefined;
+  release.value = undefined;
   unavailable.value = "auth.maintenanceNoAccess";
   if (confirming) resolveConfirmation(false);
 }
@@ -127,6 +136,14 @@ async function observe(probe = false) {
     expiry = window.setTimeout(clear, 18000);
     observed.value = new Date();
     unavailable.value = undefined;
+    // Обновляем отчёт только по авторизованному чтению окна. Сам факт
+    // доступности проверочного файла не разрешает работу с комплектом.
+    // При автоматическом восстановлении входа форма могла бы исчезнуть
+    // прямо во время выбора файлов. Для неё нужен явный переход оператора.
+    release.value =
+      props.resuming && isReleaseReport(data?.releaseUpdate)
+        ? data.releaseUpdate
+        : undefined;
     snapshot.value = state;
     return state;
   } catch {
@@ -234,7 +251,7 @@ async function createBackup(
       await platform.requestBackup(
         { action, targetSha256: plan.targetSha256 },
         plan.version,
-        true,
+        original.channelFingerprint ?? "",
       );
     } catch (error) {
       if ([401, 403].includes(asProblem(error).status)) {
@@ -260,7 +277,7 @@ async function createBackup(
 
 <template>
   <section
-    v-if="snapshot?.services?.length || snapshot?.backup"
+    v-if="snapshot && (snapshot.services?.length || snapshot.backup || release)"
     class="recovery"
     :aria-label="t('auth.maintenanceService')"
   >
@@ -289,6 +306,7 @@ async function createBackup(
         @lock="preparing = $event"
       />
     </MaintenanceServices>
+    <ReleaseUpdatePanel v-if="release" :update="release" />
   </section>
   <p v-else-if="unavailable" class="recovery-notice" role="status">
     {{ t(unavailable) }}
@@ -306,6 +324,7 @@ async function createBackup(
 }
 .recovery {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
   width: 100%;

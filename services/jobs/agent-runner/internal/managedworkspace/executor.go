@@ -265,6 +265,10 @@ func executorHTTPHandler(lifecycle context.Context, executor *commandExecutor, a
 			requestContext = active
 		}
 		result, err := executor.handle(requestContext, request)
+		if err == errCommandStart {
+			http.Error(w, "command not started", http.StatusUnprocessableEntity)
+			return
+		}
 		if err != nil {
 			http.Error(w, "command unavailable", http.StatusConflict)
 			return
@@ -466,7 +470,7 @@ func (executor *commandExecutor) handle(ctx context.Context, request ExecutorReq
 	}
 	request.Policy = executor.policy
 	result, err := runCommand(ctx, request, executor.cleanup)
-	if err != nil {
+	if err != nil && err != errCommandStart {
 		executor.closed = true
 	}
 	return result, err
@@ -559,10 +563,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	}
 	executable, err := lookup(request.Command)
 	if err != nil {
-		if request.Policy.Expanded() {
-			return CommandResult{Status: "FAILED", ExitCode: 127, Output: "command is not installed"}, nil
-		}
-		return CommandResult{}, err
+		return CommandResult{}, errCommandStart
 	}
 	if request.PackagePort != 0 {
 		if request.PackagePort < 1024 || request.PackagePort > 65535 || request.Command != "python3" && request.Command != "npm" || !strings.HasPrefix(request.Directory, "work/.install-") {
@@ -573,7 +574,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	childArguments = append(childArguments, request.Command)
 	root, err := unix.Open(workRoot, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
-		return CommandResult{}, errExecutor
+		return CommandResult{}, errCommandStart
 	}
 	defer unix.Close(root)
 	relative := strings.TrimPrefix(strings.TrimPrefix(request.Directory, "work"), "/")
@@ -582,7 +583,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	}
 	fd, err := unix.Openat2(root, relative, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_RDONLY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if err != nil {
-		return CommandResult{}, errExecutor
+		return CommandResult{}, errCommandStart
 	}
 	cwd := os.NewFile(uintptr(fd), "managed-command-cwd")
 	defer cwd.Close()
@@ -605,7 +606,7 @@ func runCommandInWork(parent context.Context, request ExecutorRequest, workRoot 
 	command.WaitDelay = 2 * time.Second
 	command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
 	if command.Start() != nil {
-		return CommandResult{}, errExecutor
+		return CommandResult{}, errCommandStart
 	}
 	err = command.Wait()
 	if cleanup() != nil {

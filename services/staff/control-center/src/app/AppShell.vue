@@ -35,6 +35,7 @@ import { useI18n } from "vue-i18n";
 import { useProblemMessage } from "@/shared/ui/problem-message";
 import { useRoute, useRouter } from "vue-router";
 
+import { projectDirectory, safeVfsReturn } from "@/features/files/vfs-location";
 import { buildBreadcrumbs, type BreadcrumbLabels } from "@/app/breadcrumbs";
 import {
   activeNavigationSection,
@@ -470,6 +471,12 @@ function runDisplayTitle(run: Run): string {
   const key = runDefaultTaskTitleKey(run);
   return key ? t(key) : run.title;
 }
+function selectAncestor(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const item = breadcrumbs.value.find((item) => item.path === select.value);
+  select.value = "";
+  if (item?.path) void router.push(item.path);
+}
 const breadcrumbs = computed(() => {
   const agentRef =
     typeof route.params.agentRef === "string"
@@ -530,6 +537,14 @@ const breadcrumbs = computed(() => {
   };
   return buildBreadcrumbs(
     {
+      ...(project.value &&
+      (!route.query.view || route.query.view === "artifacts") &&
+      projectDirectory(project.value.ref, route.query.folder)
+        ? {
+            fileFolder: route.query.folder,
+            fileReturn: safeVfsReturn(route.query.vfsReturn, project.value.ref),
+          }
+        : {}),
       routeName: typeof route.name === "string" ? route.name : undefined,
       ...(configurationKind === "skills" || configurationKind === "memory"
         ? { contextResourceKind: configurationKind }
@@ -1259,7 +1274,28 @@ onBeforeUnmount(() => {
         :aria-label="$t('app.breadcrumbs')"
       >
         <ol>
-          <li v-for="item in breadcrumbs" :key="`${item.path}:${item.label}`">
+          <li v-if="route.name === 'files' && breadcrumbs.length > 4">
+            <select
+              class="folder-ancestors"
+              :aria-label="$t('app.breadcrumbs')"
+              @change="selectAncestor"
+            >
+              <option value="">…</option>
+              <option
+                v-for="item in breadcrumbs.slice(0, -2)"
+                :key="item.path"
+                :value="item.path"
+              >
+                {{ item.label }}
+              </option>
+            </select>
+          </li>
+          <li
+            v-for="item in route.name === 'files' && breadcrumbs.length > 4
+              ? breadcrumbs.slice(-2)
+              : breadcrumbs"
+            :key="`${item.path}:${item.label}`"
+          >
             <RouterLink v-if="item.path" :to="item.path" :title="item.label">{{
               item.label
             }}</RouterLink>

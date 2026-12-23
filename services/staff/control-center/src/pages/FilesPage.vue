@@ -3,7 +3,7 @@ import { vSectionTabs } from "@/shared/ui/section-tabs";
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ArrowLeft } from "@lucide/vue";
-import { safeVfsReturn } from "@/features/files/vfs-location";
+import { safeVfsReturn, projectDirectory } from "@/features/files/vfs-location";
 
 import FilesWorkspace from "@/features/files/FilesWorkspace.vue";
 import VfsBrowser from "@/features/files/VfsBrowser.vue";
@@ -44,6 +44,26 @@ const initialArtifactRef = computed(() =>
     ? route.query.artifactRef
     : undefined,
 );
+const folder = computed(() =>
+  mode.value === "ACTIVE" &&
+  projectDirectory(projectRef.value, route.query.folder)
+    ? route.query.folder
+    : "/projects/" + projectRef.value + "/files",
+);
+function openFolder(path: string, deepLink = false) {
+  if (!projectDirectory(projectRef.value, path) || path === folder.value)
+    return;
+  const location = {
+    query: {
+      ...route.query,
+      view: "artifacts",
+      folder: path,
+      artifactRef: deepLink ? initialArtifactRef.value : undefined,
+    },
+  };
+  if (deepLink) void router.replace(location);
+  else void router.push(location);
+}
 function selectArtifact(ref: string): void {
   if ((initialArtifactRef.value ?? "") === ref) return;
   void router.replace({
@@ -53,7 +73,13 @@ function selectArtifact(ref: string): void {
 </script>
 
 <template>
-  <PageFrame class="files-page" :title="$t('files.title')">
+  <PageFrame
+    class="files-page"
+    :class="{
+      'files-page--collection': view === 'artifacts' || mode === 'TRASH',
+    }"
+    :title="$t('files.title')"
+  >
     <template #actions>
       <RouterLink v-if="returnTo" :to="returnTo" class="button"
         ><ArrowLeft :size="16" />{{ $t("vfs.back") }}</RouterLink
@@ -103,7 +129,9 @@ function selectArtifact(ref: string): void {
     />
     <FilesWorkspace
       v-else
-      :key="`${projectRef}:${mode}`"
+      :key="`${projectRef}:${mode}:${folder}`"
+      :folder="mode === 'ACTIVE' ? folder : undefined"
+      @folder="openFolder"
       :project-ref="projectRef"
       :mode="mode"
       :initial-artifact-ref="initialArtifactRef"

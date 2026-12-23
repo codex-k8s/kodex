@@ -492,55 +492,17 @@ func TestNativeV2ManagedToolCarriesVerifiedIdentity(t *testing.T) {
 	var calls atomic.Int32
 	toolStarted, releaseTool := make(chan struct{}), make(chan struct{})
 	var release sync.Once
-	mcp := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		var incoming struct {
-			ID     json.RawMessage
-			Method string
-			Params json.RawMessage
+	mcp := managedToolFixture(t, func(request *http.Request) json.RawMessage {
+		if calls.Add(1) == 1 {
+			close(toolStarted)
 		}
-		if request.Method != http.MethodPost || json.NewDecoder(request.Body).Decode(&incoming) != nil {
-			response.WriteHeader(http.StatusBadRequest)
-			return
+		select {
+		case <-request.Context().Done():
+			return nil
+		case <-releaseTool:
 		}
-		response.Header().Set("Content-Type", "application/json")
-		reply := json.RawMessage(`{}`)
-		switch incoming.Method {
-		case "initialize":
-			reply = json.RawMessage(`{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}`)
-		case "notifications/initialized":
-			response.WriteHeader(http.StatusAccepted)
-			return
-		case "tools/list":
-			reply = json.RawMessage(`{"tools":[{"name":"fixture","description":"Read synthetic data","inputSchema":{"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":false}}]}`)
-		case "tools/call":
-			clean, ref, err := VerifyManagedToolIdentity(incoming.Params, "kodex", strings.Repeat("b", 64), strings.Repeat("a", 64))
-			if err != nil || len(ref) < 10 || strings.Contains(string(clean), "__kodex_native") {
-				var diagnostic struct {
-					Name      string
-					Arguments map[string]json.RawMessage
-					Metadata  map[string]json.RawMessage `json:"_meta"`
-				}
-				_ = json.Unmarshal(incoming.Params, &diagnostic)
-				t.Errorf("managed native ID rejected: tool=%s args=%d signed=%t metadata=%v", diagnostic.Name,
-					len(diagnostic.Arguments), diagnostic.Arguments["__kodex_native"] != nil, slices.Sorted(maps.Keys(diagnostic.Metadata)))
-				response.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			if calls.Add(1) == 1 {
-				close(toolStarted)
-			}
-			select {
-			case <-request.Context().Done():
-				return
-			case <-releaseTool:
-			}
-			reply = json.RawMessage(`{"content":[{"type":"text","text":"fixture MCP result"}]}`)
-		default:
-			response.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		_ = json.NewEncoder(response).Encode(map[string]any{"jsonrpc": "2.0", "id": incoming.ID, "result": reply})
-	}))
+		return json.RawMessage(`{"content":[{"type":"text","text":"fixture MCP result"}]}`)
+	})
 	defer mcp.Close()
 	defer release.Do(func() { close(releaseTool) })
 	var modelCalls atomic.Int32
@@ -580,14 +542,7 @@ func TestNativeV2ManagedToolCarriesVerifiedIdentity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	home := t.TempDir()
-	server := startV2Fixture(t, binary, home, home, model.URL+"/v1", func(config map[string]any) {
-		config["mcp"] = map[string]any{"servers": map[string]any{
-			"kodex": map[string]any{"type": "remote", "url": mcp.URL, "protocol": "legacy", "oauth": false, "codemode": false},
-		}}
-		config["policies"] = append(config["policies"].([]map[string]string),
-			map[string]string{"action": "tool.use", "resource": "kodex_fixture:*", "effect": "allow"})
-		config["permissions"] = []map[string]string{{"action": "kodex_fixture", "resource": "*", "effect": "allow"}}
-	})
+	server := startV2Fixture(t, binary, home, home, model.URL+"/v1", fixtureMCPConfig(mcp.URL))
 	sessionID := newV2FixtureSession(t, ctx, server.Client)
 	input := Input{ID: "msg_kodextool", Text: "Read synthetic data", Delivery: DeliverySteer}
 	finished := make(chan error, 1)
@@ -987,5 +942,142 @@ func TestNativeV2RejectsRevokedTextBeforeModel(t *testing.T) {
 	}
 	if ownerCalls.Load() < 1 || modelCalls.Load() != 0 {
 		t.Fatalf("revoked text escaped the owner boundary: owner=%d model=%d", ownerCalls.Load(), modelCalls.Load())
+	}
+}
+
+// managedToolFixture checks the real tool identity before responding with the selected outcome.
+// managedToolFixture проверяет привязку вызова перед ответом с выбранным исходом.
+func managedToolFixture(t *testing.T, respond func(*http.Request) json.RawMessage) *httptest.Server {
+	t.Helper()
+	mcp := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		var incoming struct {
+			ID     json.RawMessage
+			Method string
+			Params json.RawMessage
+		}
+		if request.Method != http.MethodPost || json.NewDecoder(request.Body).Decode(&incoming) != nil {
+			response.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		response.Header().Set("Content-Type", "application/json")
+		reply := json.RawMessage(`{}`)
+		switch incoming.Method {
+		case "initialize":
+			reply = json.RawMessage(`{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}`)
+		case "notifications/initialized":
+			response.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
+			reply = json.RawMessage(`{"tools":[{"name":"fixture","description":"Read synthetic data","inputSchema":{"type":"object","properties":{"value":{"type":"integer"}},"required":["value"],"additionalProperties":false}}]}`)
+		case "tools/call":
+			clean, ref, err := VerifyManagedToolIdentity(incoming.Params, "kodex", strings.Repeat("b", 64), strings.Repeat("a", 64))
+			if err != nil || len(ref) < 10 || strings.Contains(string(clean), "__kodex_native") {
+				var diagnostic struct {
+					Name      string
+					Arguments map[string]json.RawMessage
+					Metadata  map[string]json.RawMessage `json:"_meta"`
+				}
+				_ = json.Unmarshal(incoming.Params, &diagnostic)
+				t.Errorf("managed native ID rejected: tool=%s args=%d signed=%t metadata=%v", diagnostic.Name,
+					len(diagnostic.Arguments), diagnostic.Arguments["__kodex_native"] != nil, slices.Sorted(maps.Keys(diagnostic.Metadata)))
+				response.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			reply = respond(request)
+		default:
+			response.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(response).Encode(map[string]any{"jsonrpc": "2.0", "id": incoming.ID, "result": reply})
+	}))
+
+	return mcp
+}
+
+// fixtureMCPConfig allows only the local test tool in each fresh native home.
+// fixtureMCPConfig разрешает только локальный инструмент проверки в каждом новом окружении.
+func fixtureMCPConfig(endpoint string) func(map[string]any) {
+	return func(config map[string]any) {
+		config["mcp"] = map[string]any{"servers": map[string]any{
+			"kodex": map[string]any{"type": "remote", "url": endpoint, "protocol": "legacy", "oauth": false, "codemode": false},
+		}}
+		config["policies"] = append(config["policies"].([]map[string]string),
+			map[string]string{"action": "tool.use", "resource": "kodex_fixture:*", "effect": "allow"})
+		config["permissions"] = []map[string]string{{"action": "kodex_fixture", "resource": "*", "effect": "allow"}}
+	}
+}
+
+// TestNativeV2ResumeAfterToolFailure checks a failed second tool and one explicit subsequent turn across fresh processes.
+// TestNativeV2ResumeAfterToolFailure проверяет отказ второго инструмента и один новый ход после замены процессов.
+func TestNativeV2ResumeAfterToolFailure(t *testing.T) {
+	binary := qualifiedV2Binary(t)
+	var calls, requests atomic.Int32
+	mcp := managedToolFixture(t, func(*http.Request) json.RawMessage {
+		if calls.Add(1) == 2 {
+			return json.RawMessage(`{"isError":true,"content":[{"type":"text","text":"Command failed"}]}`)
+		}
+		return json.RawMessage(`{"content":[{"type":"text","text":"Ready"}]}`)
+	})
+	defer mcp.Close()
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			t.Error("could not read request")
+			return
+		}
+		seq := requests.Add(1)
+		if seq == 3 || seq == 4 {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, `data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"synthetic","choices":[{"index":0,"delta":{"role":"assistant","content":"progress-%d","tool_calls":[{"index":0,"id":"call_%d","type":"function","function":{"name":"kodex_fixture","arguments":"{\"value\":1}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"synthetic","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`, seq, seq)
+			return
+		}
+		if seq == 6 && (bytes.Count(raw, []byte("explicit-input-3")) != 1 || !bytes.Contains(raw, []byte("explicit-input-2"))) {
+			t.Error("continuation lost or duplicated business inputs")
+		}
+		writeV2FixtureText(w, fmt.Sprintf("step %d", seq))
+	}))
+	defer model.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	defer cancel()
+	location := t.TempDir()
+	var sessionID, source string
+	var previous Checkpoint
+	for i := 0; i < 4; i++ {
+		home := t.TempDir()
+		if i != 0 {
+			data := filepath.Join(home, "data")
+			if os.Mkdir(data, 0700) != nil || RestoreV2StateCheckpoint(data, source, sessionID, previous.SHA256) != nil {
+				t.Fatalf("restore %d failed", i)
+			}
+		}
+		server := startV2Fixture(t, binary, home, location, model.URL+"/v1", fixtureMCPConfig(mcp.URL))
+		if i == 0 {
+			sessionID = newV2FixtureSession(t, ctx, server.Client)
+		}
+		result, err := server.Client.ExecuteV2Turn(ctx, sessionID, location, Input{ID: fmt.Sprintf("msg_resume%024d", i), Text: fmt.Sprintf("explicit-input-%d", i), Delivery: DeliverySteer}, nil)
+		if err != nil || result.FinalText != fmt.Sprintf("step %d", []int{1, 2, 5, 6}[i]) {
+			t.Fatalf("turn %d did not settle: %v", i, err)
+		}
+		if i == 2 {
+			confirmed := fmt.Sprintf("msg_resume%024d", i)
+			replies := server.Client.StepReplies(ctx, sessionID, map[string]bool{confirmed: true})
+			if len(replies) != 1 || replies[0].InputID != confirmed || replies[0].Text != "progress-3" {
+				t.Fatalf("unexpected intermediate reply count or identity: %d", len(replies))
+			}
+		}
+		source = filepath.Join(t.TempDir(), "state.json")
+		previous, err = server.WriteV2StateCheckpoint(ctx, sessionID, source)
+		if err != nil {
+			t.Fatalf("checkpoint %d failed: %v", i, err)
+		}
+	}
+	if calls.Load() != 2 || requests.Load() != 6 {
+		t.Fatal("unexpected action or model replay")
 	}
 }

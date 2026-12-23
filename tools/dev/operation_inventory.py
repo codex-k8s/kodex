@@ -133,9 +133,9 @@ PROFILES.update({
     "проверка выпуска в браузере": ("Проверить файлы официального релиза, Ed25519, тег, коммит, образы, хеши и совместимость со снимком установки",
         "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
         "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить с релизом",
-        "GET /api/v1/administration → releaseUpdate и WATCH_RELEASE_UPDATE. ReleaseUpdatePanelBundle и ReleaseUpdatePanelComparison проверяют локальные файлы",
+        "GET /api/v1/administration → releaseUpdate и WATCH_RELEASE_UPDATE. После передачи управления и перезагрузки вкладки отчёт приходит из GET /maintenance/api/v1/administration. ReleaseUpdatePanelBundle и ReleaseUpdatePanelComparison проверяют локальные файлы",
         "Часть verify. Сверка installation-release.json, версии, профиля, трёх схем, каналов stable и rc либо точного тега. Сравнение образов двух подписанных выпусков. Актуальность снимка и проверку иного издателя подтверждает оператор",
-        "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-manifest.test.mjs"),
+        "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, e2e/platform-views.synthetic.spec.ts, update-manifest.test.mjs"),
     "подпись выпуска": internal("Собрать и подписать комплект для публикации", "Издатель с ключом подписания",
         "Подготовка официального выпуска → check-update.mjs prepare", "update-manifest.test.mjs"),
     "поиск выпуска": ("Выбор канала и кандидата обновления, запись и чтение проверки",
@@ -1334,10 +1334,10 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.2.5", "updated: 2026-12-23", "---",
+        "status: approved", "owner: developer", "version: 1.2.6", "updated: 2026-12-23", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) выполнена по исходникам "
-        "ревизии `d7ff0f047f0ac65997343372a326b4edd2dda525`. Начальная точка сравнения "
+        "ревизии `bde7144313d65404add5810170002a4a4228133e`. Начальная точка сравнения "
         "`c0a0d45b75f1e0c8e9223d7d7bda4964bb96f808`.",
         "",
         f"Реестр охватывает исходные файлы ({total}) и профили операций ({len(PROFILES)}). Найдите команду в [таблице точек входа](#точки-входа-и-обёртки) "

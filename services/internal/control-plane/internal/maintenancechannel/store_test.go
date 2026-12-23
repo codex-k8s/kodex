@@ -18,13 +18,16 @@ import (
 // workload моделирует один Deployment и потерю ответа после успешной записи.
 type workload struct {
 	appclient.DeploymentInterface
-	d      *apps.Deployment
-	writes int
+	d, main *apps.Deployment
+	writes  int
 }
 
 // Get returns an isolated snapshot for the next conditional scale operation.
 // Get возвращает независимый снимок для условного изменения числа реплик.
-func (w *workload) Get(context.Context, string, metav1.GetOptions) (*apps.Deployment, error) {
+func (w *workload) Get(_ context.Context, key string, _ metav1.GetOptions) (*apps.Deployment, error) {
+	if key == gateway {
+		return w.main.DeepCopy(), nil
+	}
 	return w.d.DeepCopy(), nil
 }
 
@@ -78,32 +81,52 @@ func TestProjection(t *testing.T) {
 	pod := &d.Spec.Template.Spec
 	pod.ServiceAccountName = name
 	pod.AutomountServiceAccountToken = &no
-	for k, path := range map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "tmp": "/tmp", "gateway-ca": "/var/run/gateway-ca"} {
-		c.VolumeMounts = append(c.VolumeMounts, core.VolumeMount{Name: k, MountPath: path, ReadOnly: k != "tmp"})
+	for k, path := range map[string]string{"window": "/var/run/window", "config": "/etc/kodex", "tls": "/var/run/channel-tls", "channel-tmp": "/tmp", "gateway-ca": "/var/run/gateway-ca"} {
+		c.VolumeMounts = append(c.VolumeMounts, core.VolumeMount{Name: k, MountPath: path, ReadOnly: k != "channel-tmp"})
 		v := core.Volume{Name: k}
 		switch k {
 		case "window", "config":
 			v.ConfigMap = &core.ConfigMapVolumeSource{LocalObjectReference: core.LocalObjectReference{Name: name + "-" + k}}
 			if k == "config" {
-				v.ConfigMap.Name += "-v3"
+				v.ConfigMap.Name += "-v4"
 			}
 		case "gateway-ca":
 			v.Secret = &core.SecretVolumeSource{SecretName: "control-api-gateway-public-tls-material", Items: []core.KeyToPath{{Key: "ca.crt", Path: "ca.crt"}}}
 		case "tls":
 			v.Secret = &core.SecretVolumeSource{SecretName: name + "-backend-tls"}
-		case "tmp":
+		case "channel-tmp":
 			v.EmptyDir = &core.EmptyDirVolumeSource{}
 		}
 		pod.Volumes = append(pod.Volumes, v)
 	}
-	pod.Containers = []core.Container{c}
+	pod.InitContainers = []core.Container{{Name: "internal-rpc-authority-socket-init"}}
+	pod.Containers = []core.Container{c, {Name: gateway, Env: []core.EnvVar{{Name: "CONTROL_API_GATEWAY_HTTP_LISTEN", Value: "127.0.0.1:9443"}}, Ports: []core.ContainerPort{{Name: "local-api", ContainerPort: 9443}}}, {Name: "internal-rpc-authority-issuer"}}
+	pod.Volumes = append(pod.Volumes, core.Volume{Name: "public-tls"})
+	main := d.DeepCopy()
+	main.Name = gateway
+	spec := &main.Spec.Template.Spec
+	spec.ServiceAccountName = gateway
+	spec.Containers = spec.Containers[1:]
+	spec.Volumes = spec.Volumes[5:]
+	spec.Containers[0].Env[0].Value = ":8443"
+	spec.Containers[0].Ports[0] = core.ContainerPort{Name: "https", ContainerPort: 8443}
+	exposed := d.DeepCopy()
+	exposed.Spec.Template.Spec.Containers[1].Env[0].Value = ":9443"
+	if managed(exposed, main) {
+		t.Fatal("public listener accepted")
+	}
+	exposed = d.DeepCopy()
+	exposed.Spec.Template.Spec.Containers[2].Image = "unexpected"
+	if managed(exposed, main) {
+		t.Fatal("issuer replacement accepted")
+	}
 	previous := d.DeepCopy()
 	for _, v := range previous.Spec.Template.Spec.Volumes {
 		if v.Name == "config" {
 			v.ConfigMap.Name = "control-maintenance-config-v2"
 		}
 	}
-	if managed(previous) {
+	if managed(previous, main) {
 		t.Fatal("obsolete maintenance configuration was accepted")
 	}
 	unsafe := d.DeepCopy()
@@ -112,10 +135,10 @@ func TestProjection(t *testing.T) {
 			v.Secret.Items = nil
 		}
 	}
-	if managed(unsafe) {
+	if managed(unsafe, main) {
 		t.Fatal("gateway key projection was accepted")
 	}
-	w := &workload{d: d}
+	w := &workload{d: d, main: main}
 	m := &window{m: &core.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: projection, Namespace: namespace, UID: "b", ResourceVersion: "2", Labels: d.Labels}, Data: map[string]string{field: ""}}}
 	store := &Store{deployments: w, maps: m}
 	if store.Reconcile(ctx, true, 5) == nil || w.writes != 0 || m.writes != 1 || len(m.m.Data[field]) != 64 {

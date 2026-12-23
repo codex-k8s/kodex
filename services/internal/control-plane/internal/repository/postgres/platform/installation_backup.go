@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"time"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
@@ -68,6 +69,40 @@ func (repository *Repository) authorizeInstallationOperation(ctx context.Context
 	if !allowed || accessDeadlineExpired(expires) {
 		return errs.ErrForbidden
 	}
+	var stamp string
+	switch payload := input.Payload.(type) {
+	case command.InstallationBackupInput:
+		stamp = payload.MaintenanceFingerprint
+	case command.InstallationAvailabilityInput:
+		stamp = payload.MaintenanceFingerprint
+	default:
+		return errs.ErrInvalid
+	}
+	if stamp != "" {
+		if repository.maintenanceChannel == nil || len(stamp) != 64 {
+			return errs.ErrForbidden
+		}
+		var active bool
+		var version int64
+		if err := tx.QueryRow(ctx, queryMaintenanceCommandWindow).Scan(&active, &version); err != nil {
+			return errs.ErrUnavailable
+		}
+		if !active {
+			return errs.ErrForbidden
+		}
+		probe, cancel := context.WithTimeout(ctx, 1100*time.Millisecond)
+		defer cancel()
+		observed, err := repository.maintenanceChannel.Fingerprint(probe, version)
+		if err != nil {
+			return errs.ErrUnavailable
+		}
+		if observed != stamp {
+			return errs.ErrForbidden
+		}
+	}
+	if accessDeadlineExpired(expires) {
+		return errs.ErrForbidden
+	}
 	return nil
 }
 
@@ -92,3 +127,9 @@ func (repository *Repository) requestInstallationBackup(ctx context.Context, tx 
 	}
 	return commandOutcome{result: command.Result{BackupVersion: *version}, resourceKind: "ORGANIZATION", resourceRef: current.organizationRef, summary: "i18n:INSTALLATION_BACKUP_REQUESTED"}, nil
 }
+
+// queryMaintenanceCommandWindow prevents a mode change between validation and receipt commit.
+// queryMaintenanceCommandWindow исключает смену режима между сверкой окна и фиксацией квитанции.
+//
+//go:embed sql/maintenance_command_window.sql
+var queryMaintenanceCommandWindow string

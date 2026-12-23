@@ -14034,12 +14034,49 @@ export type ResolveOwnerGateResponses = {
 
 export type ResolveOwnerGateResponse = ResolveOwnerGateResponses[keyof ResolveOwnerGateResponses];
 
+export type CreateProjectFolderData = {
+    body: {
+        parentPath: string;
+        name: string;
+    };
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        projectRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/projects/{projectRef}/folders';
+};
+
+export type CreateProjectFolderErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CreateProjectFolderError = CreateProjectFolderErrors[keyof CreateProjectFolderErrors];
+
+export type CreateProjectFolderResponses = {
+    /**
+     * Созданная папка проекта
+     */
+    201: {
+        path: string;
+    };
+};
+
+export type CreateProjectFolderResponse = CreateProjectFolderResponses[keyof CreateProjectFolderResponses];
+
 export type ListArtifactsData = {
     body?: never;
     path: {
         projectRef: OpaqueRef;
     };
     query?: {
+        projectFolder?: string;
         runRef?: OpaqueRef;
         lifecycleState?: 'ACTIVE' | 'DELETED' | 'PURGE_PENDING' | 'PURGED';
         type?: 'TEXT' | 'DOCUMENT' | 'IMAGE';
@@ -14090,7 +14127,7 @@ export type UploadArtifactData = {
     query?: {
         runRef?: OpaqueRef;
         /**
-         * Канонический путь папки сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
+         * Канонический путь папки проекта, сотрудника или окружения. Владелец проверяет область и скрывает содержимое от Runtime до назначения доступа.
          */
         folderPath?: string;
     };

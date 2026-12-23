@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/transport/websocket/generated"
@@ -172,4 +174,38 @@ func TestPlatformCursorFailuresStayClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCatalogBurstWindow pins the number of owner reads and cursors for signals spaced across scheduler ticks.
+// TestCatalogBurstWindow закрепляет число чтений владельца и курсоров для сигналов из разных тактов планировщика.
+func TestCatalogBurstWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		owner := &bootstrapOwner{current: 11, organization: "org_fixture01"}
+		m, frames := bootstrapSession(t, owner)
+		first := queuedCatalogWake("RUN", 8)
+		start := time.Now()
+		go func() {
+			for n := int64(9); n <= 11; n++ {
+				time.Sleep(20 * time.Millisecond)
+				m.enqueuePlatformSignal(queuedCatalogWake("RUN", n))
+			}
+		}()
+		if !m.collectCatalogBurst(first, nil) || !m.dispatchPlatformSignal(first) {
+			t.Fatal("failed to process catalog burst")
+		}
+		values := platformWakeRaceFrames(frames)
+		if time.Since(start) >= 200*time.Millisecond || len(owner.scopes) != 1 || m.platformCursor != 11 || len(values) != 4 {
+			t.Fatalf("reads=%d cursor=%d frames=%d", len(owner.scopes), m.platformCursor, len(values))
+		}
+		start = time.Now()
+		if !m.collectCatalogBurst(platformSignal{Kind: "MEMBERSHIP", Sequence: 12}, nil) || !time.Now().Equal(start) {
+			t.Fatal("delayed authority signal")
+		}
+		canceled, cancel := context.WithCancel(m.ctx)
+		cancel()
+		m.ctx = canceled
+		if m.collectCatalogBurst(queuedCatalogWake("RUN", 12), nil) {
+			t.Fatal("canceled socket started a read")
+		}
+	})
 }

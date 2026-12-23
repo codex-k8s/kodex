@@ -1966,3 +1966,18 @@ func (service *Service) GetProviderFinancialOverview(ctx context.Context, p valu
 	}
 	return service.repository.GetProviderFinancialOverview(ctx, p)
 }
+
+// CreateProjectFolder binds the parent and directory name to one authenticated upload mutation.
+// CreateProjectFolder связывает родителя и имя каталога с одной авторизованной операцией загрузки.
+func (service *Service) CreateProjectFolder(ctx context.Context, p value.Principal, m value.Mutation, project, parent, name string) (string, error) {
+	p, err := service.principal(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	m.Operation = "artifact.folder.create"
+	m.IntentDigest = digest([]string{project, parent, name})
+	if m.Validate() != nil || m.ExpectedVersion != nil || project == "" || len(parent)+5+len(name) > 1000 {
+		return "", errs.ErrInvalid
+	}
+	return service.repository.CreateProjectFolder(ctx, p, m, project, parent, name)
+}

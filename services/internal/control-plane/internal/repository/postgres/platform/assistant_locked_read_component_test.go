@@ -137,7 +137,7 @@ func testAssistantLockedReadConcurrentLeaseRenew(t *testing.T, parent context.Co
 	if err := renew.QueryRow(ctx, queryAssistantLockedReadLeaseID, stringMap(lease, "leaseRef")).Scan(&leaseID); err != nil {
 		t.Fatal("resolve disposable lease")
 	}
-	if _, err := renew.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID, time.Now().UTC().Add(30*time.Second)); err != nil {
+	if affected, err := renew.Exec(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, leaseID); err != nil || affected.RowsAffected() != 1 {
 		t.Fatal("hold actual lease renew update")
 	}
 	// outcome carries one catalog response/error through a buffered channel after the concurrent read

@@ -1,3 +1,4 @@
+import { projectDirectory } from "./vfs-location";
 import { requestSignal } from "@/shared/api/client";
 import {
   listVfsNodes,
@@ -71,7 +72,9 @@ export function validateVfsPage(
       !Number.isSafeInteger(target.targetVersion) ||
       target.targetVersion < 1 ||
       target.path !== options.path ||
-      target.path !== scopePath ||
+      (target.kind === "PROJECT"
+        ? !projectDirectory(target.projectRef, target.path)
+        : target.path !== scopePath) ||
       (target.kind === "PROJECT" && target.targetRef !== target.projectRef) ||
       (options.projectRef && target.projectRef !== options.projectRef)
     )

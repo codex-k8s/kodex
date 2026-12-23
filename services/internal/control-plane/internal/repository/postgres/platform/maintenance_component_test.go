@@ -63,6 +63,12 @@ func readMaintenanceQueue(t *testing.T, operator *pgx.Conn) maintenanceQueueObse
 //go:embed testdata/sql/maintenance_lock_wait.sql
 var maintenanceLockWait string
 
+// initialLeaseFixture sets the longest supported startup window on a disposable claimed lease.
+// initialLeaseFixture задаёт самое длинное окно запуска на тестовой действующей аренде.
+//
+//go:embed testdata/sql/runtime_initial_lease_fixture.sql
+var initialLeaseFixture string
+
 // maintenanceExpireLease moves a synthetic lease past its deadline without changing its state or fence.
 // maintenanceExpireLease переносит срок тестовой аренды в прошлое, сохраняя состояние и fence.
 //
@@ -221,7 +227,22 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if len(state.Services) != 1 || state.ChannelState != "PROBE_REQUIRED" || state.ChannelFingerprint == "" {
 		t.Fatalf("missing channel proof: %v", state)
 	}
+	probeOwner := owner
+	probeOwner.Permission = "platform.command.maintenance.backup"
+	probeVersion := int64(1)
+	probe := command.Command{Kind: command.RequestInstallationBackup, Principal: probeOwner, Mutation: value.Mutation{IdempotencyKey: "maintenance-window-recheck", ExpectedVersion: &probeVersion}}
+	probe.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("a", 64), MaintenanceFingerprint: strings.Repeat("b", 64)}
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale window: %v", err)
+	}
+	probe.Payload = command.InstallationBackupInput{Action: "CREATE", TargetSHA256: strings.Repeat("a", 64), MaintenanceFingerprint: state.ChannelFingerprint}
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale plan after window verification: %v", err)
+	}
 	channel.failed = true
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrUnavailable) {
+		t.Fatalf("channel failure: %v", err)
+	}
 	unavailable, err := restartedService.GetAdministration(ctx, viewer)
 	if err != nil || unavailable.Maintenance == nil || unavailable.Maintenance.ChannelState != "UNAVAILABLE" || unavailable.Maintenance.ChannelFingerprint != "" {
 		t.Fatalf("projection failure affected admission: %v", err)
@@ -262,6 +283,9 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	if err != nil || idle.Maintenance == nil || idle.Maintenance.ChannelState != "IDLE" || idle.Maintenance.ChannelFingerprint != "" {
 		t.Fatalf("stale channel after reopening: %v", err)
 	}
+	if _, err := restartedService.Execute(ctx, probe); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("closed window: %v", err)
+	}
 	stale := reopen
 	stale.Mutation.IdempotencyKey = "maintenance-stale-reopen"
 	if _, err := service.Execute(ctx, stale); !errors.Is(err, errs.ErrVersionMismatch) {
@@ -298,8 +322,19 @@ func TestInstallationMaintenanceComponent(t *testing.T) {
 	}
 	lease = claimed.RuntimeItems[0]
 	leaseRef := stringMap(lease, "leaseRef")
+	var activeID string
+	var initial, renewed time.Time
+	if err := pool.QueryRow(ctx, initialLeaseFixture, leaseRef).Scan(&activeID, &initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, activeID).Scan(&renewed); err != nil || !renewed.Equal(initial) {
+		t.Fatalf("early heartbeat changed the startup window: %v", err)
+	}
 	if affected, err := pool.Exec(ctx, maintenanceExpireLease, leaseRef); err != nil || affected.RowsAffected() != 1 {
 		t.Fatalf("expire existing lease fixture: %v", err)
+	}
+	if err := pool.QueryRow(ctx, queryRuntimeRenewexecutionUpdateRuntimeLeasesExpiresAtUpdatedAt, activeID).Scan(&renewed); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("heartbeat accepted after expiry: %v", err)
 	}
 	claim.Mutation.IdempotencyKey = "maintenance-process-expiry"
 	recovered, err := service.Execute(ctx, claim)

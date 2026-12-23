@@ -158,7 +158,7 @@ class BackupTest(unittest.TestCase):
 
         versions = [
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100,
         ]
         old, private, *_, predecessor, new = versions
         for changes in [
@@ -172,23 +172,30 @@ class BackupTest(unittest.TestCase):
         with patch.object(rehearsal, 'docker', return_value=proof(new)) as query:
             self.assertEqual(rehearsal.trial(query), str(new))
             query.assert_called_once()
+        def migrated(version):
+            return proof(version, catalogSHA256=rehearsal.MIGRATED[version])
+
+        with self.assertRaises(wizard.Rejected):
+            rehearsal.check(migrated(new))
+        with self.assertRaises(wizard.Rejected):
+            rehearsal.check(proof(new), migrated=True)
         counts = b'1|2|3\n'
         for i in range(len(versions) - 1):
             sequence = versions[i:]
             start = sequence[0]
             answers = [proof(start), counts]
             for target in sequence[1:]:
-                answers.extend([b'', proof(target), counts])
+                answers.extend([b'', migrated(target), counts])
             with patch.object(rehearsal, 'docker', side_effect=answers) as query:
                 self.assertEqual(rehearsal.trial(query), ' → '.join(map(str, sequence)))
         with self.assertRaises(wizard.Rejected):
             rehearsal.check(proof(private, catalogSHA256='08bffdf824b061874208c1bf40f67b65c79b097eb3ba4bc1482515fa43f2fbf0'))
         with patch.object(
-            rehearsal, 'docker', side_effect=[proof(predecessor), b'1|2|3\n', b'', proof(new), b'1|2|4\n']
+            rehearsal, 'docker', side_effect=[proof(predecessor), b'1|2|3\n', b'', migrated(new), b'1|2|4\n']
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)
-        changed = (*rehearsal.MIGRATIONS[:-1], (new, 'runtime_file_run_target', '0' * 64))
+        changed = (*rehearsal.MIGRATIONS[:-1], (new, 'project_file_folders', '0' * 64))
         with patch.object(rehearsal, 'MIGRATIONS', changed), patch.object(
             rehearsal, 'docker', side_effect=[proof(predecessor), counts]
         ) as query:

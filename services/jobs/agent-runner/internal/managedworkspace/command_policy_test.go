@@ -39,7 +39,7 @@ func TestDirectCommandPolicyFencesExecutor(t *testing.T) {
 	}
 	run.Policy = nil
 	run.Command = "synthetic-program-not-installed"
-	if result, err := executor.handle(t.Context(), run); err != nil || result.ExitCode != 127 || result.Status != "FAILED" || executor.closed {
+	if result, err := executor.handle(t.Context(), run); err != errCommandStart || result.Status != "" || executor.closed {
 		t.Fatal("missing binary was not a recoverable failure", err)
 	}
 }

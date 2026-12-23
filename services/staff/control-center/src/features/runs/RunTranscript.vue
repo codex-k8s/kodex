@@ -85,6 +85,7 @@ const props = withDefaults(
     items: readonly RunActivityItem[];
     embedded?: boolean;
     groupTools?: boolean;
+    executionStates?: ReadonlyMap<string, string>;
     activeItemId?: string | null;
     closedExecutionKeys?: readonly string[];
     chronological?: boolean;
@@ -390,40 +391,53 @@ function completedWebTool(
     tool.safeResult === "COMPLETED"
   );
 }
-function groupToolState(items: readonly RunActivityItem[]): string {
-  const states = items.map((item) =>
-    item.toolCall ? toolState(item.toolCall) : "",
-  );
-  const pending = ["NEEDS_ATTENTION", "WAITING_HUMAN", "RUNNING"].find(
-    (state) => states.includes(state),
-  );
-  if (pending) return pending;
-  if (states.every((state) => state === "CANCELLED")) return "CANCELLED";
-  return states.every((state) =>
-    ["SUCCEEDED", "FAILED", "REJECTED", "CANCELLED"].includes(state),
+// Итог принадлежит ходу. Неудачная попытка инструмента остаётся в деталях.
+const outcomes = computed(() => {
+  const values = new Map<string, string>();
+  for (const item of props.items) {
+    const key = executionKey(item.execution);
+    if (
+      !key ||
+      item.toolCall ||
+      item.modelMeasurement ||
+      item.artifact ||
+      item.workMessage ||
+      item.kind === "initiator"
+    )
+      continue;
+    const state = item.state || (item.phase === "FINAL" ? "SUCCEEDED" : "");
+    if (
+      state &&
+      !["FAILED", "CANCELLED", "SUCCEEDED", "COMPLETED"].includes(
+        values.get(key) ?? "",
+      )
+    )
+      values.set(key, state);
+  }
+  return values;
+});
+function groupToolState(items: readonly PresentedTranscriptItem[]): string {
+  const first = items[0];
+  const key = executionKey(first?.execution);
+  if (!key) return "";
+  const eventState = outcomes.value.get(key);
+  const state = ["FAILED", "CANCELLED", "SUCCEEDED", "COMPLETED"].includes(
+    eventState ?? "",
   )
-    ? "COMPLETED"
-    : "";
-}
-function groupToolErrorCount(items: readonly RunActivityItem[]): number {
-  return items.filter(
-    (item) =>
-      item.toolCall &&
-      ["FAILED", "REJECTED"].includes(toolState(item.toolCall)),
-  ).length;
-}
-function groupToolWorking(items: readonly PresentedTranscriptItem[]): boolean {
-  return items.some((item) => {
-    const scope = executionKey(item.execution);
-    return Boolean(
-      scope &&
-      !item.historical &&
-      !props.closedExecutionKeys.includes(scope) &&
-      item.working &&
-      item.toolCall &&
-      toolState(item.toolCall) === "RUNNING",
-    );
-  });
+    ? eventState
+    : (props.executionStates?.get(key) ?? eventState);
+  if (state === "SUCCEEDED" || state === "COMPLETED") return "COMPLETED";
+  if (state === "FAILED" || state === "CANCELLED" || state === "SKIPPED")
+    return state;
+  if (state === "WAITING_HUMAN" || state === "NEEDS_ATTENTION") return state;
+  if (props.closedExecutionKeys.includes(key) || first?.historical) return "";
+  const last = items.at(-1)?.toolCall;
+  const waiting = last && toolState(last);
+  if (waiting === "NEEDS_ATTENTION" || waiting === "WAITING_HUMAN")
+    return waiting;
+  if (state === "RUNNING" || items.some((item) => item.working))
+    return "RUNNING";
+  return "";
 }
 function showMessageSummary(
   item: (typeof displayItems.value)[number],
@@ -1141,12 +1155,12 @@ function time(value: string): string {
                   {{ group.items[0]?.actor || $t("runs.platformActor") }} ·
                   {{ $t("runs.toolGroup", { count: group.items.length }) }}
                   <span
-                    v-if="groupToolWorking(group.items)"
+                    v-if="groupToolState(group.items) === 'RUNNING'"
                     class="run-transcript__work"
                     role="status"
                   >
-                    {{ $t("runs.workIndicator")
-                    }}<span class="run-transcript__dots" aria-hidden="true"
+                    <span class="sr-only">{{ $t("runs.workIndicator") }}</span
+                    ><span class="run-transcript__dots" aria-hidden="true"
                       ><i /><i /><i
                     /></span>
                   </span>
@@ -1157,16 +1171,6 @@ function time(value: string): string {
                       groupToolState(group.items) === 'COMPLETED'
                         ? $t('runs.toolGroupCompleted')
                         : undefined
-                    "
-                  />
-                  <StatusBadge
-                    v-if="groupToolErrorCount(group.items)"
-                    state="FAILED"
-                    tone="warning"
-                    :label="
-                      $t('runs.toolGroupErrors', {
-                        count: groupToolErrorCount(group.items),
-                      })
                     "
                   />
                 </summary>

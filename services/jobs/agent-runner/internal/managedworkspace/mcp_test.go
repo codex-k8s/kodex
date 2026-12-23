@@ -387,3 +387,27 @@ func TestActivityCommandWithAttachment(t *testing.T) {
 		t.Fatal("attachment command details lost")
 	}
 }
+
+// TestCommandEvidence keeps dispatch uncertainty separate from confirmed exit and redacts private data.
+// TestCommandEvidence отделяет неизвестный исход от кода завершения и проверяет скрытие закрытых данных.
+func TestCommandEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		err     error
+		status  string
+		code    int
+		outcome string
+	}{
+		{errCommandStart, "", 0, "START_FAILED"}, {errCommandDenied, "", 0, "POLICY_DENIED"}, {errCommandConnect, "", 0, "EXECUTOR_UNAVAILABLE"}, {errCommandAfter, "", 0, "RESULT_WITHHELD"}, {errCommandUnknown, "", 0, "RESULT_UNCONFIRMED"}, {nil, "CANCELLED", -1, "CANCELLED"}, {nil, "TIMED_OUT", -1, "TIMEOUT"}, {nil, "FAILED", 1, "PROCESS_EXIT"},
+	} {
+		args := json.RawMessage(`{"command":"bash","arguments":["-c","SECRET_SENTINEL"],"directory":"work","timeout_seconds":2}`)
+		value := workspaceActivity(runtimecontract.WorkspaceToolExecute, 4, args, CommandResult{Status: tc.status, ExitCode: tc.code}, tc.err)
+		fields := value["workspaceActivity"].(map[string]any)
+		_, hasExit := fields["exitCode"]
+		if fields["commandOutcome"] != tc.outcome || hasExit != (tc.code == 1) || !runtimecontract.ValidWorkspaceActivity(runtimecontract.WorkspaceToolExecute, fields) {
+			t.Fatal(tc.outcome)
+		}
+		if tc.err != nil && (len(fields) != 1 || value[runtimecontract.UserActivityKey] != nil) {
+			t.Fatal("unconfirmed command details escaped")
+		}
+	}
+}

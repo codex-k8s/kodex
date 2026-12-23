@@ -197,6 +197,7 @@ watch(
     <MaintenanceRecovery
       v-if="!state && status === 'separate' && proof && verifiedAt"
       :expected="proof"
+      :resuming="resuming"
       :verified-at="verifiedAt"
       @activity="(verify, working) => emit('activity', verify, working)"
     />
