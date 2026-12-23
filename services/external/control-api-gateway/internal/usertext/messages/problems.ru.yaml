@@ -312,6 +312,8 @@ OWNER_GATE_NODE_NAME:
   other: Требуется решение
 OWNER_GATE_NODE_ROLE:
   other: Проверка результата
+PROJECT_FOLDER_CREATED:
+  other: Папка проекта создана
 ARTIFACT_UPLOADED:
   other: Файл загружен
 ARTIFACT_DOWNLOADED:
