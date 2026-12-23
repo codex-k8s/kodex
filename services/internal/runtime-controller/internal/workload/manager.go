@@ -259,6 +259,12 @@ func InCluster(config Config) (*Manager, error) {
 	if err != nil {
 		return nil, errors.New("load Kubernetes runtime configuration")
 	}
+	// Share one bounded bucket across API groups. Concurrent BIND checks (Pod, PVC,
+	// consumers), startup probes and writer shutdown must fit the projection window.
+	// Общий лимит для всех групп API. Одновременные проверки BIND (Pod, PVC,
+	// потребители), готовность и остановка писателя должны уложиться в срок проекции.
+	restConfig.QPS = 20
+	restConfig.Burst = 30
 	restConfig.Timeout = 5 * time.Second
 	client, err := kubernetes.NewForConfig(restConfig)
 	if err != nil {
