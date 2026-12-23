@@ -44,6 +44,7 @@ import {
 } from "@/features/platform/run-refresh";
 import { usePlatformStore } from "@/features/platform/store";
 import { useRealtimeStore } from "@/features/realtime/store";
+import { loadProject as readLaunchProject } from "@/features/projects/api";
 import { loadAssignedAgent } from "@/features/agents/catalog/api";
 import { waitForRead } from "@/shared/api/read-retry";
 import { loadAttachmentEligibility } from "@/features/new-run/attachment-eligibility";
@@ -911,6 +912,53 @@ const staleEnvironmentLink = computed(() => {
       }
     : undefined;
 });
+// При прямом входе в чат каталог может не загружаться. Проверяем права
+// на новый запуск отдельно от чтения истории заблокированной сессии.
+const launchScope = () => {
+  const target = activityTarget.value;
+  return target?.target.type === "AGENT" &&
+    target.projectRef &&
+    runTabOwner() &&
+    target.sessionReadiness?.sessionRef === target.sessionRef &&
+    target.sessionReadiness?.reason === "WORKSPACE_WRITER_UNCONFIRMED"
+    ? JSON.stringify([
+        runTabOwner(),
+        target.ref,
+        target.sessionRef,
+        target.projectRef,
+        target.target.ref,
+      ])
+    : "";
+};
+const verifiedLaunch = ref("");
+watch(
+  [launchScope, recipientRetry, () => platform.runCatalogInvalidation],
+  async ([scope], _, onCleanup) => {
+    verifiedLaunch.value = "";
+    const target = activityTarget.value;
+    if (!scope || !target?.projectRef) return;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
+    try {
+      const [project, agent] = await Promise.all([
+        readLaunchProject(target.projectRef, signal),
+        loadAssignedAgent(target.projectRef, target.target.ref, signal),
+      ]);
+      if (
+        !signal.aborted &&
+        launchScope() === scope &&
+        project.ref === target.projectRef &&
+        project.nextActions.includes("CREATE_RUN") &&
+        agent.nextActions.includes("LAUNCH")
+      )
+        verifiedLaunch.value = scope;
+    } catch {
+      // Доступ к истории сохраняется даже при недоступности нового запуска.
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
 function freshChat(target?: Run) {
   if (!target) return undefined;
   if (target.target.type === "SYSTEM_ASSISTANT") {
@@ -934,9 +982,11 @@ function freshChat(target?: Run) {
       ? platform.agents[target.target.ref]
       : platform.workflows[target.target.ref];
   if (
-    !project?.nextActions.includes("CREATE_RUN") ||
-    entity?.projectRef !== target.projectRef ||
-    !entity.nextActions.includes("LAUNCH")
+    launchScope() && target.ref === activityTarget.value?.ref
+      ? verifiedLaunch.value !== launchScope()
+      : !project?.nextActions.includes("CREATE_RUN") ||
+        entity?.projectRef !== target.projectRef ||
+        !entity.nextActions.includes("LAUNCH")
   )
     return undefined;
   return {
@@ -1756,7 +1806,12 @@ function startNewChat(transfer = false) {
     draftDialog.value = true;
     return;
   }
-  if (transfer && turn.value.trim() && newChatDraft.value !== turn.value)
+  if (
+    transfer &&
+    turn.value.trim() &&
+    newChatDraft.value !== turn.value &&
+    !newChatDraft.value.endsWith("\n\n" + turn.value)
+  )
     newChatDraft.value = [newChatDraft.value, turn.value]
       .filter(Boolean)
       .join("\n\n");

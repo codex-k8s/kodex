@@ -72,6 +72,17 @@ describe("FilesWorkspace contract", () => {
     expect(source).toContain("width: 148px");
   });
 
+  it("растягивает список с inline-size и переносит фильтры без обрезания", () => {
+    const css = readFileSync(
+      new URL("../../app/styles/base.css", import.meta.url),
+      "utf8",
+    );
+    expect(css).not.toMatch(/\.files-workspace\s*\{[^}]*align-items:\s*start/);
+    expect(source).toMatch(
+      /\.files-workspace__toolbar\s*\{[^}]*flex-wrap:\s*wrap/,
+    );
+  });
+
   it("оставляет действиям отдельное место и сжимает текстовые колонки", () => {
     expect(source).toContain("container: file-list / inline-size");
     expect(source).toContain("@container file-list (width < 720px)");

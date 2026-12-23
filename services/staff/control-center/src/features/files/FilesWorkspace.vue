@@ -2307,6 +2307,9 @@ onBeforeUnmount(() => {
 }
 .files-workspace__toolbar {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  min-width: 0;
   min-height: 58px;
   align-items: center;
   gap: 8px;

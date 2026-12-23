@@ -1039,12 +1039,6 @@ label {
 .files-filter-empty {
   margin-top: 16px;
 }
-.files-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(310px, 360px);
-  gap: 18px;
-  align-items: start;
-}
 .files-list-panel,
 .files-detail-panel {
   overflow: hidden;
@@ -1600,9 +1594,6 @@ time,
   }
   .files-search {
     grid-column: 1 / -1;
-  }
-  .files-workspace {
-    grid-template-columns: 1fr;
   }
   .files-list-panel {
     border: 0;

@@ -50,7 +50,7 @@ const assistant: SystemAssistant = {
   ownerInstructions: "",
   runtimeState: "READY",
   readinessSummary: "",
-  nextActions: ["CREATE_CONVERSATION", "ADD_TURN"],
+  nextActions: ["CREATE_CONVERSATION", "ADD_TURN", "EDIT"],
 };
 const systemAgent: Agent = {
   ref: assistant.ref,
@@ -439,6 +439,7 @@ async function installChatNavigationFixture(
     agentRef: projectAssistantAgent.ref,
     turnRef: userTurn.ref,
   };
+  const recipeEvents: RunEvent[] = [];
   const recipeGraph: RunGraph = {
     runRef: recipeRunRef,
     revision: 1,
@@ -480,7 +481,7 @@ async function installChatNavigationFixture(
   let pins: ChatPinPage = { version: 1, items: [] };
   let pinWrites = 0;
   const projects = fixtures.map<Project>(({ project }) =>
-    withWorkflow && project.ref === workflow.projectRef
+    (withWorkflow || withContinuation) && project.ref === workflow.projectRef
       ? { ...project, nextActions: [...project.nextActions, "CREATE_RUN"] }
       : project,
   );
@@ -556,9 +557,13 @@ async function installChatNavigationFixture(
           },
         ]
       : ordinaryWorkRuns;
+  const continuationAgent = { ...coordinator, ref: continuationRun.target.ref };
   const continuationReads: Record<string, unknown> = withContinuation
     ? {
         "/api/v1/owner-gates": { items: [] },
+        "/api/v1/agents": { items: [continuationAgent] },
+        "/api/v1/organization/agents": { items: [continuationAgent], total: 1 },
+        [`/api/v1/agents/${continuationAgent.ref}`]: continuationAgent,
         [`/api/v1/runs/${continuationRun.ref}`]: continuationRun,
         [`/api/v1/runs/${continuationRun.ref}/graph`]: {
           run: continuationRun,
@@ -901,6 +906,14 @@ async function installChatNavigationFixture(
         ),
         ...(scenario === "RECIPE"
           ? {
+              [`/api/v1/runs/${recipeRunRef}/events`]: {
+                complete: true,
+                items: recipeEvents.filter(
+                  (event) =>
+                    event.sequence >
+                    Number(url.searchParams.get("afterSequence") ?? 0),
+                ),
+              },
               [`/api/v1/runs/${recipeRunRef}/graph`]: {
                 run: recipeRun,
                 graph: recipeGraph,
@@ -1075,7 +1088,7 @@ async function installChatNavigationFixture(
       );
       const sequence = state === "RUNNING" ? 1 : 2;
       const revision = sequence + 1;
-      const event = {
+      const event: RunEvent = {
         ...current,
         ref: `event_recipe_tool_${String(sequence)}`,
         sequence,
@@ -1096,11 +1109,15 @@ async function installChatNavigationFixture(
           state,
           revision: sequence,
           safeParameters: {},
-          ...(state === "SUCCEEDED"
-            ? { safeResult: "Поиск завершён", durationMs: 42 }
-            : {}),
+          safeResult: state === "SUCCEEDED" ? "Поиск завершён" : "",
+          durationMs: state === "SUCCEEDED" ? 42 : 0,
         },
       };
+      recipeEvents.push(event);
+      recipeGraph.sequence = sequence;
+      recipeGraph.revision = revision;
+      recipeRun.lastEventSequence = sequence;
+      recipeRun.version = revision;
       for (const [socket, stream] of assistantStreams)
         if (stream.runSubscription)
           socket.send(
@@ -1979,8 +1996,25 @@ test("продолжение из чата отправляет только в�
   await expect(personalChannel).toBeChecked();
   const task = page.getByRole("textbox", { name: "Дополнительное задание" });
   const send = page.getByRole("button", { name: "Отправить", exact: true });
+  await task.fill("Первая");
+  await task.press("End");
+  await task.press("Enter");
+  await task.press("Shift+Enter");
+  await task.pressSequentially("Вторая");
+  await expect(task).toHaveValue("Первая\n\nВторая");
   await task.fill("Продолжить с личным уведомлением");
-  await send.click();
+  await task.dispatchEvent("keydown", {
+    key: "Enter",
+    ctrlKey: true,
+    repeat: true,
+  });
+  await task.dispatchEvent("keydown", {
+    key: "Enter",
+    ctrlKey: true,
+    isComposing: true,
+  });
+  expect(continuedTurns).toHaveLength(0);
+  await task.press("Control+Enter");
   await expect
     .poll(() => continuedTurns)
     .toEqual([
@@ -2290,164 +2324,171 @@ test("чат повторно проверяет вложения после п�
   expect(unexpected).toEqual([]);
 });
 
-test("чат запускает точную опубликованную редакцию процесса один раз", async ({
-  context,
-  page,
-}) => {
-  const { unexpected, launches } = await installChatNavigationFixture(
+for (const trigger of ["двойной щелчок", "Ctrl+Enter"]) {
+  test(`чат запускает точную опубликованную редакцию процесса один раз (${trigger})`, async ({
     context,
-    "LAUNCH",
-  );
-  const exceptions: string[] = [];
-  page.on("pageerror", (error) => exceptions.push(error.message));
-  page.on("console", (message) => {
-    if (message.type() === "error") exceptions.push(message.text());
+    page,
+  }) => {
+    const { unexpected, launches } = await installChatNavigationFixture(
+      context,
+      "LAUNCH",
+    );
+    const exceptions: string[] = [];
+    page.on("pageerror", (error) => exceptions.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") exceptions.push(message.text());
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/projects/${alpha.project.ref}/runs`);
+    const sidebar = page.locator("#primary-navigation");
+    await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
+    await expect(
+      sidebar.getByRole("button", { name: `Раскрыть: ${coordinator.name}` }),
+    ).toHaveCount(0);
+    await sidebar
+      .getByRole("navigation", { name: "Чаты" })
+      .getByRole("link", { name: coordinator.name, exact: true })
+      .click();
+    const draft = page.getByRole("main");
+    await expect
+      .poll(async () =>
+        page
+          .locator(".app-content")
+          .evaluate(
+            (node) =>
+              parseFloat(getComputedStyle(node).paddingTop) -
+              (document.querySelector(".topbar")?.getBoundingClientRect()
+                .height ?? 0),
+          ),
+      )
+      .toBe(0);
+    await expect(
+      draft.getByRole("heading", { name: coordinator.name }),
+    ).toBeVisible();
+    await expect(draft.locator(".chat-avatar img")).toBeVisible();
+    await expect(draft.getByRole("textbox", { name: "Задание" })).toBeVisible();
+    await expect(
+      draft.getByRole("button", { name: /^Уведомления/ }),
+    ).toHaveCount(0);
+    await expect(draft.getByText("Что запустить", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      draft.getByText("Название запуска", { exact: true }),
+    ).toHaveCount(0);
+    expect(launches).toHaveLength(0);
+    await sidebar
+      .getByRole("navigation", { name: "Чаты" })
+      .getByRole("link", { name: workflow.name, exact: true })
+      .click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === `/projects/${alpha.project.ref}/runs/new` &&
+        url.searchParams.get("chat") === "1" &&
+        url.searchParams.get("targetType") === "WORKFLOW" &&
+        url.searchParams.get("targetRef") === workflow.ref,
+    );
+    await expect(
+      page.getByRole("heading", { name: workflow.name, exact: true }),
+    ).toBeVisible();
+    expect(launches).toHaveLength(0);
+
+    const task = "Провести проверку";
+    const input = {
+      brief: "Строка 1\nСтрока 2",
+      retries: 4,
+      priority: "высокая",
+      publish: true,
+      deadline: "2026-12-10",
+      ticket: "Тестовая задача",
+    };
+    const taskField = page.getByRole("textbox", {
+      name: "Задание",
+      exact: true,
+    });
+    const brief = page.getByRole("textbox", { name: "Описание проверки" });
+    const retries = page.getByRole("spinbutton", { name: "Число проверок" });
+    const priority = page.getByRole("combobox", { name: "Важность" });
+    const publish = page.getByRole("checkbox", {
+      name: "Публиковать результат",
+    });
+    const deadline = page.getByLabel("Дата проверки");
+    const ticket = page.getByRole("textbox", { name: "Задача проверки" });
+    const launch = page.getByRole("button", { name: "Отправить", exact: true });
+    await taskField.fill(task);
+    await expect(launch).toBeDisabled();
+    await brief.fill(input.brief);
+    await retries.fill(String(input.retries));
+    await priority.selectOption(input.priority);
+    await publish.check();
+    await deadline.fill(input.deadline);
+    await ticket.fill(input.ticket);
+
+    await page.reload();
+    await expect(taskField).toHaveValue(task);
+    await expect(brief).toHaveValue(input.brief);
+    await expect(retries).toHaveValue(String(input.retries));
+    await expect(priority).toHaveValue(input.priority);
+    await expect(publish).toBeChecked();
+    await expect(deadline).toHaveValue(input.deadline);
+    await expect(ticket).toHaveValue(input.ticket);
+    const summary = page.locator(".new-run-chat details.launch-summary");
+    await expect(summary.locator("dl")).toBeVisible();
+    await expect(
+      page.locator(".new-run-chat__composer .chat-choice__trigger"),
+    ).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 700 });
+    await expect
+      .poll(async () =>
+        page
+          .locator(".app-content")
+          .evaluate(
+            (node) =>
+              parseFloat(getComputedStyle(node).paddingTop) -
+              (document.querySelector(".topbar")?.getBoundingClientRect()
+                .height ?? 0),
+          ),
+      )
+      .toBe(0);
+    await expect(launch).toBeInViewport({ ratio: 1 });
+    await expect(taskField).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(summary).toContainText(coordinator.name);
+    await expect(summary).toContainText(input.ticket);
+    await expect(launch).toBeEnabled();
+
+    const launchResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/v1/runs" &&
+        response.request().method() === "POST",
+    );
+    if (trigger === "Ctrl+Enter") await taskField.press("Control+Enter");
+    else await launch.dblclick();
+    expect((await launchResponse).status()).toBe(201);
+    await expect(page).toHaveURL(
+      `/projects/${alpha.project.ref}/runs/${workflowRun.ref}?chat=1`,
+      { timeout: 15_000 },
+    );
+    await expect(
+      page.getByRole("heading", { name: workflowRun.title, exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: workflowRun.title, exact: true }),
+    ).toBeVisible();
+    expect(launches).toHaveLength(1);
+    expect(launches[0]).toMatchObject({
+      projectRef: alpha.project.ref,
+      targetType: "WORKFLOW",
+      targetRef: workflow.ref,
+      expectedWorkflowRevisionRef: workflowRevisionRef,
+      task,
+      input,
+    });
+    expect(unexpected).toEqual([]);
+    expect(exceptions).toEqual([]);
   });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto(`/projects/${alpha.project.ref}/runs`);
-  const sidebar = page.locator("#primary-navigation");
-  await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
-  await expect(
-    sidebar.getByRole("button", { name: `Раскрыть: ${coordinator.name}` }),
-  ).toHaveCount(0);
-  await sidebar
-    .getByRole("navigation", { name: "Чаты" })
-    .getByRole("link", { name: coordinator.name, exact: true })
-    .click();
-  const draft = page.getByRole("main");
-  await expect
-    .poll(async () =>
-      page
-        .locator(".app-content")
-        .evaluate(
-          (node) =>
-            parseFloat(getComputedStyle(node).paddingTop) -
-            (document.querySelector(".topbar")?.getBoundingClientRect()
-              .height ?? 0),
-        ),
-    )
-    .toBe(0);
-  await expect(
-    draft.getByRole("heading", { name: coordinator.name }),
-  ).toBeVisible();
-  await expect(draft.locator(".chat-avatar img")).toBeVisible();
-  await expect(draft.getByRole("textbox", { name: "Задание" })).toBeVisible();
-  await expect(draft.getByRole("button", { name: /^Уведомления/ })).toHaveCount(
-    0,
-  );
-  await expect(draft.getByText("Что запустить", { exact: true })).toHaveCount(
-    0,
-  );
-  await expect(
-    draft.getByText("Название запуска", { exact: true }),
-  ).toHaveCount(0);
-  expect(launches).toHaveLength(0);
-  await sidebar
-    .getByRole("navigation", { name: "Чаты" })
-    .getByRole("link", { name: workflow.name, exact: true })
-    .click();
-  await expect(page).toHaveURL(
-    (url) =>
-      url.pathname === `/projects/${alpha.project.ref}/runs/new` &&
-      url.searchParams.get("chat") === "1" &&
-      url.searchParams.get("targetType") === "WORKFLOW" &&
-      url.searchParams.get("targetRef") === workflow.ref,
-  );
-  await expect(
-    page.getByRole("heading", { name: workflow.name, exact: true }),
-  ).toBeVisible();
-  expect(launches).toHaveLength(0);
-
-  const task = "Провести проверку";
-  const input = {
-    brief: "Строка 1\nСтрока 2",
-    retries: 4,
-    priority: "высокая",
-    publish: true,
-    deadline: "2026-12-10",
-    ticket: "Тестовая задача",
-  };
-  const taskField = page.getByRole("textbox", { name: "Задание", exact: true });
-  const brief = page.getByRole("textbox", { name: "Описание проверки" });
-  const retries = page.getByRole("spinbutton", { name: "Число проверок" });
-  const priority = page.getByRole("combobox", { name: "Важность" });
-  const publish = page.getByRole("checkbox", { name: "Публиковать результат" });
-  const deadline = page.getByLabel("Дата проверки");
-  const ticket = page.getByRole("textbox", { name: "Задача проверки" });
-  const launch = page.getByRole("button", { name: "Отправить", exact: true });
-  await taskField.fill(task);
-  await expect(launch).toBeDisabled();
-  await brief.fill(input.brief);
-  await retries.fill(String(input.retries));
-  await priority.selectOption(input.priority);
-  await publish.check();
-  await deadline.fill(input.deadline);
-  await ticket.fill(input.ticket);
-
-  await page.reload();
-  await expect(taskField).toHaveValue(task);
-  await expect(brief).toHaveValue(input.brief);
-  await expect(retries).toHaveValue(String(input.retries));
-  await expect(priority).toHaveValue(input.priority);
-  await expect(publish).toBeChecked();
-  await expect(deadline).toHaveValue(input.deadline);
-  await expect(ticket).toHaveValue(input.ticket);
-  const summary = page.locator(".new-run-chat details.launch-summary");
-  await expect(summary.locator("dl")).toBeVisible();
-  await expect(
-    page.locator(".new-run-chat__composer .chat-choice__trigger"),
-  ).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 700 });
-  await expect
-    .poll(async () =>
-      page
-        .locator(".app-content")
-        .evaluate(
-          (node) =>
-            parseFloat(getComputedStyle(node).paddingTop) -
-            (document.querySelector(".topbar")?.getBoundingClientRect()
-              .height ?? 0),
-        ),
-    )
-    .toBe(0);
-  await expect(launch).toBeInViewport({ ratio: 1 });
-  await expect(taskField).toBeInViewport({ ratio: 1 });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await expect(summary).toContainText(coordinator.name);
-  await expect(summary).toContainText(input.ticket);
-  await expect(launch).toBeEnabled();
-
-  const launchResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/v1/runs" &&
-      response.request().method() === "POST",
-  );
-  await launch.dblclick();
-  expect((await launchResponse).status()).toBe(201);
-  await expect(page).toHaveURL(
-    `/projects/${alpha.project.ref}/runs/${workflowRun.ref}?chat=1`,
-    { timeout: 15_000 },
-  );
-  await expect(
-    page.getByRole("heading", { name: workflowRun.title, exact: true }),
-  ).toBeVisible();
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: workflowRun.title, exact: true }),
-  ).toBeVisible();
-  expect(launches).toHaveLength(1);
-  expect(launches[0]).toMatchObject({
-    projectRef: alpha.project.ref,
-    targetType: "WORKFLOW",
-    targetRef: workflow.ref,
-    expectedWorkflowRevisionRef: workflowRevisionRef,
-    task,
-    input,
-  });
-  expect(unexpected).toEqual([]);
-  expect(exceptions).toEqual([]);
-});
-
+}
 test("помощник с утраченным подтверждением готовности объясняет недоступность отправки", async ({
   context,
   page,
@@ -2984,4 +3025,66 @@ test("хранение сессии проверяет права и закры�
   await page.clock.fastForward(12000);
   expect(requests).toBe(stopped);
   await page.unrouteAll({ behavior: "wait" });
+});
+
+test("после потери подтверждения записи черновик переходит только по явной команде", async ({
+  context,
+  page,
+}) => {
+  const { continuedTurns, sentMessages, launches } =
+    await installChatNavigationFixture(context, "CONTINUATION");
+  const run = {
+    ...alpha.run,
+    state: "SUCCEEDED",
+    nextActions: ["OPEN"],
+    sessionReadiness: {
+      sessionRef: alpha.run.sessionRef,
+      storageState: "LIVE",
+      reason: "WORKSPACE_WRITER_UNCONFIRMED",
+    },
+  };
+  await page.route(`**/api/v1/runs/${run.ref}`, (route) =>
+    route.fulfill({ json: run }),
+  );
+  await page.route(`**/api/v1/runs/${run.ref}/graph`, (route) =>
+    route.fulfill({
+      json: {
+        run,
+        graph: {
+          runRef: run.ref,
+          revision: 1,
+          sequence: 0,
+          nodes: [],
+          edges: [],
+        },
+      },
+    }),
+  );
+  const path = `/projects/${alpha.project.ref}/runs/${run.ref}?chat=1`;
+  await page.goto(path);
+  const input = page.getByRole("textbox", { name: "Дополнительное задание" });
+  const text = "Сравни остатки с заявкой";
+  await input.fill(text);
+  await input.press("Control+Enter");
+  await expect(page.getByText(/Черновик не отправлен/)).toBeVisible();
+  const open = page.getByRole("button", {
+    name: "Новый чат с этим сотрудником",
+  });
+  await expect(open).toBeVisible();
+  await open.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Новый чат с этим сотрудником",
+  });
+  await dialog.getByRole("button", { name: /Отмен/ }).click();
+  await expect(input).toHaveValue(text);
+  await open.click();
+  await dialog
+    .getByRole("button", { name: "Перенести текст черновика" })
+    .click();
+  await expect(page).toHaveURL(/runs\/new\?/);
+  await expect(page.locator("textarea:visible").first()).toHaveValue(text);
+  expect(page.url()).not.toContain(encodeURIComponent(text));
+  await page.goBack();
+  await expect(input).toHaveValue(text);
+  expect([...continuedTurns, ...sentMessages, ...launches]).toEqual([]);
 });
