@@ -104,6 +104,7 @@ export function useLogicalWorks(
     deferredWindow = 0;
     currentRequest?.abort();
     clearTimeout(refreshTimer);
+    refreshTimer = undefined;
     items.value = [];
     total.value = undefined;
     nextPageToken.value = undefined;
@@ -225,17 +226,19 @@ export function useLogicalWorks(
     },
     { immediate: true },
   );
-  function invalidate(): void {
-    clearTimeout(refreshTimer);
+  function invalidate(delay = 400): void {
+    // Не отодвигаем чтение при каждом событии. Иначе непрерывный поток
+    // одного проекта может оставить дерево без обновлений до конца работы.
     deferred = hidden();
-    if (deferred) return;
+    if (deferred || refreshTimer !== undefined) return;
     refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
       if (loading.value || loadingMore.value || hidden()) {
         invalidate();
         return;
       }
       void load(false, true);
-    }, 400);
+    }, delay);
   }
   function hidden(): boolean {
     return (

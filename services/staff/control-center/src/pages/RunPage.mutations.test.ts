@@ -1327,6 +1327,39 @@ it("не предлагает новый запуск при просмотре 
   project.nextActions = ["OPEN"];
   expect(state.startAgain.value).toBeUndefined();
 });
+it("объединяет частые сигналы для одного запуска, игнорирует запоздалый допуск и сразу проверяет явный повтор", async () => {
+  const { state, realtime } = await page();
+  state.openActivity();
+  await vi.waitFor(() => expect(state.canAttachToTurn.value).toBe(true));
+  const pending = createDeferred<{ eligible: boolean; runVersion: number }>();
+  loadAttachmentEligibility
+    .mockClear()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ eligible: false, runVersion: 1 });
+  vi.useFakeTimers();
+  try {
+    for (let i = 0; i < 8; i++) {
+      realtime.platformSequence++;
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    expect(loadAttachmentEligibility).toHaveBeenCalledTimes(2);
+    expect(state.canAttachToTurn.value).toBe(false);
+    pending.resolve({ eligible: true, runVersion: 1 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.canAttachToTurn.value).toBe(false);
+    realtime.platformSequence++;
+    await nextTick();
+    state.retryAttachmentAccess.value++;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loadAttachmentEligibility).toHaveBeenCalledTimes(3);
+    expect(state.canAttachToTurn.value).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(loadAttachmentEligibility).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("проверяет право на вложения при восстановлении потока один раз, включая отзыв", async () => {
   const { state, realtime, send } = await page();
   state.openActivity();

@@ -90,6 +90,42 @@ describe("каталог логических работ", () => {
     }
   });
 
+  it("ограничивает ожидание при непрерывном потоке и отменяет таймер предыдущей области", async () => {
+    vi.useFakeTimers();
+    const scope = effectScope();
+    const owner = ref("owner");
+    const read = vi.fn().mockResolvedValue({ items: [], total: 0 });
+    const catalog = scope.run(() =>
+      useLogicalWorks(
+        () => owner.value,
+        () => ({}),
+        () => 10,
+        read,
+      ),
+    );
+    try {
+      if (!catalog) throw new Error("Missing catalog scope");
+      await nextTick();
+      for (let i = 0; i < 10; i++) {
+        catalog.invalidate(1000);
+        await vi.advanceTimersByTimeAsync(100);
+      }
+      expect(read).toHaveBeenCalledTimes(2);
+      catalog.invalidate(900);
+      owner.value = "other";
+      await nextTick();
+      expect(read).toHaveBeenCalledTimes(3);
+      catalog.invalidate(500);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(read).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(read).toHaveBeenCalledTimes(4);
+    } finally {
+      scope.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it("объединяет обновления скрытой вкладки и не переносит их на нового владельца", async () => {
     vi.useFakeTimers();
     const tab = Object.assign(new EventTarget(), {

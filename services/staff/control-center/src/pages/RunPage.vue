@@ -2068,6 +2068,7 @@ const attachmentStatusKey = computed(() => {
 // восстановление потока вместе с курсором, в том же цикле обновления.
 const turnAttachmentReconnected = ref(0);
 let turnAttachmentRetryAt = 0;
+let nextAttachmentCursorCheck = 0;
 watch(
   () => realtime.platformState.state,
   (state) => {
@@ -2082,7 +2083,12 @@ watch(
     () => realtime.platformSequence,
     turnAttachmentReconnected,
   ],
-  async ([scopeKey], previous, onCleanup) => {
+  async ([scopeKey, retry, , reconnected], previous, onCleanup) => {
+    const cursorOnly =
+      scopeKey === previous[0] &&
+      retry === previous[1] &&
+      reconnected === previous[3];
+    if (!cursorOnly) nextAttachmentCursorCheck = 0;
     canRetryTurnAttachments.value = false;
     if (scopeKey !== previous[0]) eligibleTurnAttachmentScope.value = "";
     const scope = turnAttachmentScope.value;
@@ -2092,9 +2098,14 @@ watch(
     const signal = AbortSignal.any([controller.signal, ownerRequestSignal()]);
     let eligible = false;
     try {
-      const remaining = turnAttachmentRetryAt - Date.now();
+      // Первое событие проверяем сразу. Новые курсоры отменяют прежний
+      // ответ, но не сдвигают срок следующей сверки. Смена цели, ручной
+      // повтор и возврат связи ждут только серверный Retry-After.
+      const remaining =
+        Math.max(turnAttachmentRetryAt, nextAttachmentCursorCheck) - Date.now();
       if (remaining > 0) await waitForRead(remaining, signal);
       signal.throwIfAborted();
+      if (cursorOnly) nextAttachmentCursorCheck = Date.now() + 400;
       const { projectRef, runRef, targetRef, targetType } = scope;
       const result = await loadAttachmentEligibility(
         { projectRef, runRef, targetRef, targetType },
