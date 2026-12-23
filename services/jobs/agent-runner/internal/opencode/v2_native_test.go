@@ -1028,13 +1028,13 @@ func TestNativeV2ResumeAfterToolFailure(t *testing.T) {
 		seq := requests.Add(1)
 		if seq == 3 || seq == 4 {
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintf(w, `data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"synthetic","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_%d","type":"function","function":{"name":"kodex_fixture","arguments":"{\"value\":1}"}}]},"finish_reason":null}]}
+			fmt.Fprintf(w, `data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"synthetic","choices":[{"index":0,"delta":{"role":"assistant","content":"progress-%d","tool_calls":[{"index":0,"id":"call_%d","type":"function","function":{"name":"kodex_fixture","arguments":"{\"value\":1}"}}]},"finish_reason":null}]}
 
 data: {"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":1,"model":"synthetic","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
 
 data: [DONE]
 
-`, seq)
+`, seq, seq)
 			return
 		}
 		if seq == 6 && (bytes.Count(raw, []byte("explicit-input-3")) != 1 || !bytes.Contains(raw, []byte("explicit-input-2"))) {
@@ -1063,6 +1063,13 @@ data: [DONE]
 		result, err := server.Client.ExecuteV2Turn(ctx, sessionID, location, Input{ID: fmt.Sprintf("msg_resume%024d", i), Text: fmt.Sprintf("explicit-input-%d", i), Delivery: DeliverySteer}, nil)
 		if err != nil || result.FinalText != fmt.Sprintf("step %d", []int{1, 2, 5, 6}[i]) {
 			t.Fatalf("turn %d did not settle: %v", i, err)
+		}
+		if i == 2 {
+			confirmed := fmt.Sprintf("msg_resume%024d", i)
+			replies := server.Client.StepReplies(ctx, sessionID, map[string]bool{confirmed: true})
+			if len(replies) != 1 || replies[0].InputID != confirmed || replies[0].Text != "progress-3" {
+				t.Fatalf("unexpected intermediate reply count or identity: %d", len(replies))
+			}
 		}
 		source = filepath.Join(t.TempDir(), "state.json")
 		previous, err = server.WriteV2StateCheckpoint(ctx, sessionID, source)
