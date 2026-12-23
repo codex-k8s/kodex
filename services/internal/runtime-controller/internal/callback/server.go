@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"io"
 	"log/slog"
 	"net"
@@ -442,13 +443,13 @@ func (server *Server) providerCredentialRefresh(writer http.ResponseWriter, requ
 		return
 	}
 	if err != nil {
-		server.logger.WarnContext(request.Context(), "provider credential refresh materialization failed", "failure_class", "kubernetes")
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "provider credential refresh materialization failed", "failure_class", "kubernetes")
 		http.Error(writer, "provider credential refresh unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	response, err := server.control.Runtime.CommitProviderCredentialRefresh(requestContext, providerCredentialRefreshProjection(input, payload, binding))
 	if err != nil {
-		server.logger.WarnContext(request.Context(), "control-plane provider credential refresh request failed",
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "control-plane provider credential refresh request failed",
 			"grpc_code", status.Code(err).String(), "failure_class", controlFailureClass(err))
 		writeControlError(writer, err)
 		return
@@ -521,7 +522,7 @@ func (server *Server) nativeToolCall(writer http.ResponseWriter, request *http.R
 	defer cancel()
 	response, err := server.control.Runtime.RecordRunToolCall(requestContext, projection)
 	if err != nil {
-		server.logger.WarnContext(request.Context(), "control-plane native tool projection request failed",
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "control-plane native tool projection request failed",
 			"tool", payload.Kind, "grpc_code", status.Code(err).String(), "failure_class", controlFailureClass(err))
 		writeControlError(writer, err)
 		return
@@ -615,13 +616,13 @@ func (server *Server) nextWarm(writer http.ResponseWriter, request *http.Request
 	}
 	bound, err := server.manager.ResolveWarm(request.Context(), revisionRef, revisionDigest, token)
 	if err != nil {
-		server.logger.WarnContext(request.Context(), "warm runtime callback authorization rejected", "error_class", "ticket", "reason", err.Error())
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "warm runtime callback authorization rejected", "error_class", "ticket", "reason", err.Error())
 		http.NotFound(writer, request)
 		return
 	}
 	compatibilityDigest, err := runtimecontract.WarmCompatibilityDigest(bound)
 	if err != nil {
-		server.logger.WarnContext(request.Context(), "warm runtime callback authorization rejected", "error_class", "compatibility")
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "warm runtime callback authorization rejected", "error_class", "compatibility")
 		http.NotFound(writer, request)
 		return
 	}
@@ -681,7 +682,7 @@ func (server *Server) progress(writer http.ResponseWriter, request *http.Request
 	}
 	_, err := server.control.Runtime.ReportExecutionProgress(ctx, projection)
 	if err != nil {
-		server.logger.WarnContext(request.Context(), runtimeProgressRejectionMessage, runtimeProgressRejectionStage, "OWNER", runtimeProgressRejectionCode, status.Code(err).String())
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), runtimeProgressRejectionMessage, runtimeProgressRejectionStage, "OWNER", runtimeProgressRejectionCode, status.Code(err).String())
 		writeControlError(writer, err)
 		return
 	}
@@ -1051,10 +1052,10 @@ func (server *Server) callTool(writer http.ResponseWriter, request *http.Request
 		if diagnostic, ok := assistantPlanInvalidDetails(err); ok && diagnostic.field != "" {
 			attributes = append(attributes, "failure_field", diagnostic.field)
 		}
-		server.logger.WarnContext(request.Context(), "runtime MCP tool operation failed", attributes...)
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "runtime MCP tool operation failed", attributes...)
 	}
 	if projectionErr != nil {
-		server.logger.WarnContext(request.Context(), "runtime MCP tool projection failed",
+		server.logger.With(errorclass.Cause(projectionErr)).WarnContext(request.Context(), "runtime MCP tool projection failed",
 			"tool", params.Name, "stage", "projection", "grpc_code", status.Code(projectionErr).String(),
 			"failure_class", controlFailureClass(projectionErr))
 	}
@@ -1445,7 +1446,7 @@ func (server *Server) proposeAssistantPlan(ctx context.Context, input runtimecon
 		if diagnostic, ok := assistantPlanInvalidDetails(err); ok && diagnostic.field != "" {
 			attributes = append(attributes, "failure_field", diagnostic.field)
 		}
-		server.logger.WarnContext(ctx, "control-plane assistant plan request failed", attributes...)
+		server.logger.With(errorclass.Cause(err)).WarnContext(ctx, "control-plane assistant plan request failed", attributes...)
 		return nil, assistantPlanControlError(err)
 	}
 	if response.GetPlan().GetRef() == "" || response.GetConversation().GetRef() == "" {
@@ -2400,7 +2401,7 @@ func (server *Server) recordToolCallPhase(ctx context.Context, input runtimecont
 		State: state, DurationMs: duration.Milliseconds(), SafeResult: safeResult, Revision: revision,
 	})
 	if err != nil {
-		server.logger.WarnContext(ctx, "control-plane tool projection request failed",
+		server.logger.With(errorclass.Cause(err)).WarnContext(ctx, "control-plane tool projection request failed",
 			"tool", tool, "grpc_code", status.Code(err).String(), "failure_class", controlFailureClass(err))
 		return status.Error(status.Code(err), "record tool call projection")
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/dnsresolver"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
@@ -195,7 +196,7 @@ func runActive(
 	}
 	runtimeKey, err := securefile.Read(config.RuntimeSigningKeyFile, 4096)
 	if err != nil {
-		return errors.New("read runtime egress signing key")
+		return errorclass.Wrap("read runtime egress signing key", err)
 	}
 	runtimePolicy, err := runtimepolicy.New(activePolicy, runtimeKey, providers)
 	if err != nil {
@@ -203,11 +204,11 @@ func runActive(
 	}
 	runtimeProxyCACertificate, err := securefile.Read(config.RuntimeProxyCACertificate, 64<<10)
 	if err != nil {
-		return errors.New("read runtime proxy CA certificate")
+		return errorclass.Wrap("read runtime proxy CA certificate", err)
 	}
 	runtimeProxyCAPrivateKey, err := securefile.Read(config.RuntimeProxyCAPrivateKey, 64<<10)
 	if err != nil {
-		return errors.New("read runtime proxy CA private key")
+		return errorclass.Wrap("read runtime proxy CA private key", err)
 	}
 	runtimeProxyCA, err := gateway.NewTLSInterceptAuthority(runtimeProxyCACertificate, runtimeProxyCAPrivateKey)
 	if err != nil {

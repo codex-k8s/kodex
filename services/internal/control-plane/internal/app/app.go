@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/clamavsettings"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/maintenancechannel"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/observability/modelmeasurement"
@@ -389,8 +390,8 @@ func Run(lifecycle, shutdownBase context.Context, version string) (resultErr err
 		grpc.MaxRecvMsgSize(runtimecontract.MaximumCompletionWireBytes),
 		grpc.ForceServerCodec(grpcserver.StrictProtoCodec()),
 		grpc.ChainUnaryInterceptor(
-			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(_ context.Context, method string, code codes.Code, _ error) {
-				slog.Error("unexpected gRPC failure", "method", method, "code", code.String())
+			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(ctx context.Context, method string, code codes.Code, err error) {
+				slog.Default().With(errorclass.Cause(err)).ErrorContext(ctx, "unexpected gRPC failure", "method", method, "code", code.String())
 			})),
 			verifiedUnary,
 			grpcserver.RejectMalformedUnary,
@@ -528,7 +529,7 @@ func runAgentAvatarCleanup(repository interface {
 		defer ticker.Stop()
 		for {
 			if err := repository.CleanupExpiredAgentAvatarUploads(ctx, 50); err != nil && !errors.Is(err, context.Canceled) {
-				logger.WarnContext(ctx, "agent avatar cleanup iteration failed", "error_class", "avatar_cleanup")
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "agent avatar cleanup iteration failed", "error_class", "avatar_cleanup")
 			}
 			select {
 			case <-ctx.Done():
@@ -547,7 +548,7 @@ func runModelInputSnapshotCleanup(repository interface{ CleanupExpiredModelInput
 		defer ticker.Stop()
 		for {
 			if err := repository.CleanupExpiredModelInputSnapshots(ctx); err != nil && ctx.Err() == nil {
-				logger.WarnContext(ctx, "model input snapshot cleanup iteration failed")
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "model input snapshot cleanup iteration failed")
 			}
 			select {
 			case <-ctx.Done():
@@ -592,7 +593,7 @@ func monitorOIDCSigningKeys(refresh func(context.Context) error, logger *slog.Lo
 				err := refresh(probe)
 				cancel()
 				if err != nil && !degraded {
-					logger.Warn("OIDC signing-key refresh degraded")
+					logger.With(errorclass.Cause(err)).Warn("OIDC signing-key refresh degraded")
 					degraded = true
 				} else if err == nil && degraded {
 					logger.Info("OIDC signing-key refresh restored")
@@ -744,7 +745,7 @@ func monitorReadiness(service readinessOwner, store readinessStore, publisher re
 				}
 			} else {
 				if readiness.Set(false, "primary_infrastructure_unavailable") {
-					logger.WarnContext(ctx, "control-plane readiness lost", "error_class", "postgresql_or_nats")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "control-plane readiness lost", "error_class", "postgresql_or_nats")
 				}
 			}
 			select {

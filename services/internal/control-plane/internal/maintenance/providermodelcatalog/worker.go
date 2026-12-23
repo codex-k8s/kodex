@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 )
@@ -78,7 +79,7 @@ func (worker *Worker) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			if worker.health.Set(false, unavailableReason) {
-				worker.logger.WarnContext(ctx, "provider model catalog observer degraded")
+				worker.logger.With(errorclass.Cause(err)).WarnContext(ctx, "provider model catalog observer degraded")
 			}
 		} else {
 			worker.health.Set(true, "ready")

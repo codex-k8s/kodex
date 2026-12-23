@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/external/integration-gateway/internal/integrationfixture"
 )
 
@@ -15,7 +16,7 @@ import (
 func main() {
 	backgroundCtx := context.Background()
 	if err := run(backgroundCtx); err != nil {
-		slog.Error("integration synthetic fixture stopped", "error", err)
+		slog.Default().With(errorclass.Cause(err)).Error("integration synthetic fixture stopped")
 		os.Exit(1)
 	}
 }

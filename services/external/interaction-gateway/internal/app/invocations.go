@@ -6,6 +6,7 @@ import (
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/mattermost"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/telegram"
@@ -35,7 +36,7 @@ func runInvocationLoop(control controlplanev1.RuntimeWorkServiceClient, adapter 
 			cancel()
 			if err != nil && !degraded {
 				degraded = true
-				logger.WarnContext(ctx, "interaction invocation degraded", "error_class", "control_plane_or_adapter")
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "interaction invocation degraded", "error_class", "control_plane_or_adapter")
 			} else if err == nil && degraded {
 				degraded = false
 				logger.InfoContext(ctx, "interaction invocation restored")

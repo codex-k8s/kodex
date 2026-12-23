@@ -12,6 +12,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/grpcserver"
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	kubernetespitr "github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/repository/kubernetes/pitr"
 	kubernetesrestore "github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/repository/kubernetes/restore"
@@ -101,7 +102,7 @@ func RunRestoreOperator(
 ) error {
 	config, err := LoadRestoreOperatorConfig()
 	if err != nil {
-		return err
+		return errorclass.Wrap("load restore configuration", err)
 	}
 	telemetry, _, err := startTelemetry(
 		ctx,
@@ -109,7 +110,7 @@ func RunRestoreOperator(
 		buildVersion,
 	)
 	if err != nil {
-		return err
+		return errorclass.Wrap("initialize restore telemetry", err)
 	}
 	defer telemetry.cleanupAfterStartupFailure(shutdownBase, config.Timeout)
 	manifestResolver, err := kubernetespitr.NewManifestResolver(
@@ -149,7 +150,7 @@ func RunRestoreOperator(
 		grpc.WithDefaultCallOptions(grpc.ForceCodec(grpcserver.StrictProtoCodec())),
 	)
 	if err != nil {
-		return errors.New("create restore controller client")
+		return errorclass.Wrap("create restore controller client", err)
 	}
 	defer connection.Close()
 	client := internalrpcauthorityv1.NewRestoreControllerServiceClient(connection)
@@ -164,7 +165,7 @@ func RunRestoreOperator(
 		16<<10,
 	)
 	if err != nil || strings.TrimSpace(string(tokenRaw)) == "" {
-		return errors.New("read restore operator application credential")
+		return errorclass.Wrap("read restore operator application credential", err)
 	}
 	callContext = metadata.AppendToOutgoingContext(
 		callContext,
@@ -188,7 +189,7 @@ func RunRestoreOperator(
 		}
 		if response.GetTransition().GetPhase() !=
 			internalrpcauthorityv1.RestorePhase_RESTORE_PHASE_QUIESCING {
-			return errors.New("restore prepare transition is not QUIESCING")
+			return errorclass.Wrap("restore prepare transition is not QUIESCING", nil)
 		}
 		return nil
 	}
@@ -208,7 +209,7 @@ func RunRestoreOperator(
 	}
 	if response.GetTransition().GetPhase() !=
 		internalrpcauthorityv1.RestorePhase_RESTORE_PHASE_COMPLETED {
-		return errors.New("restore completion transition is not COMPLETED")
+		return errorclass.Wrap("restore completion transition is not COMPLETED", nil)
 	}
 	return nil
 }
@@ -222,7 +223,7 @@ func RunRestoreRecovery(
 ) error {
 	config, err := LoadRestoreControllerConfig()
 	if err != nil {
-		return err
+		return errorclass.Wrap("load restore configuration", err)
 	}
 	telemetry, _, err := startTelemetry(
 		ctx,
@@ -230,7 +231,7 @@ func RunRestoreRecovery(
 		buildVersion,
 	)
 	if err != nil {
-		return err
+		return errorclass.Wrap("initialize restore telemetry", err)
 	}
 	defer telemetry.cleanupAfterStartupFailure(shutdownBase, config.ShutdownTimeout)
 	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -277,15 +278,15 @@ func loadRestoreClientTLS(
 ) (*tls.Config, error) {
 	caRaw, err := os.ReadFile(caFile)
 	if err != nil {
-		return nil, errors.New("read restore controller CA")
+		return nil, errorclass.Wrap("read restore controller CA", err)
 	}
 	rootCAs := x509.NewCertPool()
 	if !rootCAs.AppendCertsFromPEM(caRaw) {
-		return nil, errors.New("restore controller CA is invalid")
+		return nil, errorclass.Wrap("restore controller CA is invalid", nil)
 	}
 	certificate, err := tls.LoadX509KeyPair(certificateFile, privateKeyFile)
 	if err != nil {
-		return nil, errors.New("load restore operator client certificate")
+		return nil, errorclass.Wrap("load restore operator client certificate", err)
 	}
 	return &tls.Config{
 		MinVersion:   tls.VersionTLS13,

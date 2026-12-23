@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -110,7 +111,9 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 			client := completionTestClient(t, &input, server)
 			proxy := &turnProxyFixture{t: t}
 			ready, cleaned := false, false
+			var logs bytes.Buffer
 			runtime := turnRuntime{
+				logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 				prepare: func(ctx context.Context, _ model.Input, _ *callback.Client) (preparedTurn, string, error) {
 					return preparedTurn{ctx: ctx, proxy: proxy, cancel: func() { cleaned = true }}, "", nil
 				},
@@ -142,6 +145,7 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			requireCompletionLog(t, logs.Bytes(), wantSuccess, 2)
 			wantExecutions := 1
 			if !wantSuccess {
 				wantExecutions = 0

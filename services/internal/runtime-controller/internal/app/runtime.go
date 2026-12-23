@@ -11,6 +11,7 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/authorityclient"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/runtime-controller/internal/callback"
@@ -182,7 +183,7 @@ func (runtime *runtime) Run(ctx context.Context) error {
 		return err
 	}
 	if err := runtime.reconcileWarm(ctx); err != nil {
-		runtime.logger.WarnContext(ctx, "system assistant warm runtime reconciliation failed", "error", err)
+		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "system assistant warm runtime reconciliation failed")
 	}
 	poll := time.NewTimer(runtime.config.PollInterval)
 	defer poll.Stop()
@@ -198,12 +199,12 @@ func (runtime *runtime) Run(ctx context.Context) error {
 			if runtime.config.ImagePreparation {
 				cleanup, cancelCleanup := context.WithTimeout(ctx, runtime.config.RequestTimeout)
 				if err := runtime.manager.CleanupRuntimeImagePreparations(cleanup, time.Now()); err != nil && ctx.Err() == nil {
-					runtime.logger.WarnContext(ctx, "runtime image preparation cleanup unavailable")
+					runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime image preparation cleanup unavailable")
 				}
 				cancelCleanup()
 			}
 			if err := runtime.reconcileWarm(ctx); err != nil {
-				runtime.logger.WarnContext(ctx, "system assistant warm runtime reconciliation failed", "error", err)
+				runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "system assistant warm runtime reconciliation failed")
 				runtime.setAssistantUnavailable(ctx)
 			}
 		case <-poll.C:
@@ -219,7 +220,7 @@ func (runtime *runtime) Run(ctx context.Context) error {
 			claimed, err := runtime.claim(ctx)
 			if err != nil && !errors.Is(err, context.Canceled) && !claimDegraded {
 				claimDegraded = true
-				runtime.logger.WarnContext(ctx, "runtime claim delivery degraded", "error_class", "control_plane", "error", boundedRPCFailure(runtimeClaimRPCFailure, err))
+				runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime claim delivery degraded", "error_class", "control_plane", "error", boundedRPCFailure(runtimeClaimRPCFailure, err))
 			} else if err == nil && claimDegraded {
 				claimDegraded = false
 				runtime.logger.InfoContext(ctx, "runtime claim delivery restored")
@@ -239,7 +240,7 @@ func (runtime *runtime) Run(ctx context.Context) error {
 // Опрос и отмена остаются в одном последовательном цикле.
 func (runtime *runtime) sweepWorkspaces(ctx context.Context) {
 	if err := runtime.reconcileWorkspaceStorage(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		runtime.logger.WarnContext(ctx, "runtime workspace storage reconciliation is unavailable")
+		runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime workspace storage reconciliation is unavailable")
 	}
 }
 
@@ -267,19 +268,19 @@ func (runtime *runtime) reconcileWarm(ctx context.Context) error {
 		return deactivateErr
 	}
 	if response == nil || response.GetDesiredRevision() == nil {
-		return errors.New(warmDesiredRevisionMissing)
+		return errorclass.Wrap(warmDesiredRevisionMissing, nil)
 	}
 	input, providerBinding, err := runtime.manager.BuildWarmInput(response.GetDesiredRevision())
 	if err != nil {
-		return err
+		return errorclass.Wrap("build warm input", err)
 	}
 	compatibilityDigest, err := runtimecontract.WarmCompatibilityDigest(input)
 	if err != nil {
-		return err
+		return errorclass.Wrap("compute warm compatibility digest", err)
 	}
 	ready, err := runtime.manager.EnsureWarm(request, input, providerBinding)
 	if err != nil {
-		return err
+		return errorclass.Wrap("ensure warm runtime", err)
 	}
 	state := controlplanev1.AssistantRuntimeState_ASSISTANT_RUNTIME_STATE_PROVISIONING
 	if ready {
@@ -331,9 +332,9 @@ func boundedRPCFailure(operation string, cause error) error {
 	}
 	var local *authorityclient.LocalAuthorityError
 	if errors.As(cause, &local) && local != nil {
-		return fmt.Errorf("%s: grpc_code=%s [%s]", operation, code, local.Diagnostic())
+		return errorclass.Wrap(fmt.Sprintf("%s: grpc_code=%s [%s]", operation, code, local.Diagnostic()), nil)
 	}
-	return fmt.Errorf("%s: grpc_code=%s", operation, code)
+	return errorclass.Wrap(fmt.Sprintf("%s: grpc_code=%s", operation, code), nil)
 }
 
 // setAssistantUnavailable updates only the local assistant readiness flag and logs the transition once when it changes.
@@ -407,13 +408,13 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 				stage = inputFailure.Stage
 				reason = inputFailure.ValidationReason()
 			}
-			runtime.logger.WarnContext(ctx, turnInputRejectionMessage, turnInputStageAttribute, stage, turnInputReasonAttribute, reason)
+			runtime.logger.With(errorclass.Cause(buildErr)).WarnContext(ctx, turnInputRejectionMessage, turnInputStageAttribute, stage, turnInputReasonAttribute, reason)
 			runtime.failClaim(ctx, input, execution, "RUNTIME_REVISION_INVALID")
 			continue
 		}
 		preparedNode, err := runtime.verifyImagePreparationHandoff(keeper.ctx, input, execution, previousPreparation, claimRequest.GetImagePreparationObservation())
 		if err != nil {
-			runtime.logger.WarnContext(ctx, "runtime image preparation handoff could not be verified", "run_ref", input.RunRef,
+			runtime.logger.With(errorclass.Cause(err)).WarnContext(ctx, "runtime image preparation handoff could not be verified", "run_ref", input.RunRef,
 				"node_ref", input.NodeRef, "turn_ref", input.TurnRef, "attempt", input.Attempt)
 			// Прежняя аренда истечёт через штатную сверку владельца, который выдаст новое поколение.
 			keeper.stop()
@@ -483,7 +484,7 @@ func (runtime *runtime) claim(ctx context.Context) (int, error) {
 				if requestDigest, digestErr := credentialprojection.MaterializationRequestDigest(input); digestErr == nil {
 					attributes = append(attributes, "request_digest_sha256", requestDigest)
 				}
-				runtime.logger.WarnContext(ctx, "runtime turn materialization failed", attributes...)
+				runtime.logger.With(errorclass.Cause(projectionErr)).WarnContext(ctx, "runtime turn materialization failed", attributes...)
 				<-runtime.capacity
 				runtime.failClaim(ctx, input, execution, materializationFailureCode)
 				continue
@@ -809,7 +810,7 @@ func (runtime *runtime) drainTurn(parent context.Context, input runtimecontract.
 	err := runtime.turns.StopTurn(stop, input.LeaseRef)
 	cancelStop()
 	if err != nil {
-		runtime.logger.WarnContext(base, "runtime graceful stop failed", "error_class", "kubernetes")
+		runtime.logger.With(errorclass.Cause(err)).WarnContext(base, "runtime graceful stop failed", "error_class", "kubernetes")
 	}
 	grace := runtimecontract.ShorterTimeout(runtime.terminalGrace, input.EnvironmentPolicy.Resources.TerminalReportSeconds)
 	timer := time.NewTimer(grace)
@@ -942,7 +943,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 			break
 		}
 		if status.Code(err) == codes.AlreadyExists {
-			runtime.logger.WarnContext(base, failureCompletionConflict)
+			runtime.logger.With(errorclass.Cause(err)).WarnContext(base, failureCompletionConflict)
 			return
 		}
 		if !transientControlPlaneFailure(err) || attempt >= len(runtime.completionRetries) {
@@ -961,7 +962,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 			runtime.closeRevokedTurn(base, input, nil)
 			return
 		}
-		runtime.logger.ErrorContext(base, "complete failed runtime execution failed", "error_class", "control_plane", "diagnostic_code", diagnosticCode)
+		runtime.logger.With(errorclass.Cause(err)).ErrorContext(base, "complete failed runtime execution failed", "error_class", "control_plane", "diagnostic_code", diagnosticCode)
 		return
 	}
 	if initialization != nil {
@@ -970,7 +971,7 @@ func (runtime *runtime) deliverFailureCompletion(base context.Context, input run
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(base), runtime.config.RequestTimeout)
 	defer cancel()
 	if err := runtime.turns.DeleteTurn(cleanup, input.LeaseRef); err != nil && !errors.Is(err, workload.ErrWorkspaceCleanupPending) {
-		runtime.logger.ErrorContext(cleanup, "failed runtime resource cleanup failed", "error_class", "kubernetes", "diagnostic_code", diagnosticCode)
+		runtime.logger.With(errorclass.Cause(err)).ErrorContext(cleanup, "failed runtime resource cleanup failed", "error_class", "kubernetes", "diagnostic_code", diagnosticCode)
 	}
 	runtime.coordinator.Complete(input.LeaseRef)
 }

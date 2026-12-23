@@ -13,6 +13,7 @@ import (
 
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/application"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/domain/service"
@@ -207,7 +208,7 @@ func RunReadbackAttestor(
 			)
 			if loadErr != nil {
 				if readiness.Set(false, "readback-trust-reload-failed") {
-					logger.Error("readback trust reload unavailable", "error_class", "snapshot")
+					logger.With(errorclass.Cause(loadErr)).Error("readback trust reload unavailable", "error_class", "snapshot")
 				}
 				metrics.SetReady(false)
 				continue
@@ -218,7 +219,7 @@ func RunReadbackAttestor(
 				readbackTrustState(nextMetadata, time.Now()),
 			); activateErr != nil {
 				if readiness.Set(false, "readback-trust-watermark-rejected") {
-					logger.Error("readback trust activation rejected", "error_class", "watermark")
+					logger.With(errorclass.Cause(activateErr)).Error("readback trust activation rejected", "error_class", "watermark")
 				}
 				metrics.SetReady(false)
 				continue

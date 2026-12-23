@@ -12,6 +12,7 @@ import (
 	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	kubernetesstore "github.com/codex-k8s/kodex/services/internal/secret-broker/internal/kubernetes"
 	"github.com/prometheus/client_golang/prometheus"
@@ -221,7 +222,7 @@ func (reconciler *Reconciler) ReconcileOnce(ctx context.Context) error {
 	if err != nil {
 		failures++
 		reconciler.metrics.ObserveError("list")
-		joined = errors.Join(joined, errors.New("list runtime secret recovery candidates"))
+		joined = errors.Join(joined, errorclass.Wrap("list runtime secret recovery candidates", err))
 		items = nil
 	}
 	for _, item := range items {
@@ -244,14 +245,14 @@ func (reconciler *Reconciler) ReconcileOnce(ctx context.Context) error {
 		if readErr != nil {
 			failures++
 			reconciler.metrics.ObserveError("readback")
-			joined = errors.Join(joined, errors.New("read back runtime secret recovery candidate"))
+			joined = errors.Join(joined, errorclass.Wrap("read back runtime secret recovery candidate", readErr))
 			continue
 		}
 		decision, decisionErr := reconciler.owner.Recover(ctx, exact.OperationRef, castMaterialization(exact))
 		if decisionErr != nil {
 			failures++
 			reconciler.metrics.ObserveError("decision")
-			joined = errors.Join(joined, errors.New("resolve runtime secret recovery decision"))
+			joined = errors.Join(joined, errorclass.Wrap("resolve runtime secret recovery decision", decisionErr))
 			continue
 		}
 		if decision.GetOperationState() == controlplanev1.RuntimeSecretOperationState_RUNTIME_SECRET_OPERATION_STATE_UNSPECIFIED {
@@ -267,7 +268,7 @@ func (reconciler *Reconciler) ReconcileOnce(ctx context.Context) error {
 			if deleteErr := reconciler.store.DeleteExact(ctx, exact); deleteErr != nil {
 				failures++
 				reconciler.metrics.ObserveError("delete")
-				joined = errors.Join(joined, errors.New("delete runtime secret recovery candidate"))
+				joined = errors.Join(joined, errorclass.Wrap("delete runtime secret recovery candidate", deleteErr))
 				continue
 			}
 			reconciler.metrics.ObserveAction("delete")
@@ -280,11 +281,11 @@ func (reconciler *Reconciler) ReconcileOnce(ctx context.Context) error {
 	reconciler.metrics.SetBacklog(failures)
 	if joined != nil {
 		reconciler.metrics.ObserveRun("error")
-		reconciler.setHealth(false)
+		reconciler.setHealth(false, joined)
 		return joined
 	}
 	reconciler.metrics.ObserveRun("success")
-	reconciler.setHealth(true)
+	reconciler.setHealth(true, nil)
 	return nil
 }
 
@@ -477,7 +478,7 @@ func (reconciler *Reconciler) Worker() serviceruntime.Worker {
 // snapshot, with a fixed failure class and no resource identifiers.
 // setHealth атомарно публикует last-scan readiness и логирует лишь изменения прежнего initialized snapshot
 // с фиксированным failure class без resource identifiers.
-func (reconciler *Reconciler) setHealth(ready bool) {
+func (reconciler *Reconciler) setHealth(ready bool, err error) {
 	previous := reconciler.health.Swap(&healthSnapshot{ready: ready})
 	if previous == nil || previous.ready == ready {
 		return
@@ -485,7 +486,7 @@ func (reconciler *Reconciler) setHealth(ready bool) {
 	if ready {
 		reconciler.logger.Info("runtime secret recovery restored")
 	} else {
-		reconciler.logger.Warn("runtime secret recovery failed", "error_class", "reconciliation")
+		reconciler.logger.Warn("runtime secret recovery failed", "error_class", "reconciliation", errorclass.Cause(err))
 	}
 }
 

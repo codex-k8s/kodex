@@ -22,6 +22,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/eventing/browserstate"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/security/boundary"
 	"github.com/codex-k8s/kodex/services/external/control-api-gateway/internal/security/session"
@@ -1193,7 +1194,7 @@ func (multiplexer *sessionMultiplexer) drainPlatformWakes(ctx context.Context, f
 			return true, true
 		}
 		if ctx.Err() != nil {
-			slog.WarnContext(ctx, "platform wake drain interrupted",
+			slog.Default().With(errorclass.Cause(ctx.Err())).WarnContext(ctx, "platform wake drain interrupted",
 				runSnapshotDiagnosticParentStateKey, runSnapshotContextState(ctx))
 			multiplexer.platformAvailable = false
 			return false, multiplexer.sendStreamProblem(multiplexer.platformRequestRef, "PLATFORM", platformStreamRef, multiplexer.platformCursor, "PLATFORM_UNAVAILABLE")

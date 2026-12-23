@@ -14,6 +14,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	schedulerobservability "github.com/codex-k8s/kodex/services/jobs/automation-scheduler/internal/observability"
 	"github.com/google/uuid"
@@ -128,7 +129,7 @@ func runScheduleLoop(control *controlplaneclient.Client, ownedMetrics *scheduler
 			ownedMetrics.Cycle(err != nil)
 			if err != nil && !degraded {
 				degraded = true
-				logger.WarnContext(ctx, "schedule materialization degraded",
+				logger.With(errorclass.Cause(err)).WarnContext(ctx, "schedule materialization degraded",
 					"error_class", "control_plane", "grpc_code", status.Code(err).String())
 			} else if err == nil && degraded {
 				degraded = false

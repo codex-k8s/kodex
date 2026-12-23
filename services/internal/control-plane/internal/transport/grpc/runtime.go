@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/modelmeasurementwire"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
@@ -785,7 +786,7 @@ func (server *Server) ReconcileWarmRuntime(ctx context.Context, request *control
 	}
 	assistant, desired, required, err := server.service.ReconcileWarmRuntime(ctx, p, request.GetWorkloadInstance())
 	if err != nil {
-		slog.WarnContext(ctx, warmRuntimeReconcileRejectedMessage, "stage", errs.WarmRuntimeStage(err), "grpc_code", status.Code(transportError(err)).String())
+		slog.Default().With(errorclass.Cause(err)).WarnContext(ctx, warmRuntimeReconcileRejectedMessage, "stage", errs.WarmRuntimeStage(err), "grpc_code", status.Code(transportError(err)).String())
 		return nil, transportError(err)
 	}
 	return &controlplanev1.ReconcileWarmRuntimeResponse{Assistant: castAssistant(assistant), DesiredRevision: castRuntimeRevision(desired), MaterializationRequired: required}, nil

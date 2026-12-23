@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	port "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 )
 
@@ -57,7 +58,7 @@ func NewRenewalWorker(repository port.ProviderCredentialRenewalRepository, clien
 func (worker *RenewalWorker) Run(ctx context.Context) error {
 	for {
 		if err := worker.runCycle(ctx); err != nil && ctx.Err() == nil {
-			worker.logger.WarnContext(ctx, "provider credential renewal cycle failed")
+			worker.logger.With(errorclass.Cause(err)).WarnContext(ctx, "provider credential renewal cycle failed")
 		}
 		timer := time.NewTimer(pollInterval)
 		select {

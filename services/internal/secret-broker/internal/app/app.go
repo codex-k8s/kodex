@@ -20,6 +20,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/authorityclient"
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	secretbrokerv1 "github.com/codex-k8s/kodex/libs/go/secretbrokerapi/gen/secretbroker/v1"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	sttv1 "github.com/codex-k8s/kodex/libs/go/sttapi/gen/stt/v1"
@@ -263,12 +264,12 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 			telemetry.UnaryServerInterceptor(methods),
 			admission,
 			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(
-				_ context.Context,
+				ctx context.Context,
 				method string,
 				code codes.Code,
-				_ error,
+				err error,
 			) {
-				logger.Error(
+				logger.With(errorclass.Cause(err)).ErrorContext(ctx,
 					"unexpected gRPC failure",
 					"method", normalizeMethod(methods, method),
 					"code", code.String(),
@@ -340,7 +341,7 @@ func Run(lifecycle, shutdownBase context.Context, buildVersion string) (resultEr
 		reconciler.Worker(),
 		drafts.Worker(config.RecoveryInterval, config.RecoveryTimeout, func(err error) {
 			if err != nil {
-				logger.Warn("secret draft recovery cycle failed", "error_class", secretdraft.RecoveryFailureClass(err), "stage", secretdraft.RecoveryFailureStage(err))
+				logger.With(errorclass.Cause(err)).Warn("secret draft recovery cycle failed", "error_class", secretdraft.RecoveryFailureClass(err), "stage", secretdraft.RecoveryFailureStage(err))
 			}
 		}),
 	}
@@ -468,7 +469,7 @@ func monitorReadiness(readiness *serviceruntime.Readiness, metrics *sharedobserv
 			} else {
 				metrics.SetReady(false)
 				if readiness.Set(false, "local_infrastructure_unavailable") {
-					logger.WarnContext(ctx, "secret broker readiness lost", "error_class", "kubernetes_or_local_runtime")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "secret broker readiness lost", "error_class", "kubernetes_or_local_runtime")
 				}
 			}
 			select {

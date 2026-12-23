@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/objectstorage"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/repository/postgres/platform"
@@ -115,7 +116,7 @@ func Run(source source, objects, archives objectstorage.Store, namespace string,
 					}
 				}
 				if err != nil {
-					logger.WarnContext(ctx, "project purge Kubernetes client unavailable", "error_class", "kubernetes_client")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "project purge Kubernetes client unavailable", "error_class", "kubernetes_client")
 				}
 			}
 			if processor != nil {
@@ -193,7 +194,7 @@ func logFailures(ctx context.Context, logger *slog.Logger, err error) {
 	if errors.As(err, &item) {
 		attributes = append(attributes, "safe_stage", item.stage, "project_ref", item.projectRef)
 	}
-	logger.WarnContext(ctx, "project purge cycle failed", attributes...)
+	logger.With(errorclass.Cause(err)).WarnContext(ctx, "project purge cycle failed", attributes...)
 }
 
 // process reads authoritative inventory, checks every PVC consumer before any external effect, deletes only supported object/PVC kinds and finalizes against the exact inventory. A failed item blocks finalization; previously deleted resources are handled by idempotent replay rather than rollback.

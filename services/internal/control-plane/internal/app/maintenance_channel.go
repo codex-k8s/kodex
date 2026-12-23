@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 )
 
@@ -29,7 +30,7 @@ func runMaintenanceChannel(repo interface{ ReconcileMaintenanceChannel(context.C
 				}
 				err := repo.ReconcileMaintenanceChannel(ctx)
 				if err != nil && !failed && ctx.Err() == nil {
-					slog.Warn("Maintenance channel projection failed")
+					slog.Default().With(errorclass.Cause(err)).Warn("Maintenance channel projection failed")
 				}
 				failed = err != nil
 			}

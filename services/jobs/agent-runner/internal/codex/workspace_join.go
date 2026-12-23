@@ -57,10 +57,25 @@ func (proof *workspaceJoinProof) bound(input model.Input) bool {
 // WorkspaceQuiescence возвращает closed record лишь из sealed process evidence и exact owner ACK.
 // Arbitrary JSON/exported Result fields не создают past-fact storage observation.
 func (result Result) WorkspaceQuiescence(input model.Input, ack runtimecontract.WorkspaceWriterAcknowledgement) (runtimecontract.WorkspaceQuiescence, bool) {
-	if result.workspaceJoin == nil || !result.workspaceJoin.sealed || !result.workspaceJoin.bound(input) || !ack.Matches(input) {
+	if result.WorkspaceProofFailure(input) != "" || !ack.Matches(input) {
 		return runtimecontract.WorkspaceQuiescence{}, false
 	}
 	value := runtimecontract.WorkspaceQuiescence{Schema: runtimecontract.WorkspaceQuiescenceSchema, Scope: ack.Scope,
 		WorkspaceRef: ack.WorkspaceRef, Generation: ack.Generation, Joined: true, Writer: ack.Writer}
 	return value, value.Validate() == nil
+}
+
+// WorkspaceProofFailure explains the provider guard without exposing any writer or lease data.
+// WorkspaceProofFailure поясняет проверку подтверждения провайдера без данных писателя или аренды.
+func (result Result) WorkspaceProofFailure(input model.Input) string {
+	switch {
+	case result.workspaceJoin == nil:
+		return "PROOF_MISSING"
+	case !result.workspaceJoin.sealed:
+		return "PROOF_UNSEALED"
+	case !result.workspaceJoin.bound(input):
+		return "EXECUTION_MISMATCH"
+	default:
+		return ""
+	}
 }

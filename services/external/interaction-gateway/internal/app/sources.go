@@ -11,6 +11,7 @@ import (
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/mattermost"
 	"google.golang.org/grpc/codes"
@@ -80,7 +81,7 @@ func runSourceRefresh(manager *sourceManager, control *controlplaneclient.Client
 				manager.Reconcile(ctx, nil)
 				if !degraded {
 					degraded = true
-					logger.WarnContext(ctx, "interaction source discovery degraded", "error_class", "control_plane")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "interaction source discovery degraded", "error_class", "control_plane")
 				}
 			}
 			select {
@@ -188,7 +189,7 @@ func (manager *sourceManager) run(ctx context.Context, source *controlplanev1.In
 		}
 		if err != nil && !degraded {
 			degraded = true
-			manager.logger.WarnContext(ctx, "interaction source degraded", "connection_ref", source.GetConnectionRef(), "error_class", "mattermost_or_control_plane")
+			manager.logger.With(errorclass.Cause(err)).WarnContext(ctx, "interaction source degraded", "connection_ref", source.GetConnectionRef(), "error_class", "mattermost_or_control_plane")
 		}
 		timer := time.NewTimer(manager.config.PollInterval)
 		select {

@@ -10,6 +10,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/role-image-builder/internal/admissioncontroller"
 )
@@ -142,7 +143,7 @@ func monitorAdmissionControllerReadiness(controller *admissioncontroller.Control
 			} else {
 				metrics.SetReady(false)
 				if readiness.Set(false, "local_infrastructure_unavailable") {
-					logger.WarnContext(ctx, "image admission controller readiness lost", "error_class", "kubernetes_api")
+					logger.WarnContext(ctx, "image admission controller readiness lost", "error_class", "kubernetes_api", errorclass.Cause(err))
 				}
 			}
 			select {

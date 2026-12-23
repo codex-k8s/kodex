@@ -30,6 +30,31 @@ func workspaceJoinFixture() (model.Input, runtimecontract.WorkspaceWriterAcknowl
 	return input, ack
 }
 
+// TestJoinDiagnosticsDistinguishProofAndWriter identifies the first rejected authority check.
+// TestJoinDiagnosticsDistinguishProofAndWriter проверяет различение отказов на границах доверия.
+func TestJoinDiagnosticsDistinguishProofAndWriter(t *testing.T) {
+	input, ack := workspaceJoinFixture()
+	result := Result{}
+	check := func(want string) {
+		t.Helper()
+		if result.WorkspaceProofFailure(input) != want {
+			t.Fatalf("expected %s", want)
+		}
+	}
+	check("PROOF_MISSING")
+	result.workspaceJoin = newWorkspaceJoinProof(input)
+	result.workspaceJoin.sealed = false
+	check("PROOF_UNSEALED")
+	result.workspaceJoin.sealed = true
+	ack.Generation++
+	check("")
+	if _, ok := result.WorkspaceQuiescence(input, ack); ok {
+		t.Fatal("mismatched writer was accepted")
+	}
+	input.LeaseGeneration++
+	check("EXECUTION_MISMATCH")
+}
+
 // TestWorkspaceJoinCannotBeForgedByPublicResult proves JSON/exported fields lose the private sealed witness.
 // TestWorkspaceJoinCannotBeForgedByPublicResult доказывает отсутствие private sealed witness после public JSON.
 func TestWorkspaceJoinCannotBeForgedByPublicResult(t *testing.T) {

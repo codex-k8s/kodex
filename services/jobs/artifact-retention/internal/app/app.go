@@ -18,6 +18,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/objectstorage"
 	"github.com/codex-k8s/kodex/libs/go/objectstorage/s3store"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/securefile"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/artifact-retention/internal/capture"
@@ -236,7 +237,7 @@ func monitorReadiness(pool *pgxpool.Pool, objects dependencyChecker, readiness *
 				metrics.SetReady(true)
 			} else {
 				if readiness.Set(false, "dependency_unavailable") {
-					logger.WarnContext(ctx, "artifact retention readiness lost", "error_class", "dependency")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "artifact retention readiness lost", "error_class", "dependency")
 				}
 				metrics.SetReady(false)
 			}
@@ -263,7 +264,7 @@ func runRetentionLoop(processor *retention.Processor, metrics *retentionMetrics,
 				metrics.cycles.WithLabelValues("failed").Inc()
 				metrics.failures.Inc()
 				if !degraded {
-					logger.WarnContext(ctx, "artifact retention cycle degraded", "error_class", "retention")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "artifact retention cycle degraded", "error_class", "retention")
 					degraded = true
 				}
 			} else {

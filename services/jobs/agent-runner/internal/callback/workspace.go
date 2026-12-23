@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/jobs/agent-runner/internal/model"
 )
@@ -58,17 +59,17 @@ func (client *Client) ObserveWorkspace(ctx context.Context, input model.Input, o
 		if response.StatusCode == http.StatusGatewayTimeout || response.StatusCode == http.StatusRequestTimeout {
 			return empty, context.DeadlineExceeded
 		}
-		return empty, errors.New("runtime workspace owner rejected observation")
+		return empty, errorclass.HTTPStatus("runtime workspace owner rejected observation", response.StatusCode)
 	}
 	ackRaw, err := io.ReadAll(io.LimitReader(response.Body, runtimecontract.MaximumWorkspaceQuiescenceBytes+1))
 	if err != nil {
-		slog.Warn(workspaceExchangeFailureMessage, "failure_class", "ACK_READ")
+		slog.Default().With(errorclass.Cause(err)).WarnContext(ctx, workspaceExchangeFailureMessage, "failure_class", "ACK_READ")
 		return empty, workspaceTransportError(err, "read runtime workspace owner acknowledgement")
 	}
 	ack, err := runtimecontract.DecodeWorkspaceWriterAcknowledgement(ackRaw)
 	if err != nil || !ack.Matches(input) {
-		slog.Warn(workspaceExchangeFailureMessage, "failure_class", "ACK_INVALID")
-		return empty, errors.New("runtime workspace owner acknowledgement is invalid")
+		slog.Default().With(errorclass.Cause(err)).WarnContext(ctx, workspaceExchangeFailureMessage, "failure_class", "ACK_INVALID")
+		return empty, errorclass.Wrap("runtime workspace owner acknowledgement is invalid", err)
 	}
 	return ack, nil
 }
@@ -104,7 +105,7 @@ func (client *Client) workspaceExchange(ctx context.Context, input model.Input, 
 			if refused {
 				failureClass = "DIAL_REFUSED"
 			}
-			slog.Warn(workspaceExchangeFailureMessage, "failure_class", failureClass, "dial_attempts", attempt+1)
+			slog.Default().With(errorclass.Cause(err)).WarnContext(ctx, workspaceExchangeFailureMessage, "failure_class", failureClass, "dial_attempts", attempt+1)
 			return nil, workspaceTransportError(err, "runtime workspace owner is unavailable")
 		}
 		timer := time.NewTimer(workspaceConnectDelays[attempt])
@@ -126,6 +127,6 @@ func workspaceTransportError(err error, fallback string) error {
 	case errors.Is(err, context.Canceled):
 		return context.Canceled
 	default:
-		return errors.New(fallback)
+		return errorclass.Wrap(fallback, err)
 	}
 }

@@ -3,11 +3,12 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/app"
 )
 
@@ -21,7 +22,7 @@ func main() {
 	lifecycle, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if err := app.Run(lifecycle, context.Background(), version); err != nil && !errors.Is(err, context.Canceled) {
-		_, _ = fmt.Fprintln(os.Stderr, "interaction-gateway stopped with an error")
+		slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("interaction-gateway stopped with an error", "version", version, errorclass.Cause(err))
 		os.Exit(1)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -117,8 +118,14 @@ func TestCompleteRetriesTransientCallbackWithoutChangingPayload(t *testing.T) {
 	client := &Client{http: server.Client(), base: base, token: "ticket", retryDelays: []time.Duration{time.Millisecond, time.Millisecond}}
 	input := validWarmTurnFixture()
 	payload := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Attempt: input.Attempt, Success: true, ResultSummary: "done"}
-	if err := client.Complete(context.Background(), input, payload); err != nil {
+	var logs bytes.Buffer
+	if err := client.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))).Complete(context.Background(), input, payload); err != nil {
 		t.Fatalf("Complete() error = %v", err)
+	}
+	if strings.Count(logs.String(), `"status_code":503`) != 2 || strings.Count(logs.String(), `"retryable":true`) != 2 ||
+		!strings.Contains(logs.String(), `"delivery_attempts":3`) || !strings.Contains(logs.String(), `"delivered":true`) ||
+		strings.Contains(logs.String(), "temporary owner failure") {
+		t.Fatal("missing or unsafe retry diagnostics")
 	}
 	if attempts.Load() != 3 {
 		t.Fatalf("Complete() attempts = %d, want 3", attempts.Load())
@@ -210,7 +217,13 @@ func TestCompleteDoesNotRetryStateConflict(t *testing.T) {
 	client := &Client{http: server.Client(), base: base, token: "ticket", retryDelays: []time.Duration{time.Millisecond}}
 	input := validWarmTurnFixture()
 	payload := runtimecontract.RunnerCompletionRequest{RuntimeRevisionDigest: input.RuntimeRevisionDigest, Attempt: input.Attempt, Success: true, ResultSummary: "done"}
-	err = client.Complete(context.Background(), input, payload)
+	var logs bytes.Buffer
+	err = client.WithLogger(slog.New(slog.NewJSONHandler(&logs, nil))).Complete(context.Background(), input, payload)
+	for _, field := range []string{`"status_code":409`, `"retryable":false`, `"error":"Conflict"`, `"task_succeeded":true`, `"delivered":false`, `"delivery_attempts":1`} {
+		if !strings.Contains(logs.String(), field) || strings.Contains(logs.String(), "ticket") || strings.Contains(logs.String(), "state conflict") {
+			t.Fatal("incorrect delivery diagnostics")
+		}
+	}
 	if err == nil || err.Error() != "runtime callback rejected request with status 409" {
 		t.Fatalf("Complete() error = %v", err)
 	}

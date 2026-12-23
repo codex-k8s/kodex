@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -152,7 +153,7 @@ func (controller *Controller) runReconciler(ctx context.Context) error {
 		cancel()
 		if err != nil && !errors.Is(err, context.Canceled) && !degraded {
 			degraded = true
-			controller.logger.WarnContext(ctx, "image admission orchestration degraded", "error_class", "kubernetes_api")
+			controller.logger.With(errorclass.Cause(err)).WarnContext(ctx, "image admission orchestration degraded", "error_class", "kubernetes_api")
 		} else if err == nil && degraded {
 			degraded = false
 			controller.logger.InfoContext(ctx, "image admission orchestration restored")

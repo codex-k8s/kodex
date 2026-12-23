@@ -7,6 +7,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/grpcserver"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -26,9 +27,9 @@ func newObservedTCPGRPCServer(serverTLS *tls.Config, metrics *observability.Metr
 			metrics.UnaryServerInterceptor(),
 			telemetry.UnaryServerInterceptor(methods),
 			grpcserver.ErrorBoundary(grpcserver.ErrorObserverFunc(func(
-				_ context.Context, method string, code codes.Code, _ error,
+				ctx context.Context, method string, code codes.Code, err error,
 			) {
-				logger.Error(
+				logger.With(errorclass.Cause(err)).ErrorContext(ctx,
 					"unexpected gRPC failure",
 					"method", normalize(method),
 					"code", code.String(),

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	api "github.com/codex-k8s/kodex/libs/go/emailbridgeapi"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/credentialmaterializer"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/emailprojection"
 	platformrepository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/repository/postgres/platform"
@@ -168,7 +169,7 @@ func (projection *emailProjection) Run(ctx context.Context) error {
 			err := projection.reconcile(operation)
 			cancel()
 			if err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "email projection reconciliation failed", "error_class", "email_projection")
+				slog.Default().With(errorclass.Cause(err)).WarnContext(ctx, "email projection reconciliation failed", "error_class", "email_projection")
 			}
 		}
 	}

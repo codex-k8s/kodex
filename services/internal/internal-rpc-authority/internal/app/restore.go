@@ -18,6 +18,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth"
 	internalrpcauthorityv1 "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/application"
 	publisherclient "github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/client/publisher"
@@ -134,7 +135,7 @@ func RunRestoreController(
 ) error {
 	config, err := LoadRestoreControllerConfig()
 	if err != nil {
-		return err
+		return errorclass.Wrap("load restore configuration", err)
 	}
 	telemetry, logger, err := startTelemetry(
 		lifecycle,
@@ -309,7 +310,7 @@ func RunRestoreController(
 		evidence.Close()
 		coordination.Close()
 		pool.Close()
-		return errors.New("listen on restore controller endpoint")
+		return errorclass.Wrap("listen on restore controller endpoint", err)
 	}
 	technicalListener, err := net.Listen("tcp", config.TechnicalListen)
 	if err != nil {
@@ -318,7 +319,7 @@ func RunRestoreController(
 		evidence.Close()
 		coordination.Close()
 		pool.Close()
-		return errors.New("listen on restore controller technical endpoint")
+		return errorclass.Wrap("listen on restore controller technical endpoint", err)
 	}
 	technicalServer := newSnapshotTechnicalServer(readiness, metrics)
 	workers := serviceruntime.StartWorkers(
@@ -335,13 +336,13 @@ func RunRestoreController(
 	serveErrors := make(chan error, 2)
 	go func() {
 		if serveErr := grpcRuntime.Serve(grpcListener); serveErr != nil {
-			serveErrors <- errors.New("serve restore controller gRPC")
+			serveErrors <- errorclass.Wrap("serve restore controller gRPC", serveErr)
 		}
 	}()
 	go func() {
 		if serveErr := technicalServer.Serve(technicalListener); serveErr != nil &&
 			!errors.Is(serveErr, http.ErrServerClosed) {
-			serveErrors <- errors.New("serve restore controller technical HTTP")
+			serveErrors <- errorclass.Wrap("serve restore controller technical HTTP", serveErr)
 		}
 	}()
 	logger.Info("restore controller started")
@@ -442,7 +443,7 @@ func refreshRestoreReadiness(ctx context.Context, application restoreStartupRead
 	_, err := application.StartupReady(ctx)
 	if err != nil {
 		if readiness.Set(false, "direct-infrastructure-unavailable") {
-			logger.Error("restore controller readiness unavailable", "error_class", "postgresql_or_kubernetes")
+			logger.With(errorclass.Cause(err)).ErrorContext(ctx, "restore controller readiness unavailable", "error_class", "postgresql_or_kubernetes")
 		}
 		metrics.SetReady(false)
 		return
@@ -515,7 +516,7 @@ func waitForPostgresConnectivity(
 	maximumInterval time.Duration,
 ) error {
 	if ping == nil || initialInterval <= 0 || maximumInterval < initialInterval {
-		return errors.New("PostgreSQL connectivity retry policy is invalid")
+		return errorclass.Wrap("PostgreSQL connectivity retry policy is invalid", nil)
 	}
 	interval := initialInterval
 	for {

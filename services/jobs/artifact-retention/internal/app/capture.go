@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/artifact-retention/internal/capture"
 )
@@ -32,7 +33,7 @@ func runCaptureLoop(processor *capture.Processor, metrics *retentionMetrics, log
 			}
 			if err != nil {
 				if !degraded {
-					logger.WarnContext(ctx, "artifact capture cycle incomplete", "error_class", "capture")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "artifact capture cycle incomplete", "error_class", "capture")
 					degraded = true
 				}
 			} else if degraded {

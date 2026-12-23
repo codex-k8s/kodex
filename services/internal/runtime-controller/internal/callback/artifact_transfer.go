@@ -13,6 +13,7 @@ import (
 	"time"
 
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"google.golang.org/grpc"
 )
@@ -144,7 +145,7 @@ func (server *Server) serveArtifactTransfer(writer http.ResponseWriter, request 
 	writer.Header().Set("X-Kodex-Artifact-Digest", pin.digest)
 	writer.WriteHeader(http.StatusOK)
 	if _, err := io.CopyN(writer, file, pin.size); err != nil && server.logger != nil {
-		server.logger.WarnContext(request.Context(), "runtime artifact response delivery failed", "error_class", "transport")
+		server.logger.With(errorclass.Cause(err)).WarnContext(request.Context(), "runtime artifact response delivery failed", "error_class", "transport")
 	}
 }
 

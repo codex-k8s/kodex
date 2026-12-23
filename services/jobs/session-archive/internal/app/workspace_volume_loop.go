@@ -9,6 +9,7 @@ import (
 	cp "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/controller"
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/model"
@@ -99,7 +100,7 @@ func runWorkspaceVolumeLoop(control *controlplaneclient.Client, kube *controller
 				checked, kubernetesReady = time.Now(), err == nil
 				if err != nil {
 					readiness.setVolume(false, "kubernetes_unavailable")
-					logger.WarnContext(ctx, workspaceVolumeLoopFailureMessage, "stage", "kubernetes_api")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, workspaceVolumeLoopFailureMessage, "stage", "kubernetes_api")
 				}
 			}
 			if kubernetesReady {
@@ -119,13 +120,13 @@ func runWorkspaceVolumeLoop(control *controlplaneclient.Client, kube *controller
 				readiness.setVolume(err == nil, "control_plane_unavailable")
 				if err != nil {
 					owned.cycles.WithLabelValues("error").Inc()
-					logger.WarnContext(ctx, workspaceVolumeLoopFailureMessage, "stage", "claim", archiveRPCCodeAttribute, status.Code(err).String())
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, workspaceVolumeLoopFailureMessage, "stage", "claim", archiveRPCCodeAttribute, status.Code(err).String())
 				} else {
 					key = uuid.NewString()
 					owned.cycles.WithLabelValues("success").Inc()
 					if len(response.GetTasks()) == 1 {
 						if err := processWorkspaceVolume(ctx, control.WorkspaceVolumes, kube, response.GetTasks()[0], owned, config.RPCDeadline); err != nil {
-							logger.WarnContext(ctx, workspaceVolumeLoopFailureMessage, "stage", "task_processing", archiveRPCCodeAttribute, status.Code(err).String())
+							logger.With(errorclass.Cause(err)).WarnContext(ctx, workspaceVolumeLoopFailureMessage, "stage", "task_processing", archiveRPCCodeAttribute, status.Code(err).String())
 						}
 					}
 				}

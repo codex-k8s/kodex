@@ -12,6 +12,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/controlplaneclient"
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/session-archive/internal/controller"
@@ -127,7 +128,7 @@ func runLoop(control *controlplaneclient.Client, kube *controller.Controller, av
 				kubernetesReady = err == nil
 				if err != nil {
 					availability.setArchive(false, "kubernetes_unavailable")
-					logger.WarnContext(ctx, "session archive Kubernetes check failed", "error_class", "kubernetes_api")
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, "session archive Kubernetes check failed", "error_class", "kubernetes_api")
 				}
 			}
 			if !kubernetesReady {
@@ -139,12 +140,12 @@ func runLoop(control *controlplaneclient.Client, kube *controller.Controller, av
 				availability.setArchive(err == nil, "control_plane_unavailable")
 				if err != nil {
 					owned.cycles.WithLabelValues("error").Inc()
-					logger.WarnContext(ctx, archiveClaimFailureMessage, "error_class", "control_plane", archiveRPCCodeAttribute, status.Code(err).String())
+					logger.With(errorclass.Cause(err)).WarnContext(ctx, archiveClaimFailureMessage, "error_class", "control_plane", archiveRPCCodeAttribute, status.Code(err).String())
 				} else {
 					owned.cycles.WithLabelValues("success").Inc()
 					if len(claimed.GetTasks()) > 0 {
 						if err := process(ctx, control, kube, claimed.GetTasks()[0], owned, logger, config); err != nil {
-							logger.WarnContext(ctx, "session archive task processing failed", "error_class", "task_processing")
+							logger.With(errorclass.Cause(err)).WarnContext(ctx, "session archive task processing failed", "error_class", "task_processing")
 						}
 					}
 				}

@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/services/internal/internal-rpc-authority/internal/app"
 )
 
@@ -27,7 +28,7 @@ func main() {
 	defer stop()
 	if err := app.RunRestoreRecovery(ctx, root, version); err != nil &&
 		!errors.Is(err, context.Canceled) {
-		slog.Error("restore recovery failed", "error", err)
+		slog.Default().With(errorclass.Cause(err)).Error("restore recovery failed")
 		os.Exit(1)
 	}
 }

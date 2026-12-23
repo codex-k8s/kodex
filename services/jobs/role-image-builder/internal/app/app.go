@@ -12,6 +12,7 @@ import (
 
 	"github.com/codex-k8s/kodex/libs/go/httpserver"
 	sharedobservability "github.com/codex-k8s/kodex/libs/go/observability"
+	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/jobs/role-image-builder/internal/build"
 	"github.com/codex-k8s/kodex/services/jobs/role-image-builder/internal/clients/controlplane"
@@ -216,7 +217,7 @@ func monitorLocalReadinessWithWait(
 			} else {
 				state.metrics.SetReady(false)
 				if state.readiness.Set(false, "local_infrastructure_unavailable") {
-					state.logger.WarnContext(ctx, "role image builder readiness lost", "error_class", "buildkit_or_registry")
+					state.logger.With(errorclass.Cause(infrastructureErr)).WarnContext(ctx, "role image builder readiness lost", "error_class", "buildkit_or_registry")
 				}
 			}
 			if err := wait(ctx, config.ReadinessInterval); err != nil {
