@@ -1275,7 +1275,7 @@ describe("browser-session realtime multiplexer", () => {
       const stale = [...scheduled.values()][0];
       clock.mockReturnValue(102_000);
       store.changeProjectScope();
-      store.refreshSession();
+      store.refreshSession(true);
       windowEvents.get("kodex:document-requests-suspended")?.();
       windowEvents.get("kodex:document-requests-resumed")?.();
       store.openRun("run_realtime01");
@@ -1715,6 +1715,49 @@ describe("browser-session realtime multiplexer", () => {
     second.open();
     expect(resumeRequest(second).platformSnapshotRequired).toBe(true);
     store.closeAll();
+  });
+
+  it("закрывает старые соединения сразу, а снимки после общего продления запрашивает вразброс", async () => {
+    const tabs = Array.from({ length: 9 }, () =>
+      useRealtimeStore(createPinia()),
+    );
+    for (const tab of tabs) tab.openPlatform();
+    await flushProcessing();
+    const previous = [...FakeWebSocket.instances];
+    for (const socket of previous) await readyRelease(socket, false);
+    for (const [index, tab] of tabs.entries()) {
+      if (index) vi.mocked(Math.random).mockReturnValueOnce(index / 10);
+      tab.refreshSession(index > 0);
+      expect(tab.platformState.state).toBe("connecting");
+    }
+    expect(
+      previous.every((socket) => socket.closeReason === "SESSION_RENEWED"),
+    ).toBe(true);
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(10);
+    expect([...scheduled.values()].map(({ delay }) => delay)).toEqual([
+      300,
+      600,
+      900,
+      1200,
+      1500,
+      1800,
+      2100,
+      2400,
+      webSocketHandshakeTimeoutMs,
+    ]);
+    runScheduled(300);
+    await flushProcessing();
+    await readyRelease(socketAt(9), false);
+    const firstObserver = socketAt(10);
+    firstObserver.open();
+    expect(resumeRequest(firstObserver).platformSnapshotRequired).toBe(true);
+    const stale = [...scheduled.values()][0];
+    for (const tab of tabs) tab.closeAll();
+    stale?.callback();
+    await flushProcessing();
+    expect(FakeWebSocket.instances).toHaveLength(11);
+    expect(scheduled.size).toBe(0);
   });
 
   it.each([false, true])(

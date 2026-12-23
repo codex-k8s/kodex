@@ -1348,6 +1348,16 @@ export const useRealtimeStore = defineStore("realtime", () => {
     hiddenTimer = timer;
   }
 
+  function markConnecting(): void {
+    if (platformWanted)
+      Object.assign(platformState, {
+        state: "connecting",
+        attempt: session.attempt,
+      });
+    for (const runRef of activeRuns.keys())
+      state[runRef] = { state: "connecting", attempt: session.attempt };
+  }
+
   async function connect(): Promise<void> {
     if (hiddenPaused) return;
     if (hiddenTimer === undefined) updateVisibility();
@@ -1374,13 +1384,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
       scheduleReconnect(true);
       return;
     }
-    if (platformWanted)
-      Object.assign(platformState, {
-        state: "connecting",
-        attempt: session.attempt,
-      });
-    for (const runRef of activeRuns.keys())
-      state[runRef] = { state: "connecting", attempt: session.attempt };
+    markConnecting();
 
     const controller = new AbortController();
     session.ticketController = controller;
@@ -1630,11 +1634,28 @@ export const useRealtimeStore = defineStore("realtime", () => {
     disconnect("STORE_CLOSED");
   }
 
-  function refreshSession(): void {
+  function refreshSession(renewedElsewhere = false): void {
     platformSnapshotReady = false;
     platformBootstrapCursor = undefined;
     disconnect("SESSION_RENEWED");
     session.stopped = false;
+    // Старая подписка закрывается сразу. После общего продления вкладки
+    // запрашивают новые билеты и полные снимки в разное время.
+    if (
+      renewedElsewhere &&
+      !hiddenPaused &&
+      hasConsumers() &&
+      !documentRequestSignal().aborted &&
+      !releaseUpdate &&
+      !telegramChannel
+    ) {
+      markConnecting();
+      waitForReconnect(
+        Math.max((session.retryTicketAt ?? 0) - Date.now(), 0) +
+          Math.floor(Math.random() * maximumRetryJitterMs),
+      );
+      return;
+    }
     void connect();
   }
 

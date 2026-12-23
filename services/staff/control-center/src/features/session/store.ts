@@ -161,6 +161,7 @@ export const useSessionStore = defineStore("session", () => {
   const metadata = ref<OwnerSessionMetadata>();
   let timing: BrowserSessionTiming | undefined;
   let metadataRequest: Promise<void> | undefined;
+  const renewedElsewhere = ref(false);
   const connectionIdentity = computed(() =>
     phase.value === "authenticated" && metadata.value
       ? browserSessionIdentity(metadata.value)
@@ -242,6 +243,7 @@ export const useSessionStore = defineStore("session", () => {
   function acceptMetadata(
     value: OwnerSessionMetadata,
     elapsedMs: number,
+    observed = false,
   ): void {
     const next = browserSessionTiming(value, Date.now(), elapsedMs);
     if (
@@ -249,6 +251,12 @@ export const useSessionStore = defineStore("session", () => {
       value.version < metadata.value.version
     )
       throw new Error("Browser session metadata moved backwards");
+    if (
+      !metadata.value ||
+      browserSessionIdentity(metadata.value) !== browserSessionIdentity(value)
+    )
+      renewedElsewhere.value =
+        observed && metadata.value?.generation === value.generation;
     metadata.value = value;
     timing = next;
     revision.value = value.sessionRevision;
@@ -315,7 +323,7 @@ export const useSessionStore = defineStore("session", () => {
           getOwnerSession({ signal: requestSignal() }),
         );
         if (!isCurrentSession(current)) return;
-        acceptMetadata(response.data, performance.now() - started);
+        acceptMetadata(response.data, performance.now() - started, true);
         phase.value = "authenticated";
         renewalFailures = 0;
         startRenewal();
@@ -1103,6 +1111,7 @@ export const useSessionStore = defineStore("session", () => {
     loginFailed,
     canLogout,
     connectionIdentity,
+    renewedElsewhere,
     refreshMetadata,
     probe,
     beginLogin,

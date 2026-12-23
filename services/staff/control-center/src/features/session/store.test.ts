@@ -379,6 +379,17 @@ describe("BFF session lifecycle", () => {
       disposePinia(otherPinia);
     }
   });
+  test("отличает замеченное в другой вкладке продление от собственного", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    expect(session.renewedElsewhere).toBe(false);
+    version++;
+    await session.refreshMetadata();
+    expect(session.renewedElsewhere).toBe(true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.renewedElsewhere).toBe(false);
+  });
   test("повтор GET после 429 не продлевает сеанс и не опережает Retry-After", async () => {
     const session = useSessionStore();
     await session.probe();
