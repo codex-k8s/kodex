@@ -54,6 +54,26 @@ def installed():
 
 
 class MaintenanceChannel(unittest.TestCase):
+    def test_listener_environment_and_sso(self):
+        source = installed()
+        labels = resource(source, 'Deployment', 'control-api-gateway')['template']['metadata']['labels']
+        labels['kodex.dev/environment'] = 'local-test'
+        objects = render(source)
+        target = resource(objects, 'Deployment', NAME)['template']['metadata']['labels']
+        self.assertEqual(target['kodex.dev/environment'], 'local-test')
+        self.assertEqual(target['app.kubernetes.io/name'], NAME)
+        sso, = [obj for obj in objects if obj['metadata']['name'] == NAME + '-to-sso']
+        self.assertEqual(sso['metadata']['namespace'], '__KODEX_OIDC_NAMESPACE__')
+        self.assertEqual(sso['spec']['podSelector']['matchLabels']['app.kubernetes.io/name'], '__KODEX_OIDC_POD_NAME__')
+        self.assertEqual(sso['spec']['ingress'], [{
+            'ports': [{'protocol': 'TCP', 'port': '__KODEX_OIDC_TARGET_PORT__'}],
+            'from': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': SYSTEM}},
+                      'podSelector': resource(objects, 'NetworkPolicy', NAME + '-api')['podSelector']}],
+        }])
+        del labels['kodex.dev/environment']
+        with self.assertRaises(ValueError):
+            render(source)
+
     def test_isolated_route(self):
         source = installed()
         objects = render(deepcopy(source))

@@ -97,6 +97,10 @@ def attach_listener(values, resources, result):
     """Тот же подписанный шлюз с локальным слушателем. У публичного сервиса остаётся свой селектор."""
     gateway = 'control-api-gateway'
     workload = resource(values, 'Deployment', gateway)
+    environment = 'kodex.dev/environment'
+    label = workload['template']['metadata']['labels'].get(environment)
+    require(isinstance(label, str) and label.strip())
+    result['template']['metadata']['labels'][environment] = label
     pod = deepcopy(workload['template']['spec'])
     require(pod['automountServiceAccountToken'] is False and pod['serviceAccountName'] == gateway)
     api, issuer = pod['containers']
@@ -150,3 +154,22 @@ def attach_network(values, resources, gateway):
             'spec': {'podSelector': dest, 'policyTypes': ['Ingress'],
                      'ingress': [{'from': [deepcopy(source)], 'ports': [{'protocol': 'TCP', 'port': port}]}]},
         })
+
+    # Для встроенного SSO нужна встречная сторона уже проверенного пути получения ключей.
+    namespace_key = 'kubernetes.io/metadata.name'
+    component = 'app.kubernetes.io/component'
+    (sso, ports), = [(peer, rule['ports']) for rule in target['egress'] for peer in rule['to']
+            if peer['podSelector'].get('matchLabels', {}).get(component)
+            in ('identity-provider', '__KODEX_OIDC_POD_COMPONENT__')
+            and len(rule['ports']) == 1 and rule['ports'][0]['protocol'] == 'TCP']
+    port = ports[0]['port']
+    require(port == '__KODEX_OIDC_TARGET_PORT__' or (type(port) is int and 1 <= port <= 65535))
+    namespace = sso['namespaceSelector']['matchLabels'][namespace_key]
+    require(namespace and sso['podSelector']['matchLabels'].get(key))
+    source['namespaceSelector'] = {'matchLabels': {namespace_key: SYSTEM}}
+    resources.append({
+        'apiVersion': 'networking.k8s.io/v1', 'kind': 'NetworkPolicy',
+        'metadata': {'namespace': namespace, 'name': NAME + '-to-sso'},
+        'spec': {'podSelector': deepcopy(sso['podSelector']), 'policyTypes': ['Ingress'],
+                 'ingress': [{'from': [source], 'ports': deepcopy(ports)}]},
+    })
