@@ -1521,6 +1521,15 @@ export const serverTokenTranslations = {
     "Окружение системного помощника обновлено",
     "System assistant environment updated",
   ],
+  CHAT_SHARE_PRIVATE: ["Общий доступ к чату закрыт", "Chat sharing disabled"],
+  CHAT_SHARE_PROJECT: [
+    "Чат открыт для чтения участникам проекта",
+    "Chat shared with project members for reading",
+  ],
+  CHAT_SHARE_MEMBERS: [
+    "Чат открыт для чтения выбранным участникам",
+    "Chat shared with selected members for reading",
+  ],
   SYSTEM_BASE_ROLE_IMAGE: ["Базовый системный образ", "Base system role image"],
   SYSTEM_ROLE_ADMINISTRATOR: ["Администратор", "Administrator"],
   SYSTEM_ROLE_AUDITOR: ["Аудитор", "Auditor"],

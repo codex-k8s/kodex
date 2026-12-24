@@ -603,13 +603,14 @@ export function buildRunTranscriptItems(
       left.sequence - right.sequence || left.ref.localeCompare(right.ref),
   )) {
     if (isRedactedRunHistoryEvent(event)) continue;
+    const failureCode = event.serviceCode;
     const failedDelegation =
       event.type === "CALLBACK_DELIVERED" &&
       event.messageKind === "FINAL_MESSAGE" &&
       !event.message &&
       !event.toolCall &&
-      (event.serviceCode === "CHILD_AGENT_FAILED_RETRYABLE" ||
-        event.serviceCode === "CHILD_AGENT_FAILED_REVIEW");
+      (failureCode === "CHILD_AGENT_FAILED_RETRYABLE" ||
+        failureCode === "CHILD_AGENT_FAILED_REVIEW");
     const scope = executionKey(event.execution);
     if (
       scope &&
@@ -715,7 +716,7 @@ export function buildRunTranscriptItems(
         "",
       failedDelegation: failedDelegation || undefined,
       summary: failedDelegation
-        ? `i18n:${event.serviceCode}`
+        ? `i18n:${failureCode}`
         : callback
           ? "i18n:CALLBACK_CONTINUATION_PUBLIC"
           : event.message

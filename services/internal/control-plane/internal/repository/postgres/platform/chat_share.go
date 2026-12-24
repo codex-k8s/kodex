@@ -222,11 +222,16 @@ func (repository *Repository) ReplaceChatShare(ctx context.Context, p value.Prin
 	if err != nil {
 		return empty, chatPinWriteError(err)
 	}
+	auditSummary := map[string]string{
+		"PRIVATE": "i18n:CHAT_SHARE_PRIVATE",
+		"PROJECT": "i18n:CHAT_SHARE_PROJECT",
+		"MEMBERS": "i18n:CHAT_SHARE_MEMBERS",
+	}[audience]
 	audit, err := newRef("aud")
 	if err != nil {
 		return empty, err
 	}
-	if _, err = tx.Exec(ctx, queryCommandsExecuteInsertAuditEventsRefProjectIdAction, audit, current.organizationID, item.projectID, current.actorID, "platform.command.chat-share.replace", "SESSION", ref, "i18n:CHAT_SHARE_"+audience, p.CorrelationRef); err != nil {
+	if _, err = tx.Exec(ctx, queryCommandsExecuteInsertAuditEventsRefProjectIdAction, audit, current.organizationID, item.projectID, current.actorID, "platform.command.chat-share.replace", "SESSION", ref, auditSummary, p.CorrelationRef); err != nil {
 		return empty, errs.ErrUnavailable
 	}
 	if err = tx.Commit(ctx); err != nil {

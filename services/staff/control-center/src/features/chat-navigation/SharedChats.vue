@@ -103,7 +103,7 @@ async function load(more = false) {
               signal,
             }),
           );
-          if (active.signal.aborted) return;
+          active.signal.throwIfAborted();
           pages.push(...response.data.items);
           if (next === response.data.nextCursor) break;
           next = response.data.nextCursor ?? "";
