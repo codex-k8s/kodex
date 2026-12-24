@@ -54,7 +54,7 @@ class CatalogTest(unittest.TestCase):
         return catalog.execute(action, self.fields, snapshot, self.cancelled, listing)
 
     def test_closed_commands_and_explicit_environment(self):
-        self.assertEqual(set(catalog.ACTIONS), {'list-verified', 'inspect-backup', 'inspect-verification',
+        self.assertEqual(set(catalog.ACTIONS), {'list-verified', 'inspect-candidate', 'verify-reviewed', 'inspect-backup', 'inspect-verification',
                                                'inspect-restore-drill', 'preflight-restore',
                                                'inspect-restore-targets', 'inspect-restore-cleanup'})
         for action in ('backup', 'verify', 'restore-drill', 'serve', 'retain', 'cleanup-restore-drill', 'unknown', ''):
@@ -95,6 +95,35 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(env['BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256'], TARGET)
         self.assertNotIn('BACKUP_CONTROLLER_RESTORE_TARGETS_FILE', env)
         self.assertNotIn('BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE', env)
+
+    def test_reviewed_verification_rejects_mismatch_and_unconfirmed_output(self):
+        proposal = dict(METADATA, state='REVIEW_REQUIRED')
+        planned = self.request('inspect-candidate', proposal).snapshot
+        self.assertFalse(planned.verified)
+        with patch.object(catalog.subprocess, 'run') as command:
+            for action, reply, previous in (
+                    ('inspect-backup', proposal, None), ('inspect-candidate', METADATA, None),
+                    ('inspect-verification', READBACK, planned), ('inspect-restore-drill', DRILL, planned),
+                    ('verify-reviewed', proposal, None), ('verify-reviewed', dict(proposal, manifestVersion='new'), planned)):
+                with self.subTest(action=action), self.assertRaises(wizard.Rejected):
+                    self.request(action, reply, previous)
+            command.assert_not_called()
+            for receipt in (None, dict(METADATA, manifestVersion='new'), METADATA):
+                command.reset_mock()
+                command.side_effect = subprocess.TimeoutExpired('fixture', 5) if receipt is None else None
+                self.process.communicate.side_effect = [(json.dumps(payload).encode(), None) for payload in (proposal, receipt)]
+                if receipt != METADATA:
+                    with self.assertRaisesRegex(wizard.Rejected, 'VERIFY_UNCERTAIN'):
+                        self.request('verify-reviewed', proposal, planned)
+                else:
+                    result = self.request('verify-reviewed', proposal, planned)
+                    self.assertTrue(result.snapshot.verified)
+                    self.assertEqual(result.snapshot.metadata, planned.metadata)
+                    self.assertEqual(self.launch.call_args.args[0][-1], 'inspect-backup')
+                command.assert_called_once()
+                self.assertEqual(command.call_args.args[0][-1], 'verify-reviewed')
+                self.assertEqual(command.call_args.kwargs['env']['BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256'], planned.pin)
+                self.assertNotIn('BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256', self.launch.call_args.kwargs['env'])
 
     def test_repository_identity_and_input_scope_checked_before_use(self):
         for key, value in (('environment', 'local'), ('prefix', '../site'), ('prefix', 'kodex//two'),
@@ -436,8 +465,8 @@ class CatalogTest(unittest.TestCase):
             page = next(item for item in root.winfo_children() if item.winfo_manager() == 'pack')
             controls = {item.cget('text'): item for item in children(page) if isinstance(item, ttk.Button)}
             entries = {item.grid_info()['row']: item for item in page.winfo_children() if isinstance(item, ttk.Entry)}
-            find, inspect, verify, drill = (controls[label] for key, label in catalog.ACTIONS.items()
-                                            if key not in catalog.TARGET_READS)
+            find, inspect, verify, drill = (controls[catalog.ACTIONS[key]] for key in
+                                            ('list-verified', 'inspect-backup', 'inspect-verification', 'inspect-restore-drill'))
             self.assertTrue({catalog.ACTIONS[key] for key in catalog.TARGET_READS}.isdisjoint(controls))
             use = controls['Перенести ID в цели пробы']
 
@@ -462,7 +491,20 @@ class CatalogTest(unittest.TestCase):
             click(find, LIST)
             self.assertEqual(entries[4].cget('values'), (OTHER, BACKUP))
             entries[4].current(1)
+            prepare = controls[catalog.ACTIONS['inspect-candidate']]
+            apply = controls[catalog.ACTIONS['verify-reviewed']]
+            self.assertIn('disabled', apply.state())
+            click(prepare, dict(METADATA, state='REVIEW_REQUIRED'))
+            self.assertIn('Только манифест', status())
+            self.assertNotIn('disabled', apply.state())
+            for blocked in (use, drill, verify):
+                self.assertIn('disabled', blocked.state())
+            with patch.object(messagebox, 'askokcancel', return_value=False) as confirm, patch.object(catalog, 'verify_reviewed') as verify_write:
+                apply.invoke()
+                confirm.assert_called_once()
+                verify_write.assert_not_called()
             click(inspect, METADATA)
+            self.assertIn('disabled', apply.state())
             self.assertIn(METADATA['manifestSha256'], status())
             self.assertNotIn('hidden-fixture', status())
             self.assertNotIn('disabled', use.state())

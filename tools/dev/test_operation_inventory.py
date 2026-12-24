@@ -277,7 +277,7 @@ class RepositoryInventoryTest(unittest.TestCase):
             group_modes(source, [*MODE_PROFILES[source][acquire], "release-upgrade"])
 
     def test_remote_backup_is_not_the_local_copy_action(self):
-        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 14)
+        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 16)
         self.assertEqual(self.entries[BACKUP, "serve"], "фоновый резерв")
         self.assertEqual(self.entries[BACKUP, "backup"], "резерв по запросу")
         self.assertEqual(self.entries[BACKUP, "inspect-verification"], "чтение резерва")
@@ -286,7 +286,7 @@ class RepositoryInventoryTest(unittest.TestCase):
         for action in ("targets-check", "targets-save", "targets-readback"):
             self.assertEqual(self.entries["tools/install/portable_restore_targets.py", action], "отпечаток целей")
         self.assertEqual(self.entries[BACKUP, "preflight-restore"], "готовность восстановления")
-        for command in ("preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"):
+        for command in ("inspect-candidate", "verify-reviewed", "preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"):
             self.assertEqual(self.entries["tools/install/portable_backup_catalog.py", command],
                              self.entries[BACKUP, command])
         self.assertEqual(self.entries[BACKUP, "restore-drill"], "пробное восстановление")
