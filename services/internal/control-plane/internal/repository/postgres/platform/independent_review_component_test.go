@@ -166,6 +166,9 @@ func TestIndependentReviewComponent(t *testing.T) {
 		retry := delegation(join, "", children[0])
 		accepted := execute(command.DelegateExecution, worker, prefix+"retry", nil, retry)
 		repeated := accepted.Run
+		if _, _, err := service.GetRunGraphSnapshot(ctx, owner, root.Ref); err != nil {
+			t.Fatalf("snapshot with independent retry: %v", err)
+		}
 		retries := 0
 		for _, edge := range accepted.Graph.Edges {
 			if edge.Type == "RETRY_OF" {
@@ -186,6 +189,9 @@ func TestIndependentReviewComponent(t *testing.T) {
 		completeClaimedExecution(t, ctx, service, worker, child, prefix+"retry-done", false)
 		final := claimComponentExecution(t, ctx, service, worker, root.Ref, prefix+"final")
 		completeClaimedExecution(t, ctx, service, worker, final, prefix+"final-done", false)
+		if _, _, err := service.GetRunGraphSnapshot(ctx, owner, root.Ref); err != nil {
+			t.Fatalf("snapshot with independent retry: %v", err)
+		}
 		observed, err := service.GetRun(ctx, owner, root.Ref)
 		if err != nil || observed.State != "SUCCEEDED" {
 			t.Fatalf("root not completed: %s", observed.State)
