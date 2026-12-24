@@ -15,6 +15,7 @@ export function validModelMeasurement(
           "source",
           "phase",
           "outcome",
+          "failure",
           "completeness",
           "durationMs",
           "ttftMs",
@@ -25,6 +26,24 @@ export function validModelMeasurement(
     !["NORMAL", "COMPACTION", "AUXILIARY"].includes(value.phase) ||
     !["COMPLETED", "FAILED", "CANCELLED"].includes(value.outcome) ||
     !["COMPLETE", "PARTIAL", "UNKNOWN"].includes(value.completeness)
+  )
+    return false;
+  if (
+    value.failure !== undefined &&
+    (source !== "HTTP_REQUEST" ||
+      value.outcome !== "FAILED" ||
+      ![
+        "AUTH",
+        "RATE_LIMIT",
+        "SERVER",
+        "REQUEST",
+        "TIMEOUT",
+        "TRANSPORT",
+        "STREAM_CLOSED",
+        "STREAM_INVALID",
+        "PROVIDER_ERROR",
+        "UNKNOWN",
+      ].includes(value.failure))
   )
     return false;
   for (const duration of [value.durationMs, value.ttftMs])

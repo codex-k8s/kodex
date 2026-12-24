@@ -6652,6 +6652,48 @@ func (e ModelMeasurementCompleteness) Valid() bool {
 	}
 }
 
+// Defines values for ModelMeasurementFailure.
+const (
+	ModelMeasurementFailureAUTH          ModelMeasurementFailure = "AUTH"
+	ModelMeasurementFailurePROVIDERERROR ModelMeasurementFailure = "PROVIDER_ERROR"
+	ModelMeasurementFailureRATELIMIT     ModelMeasurementFailure = "RATE_LIMIT"
+	ModelMeasurementFailureREQUEST       ModelMeasurementFailure = "REQUEST"
+	ModelMeasurementFailureSERVER        ModelMeasurementFailure = "SERVER"
+	ModelMeasurementFailureSTREAMCLOSED  ModelMeasurementFailure = "STREAM_CLOSED"
+	ModelMeasurementFailureSTREAMINVALID ModelMeasurementFailure = "STREAM_INVALID"
+	ModelMeasurementFailureTIMEOUT       ModelMeasurementFailure = "TIMEOUT"
+	ModelMeasurementFailureTRANSPORT     ModelMeasurementFailure = "TRANSPORT"
+	ModelMeasurementFailureUNKNOWN       ModelMeasurementFailure = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the ModelMeasurementFailure enum.
+func (e ModelMeasurementFailure) Valid() bool {
+	switch e {
+	case ModelMeasurementFailureAUTH:
+		return true
+	case ModelMeasurementFailurePROVIDERERROR:
+		return true
+	case ModelMeasurementFailureRATELIMIT:
+		return true
+	case ModelMeasurementFailureREQUEST:
+		return true
+	case ModelMeasurementFailureSERVER:
+		return true
+	case ModelMeasurementFailureSTREAMCLOSED:
+		return true
+	case ModelMeasurementFailureSTREAMINVALID:
+		return true
+	case ModelMeasurementFailureTIMEOUT:
+		return true
+	case ModelMeasurementFailureTRANSPORT:
+		return true
+	case ModelMeasurementFailureUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelMeasurementOutcome.
 const (
 	ModelMeasurementOutcomeCANCELLED ModelMeasurementOutcome = "CANCELLED"
@@ -14433,19 +14475,19 @@ func (e ListArtifactsParamsLifecycleState) Valid() bool {
 
 // Defines values for ListArtifactsParamsType.
 const (
-	ListArtifactsParamsTypeDOCUMENT ListArtifactsParamsType = "DOCUMENT"
-	ListArtifactsParamsTypeIMAGE    ListArtifactsParamsType = "IMAGE"
-	ListArtifactsParamsTypeTEXT     ListArtifactsParamsType = "TEXT"
+	DOCUMENT ListArtifactsParamsType = "DOCUMENT"
+	IMAGE    ListArtifactsParamsType = "IMAGE"
+	TEXT     ListArtifactsParamsType = "TEXT"
 )
 
 // Valid indicates whether the value is a known member of the ListArtifactsParamsType enum.
 func (e ListArtifactsParamsType) Valid() bool {
 	switch e {
-	case ListArtifactsParamsTypeDOCUMENT:
+	case DOCUMENT:
 		return true
-	case ListArtifactsParamsTypeIMAGE:
+	case IMAGE:
 		return true
-	case ListArtifactsParamsTypeTEXT:
+	case TEXT:
 		return true
 	default:
 		return false
@@ -18930,6 +18972,7 @@ type ModelInputSnapshotStatus string
 type ModelMeasurement struct {
 	Completeness ModelMeasurementCompleteness `json:"completeness"`
 	DurationMs   *int64                       `json:"durationMs,omitempty"`
+	Failure      *ModelMeasurementFailure     `json:"failure,omitempty"`
 	Outcome      ModelMeasurementOutcome      `json:"outcome"`
 	Phase        ModelMeasurementPhase        `json:"phase"`
 	Ref          string                       `json:"ref"`
@@ -18940,6 +18983,9 @@ type ModelMeasurement struct {
 
 // ModelMeasurementCompleteness defines model for ModelMeasurementCompleteness.
 type ModelMeasurementCompleteness string
+
+// ModelMeasurementFailure defines model for ModelMeasurementFailure.
+type ModelMeasurementFailure string
 
 // ModelMeasurementOutcome defines model for ModelMeasurementOutcome.
 type ModelMeasurementOutcome string

@@ -41,6 +41,9 @@ const rows = computed(() => {
       {
         phase,
         requests: requests.length,
+        failures: requests.flatMap((request, index) =>
+          request.outcome === "FAILED" ? [{ index: index + 1, request }] : [],
+        ),
         steps: steps.length,
         input: sum("inputTokens"),
         output: sum("outputTokens"),
@@ -92,7 +95,21 @@ const rows = computed(() => {
         <tbody>
           <tr v-for="row in rows" :key="row.phase">
             <th>{{ t(`modelMeasurements.${row.phase}`) }}</th>
-            <td>{{ row.requests }}</td>
+            <td>
+              {{ row.requests }}
+              <small
+                v-for="{ index, request } in row.failures"
+                :key="request.ref"
+              >
+                №{{ index }} ·
+                {{
+                  t(`modelMeasurements.failure.${request.failure ?? "UNKNOWN"}`)
+                }}
+                <span v-if="request.ttftMs !== undefined">{{
+                  t("modelMeasurements.started")
+                }}</span>
+              </small>
+            </td>
             <td>{{ row.steps }}</td>
             <td
               v-for="field in ['input', 'output', 'cached', 'written'] as const"

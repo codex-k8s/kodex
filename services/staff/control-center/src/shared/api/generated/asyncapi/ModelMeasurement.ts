@@ -3,6 +3,7 @@
 import type { ModelMeasurementSource } from "./ModelMeasurementSource";
 import type { ModelMeasurementPhase } from "./ModelMeasurementPhase";
 import type { ModelMeasurementOutcome } from "./ModelMeasurementOutcome";
+import type { ModelMeasurementFailure } from "./ModelMeasurementFailure";
 import type { ModelMeasurementCompleteness } from "./ModelMeasurementCompleteness";
 import type { TokenUsage } from "./TokenUsage";
 
@@ -11,6 +12,7 @@ export interface ModelMeasurement {
   source: ModelMeasurementSource;
   phase: ModelMeasurementPhase;
   outcome: ModelMeasurementOutcome;
+  failure?: ModelMeasurementFailure;
   completeness: ModelMeasurementCompleteness;
   durationMs?: number;
   ttftMs?: number;

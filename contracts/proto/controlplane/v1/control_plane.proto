@@ -1434,6 +1434,8 @@ message ModelMeasurement {
   optional int64 duration_ms = 6;
   optional int64 ttft_ms = 7;
   TokenUsage usage = 8;
+  // Закрытая категория отказа транспорта. Не даёт полномочий на повтор запроса.
+  string failure = 9;
 }
 
 message RunEventExecution {

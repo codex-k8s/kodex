@@ -35,6 +35,7 @@ type ModelMeasurement struct {
 	Source       string      `json:"source"`
 	Phase        string      `json:"phase"`
 	Outcome      string      `json:"outcome"`
+	Failure      string      `json:"failure,omitempty"`
 	Completeness string      `json:"completeness"`
 	DurationMS   *int64      `json:"duration_ms,omitempty"`
 	TTFTMS       *int64      `json:"ttft_ms,omitempty"`
@@ -47,6 +48,10 @@ type ModelMeasurement struct {
 // COMPLETED обозначает границу измерения, а не успешный бизнес-запуск или принятый внешний tool effect.
 func (measurement ModelMeasurement) Validate() error {
 	if !modelMeasurementRefPattern.MatchString(measurement.Ref) || !containsString([]string{"NORMAL", "COMPACTION", "AUXILIARY"}, measurement.Phase) || !containsString([]string{"COMPLETED", "FAILED", "CANCELLED"}, measurement.Outcome) || !containsString([]string{"COMPLETE", "PARTIAL", "UNKNOWN"}, measurement.Completeness) {
+		return ErrModelMeasurement
+	}
+	if measurement.Failure != "" && (measurement.Source != "HTTP_REQUEST" || measurement.Outcome != "FAILED" ||
+		!containsString([]string{"AUTH", "RATE_LIMIT", "SERVER", "REQUEST", "TIMEOUT", "TRANSPORT", "STREAM_CLOSED", "STREAM_INVALID", "PROVIDER_ERROR", "UNKNOWN"}, measurement.Failure)) {
 		return ErrModelMeasurement
 	}
 	for _, duration := range []*int64{measurement.DurationMS, measurement.TTFTMS} {

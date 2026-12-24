@@ -29,6 +29,7 @@ func TestModelMeasurementCallbackWirePreservesBinding(t *testing.T) {
 	duration, first := int64(120), int64(30)
 	measurements := []runtimecontract.ModelMeasurement{
 		{Ref: "request_fixture01", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "COMPLETED", Completeness: "COMPLETE", DurationMS: &duration, TTFTMS: &first},
+		{Ref: "request_fixture02", Source: "HTTP_REQUEST", Phase: "NORMAL", Outcome: "FAILED", Failure: "STREAM_CLOSED", Completeness: "PARTIAL", DurationMS: &duration, TTFTMS: &first},
 		{Ref: "step_fixture001", Source: "NATIVE_STEP", Phase: "COMPACTION", Outcome: "COMPLETED", Completeness: "PARTIAL", Usage: &runtimecontract.TokenUsage{Completeness: runtimecontract.UsagePartial, InputTokens: 100, OutputTokens: 10, TotalTokens: 110, CachedInputTokens: 20, CacheWriteInputTokens: 5}},
 	}
 	for _, measurement := range measurements {
@@ -47,6 +48,7 @@ func TestModelMeasurementCallbackWirePreservesBinding(t *testing.T) {
 			{"unknown", strings.TrimSuffix(string(raw), "}") + `,"untrusted":true}`, http.StatusBadRequest},
 			{"mixed", strings.Replace(string(raw), `"progress":""`, `"progress":"MODEL_REQUEST_RUNNING"`, 1), http.StatusBadRequest},
 			{"foreign revision", strings.Replace(string(raw), input.RuntimeRevisionDigest, strings.Repeat("0", 64), 1), http.StatusBadRequest},
+			{"unsafe cause", strings.Replace(string(raw), `"ref":`, `"failure":"PRIVATE_MARKER","ref":`, 1), http.StatusBadRequest},
 			{"invalid source", strings.Replace(string(raw), measurement.Source, "UNKNOWN_SOURCE", 1), http.StatusBadRequest},
 		} {
 			t.Run(measurement.Source+"/"+candidate.name, func(t *testing.T) {
@@ -61,7 +63,7 @@ func TestModelMeasurementCallbackWirePreservesBinding(t *testing.T) {
 			})
 		}
 	}
-	if len(client.requests) != 2 {
+	if len(client.requests) != len(measurements) {
 		t.Fatalf("unexpected owner calls: %d", len(client.requests))
 	}
 	for index, request := range client.requests {
@@ -69,7 +71,7 @@ func TestModelMeasurementCallbackWirePreservesBinding(t *testing.T) {
 			t.Fatal("measurement owner binding lost")
 		}
 	}
-	if client.requests[0].ModelMeasurement.GetTtftMs() != first || client.requests[1].ModelMeasurement.Usage.GetCacheWriteInputTokens() != 5 {
+	if client.requests[0].ModelMeasurement.GetTtftMs() != first || client.requests[1].ModelMeasurement.GetFailure() != "STREAM_CLOSED" || client.requests[2].ModelMeasurement.Usage.GetCacheWriteInputTokens() != 5 {
 		t.Fatal("measurement accounting lost")
 	}
 }

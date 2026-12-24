@@ -3994,6 +3994,7 @@ export type ModelMeasurement = {
     source: ModelMeasurementSource;
     phase: ModelMeasurementPhase;
     outcome: ModelMeasurementOutcome;
+    failure?: ModelMeasurementFailure;
     completeness: ModelMeasurementCompleteness;
     durationMs?: number;
     ttftMs?: number;
@@ -4003,6 +4004,8 @@ export type ModelMeasurement = {
 export type ModelMeasurementSource = 'HTTP_REQUEST' | 'NATIVE_STEP';
 
 export type ModelMeasurementPhase = 'NORMAL' | 'COMPACTION' | 'AUXILIARY';
+
+export type ModelMeasurementFailure = 'AUTH' | 'RATE_LIMIT' | 'SERVER' | 'REQUEST' | 'TIMEOUT' | 'TRANSPORT' | 'STREAM_CLOSED' | 'STREAM_INVALID' | 'PROVIDER_ERROR' | 'UNKNOWN';
 
 export type ModelMeasurementOutcome = 'COMPLETED' | 'FAILED' | 'CANCELLED';
 

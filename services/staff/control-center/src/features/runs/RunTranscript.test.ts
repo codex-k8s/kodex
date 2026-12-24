@@ -1884,8 +1884,8 @@ describe("RunTranscript: безопасный runtime text", () => {
         );
         expect(html).toContain(
           locale === "ru"
-            ? "Провайдер модели временно недоступен"
-            : "The model provider is temporarily unavailable",
+            ? "Не удалось завершить обмен с моделью"
+            : "Communication with the model did not complete",
         );
         expect(html.match(/data-state="FAILED"/g)).toHaveLength(1);
       } finally {

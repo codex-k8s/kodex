@@ -178,8 +178,8 @@ export const serverTokenTranslations = {
     "The run settings changed. Start a new turn.",
   ],
   RUNTIME_PROVIDER_UNAVAILABLE: [
-    "Провайдер модели временно недоступен. Повторите запрос позже.",
-    "The model provider is temporarily unavailable. Try again later.",
+    "Не удалось завершить обмен с моделью. Перед повтором проверьте результаты уже выполненных действий.",
+    "Communication with the model did not complete. Check the results of prior actions before retrying.",
   ],
   RUNTIME_INTERRUPTED: [
     "Исполнение прервано. Причина недоступности не установлена.",

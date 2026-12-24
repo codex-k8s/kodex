@@ -2,6 +2,7 @@ import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
+import { failedTurnRequests } from "./model-failures";
 import ModelMeasurements from "./ModelMeasurements.vue";
 import { activeTranscriptItemId, type RunActivityItem } from "./run-activity";
 import { validModelMeasurement } from "@/shared/api/model-measurement";
@@ -95,4 +96,79 @@ it("отклоняет неизвестный wire source и неверную в
     },
   ])
     expect(validModelMeasurement(value)).toBe(false);
+});
+
+it("связывает только подтверждённый сбой запроса с отказом той же попытки и сохраняет историю при повторе", async () => {
+  const execution = {
+    runRef: "run_fixture",
+    nodeRef: "node_fixture",
+    sessionRef: "ses_fixture",
+    turnRef: "trn_fixture",
+    turnNumber: 1,
+    attempt: 1,
+  };
+  const item: RunActivityItem = {
+    id: "failed",
+    kind: "system",
+    actor: "Kodex",
+    occurredAt: "2026-12-24T00:00:00Z",
+    historical: false,
+    state: "FAILED",
+    execution,
+  };
+  const failed = {
+    ref: "request_test0001",
+    source: "HTTP_REQUEST",
+    phase: "NORMAL",
+    outcome: "FAILED",
+    failure: "STREAM_CLOSED",
+    completeness: "PARTIAL",
+    durationMs: 123,
+    ttftMs: 45,
+  } as const;
+  const event = { ...item, id: "request", modelMeasurement: failed };
+  const other = {
+    ...item,
+    id: "other",
+    execution: { ...execution, attempt: 2 },
+  };
+  expect(failedTurnRequests([event, other, item])).toEqual(
+    new Map([[item.id, [failed]]]),
+  );
+  const invalid = {
+    ...event,
+    modelMeasurement: {
+      ...failed,
+      failure: "PRIVATE_MARKER",
+    } as unknown as typeof failed,
+  };
+  expect(failedTurnRequests([invalid, item]).size).toBe(0);
+  for (const outcome of ["CANCELLED", "COMPLETED"] as const) {
+    const value = {
+      ...failed,
+      ref: "request_test0002",
+      outcome,
+      failure: undefined,
+    };
+    expect(validModelMeasurement({ ...failed, outcome })).toBe(false);
+    expect(
+      failedTurnRequests([
+        event,
+        { ...event, id: "later", modelMeasurement: value },
+        item,
+      ]).size,
+    ).toBe(0);
+  }
+  const app = createSSRApp({
+    render: () =>
+      h(ModelMeasurements, { items: [invalid, event, event, item] }),
+  });
+  app.use(i18n);
+  const html = await renderToString(app);
+  expect(html).toContain(
+    i18n.global.t("modelMeasurements.failure.STREAM_CLOSED"),
+  );
+  expect(html).toContain(i18n.global.t("modelMeasurements.started"));
+  expect(html).not.toContain("PRIVATE_MARKER");
+  expect(html).not.toContain("№2");
 });

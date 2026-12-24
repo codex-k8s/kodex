@@ -1366,6 +1366,7 @@ components:
         source: { $ref: "#/components/schemas/ModelMeasurementSource" }
         phase: { $ref: "#/components/schemas/ModelMeasurementPhase" }
         outcome: { $ref: "#/components/schemas/ModelMeasurementOutcome" }
+        failure: { $ref: "#/components/schemas/ModelMeasurementFailure" }
         completeness: { $ref: "#/components/schemas/ModelMeasurementCompleteness" }
         durationMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
         ttftMs: { type: integer, format: int64, minimum: 0, maximum: 604800000 }
@@ -1376,6 +1377,9 @@ components:
     ModelMeasurementPhase:
       type: string
       enum: [NORMAL, COMPACTION, AUXILIARY]
+    ModelMeasurementFailure:
+      type: string
+      enum: [AUTH, RATE_LIMIT, SERVER, REQUEST, TIMEOUT, TRANSPORT, STREAM_CLOSED, STREAM_INVALID, PROVIDER_ERROR, UNKNOWN]
     ModelMeasurementOutcome:
       type: string
       enum: [COMPLETED, FAILED, CANCELLED]

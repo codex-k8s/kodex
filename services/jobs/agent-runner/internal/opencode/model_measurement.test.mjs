@@ -188,3 +188,37 @@ test("явный срок до семи суток охватывает отве
     }, undefined, { seconds });
   }
 });
+
+for (const [status, failure] of [[401,"AUTH"],[403,"AUTH"],[429,"RATE_LIMIT"],[400,"REQUEST"],[500,"SERVER"],[504,"TIMEOUT"]]) {
+  test(`записывает только категорию HTTP ${status} и не повторяет запрос`, async () => {
+    let calls = 0;
+    await fixture("RESPONSES", async () => {
+      calls++;
+      return new Response("PRIVATE_BODY", { status, headers: { "X-Test": "PRIVATE_HEADER" } });
+    }, async (request, reports) => {
+      const response = await request();
+      assert.equal(await response.text(), "PRIVATE_BODY");
+      assert.equal(calls, 1);
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0].failure, failure);
+      assert.equal(reports[0].outcome, "FAILED");
+      assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_|https?:|example\.invalid/);
+    });
+  });
+}
+
+test("обрыв после генерации отличается от недоступного транспорта и отмены", async () => {
+  const part = 'data: {"type":"response.output_text.delta","delta":"PRIVATE_DELTA"}\n\n';
+  let calls = 0;
+  await fixture("RESPONSES", async () => {
+    if (++calls === 1) throw new Error("PRIVATE_TRANSPORT");
+    return new Response(part,{headers:{"Content-Type":"text/event-stream"}});
+  }, async (request, reports) => {
+    await assert.rejects(request());
+    assert.equal(await (await request()).text(),part);
+    assert.deepEqual(reports.map(item=>item.failure),["TRANSPORT","STREAM_CLOSED"]);
+    assert.equal(reports[0].ttft_ms,undefined);
+    assert.notEqual(reports[1].ttft_ms,undefined);
+    assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_/);
+  });
+});

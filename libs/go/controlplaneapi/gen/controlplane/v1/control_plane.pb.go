@@ -13307,15 +13307,17 @@ func (x *ModelCostEstimate) GetCurrency() string {
 // Измерение не назначает execution authority; владельцем координат остаётся lease resolver.
 // HTTP attempts и native steps учитываются раздельно, без обещания полного billing.
 type ModelMeasurement struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ref           string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	Phase         string                 `protobuf:"bytes,3,opt,name=phase,proto3" json:"phase,omitempty"`
-	Outcome       string                 `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	Completeness  string                 `protobuf:"bytes,5,opt,name=completeness,proto3" json:"completeness,omitempty"`
-	DurationMs    *int64                 `protobuf:"varint,6,opt,name=duration_ms,json=durationMs,proto3,oneof" json:"duration_ms,omitempty"`
-	TtftMs        *int64                 `protobuf:"varint,7,opt,name=ttft_ms,json=ttftMs,proto3,oneof" json:"ttft_ms,omitempty"`
-	Usage         *TokenUsage            `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Ref          string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	Source       string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	Phase        string                 `protobuf:"bytes,3,opt,name=phase,proto3" json:"phase,omitempty"`
+	Outcome      string                 `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Completeness string                 `protobuf:"bytes,5,opt,name=completeness,proto3" json:"completeness,omitempty"`
+	DurationMs   *int64                 `protobuf:"varint,6,opt,name=duration_ms,json=durationMs,proto3,oneof" json:"duration_ms,omitempty"`
+	TtftMs       *int64                 `protobuf:"varint,7,opt,name=ttft_ms,json=ttftMs,proto3,oneof" json:"ttft_ms,omitempty"`
+	Usage        *TokenUsage            `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
+	// Закрытая категория отказа транспорта. Не даёт полномочий на повтор запроса.
+	Failure       string `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13404,6 +13406,13 @@ func (x *ModelMeasurement) GetUsage() *TokenUsage {
 		return x.Usage
 	}
 	return nil
+}
+
+func (x *ModelMeasurement) GetFailure() string {
+	if x != nil {
+		return x.Failure
+	}
+	return ""
 }
 
 type RunEventExecution struct {
@@ -103582,7 +103591,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12'\n" +
 	"\x0fmeasurement_ref\x18\x02 \x01(\tR\x0emeasurementRef\x12\x16\n" +
 	"\x06amount\x18\x03 \x01(\tR\x06amount\x12\x1a\n" +
-	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\xa3\x02\n" +
+	"\bcurrency\x18\x04 \x01(\tR\bcurrency\"\xbd\x02\n" +
 	"\x10ModelMeasurement\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x14\n" +
@@ -103592,7 +103601,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\vduration_ms\x18\x06 \x01(\x03H\x00R\n" +
 	"durationMs\x88\x01\x01\x12\x1c\n" +
 	"\attft_ms\x18\a \x01(\x03H\x01R\x06ttftMs\x88\x01\x01\x121\n" +
-	"\x05usage\x18\b \x01(\v2\x1b.controlplane.v1.TokenUsageR\x05usageB\x0e\n" +
+	"\x05usage\x18\b \x01(\v2\x1b.controlplane.v1.TokenUsageR\x05usage\x12\x18\n" +
+	"\afailure\x18\t \x01(\tR\afailureB\x0e\n" +
 	"\f_duration_msB\n" +
 	"\n" +
 	"\b_ttft_ms\"\xbe\x01\n" +
