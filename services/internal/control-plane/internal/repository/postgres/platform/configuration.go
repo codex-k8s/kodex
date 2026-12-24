@@ -622,6 +622,12 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		} else if locked.credentialPolicy != entity.IntegrationCredentialProjectShared {
 			return commandOutcome{}, errs.ErrConflict
 		}
+		if locked.version != *input.Mutation.ExpectedVersion {
+			return commandOutcome{}, errs.ErrVersionMismatch
+		}
+		if !locked.enabled || locked.lifecycleState != "ACTIVE" || locked.state == "TESTING" {
+			return commandOutcome{}, errs.ErrConflict
+		}
 		var activeSSHDependency bool
 		if err := tx.QueryRow(ctx, querySSHComposeActiveDependency, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "connection_ref": payload.Ref}).Scan(&activeSSHDependency); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
