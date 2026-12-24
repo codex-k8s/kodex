@@ -670,6 +670,15 @@ func TestConfirmedAgentStopComponent(t *testing.T) {
 				LeaseRef: pin.LeaseRef, Fence: pin.Fence, Generation: pin.Generation, SafeErrorCode: code, ResultSummary: summary,
 				Usage: turnUsageFixture(), NativeSession: nativeCheckpointForClaimFixture(row),
 			}, nil))
+			if scenario == "confirmed" {
+				resume, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: "stop-resume-empty"}, platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "RESUME", SessionRefs: []string{root.SessionRef}})
+				if err != nil || len(resume.Recipients) != 1 || resume.Recipients[0].State != "RESUMED" {
+					t.Fatalf("resume idle session: %v", err)
+				}
+				if idle := execute(command.ClaimExecution, worker, "empty-resume", command.LeaseInput{WorkloadInstance: "stop-fixture", Limit: 1}); len(idle.RuntimeItems) != 0 {
+					t.Fatal("resume repeated an interrupted turn")
+				}
+			}
 			if result.Run.State != want || result.Run.ResultSummary != summary || result.Event.NodeState != want {
 				t.Fatalf("run=%s node=%s expected=%s", result.Run.State, result.Event.NodeState, want)
 			}

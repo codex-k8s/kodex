@@ -92,6 +92,8 @@ export function runtimeProgressKey(
       return "runs.runtimeProgress.modelContextCompacting";
     case "NATIVE_SESSION_RECOVERING":
       return "runs.runtimeProgress.nativeSessionRecovering";
+    case "RUNTIME_INTERRUPTED":
+      return "serverMessages.RUNTIME_INTERRUPTED";
     case "RUNTIME_PROVIDER_UNAVAILABLE":
       return "runs.runtimeProgress.providerUnavailable";
     default:

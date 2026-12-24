@@ -44,6 +44,11 @@ describe("presentRuntimeText", () => {
     expect(runtimeProgressKey("i18n:RUNTIME_PROVIDER_UNAVAILABLE")).toBe(
       "runs.runtimeProgress.providerUnavailable",
     );
+    for (const prefix of ["", "i18n:"]) {
+      expect(runtimeProgressKey(prefix + "RUNTIME_INTERRUPTED")).toBe(
+        "serverMessages.RUNTIME_INTERRUPTED",
+      );
+    }
     expect(runtimeProgressKey("ARBITRARY_INTERNAL_STATUS")).toBeUndefined();
   });
   it("скрывает служебные коды и внутренние ссылки runtime", () => {
