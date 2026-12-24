@@ -91,6 +91,10 @@ func validProviderVerification(v *cp.ProviderAccountVerification) bool {
 			return false
 		}
 		verified, failed = "MODEL_PROBE_VERIFIED", "MODEL_PROBE_FAILED"
+		switch v.SafeReason {
+		case "MODEL_PROBE_BUDGET", "MODEL_PROBE_TIMEOUT", "MODEL_PROBE_INVALID_REPLY", "MODEL_PROBE_AUTHORIZATION_REJECTED", "MODEL_PROBE_UNAVAILABLE":
+			failed = v.SafeReason
+		}
 	default:
 		return false
 	}

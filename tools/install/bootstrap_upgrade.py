@@ -66,11 +66,14 @@ SKILL_FILE_IMAGE_SCHEMA = 20261222000400
 REHEARSAL_IMAGE_SCHEMA = 20261222000500
 AVAILABILITY_IMAGE_SCHEMA = 20261222000600
 RUN_VISIBILITY_SCHEMA = 20261222000700
-CURRENT_IMAGE_SCHEMA = 20261223000100
-CURRENT_IMAGE_HISTORY_SHA256 = '55c6ca682a19e50469b072ff671b9d4cf291672018b0a66e11251e7fb9f65205'
+PROJECT_FILES_IMAGE_SCHEMA = 20261223000100
+PROBE_IMAGE_SCHEMA = 20261224000100
+CHAT_SHARING_IMAGE_SCHEMA = 20261224000200
+CURRENT_IMAGE_SCHEMA = CHAT_SHARING_IMAGE_SCHEMA
+CURRENT_IMAGE_HISTORY_SHA256 = '10481b1dd6edbfe684b3b8b5c1e9be24873e0f313096a8ed339e896821ab1cde'
 CURRENT_IMAGE_CATALOG_SHA256 = {
-    'plain': '5917777fe560f19e9188efffb1795612ecc991ba86beb90f6ee5d56555856264',
-    'backup': '235e13fdba5db4999fcfc308c1198b4dea902ea22ad22954b6b2cde4cdc55104',
+    'plain': '8247cf306e74306025f901ca7731177f4b3efd9a14ee4b3c27b1f5033227f5b1',
+    'backup': 'a3959cc5dccbaf57b1c5348ab78af4b9cc17830db7ba7da425367b37efb9c104',
 }
 EXACT_CATALOG_PROOFS = {
     MAINTENANCE_IMAGE_SCHEMA: ('1cf5b3afa280cde59a467db23fa36792ef944d76481ba059d053056da8e1f712', {
@@ -201,7 +204,15 @@ EXACT_CATALOG_PROOFS = {
         'plain': '89293244b67735b799e5c15af3d5bcecfd0ba59581511546f08bdb0884094330',
         'backup': '5b9e11dcf6bbc06b785c58f1c47852a79b2f92e6f343a79157711b90c4c5042b',
     }),
-    CURRENT_IMAGE_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
+    PROJECT_FILES_IMAGE_SCHEMA: ('55c6ca682a19e50469b072ff671b9d4cf291672018b0a66e11251e7fb9f65205', {
+        'plain': '5917777fe560f19e9188efffb1795612ecc991ba86beb90f6ee5d56555856264',
+        'backup': '235e13fdba5db4999fcfc308c1198b4dea902ea22ad22954b6b2cde4cdc55104',
+    }),
+    PROBE_IMAGE_SCHEMA: ('7b22fe680dfd91b426ac173cb787302f5fdec06742d38634ac6725da6c79b724', {
+        'plain': '416ef401569456d3da9621b46c805781408416af0d63ff9e9ee2f3b62d93ff21',
+        'backup': '3fe66b69dd2b6097353d091754d9ec437f18cd69de9988bdc90dec316a981759',
+    }),
+    CHAT_SHARING_IMAGE_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
 }
 EXACT_CATALOG_FORWARD = {
     OPERATION_APPROVAL_IMAGE_SCHEMA: (MAINTENANCE_IMAGE_SCHEMA,),
@@ -251,8 +262,20 @@ EXACT_CATALOG_FORWARD = {
     REHEARSAL_IMAGE_SCHEMA: (SKILL_FILE_IMAGE_SCHEMA,),
     AVAILABILITY_IMAGE_SCHEMA: (REHEARSAL_IMAGE_SCHEMA,),
     RUN_VISIBILITY_SCHEMA: (AVAILABILITY_IMAGE_SCHEMA,),
-    CURRENT_IMAGE_SCHEMA: (RUN_VISIBILITY_SCHEMA,),
+    PROJECT_FILES_IMAGE_SCHEMA: (RUN_VISIBILITY_SCHEMA,),
+    PROBE_IMAGE_SCHEMA: (PROJECT_FILES_IMAGE_SCHEMA,),
+    CHAT_SHARING_IMAGE_SCHEMA: (PROBE_IMAGE_SCHEMA,),
 }
+
+
+def combined_predecessor(target):
+    """Два последовательных изменения одного выпуска. Промежуточная схема не выпускалась отдельно."""
+    if (target == CHAT_SHARING_IMAGE_SCHEMA and
+            EXACT_CATALOG_FORWARD.get(target) == (PROBE_IMAGE_SCHEMA,) and
+            EXACT_CATALOG_FORWARD.get(PROBE_IMAGE_SCHEMA) == (PROJECT_FILES_IMAGE_SCHEMA,) and
+            all(version in EXACT_CATALOG_PROOFS for version in (PROJECT_FILES_IMAGE_SCHEMA, PROBE_IMAGE_SCHEMA, target))):
+        return PROJECT_FILES_IMAGE_SCHEMA
+    return None
 
 
 def sha(raw):
@@ -286,7 +309,8 @@ def validate(profile):
                 'UPGRADE_SCHEMA_PATH_REJECTED')
     else:
         predecessors = (contract[0],) if contract is not None else EXACT_CATALOG_FORWARD.get(target, ())
-        require(before['control-plane'] in predecessors and
+        combined = combined_predecessor(target) if contract is None else None
+        require((before['control-plane'] in predecessors or before['control-plane'] == combined) and
                 all(before[key] == after[key] for key in keys - {'control-plane'}), 'UPGRADE_SCHEMA_PATH_REJECTED')
     return copy.deepcopy(profile)
 
@@ -297,6 +321,22 @@ def installation(resources):
             r.get('metadata', {}).get('namespace') == 'kodex-system' and r['metadata'].get('name') == 'kodex-installation-profile']
     require(len(rows) == 1, 'UPGRADE_INSTALLATION_PROFILE_REQUIRED')
     return rows[0]['data']
+
+
+def comparable_predecessor(job, target):
+    """Сравниваем только копию. Сохраняемый Job и его подписанная квитанция остаются исходными."""
+    key = 'kodex.dev/profile'
+    def labels(resource):
+        return [obj.get('metadata', {}).get('labels', {}) for obj in (resource, resource['spec']['template'])]
+
+    # Kustomize ставит профиль на Job и шаблон Pod без изменения селекторов.
+    # Разрешён только прямой переход обеих меток. Иные расхождения остаются видны.
+    if (all(row.get(key) == 'web-with-mattermost' for row in labels(job)) and
+            all(row.get(key) == 'web-only' for row in labels(target))):
+        job = copy.deepcopy(job)
+        for row in labels(job):
+            row[key] = 'web-only'
+    return job
 
 
 def without_images(job):
@@ -364,16 +404,17 @@ def prepare(previous_raw, target_raw, profile):
     release_materializer.resolve(previous)
     image_only = profile['schema'] == IMAGE_SCHEMA
     for job in [*old.values(), *new.values()]: immutable_job(job)
+    comparable = {name: comparable_predecessor(job, new[name]) for name, job in old.items()}
     if not image_only:
-        require(completion.fingerprint(old[MIGRATION]) != completion.fingerprint(new[MIGRATION]), 'UPGRADE_NEW_MIGRATION_REQUIRED')
-    old_migration, new_migration = without_images(old[MIGRATION]), without_images(new[MIGRATION])
+        require(completion.fingerprint(comparable[MIGRATION]) != completion.fingerprint(new[MIGRATION]), 'UPGRADE_NEW_MIGRATION_REQUIRED')
+    old_migration, new_migration = without_images(comparable[MIGRATION]), without_images(new[MIGRATION])
     for job in (old_migration, new_migration):
         require(type(job['spec'].get('backoffLimit')) is int and job['spec']['backoffLimit'] in (0, 2),
                 'UPGRADE_MIGRATION_CONTRACT_REJECTED')
         job['spec']['backoffLimit'] = 0
     require(old_migration == new_migration, 'UPGRADE_MIGRATION_EFFECT_CHANGED')
     for name in PRESERVED:
-        require(without_images(old[name]) == without_images(new[name]), 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED')
+        require(without_images(comparable[name]) == without_images(new[name]), 'UPGRADE_BOOTSTRAP_EFFECT_CHANGED')
     result = copy.deepcopy(target)
     for index, resource in enumerate(result):
         if resource.get('kind') == 'Job' and resource['metadata']['name'] in (completion.JOBS if image_only else PRESERVED):

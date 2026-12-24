@@ -16,7 +16,7 @@ done
     ./internal/callback -run 'Test(ArtifactTransfer|ArtifactSpool|ArtifactProjection|ContextArtifact|CatalogBody)'
 )
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   render="$temporary_directory/$profile.yaml"
   timeout 60s kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" >"$render"
   yq -o=json -I=0 '.' "$render" | jq -s '.' >"$render.json"

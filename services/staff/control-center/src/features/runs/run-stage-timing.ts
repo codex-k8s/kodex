@@ -45,6 +45,7 @@ export function validStageEvent(event: RunEvent): boolean {
     event.message ||
     event.toolCall ||
     event.modelMeasurement ||
+    event.modelRequestStatus ||
     event.modelCostEstimate ||
     event.integrationInvocationRef ||
     event.nodeRef !== node.ref ||

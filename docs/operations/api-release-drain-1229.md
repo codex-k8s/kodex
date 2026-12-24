@@ -4,8 +4,8 @@ title: Завершение API при независимом релизе
 type: operations
 status: approved
 owner: SRE
-version: 1.2.0
-updated: 2026-12-23
+version: 1.2.1
+updated: 2026-12-24
 ---
 
 # Завершение API при независимом релизе
@@ -127,6 +127,13 @@ HTTP-пробы остаётся FAIL независимо от последую
 запуск меняют область отказа. Имена в первой колонке совпадают с реестром.
 Права и обёртки приведены в [перечне точек входа](command-inventory-2531.md#точки-входа-и-обёртки).
 Ссылки во второй колонке ведут к коду, по которому определяется воздействие.
+
+В итерации #2571 на `497efc796` реестр включает 501 файл. Состав 146
+профилей совпадает с матрицей. При добавлении профиля нужно указать здесь
+путь выполнения, влияние, способ восстановления и результат проверки.
+Тест `test_availability_matrix_covers_every_profile` сверяет эти колонки,
+множество профилей и локальные ссылки на код. Для запроса кластера,
+измерения доступности и проверки частичного отказа нужны отдельные прогоны.
 
 **Основной риск — потеря доступа при готовых репликах.** При разрыве связи
 с владельцем прав, отказе БД или закрытом селекторе Service наличие Pod
@@ -284,7 +291,7 @@ HTTP-пробы остаётся FAIL независимо от последую
 | `доступ резерва`, `учётная запись S3` | [scoped_backup_reader.py](../../tools/dev/scoped_backup_reader.py), [static_backup_identity_operator.py](../../tools/dev/static_backup_identity_operator.py), [statefulset.yaml](../../deploy/k8s/base/local-object-storage/statefulset.yaml) | Ограничение для чтения копий при ремонте прав. Смена статической учётной записи с заменой единственного SeaweedFS может прервать все обращения к объектам до готовности нового Pod. | Предупредить пользователей файлов и копий. Сохранить исходное состояние, проверить ограниченное чтение, запись и удаление в тестовой области. При ошибке сверить return и точные условия recover-pod. Не расширять права на весь бакет. | С |
 | `архив сессии`, `проверка архива` | [session-archive/main.go](../../services/jobs/session-archive/cmd/session-archive/main.go), [session-archive/…/app.go](../../services/jobs/session-archive/internal/app/app.go), [workspace_volume_loop.go](../../services/jobs/session-archive/internal/app/workspace_volume_loop.go), [session-archive/deployment.yaml](../../deploy/k8s/base/session-archive/deployment.yaml), [watch-session-archive.mjs](../../tools/diagnostics/watch-session-archive.mjs) | Наблюдение не требует перерыва. Замена единственной реплики через Recreate задерживает сохранение, восстановление тома и следующий ход. Текущая сессия может ждать готовности архива. | Проверить поколение, контрольную точку, состояние Job и право на том до выдачи новой попытки. При исчезновении наблюдателя восстановить чтение. Не считать исчезнувший Pod подтверждением записи. | С |
 | `хранение артефактов` | [artifact-retention/main.go](../../services/jobs/artifact-retention/cmd/artifact-retention/main.go), [artifact-retention/…/app.go](../../services/jobs/artifact-retention/internal/app/app.go), [capture.go](../../services/jobs/artifact-retention/internal/app/capture.go), [artifact-retention/deployment.yaml](../../deploy/k8s/base/artifact-retention/deployment.yaml) | Без перерыва для остальных данных. Отдельный файл ожидает завершения захвата. Автоматическое удаление после срока необратимо. Длительная пауза увеличивает занятое место. | Сверить право, удержание, запись о файле, попытку и фактическую версию объекта. При неясном результате приостановить очистку, подтвердить состояние у обоих владельцев, не создавать второй эффект. | С |
-| `процесс` | [control-plane/…/app.go](../../services/internal/control-plane/internal/app/app.go), [projectpurge](../../services/internal/control-plane/internal/maintenance/projectpurge), [assistantconversationpurge](../../services/internal/control-plane/internal/maintenance/assistantconversationpurge), [providercredentialcleanup](../../services/internal/control-plane/internal/maintenance/providercredentialcleanup) | Без перерыва для остальных ресурсов. Удаляемые данные недоступны с момента отзыва права. Фоновые процессы удаляют проекты, диалоги, учётные материалы, старые аватары и снимки входа модели. | Перед удалением предупредить владельца о необратимости. После прерывания перечитать состояние соответствующего ресурса и попытки. Не возвращать старый доступ ради очистки и не повторять завершённое удаление. | С |
+| `процесс` | [control-plane/…/app.go](../../services/internal/control-plane/internal/app/app.go), [projectpurge](../../services/internal/control-plane/internal/maintenance/projectpurge/worker.go), [assistantconversationpurge](../../services/internal/control-plane/internal/maintenance/assistantconversationpurge/worker.go), [providercredentialcleanup](../../services/internal/control-plane/internal/maintenance/providercredentialcleanup/worker.go) | Без перерыва для остальных ресурсов. Удаляемые данные недоступны с момента отзыва права. Фоновые процессы удаляют проекты, диалоги, учётные материалы, старые аватары и снимки входа модели. | Перед удалением предупредить владельца о необратимости. После прерывания перечитать состояние соответствующего ресурса и попытки. Не возвращать старый доступ ради очистки и не повторять завершённое удаление. | С |
 | `служебный запуск`, `материалы` | [20-bootstrap-passwords.sh](../../deploy/k8s/base/platform-state/postgresql/20-bootstrap-passwords.sh), [reconcile-runtime-credentials.sh](../../deploy/k8s/base/platform-state/postgresql/reconcile-runtime-credentials.sh), [render-config.sh](../../deploy/k8s/base/platform-state/nats/render-config.sh) | Начальная установка ролей предшествует доступу к БД. Последовательные ALTER ROLE и подготовка конфигурации NATS могут нарушить установку новых соединений до согласования материалов у клиента и сервера. | Разделить выпуск, загрузку и отзыв прежних полномочий. При частичном результате заново проверить каждую роль свежим соединением. Сохранить минимальные права и защиту от возврата старого поколения. | С |
 
 ### Сеть, инфраструктура и вход

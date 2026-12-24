@@ -1,12 +1,15 @@
 // Вкладки одного сайта получают разрешение начать полную синхронизацию
 // по очереди. Никаких билетов, данных пользователя или снимков между ними
 // не передаём. Узкая пауза разделяет только старты, не время жизни сокетов.
-const intervalMs = 700;
-const maximumWaitMs = 7500;
+// При массовом восстановлении вкладок API также обслуживает текущие
+// команды и события. Ограничиваем ожидание, даже если одна вкладка зависла.
 
 export function spaceBootstrapStarts(
   signal: AbortSignal,
+  resuming: boolean,
 ): Promise<void> | undefined {
+  const intervalMs = resuming ? 1500 : 700;
+  const maximumWaitMs = resuming ? 14_000 : 7500;
   let locks: LockManager | undefined;
   try {
     locks = (navigator as Partial<Navigator>).locks;

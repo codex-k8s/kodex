@@ -44,12 +44,11 @@ var (
 	errResponse = errors.New("mattermost interaction response is invalid")
 )
 
-// Config selects projected credential storage, the fixed egress proxy, exact allowed hosts and the adapter timeout.
-// RU: Config выбирает хранилище спроецированных реквизитов, фиксированный egress proxy, точные разрешённые узлы и timeout адаптера.
+// Config selects projected credential storage, the fixed interaction proxy and the adapter timeout.
+// RU: Config выбирает хранилище спроецированных реквизитов, фиксированный прокси взаимодействий и timeout адаптера.
 type Config struct {
 	CredentialDirectory string
 	ProxyURL            string
-	AllowedHosts        string
 	Timeout             time.Duration
 }
 
@@ -58,7 +57,6 @@ type Config struct {
 type Adapter struct {
 	credentials  *credentialfs.Store
 	proxy        *url.URL
-	allowedHosts map[string]struct{}
 	timeout      time.Duration
 	text         *texti18n.Localizer
 	definition   integrationpackage.Package
@@ -96,10 +94,8 @@ type DeliveryResult struct {
 	ChannelRef string
 }
 
-// New validates the local credential root, exact proxy, timeout and host allowlist, then loads the shipped Mattermost execution baseline.
-// RU: New проверяет локальный корень реквизитов, точный proxy, timeout и разрешённые узлы, затем загружает поставленную исполняемую основу Mattermost.
-// An empty host allowlist permits construction but no external origin; this function does not contact the provider.
-// RU: Пустой список узлов допускает создание адаптера, но не внешний адрес; функция не обращается к провайдеру.
+// New pins the dedicated proxy and validates the credential root before loading the shipped adapter.
+// New закрепляет отдельный прокси и проверяет каталог реквизитов перед загрузкой адаптера.
 func New(config Config, text *texti18n.Localizer) (*Adapter, error) {
 	store, err := credentialfs.New(config.CredentialDirectory)
 	if err != nil || text == nil || config.Timeout < time.Second || config.Timeout > 2*time.Minute {
@@ -109,22 +105,11 @@ func New(config Config, text *texti18n.Localizer) (*Adapter, error) {
 	if err != nil || proxy.Scheme != "http" || proxy.Host != egressProxyHost || proxy.User != nil || proxy.Path != "" || proxy.RawQuery != "" || proxy.ForceQuery || proxy.Fragment != "" || proxy.Opaque != "" {
 		return nil, errConfiguration
 	}
-	hosts := map[string]struct{}{}
-	for _, value := range strings.Split(config.AllowedHosts, ",") {
-		host := strings.ToLower(strings.TrimSpace(value))
-		if host == "" {
-			continue
-		}
-		if !validHostname(host) {
-			return nil, errConfiguration
-		}
-		hosts[host] = struct{}{}
-	}
 	definitions, err := integrationpackage.LoadShipped()
 	if err != nil {
 		return nil, errConfiguration
 	}
-	adapter := &Adapter{credentials: store, proxy: proxy, allowedHosts: hosts, timeout: config.Timeout, text: text, definition: definitions["mattermost"]}
+	adapter := &Adapter{credentials: store, proxy: proxy, timeout: config.Timeout, text: text, definition: definitions["mattermost"]}
 	adapter.newTransport = adapter.defaultTransport
 	return adapter, nil
 }
@@ -362,8 +347,8 @@ func (adapter *Adapter) authenticatedClient(ctx context.Context, source source, 
 // source exposes only the connection coordinates and credential descriptor needed to open one scoped Mattermost client.
 // RU: source открывает только координаты подключения и descriptor реквизитов для создания одного ограниченного клиента Mattermost.
 type source interface {
-	// GetBaseUrl returns the candidate origin, which is validated against the adapter's exact host allowlist.
-	// RU: GetBaseUrl возвращает предполагаемый адрес, проверяемый по точному списку разрешённых узлов адаптера.
+	// GetBaseUrl returns the candidate origin, checked against the current channel projection by the egress gateway.
+	// RU: GetBaseUrl возвращает предполагаемый адрес, который сетевой шлюз сверяет с действующими адресами канала.
 	GetBaseUrl() string
 	// GetCredentialDescriptor returns immutable projected-credential pins; their content digest is verified before use.
 	// RU: GetCredentialDescriptor возвращает неизменяемые координаты спроецированных реквизитов; их дайджест проверяется до использования.
@@ -376,8 +361,8 @@ type source interface {
 	GetChannelName() string
 }
 
-// baseURL accepts only an allowlisted DNS HTTPS root without a nonempty port, credentials, query, fragment or escaped path.
-// RU: baseURL допускает только корневой HTTPS адрес разрешённого DNS-узла без непустого порта, реквизитов, запроса, фрагмента или экранированного пути.
+// baseURL accepts only a DNS HTTPS root without a nonempty port, credentials, query, fragment or escaped path.
+// RU: baseURL допускает только корневой HTTPS адрес DNS-узла без непустого порта, реквизитов, запроса, фрагмента или экранированного пути.
 // It canonicalizes host case but neither resolves DNS nor replaces the egress gateway's network checks.
 // RU: Функция канонизирует регистр узла, но не разрешает DNS и не заменяет сетевые проверки egress gateway.
 func (adapter *Adapter) baseURL(value string) (*url.URL, error) {
@@ -386,7 +371,7 @@ func (adapter *Adapter) baseURL(value string) (*url.URL, error) {
 		return nil, errConfiguration
 	}
 	host := strings.ToLower(parsed.Hostname())
-	if _, ok := adapter.allowedHosts[host]; !ok || !validHostname(host) {
+	if !validHostname(host) || parsed.Host != host {
 		return nil, errConfiguration
 	}
 	parsed.Host = host

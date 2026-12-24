@@ -463,6 +463,7 @@ describe("platform store", () => {
           code: "MAINTENANCE_READ_MISMATCH",
         });
         expect(store.administration.maintenance).toEqual(maintenance);
+        expect(store.administrationViaService).toBe(false);
       }
       // Отключение полномочий удаляет данные сразу.
       getAdministrationMock.mockResolvedValueOnce({
@@ -476,8 +477,46 @@ describe("platform store", () => {
         response: new Response(null, { status: 200 }),
       });
       await store.refreshMaintenance(separate);
+      expect(store.administrationViaService).toBe(separate);
       expect(store.administration.maintenance?.backup).toBeUndefined();
       expect(store.administration.maintenance?.availability).toBeUndefined();
+    },
+  );
+
+  it.each([false, true])(
+    "после 403 закрывает всю панель и игнорирует запоздавший ответ (резерв %s)",
+    async (separate) => {
+      vi.stubGlobal("window", { location: { origin: "https://kodex.test" } });
+      const store = usePlatformStore();
+      const previous: AdministrationState = {
+        profile: "WEB_ONLY",
+        coreReady: true,
+        coreSummary: "",
+        assistant: { ref: "ast_fixture" } as SystemAssistant,
+        optionalAdapters: [],
+        incidents: [],
+        observedAt: "2026-12-05T00:00:00Z",
+      };
+      const late = deferred<{ data: AdministrationState; response: Response }>();
+      store.administration = previous;
+      store.administrationViaService = separate;
+      getAdministrationMock
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce({
+          error: { status: 403, code: "ACCESS_DENIED", correlationId: "forbidden" },
+          response: new Response(null, { status: 403 }),
+        });
+      const loading = store.loadAdministration();
+      await expect(store.refreshMaintenance(separate)).rejects.toMatchObject({
+        status: 403,
+      });
+      expect(store.administration).toBeUndefined();
+      expect(store.administrationViaService).toBe(false);
+      expect(store.problems.administration?.kind).toBe("forbidden");
+      late.resolve({ data: previous, response: new Response(null, { status: 200 }) });
+      await loading;
+      expect(store.administration).toBeUndefined();
+      vi.unstubAllGlobals();
     },
   );
 

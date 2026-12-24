@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CircleAlert,
   Pin,
+  UsersRound,
 } from "@lucide/vue";
 import ChatAvatar from "@/shared/ui/ChatAvatar.vue";
 import EntityIcon from "@/shared/ui/EntityIcon.vue";
@@ -24,7 +25,7 @@ const props = withDefaults(
     heading?: boolean;
     path?: string;
     extra?: string;
-    groupIcon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN" | "PINNED";
+    groupIcon?: "PROJECT" | "AGENT" | "WORKFLOW" | "RUN" | "PINNED" | "SHARED";
     image?: string | null;
     expanded?: boolean;
     actionable?: boolean;
@@ -130,7 +131,7 @@ function openLink(event: MouseEvent): void {
       >
         <span class="chat-nav-row__label">
           <EntityIcon
-            v-if="groupIcon && groupIcon !== 'PINNED'"
+            v-if="groupIcon && groupIcon !== 'PINNED' && groupIcon !== 'SHARED'"
             :kind="groupIcon"
             :size="16"
           />
@@ -211,6 +212,11 @@ function openLink(event: MouseEvent): void {
       </span>
       <span class="chat-nav-row__label">
         <Pin v-if="groupIcon === 'PINNED'" :size="16" aria-hidden="true" />
+        <UsersRound
+          v-else-if="groupIcon === 'SHARED'"
+          :size="16"
+          aria-hidden="true"
+        />
         <EntityIcon v-else-if="groupIcon" :kind="groupIcon" :size="16" />
         <ChatAvatar
           v-else

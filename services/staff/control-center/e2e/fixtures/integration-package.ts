@@ -147,6 +147,44 @@ export async function checkIntegrationPackage(
       page: {},
     },
   }));
+  // Прямая ссылка из помощника не должна открывать импорт по праву просмотра.
+  const access = "**/api/v1/administration/access/effective-access/query";
+  const deny = async (route: import("@playwright/test").Route) => {
+    const { target } = route.request().postDataJSON() as { target: unknown };
+    await route.fulfill({
+      json: {
+        items: [
+          {
+            target,
+            permissionKey: "organization.manage",
+            decision: "DENIED",
+            explanation: [],
+          },
+        ],
+      },
+    });
+  };
+  await page.route(access, deny);
+  const scope = "/configurations/INTEGRATION_DEFINITION";
+  await page.goto(scope + "?assistantImportOpen=1");
+  await expect(page).toHaveURL(/INTEGRATION_DEFINITION$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(
+    page.locator(".configuration-catalog header :is(button,a)"),
+  ).toHaveCount(0);
+  await page.goto(scope + "/new");
+  await expect(page.locator("main")).toContainText("Недостаточно прав");
+  await expect(page.locator(".configuration-editor")).toHaveCount(0);
+  await page.goto(scope + "/package_synthetic");
+  await expect(page.locator(".configuration-editor")).toContainText(
+    definition.digest,
+  );
+  await expect(
+    page.locator(".configuration-editor").getByRole("button", {
+      name: /Опубликовать|Сохранить|Архивировать|Создать копию/,
+    }),
+  ).toHaveCount(0);
+  await page.unroute(access, deny);
   await page.goto("/integrations");
   await page.getByRole("tab", { name: /Каталог/ }).click();
   await page

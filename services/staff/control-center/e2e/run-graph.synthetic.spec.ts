@@ -29,7 +29,11 @@ test("Свёрнутое сообщение не переносит фокус �
   );
   await expect(preview.locator("pre")).toHaveAttribute("tabindex", "-1");
   await dialog.getByRole("combobox").focus();
-  for (let step = 0; step < 8; step++) {
+  const copies = dialog.getByRole("button", {
+    name: "Скопировать ответ в Markdown",
+  });
+  const tabLimit = (await copies.count()) + 8;
+  for (let step = 0; step < tabLimit; step++) {
     await page.keyboard.press("Tab");
     expect(
       await preview.evaluate((element) =>

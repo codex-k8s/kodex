@@ -81,9 +81,8 @@ function resourceName(event: AuditEvent): string {
   )
     return i18n.t("audit.protectedSecret");
   if (
-    (event.resourceType === "ORGANIZATION" ||
-      event.resourceType === "ATTACHMENT_SET") &&
-    event.resourceName === event.safeSummary
+    event.resourceName === event.safeSummary &&
+    i18n.te(`audit.resourceTypeValue.${event.resourceType}`)
   )
     return auditLabel("resourceTypeValue", event.resourceType);
   return event.resourceName;

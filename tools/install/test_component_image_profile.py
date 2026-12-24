@@ -71,6 +71,37 @@ class Tests(unittest.TestCase):
             else:bad.append(copy.deepcopy(bad[-1]))
             with self.subTest(change=change),self.assertRaises(Rejected):profile.transform(bad,configuration,digest)
 
+    def test_maintenance_channel_tracks_gateway_and_frontend_without_changing_permissions(self):
+        import test_maintenance_channel as channel
+
+        resources = copy.deepcopy(channel.installed())
+        resources.extend(channel.render(resources))
+        for index, name in enumerate((channel.FRONTEND, 'control-api-gateway')):
+            deployment, = [r for r in resources if r['kind'] == 'Deployment' and r['metadata']['name'] == name]
+            deployment['metadata'].setdefault('labels', {})['app.kubernetes.io/part-of'] = 'kodex'
+            image = deployment['spec']['template']['spec']['containers'][0]['image']
+            new = image.split('@')[0] + '@sha256:' + 'd' * 64
+            config = dict(schema=profile.SCHEMA, component=name, expected_image_ref=image, image_ref=new,
+                          source_sha='c' * 40, base_release_lock_sha256='e' * 64)
+            result = profile.transform(resources, config, 'f' * 64)
+            self.assertEqual(result, profile.transform(result, config, 'f' * 64))
+            before = channel.resource(resources, 'Deployment', channel.NAME)
+            expected = copy.deepcopy(before)
+            expected['template']['spec']['containers'][index]['image'] = new
+            self.assertEqual(channel.resource(result, 'Deployment', channel.NAME), expected)
+            for variant in ('wrong_account', 'unknown_image', 'duplicate'):
+                changed = copy.deepcopy(resources)
+                pod = channel.resource(changed, 'Deployment', channel.NAME)['template']['spec']
+                if variant == 'wrong_account':
+                    pod['serviceAccountName'] = 'control-api-gateway'
+                elif variant == 'unknown_image':
+                    pod['containers'][index]['image'] = 'other'
+                else:
+                    pod['containers'].append(copy.deepcopy(pod['containers'][index]))
+                with self.assertRaises(Rejected):
+                    profile.transform(changed, config, 'f' * 64)
+            resources = result
+
     def test_gateway_profiles_preserve_sidecars_configuration_and_other_images(self):
         for component in ('integration-gateway', 'interaction-gateway', 'control-api-gateway'):
             resources, original, _, lock_raw, _ = fixture()

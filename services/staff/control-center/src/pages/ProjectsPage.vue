@@ -411,7 +411,12 @@ onBeforeUnmount(() => {
       {{ $t("common.loading") }}
     </p>
     <p v-else-if="!items.length && !listProblem">
-      {{ $t(trashMode ? "projects.trashEmpty" : "projects.emptyTitle") }}
+      <template v-if="trashMode">{{ $t("projects.trashEmpty") }}</template>
+      <template v-else-if="query.trim()">{{
+        $t("projects.noMatches")
+      }}</template>
+      <template v-else-if="canCreate">{{ $t("projects.emptyTitle") }}</template>
+      <template v-else>{{ $t("projects.noneAvailable") }}</template>
     </p>
     <div ref="listRoot">
       <ProjectList

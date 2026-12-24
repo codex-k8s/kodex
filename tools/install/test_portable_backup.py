@@ -141,6 +141,17 @@ class BackupTest(unittest.TestCase):
             self.assertNotIn(str(self.directory), str(start))
             self.assertEqual(run.call_args.args[0], ['rm', '-f', '-v', 'a' * 64])
 
+    def test_rehearsal_pins_each_forward_migration_file(self):
+        rehearsal = backup.portable_rehearsal
+        migrations = wizard.ROOT / 'services/internal/control-plane/cmd/cli/migrations'
+        versions = [version for version, _, _ in rehearsal.MIGRATIONS]
+        self.assertEqual(versions, sorted(rehearsal.RESTORED)[1:])
+        self.assertEqual(versions[-1], rehearsal.upgrade.CURRENT_IMAGE_SCHEMA)
+        for version, name, digest in rehearsal.MIGRATIONS:
+            with self.subTest(version=version, name=name):
+                sql = migrations / f'{version}_{name}.sql'
+                self.assertEqual(wizard.checksum(sql.read_bytes()), digest)
+
     def test_trial_requires_exact_restore_profile_and_unchanged_counts(self):
         rehearsal = backup.portable_rehearsal
 
@@ -158,7 +169,7 @@ class BackupTest(unittest.TestCase):
 
         versions = [
             20261218000200, 20261222000100, 20261222000200, 20261222000300,
-            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100,
+            20261222000400, 20261222000500, 20261222000600, 20261222000700, 20261223000100, 20261224000100, 20261224000200,
         ]
         old, private, *_, predecessor, new = versions
         for changes in [
@@ -175,10 +186,18 @@ class BackupTest(unittest.TestCase):
         def migrated(version):
             return proof(version, catalogSHA256=rehearsal.MIGRATED[version])
 
-        with self.assertRaises(wizard.Rejected):
-            rehearsal.check(migrated(new))
-        with self.assertRaises(wizard.Rejected):
-            rehearsal.check(proof(new), migrated=True)
+        # После миграции без изменения порядка объектов оба каталога могут совпадать.
+        for version in versions[1:]:
+            if rehearsal.MIGRATED[version] == rehearsal.RESTORED[version]:
+                self.assertEqual(rehearsal.check(migrated(version)), version)
+                self.assertEqual(rehearsal.check(proof(version), migrated=True), version)
+            else:
+                with self.assertRaises(wizard.Rejected):
+                    rehearsal.check(migrated(version))
+                with self.assertRaises(wizard.Rejected):
+                    rehearsal.check(proof(version), migrated=True)
+            with self.assertRaises(wizard.Rejected):
+                rehearsal.check(proof(version, catalogSHA256='0' * 64), migrated=True)
         counts = b'1|2|3\n'
         for i in range(len(versions) - 1):
             sequence = versions[i:]
@@ -195,7 +214,7 @@ class BackupTest(unittest.TestCase):
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)
-        changed = (*rehearsal.MIGRATIONS[:-1], (new, 'project_file_folders', '0' * 64))
+        changed = (*rehearsal.MIGRATIONS[:-1], (new, rehearsal.MIGRATIONS[-1][1], '0' * 64))
         with patch.object(rehearsal, 'MIGRATIONS', changed), patch.object(
             rehearsal, 'docker', side_effect=[proof(predecessor), counts]
         ) as query:

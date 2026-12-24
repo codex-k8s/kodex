@@ -7,6 +7,7 @@ type ModelMeasurement struct {
 	Source       ModelMeasurementSource       `json:"source"`
 	Phase        ModelMeasurementPhase        `json:"phase"`
 	Outcome      ModelMeasurementOutcome      `json:"outcome"`
+	Failure      *ModelMeasurementFailure     `json:"failure,omitempty"`
 	Completeness ModelMeasurementCompleteness `json:"completeness"`
 	DurationMs   *int64                       `json:"durationMs,omitempty"`
 	TtftMs       *int64                       `json:"ttftMs,omitempty"`

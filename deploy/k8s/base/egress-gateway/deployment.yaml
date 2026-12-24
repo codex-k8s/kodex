@@ -59,6 +59,7 @@ spec:
             - {name: EGRESS_GATEWAY_MAIL_CONNECT_LISTEN, value: ":8082"}
             - {name: EGRESS_GATEWAY_MAIL_POLICY_FILE, value: /var/run/config/kodex/egress-gateway-mail/mail-policy.json}
             - {name: EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN, value: ":8083"}
+            - {name: EGRESS_GATEWAY_INTERACTION_CONNECT_LISTEN, value: ":8088"}
             - {name: EGRESS_GATEWAY_INTEGRATION_POLICY_FILE, value: /var/run/config/kodex/egress-gateway-integration/integration-policy.json}
             - {name: EGRESS_GATEWAY_RUNTIME_CONNECT_LISTEN, value: ":8084"}
             - {name: EGRESS_GATEWAY_RUNTIME_SIGNING_KEY_FILE, value: /var/run/secrets/kodex/egress-gateway/runtime-signing/key}
@@ -72,6 +73,7 @@ spec:
             - {name: tg-connect, containerPort: 8086, protocol: TCP}
             - {name: mail-connect, containerPort: 8082, protocol: TCP}
             - {name: openapi-connect, containerPort: 8083, protocol: TCP}
+            - {name: chat-connect, containerPort: 8088, protocol: TCP}
             - {name: runtime-connect, containerPort: 8084, protocol: TCP}
             - {name: web-read-tls, containerPort: 8087, protocol: TCP}
             - {name: metrics, containerPort: 9090, protocol: TCP}

@@ -72,7 +72,7 @@ jq -e '
     ])
 ' "$local_json" >/dev/null || fail 'exact NetworkPolicy is invalid'
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   profile_render="$temporary_directory/$profile.yaml"
   env KUBECONFIG=/dev/null kubectl kustomize "$repository_root/deploy/k8s/profiles/$profile" >"$profile_render"
   if yq -o=json -I=0 '.' "$profile_render" | jq -s -e 'any(.[]; .kind == "Deployment" and .metadata.name == "integration-synthetic")' >/dev/null; then

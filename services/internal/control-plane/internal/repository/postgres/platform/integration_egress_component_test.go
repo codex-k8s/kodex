@@ -184,3 +184,70 @@ func TestIntegrationEgressProjectionComponent(t *testing.T) {
 		t.Fatalf("durable projection mismatch: generation=%d digest=%q err=%v", generation, digest, err)
 	}
 }
+
+// chatOriginResolver supplies a public pin only for the test channel.
+// chatOriginResolver возвращает публичный адрес только для проверяемого канала.
+type chatOriginResolver struct{ unavailable bool }
+
+// Resolve refuses unexpected lookups to detect unrelated network grants.
+// Resolve отвергает посторонние запросы, чтобы обнаружить лишние сетевые разрешения.
+func (r chatOriginResolver) Resolve(_ context.Context, host string) (shared.Snapshot, error) {
+	if r.unavailable || host != "chat.example.test" {
+		return shared.Snapshot{}, errors.New("unexpected interaction destination")
+	}
+	return shared.Snapshot{Addresses: []netip.Addr{netip.MustParseAddr("1.1.1.1")}, ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+// TestInteractionOriginComponent checks projection, revocation and reconnection without exposing the host to OpenAPI.
+// TestInteractionOriginComponent проверяет выдачу, отзыв и возврат адреса без расширения прав OpenAPI.
+func TestInteractionOriginComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	r := newSyntheticRuntimeComponentRepository(t, ctx, pool)
+	owner := resolvedTestPrincipal(t, ctx, r, port.ProofPrincipalInput{ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002", CallerWorkload: "control-api-gateway", Operation: "platform.command.integrations.create"}, "control-api-gateway")
+	service, err := serviceplatform.New(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.Execute(ctx, command.Command{Kind: command.CreateConnection, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "egress-mattermost-create"}, Payload: command.ConnectionInput{DefinitionKey: "mattermost", Name: "Synthetic Mattermost egress", PublicConfiguration: map[string]any{"base_url": "https://chat.example.test", "team_name": "fixture", "channel_name": "synthetic"}}})
+	if err != nil || created.Connection == nil {
+		t.Fatal("create synthetic shipped connection")
+	}
+	ref := created.Connection.Ref
+
+	var previous int64
+	for _, enabled := range []bool{true, false, true} {
+		if _, err := pool.Exec(ctx, "UPDATE control_plane.integration_connections SET enabled=$1 WHERE ref=$2", enabled, ref); err != nil {
+			t.Fatal(err)
+		}
+		doc, err := r.PrepareIntegrationEgressProjection(ctx, strings.Repeat("a", 64), chatOriginResolver{})
+		if err != nil || doc.Validate() != nil || doc.Generation <= previous || len(doc.Destinations) > 0 || enabled != (len(doc.InteractionDestinations) == 1) {
+			t.Fatalf("channel projection enabled=%t: %v %v", enabled, doc, err)
+		}
+		previous = doc.Generation
+		digest, err := r.IntegrationEgressSourceDigest(ctx)
+		if err != nil || digest != doc.SourceDigest {
+			t.Fatal("pending projection drift")
+		}
+		replay, err := r.PrepareIntegrationEgressProjection(ctx, strings.Repeat("a", 64), chatOriginResolver{})
+		if err != nil || replay.Digest() != doc.Digest() {
+			t.Fatal("non-idempotent channel projection")
+		}
+	}
+
+	blocked, err := r.PrepareIntegrationEgressProjection(ctx, strings.Repeat("a", 64), chatOriginResolver{unavailable: true})
+	if err != nil || blocked.Generation <= previous || len(blocked.InteractionDestinations) != 0 || len(blocked.UnavailableInteractionHosts) != 1 || blocked.Validate() != nil {
+		t.Fatalf("unavailable origin retained permission: %v %v", blocked, err)
+	}
+	restored, err := r.PrepareIntegrationEgressProjection(ctx, strings.Repeat("a", 64), chatOriginResolver{})
+	if err != nil || restored.Generation <= blocked.Generation || len(restored.InteractionDestinations) != 1 || restored.SourceDigest != blocked.SourceDigest {
+		t.Fatal("origin recovery drift")
+	}
+	restored.UnavailableInteractionHosts = blocked.UnavailableInteractionHosts
+	if restored.Validate() == nil {
+		t.Fatal("conflicting destination sets")
+	}
+}

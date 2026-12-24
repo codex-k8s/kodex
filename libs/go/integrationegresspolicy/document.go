@@ -45,11 +45,13 @@ const (
 // политики и точные сетевые pins. Реквизиты подключения и ввод инструмента
 // исключены; дайджест сам по себе не доказывает разрешение владельца.
 type Document struct {
-	Schema              string        `json:"schema"`
-	Generation          int64         `json:"generation"`
-	SourceDigest        string        `json:"sourceDigest"`
-	GatewayPolicyDigest string        `json:"gatewayPolicyDigest"`
-	Destinations        []Destination `json:"destinations"`
+	Schema                      string        `json:"schema"`
+	Generation                  int64         `json:"generation"`
+	SourceDigest                string        `json:"sourceDigest"`
+	GatewayPolicyDigest         string        `json:"gatewayPolicyDigest"`
+	Destinations                []Destination `json:"destinations"`
+	InteractionDestinations     []Destination `json:"interactionDestinations,omitempty"`
+	UnavailableInteractionHosts []string      `json:"unavailableInteractionHosts,omitempty"`
 }
 
 // Destination binds one normalized hostname to HTTPS port 443 and a bounded,
@@ -74,16 +76,51 @@ func (document Document) Validate() error {
 	invalid := errors.New("integration egress document is invalid")
 	if document.Schema != Schema || document.Generation < 1 || !validDigest(document.SourceDigest) ||
 		!validDigest(document.GatewayPolicyDigest) || document.Destinations == nil ||
-		len(document.Destinations) > MaximumDestinations {
+		len(document.Destinations)+len(document.InteractionDestinations)+len(document.UnavailableInteractionHosts) > MaximumDestinations {
 		return invalid
 	}
+	openapi, err := validatedHostnames(document.Destinations)
+	if err != nil {
+		return invalid
+	}
+	interaction, err := validatedHostnames(document.InteractionDestinations)
+	if err != nil {
+		return invalid
+	}
+	for i, host := range document.UnavailableInteractionHosts {
+		if normalized, err := mailpolicy.NormalizeHostname(host); err != nil || normalized != host || i > 0 && host <= document.UnavailableInteractionHosts[i-1] || slices.Contains(interaction, host) {
+			return invalid
+		}
+	}
+	interaction = append(interaction, document.UnavailableInteractionHosts...)
+	slices.Sort(interaction)
+	if document.SourceDigest != ScopedSourceDigest(openapi, interaction) {
+		return invalid
+	}
+	return nil
+}
+
+// ScopedSourceDigest binds each hostname to its listener and preserves the empty interaction encoding.
+// ScopedSourceDigest связывает адреса с их портами и сохраняет представление без адресов взаимодействий.
+func ScopedSourceDigest(openapi, interaction []string) string {
+	combined := append([]string{}, openapi...)
+	for _, host := range interaction {
+		combined = append(combined, "interaction:"+host)
+	}
+	return SourceDigest(combined)
+}
+
+// validatedHostnames checks normalized ordering and exact public pins for one listener.
+// validatedHostnames проверяет нормализацию, порядок и публичные адреса одного порта.
+func validatedHostnames(destinations []Destination) ([]string, error) {
+	invalid := errors.New("invalid listener destination")
 	previousHost := ""
-	hostnames := make([]string, 0, len(document.Destinations))
-	for _, destination := range document.Destinations {
+	hostnames := make([]string, 0, len(destinations))
+	for _, destination := range destinations {
 		if _, err := mailpolicy.NormalizeHostname(destination.Hostname); err != nil ||
 			destination.Port != 443 || destination.Hostname <= previousHost ||
 			len(destination.Addresses) == 0 || len(destination.Addresses) > 32 {
-			return invalid
+			return nil, invalid
 		}
 		previousHost = destination.Hostname
 		hostnames = append(hostnames, destination.Hostname)
@@ -92,19 +129,16 @@ func (document Document) Validate() error {
 		for _, raw := range destination.Addresses {
 			address, err := netip.ParseAddr(raw)
 			if err != nil || address.String() != raw || raw <= previousAddress {
-				return invalid
+				return nil, invalid
 			}
 			previousAddress = raw
 			addresses = append(addresses, address)
 		}
 		if mailpolicy.ValidateAddresses(addresses) != nil {
-			return invalid
+			return nil, invalid
 		}
 	}
-	if document.SourceDigest != SourceDigest(hostnames) {
-		return invalid
-	}
-	return nil
+	return hostnames, nil
 }
 
 // validDigest requires exactly 32 bytes of lowercase canonical hex, so a

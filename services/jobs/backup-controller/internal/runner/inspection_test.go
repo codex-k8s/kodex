@@ -73,3 +73,17 @@ func TestInspectionRejectsOverflow(t *testing.T) {
 		t.Fatal("overflow returned a partial projection")
 	}
 }
+
+// TestReviewedManifestDigest checks the cross-language binding and detects replacement with identical bytes.
+// TestReviewedManifestDigest проверяет совпадение с мастером и смену версии при сохранении байтов.
+func TestReviewedManifestDigest(t *testing.T) {
+	_, receipt, _ := inspectionFixture()
+	const expected = "sha256:05ca2b51c4e5973b826dd669b96e4adf1daab93363d3b36cec6b558ebe49d4ef"
+	if reviewedManifestDigest(receipt) != expected {
+		t.Fatal("digest mismatch")
+	}
+	receipt.VersionID = "version-2"
+	if reviewedManifestDigest(receipt) == expected {
+		t.Fatal("version mismatch ignored")
+	}
+}

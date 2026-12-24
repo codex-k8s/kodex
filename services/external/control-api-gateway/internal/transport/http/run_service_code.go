@@ -12,6 +12,15 @@ func projectRunEventServiceCode(value map[string]any) {
 			return
 		}
 	}
+	if value["type"] == "RUN_EVENT_TYPE_CALLBACK_DELIVERED" && value["messageKind"] == "RUN_EVENT_MESSAGE_KIND_FINAL_MESSAGE" {
+		switch value["summary"] {
+		case "i18n:CHILD_AGENT_FAILED_RETRYABLE":
+			value["serviceCode"] = "CHILD_AGENT_FAILED_RETRYABLE"
+		case "i18n:CHILD_AGENT_FAILED_REVIEW":
+			value["serviceCode"] = "CHILD_AGENT_FAILED_REVIEW"
+		}
+		return
+	}
 	if value["summary"] == "i18n:ROOT_PROCESS_COMPLETED" {
 		projectRootCompletionServiceCode(value)
 		return

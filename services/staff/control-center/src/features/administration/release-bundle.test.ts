@@ -653,7 +653,7 @@ describe("сверка со снимком установки и квитанц�
       [{ tag: "v1.2.3-rc.11111111111111111111111" }, "SAME_SCHEMA_CANDIDATE"],
       [{ tag: "v999999999999999999999999.0.0" }, "NO_NEWER_RELEASE"],
       [{ tag }, "NO_NEWER_RELEASE"],
-      [{ profile: "web-with-mattermost" }, "PROFILE_MISMATCH"],
+      [{ profile: "web-with-mattermost" }, "SAME_SCHEMA_CANDIDATE"],
       [
         { schemaHeads: { ...heads, "control-plane": 9 } },
         "SCHEMA_CHANGE_REQUIRES_PLAN",

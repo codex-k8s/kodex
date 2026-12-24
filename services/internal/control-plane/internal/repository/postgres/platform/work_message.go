@@ -55,6 +55,31 @@ func (repository *Repository) SendWorkMessage(ctx context.Context, principal val
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	// A worker can briefly hold the session row while preparing the workspace.
+	// Retry only after explicit rollback, within the original request budget.
+	// При подготовке рабочей папки исполнитель ненадолго занимает сессию.
+	// Повтор возможен только после явного отката в пределах общего срока запроса.
+	delays := [...]time.Duration{80 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		message, err := repository.sendWorkMessageAttempt(ctx, principal, mutation, input)
+		if !errors.Is(err, errWorkMessageSessionBusy) {
+			return message, err
+		}
+		if attempt >= len(delays) {
+			return empty, errs.ErrUnavailable
+		}
+		select {
+		case <-ctx.Done():
+			return empty, errs.ErrUnavailable
+		case <-time.After(delays[attempt]):
+		}
+	}
+}
+
+// sendWorkMessageAttempt resolves permissions, session state and the original idempotency key in a fresh transaction.
+// sendWorkMessageAttempt заново проверяет права, состояние сессии и исходный ключ идемпотентности в отдельной транзакции.
+func (repository *Repository) sendWorkMessageAttempt(ctx context.Context, principal value.Principal, mutation value.Mutation, input platformrepo.WorkMessageInput) (entity.WorkMessage, error) {
+	var empty entity.WorkMessage
 	current, tx, err := repository.beginScopedTransaction(ctx, principal, pgx.TxOptions{})
 	if err != nil {
 		return empty, err
@@ -103,6 +128,9 @@ func (repository *Repository) SendWorkMessage(ctx context.Context, principal val
 		return empty, err
 	}
 	if err := recheckWorkMessageSnapshotAdmission(ctx, tx, current, input.Mode, recipients); err != nil {
+		if errors.Is(err, errWorkMessageSessionBusy) && tx.Rollback(ctx) != nil {
+			return empty, errs.ErrUnavailable
+		}
 		return empty, err
 	}
 	if !slices.ContainsFunc(recipients, func(recipient workMessageAdmission) bool { return recipient.state != "FAILED" }) {

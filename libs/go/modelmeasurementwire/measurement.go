@@ -13,7 +13,7 @@ func ToProto(value *runtimecontract.ModelMeasurement) *controlplanev1.ModelMeasu
 	if value == nil {
 		return nil
 	}
-	result := &controlplanev1.ModelMeasurement{Ref: value.Ref, Source: value.Source, Phase: value.Phase, Outcome: value.Outcome, Completeness: value.Completeness}
+	result := &controlplanev1.ModelMeasurement{Ref: value.Ref, Source: value.Source, Phase: value.Phase, Outcome: value.Outcome, Failure: value.Failure, Completeness: value.Completeness}
 	if value.DurationMS != nil {
 		result.DurationMs = new(*value.DurationMS)
 	}
@@ -32,7 +32,7 @@ func FromProto(value *controlplanev1.ModelMeasurement) *runtimecontract.ModelMea
 	if value == nil {
 		return nil
 	}
-	result := &runtimecontract.ModelMeasurement{Ref: value.Ref, Source: value.Source, Phase: value.Phase, Outcome: value.Outcome, Completeness: value.Completeness}
+	result := &runtimecontract.ModelMeasurement{Ref: value.Ref, Source: value.Source, Phase: value.Phase, Outcome: value.Outcome, Failure: value.Failure, Completeness: value.Completeness}
 	if value.DurationMs != nil {
 		result.DurationMS = new(*value.DurationMs)
 	}

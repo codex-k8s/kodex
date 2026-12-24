@@ -18,7 +18,7 @@ import (
 const (
 	// egressProxyHost fixes the only supported transport proxy; connection configuration cannot select another route.
 	// RU: egressProxyHost фиксирует единственный поддерживаемый proxy; настройки подключения не выбирают иной маршрут.
-	egressProxyHost = "egress-gateway.kodex-system.svc.cluster.local:8080"
+	egressProxyHost = "egress-gateway-openapi.kodex-system.svc.cluster.local:8088"
 	// maximumResponseBytes bounds buffered SDK response bodies, including responses without Content-Length.
 	// RU: maximumResponseBytes ограничивает буферизуемые ответы SDK, включая ответы без Content-Length.
 	maximumResponseBytes = 4 << 20

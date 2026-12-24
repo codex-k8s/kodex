@@ -277,6 +277,33 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
                 tk.Tk, 'mainloop', lambda root: loop(root, children, ttk, filedialog, messagebox)):
             desktop.main()
 
+    def test_local_deployment_editor_validates_before_comparison(self):
+        import time
+        import tkinter as tk
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            root.update()
+            launch = next(item for item in children(root) if isinstance(item, ttk.Button)
+                          and item.cget("text") == "Профиль развёртывания…")
+            launch.invoke()
+            window = next(item for item in root.winfo_children() if isinstance(item, tk.Toplevel))
+            window.withdraw()
+            controls = {item.cget('text'): item for item in children(window) if isinstance(item, ttk.Button)}
+            save = controls["Сохранить комплект…"]
+            self.assertIn("disabled", save.state())
+            check = controls["Проверить профиль"]
+            check.invoke()
+            deadline = time.monotonic() + 3
+            while "disabled" in check.state() and time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.01)
+            outputs = [item.get("1.0", "end") for item in children(window) if isinstance(item, tk.Text)]
+            self.assertTrue(any("SHA-256 профиля" in text for text in outputs))
+            self.assertIn("disabled", save.state())
+            window.destroy()
+
+        self.run_hidden(loop)
+
     def test_hidden_upgrade_requires_fresh_plan_and_default_cancel(self):
         import time
         from tkinter import simpledialog
@@ -445,10 +472,10 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             with patch.object(messagebox, "showinfo") as popup:
                 click(steps)
                 message = popup.call_args.kwargs["detail"]
-                self.assertIn("Число промежуточных выпусков — 12", popup.call_args.args[1])
+                self.assertIn("Число промежуточных выпусков — 13", popup.call_args.args[1])
                 self.assertIn("Не включайте обслуживание", popup.call_args.args[1])
-                for text in ("20261214000100", "20261223000100", "Переходов по каталогу · 13",
-                             "125 → 127", "127 → 128", "128 → 129", "Пробное восстановление"):
+                for text in ("20261214000100", "20261224000200", "Переходов по каталогу · 14",
+                             "125 → 127", "127 → 128", "128 → 129", "129 → 130", "Пробное восстановление"):
                     self.assertIn(text, message)
             for row in (5, 6, 7):
                 self.assertIn("readonly", entries[row].state())

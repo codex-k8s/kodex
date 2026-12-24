@@ -124,10 +124,29 @@ func (repository *Repository) startProviderVerification(ctx context.Context, tx 
 	if err != nil {
 		return err
 	}
+	digests := make([]string, 0)
+	if probeModelID != "" {
+		for _, profile := range repository.modelProviderCatalog.Providers {
+			if profile.ModelProbeLimitField() == "" {
+				continue
+			}
+			if _, found := profile.Model(probeModelID); !found {
+				continue
+			}
+			digest, err := profile.Digest()
+			if err != nil {
+				return errs.ErrUnavailable
+			}
+			digests = append(digests, digest)
+		}
+		if len(digests) == 0 {
+			return errs.ErrConflict
+		}
+	}
 	var id string
 	err = tx.QueryRow(ctx, queryProviderVerificationStart, pgx.StrictNamedArgs{
 		"provider_definitions": repository.modelProviderDefinitionKeys(), "verification_ref": ref, "organization_id": current.organizationID, "account_id": accountID, "actor_id": current.actorID,
-		"probe_model_id": probeModelID,
+		"probe_model_id": probeModelID, "probe_digests": digests,
 	}).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errs.ErrConflict

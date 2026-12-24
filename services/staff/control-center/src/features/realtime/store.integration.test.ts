@@ -1011,8 +1011,16 @@ describe("browser-session realtime multiplexer", () => {
     expect(socket.closeReason).toBe("SESSION_HEARTBEAT_TIMEOUT");
     expect(store.platformState.state).toBe("offline");
     expect(store.state.run_realtime01?.state).toBe("offline");
+    // Повтор с курсором тоже может потребовать чтения полных каталогов.
+    const request = vi.fn(
+      (_name: string, _options: LockOptions, start: () => Promise<void>) =>
+        start(),
+    );
+    vi.stubGlobal("navigator", { onLine: true, locks: { request } });
     runScheduled(1_000);
     await flushProcessing();
+    expect(request).toHaveBeenCalledTimes(1);
+    runScheduled(1500);
     const next = socketAt(1);
     next.open();
     expect(resumeRequest(next)).toMatchObject({

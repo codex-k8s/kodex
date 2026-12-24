@@ -14,7 +14,7 @@ func TestInspectionCommandsRequireExactReleaseAndOwnerLocators(t *testing.T) {
 	t.Setenv("BACKUP_CONTROLLER_RESTORE_ID", "qa-restore-test")
 	t.Setenv("BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID", "qa-approval-test")
 	t.Setenv("BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256", "sha256:"+strings.Repeat("b", 64))
-	for _, command := range []string{"list-verified", "inspect-backup", "inspect-restore-drill", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"} {
+	for _, command := range []string{"list-verified", "inspect-candidate", "inspect-backup", "inspect-restore-drill", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"} {
 		configuration, err := loadConfig(command)
 		if err != nil {
 			t.Fatalf("registered command rejected: %s: %v", command, err)
@@ -43,5 +43,30 @@ func TestInspectionCommandsRequireExactReleaseAndOwnerLocators(t *testing.T) {
 		if invalid.validate("inspect-restore-drill") == nil {
 			t.Fatal("missing or unsafe owner locator accepted")
 		}
+	}
+}
+
+// TestReviewedVerificationCommand rejects missing or misplaced pins instead of silently running a different action.
+// TestReviewedVerificationCommand отклоняет потерянный отпечаток и подмену команды до первого обращения к S3.
+func TestReviewedVerificationCommand(t *testing.T) {
+	t.Setenv("DEPLOYMENT_ENVIRONMENT", "staging")
+	t.Setenv("BACKUP_CONTROLLER_RELEASE_REVISION", "sha256:"+strings.Repeat("a", 64))
+	t.Setenv("BACKUP_CONTROLLER_BACKUP_ID", "20261025T000000Z-0123456789abcdef")
+	for _, pin := range []string{"", "wrong"} {
+		t.Setenv("BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256", pin)
+		if _, err := loadConfig("verify-reviewed"); err == nil {
+			t.Fatal("missing or malformed digest accepted")
+		}
+	}
+	t.Setenv("BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256", "sha256:"+strings.Repeat("b", 64))
+	if _, err := loadConfig("verify-reviewed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig("verify"); err == nil {
+		t.Fatal("unbound verification with a pinned digest accepted")
+	}
+	t.Setenv("BACKUP_CONTROLLER_BACKUP_ID", "")
+	if _, err := loadConfig("verify-reviewed"); err == nil {
+		t.Fatal("no locator")
 	}
 }

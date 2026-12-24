@@ -126,7 +126,7 @@ assert not any(o['kind'] in ['Role', 'ClusterRole', 'RoleBinding', 'ClusterRoleB
 print('Email bridge staging render passed')
 PY
 
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   kubectl kustomize "$root/deploy/k8s/profiles/$profile" > "$temporary/$profile.yaml"
 done
 python3 - "$temporary" "$root/tools/release/images.json" <<'PY'
@@ -137,7 +137,7 @@ for component, target in [('email-bridge', 'runtime'), ('email-bridge-migration'
     entries = [x for x in images if x['component'] == component]
     assert len(entries) == 1 and entries[0]['target'] == target
     assert entries[0]['dockerfile'] == 'services/internal/email-bridge/Dockerfile'
-for profile in ['web-only', 'web-with-mattermost']:
+for profile in ['web-only']:
     objects = list(yaml.safe_load_all((base / (profile + '.yaml')).read_text()))
     def get(kind, name):
         result = [o for o in objects if o and o['kind'] == kind and o['metadata']['name'] == name]
@@ -187,7 +187,7 @@ for profile in ['web-only', 'web-with-mattermost']:
                 role_image_input=dict(repository='kodex/role-image-inputs', manifest_digest=digest, payload_sha256='b' * 64, source_sha256='c' * 64, pull_ref=prefix + 'role-image-inputs@' + digest))
     (base / (profile + '.lock.json')).write_text(json.dumps(lock))
 PY
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   lock="$temporary/$profile.lock.json"
   "$root/tools/release/validate-release-lock.sh" --lock "$lock" --source-sha aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
     --sha256 "$(sha256sum "$lock" | awk '{print $1}')" --profile "$profile"

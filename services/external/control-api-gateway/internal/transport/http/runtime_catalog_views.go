@@ -190,7 +190,10 @@ func validateRuntimeCatalogMessage(message protoreflect.Message, depth int) erro
 		if item.StageTiming != nil && !validRunStageTiming(item) {
 			return invalidRuntimeCatalogView("run_stage_timing")
 		}
-		if item.ModelMeasurement != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS || item.Message != nil || item.ToolCall != nil) {
+		if status := item.ModelRequestStatus; status != nil && (item.ModelMeasurement != nil || status.Started == nil || !runtimecontract.ValidModelRequestStatus(status.Phase, status.Outcome, status.Failure)) {
+			return invalidRuntimeCatalogView("model_request_status")
+		}
+		if (item.ModelMeasurement != nil || item.ModelRequestStatus != nil) && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_PROGRESS || item.Message != nil || item.ToolCall != nil) {
 			return invalidRuntimeCatalogView("model_measurement_execution")
 		}
 		if item.ModelCostEstimate != nil && (item.Execution == nil || item.Type != cp.RunEventType_RUN_EVENT_TYPE_TURN_COMPLETED || item.Message != nil || item.ToolCall != nil || item.ModelMeasurement != nil || !validModelCostEstimate(item.ModelCostEstimate)) {
@@ -322,7 +325,7 @@ func validRunStageTiming(event *cp.RunEvent) bool {
 	if execution == nil || node == nil || execution.NodeRef == "" || execution.NodeRef != event.NodeRef || node.Ref != event.NodeRef ||
 		node.Type != cp.RunNodeType_RUN_NODE_TYPE_AGENT_EXECUTION || node.State != event.NodeState ||
 		execution.RunRef != node.RunRef || execution.TurnRef != node.TurnRef || execution.Attempt != node.Attempt ||
-		event.Message != nil || event.ToolCall != nil || event.ModelMeasurement != nil || event.ModelCostEstimate != nil ||
+		event.Message != nil || event.ToolCall != nil || event.ModelMeasurement != nil || event.ModelRequestStatus != nil || event.ModelCostEstimate != nil ||
 		event.IntegrationInvocationRef != nil || (timing.DeadlineAt == nil) == (timing.PausedSeconds == nil) {
 		return false
 	}

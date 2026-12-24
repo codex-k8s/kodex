@@ -141,7 +141,7 @@ artifact пригодным для `RuntimeRevision`. Marker/PVC задают п
 state. Pull/admin/signing/promotion credentials
 builder не выдаются.
 
-`stt-tts-service` входит в `web-only`, `web-with-mattermost` и release image set
+`stt-tts-service` входит в `web-only` и release image set
 и обслуживает короткий синхронный STT path. Actor,
 organization и optional project приходят из проверенного authorization context; immutable
 model/limits/provider generation принадлежат projection `control-plane`, а

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { computed } from "vue";
 
@@ -19,8 +20,6 @@ const props = defineProps<{
   hideEffectMarker?: boolean;
   preview?: boolean;
 }>();
-const opaqueRefPattern =
-  /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 
 function safeText(value: string): string {
   if (props.literal) return value;

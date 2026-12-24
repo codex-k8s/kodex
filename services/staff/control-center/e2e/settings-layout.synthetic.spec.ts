@@ -85,8 +85,8 @@ for (const [width, height, available] of sizes) {
     expect(label !== "none" && label !== "normal").toBe(available < 1120);
     const profile = page.locator(".profile-panel__form input:not([type=file])");
     const firstField = await profile.first().boundingBox();
-    const lastField = await profile.last().boundingBox();
-    expect(firstField && lastField && firstField.y < lastField.y).toBe(
+    const purposeField = await profile.nth(1).boundingBox();
+    expect(firstField && purposeField && firstField.y < purposeField.y).toBe(
       available < 620,
     );
     for (const selector of [

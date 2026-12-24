@@ -189,7 +189,7 @@ describe("bounded synthetic mobile journey", () => {
     ])
       expect(source).toContain(`await ${name}(`);
   });
-  it("сохраняет settled workflow unmount и текущий allSources read без ослабления selection/OCC", () => {
+  it("сохраняет порядок ухода из процесса, фильтры вкладки файлов и проверку версии", () => {
     const workflow = readFileSync(
       new URL("./fixtures/workflow.ts", import.meta.url),
       "utf8",
@@ -206,7 +206,7 @@ describe("bounded synthetic mobile journey", () => {
       new URL("./fixtures/file-selection.ts", import.meta.url),
       "utf8",
     );
-    expect(files).toContain('expect(query.getAll("sourceKinds")).toEqual([])');
+    expect(files).toContain('expect(query.get("sourceKind")).toBeNull()');
     expect(files).toContain('expect(query.get("query") ?? "").toBe("")');
     expect(files).toContain(
       'expect(query.get("lifecycleState")).toBe("ACTIVE")',
@@ -217,7 +217,7 @@ describe("bounded synthetic mobile journey", () => {
     expect(files).toContain("expect(agentReadCalls).toBe(0)");
     expect(files).toContain("expect(bindingCursorCalls).toBe(1)");
   });
-  it("allSources HTTP mirror сохраняет own items и action eligibility", async () => {
+  it("вкладка вложений принимает только свои источники и сохраняет права на действия", async () => {
     const stop = new Error("Synthetic navigation boundary");
     const handlers = new Map<string, (route: Route) => Promise<void>>();
     const page = {
@@ -239,10 +239,25 @@ describe("bounded synthetic mobile journey", () => {
           nextPageToken: string;
         }
       | undefined;
+    const requestUrl =
+      "https://kodex.test/api/v1/projects/project_owned/artifacts?pageSize=8&lifecycleState=ACTIVE";
+    for (const unexpected of [
+      "",
+      "&sourceKinds=AGENT_RESULT",
+      "&sourceKinds=CONTROL_CENTER",
+    ]) {
+      await expect(
+        read({
+          request: () => ({ url: () => requestUrl + unexpected }),
+          fulfill: async () => {},
+        } as unknown as Route),
+      ).rejects.toThrow(/expected/i);
+    }
     await read({
       request: () => ({
         url: () =>
-          "https://kodex.test/api/v1/projects/project_owned/artifacts?pageSize=8&lifecycleState=ACTIVE",
+          requestUrl +
+          "&sourceKinds=CONTROL_CENTER&sourceKinds=INTERACTION_ATTACHMENT",
       }),
       fulfill: ({ json }: { json: typeof result }) => {
         result = json;

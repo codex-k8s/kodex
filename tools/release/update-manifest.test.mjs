@@ -147,7 +147,7 @@ test("оценка версии различает downgrade, прежнюю у�
   assert.equal(assessUpdate(candidate, installed), "SAME_SCHEMA_CANDIDATE");
   assert.equal(assessUpdate(candidate, { ...installed, tag: "v1.7.0" }), "NO_NEWER_RELEASE");
   assert.equal(assessUpdate(candidate, { ...installed, tag: undefined }), "INSTALLED_VERSION_UNKNOWN");
-  assert.equal(assessUpdate(candidate, { ...installed, profile: "web-with-mattermost" }), "PROFILE_MISMATCH");
+  assert.equal(assessUpdate(candidate, { ...installed, profile: "web-with-mattermost" }), "SAME_SCHEMA_CANDIDATE");
   assert.equal(assessUpdate(candidate, { ...installed, schemaHeads: { ...schemaHeads, "control-plane": 20261202000100 } }), "SCHEMA_CHANGE_REQUIRES_PLAN");
 });
 
@@ -252,6 +252,12 @@ function stageFixture(t, channel, candidateTag, input, behavior = "", explicit =
         ...useDefaultTrust ? {} : { "public-key": keyPath, "signer-sha256": input.expectedKeySHA256 }, ...changes })
         .flatMap(([name, value]) => ["--" + name, value]),
     ], { env: { ...process.env, PATH: directory + ":" + process.env.PATH }, encoding: "utf8", timeout: 10000 }),
+    scheduled: (command, selectedChannel = channel) => spawnSync(process.execPath, [
+      "--import", preload, cli, command,
+      "--channel", selectedChannel, "--installed", installedPath, "--state-dir", state,
+      "--signer-sha256", input.expectedKeySHA256,
+      ...(command === "record" ? ["--public-key", keyPath] : []),
+    ], { env: { ...process.env, PATH: directory + ":" + process.env.PATH }, encoding: "utf8", timeout: 10000 }),
     record: (now = Date.now, status = "SAME_SCHEMA_CANDIDATE") =>
       recordUpdateCheck(state, context, async () => ({ status, candidate }), now),
     run: (changes = {}) => spawnSync(process.execPath, [
@@ -274,7 +280,18 @@ test("оператор сохраняет точные проверенные а
   for (const [channel, candidateTag] of [["stable", "v1.7.0"], ["rc", tag]]) {
     const input = fixture(undefined, { tag: candidateTag });
     const scenario = stageFixture(t, channel, candidateTag, input);
-    const report = await scenario.record();
+    const recorded = scenario.scheduled("record");
+    assert.equal(recorded.status, 0, recorded.stderr);
+    const report = JSON.parse(recorded.stdout);
+    assert.equal(report.status, "SAME_SCHEMA_CANDIDATE");
+    assert.equal(report.candidate.tag, candidateTag);
+    assert.deepEqual(readdirSync(scenario.output), []);
+    const readback = scenario.scheduled("status");
+    assert.equal(readback.status, 0, readback.stderr);
+    assert.deepEqual(JSON.parse(readback.stdout), report);
+    const other = scenario.scheduled("status", channel === "stable" ? "rc" : "stable");
+    assert.equal(other.status, 0, other.stderr);
+    assert.equal(JSON.parse(other.stdout).status, "CONFIGURATION_CHANGED");
     const first = scenario.run();
     assert.equal(first.status, 0, first.stderr);
     const result = JSON.parse(first.stdout);
@@ -319,7 +336,7 @@ test("выбранный prealpha проходит stage из локальног
   const input = { ...fixture(undefined, { tag: name }), observedTag: name };
   const manifest = verifyUpdateManifest(input);
   assert.equal(assessUpdate(manifest, { ...installed, tag: null }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
-  assert.equal(assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), "PROFILE_MISMATCH");
+  assert.equal(assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
   const scenario = stageFixture(t, "rc", name, input, "", true);
   await scenario.record();
   const stagedProcess = scenario.run({ bundle: scenario.directory });

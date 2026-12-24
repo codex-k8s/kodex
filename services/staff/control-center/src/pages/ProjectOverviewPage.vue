@@ -112,6 +112,14 @@ async function saveProjectSettings(): Promise<void> {
 }
 
 const overviewReady = computed(() => Boolean(snapshot("PROJECT")));
+const projectUnavailable = computed(
+  () =>
+    !project.value &&
+    (overviewReady.value ||
+      (!refreshing.value &&
+        realtime.platformState.state === "offline" &&
+        !!realtime.platformState.problemCode)),
+);
 const runsReady = computed(() => Boolean(snapshot("RUN")));
 const agentsReady = computed(() => Boolean(snapshot("AGENT")));
 const schedulesReady = computed(() => Boolean(snapshot("SCHEDULE")));
@@ -227,7 +235,23 @@ function refresh(): void {
         </RouterLink>
       </template>
 
-      <div class="project-workboard">
+      <section
+        v-if="projectUnavailable"
+        class="project-unavailable"
+        role="alert"
+      >
+        <p>
+          {{ $t(overviewReady ? "errors.NOT_FOUND" : "project.unavailable") }}
+        </p>
+        <RouterLink class="button" to="/projects">{{
+          $t("nav.projects")
+        }}</RouterLink>
+        <button v-if="!overviewReady" class="button" @click="refresh">
+          {{ $t("common.retry") }}
+        </button>
+      </section>
+      <p v-else-if="!project" role="status">{{ $t("common.loading") }}</p>
+      <div v-else class="project-workboard">
         <div class="project-workboard__main">
           <WorkboardSection
             :title="$t('workboard.attention')"
@@ -386,6 +410,15 @@ function refresh(): void {
 </template>
 
 <style scoped>
+.project-unavailable {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.project-unavailable p {
+  flex-basis: 100%;
+}
 .project-workboard-page {
   container: project-workboard / inline-size;
 }

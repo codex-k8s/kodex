@@ -14,6 +14,7 @@ export const providerRouteRegistrationAuthorityTransition = 'PROVIDER_ROUTE_REGI
 export const searchServicesAuthorityTransition = 'SEARCH_SERVICES_125_126';
 export const searchAndRouteAuthorityTransition = 'SEARCH_AND_ROUTE_DECISIONS_125_127';
 export const routeDecisionAuthorityTransition = 'PROVIDER_ROUTE_DECISION_126_127';
+export const sharingAuthorityTransition = 'CHAT_SHARING_129_130';
 export const availabilityAuthorityTransition = 'INSTALLATION_AVAILABILITY_128_129';
 export const backupAuthorityTransition = 'INSTALLATION_BACKUP_127_128';
 export const routeBackupAuthorityTransition = 'ROUTES_AND_BACKUP_126_128';
@@ -45,9 +46,11 @@ const catalogSources = {
   126: {sha256:'1399c11ce1b07bbefcdf0942807792d276b51a0542cd785f199d551dcc001520'},
   127: {sha256:'cdb16845d3da14d4f3535ff76d258554cad399ad760641089fb704b86ceecc15'},
   128: {sha256:'45884aacb8c020ae6555738077c11222dcceeea0fd033b7bb3b02541ec24be02'},
-  129: {sha256:'a7677b38aaca37e3b90e9fbf00c58140c8ec36b7088098b63d09980fe208e7f3', path:catalogPath},
+  129: {sha256:'a7677b38aaca37e3b90e9fbf00c58140c8ec36b7088098b63d09980fe208e7f3'},
+  130: {sha256:'c88725cc506ae4ee285eee041130faf3c0fb6c79bb5716eccccb0774a1225d59', path:catalogPath},
 };
 const transitions = {
+  [sharingAuthorityTransition]: {predecessor:129, desired:130},
   [availabilityAuthorityTransition]: {predecessor:128, desired:129},
   [backupAuthorityTransition]: {predecessor:127, desired:128},
   [routeBackupAuthorityTransition]: {predecessor:126, desired:128},
@@ -94,6 +97,8 @@ export function workChatPolicySource(role, profile = workChatAuthorityTransition
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeInspectionAuthorityTransition).raw,121,runtimeInspectionOperations);
   }else if(revision===123){
     raw=stripPolicyOperations(workChatPolicySource('desired',runtimeWebReadAuthorityTransition).raw,123,new Set([runtimeWebReadOperation]));
+  }else if(revision===129){
+    raw=stripPolicyOperations(workChatPolicySource('desired',sharingAuthorityTransition).raw,129,new Set(['platform.query.shared-chats.list', 'platform.query.shared-chat.read', 'platform.query.chat-share.get', 'platform.command.chat-share.replace']));
   }else if(revision===128){
     raw=stripPolicyOperations(workChatPolicySource('desired',availabilityAuthorityTransition).raw,128,new Set(['platform.command.maintenance.availability']));
   }else if(revision===127){

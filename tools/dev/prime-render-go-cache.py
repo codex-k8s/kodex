@@ -10,7 +10,7 @@ from go_cache import Failure, MODULES, Process, prime, require, source_state, ex
 
 
 def main():
-    require(len(sys.argv) == 4 and sys.argv[3] in ("web-only", "web-with-mattermost"), "RENDER_ARGUMENTS_INVALID")
+    require(len(sys.argv) == 4 and sys.argv[3] == "web-only", "RENDER_ARGUMENTS_INVALID")
     process = Process(1800)
     def interrupted(_signum, _frame):
         raise Failure("INTERRUPTED")

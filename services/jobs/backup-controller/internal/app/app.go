@@ -102,7 +102,7 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
-	if command == "list-verified" || command == "inspect-backup" || command == "inspect-restore-drill" || command == "preflight-restore" || command == "inspect-restore-targets" || command == "inspect-restore-cleanup" || command == "cleanup-restore-drill" {
+	if command == "list-verified" || command == "inspect-candidate" || command == "inspect-backup" || command == "inspect-restore-drill" || command == "preflight-restore" || command == "inspect-restore-targets" || command == "inspect-restore-cleanup" || command == "cleanup-restore-drill" {
 		read, cancel := context.WithTimeout(ctx, config.StartupTimeout)
 		defer cancel()
 		var result any
@@ -115,6 +115,8 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 				Complete  bool     `json:"complete"`
 				BackupIDs []string `json:"backupIds"`
 			}{Complete: true, BackupIDs: ids}
+		case "inspect-candidate":
+			result, err = controller.InspectCandidate(read, config.BackupID)
 		case "inspect-backup":
 			result, err = controller.InspectBackup(read, config.BackupID)
 		case "inspect-restore-drill":
@@ -174,6 +176,8 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 			return err
 		}
 		return controller.Retain(operation, runner.Policy{MinimumAge: config.RetentionMinimumAge, Keep: config.RetentionKeep})
+	case "verify-reviewed":
+		return controller.VerifyReviewed(operation, config.BackupID, config.ReviewedManifestSHA256)
 	case "verify":
 		return controller.Verify(operation, config.BackupID)
 	case "retain":

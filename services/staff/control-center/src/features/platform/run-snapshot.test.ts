@@ -737,3 +737,69 @@ describe("полный owner run snapshot", () => {
       expect(Object.keys(store.runs)).toEqual([]);
     });
 });
+
+it("сохраняет историю независимого повтора только при подтверждённой цепочке передачи", () => {
+  setActivePinia(createPinia());
+  const { graph, runs } = fixture(),
+    root = requiredFixture(runs[0]),
+    prior = requiredFixture(runs[1]);
+  prior.source = "AGENT_DELEGATION";
+  prior.state = "FAILED";
+  prior.target.ref = "agt_child001";
+  const fresh = structuredClone(prior);
+  fresh.ref = "run_child002";
+  fresh.attempt = 2;
+  fresh.retryOfRunRef = prior.ref;
+  fresh.state = "RUNNING";
+  fresh.sessionRef = "ses_child002";
+  requiredFixture(fresh.sessionReadiness).sessionRef = fresh.sessionRef;
+  runs.push(fresh);
+  const x = requiredFixture(graph.nodes[0]);
+  x.agentRef = prior.target.ref;
+  const a = {
+      ...x,
+      ref: "nod_first001",
+      runRef: root.ref,
+      agentRef: root.target.ref,
+    },
+    b = { ...a, ref: "nod_second01", attempt: 2 };
+  const y = {
+    ...x,
+    ref: "nod_child002",
+    runRef: fresh.ref,
+    parentNodeRef: b.ref,
+  };
+  x.state = "FAILED";
+  x.parentNodeRef = a.ref;
+  graph.nodes.push(a, b, y);
+  const link = (
+    type: RunGraph["edges"][number]["type"],
+    sourceNodeRef: string,
+    targetNodeRef: string,
+  ) => {
+    graph.edges.push({
+      ref: "edg_" + sourceNodeRef + targetNodeRef,
+      type,
+      runRef: root.ref,
+      sourceNodeRef,
+      targetNodeRef,
+      label: "",
+    });
+  };
+  link("DELEGATED_TO", a.ref, x.ref);
+  link("CALLBACK_TO", x.ref, a.ref);
+  link("CONTINUES", a.ref, b.ref);
+  link("DELEGATED_TO", b.ref, y.ref);
+  link("RETRY_OF", x.ref, y.ref);
+  const store = usePlatformStore();
+  store.applyRunReadinessSnapshot(graph, runs);
+  expect(store.hasRunReadinessSnapshot(root.ref, graph.sequence)).toBe(true);
+  for (const edge of graph.edges) {
+    expect(() =>
+      store.applyRunReadinessSnapshot(
+        { ...graph, edges: graph.edges.filter((item) => item !== edge) },
+        runs,
+      ),
+    ).toThrow();
+  }
+});

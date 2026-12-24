@@ -1414,6 +1414,48 @@ func (e ChatPinKind) Valid() bool {
 	}
 }
 
+// Defines values for ChatShareAudience.
+const (
+	ChatShareAudienceMEMBERS ChatShareAudience = "MEMBERS"
+	ChatShareAudiencePRIVATE ChatShareAudience = "PRIVATE"
+	ChatShareAudiencePROJECT ChatShareAudience = "PROJECT"
+)
+
+// Valid indicates whether the value is a known member of the ChatShareAudience enum.
+func (e ChatShareAudience) Valid() bool {
+	switch e {
+	case ChatShareAudienceMEMBERS:
+		return true
+	case ChatShareAudiencePRIVATE:
+		return true
+	case ChatShareAudiencePROJECT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChatShareInputAudience.
+const (
+	ChatShareInputAudienceMEMBERS ChatShareInputAudience = "MEMBERS"
+	ChatShareInputAudiencePRIVATE ChatShareInputAudience = "PRIVATE"
+	ChatShareInputAudiencePROJECT ChatShareInputAudience = "PROJECT"
+)
+
+// Valid indicates whether the value is a known member of the ChatShareInputAudience enum.
+func (e ChatShareInputAudience) Valid() bool {
+	switch e {
+	case ChatShareInputAudienceMEMBERS:
+		return true
+	case ChatShareInputAudiencePRIVATE:
+		return true
+	case ChatShareInputAudiencePROJECT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConfigOverlayDiagnosticCode.
 const (
 	CONFIGOVERLAYEFFORTUNSUPPORTED ConfigOverlayDiagnosticCode = "CONFIG_OVERLAY_EFFORT_UNSUPPORTED"
@@ -6652,6 +6694,48 @@ func (e ModelMeasurementCompleteness) Valid() bool {
 	}
 }
 
+// Defines values for ModelMeasurementFailure.
+const (
+	ModelMeasurementFailureAUTH          ModelMeasurementFailure = "AUTH"
+	ModelMeasurementFailurePROVIDERERROR ModelMeasurementFailure = "PROVIDER_ERROR"
+	ModelMeasurementFailureRATELIMIT     ModelMeasurementFailure = "RATE_LIMIT"
+	ModelMeasurementFailureREQUEST       ModelMeasurementFailure = "REQUEST"
+	ModelMeasurementFailureSERVER        ModelMeasurementFailure = "SERVER"
+	ModelMeasurementFailureSTREAMCLOSED  ModelMeasurementFailure = "STREAM_CLOSED"
+	ModelMeasurementFailureSTREAMINVALID ModelMeasurementFailure = "STREAM_INVALID"
+	ModelMeasurementFailureTIMEOUT       ModelMeasurementFailure = "TIMEOUT"
+	ModelMeasurementFailureTRANSPORT     ModelMeasurementFailure = "TRANSPORT"
+	ModelMeasurementFailureUNKNOWN       ModelMeasurementFailure = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the ModelMeasurementFailure enum.
+func (e ModelMeasurementFailure) Valid() bool {
+	switch e {
+	case ModelMeasurementFailureAUTH:
+		return true
+	case ModelMeasurementFailurePROVIDERERROR:
+		return true
+	case ModelMeasurementFailureRATELIMIT:
+		return true
+	case ModelMeasurementFailureREQUEST:
+		return true
+	case ModelMeasurementFailureSERVER:
+		return true
+	case ModelMeasurementFailureSTREAMCLOSED:
+		return true
+	case ModelMeasurementFailureSTREAMINVALID:
+		return true
+	case ModelMeasurementFailureTIMEOUT:
+		return true
+	case ModelMeasurementFailureTRANSPORT:
+		return true
+	case ModelMeasurementFailureUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelMeasurementOutcome.
 const (
 	ModelMeasurementOutcomeCANCELLED ModelMeasurementOutcome = "CANCELLED"
@@ -8175,12 +8259,17 @@ func (e ProviderAccountUsageContextPurpose) Valid() bool {
 
 // Defines values for ProviderAccountVerificationSafeReason.
 const (
-	CREDENTIALREACHABILITYVERIFIED ProviderAccountVerificationSafeReason = "CREDENTIAL_REACHABILITY_VERIFIED"
-	CREDENTIALVERIFICATIONFAILED   ProviderAccountVerificationSafeReason = "CREDENTIAL_VERIFICATION_FAILED"
-	MODELPROBEFAILED               ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
-	MODELPROBEVERIFIED             ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
-	VERIFICATIONPENDING            ProviderAccountVerificationSafeReason = "VERIFICATION_PENDING"
-	VERIFICATIONSOURCECHANGED      ProviderAccountVerificationSafeReason = "VERIFICATION_SOURCE_CHANGED"
+	CREDENTIALREACHABILITYVERIFIED  ProviderAccountVerificationSafeReason = "CREDENTIAL_REACHABILITY_VERIFIED"
+	CREDENTIALVERIFICATIONFAILED    ProviderAccountVerificationSafeReason = "CREDENTIAL_VERIFICATION_FAILED"
+	MODELPROBEAUTHORIZATIONREJECTED ProviderAccountVerificationSafeReason = "MODEL_PROBE_AUTHORIZATION_REJECTED"
+	MODELPROBEBUDGET                ProviderAccountVerificationSafeReason = "MODEL_PROBE_BUDGET"
+	MODELPROBEFAILED                ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
+	MODELPROBEINVALIDREPLY          ProviderAccountVerificationSafeReason = "MODEL_PROBE_INVALID_REPLY"
+	MODELPROBETIMEOUT               ProviderAccountVerificationSafeReason = "MODEL_PROBE_TIMEOUT"
+	MODELPROBEUNAVAILABLE           ProviderAccountVerificationSafeReason = "MODEL_PROBE_UNAVAILABLE"
+	MODELPROBEVERIFIED              ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
+	VERIFICATIONPENDING             ProviderAccountVerificationSafeReason = "VERIFICATION_PENDING"
+	VERIFICATIONSOURCECHANGED       ProviderAccountVerificationSafeReason = "VERIFICATION_SOURCE_CHANGED"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountVerificationSafeReason enum.
@@ -8190,7 +8279,17 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 		return true
 	case CREDENTIALVERIFICATIONFAILED:
 		return true
+	case MODELPROBEAUTHORIZATIONREJECTED:
+		return true
+	case MODELPROBEBUDGET:
+		return true
 	case MODELPROBEFAILED:
+		return true
+	case MODELPROBEINVALIDREPLY:
+		return true
+	case MODELPROBETIMEOUT:
+		return true
+	case MODELPROBEUNAVAILABLE:
 		return true
 	case MODELPROBEVERIFIED:
 		return true
@@ -10047,16 +10146,22 @@ func (e RunEventActorKind) Valid() bool {
 
 // Defines values for RunEventServiceCode.
 const (
-	ASSISTANTTURNCANCELLED RunEventServiceCode = "ASSISTANT_TURN_CANCELLED"
-	ROOTPROCESSCOMPLETED   RunEventServiceCode = "ROOT_PROCESS_COMPLETED"
-	RUNCANCELLED           RunEventServiceCode = "RUN_CANCELLED"
-	RUNNODECANCELLED       RunEventServiceCode = "RUN_NODE_CANCELLED"
+	ASSISTANTTURNCANCELLED    RunEventServiceCode = "ASSISTANT_TURN_CANCELLED"
+	CHILDAGENTFAILEDRETRYABLE RunEventServiceCode = "CHILD_AGENT_FAILED_RETRYABLE"
+	CHILDAGENTFAILEDREVIEW    RunEventServiceCode = "CHILD_AGENT_FAILED_REVIEW"
+	ROOTPROCESSCOMPLETED      RunEventServiceCode = "ROOT_PROCESS_COMPLETED"
+	RUNCANCELLED              RunEventServiceCode = "RUN_CANCELLED"
+	RUNNODECANCELLED          RunEventServiceCode = "RUN_NODE_CANCELLED"
 )
 
 // Valid indicates whether the value is a known member of the RunEventServiceCode enum.
 func (e RunEventServiceCode) Valid() bool {
 	switch e {
 	case ASSISTANTTURNCANCELLED:
+		return true
+	case CHILDAGENTFAILEDRETRYABLE:
+		return true
+	case CHILDAGENTFAILEDREVIEW:
 		return true
 	case ROOTPROCESSCOMPLETED:
 		return true
@@ -12163,6 +12268,27 @@ const (
 func (e SubmitProviderRouteRegistrationModelsImageInput) Valid() bool {
 	switch e {
 	case ProviderRouteImageInputEnabled:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubmitProviderRouteRegistrationProbeMode.
+const (
+	SubmitProviderRouteRegistrationProbeModeDISABLED            SubmitProviderRouteRegistrationProbeMode = "DISABLED"
+	SubmitProviderRouteRegistrationProbeModeMAXCOMPLETIONTOKENS SubmitProviderRouteRegistrationProbeMode = "MAX_COMPLETION_TOKENS"
+	SubmitProviderRouteRegistrationProbeModeMAXTOKENS           SubmitProviderRouteRegistrationProbeMode = "MAX_TOKENS"
+)
+
+// Valid indicates whether the value is a known member of the SubmitProviderRouteRegistrationProbeMode enum.
+func (e SubmitProviderRouteRegistrationProbeMode) Valid() bool {
+	switch e {
+	case SubmitProviderRouteRegistrationProbeModeDISABLED:
+		return true
+	case SubmitProviderRouteRegistrationProbeModeMAXCOMPLETIONTOKENS:
+		return true
+	case SubmitProviderRouteRegistrationProbeModeMAXTOKENS:
 		return true
 	default:
 		return false
@@ -14397,19 +14523,19 @@ func (e ListArtifactsParamsLifecycleState) Valid() bool {
 
 // Defines values for ListArtifactsParamsType.
 const (
-	ListArtifactsParamsTypeDOCUMENT ListArtifactsParamsType = "DOCUMENT"
-	ListArtifactsParamsTypeIMAGE    ListArtifactsParamsType = "IMAGE"
-	ListArtifactsParamsTypeTEXT     ListArtifactsParamsType = "TEXT"
+	DOCUMENT ListArtifactsParamsType = "DOCUMENT"
+	IMAGE    ListArtifactsParamsType = "IMAGE"
+	TEXT     ListArtifactsParamsType = "TEXT"
 )
 
 // Valid indicates whether the value is a known member of the ListArtifactsParamsType enum.
 func (e ListArtifactsParamsType) Valid() bool {
 	switch e {
-	case ListArtifactsParamsTypeDOCUMENT:
+	case DOCUMENT:
 		return true
-	case ListArtifactsParamsTypeIMAGE:
+	case IMAGE:
 		return true
-	case ListArtifactsParamsTypeTEXT:
+	case TEXT:
 		return true
 	default:
 		return false
@@ -14847,16 +14973,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
+	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	DELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case SearchVFSParamsLifecycleStateACTIVE:
+	case ACTIVE:
 		return true
-	case SearchVFSParamsLifecycleStateDELETED:
+	case DELETED:
 		return true
 	default:
 		return false
@@ -15778,6 +15904,12 @@ type Branding struct {
 	Version int64   `json:"version"`
 }
 
+// ChatAudienceMember defines model for ChatAudienceMember.
+type ChatAudienceMember struct {
+	Name string    `json:"name"`
+	Ref  OpaqueRef `json:"ref"`
+}
+
 // ChatPin defines model for ChatPin.
 type ChatPin struct {
 	Kind        ChatPinKind `json:"kind"`
@@ -15809,6 +15941,26 @@ type ChatPinPage struct {
 type ChatResourceIconInput struct {
 	ArtifactRef *OpaqueRef `json:"artifactRef,omitempty"`
 }
+
+// ChatShare defines model for ChatShare.
+type ChatShare struct {
+	Audience   ChatShareAudience    `json:"audience"`
+	Members    []ChatAudienceMember `json:"members"`
+	Recipients []OpaqueRef          `json:"recipients"`
+	Version    int64                `json:"version"`
+}
+
+// ChatShareAudience defines model for ChatShare.Audience.
+type ChatShareAudience string
+
+// ChatShareInput defines model for ChatShareInput.
+type ChatShareInput struct {
+	Audience   ChatShareInputAudience `json:"audience"`
+	Recipients []OpaqueRef            `json:"recipients"`
+}
+
+// ChatShareInputAudience defines model for ChatShareInput.Audience.
+type ChatShareInputAudience string
 
 // ConfigOverlayDiagnostic defines model for ConfigOverlayDiagnostic.
 type ConfigOverlayDiagnostic struct {
@@ -18894,6 +19046,7 @@ type ModelInputSnapshotStatus string
 type ModelMeasurement struct {
 	Completeness ModelMeasurementCompleteness `json:"completeness"`
 	DurationMs   *int64                       `json:"durationMs,omitempty"`
+	Failure      *ModelMeasurementFailure     `json:"failure,omitempty"`
 	Outcome      ModelMeasurementOutcome      `json:"outcome"`
 	Phase        ModelMeasurementPhase        `json:"phase"`
 	Ref          string                       `json:"ref"`
@@ -18905,6 +19058,9 @@ type ModelMeasurement struct {
 // ModelMeasurementCompleteness defines model for ModelMeasurementCompleteness.
 type ModelMeasurementCompleteness string
 
+// ModelMeasurementFailure defines model for ModelMeasurementFailure.
+type ModelMeasurementFailure string
+
 // ModelMeasurementOutcome defines model for ModelMeasurementOutcome.
 type ModelMeasurementOutcome string
 
@@ -18913,6 +19069,14 @@ type ModelMeasurementPhase string
 
 // ModelMeasurementSource defines model for ModelMeasurementSource.
 type ModelMeasurementSource string
+
+// ModelRequestStatus defines model for ModelRequestStatus.
+type ModelRequestStatus struct {
+	Failure *ModelMeasurementFailure `json:"failure,omitempty"`
+	Outcome ModelMeasurementOutcome  `json:"outcome"`
+	Phase   ModelMeasurementPhase    `json:"phase"`
+	Started bool                     `json:"started"`
+}
 
 // MyEmailMailbox defines model for MyEmailMailbox.
 type MyEmailMailbox struct {
@@ -20931,6 +21095,7 @@ type RunEvent struct {
 	MessageKind              *RunEventMessageKind `json:"messageKind,omitempty"`
 	ModelCostEstimate        *ModelCostEstimate   `json:"modelCostEstimate,omitempty"`
 	ModelMeasurement         *ModelMeasurement    `json:"modelMeasurement,omitempty"`
+	ModelRequestStatus       *ModelRequestStatus  `json:"modelRequestStatus,omitempty"`
 	Node                     *RunNode             `json:"node,omitempty"`
 	NodeRef                  *OpaqueRef           `json:"nodeRef,omitempty"`
 	NodeState                *RunEventNodeState   `json:"nodeState,omitempty"`
@@ -22317,6 +22482,38 @@ type SetSearchServiceRequest struct {
 // SetSearchServiceRequestService defines model for SetSearchServiceRequest.Service.
 type SetSearchServiceRequestService string
 
+// SharedChat defines model for SharedChat.
+type SharedChat struct {
+	Agent       string    `json:"agent"`
+	Author      string    `json:"author"`
+	ProjectName string    `json:"projectName"`
+	ProjectRef  OpaqueRef `json:"projectRef"`
+	SessionRef  OpaqueRef `json:"sessionRef"`
+	Title       string    `json:"title"`
+}
+
+// SharedChatHistory defines model for SharedChatHistory.
+type SharedChatHistory struct {
+	Chat       SharedChat          `json:"chat"`
+	Items      []SharedChatMessage `json:"items"`
+	NextCursor *string             `json:"nextCursor,omitempty"`
+}
+
+// SharedChatMessage defines model for SharedChatMessage.
+type SharedChatMessage struct {
+	Actor      string    `json:"actor"`
+	FromUser   bool      `json:"fromUser"`
+	OccurredAt time.Time `json:"occurredAt"`
+	Ref        OpaqueRef `json:"ref"`
+	Text       string    `json:"text"`
+}
+
+// SharedChatPage defines model for SharedChatPage.
+type SharedChatPage struct {
+	Items      []SharedChat `json:"items"`
+	NextCursor *string      `json:"nextCursor,omitempty"`
+}
+
 // ShippedIntegrationDefinitionCopySource defines model for ShippedIntegrationDefinitionCopySource.
 type ShippedIntegrationDefinitionCopySource struct {
 	DefinitionVersion string `json:"definitionVersion"`
@@ -22507,10 +22704,11 @@ type SubmitProviderRouteRegistration struct {
 		} `json:"reasoning_effort,omitempty"`
 		ThinkingBudgetTokens *int `json:"thinking_budget_tokens,omitempty"`
 	} `json:"models"`
-	ProviderId   string                                   `json:"provider_id"`
-	RouteKind    SubmitProviderRouteRegistrationRouteKind `json:"route_kind"`
-	RouteVersion *string                                  `json:"route_version,omitempty"`
-	Schema       SubmitProviderRouteRegistrationSchema    `json:"schema"`
+	ProbeMode    *SubmitProviderRouteRegistrationProbeMode `json:"probe_mode,omitempty"`
+	ProviderId   string                                    `json:"provider_id"`
+	RouteKind    SubmitProviderRouteRegistrationRouteKind  `json:"route_kind"`
+	RouteVersion *string                                   `json:"route_version,omitempty"`
+	Schema       SubmitProviderRouteRegistrationSchema     `json:"schema"`
 }
 
 // SubmitProviderRouteRegistrationApi defines model for SubmitProviderRouteRegistration.Api.
@@ -22518,6 +22716,9 @@ type SubmitProviderRouteRegistrationApi string
 
 // SubmitProviderRouteRegistrationModelsImageInput defines model for SubmitProviderRouteRegistration.Models.ImageInput.
 type SubmitProviderRouteRegistrationModelsImageInput bool
+
+// SubmitProviderRouteRegistrationProbeMode defines model for SubmitProviderRouteRegistration.ProbeMode.
+type SubmitProviderRouteRegistrationProbeMode string
 
 // SubmitProviderRouteRegistrationRouteKind defines model for SubmitProviderRouteRegistration.RouteKind.
 type SubmitProviderRouteRegistrationRouteKind string
@@ -24144,6 +24345,25 @@ type ReplaceChatPinsJSONBody struct {
 
 // ReplaceChatPinsParams defines parameters for ReplaceChatPins.
 type ReplaceChatPinsParams struct {
+	IfMatch        IfMatch        `json:"If-Match"`
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
+}
+
+// ListSharedChatsParams defines parameters for ListSharedChats.
+type ListSharedChatsParams struct {
+	Search     *string    `form:"search,omitempty" json:"search,omitempty"`
+	ProjectRef *OpaqueRef `form:"projectRef,omitempty" json:"projectRef,omitempty"`
+	Cursor     *string    `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ReadSharedChatParams defines parameters for ReadSharedChat.
+type ReadSharedChatParams struct {
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
+// ReplaceChatShareParams defines parameters for ReplaceChatShare.
+type ReplaceChatShareParams struct {
 	IfMatch        IfMatch        `json:"If-Match"`
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 	XCSRFToken     CsrfToken      `json:"X-CSRF-Token"`
@@ -26602,6 +26822,9 @@ type UpdateBrandingJSONRequestBody = UpdateBrandingRequest
 // ReplaceChatPinsJSONRequestBody defines body for ReplaceChatPins for application/json ContentType.
 type ReplaceChatPinsJSONRequestBody ReplaceChatPinsJSONBody
 
+// ReplaceChatShareJSONRequestBody defines body for ReplaceChatShare for application/json ContentType.
+type ReplaceChatShareJSONRequestBody = ChatShareInput
+
 // ReconcileEmailEffectJSONRequestBody defines body for ReconcileEmailEffect for application/json ContentType.
 type ReconcileEmailEffectJSONRequestBody = EmailReconciliationInput
 
@@ -28861,6 +29084,18 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/chat/pins)
 	ReplaceChatPins(w http.ResponseWriter, r *http.Request, params ReplaceChatPinsParams)
+
+	// (GET /api/v1/chat/shared)
+	ListSharedChats(w http.ResponseWriter, r *http.Request, params ListSharedChatsParams)
+
+	// (GET /api/v1/chat/shared/{sessionRef})
+	ReadSharedChat(w http.ResponseWriter, r *http.Request, sessionRef SessionRef, params ReadSharedChatParams)
+
+	// (GET /api/v1/chat/shares/{sessionRef})
+	GetChatShare(w http.ResponseWriter, r *http.Request, sessionRef SessionRef)
+
+	// (PUT /api/v1/chat/shares/{sessionRef})
+	ReplaceChatShare(w http.ResponseWriter, r *http.Request, sessionRef SessionRef, params ReplaceChatShareParams)
 
 	// (POST /api/v1/email-effect-receipts/{receiptRef}/reconciliation)
 	ReconcileEmailEffect(w http.ResponseWriter, r *http.Request, receiptRef EmailEffectReceiptRef, params ReconcileEmailEffectParams)
@@ -37533,6 +37768,257 @@ func (siw *ServerInterfaceWrapper) ReplaceChatPins(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReplaceChatPins(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSharedChats operation middleware
+func (siw *ServerInterfaceWrapper) ListSharedChats(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSharedChatsParams
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "projectRef" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "projectRef", r.URL.Query(), &params.ProjectRef, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "projectRef"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "projectRef", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSharedChats(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadSharedChat operation middleware
+func (siw *ServerInterfaceWrapper) ReadSharedChat(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "sessionRef" -------------
+	var sessionRef SessionRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sessionRef", r.PathValue("sessionRef"), &sessionRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sessionRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadSharedChatParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadSharedChat(w, r, sessionRef, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetChatShare operation middleware
+func (siw *ServerInterfaceWrapper) GetChatShare(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "sessionRef" -------------
+	var sessionRef SessionRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sessionRef", r.PathValue("sessionRef"), &sessionRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sessionRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetChatShare(w, r, sessionRef)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplaceChatShare operation middleware
+func (siw *ServerInterfaceWrapper) ReplaceChatShare(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "sessionRef" -------------
+	var sessionRef SessionRef
+
+	err = runtime.BindStyledParameterWithOptions("simple", "sessionRef", r.PathValue("sessionRef"), &sessionRef, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sessionRef", Err: err})
+		return
+	}
+
+	ctx := r.Context()
+
+	ctx = context.WithValue(ctx, SessionCookieScopes, []string{})
+
+	r = r.WithContext(ctx)
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReplaceChatShareParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = IfMatch
+
+	} else {
+		err := fmt.Errorf("Header parameter If-Match is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "If-Match", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-CSRF-Token" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-CSRF-Token")]; found {
+		var XCSRFToken CsrfToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-CSRF-Token", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-CSRF-Token", valueList[0], &XCSRFToken, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-CSRF-Token", Err: err})
+			return
+		}
+
+		params.XCSRFToken = XCSRFToken
+
+	} else {
+		err := fmt.Errorf("Header parameter X-CSRF-Token is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-CSRF-Token", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplaceChatShare(w, r, sessionRef, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -66781,6 +67267,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/branding", wrapper.UpdateBranding)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/pins", wrapper.ListChatPins)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/chat/pins", wrapper.ReplaceChatPins)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/shared", wrapper.ListSharedChats)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/shared/{sessionRef}", wrapper.ReadSharedChat)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/chat/shares/{sessionRef}", wrapper.GetChatShare)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/chat/shares/{sessionRef}", wrapper.ReplaceChatShare)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-effect-receipts/{receiptRef}/reconciliation", wrapper.ReconcileEmailEffect)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-mailbox-configurations/{configurationRef}/revisions/{revisionRef}/binding", wrapper.BindEmailMailboxConfiguration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/email-mailbox-configurations/{configurationRef}/revisions/{revisionRef}/discard", wrapper.DiscardEmailMailboxDraft)

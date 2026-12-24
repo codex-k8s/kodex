@@ -105,9 +105,12 @@ PROFILES.update({
     "состав установки": missing("Выбрать компоненты и параметры хоста, выполнить этапы подготовки вне переносимого профиля",
         "Оператор хоста с правами выбранного этапа, для подготовки хоста root", "install.sh --components, --env-file, --non-interactive",
         "выбор компонентов и зависимостей до запуска платформы, показ изменений хоста и проверка результата", "test-install-contract"),
-    "профиль установки": missing("Проверить и отобразить профиль развёртывания, в том числе отдельный канал обслуживания",
-        "Оператор с файлами профиля и шаблонов", "deployment_profile.py validate, render",
-        "редактор профиля, сравнение итогового набора ресурсов, проверка и сохранение до первого запуска", "test_deployment_profile.py"),
+    "профиль установки": ("Подготовить настройки до первого запуска, включая канал обслуживания",
+        "Оператор с доверенными исходными файлами и личным каталогом для результата",
+        "Установка → Вход и сеть → Профиль развёртывания",
+        "portable_deployment_profile → deployment_profile.parse_profile, render_profile, read_render_profile",
+        "Настольный. Редактор JSON, просмотр изменений по ресурсам, сохранение новых файлов и сверка без доступа к кластеру",
+        "test_deployment_profile.py, test_portable_desktop.py"),
     "вход поставки": ("Передать управление переносимой установке", "Оператор установки",
         "Мастер → Рассчитать план или Проверить установку", "install.sh → portable-release.sh --mode",
         "Часть. Доступность каждой фазы указана отдельно", "test_portable_wizard.py"),
@@ -205,9 +208,12 @@ PROFILES.update({
         "portable_backup_catalog → backup-controller list-verified, inspect-backup, inspect-verification",
         "Настольный. Список или прямой ID, состав и отпечаток манифеста, отдельная сверка данных и состояния блокировки",
         "test_portable_backup_catalog.py, go test ./internal/runner в backup-controller"),
-    "сверка резерва": missing("Повторно проверить содержимое копии и записать квитанцию",
-        "Доступ к репозиторию для проверки, блокировки и записи квитанции", "backup-controller verify",
-        "выбор копии, отображение результата и признака записи квитанции", "go test ./internal/runner в backup-controller"),
+    "сверка резерва": ("Проверить копию с квитанцией или без неё и подтвердить запись",
+        "Оператор с правом чтения версий, блокировки и записи квитанции в S3",
+        "Мастер → Цели пробы → Копии в S3 → Показать манифест → Записать квитанцию",
+        "portable_backup_catalog → backup-controller inspect-candidate, verify-reviewed → общая проверка verify → inspect-backup",
+        "Настольный. Подтверждение точной версии, проверка под блокировкой, отдельное чтение квитанции",
+        "test_portable_backup_catalog.py, go test ./internal/runner в backup-controller"),
     "срок хранения": missing("Удалить копии согласно минимальному возрасту и количеству сохраняемых",
         "Право удаления в репозитории", "backup-controller retain",
         "предварительный список затронутых копий, подтверждение и проверка оставшихся", "go test ./internal/runner в backup-controller"),
@@ -241,9 +247,12 @@ PROFILES.update({
         "portable_backup_catalog → backup-controller inspect-restore-targets, inspect-restore-cleanup",
         "Настольный. Сверка точной копии и квитанции до чтения версий объектов. Без удаления",
         "test_portable_backup_catalog.py и go test ./internal/s3backup в backup-controller"),
-    "очистка пробы": missing("Удалить объекты изолированной пробы",
-        "Права удаления на целях, доступ к репозиторию и отдельный допуск очистки", "backup-controller cleanup-restore-drill",
-        "план удаления, проверка разрешения, подтверждение и сверка EMPTY", "go test ./internal/runner в backup-controller"),
+    "очистка пробы": ("Удалить версии объектов S3 изолированной пробы",
+        "Права удаления на целях стенда, доступ к репозиторию и действующий допуск той же пробы",
+        "Мастер → Цели пробы → Копии в S3 → Проверить остаток → Очистить объекты пробы",
+        "portable_backup_catalog → backup-controller cleanup-restore-drill",
+        "Настольный. План с точными целями, подтверждение, сверка остатка до и после записи",
+        "test_portable_backup_catalog.py и go test ./internal/runner ./internal/s3backup в backup-controller"),
     "подготовка пробы": missing("Подготовить задания копии, пробы и проверки, допуски и временные объекты",
         "Оператор с ограниченными правами на целевые объекты Kubernetes и разрешением на выбранное действие", "scoped_backup_drill.py → шаблоны Job → backup-controller",
         "форма привязки окружения, целей и образа, проверка допуска и удаление временных объектов по UID", "test_scoped_backup_drill.py"),
@@ -597,10 +606,12 @@ MODE_PROFILES = {
         "завершение восстановления доверия": ("complete",),
     },
     "tools/install/portable_backup_catalog.py": {
+        "сверка резерва": ("inspect-candidate", "verify-reviewed"),
         "чтение резерва": ("list-verified", "inspect-backup", "inspect-verification"),
         "чтение пробы": ("inspect-restore-drill",),
         "готовность восстановления": ("preflight-restore",),
         "чтение целей": ("inspect-restore-targets", "inspect-restore-cleanup"),
+        "очистка пробы": ("cleanup-restore-drill",),
     },
     "tools/install/portable_restore_targets.py": {
         "отпечаток целей": ("targets-check", "targets-save", "targets-readback"),
@@ -613,13 +624,14 @@ MODE_PROFILES = {
         "фоновый резерв": ("serve",),
         "резерв по запросу": ("backup",),
         "чтение резерва": ("list-verified", "inspect-backup", "inspect-verification"),
-        "сверка резерва": ("verify",),
+        "сверка резерва": ("inspect-candidate", "verify", "verify-reviewed"),
         "срок хранения": ("retain",),
         "отпечаток целей": ("fingerprint-targets",),
         "готовность восстановления": ("preflight-restore",),
         "пробное восстановление": ("restore-drill",),
         "чтение пробы": ("inspect-restore-drill",),
         "чтение целей": ("inspect-restore-targets", "inspect-restore-cleanup"),
+        "очистка пробы": ("cleanup-restore-drill",),
         "очистка пробы": ("cleanup-restore-drill",),
     },
     "services/internal/secret-broker/cmd/secret-draft-keys/main.go": {
@@ -738,7 +750,7 @@ def registered_paths():
             "bootstrap_upgrade.py"
         ),
         "проверки установки": "assistant_readback.py portable_preflight.py portable_storage_probe.py",
-        "профиль установки": "deployment_profile.py",
+        "профиль установки": "deployment_profile.py portable_deployment_profile.py",
         "публикация маршрутов": "provider_catalog_service.py",
         "сборка выпуска": "artifact-download.sh",
         "сброс хоста": "reset-host.sh",
@@ -899,7 +911,7 @@ def registered_paths():
             "reconcile-local-ingress.sh render-current-local.sh render-local-mail.sh render-local.sh "
             "resolve-local-dockerfile-frontend.sh resolve-local-profile.sh run-authority-socket-init.sh run-frontend.sh "
             "run-go-command.sh run-go-hot-child.sh run-go-hot-reload.sh stale-playwright-processes.mjs "
-            "stt-fixture-setup.mjs trusted_cluster_render.py validate-local-mattermost-host.py "
+            "stt-fixture-setup.mjs trusted_cluster_render.py "
             "verify-discovery-readback.sh verify-hot-reload.sh verify-local-email-render.sh "
             "verify-local-integration-render.sh verify-local-profile-render.sh "
             "verify-local-session-archive-publication.py verify-local-stt-render.sh verify-provider-affinity.sh "
@@ -1177,7 +1189,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
+DESKTOP_ACTIONS = {"tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
                    "tools/install/portable_backup_catalog.py", "tools/install/portable_restore_targets.py",
                    "tools/install/portable_release_acquisition.py"}
@@ -1261,6 +1273,8 @@ def scan(path, source):
         declared.update(javascript_flags(path, source))
     if path in DESKTOP_ACTIONS:
         names = {"ACTIONS"}
+        if path.endswith("/portable_backup_catalog.py"):
+            names.add("CLEANUP_ACTIONS")
         if path.endswith("/portable_release_acquisition.py"):
             names.add("STAGE_ACTIONS")
         if path.endswith("/portable_policy.py"):
@@ -1353,8 +1367,8 @@ def report():
         "", "## Приоритеты незакрытых сценариев", "",
         "1. **Восстановление и доступ к данным.** В [мастере и администрации](../runbooks/portable-install.md) "
         "доступна локальная копия Control Plane. Мастер также читает [копии из S3](#чтение-копий-и-квитанций-из-s3), "
-        "сверяет содержимое, квитанцию пробы и отпечаток целей с файлом допуска. Для [репозитория резервных копий](backup-restore.md) "
-        "остаются создание копии, запись квитанции проверки, подтверждение допуска и изоляции целей, сама проба и отдельно подтверждаемая очистка. "
+        "сверяет содержимое, записывает квитанцию проверки после подтверждения, сверяет квитанцию пробы и отпечаток целей с файлом допуска. Для [репозитория резервных копий](backup-restore.md) "
+        "остаются создание копии, подтверждение допуска и изоляции целей и сама проба. "
         "Управление восстановлением доверия и ремонт прав после прерванной миграции требуют независимого от Control Center доступа оператора.",
         "2. **Работа с Kubernetes.** В [личном подключении](kubernetes-identity-setup-ui-2145.md) "
         "и при [подготовке Secret](managed-kubernetes-secret-material-2145.md) нужен локальный графический выбор и перенос файлов непосредственно в broker. "
@@ -1415,6 +1429,10 @@ def report():
         "и трафик. Контроллер проверит точные версии и неизменность наблюдаемой блокировки без создания квитанции. "
         "Для остановки нажмите «Отменить чтение». Если ещё идёт подготовка контроллера, дождитесь её завершения. "
         "При ошибке или перезапуске заново откройте копию по ID. Проверка начинается сначала, результат в мастере не сохраняется.",
+        "Если квитанции ещё нет, укажите известный ID и выберите «Показать манифест». Сверьте SHA-256, среду, выпуск и объём. "
+        "Выберите «Записать квитанцию…» только с правом на блокировку и запись в S3. После подтверждения контроллер "
+        "сверит версию под блокировкой и перечитает данные. Мастер отдельно прочитает квитанцию. Если подтверждение "
+        "не получено, проверьте состояние через «Открыть копию» до нового действия. Манифест сам по себе не разрешает восстановление.",
         "5. Для сверки уже завершённой пробы введите ID пробы, ID допуска и отпечаток целей из независимого плана. "
         "Нажмите «Сверить квитанцию пробы». Мастер проверит точную привязку к открытой копии и покажет время пробы. "
         "По [правилам восстановления](backup-restore.md) отдельно нужны подтверждение RPO и RTO и безопасная очистка целей.",
@@ -1428,13 +1446,27 @@ def report():
         "показывает их количество после очистки. Контроллер сверяет исторический допуск и квитанцию. Эти действия "
         "не дают права очистки и не подтверждают содержимое баз. Неизвестный ответ требует нового чтения.",
         "8. «Перенести ID в цели пробы» заполняет только ID копии для локальной сверки с допуском. "
-        "Ни одна кнопка на этой странице не создаёт копию, не запускает восстановление и не изменяет S3.",
+        "Эта кнопка не изменяет S3.",
+        "9. Только на стенде с действующим допуском при ненулевом остатке можно отдельно нажать «Очистить объекты пробы». "
+        "Сверьте ID, число версий и отпечаток целей. По умолчанию выбрана отмена. После подтверждения мастер ещё раз проверяет "
+        "допуск, квитанцию и остаток. Контроллер с блокировкой удаляет только версии S3 по квитанции. Копия и базы сохраняются. "
+        "Для завершения необходимы два подтверждения пустого остатка. При прерывании снова откройте копию и проверьте остаток. "
+        "Чтение доступно и после истечения допуска, повторное удаление без действующего допуска исключено.",
         "",
         "Для проверки чтения и локальной сверки целей без сборки и подключения к S3 запустите "
         "`make test-portable-backup-views`. Проверка входит в `make test-install-contract` и использует имитацию ответов "
         "контроллера. Без Tk или дисплея сценарий скрытого окна пропускается. Для проверки с виртуальным дисплеем "
         "используйте `xvfb-run -a make test-portable-backup-views`. Паритет отпечатка с настоящим контроллером "
         "проверяется отдельной командой из раздела о локальной сверке целей.",
+        "", "## Сравнение ресурсов до установки", "",
+        "1. В мастере откройте «Вход и сеть» → «Профиль развёртывания». Используйте начальные параметры или откройте "
+        "локальный профиль JSON без паролей. После редактирования нажмите «Проверить профиль».",
+        "2. Для сравнения укажите YAML ресурсов до добавления профиля и ведомость JSON из той же проверенной поставки. "
+        "Укажите имя хоста, совпадающее с публичными маршрутами. Нажмите «Сравнить ресурсы». "
+        "В окне доступны только вид, пространство имён, название и характер изменения. Подпись поставки проверяется отдельно.",
+        "3. Проверьте набор ресурсов и SHA-256. В «Сохранить комплект…» выберите личный каталог с правами 0700. "
+        "Мастер повторно проверит данные, создаст новый подкаталог с profile.json и render.yaml и перечитает результат. "
+        "Смена исходного YAML или ведомости требует нового сравнения. Файлы не применяются к кластеру.",
         "", "## Получение подписанного выпуска на узле установки", "",
         "1. В Control Center откройте «Администрирование → Обновления» и выберите точный тег. "
         "До первого запуска возьмите тег из публикации выпуска. На узле установки нужны доверенные исходники, "

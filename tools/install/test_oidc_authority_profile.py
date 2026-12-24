@@ -25,7 +25,7 @@ class OIDCAuthorityProfileTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.renders = {}
-        for name in ("web-only", "web-with-mattermost"):
+        for name in ("web-only",):
             raw = subprocess.check_output(["kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / name)], text=True, timeout=60)
             resources = [v for v in yaml.safe_load_all(raw) if v]
             for resource in resources:

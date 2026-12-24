@@ -18,7 +18,7 @@ func TestEmptyMattermostCatalogKeepsAdapterConstructible(t *testing.T) {
 	t.Parallel()
 	adapter, err := New(Config{
 		CredentialDirectory: "/var/run/secrets/kodex/integration-connections",
-		ProxyURL:            "http://egress-gateway.kodex-system.svc.cluster.local:8080",
+		ProxyURL:            "http://egress-gateway-openapi.kodex-system.svc.cluster.local:8088",
 		Timeout:             10 * time.Second,
 	}, localizerForTest(t))
 	if err != nil || adapter == nil {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useOrganizationManagement } from "@/features/managed-configurations/organization-management";
+
 import { useServerMessage } from "@/shared/ui/server-message";
 import { Plus, RefreshCw } from "@lucide/vue";
 import { useRoute, useRouter } from "vue-router";
@@ -196,6 +198,15 @@ function applyConnectionSnapshot(): boolean {
   integrationsLoaded.value = true;
   return true;
 }
+function invalidIntegrationPage() {
+  return new AppProblem({
+    status: 502,
+    code: "INVALID_INTEGRATION_PAGE",
+    kind: "unknown",
+    retryable: true,
+  });
+}
+
 async function loadConnections(more = false): Promise<void> {
   if (
     !connectionActive ||
@@ -241,7 +252,7 @@ async function loadConnections(more = false): Promise<void> {
         (page.nextPageToken === token ||
           (more && connectionCursors.has(page.nextPageToken))))
     )
-      throw new Error("Invalid integration connection cursor sequence");
+      throw invalidIntegrationPage();
     if (!more) connectionCursors.clear();
     if (token) connectionCursors.add(token);
     connectionEntries.value = items;
@@ -514,7 +525,7 @@ async function loadCatalogPage(more = false): Promise<void> {
         (page.nextPageToken === catalogNextPageToken.value ||
           catalogCursors.has(page.nextPageToken)))
     )
-      throw new Error("Invalid integration catalog page");
+      throw invalidIntegrationPage();
     if (!more) {
       const received = new Set(items.map((item) => item.key));
       const matches = await loadShippedIntegrationDefinitions(
@@ -1117,50 +1128,8 @@ watch([dialog, githubCreate], ([open, github], _previous, onCleanup) => {
     }
   })();
 });
-const canManageDefinitions = ref(false);
-watch(
-  [
-    activeSection,
-    () => platform.bootstrap?.organizationRef,
-    () => platform.bootstrap?.platformRole,
-  ],
-  ([section, organizationRef], _previous, onCleanup) => {
-    if (section !== "CATALOG" || !organizationRef) {
-      canManageDefinitions.value = false;
-      return;
-    }
-    const controller = new AbortController();
-    onCleanup(() => controller.abort());
-    void (async () => {
-      try {
-        const { data } = await unwrap(
-          queryEffectiveAccess({
-            body: {
-              target: {
-                kind: "ORGANIZATION",
-                resourceKind: "ORGANIZATION",
-                resourceRef: organizationRef,
-              },
-              permissionKeys: ["organization.manage"],
-            },
-            headers: { "X-CSRF-Token": csrfToken() },
-            signal: requestSignal(controller.signal),
-          }),
-        );
-        if (controller.signal.aborted) return;
-        const [decision] = data.items;
-        canManageDefinitions.value =
-          data.items.length === 1 &&
-          decision?.permissionKey === "organization.manage" &&
-          decision.target.kind === "ORGANIZATION" &&
-          decision.target.resourceRef === organizationRef &&
-          decision.decision === "ALLOWED";
-      } catch {
-        if (!controller.signal.aborted) canManageDefinitions.value = false;
-      }
-    })();
-  },
-  { immediate: true },
+const { allowed: canManageDefinitions } = useOrganizationManagement(
+  () => activeSection.value === "CATALOG",
 );
 function changeGitHubMode(
   mode: IntegrationConnection["credentialPolicy"],
@@ -1552,7 +1521,11 @@ watch(
         );
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- onCleanup может прервать поиск definition во время await.
         if (controller.signal.aborted || dialog.value) return;
-        if (!canConfigureCredential(definition, connection)) return;
+        if (
+          connection.credentialsConfigured ||
+          !canConfigureCredential(definition, connection)
+        )
+          return;
         activeSection.value = "CONNECTIONS";
         await openCredential(connection, definition);
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- onCleanup может закрыть маршрут во время await.
@@ -2653,7 +2626,13 @@ onBeforeUnmount(() => {
               :disabled="!!commandRef"
               @click="openDetailsAction('CREDENTIAL')"
             >
-              {{ $t("integrations.configureCredential") }}
+              {{
+                $t(
+                  detailsConnection.credentialsConfigured
+                    ? "integrations.replaceCredential"
+                    : "integrations.configureCredential",
+                )
+              }}
             </button>
             <button
               v-if="
@@ -2764,7 +2743,9 @@ onBeforeUnmount(() => {
             : $t(
                 dialogMode === 'CREATE'
                   ? 'integrations.connectNamed'
-                  : 'integrations.configureCredentialNamed',
+                  : credentialConnection?.credentialsConfigured
+                    ? 'integrations.replaceCredentialNamed'
+                    : 'integrations.configureCredentialNamed',
                 { name: form.name },
               )
         "
@@ -2959,7 +2940,15 @@ onBeforeUnmount(() => {
             class="field field--wide card credential-summary"
           >
             <strong>{{ form.name }}</strong>
-            <p>{{ $t("integrations.metadataAlreadyCreated") }}</p>
+            <p>
+              {{
+                $t(
+                  credentialConnection?.credentialsConfigured
+                    ? "integrations.replaceCredentialHint"
+                    : "integrations.metadataAlreadyCreated",
+                )
+              }}
+            </p>
           </section>
           <IntegrationCredentialField
             v-if="showsCredentialInput"
@@ -3046,7 +3035,11 @@ onBeforeUnmount(() => {
                 : credentialStepFailed
                   ? $t("integrations.retryCredential")
                   : dialogMode === "CREDENTIAL"
-                    ? $t("integrations.configureCredential")
+                    ? $t(
+                        credentialConnection?.credentialsConfigured
+                          ? "integrations.replaceCredential"
+                          : "integrations.configureCredential",
+                      )
                     : dialogMode === "EDIT"
                       ? $t("common.save")
                       : $t("integrations.connect")

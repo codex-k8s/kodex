@@ -11,7 +11,7 @@ usage() {
     "Usage: $0 --source-sha <40-hex> --output <release-lock.json>" \
     '  --registry-push <host[:port][/prefix]> --node-pull <host[:port][/prefix]>' \
     '  [--repository-prefix <path>] [--build-proxy <url> --build-no-proxy <list>]' \
-    '  [--profile <web-only|web-with-mattermost>] [--build-run-id <digits>]' \
+    '  [--profile <web-only>] [--build-run-id <digits>]' \
     '  [--parallelism <1..4>] [--build-recipe-source-sha <40-hex>] [--role-base-runtime-engine opencode]' \
     '  [--authority-build-directory <new-private-directory>]' >&2
 }
@@ -60,7 +60,7 @@ valid_registry_path() {
 }
 
 [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]] || fail 'source SHA must be exact lowercase 40-hex'
-[[ "$profile" == "web-only" || "$profile" == "web-with-mattermost" ]] || fail 'release profile is invalid'
+[[ "$profile" == "web-only" ]] || fail 'release profile is invalid'
 [[ -n "$output" ]] || fail 'output path is required'
 [[ "$parallelism" =~ ^[1-4]$ ]] || fail 'parallelism must be between 1 and 4'
 valid_registry_path "$registry_push" || fail 'registry push path is invalid'

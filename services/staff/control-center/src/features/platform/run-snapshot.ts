@@ -218,6 +218,25 @@ function snapshotRetryPredecessors(
     const old = oldNode && runs.get(oldNode.runRef),
       fresh = newNode && runs.get(newNode.runRef);
     if (
+      edge.type === "RETRY_OF" &&
+      old &&
+      fresh &&
+      !links.has(fresh.ref) &&
+      validDelegationRetry(
+        graph,
+        edge,
+        nodes,
+        runs.get(graph.runRef),
+        oldNode,
+        newNode,
+        old,
+        fresh,
+      )
+    ) {
+      links.set(fresh.ref, old.ref);
+      continue;
+    }
+    if (
       !old ||
       !fresh ||
       !validPredecessorAnchors(edge.type, oldNode, newNode, old, fresh) ||
@@ -474,5 +493,70 @@ function validPredecessorAnchors(
     Number.isSafeInteger(fresh.attempt) &&
     old.attempt > 0 &&
     fresh.attempt === old.attempt + 1
+  );
+}
+
+// Квитанцию проверяет сервер. Здесь сверяем только состав графа внутри одного запуска.
+function validDelegationRetry(
+  graph: RunGraph,
+  edge: RunEdge,
+  nodes: ReadonlyMap<string, RunNode>,
+  root: Run | null | undefined,
+  previous: RunNode,
+  next: RunNode,
+  prior: Run,
+  fresh: Run,
+): boolean {
+  const a = nodes.get(previous.parentNodeRef ?? ""),
+    b = nodes.get(next.parentNodeRef ?? "");
+  if (
+    !root ||
+    !a ||
+    !b ||
+    a.ref === b.ref ||
+    root.ref !== graph.runRef ||
+    root.rootRunRef !== graph.runRef ||
+    edge.runRef !== root.ref ||
+    root.target.type !== "AGENT" ||
+    a.agentRef !== root.target.ref ||
+    b.agentRef !== a.agentRef ||
+    a.runRef !== root.ref ||
+    b.runRef !== root.ref ||
+    !previous.agentRef ||
+    previous.agentRef !== next.agentRef ||
+    previous.state !== "FAILED" ||
+    prior.state !== "FAILED" ||
+    prior.attempt < 1 ||
+    fresh.attempt !== prior.attempt + 1 ||
+    fresh.retryOfRunRef !== prior.ref ||
+    fresh.ref === prior.ref ||
+    [a, b, previous, next].some((node) => node.type !== "AGENT_EXECUTION")
+  )
+    return false;
+  for (const child of [prior, fresh]) {
+    if (
+      child.ref === root.ref ||
+      child.parentRunRef !== root.ref ||
+      child.rootRunRef !== root.ref ||
+      child.projectRef !== root.projectRef ||
+      child.source !== "AGENT_DELEGATION" ||
+      child.target.type !== "AGENT" ||
+      child.target.ref !== previous.agentRef
+    )
+      return false;
+  }
+  const unique = (type: RunEdge["type"], from: RunNode, to: RunNode) =>
+    graph.edges.filter(
+      (item) =>
+        item.runRef === root.ref &&
+        item.type === type &&
+        item.sourceNodeRef === from.ref &&
+        item.targetNodeRef === to.ref,
+    ).length === 1;
+  return (
+    unique("DELEGATED_TO", a, previous) &&
+    unique("CALLBACK_TO", previous, a) &&
+    unique("CONTINUES", a, b) &&
+    unique("DELEGATED_TO", b, next)
   );
 }

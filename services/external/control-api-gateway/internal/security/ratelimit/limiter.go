@@ -75,15 +75,24 @@ func (limiter *Limiter) valid() bool {
 // Allow учитывает запрос субъекта в фиксированном окне, сбрасывает истёкшее
 // окно и отклоняет нового субъекта, если нет вытесняемой неактивной записи.
 func (limiter *Limiter) Allow(key string) bool {
+	allowed, _ := limiter.AllowWithRetry(key)
+	return allowed
+}
+
+// AllowWithRetry counts once and reports time left in an exhausted subject window under the same lock.
+// A zero delay on rejection means no window is known, including when a bucket cannot be allocated.
+// AllowWithRetry за один учёт под той же блокировкой возвращает остаток исчерпанного окна субъекта.
+// Нулевая задержка при отказе означает неизвестное окно, в том числе при невозможности выделить запись.
+func (limiter *Limiter) AllowWithRetry(key string) (bool, time.Duration) {
 	if !limiter.valid() || key == "" {
-		return false
+		return false, 0
 	}
 	now := limiter.now()
 	limiter.mu.Lock()
 	defer limiter.mu.Unlock()
 	value, ok := limiter.bucketLocked(key, now)
 	if !ok {
-		return false
+		return false, 0
 	}
 	if now.Sub(value.started) >= limiter.config.Window {
 		value.started, value.count = now, 0
@@ -91,11 +100,11 @@ func (limiter *Limiter) Allow(key string) bool {
 	value.seen = now
 	if value.count >= limiter.config.Limit {
 		limiter.buckets[key] = value
-		return false
+		return false, limiter.config.Window - now.Sub(value.started)
 	}
 	value.count++
 	limiter.buckets[key] = value
-	return true
+	return true, 0
 }
 
 // AcquirePreAuth reserves a global pre-authentication slot without waiting and

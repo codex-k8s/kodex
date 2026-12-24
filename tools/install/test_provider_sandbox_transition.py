@@ -421,7 +421,7 @@ class Tests(unittest.TestCase):
                             'containerID':'cid','exitCode':0,'finishedAt':'2026-01-01T10:00:00Z'}}}]}}
         expected = [digest,uid,'local',node,name,'800',hashlib.sha256(image.encode()).hexdigest(),hashlib.sha256(image.encode()).hexdigest()]
         before,target=self.reconciliation()
-        for change in ('success','running','failed','token','mount','unknown','missing','fenced','uid','duplicate'):
+        for change in ('success','expired','added','running','failed','token','mount','unknown','missing','fenced','uid','duplicate'):
             state=FakeState(before)
             state.nodes={'local':node}
             current=copy.deepcopy(pod)
@@ -436,14 +436,23 @@ class Tests(unittest.TestCase):
             receipt=json.dumps([] if change=='missing' else [expected])
             with self.subTest(change=change),tempfile.TemporaryDirectory() as directory, \
                     patch.object(delivery,'read_owner_state',return_value=receipt):
-                if change not in ('success','fenced','uid'):
+                if change=='added':
+                    state.runtime_history=[]
+                    self.execute(state,before,target,directory,'plan',reconcile=True)
+                    state.runtime_history=[current]
+                    with self.assertRaisesRegex(Rejected,'RETAINED_RUNTIME_INVENTORY_DRIFT'):
+                        self.execute(state,before,target,directory,reconcile=True)
+                    self.assertFalse(state.writes)
+                elif change not in ('success','expired','fenced','uid'):
                     with self.assertRaises(Rejected):self.execute(state,before,target,directory,'plan',reconcile=True)
                 else:
                     self.execute(state,before,target,directory,'plan',reconcile=True)
-                    if change=='success':
+                    if change in ('success','expired'):
+                        if change=='expired':
+                            state.runtime_history=[]
                         result=self.execute(state,before,target,directory,reconcile=True,joined_checker=lambda *_:True)
                         self.assertEqual(result['phase'],'PROVIDER_PROFILE_APPLIED')
-                        self.assertEqual(state.runtime_history,[pod])
+                        self.assertEqual(state.runtime_history,[] if change=='expired' else [pod])
                         continue
                     if change=='uid':current['metadata']['uid']=node
                     with self.assertRaises(Rejected):self.execute(state,before,target,directory,reconcile=True)

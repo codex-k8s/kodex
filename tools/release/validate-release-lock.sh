@@ -21,6 +21,8 @@ while (($# > 0)); do
 done
 
 [[ -r "$lock_file" ]] || fail 'release lock is not readable'
+# Здесь также проверяются исходные байты подписанного выпуска до перехода.
+# Сборка и развёртывание разрешают только web-only.
 [[ "$profile" == "web-only" || "$profile" == "web-with-mattermost" ]] || fail 'release profile is invalid'
 [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]] || fail 'source SHA must be exact lowercase 40-hex'
 [[ "$expected_sha256" =~ ^[a-f0-9]{64}$ && "$expected_sha256" != 0000000000000000000000000000000000000000000000000000000000000000 ]] ||

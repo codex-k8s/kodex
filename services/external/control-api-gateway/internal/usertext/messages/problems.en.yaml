@@ -220,6 +220,8 @@ PROVIDER_RESPONSE_INVALID:
   other: The model provider returned an invalid response
 RUNTIME_PROVIDER_UNAVAILABLE:
   other: The model provider is temporarily unavailable. Try again later.
+RUNTIME_INTERRUPTED:
+  other: Execution was interrupted. Check the results of prior actions before continuing.
 RUNTIME_UNAVAILABLE:
   other: The agent runtime is temporarily unavailable
 RUNTIME_LIMIT_EXCEEDED:
@@ -318,6 +320,12 @@ ARTIFACT_UPLOADED:
   other: File uploaded
 ARTIFACT_DOWNLOADED:
   other: File downloaded
+CHAT_SHARE_PRIVATE:
+  other: Chat sharing disabled
+CHAT_SHARE_PROJECT:
+  other: Chat shared with project members for reading
+CHAT_SHARE_MEMBERS:
+  other: Chat shared with selected members for reading
 ARTIFACT_PREVIEWED:
   other: File preview opened
 RUN_TURN_STARTED:
@@ -550,6 +558,10 @@ CHILD_AGENT_STARTED:
   other: Child AI employee started
 CHILD_CALLBACK_REGISTERED:
   other: Child AI employee callback registered
+CHILD_AGENT_FAILED_RETRYABLE:
+  other: The assignment failed. The review is missing. The coordinator can retry this check separately.
+CHILD_AGENT_FAILED_REVIEW:
+  other: The assignment failed. The review is missing. Check prior actions before assigning new work.
 CHILD_AGENT_RESULT_DELIVERED:
   other: Child AI employee result delivered
 CHILD_RUN_DELEGATED:

@@ -18,6 +18,9 @@ const (
 	// modelProbeMaximumTokens bounds generation independently from the remote response size.
 	// modelProbeMaximumTokens ограничивает генерацию независимо от размера ответа.
 	modelProbeMaximumTokens = 64
+	// modelProbeReasoningTokens leaves room for internal reasoning without using the full model budget.
+	// modelProbeReasoningTokens оставляет место для рассуждения, ограничивая стоимость запроса.
+	modelProbeReasoningTokens = 1024
 	// modelProbeMaximumResponseBytes bounds the body read before checking the fixed reply shape.
 	// modelProbeMaximumResponseBytes ограничивает чтение тела перед проверкой фиксированной структуры ответа.
 	modelProbeMaximumResponseBytes = 128 << 10
@@ -40,7 +43,11 @@ type modelProbeMessage struct {
 // modelProbeInput сопоставляет установленный протокол с ограниченным запросом без изменения сетевых параметров.
 func modelProbeInput(config runtimecontract.ModelProviderConfiguration, model runtimecontract.ModelProviderModel) (string, []byte, error) {
 	limitField := config.ModelProbeLimitField()
-	limit := min(model.MaximumOutputTokens, modelProbeMaximumTokens)
+	budget := modelProbeMaximumTokens
+	if config.API == runtimecontract.ModelAPIResponses || model.ReasoningEffort != nil || model.ThinkingBudgetTokens != nil {
+		budget = modelProbeReasoningTokens
+	}
+	limit := min(model.MaximumOutputTokens, budget)
 	if limitField == "" || limit < 1 {
 		return "", nil, ErrInvalidInput
 	}
@@ -75,18 +82,21 @@ type modelProbeText struct {
 	Text string `json:"text"`
 }
 
-// modelProbeReply validates the exact model and a bounded ordinary text response for the qualified route.
-// The Z.ai general API's documented responses may omit the Chat Completions object field.
-// modelProbeReply сверяет точную модель и ограниченный обычный текстовый ответ для допущенного маршрута.
-// Документированные ответы общего API Z.ai могут не содержать поле object в Chat Completions.
-func modelProbeReply(config runtimecontract.ModelProviderConfiguration, modelID string, raw []byte) bool {
+// modelProbeReply returns a closed diagnostic code, or an empty string for a complete exact-model reply.
+// modelProbeReply возвращает код отказа либо пустую строку для завершённого ответа выбранной модели.
+func modelProbeReply(config runtimecontract.ModelProviderConfiguration, modelID string, raw []byte) string {
+	const invalid = "INVALID_REPLY"
 	var response struct {
-		Object     string           `json:"object"`
-		Type       string           `json:"type"`
-		Model      string           `json:"model"`
-		ID         string           `json:"id"`
-		Role       string           `json:"role"`
-		Status     string           `json:"status"`
+		Object     string `json:"object"`
+		Type       string `json:"type"`
+		Model      string `json:"model"`
+		ID         string `json:"id"`
+		Role       string `json:"role"`
+		Status     string `json:"status"`
+		Incomplete *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
+		Error      json.RawMessage  `json:"error"`
 		StopReason string           `json:"stop_reason"`
 		Content    []modelProbeText `json:"content"`
 		Choices    []struct {
@@ -99,33 +109,58 @@ func modelProbeReply(config runtimecontract.ModelProviderConfiguration, modelID 
 			Content []modelProbeText `json:"content"`
 		} `json:"output"`
 	}
-	if json.Unmarshal(raw, &response) != nil || response.ID == "" || response.Model != modelID {
-		return false
+	if json.Unmarshal(raw, &response) != nil || response.ID == "" || response.Model != modelID || (len(response.Error) != 0 && string(response.Error) != "null") {
+		return invalid
 	}
 	switch config.API {
 	case "", runtimecontract.ModelAPIChatCompletions:
-		chatObject := response.Object == "chat.completion" || response.Object == "" && config.ProviderID == "zai"
-		if !chatObject || len(response.Choices) != 1 {
-			return false
+		if response.Object != "" && response.Object != "chat.completion" || len(response.Choices) != 1 {
+			return invalid
 		}
 		choice := response.Choices[0]
-		return (choice.FinishReason == "stop" || choice.FinishReason == "length") &&
-			choice.Message.Role == "assistant" && strings.TrimSpace(choice.Message.Content) != ""
+		if choice.FinishReason == "length" {
+			return "BUDGET"
+		}
+		if choice.FinishReason == "stop" && choice.Message.Role == "assistant" && strings.TrimSpace(choice.Message.Content) != "" {
+			return ""
+		}
 	case runtimecontract.ModelAPIResponses:
-		if response.Object != "response" || response.Status != "completed" {
-			return false
+		if response.Object != "response" {
+			return invalid
+		}
+		if response.Status == "incomplete" && response.Incomplete != nil && response.Incomplete.Reason == "max_output_tokens" {
+			return "BUDGET"
+		}
+		if response.Status != "completed" || response.Incomplete != nil {
+			return invalid
 		}
 		for _, output := range response.Output {
 			if output.Type == "message" && output.Role == "assistant" && modelProbeContainsText(output.Content, "output_text") {
-				return true
+				return ""
 			}
 		}
 	case runtimecontract.ModelAPIMessages:
-		return response.Type == "message" && response.Role == "assistant" &&
-			(response.StopReason == "end_turn" || response.StopReason == "max_tokens") &&
-			modelProbeContainsText(response.Content, "text")
+		if response.Type != "message" || response.Role != "assistant" {
+			return invalid
+		}
+		if response.StopReason == "max_tokens" {
+			return "BUDGET"
+		}
+		if response.StopReason == "end_turn" && modelProbeContainsText(response.Content, "text") {
+			return ""
+		}
 	}
-	return false
+	return invalid
+}
+
+// probeFailure retains only a bounded cause and no provider response, URL or credential.
+// probeFailure оставляет только категорию отказа без ответа провайдера, адреса или ключа.
+func probeFailure(ctx context.Context, reason string) (ModelCatalog, error) {
+	result, err := catalogFailure(ctx, errModelCatalogUnverified)
+	if err == nil {
+		result.ProbeFailure = reason
+	}
+	return result, err
 }
 
 // modelProbeContainsText recognizes nonempty text without returning or persisting it.
@@ -167,6 +202,9 @@ func requestGatewayModelProbe(ctx context.Context, client modelCatalogHTTPClient
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return probeFailure(ctx, "TIMEOUT")
+		}
 		return catalogFailure(ctx, errors.New("gateway model probe request failed"))
 	}
 	if response == nil || response.Body == nil {
@@ -176,13 +214,22 @@ func requestGatewayModelProbe(ctx context.Context, client modelCatalogHTTPClient
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		return catalogFailure(ctx, errModelCatalogAuthorization)
 	}
+	if response.StatusCode == http.StatusRequestTimeout || response.StatusCode == http.StatusGatewayTimeout {
+		return probeFailure(ctx, "TIMEOUT")
+	}
 	if response.StatusCode != http.StatusOK {
 		return catalogFailure(ctx, errors.New("gateway model probe is unavailable"))
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, modelProbeMaximumResponseBytes+1))
 	defer clear(body)
-	if err != nil || len(body) > modelProbeMaximumResponseBytes || !modelProbeReply(config, model.ID, body) {
-		return catalogFailure(ctx, errModelCatalogUnverified)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return probeFailure(ctx, "TIMEOUT")
+	}
+	if err != nil || len(body) > modelProbeMaximumResponseBytes {
+		return probeFailure(ctx, "INVALID_REPLY")
+	}
+	if reason := modelProbeReply(config, model.ID, body); reason != "" {
+		return probeFailure(ctx, reason)
 	}
 	return ModelCatalog{ObservedAt: time.Now().UTC(), Source: CatalogModelProbe, Failure: CatalogFailureNone,
 		Models: []CatalogModel{qualifiedGatewayModel(config, model.ID)}}, nil

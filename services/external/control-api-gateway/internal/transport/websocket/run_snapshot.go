@@ -284,6 +284,10 @@ func snapshotRetryPredecessors(graph *controlplanev1.RunGraph, values []*control
 			continue
 		}
 		old, fresh := runs[oldNode.GetRunRef()], runs[newNode.GetRunRef()]
+		if links[fresh.GetRef()] == "" && validDelegationRetry(graph, edge, nodes, runs) {
+			links[fresh.GetRef()] = old.GetRef()
+			continue
+		}
 		if old == nil || fresh == nil || !validPredecessorAnchors(edge.GetType(), oldNode, newNode, old, fresh) || old.GetRef() != old.GetRootRunRef() || fresh.GetRef() != fresh.GetRootRunRef() || edge.GetRunRef() != fresh.GetRef() || old.GetRef() == fresh.GetRef() || links[fresh.GetRef()] != "" {
 			return nil, false
 		}

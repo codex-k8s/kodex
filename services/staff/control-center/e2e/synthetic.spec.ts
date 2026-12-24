@@ -138,7 +138,7 @@ const projects: Project[] = Array.from({ length: 8 }, (_, index) => ({
   pendingGateCount: 0,
   updatedAt: index === 0 ? "2026-09-04T11:00:00Z" : "2026-09-04T10:00:00Z",
   nextActions: [
-    ...(index === 0 ? (["EDIT"] as const) : []),
+    ...(index === 0 ? (["EDIT", "CREATE_SECRET"] as const) : []),
     "CREATE_RUN",
     "CREATE_AGENT",
     "CREATE_WORKFLOW",
@@ -2169,6 +2169,22 @@ for (const { width, height, part, title, navigationOnly } of [
           fixture.events.filter((event) => event === "publish"),
         ).toHaveLength(1);
         expect(fixture.events).toContain("environment-readback");
+        const openSection = async (section: string) => {
+          await expect(
+            page.getByRole("tabpanel", { name: /.+/ }).first(),
+          ).toBeVisible();
+          const menu = page.getByRole("combobox", {
+            name: "Разделы редактора окружения",
+          });
+          if (await menu.isVisible()) {
+            await menu.selectOption({
+              label: section === "Ресурсы и доступ" ? "Команды" : section,
+            });
+          } else {
+            await page.getByRole("tab", { name: section, exact: true }).click();
+          }
+        };
+        await openSection("История");
         await page
           .getByRole("button", { name: "Влияние ревизии", exact: true })
           .click();
@@ -2220,8 +2236,10 @@ for (const { width, height, part, title, navigationOnly } of [
           "Ресурсы и доступ",
           "Готовность",
         ]) {
-          await page.getByRole("tab", { name: section, exact: true }).click();
-          await expect(page.getByRole("tabpanel")).toBeVisible();
+          await openSection(section);
+          await expect(
+            page.getByRole("tabpanel", { name: section, exact: true }),
+          ).toBeVisible();
           await expect(
             page.getByRole("button", {
               name: "Добавить переменную",
@@ -2683,6 +2701,13 @@ for (const { width, height, part, title, navigationOnly } of [
       );
     }
     if (includes("FILES_HISTORY")) {
+      await page.route("**/api/v1/vfs/nodes?**", async (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        expect(query.get("projectRef")).toBe(catalogProject.ref);
+        await route.fulfill({
+          json: { items: [], total: 0, nextPageToken: "" },
+        });
+      });
       if (width === 1440 || width === 390 || width === 768 || width === 2900)
         await checkFileSelection(
           page,

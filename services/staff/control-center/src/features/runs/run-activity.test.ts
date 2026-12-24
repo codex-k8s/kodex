@@ -598,6 +598,25 @@ describe("компактное представление exact хода", () =>
     ).toHaveLength(2);
   });
 
+  it("показывает недостающее заключение даже после ответа координатора", () => {
+    const base = required(events[0]);
+    const entries = buildRunTranscriptItems([
+      {
+        ...base,
+        message: undefined,
+        type: "CALLBACK_DELIVERED",
+        messageKind: "FINAL_MESSAGE",
+        nodeState: "RUNNING",
+        summary: "Локализованное уведомление",
+        serviceCode: "CHILD_AGENT_FAILED_RETRYABLE",
+      },
+    ]);
+    const notice = required(entries[0]);
+    expect(ordinaryChatItem(notice)).toBe(true);
+    expect(notice.summary).toBe("i18n:CHILD_AGENT_FAILED_RETRYABLE");
+    expect(notice.state).not.toBe("FAILED");
+  });
+
   it("сводит локализованные HTTP/WS события exact отмены по typed serviceCode", () => {
     const base = required(events[0]);
     const entries = buildRunTranscriptItems([

@@ -111,7 +111,7 @@ func (stream *diagnosticCompletionStream) CloseAndRecv() (*cp.CompleteExecutionR
 // локального маршрута: nil от mock владельца допускает одно безопасное наблюдение
 // до очистки. Конфликт, ошибка, успех и неверные привязки не подделывают его.
 func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
-	for _, scenario := range []string{"exact", "overload", "overload missing", "overload quota", "overload input", "interrupted", "workspace", "workspace mismatched code", "missing", "CP error", "owner conflict", "success", "unauthorized", "input", "execution", "session", "turn", "attempt", "private enum"} {
+	for _, scenario := range []string{"exact", "overload", "overload missing", "overload quota", "overload input", "interrupted", "native stop", "timeout first", "auth first", "workspace", "workspace mismatched code", "missing", "CP error", "owner conflict", "success", "unauthorized", "input", "execution", "session", "turn", "attempt", "private enum"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager, kube, input, _, ticket := providerCredentialRefreshRouteFixture(t)
 			var logs bytes.Buffer
@@ -146,6 +146,14 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 					payload.ProviderDiagnostic.TerminalCode = "usage_limit_exceeded"
 				case "overload input":
 					payload.ProviderDiagnostic.InputDigest = strings.Repeat("f", 64)
+				}
+			case "native stop", "timeout first", "auth first":
+				payload.ProviderDiagnostic.Detail = "INTERRUPTED"
+				payload.ProviderDiagnostic.Notification, payload.ProviderDiagnostic.NotificationError = "NONE", "NONE"
+				if scenario == "timeout first" {
+					payload.SafeErrorCode = "RUNTIME_LIMIT_EXCEEDED"
+				} else if scenario == "auth first" {
+					payload.SafeErrorCode = "PROVIDER_AUTH_REJECTED"
 				}
 			case "interrupted":
 				payload.ProviderDiagnostic.Detail = "CONTEXT_CANCELLED"
@@ -214,7 +222,7 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 			if response.Code != wantStatus || len(client.requests) != calls {
 				t.Fatalf("status=%d calls=%d", response.Code, len(client.requests))
 			}
-			if scenario == "exact" || scenario == "overload" || scenario == "interrupted" || scenario == "workspace" || scenario == "missing" {
+			if scenario == "exact" || scenario == "overload" || scenario == "interrupted" || scenario == "native stop" || scenario == "timeout first" || scenario == "auth first" || scenario == "workspace" || scenario == "missing" {
 				if !deleted || strings.Count(logs.String(), providerCompletionDiagnosticLog) != 1 {
 					t.Fatal("commit did not produce one pre-cleanup observation")
 				}
@@ -242,6 +250,9 @@ func TestProviderCompletionDiagnosticOwnerCommitBeforeCleanup(t *testing.T) {
 				got := client.requests[0]
 				if got.GetMutation().GetIdempotencyKey() != stableKey(input.LeaseRef, "complete") || got.GetLeaseRef() != input.LeaseRef || got.GetFence() != input.LeaseFence || got.GetGeneration() != input.LeaseGeneration {
 					t.Fatal("completion changed the existing owner intent scope")
+				}
+				if scenario == "native stop" {
+					payload.SafeErrorCode, payload.ResultSummary = "RUNTIME_UNAVAILABLE", "i18n:RUNTIME_INTERRUPTED"
 				}
 				if got.GetSafeErrorCode() != payload.SafeErrorCode || got.GetResultSummary() != payload.ResultSummary || got.GetUsage().GetTotalTokens() != 3 || got.GetUsage().GetCompleteness() != cp.UsageCompleteness_USAGE_COMPLETENESS_PARTIAL || got.GetNativeSession() != nil {
 					t.Fatal("diagnostic changed CP state payload")

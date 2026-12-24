@@ -60,6 +60,9 @@ service PlatformQueryService {
   rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
   rpc GetWorkflow(GetWorkflowRequest) returns (GetWorkflowResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc ListSharedChats(ListSharedChatsRequest) returns (ListSharedChatsResponse);
+  rpc ReadSharedChat(ReadSharedChatRequest) returns (ReadSharedChatResponse);
+  rpc GetChatShare(GetChatShareRequest) returns (GetChatShareResponse);
   rpc ListChatPins(ListChatPinsRequest) returns (ListChatPinsResponse);
   rpc ListWorkMessages(ListWorkMessagesRequest) returns (ListWorkMessagesResponse);
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
@@ -142,6 +145,7 @@ service PlatformQueryService {
 }
 
 service PlatformCommandService {
+  rpc ReplaceChatShare(ReplaceChatShareRequest) returns (ReplaceChatShareResponse);
   rpc ReplaceChatPins(ReplaceChatPinsRequest) returns (ReplaceChatPinsResponse);
   rpc SendWorkMessage(SendWorkMessageRequest) returns (SendWorkMessageResponse);
   rpc CancelWorkMessage(CancelWorkMessageRequest) returns (CancelWorkMessageResponse);
@@ -1413,6 +1417,8 @@ message RunEvent {
   ModelCostEstimate model_cost_estimate = 28;
   // Необязательный срок текущей стадии для отображения в истории.
   RunStageTiming stage_timing = 29;
+  // Краткий исход без диагностических идентификаторов, времени и учёта токенов.
+  ModelRequestStatus model_request_status = 30;
 }
 
 // Оценка учтённых токенов вычисляется владельцем по закреплённому тарифу, отдельно от списаний.
@@ -1434,6 +1440,8 @@ message ModelMeasurement {
   optional int64 duration_ms = 6;
   optional int64 ttft_ms = 7;
   TokenUsage usage = 8;
+  // Закрытая категория отказа транспорта. Не даёт полномочий на повтор запроса.
+  string failure = 9;
 }
 
 message RunEventExecution {
@@ -3119,6 +3127,61 @@ message LogicalWorkSession {
   bool paused = 7;
   google.protobuf.Timestamp last_message_at = 8;
 }
+message ChatAudienceMember {
+  string ref = 1;
+  string name = 2;
+}
+message ChatShare {
+  int64 version = 1;
+  string audience = 2;
+  repeated string recipients = 3;
+  repeated ChatAudienceMember members = 4;
+}
+message SharedChat {
+  string session_ref = 1;
+  string project_ref = 2;
+  string project_name = 3;
+  string title = 4;
+  string author = 5;
+  string agent = 6;
+}
+message SharedChatMessage {
+  string ref = 1;
+  string actor = 2;
+  bool from_user = 3;
+  string text = 4;
+  string occurred_at = 5;
+}
+message SharedChatPage {
+  repeated SharedChat items = 1;
+  string next_cursor = 2;
+}
+message SharedChatHistory {
+  SharedChat chat = 1;
+  repeated SharedChatMessage items = 2;
+  string next_cursor = 3;
+}
+message ListSharedChatsRequest {
+  string search = 1;
+  string cursor = 2;
+  string project_ref = 3;
+}
+message ListSharedChatsResponse { SharedChatPage page = 1; }
+message ReadSharedChatRequest {
+  string session_ref = 1;
+  string cursor = 2;
+}
+message ReadSharedChatResponse { SharedChatHistory history = 1; }
+message GetChatShareRequest { string session_ref = 1; }
+message GetChatShareResponse { ChatShare share = 1; }
+message ReplaceChatShareRequest {
+  MutationContext mutation = 1;
+  string session_ref = 2;
+  string audience = 3;
+  repeated string recipients = 4;
+}
+message ReplaceChatShareResponse { ChatShare share = 1; }
+
 message ListChatPinsRequest {}
 message ListChatPinsResponse {
   ChatPinPage pins = 1;
@@ -5047,6 +5110,8 @@ message DelegateExecutionRequest {
   string task = 6;
   google.protobuf.Struct input = 7;
   string workflow_step_key = 8;
+  // Выбор подтверждённого отказа. Владелец получает исходное задание из графа.
+  string retry_child_run_ref = 9;
 }
 message DelegateExecutionResponse {
   Run child_run = 1;
@@ -9335,6 +9400,14 @@ message ObserveProviderModelCatalogRequest {
   string probe_configuration_sha256 = 14;
 }
 
+// Причина завершения разового запроса без текста запроса и ответа.
+enum ModelProbeFailure {
+  MODEL_PROBE_FAILURE_UNSPECIFIED = 0;
+  MODEL_PROBE_FAILURE_BUDGET = 1;
+  MODEL_PROBE_FAILURE_TIMEOUT = 2;
+  MODEL_PROBE_FAILURE_INVALID_REPLY = 3;
+}
+
 message ObserveProviderModelCatalogResponse {
   string account_ref = 1;
   string credential_revision_ref = 2;
@@ -9342,6 +9415,7 @@ message ObserveProviderModelCatalogResponse {
   ProviderModelCatalogSource source = 4;
   repeated ProviderModelCatalogRecord models = 5;
   ProviderModelCatalogFailure failure = 6;
+  ModelProbeFailure probe_failure = 7;
 }
 message CheckProviderCredentialMaterializerReadinessResponse {
   bool ready = 1;
@@ -10169,6 +10243,7 @@ message RuntimeModelProviderConfiguration {
   string api = 11;
   string route_kind = 12;
   string route_version = 13;
+  string probe_mode = 14;
 }
 
 message RuntimeModelProviderModel {
@@ -11381,4 +11456,12 @@ message CreateProjectFolder {
   string project_ref = 2;
   string parent_path = 3;
   string name = 4;
+}
+
+// Проекция запроса в обычной истории выполнения. Не служит основанием для повтора.
+message ModelRequestStatus {
+  string phase = 1;
+  string outcome = 2;
+  string failure = 3;
+  optional bool started = 4;
 }

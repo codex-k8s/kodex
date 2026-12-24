@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 129 and .policy.authority_abi_version == 2 and
+  .policy_revision == 130 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -804,7 +804,7 @@ jq -e --slurpfile predecessor "$decision_candidate" '
 availability_candidate="$temporary_directory/authority-policy-129.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$availability_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 129 --output "$availability_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$backup_candidate" '
@@ -821,6 +821,24 @@ jq -e --slurpfile predecessor "$backup_candidate" '
     .policy.operation_bindings |= map(select(.operation_id != $id)) |
     .policy.authority_proof_producers[].allowed_operation_ids |= map(select(. != $id))) == $predecessor[0])
 ' "$availability_candidate" >/dev/null || fail 'availability policy changes a predecessor binding'
-cmp -s "$availability_candidate" "$canonical" || fail 'generated revision 129 differs from the canonical publisher file'
+sharing_candidate="$temporary_directory/authority-policy-130.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$sharing_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$availability_candidate" '
+  ["platform.query.shared-chats.list", "platform.query.shared-chat.read", "platform.query.chat-share.get", "platform.command.chat-share.replace"] as $ids |
+  .policy_revision == 130 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == ($ids|sort) and all($new[];
+     .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.oidc" and .permission == .operation_id and
+     .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false)) and
+  ((.policy_revision = 129 |
+    .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
+' "$sharing_candidate" >/dev/null || fail 'chat sharing policy changes a predecessor binding'
+cmp -s "$sharing_candidate" "$canonical" || fail 'generated revision 130 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

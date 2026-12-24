@@ -363,7 +363,7 @@ codegen и render обоих профилей с fixture release locks, Docker r
 cancel/join на barrier/PG/RPC/commit. Реальный CP не подменяется этими фейками.
 
 Production overlay `deploy/k8s/overlays/production/email-bridge` включён в
-web-only и web-with-mattermost. Runtime/migration включены в image manifest и
+web-only. Runtime/migration включены в image manifest и
 закрытый release target registry. Mail egress не расширялся. Пустая mailbox
 projection допускает инфраструктурную readiness, но HEALTH/send закрыто
 отклоняются. Issuer использует `internal-rpc-authority-email-bridge-workload-tls`

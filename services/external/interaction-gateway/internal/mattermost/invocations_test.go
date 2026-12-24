@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	"github.com/codex-k8s/kodex/libs/go/credentialfs"
 	"github.com/codex-k8s/kodex/libs/go/integrationpackage"
+	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/projectedcredential"
 	"github.com/mattermost/mattermost/server/public/model"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -25,7 +27,7 @@ import (
 // RU: claimFixture выводит синтетический claim из фактических схемы, области, риска и политики подтверждения поставленной capability с точными дайджестами.
 func claimFixture(t *testing.T, key string, input map[string]any) (*Adapter, *controlplanev1.IntegrationInvocationClaim) {
 	t.Helper()
-	adapter, err := New(Config{CredentialDirectory: t.TempDir(), ProxyURL: "http://" + egressProxyHost, AllowedHosts: "chat.example.test", Timeout: time.Second}, localizerForTest(t))
+	adapter, err := New(Config{CredentialDirectory: t.TempDir(), ProxyURL: "http://" + egressProxyHost, Timeout: time.Second}, localizerForTest(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,14 +185,14 @@ func TestCredentialProjectionRequiresExactContentAndBoundedWait(t *testing.T) {
 	}
 	clear(actual)
 	credential.ContentSha256 = strings.Repeat("0", 64)
-	if _, err := adapter.readInvocationCredential(t.Context(), credential); err == nil {
-		t.Fatal("different credential generation accepted")
+	if _, err := adapter.readInvocationCredential(t.Context(), credential); err == nil || errors.Is(err, projectedcredential.ErrPending) {
+		t.Fatal("different credential generation accepted or retried")
 	}
 	credential.SecretRef = credentialSecretPrefix + "missing"
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
 	defer cancel()
-	if _, err := adapter.readInvocationCredential(ctx, credential); err == nil {
-		t.Fatal("missing credential did not close")
+	if _, err := adapter.readInvocationCredential(ctx, credential); !errors.Is(err, projectedcredential.ErrPending) || !errors.Is(err, errCredential) {
+		t.Fatal("missing projection must fail closed and remain distinguishable for a health check")
 	}
 	adapter.timeout = 20 * time.Millisecond
 	started := time.Now()

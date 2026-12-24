@@ -15,24 +15,21 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
-// testManagedIntegrationPackageExecution checks managed integration package pins and private test
-// claims, rejecting unsafe READ health approval and retaining only valid credential bindings.
-// testManagedIntegrationPackageExecution проверяет версии пакета управляемой интеграции и
-// приватные захваты теста, отклоняя небезопасное подтверждение READ-проверки и сохраняя только
-// допустимые привязки учётных данных.
-func testManagedIntegrationPackageExecution(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, published command.Result) {
+// exercisePinnedPackage checks the actual private test claim against the published package and completes it once.
+// exercisePinnedPackage сверяет пакет из задания проверки с опубликованной ревизией и однократно завершает задание.
+func exercisePinnedPackage(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, published command.Result, origin string) (entity.IntegrationConnection, integrationpackage.Package) {
 	t.Helper()
 	connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
 	if err != nil || connection.DefinitionDigest != published.ManagedRevision.Digest || connection.State != "NOT_CONNECTED" {
 		t.Fatalf("managed package did not bind actual connection pins: %+v %v", connection, err)
 	}
 	definition, err := integrationpackage.Parse([]byte(published.ManagedRevision.Content))
-	if err != nil || definition.Metadata.Origin != "UI" {
-		t.Fatalf("owner did not assign UI origin: %v", err)
+	if err != nil || definition.Metadata.Origin != origin {
+		t.Fatalf("owner did not assign expected origin: %v", err)
 	}
 	version := connection.Version
 	tested, err := service.Execute(ctx, command.Command{Kind: command.TestConnection, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "managed-package-test", ExpectedVersion: &version}, Payload: command.ConnectionInput{Ref: connectionRef}})
+		Mutation: value.Mutation{IdempotencyKey: "managed-package-test-" + connectionRef, ExpectedVersion: &version}, Payload: command.ConnectionInput{Ref: connectionRef}})
 	if err != nil || tested.Connection == nil {
 		t.Fatalf("queue managed package test: %v", err)
 	}
@@ -54,17 +51,28 @@ func testManagedIntegrationPackageExecution(t *testing.T, ctx context.Context, r
 	}
 	raw, ok := found["definitionPackage"].([]byte)
 	claimed, err := integrationpackage.Parse(raw)
-	if !ok || err != nil || claimed.Digest != definition.Digest || claimed.Metadata.Origin != "UI" {
+	if !ok || err != nil || claimed.Digest != definition.Digest || claimed.Metadata.Origin != origin {
 		t.Fatalf("private claim lost exact package: %v", err)
 	}
 	completed, err := service.Execute(ctx, command.Command{Kind: command.CompleteConnectionTest, Principal: worker,
-		Mutation: value.Mutation{IdempotencyKey: "managed-package-test-complete"}, Payload: command.IntegrationConnectionTestInput{
+		Mutation: value.Mutation{IdempotencyKey: "managed-package-test-complete-" + connectionRef}, Payload: command.IntegrationConnectionTestInput{
 			TestRef: found["testRef"].(string), LeaseRef: found["leaseRef"].(string), Fence: found["fence"].(string),
 			Generation: found["generation"].(int64), Success: true}})
 	if err != nil || completed.Connection == nil || completed.Connection.State != "CONNECTED" {
 		t.Fatalf("managed test completion: %v", err)
 	}
-	testManagedRuntimeCapabilityAuthority(t, ctx, repository, service, owner, *completed.Connection, definition)
+	return *completed.Connection, definition
+}
+
+// testManagedIntegrationPackageExecution checks managed integration package pins and private test
+// claims, rejecting unsafe READ health approval and retaining only valid credential bindings.
+// testManagedIntegrationPackageExecution проверяет версии пакета управляемой интеграции и
+// приватные захваты теста, отклоняя небезопасное подтверждение READ-проверки и сохраняя только
+// допустимые привязки учётных данных.
+func testManagedIntegrationPackageExecution(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, published command.Result) {
+	t.Helper()
+	connected, definition := exercisePinnedPackage(t, ctx, repository, service, owner, connectionRef, published, "UI")
+	testManagedRuntimeCapabilityAuthority(t, ctx, repository, service, owner, connected, definition)
 	// Перепривязка не вправе наследовать Secret descriptor прежней ревизии,
 	// даже если новый пакет пока не требует credential.
 	if _, err := repository.pool.Exec(ctx, `WITH revision AS (
@@ -96,7 +104,7 @@ FROM revision WHERE connection.id=revision.connection_id`, connectionRef); err !
 	if err != nil || invalid.ManagedConfiguration == nil || invalid.ManagedRevision == nil || invalid.ManagedRevision.State != "DRAFT" {
 		t.Fatalf("create invalid health policy draft: %v", err)
 	}
-	version = invalid.ManagedConfiguration.Version
+	version := invalid.ManagedConfiguration.Version
 	invalid, err = service.Execute(ctx, command.Command{Kind: command.ValidateIntegrationDefinition, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "managed-package-gated-health-validate", ExpectedVersion: &version},
 		Payload:  command.ManagedConfigurationInput{ConfigurationRef: invalid.ManagedConfiguration.Ref, RevisionRef: invalid.ManagedRevision.Ref}})
@@ -120,7 +128,7 @@ FROM revision WHERE connection.id=revision.connection_id`, connectionRef); err !
 		command.ValidateIntegrationDefinition, command.PublishIntegrationDefinition, command.RebindIntegrationDefinition,
 		command.ManagedConfigurationInput{Name: definition.Spec.Name, ContentFormat: "JSON", Content: string(asJSON(definition))},
 		entity.ManagedConfigurationConsumer{Kind: "INTEGRATION_CONNECTION", Ref: connectionRef})
-	connection, err = service.GetIntegrationConnection(ctx, owner, connectionRef)
+	connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
 	if err != nil || connection.DefinitionDigest != second.ManagedRevision.Digest || connection.CredentialRevision != nil || !slices.Contains(connection.NextActions, "TEST") || connection.TestRequiresApproval {
 		t.Fatalf("narrowed health binding retained obsolete credential or unsafe test policy: %v", err)
 	}

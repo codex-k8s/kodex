@@ -16,14 +16,6 @@ on:
         description: Exact SHA-256 of release-lock.json
         required: true
         type: string
-      deployment_profile:
-        description: Deployment profile used by the build
-        required: true
-        default: web-only
-        type: choice
-        options:
-          - web-only
-          - web-with-mattermost
 
 permissions:
   actions: read
@@ -114,8 +106,7 @@ jobs:
           OIDC_POD_COMPONENT: ${{ vars.KODEX_OIDC_POD_COMPONENT }}
           OIDC_TARGET_PORT: ${{ vars.KODEX_OIDC_TARGET_PORT }}
           DISABLE_OBSERVABILITY: ${{ vars.KODEX_DISABLE_OBSERVABILITY }}
-          MATTERMOST_HOST: ${{ vars.KODEX_MATTERMOST_HOST }}
-          DEPLOYMENT_PROFILE: ${{ inputs.deployment_profile }}
+          DEPLOYMENT_PROFILE: web-only
         run: |
           test "$(<release-artifact/release-lock.sha256)" = "$LOCK_SHA256"
           tools/release/validate-release-lock.sh \
@@ -137,10 +128,6 @@ jobs:
             --oidc-namespace "$OIDC_NAMESPACE" --oidc-pod-name "$OIDC_POD_NAME" \
             --oidc-pod-component "$OIDC_POD_COMPONENT" --oidc-target-port "$OIDC_TARGET_PORT"
           )
-          if [[ "$DEPLOYMENT_PROFILE" == "web-with-mattermost" ]]; then
-            test -n "$MATTERMOST_HOST"
-            render_arguments+=(--mattermost-host "$MATTERMOST_HOST")
-          fi
           if [[ -n "$CONTROL_TLS_RECOVERY_HOST" ]]; then
             render_arguments+=(--control-tls-recovery-host "$CONTROL_TLS_RECOVERY_HOST")
           fi
@@ -152,7 +139,7 @@ jobs:
       - name: Upload render for separate owner deployment
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ${{ inputs.deployment_profile }}-render-${{ inputs.source_sha }}
+          name: web-only-render-${{ inputs.source_sha }}
           path: |
             release.yaml
             release.sha256

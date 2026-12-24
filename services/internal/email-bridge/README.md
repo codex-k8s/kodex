@@ -144,7 +144,7 @@ caller headers. При смене конфигурации/DNS pins owner обн
 ожидания; несовпадение во время rollout закрыто отклоняется без direct/8080
 fallback. STARTTLS greeting остаётся opaque, credentials передаются только после TLS.
 
-Production overlay включён в `web-only` и `web-with-mattermost`. Release manifest
+Production overlay включён в `web-only`. Release manifest
 содержит `email-bridge:runtime` и `email-bridge-migration:migration` как разные
 immutable images. Worker defaults: batch 16, interval 15 секунд, cycle budget
 5 секунд; допустимы batch 1..64 и interval 5..300 секунд через

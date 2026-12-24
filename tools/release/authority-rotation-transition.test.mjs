@@ -86,7 +86,7 @@ test('source rotation job uses exact offline Go wrapper and target source',()=>{
 });
 
 test('rotation job reuses exact rendered migrator authority and network paths',()=>{
-	const rendered=execFileSync('kubectl',['kustomize',`${source}/deploy/k8s/profiles/web-with-mattermost`],{encoding:'utf8',maxBuffer:16<<20});
+	const rendered=execFileSync('kubectl',['kustomize',`${source}/deploy/k8s/profiles/web-only`],{encoding:'utf8',maxBuffer:16<<20});
 	const resources=JSON.parse(execFileSync('yq',['eval-all','-o=json','[.]','-'],{input:rendered,encoding:'utf8',maxBuffer:16<<20}));
 	const find=(kind,name)=>resources.find(value=>value.kind===kind&&value.metadata?.name===name);
 	validateRotationPrerequisites(find('ServiceAccount','internal-rpc-authority-migrator'),find('NetworkPolicy','internal-rpc-authority-migrator'),find('NetworkPolicy','internal-rpc-authority-postgresql-from-migrator'));

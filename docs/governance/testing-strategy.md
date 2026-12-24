@@ -54,7 +54,7 @@ credentials. Отсутствие или незапущенный контур �
   nested-workflow, system-assistant и optional-Mattermost сценариев;
 - security-negative проверки owner/project/resource boundary, replay, CSRF,
   Origin, credential leakage и exact grants;
-- render обоих профилей `web-only` и `web-with-mattermost`, schema и policy
+- render профиля `web-only`, schema и policy
   assertions, immutable image refs и отсутствие запрещённых материалов.
 
 Простой glue-код не получает тест ради покрытия. Тестовая оснастка обязательна,

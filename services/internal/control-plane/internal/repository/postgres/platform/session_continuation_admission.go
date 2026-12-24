@@ -3,9 +3,11 @@ package platform
 import (
 	"context"
 	_ "embed"
+	"errors"
 
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // querySessionContinuationLockedState reads archive and turn state in a fresh statement after the session is locked.
@@ -48,6 +50,10 @@ func checkLockedContinuationSession(ctx context.Context, tx pgx.Tx, organization
 	return admission.check()
 }
 
+// errWorkMessageSessionBusy identifies only a failed NOWAIT before the delivery receipt is inserted.
+// errWorkMessageSessionBusy обозначает только отказ NOWAIT до записи квитанции доставки.
+var errWorkMessageSessionBusy = errors.New("work message session lock is busy")
+
 // recheckWorkMessageSnapshotAdmission locks approved recipients that reuse an existing turn or pause.
 // The sorted recipient order is stable. A new pump already holds its session lock, so the late
 // check never acquires a session lock ahead of the pump's project or maintenance locks.
@@ -67,6 +73,10 @@ func recheckWorkMessageSnapshotAdmission(ctx context.Context, tx pgx.Tx, current
 		if err := tx.QueryRow(ctx, queryWorkspaceArchiveLockSession, pgx.StrictNamedArgs{
 			"organization_id": current.organizationID, "session_id": recipient.sessionID,
 		}).Scan(&locked); err != nil || locked != recipient.sessionID {
+			var failure *pgconn.PgError
+			if errors.As(err, &failure) && failure.Code == "55P03" {
+				return errWorkMessageSessionBusy
+			}
 			return errs.ErrUnavailable
 		}
 		snapshotFailed, _, err := readLockedContinuationState(ctx, tx, current.organizationID, recipient.sessionID)

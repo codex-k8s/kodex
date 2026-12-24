@@ -15,7 +15,7 @@ updated: 2026-11-12
 одной реплики закрывает допуск другой, несмотря на её ещё действующий срок;
 для сборщика это отменяет BuildKit, а owner затем фиксирует lease expiry.
 
-`web-only` и `web-with-mattermost` подключают существующий компонент
+`web-only` подключает существующий компонент
 `platform-worker-grant-instances`. Единственное изменение issuance — Pod UID
 из Downward API и format marker. У runtime-controller переменная добавляется
 существующему native init sidecar, без второго контейнера. Одноразовые admission

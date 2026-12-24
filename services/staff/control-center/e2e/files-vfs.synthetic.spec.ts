@@ -293,12 +293,17 @@ for (const [type, bytes] of Object.entries(documents)) {
       ).toBeVisible();
       await dialog.getByRole("button", { name: "Разметка страниц" }).click();
       await expect(dialog.getByText("Страница 1 из 24")).toBeVisible();
+      const firstPage = dialog.locator('[data-print-page="0"]');
+      const secondPage = dialog.locator('[data-print-page="1"]');
       await expect(
-        dialog.getByText("Ячейка 1.1", { exact: true }),
+        firstPage.getByText("Ячейка 1.1", { exact: true }),
       ).toBeVisible();
-      await expect(dialog.getByText("Ячейка 1.7", { exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        firstPage.getByText("Ячейка 1.7", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        secondPage.getByText("Ячейка 1.7", { exact: true }),
+      ).toBeVisible();
     }
     await expect(
       dialog.getByRole("button", { name: "Скачать" }),

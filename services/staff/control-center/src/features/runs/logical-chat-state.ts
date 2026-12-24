@@ -39,6 +39,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       : "";
   });
   let request: AbortController | undefined;
+  let firstConnectionTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshPending = false;
   let fullRead = false;
@@ -63,6 +64,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   }
 
   async function refresh(onlyScheduled = false): Promise<void> {
+    stopWaiting();
     if (!onlyScheduled) {
       fullRead = true;
       recheckGraphs = true;
@@ -215,7 +217,13 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     scheduleRefresh();
   }
 
+  function stopWaiting(): void {
+    clearTimeout(firstConnectionTimer);
+    firstConnectionTimer = undefined;
+  }
+
   function cancelReads(): void {
+    stopWaiting();
     recheckGraphs = false;
     permissionsChanged = false;
     fullRead = false;
@@ -234,6 +242,21 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       snapshot.value = undefined;
       problem.value = undefined;
       loading.value = false;
+      // При открытии сохранённого окна первая синхронизация подтверждает
+      // права сразу на несколько чатов. Загружаем каждый журнал один раз.
+      // Если связь задержалась, читаем через HTTP и перепроверяем при возврате.
+      if (
+        key.value &&
+        !hidden() &&
+        (realtime.platformState.state === "connecting" ||
+          realtime.platformState.state === "recovering") &&
+        realtime.platformState.attempt === 0 &&
+        !realtime.platformSequence
+      ) {
+        loading.value = true;
+        firstConnectionTimer = setTimeout(() => void refresh(), 2200);
+        return;
+      }
       void refresh();
     },
     { immediate: true, flush: "sync" },
@@ -276,7 +299,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   watch(
     () => realtime.platformState.state,
     (state) => {
-      if (state === "live") revalidate();
+      if (
+        firstConnectionTimer !== undefined &&
+        (state === "live" || state === "offline")
+      ) {
+        void refresh();
+      } else if (state === "live") revalidate();
     },
   );
   watch(
@@ -346,7 +374,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   );
 
   const returned = () => {
-    if (!hidden()) revalidate();
+    if (!hidden() && firstConnectionTimer === undefined) revalidate();
   };
   if (typeof window !== "undefined") window.addEventListener("focus", returned);
   if (typeof document !== "undefined")

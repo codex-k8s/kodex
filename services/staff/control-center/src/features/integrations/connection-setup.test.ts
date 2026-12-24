@@ -100,6 +100,25 @@ describe("двухфазная настройка подключения", () =>
       canConfigureCredential(template, { ...bound, nextActions: [] }),
     ).toBe(false);
   });
+  it("разрешает смену настроенного ключа только по действию сервера", () => {
+    const current = connection(3, true);
+    const token = definition("github-token");
+    expect(canConfigureCredential(token, current)).toBe(false);
+    expect(
+      canConfigureCredential(token, {
+        ...current,
+        nextActions: ["CONFIGURE_CREDENTIAL"],
+      }),
+    ).toBe(true);
+    expect(
+      canConfigureCredential(token, {
+        ...current,
+        credentialPolicy: "INITIATOR_REQUIRED",
+        nextActions: ["CONFIGURE_CREDENTIAL"],
+      }),
+    ).toBe(false);
+  });
+
   it("не выбирает TOKEN endpoint при missing либо broker metadata", () => {
     const missing = connection(3);
     delete missing.credentialDelivery;

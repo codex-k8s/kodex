@@ -530,7 +530,7 @@ func TestBootstrapComponent(t *testing.T) {
 		testNestedDelegation(t, ctx, repository)
 	})
 	t.Run("human gate resolves once and completes root", func(t *testing.T) {
-		testHumanGateLifecycle(t, ctx, repository)
+		testHumanGateLifecycle(t, ctx, repository, pool)
 	})
 	t.Run("idempotency occ and concurrent run creation", func(t *testing.T) {
 		testIdempotencyOCCAndConcurrentRuns(t, ctx, repository)
@@ -5671,7 +5671,7 @@ func testIdempotencyOCCAndConcurrentRuns(t *testing.T, ctx context.Context, repo
 // REQUEST_CHANGES создаёт отдельный physical child и сохраняет первый gate; новый result gate предшествует final callback.
 // Card counters и исторические source/consequence проверяются по actual owner reads;
 // тестовые команды не являются ручным review или работающим агентом.
-func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repository) {
+func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repository, pool *pgxpool.Pool) {
 	seedObservedCatalogFixture(t, ctx, repository)
 	t.Helper()
 	owner := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
@@ -5844,6 +5844,9 @@ func testHumanGateLifecycle(t *testing.T, ctx context.Context, repository *Repos
 		t.Fatal("approved rework callback did not finish the exact workflow")
 	}
 	testOwnerGateList(t, ctx, service, owner, project.Project.Ref)
+	t.Run("mattermost_decision_only", func(t *testing.T) {
+		testMattermostWorkflowGate(t, ctx, repository, pool, service, owner, worker, project.Project.Ref, published.Workflow.Ref, openResultGate)
+	})
 }
 
 // testCoordinatorOwnedWorkflow publishes a workflow whose only stage belongs to its coordinator

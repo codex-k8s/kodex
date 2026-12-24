@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {fingerprint,withPrivatePatchFile} from './scoped-release.mjs';
 import {catalogPolicyTransition,authorityPolicyTransitionConfiguration,authorityPolicyReadbackContract} from './authority-catalog-transition.mjs';
 import {telegramPolicyTransition} from './authority-telegram-transition.mjs';
-import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
+import {runtimeInspectionAuthorityTransition,searchAndRouteAuthorityTransition,routeDecisionAuthorityTransition,sharingAuthorityTransition,availabilityAuthorityTransition,backupAuthorityTransition,routeBackupAuthorityTransition,searchServicesAuthorityTransition,providerRouteRegistrationAuthorityTransition,runtimeWebReadAuthorityTransition,usesImmutableCatalogProjection,workChatAuthorityTransition} from './authority-work-chat-transition.mjs';
 import {resolveTelegramExecutorSource} from './telegram-executor-source.mjs';
 import {resolvePersonalIntegrationsExecutorSource,migrationInspectTimeoutMs} from './personal-integrations-executor-source.mjs';
 import {readPrivateJSON} from '../../infra/public-ingress/edge-plan.mjs';
@@ -492,9 +492,10 @@ async function main(args){
     }
     requireValue(['--authority-plan','--authority-evidence','--authority-status-plan','--authority-status-evidence'].every(k=>options[k]),
       'COMPONENT_API_TRAFFIC_AUTHORITY_TERMINAL_REQUIRED');
-    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal,readSearchAndRouteAuthorityTerminal,readRouteDecisionAuthorityTerminal,readAvailabilityAuthorityTerminal,readBackupAuthorityTerminal,readRouteBackupAuthorityTerminal,readSearchServicesAuthorityTerminal,readProviderRouteRegistrationAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
+    const {readCatalogAuthorityTerminal,readTelegramAuthorityTerminal,readWorkChatAuthorityTerminal,readRuntimeInspectionAuthorityTerminal,readRuntimeWebReadAuthorityTerminal,readSearchAndRouteAuthorityTerminal,readRouteDecisionAuthorityTerminal,readSharingAuthorityTerminal,readAvailabilityAuthorityTerminal,readBackupAuthorityTerminal,readRouteBackupAuthorityTerminal,readSearchServicesAuthorityTerminal,readProviderRouteRegistrationAuthorityTerminal}=await import('./authority-rotation-transition.mjs');
     const profile=previous?.plan?.authorityTransition??catalogPolicyTransition;
     const readTerminal=profile===searchAndRouteAuthorityTransition?readSearchAndRouteAuthorityTerminal
+      :profile===sharingAuthorityTransition?readSharingAuthorityTerminal
       :profile===availabilityAuthorityTransition?readAvailabilityAuthorityTerminal
       :profile===backupAuthorityTransition?readBackupAuthorityTerminal
       :profile===routeBackupAuthorityTransition?readRouteBackupAuthorityTerminal

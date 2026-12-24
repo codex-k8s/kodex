@@ -346,11 +346,9 @@ schema/release и повторно не создаются и не переза�
 
 `web-only` требует PostgreSQL, NATS, control-plane,
 control-api-gateway, runtime-controller, agent-runner capacity, scheduler,
-integration-gateway с пустым catalog и реальный warm assistant. Interaction
-gateway и Mattermost не входят в профиль.
-
-`web-with-mattermost` добавляет interaction gateway и выбранные capabilities.
-Каждая capability имеет самостоятельную readiness/delivery policy.
+integration-gateway с пустым catalog и реальный warm assistant. Шлюз
+interaction-gateway поставляется всегда. Подключение Mattermost и права
+на каждое действие настраиваются отдельно через интеграции.
 
 ## Удаляемый контур
 
