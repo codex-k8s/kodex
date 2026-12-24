@@ -140,6 +140,7 @@ test("synthetic: предпросмотр Git показывает действ�
       ref: source.connectionRef,
       version: 12,
       name: "Рабочее подключение",
+      publicConfiguration: { owner: "example", repository: "repository" },
       definitionKey: "github",
       state: "CONNECTED",
       credentialPolicy: "PROJECT_SHARED",
@@ -371,6 +372,7 @@ test("synthetic: ошибка учётных данных ведёт к дост
           ref: connectionRef,
           version: 12,
           name: "Рабочее подключение",
+          publicConfiguration: { owner: "example", repository: "repository" },
           definitionKey: "github",
         },
       });

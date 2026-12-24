@@ -196,6 +196,15 @@ function applyConnectionSnapshot(): boolean {
   integrationsLoaded.value = true;
   return true;
 }
+function invalidIntegrationPage() {
+  return new AppProblem({
+    status: 502,
+    code: "INVALID_INTEGRATION_PAGE",
+    kind: "unknown",
+    retryable: true,
+  });
+}
+
 async function loadConnections(more = false): Promise<void> {
   if (
     !connectionActive ||
@@ -241,7 +250,7 @@ async function loadConnections(more = false): Promise<void> {
         (page.nextPageToken === token ||
           (more && connectionCursors.has(page.nextPageToken))))
     )
-      throw new Error("Invalid integration connection cursor sequence");
+      throw invalidIntegrationPage();
     if (!more) connectionCursors.clear();
     if (token) connectionCursors.add(token);
     connectionEntries.value = items;
@@ -514,7 +523,7 @@ async function loadCatalogPage(more = false): Promise<void> {
         (page.nextPageToken === catalogNextPageToken.value ||
           catalogCursors.has(page.nextPageToken)))
     )
-      throw new Error("Invalid integration catalog page");
+      throw invalidIntegrationPage();
     if (!more) {
       const received = new Set(items.map((item) => item.key));
       const matches = await loadShippedIntegrationDefinitions(

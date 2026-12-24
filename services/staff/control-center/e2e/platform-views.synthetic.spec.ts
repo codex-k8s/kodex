@@ -1522,7 +1522,7 @@ test("обслуживание через отдельный сервис про
   await check.click();
   await expect(panel).toContainText("Сервис отвечает. Основной API недоступен");
   await expect(panel).not.toContainText(
-    "Панель получила данные через основной API",
+    "Сейчас панель работает через основной API",
   );
   await expect(panel).not.toContainText(
     "Проверьте состояние через основной канал",
@@ -1533,7 +1533,7 @@ test("обслуживание через отдельный сервис про
   relayStatus = 200;
   await check.click();
   await expect(panel).toContainText(
-    "Панель получила данные через основной API",
+    "Сейчас панель работает через основной API",
   );
   await expect(transfer).toBeVisible();
   await transfer.click();

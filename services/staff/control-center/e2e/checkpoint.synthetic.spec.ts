@@ -107,9 +107,11 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Другой агент" }).click();
     await expect.poll(() => agents.at(-1)).toBe("agent_second");
     await page.getByRole("combobox").first().fill("agent");
-    await page.waitForTimeout(250);
-    expect(queries.at(-1)).toBe("");
-    await expect.poll(() => queries.at(-1)).toBe("agent");
+    await expect(page.getByRole("option", { name: /agent.ref/ })).toBeVisible();
+    await expect(page.getByRole("option", { name: /runtime.ref/ })).toHaveCount(
+      0,
+    );
+    expect(queries.every((query) => query === "")).toBe(true);
     const panel = page.getByRole("region", { name: "Учётные данные почты" });
     await expect(
       panel.getByRole("button", { name: /запис|диктов|микроф/i }),

@@ -240,10 +240,13 @@ export async function checkRoleImageHistory(
     .click();
   const dialog = page.getByRole("dialog");
   await dialog.locator(".build-source summary").first().click();
-  await expect(dialog.locator(".cm-content")).toHaveAttribute(
-    "contenteditable",
-    "false",
-  );
+  const source = dialog.locator(".build-source[open] code");
+  await expect(source).toHaveText("FROM scratch\nLABEL fixture=synthetic");
+  expect(
+    await source.evaluate(
+      (element) => (element as HTMLElement).isContentEditable,
+    ),
+  ).toBe(false);
   await expect(dialog.locator(".voice-input-button")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Закрыть", exact: true }).click();
   await histories

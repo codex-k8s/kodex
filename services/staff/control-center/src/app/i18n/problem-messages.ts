@@ -19,6 +19,8 @@ export const problemMessages = {
       "Не удалось обновить данные из Git. Проверьте подключение и путь к файлу.",
     operationUnsupported:
       "Эту операцию нельзя импортировать. Проверьте её описание в OpenAPI.",
+    INVALID_INTEGRATION_PAGE:
+      "Не удалось загрузить список интеграций. Сервер вернул некорректную страницу. Обновите список.",
     connectionLost:
       "Нет ответа от сервера. Проверьте соединение и текущее состояние операции.",
     INTERNAL:
@@ -133,6 +135,8 @@ export const problemMessages = {
     syncFailed: "Could not sync from Git. Check the connection and file path.",
     operationUnsupported:
       "This operation cannot be imported. Check its OpenAPI definition.",
+    INVALID_INTEGRATION_PAGE:
+      "The server returned an invalid page of integrations. Refresh the list.",
     connectionLost:
       "No response from the server. Check your connection and the current operation status.",
     INTERNAL:

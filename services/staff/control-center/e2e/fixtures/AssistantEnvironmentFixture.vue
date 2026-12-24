@@ -72,7 +72,7 @@ const saved = ref<AssistantPlanOperationInput[]>([]);
       v-else-if="query.has('agent')"
       agent-ref="agent_fixture"
       project-ref="project_fixture"
-      :can-edit="false"
+      :can-edit="query.has('edit')"
     />
     <AssistantEnvironmentSettingsPanel
       v-else
