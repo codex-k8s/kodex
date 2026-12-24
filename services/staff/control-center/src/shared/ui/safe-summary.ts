@@ -1,5 +1,6 @@
-const opaqueRefSource = String.raw`\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b`;
-const opaqueRefPattern = new RegExp(opaqueRefSource, "g");
+const opaqueRefSource = String.raw`\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}`;
+// Дефис в конце входит в ссылку. Граница слова оставила бы его в тексте.
+export const opaqueRefPattern = new RegExp(opaqueRefSource, "g");
 const labeledOpaqueRefPattern = new RegExp(
   String.raw`(?:[,;]\s*)?\b(?:ref|id)\s*[:=]?\s*` + opaqueRefSource,
   "gi",

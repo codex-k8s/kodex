@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import {
   integrationOperation,
   toolActivityDetails,
@@ -582,10 +583,8 @@ function structuredToolResult(result: string): boolean {
 }
 const protectedToolField =
   /credential|authorization|password|token|secret|cookie|private[_-]?key|base64|raw|payload|workspaceActivity|searchActivity|userActivity|activityRestricted|^input$/i;
-const opaqueToolRef =
-  /\b(?:agt|art|bld|cap|cnv|con|edg|evt|gat|inc|int|job|mbr|msg|nod|pln|prj|rev|rol|rti|run|sch|ses|trn|usr|wfl)_[A-Za-z0-9_-]{8,}\b/g;
 function sanitizeToolValue(value: unknown, depth = 0): unknown {
-  if (typeof value === "string") return value.replace(opaqueToolRef, "—");
+  if (typeof value === "string") return value.replace(opaqueRefPattern, "—");
   if (typeof value !== "object" || value === null) return value;
   if (depth >= 5) return "—";
   if (Array.isArray(value))
@@ -680,7 +679,7 @@ function toolMetadata(tool: NonNullable<RunActivityItem["toolCall"]>) {
   )
     return structuredToolResult(result)
       ? JSON.stringify(sanitizeToolValue(JSON.parse(result)))
-      : result.replace(opaqueToolRef, "—");
+      : result.replace(opaqueRefPattern, "—");
   return undefined;
 }
 function toolResponse(tool: NonNullable<RunActivityItem["toolCall"]>) {
@@ -695,7 +694,7 @@ function toolResponse(tool: NonNullable<RunActivityItem["toolCall"]>) {
     return undefined;
   const code = structuredToolResult(result)
     ? formatToolCode(JSON.parse(result))
-    : result.replace(opaqueToolRef, "—");
+    : result.replace(opaqueRefPattern, "—");
   const limit = 1800;
   if (code.length > limit) {
     const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
