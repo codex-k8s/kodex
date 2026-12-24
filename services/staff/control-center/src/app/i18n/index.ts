@@ -1630,6 +1630,8 @@ const ru = {
     settingsConflict:
       "Проект изменился. Скопируйте нужные правки и откройте настройки заново.",
     emptyTitle: "Создайте первый Проект",
+    noneAvailable: "Нет доступных проектов. Попросите администратора добавить вас в проект.",
+    noMatches: "По вашему запросу проекты не найдены.",
     emptyText:
       "Интеграции подключать не обязательно — начать можно с инструкций и задачи.",
     open: "Открыть Проект",
@@ -8292,6 +8294,8 @@ const en = {
     settingsConflict:
       "The project changed. Copy any edits you want to keep and reopen settings.",
     emptyTitle: "Create your first Project",
+    noneAvailable: "No projects are available. Ask an administrator to add you to a project.",
+    noMatches: "No projects match your search.",
     emptyText:
       "Integrations are optional — start with instructions and a task.",
     open: "Open Project",
