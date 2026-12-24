@@ -333,6 +333,11 @@
       "source_binding_sha256": "92e71e262352f1da31f134d1ecb2fecc9a2a3ee94a3303f914ee9e51198f81a6"
     },
     {
+      "operation_id": "platform.command.chat-share.replace",
+      "source_binding_sha256": "2c8830b416d9e779f4affdba0412acf8bb142a7bee0eb9620a8d53775295506b",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.config-overlays.create-draft",
       "source_binding_sha256": "7b7461d0983ac6033f3c9c826ad48c50fe62e2a6aa58523bf09ed7c46da98142",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1708,6 +1713,11 @@
       "source_binding_sha256": "19c1a86b39c4a7224e1e7ad37b6926acaad3cb2cd05ea3302967737bb5d0f02a"
     },
     {
+      "operation_id": "platform.query.chat-share.get",
+      "source_binding_sha256": "16df2d3369fc488df069bc857086daa446d7bde4f14b9d404e80c94f8ef114a1",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.query.config-overlays.revisions.get",
       "source_binding_sha256": "88ffbbc2bcc8a6f426f479483028f3af0bcc8af33ec9c0340d86d15ca2b4d3ce",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -2120,6 +2130,16 @@
     {
       "operation_id": "platform.query.search-services.list",
       "source_binding_sha256": "4c000fcc992c1cccf8fe9e2e67f94794ae219b7c1f6760c9c7076720a9c1fd7b",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.shared-chat.read",
+      "source_binding_sha256": "642ccf0bb44b827709c88bed24f96481f24efd61ab1d3676d6cb58cc9cfcdff7",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.shared-chats.list",
+      "source_binding_sha256": "ef418eb212d5e8179ce4d7370d97248b11f5d7c6aab4bc5e151b527f3092b3e7",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

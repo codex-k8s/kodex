@@ -50,6 +50,7 @@ import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
 import BrandingLogo from "@/features/branding/BrandingLogo.vue";
 import { chatReadThrough } from "@/features/chat-navigation/read-through";
+import SharedChats from "@/features/chat-navigation/SharedChats.vue";
 import ChatNavigation from "@/features/chat-navigation/ChatNavigation.vue";
 import { systemChatPath } from "@/features/chat-navigation/model";
 import {
@@ -1328,6 +1329,19 @@ onBeforeUnmount(() => {
       />
     </div>
 
+    <Teleport to="body">
+      <SharedChats
+        v-if="
+          navigationReady &&
+          platform.bootstrap &&
+          typeof route.query.sharedChat === 'string' &&
+          route.query.sharedChat
+        "
+        :key="tabOwner()"
+        :target="route.query.sharedChat"
+        :project-ref="chatProjectRef || undefined"
+      />
+    </Teleport>
     <nav class="mobile-tabs" :aria-label="$t('app.navigation')">
       <RouterLink
         to="/"

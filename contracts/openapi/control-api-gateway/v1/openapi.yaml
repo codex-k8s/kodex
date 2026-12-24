@@ -4840,6 +4840,74 @@ paths:
               schema: { $ref: "#/components/schemas/Workflow" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/chat/shared:
+    get:
+      tags: [Runs]
+      operationId: listSharedChats
+      description: Возвращает только личные чаты, доступные читателю.
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 160 } }
+        - { name: projectRef, in: query, schema: { $ref: "#/components/schemas/OpaqueRef" } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 96 } }
+      responses:
+        "200":
+          description: Возвращает только личные чаты, доступные читателю.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharedChatPage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/chat/shared/{sessionRef}:
+    get:
+      tags: [Runs]
+      operationId: readSharedChat
+      description: Читает страницу переписки без прав на исполнение.
+      parameters:
+        - { $ref: "#/components/parameters/SessionRef" }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 96 } }
+      responses:
+        "200":
+          description: Читает страницу переписки без прав на исполнение.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharedChatHistory" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/chat/shares/{sessionRef}:
+    get:
+      tags: [Runs]
+      operationId: getChatShare
+      description: Показывает автору аудиторию личного чата.
+      parameters:
+        - { $ref: "#/components/parameters/SessionRef" }
+      responses:
+        "200":
+          description: Показывает автору аудиторию личного чата.
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatShare" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Runs]
+      operationId: replaceChatShare
+      description: Заменяет аудиторию автора по ожидаемой версии.
+      parameters:
+        - { $ref: "#/components/parameters/SessionRef" }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChatShareInput" }
+      responses:
+        "200":
+          description: Заменяет аудиторию автора по ожидаемой версии.
+          headers: { ETag: { $ref: "#/components/headers/ETag" } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatShare" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/chat/pins:
     get:
       tags: [Runs]
@@ -20189,6 +20257,65 @@ components:
         workRef: { $ref: "#/components/schemas/OpaqueRef" }
         title: { type: string }
         projectName: { type: string }
+    ChatAudienceMember:
+      type: object
+      additionalProperties: false
+      required: [ref, name]
+      properties:
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        name: { type: string }
+    ChatShareInput:
+      type: object
+      additionalProperties: false
+      required: [audience, recipients]
+      properties:
+        audience: { type: string, enum: [PRIVATE, PROJECT, MEMBERS] }
+        recipients: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+    ChatShare:
+      type: object
+      additionalProperties: false
+      required: [version, audience, recipients, members]
+      properties:
+        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        audience: { type: string, enum: [PRIVATE, PROJECT, MEMBERS] }
+        recipients: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        members: { type: array, items: { $ref: "#/components/schemas/ChatAudienceMember" } }
+    SharedChat:
+      type: object
+      additionalProperties: false
+      required: [sessionRef, projectRef, projectName, title, author, agent]
+      properties:
+        sessionRef: { $ref: "#/components/schemas/OpaqueRef" }
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        projectName: { type: string }
+        title: { type: string }
+        author: { type: string }
+        agent: { type: string }
+    SharedChatMessage:
+      type: object
+      additionalProperties: false
+      required: [ref, actor, fromUser, text, occurredAt]
+      properties:
+        ref: { $ref: "#/components/schemas/OpaqueRef" }
+        actor: { type: string }
+        fromUser: { type: boolean }
+        text: { type: string }
+        occurredAt: { type: string, format: date-time }
+    SharedChatPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/SharedChat" } }
+        nextCursor: { type: string }
+    SharedChatHistory:
+      type: object
+      additionalProperties: false
+      required: [chat, items]
+      properties:
+        chat: { $ref: "#/components/schemas/SharedChat" }
+        items: { type: array, maxItems: 30, items: { $ref: "#/components/schemas/SharedChatMessage" } }
+        nextCursor: { type: string }
     ChatPinPage:
       type: object
       additionalProperties: false

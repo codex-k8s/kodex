@@ -4244,6 +4244,51 @@ export type ChatPin = {
     projectName?: string;
 };
 
+export type ChatAudienceMember = {
+    ref: OpaqueRef;
+    name: string;
+};
+
+export type ChatShareInput = {
+    audience: 'PRIVATE' | 'PROJECT' | 'MEMBERS';
+    recipients: Array<OpaqueRef>;
+};
+
+export type ChatShare = {
+    version: number;
+    audience: 'PRIVATE' | 'PROJECT' | 'MEMBERS';
+    recipients: Array<OpaqueRef>;
+    members: Array<ChatAudienceMember>;
+};
+
+export type SharedChat = {
+    sessionRef: OpaqueRef;
+    projectRef: OpaqueRef;
+    projectName: string;
+    title: string;
+    author: string;
+    agent: string;
+};
+
+export type SharedChatMessage = {
+    ref: OpaqueRef;
+    actor: string;
+    fromUser: boolean;
+    text: string;
+    occurredAt: string;
+};
+
+export type SharedChatPage = {
+    items: Array<SharedChat>;
+    nextCursor?: string;
+};
+
+export type SharedChatHistory = {
+    chat: SharedChat;
+    items: Array<SharedChatMessage>;
+    nextCursor?: string;
+};
+
 export type ChatPinPage = {
     items: Array<ChatPin>;
     version: number;
@@ -13370,6 +13415,123 @@ export type CommandWorkflowResponses = {
 };
 
 export type CommandWorkflowResponse = CommandWorkflowResponses[keyof CommandWorkflowResponses];
+
+export type ListSharedChatsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        search?: string;
+        projectRef?: OpaqueRef;
+        cursor?: string;
+    };
+    url: '/api/v1/chat/shared';
+};
+
+export type ListSharedChatsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListSharedChatsError = ListSharedChatsErrors[keyof ListSharedChatsErrors];
+
+export type ListSharedChatsResponses = {
+    /**
+     * Возвращает только личные чаты, доступные читателю.
+     */
+    200: SharedChatPage;
+};
+
+export type ListSharedChatsResponse = ListSharedChatsResponses[keyof ListSharedChatsResponses];
+
+export type ReadSharedChatData = {
+    body?: never;
+    path: {
+        sessionRef: OpaqueRef;
+    };
+    query?: {
+        cursor?: string;
+    };
+    url: '/api/v1/chat/shared/{sessionRef}';
+};
+
+export type ReadSharedChatErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReadSharedChatError = ReadSharedChatErrors[keyof ReadSharedChatErrors];
+
+export type ReadSharedChatResponses = {
+    /**
+     * Читает страницу переписки без прав на исполнение.
+     */
+    200: SharedChatHistory;
+};
+
+export type ReadSharedChatResponse = ReadSharedChatResponses[keyof ReadSharedChatResponses];
+
+export type GetChatShareData = {
+    body?: never;
+    path: {
+        sessionRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/chat/shares/{sessionRef}';
+};
+
+export type GetChatShareErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetChatShareError = GetChatShareErrors[keyof GetChatShareErrors];
+
+export type GetChatShareResponses = {
+    /**
+     * Показывает автору аудиторию личного чата.
+     */
+    200: ChatShare;
+};
+
+export type GetChatShareResponse = GetChatShareResponses[keyof GetChatShareResponses];
+
+export type ReplaceChatShareData = {
+    body: ChatShareInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        sessionRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/chat/shares/{sessionRef}';
+};
+
+export type ReplaceChatShareErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReplaceChatShareError = ReplaceChatShareErrors[keyof ReplaceChatShareErrors];
+
+export type ReplaceChatShareResponses = {
+    /**
+     * Заменяет аудиторию автора по ожидаемой версии.
+     */
+    200: ChatShare;
+};
+
+export type ReplaceChatShareResponse = ReplaceChatShareResponses[keyof ReplaceChatShareResponses];
 
 export type ListChatPinsData = {
     body?: never;

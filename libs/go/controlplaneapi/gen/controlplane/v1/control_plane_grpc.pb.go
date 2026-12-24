@@ -56,6 +56,9 @@ const (
 	PlatformQueryService_ListWorkflows_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListWorkflows"
 	PlatformQueryService_GetWorkflow_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetWorkflow"
 	PlatformQueryService_ListRuns_FullMethodName                                      = "/controlplane.v1.PlatformQueryService/ListRuns"
+	PlatformQueryService_ListSharedChats_FullMethodName                               = "/controlplane.v1.PlatformQueryService/ListSharedChats"
+	PlatformQueryService_ReadSharedChat_FullMethodName                                = "/controlplane.v1.PlatformQueryService/ReadSharedChat"
+	PlatformQueryService_GetChatShare_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/GetChatShare"
 	PlatformQueryService_ListChatPins_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/ListChatPins"
 	PlatformQueryService_ListWorkMessages_FullMethodName                              = "/controlplane.v1.PlatformQueryService/ListWorkMessages"
 	PlatformQueryService_GetRun_FullMethodName                                        = "/controlplane.v1.PlatformQueryService/GetRun"
@@ -179,6 +182,9 @@ type PlatformQueryServiceClient interface {
 	ListWorkflows(ctx context.Context, in *ListWorkflowsRequest, opts ...grpc.CallOption) (*ListWorkflowsResponse, error)
 	GetWorkflow(ctx context.Context, in *GetWorkflowRequest, opts ...grpc.CallOption) (*GetWorkflowResponse, error)
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	ListSharedChats(ctx context.Context, in *ListSharedChatsRequest, opts ...grpc.CallOption) (*ListSharedChatsResponse, error)
+	ReadSharedChat(ctx context.Context, in *ReadSharedChatRequest, opts ...grpc.CallOption) (*ReadSharedChatResponse, error)
+	GetChatShare(ctx context.Context, in *GetChatShareRequest, opts ...grpc.CallOption) (*GetChatShareResponse, error)
 	ListChatPins(ctx context.Context, in *ListChatPinsRequest, opts ...grpc.CallOption) (*ListChatPinsResponse, error)
 	ListWorkMessages(ctx context.Context, in *ListWorkMessagesRequest, opts ...grpc.CallOption) (*ListWorkMessagesResponse, error)
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
@@ -632,6 +638,36 @@ func (c *platformQueryServiceClient) ListRuns(ctx context.Context, in *ListRunsR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunsResponse)
 	err := c.cc.Invoke(ctx, PlatformQueryService_ListRuns_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListSharedChats(ctx context.Context, in *ListSharedChatsRequest, opts ...grpc.CallOption) (*ListSharedChatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSharedChatsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListSharedChats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ReadSharedChat(ctx context.Context, in *ReadSharedChatRequest, opts ...grpc.CallOption) (*ReadSharedChatResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadSharedChatResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ReadSharedChat_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) GetChatShare(ctx context.Context, in *GetChatShareRequest, opts ...grpc.CallOption) (*GetChatShareResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetChatShareResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetChatShare_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1452,6 +1488,9 @@ type PlatformQueryServiceServer interface {
 	ListWorkflows(context.Context, *ListWorkflowsRequest) (*ListWorkflowsResponse, error)
 	GetWorkflow(context.Context, *GetWorkflowRequest) (*GetWorkflowResponse, error)
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	ListSharedChats(context.Context, *ListSharedChatsRequest) (*ListSharedChatsResponse, error)
+	ReadSharedChat(context.Context, *ReadSharedChatRequest) (*ReadSharedChatResponse, error)
+	GetChatShare(context.Context, *GetChatShareRequest) (*GetChatShareResponse, error)
 	ListChatPins(context.Context, *ListChatPinsRequest) (*ListChatPinsResponse, error)
 	ListWorkMessages(context.Context, *ListWorkMessagesRequest) (*ListWorkMessagesResponse, error)
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
@@ -1651,6 +1690,15 @@ func (UnimplementedPlatformQueryServiceServer) GetWorkflow(context.Context, *Get
 }
 func (UnimplementedPlatformQueryServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListSharedChats(context.Context, *ListSharedChatsRequest) (*ListSharedChatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSharedChats not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ReadSharedChat(context.Context, *ReadSharedChatRequest) (*ReadSharedChatResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadSharedChat not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetChatShare(context.Context, *GetChatShareRequest) (*GetChatShareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetChatShare not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) ListChatPins(context.Context, *ListChatPinsRequest) (*ListChatPinsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListChatPins not implemented")
@@ -2566,6 +2614,60 @@ func _PlatformQueryService_ListRuns_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformQueryServiceServer).ListRuns(ctx, req.(*ListRunsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListSharedChats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSharedChatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListSharedChats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListSharedChats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListSharedChats(ctx, req.(*ListSharedChatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ReadSharedChat_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadSharedChatRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ReadSharedChat(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ReadSharedChat_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ReadSharedChat(ctx, req.(*ReadSharedChatRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_GetChatShare_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetChatShareRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetChatShare(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetChatShare_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetChatShare(ctx, req.(*GetChatShareRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4112,6 +4214,18 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListRuns_Handler,
 		},
 		{
+			MethodName: "ListSharedChats",
+			Handler:    _PlatformQueryService_ListSharedChats_Handler,
+		},
+		{
+			MethodName: "ReadSharedChat",
+			Handler:    _PlatformQueryService_ReadSharedChat_Handler,
+		},
+		{
+			MethodName: "GetChatShare",
+			Handler:    _PlatformQueryService_GetChatShare_Handler,
+		},
+		{
 			MethodName: "ListChatPins",
 			Handler:    _PlatformQueryService_ListChatPins_Handler,
 		},
@@ -4425,6 +4539,7 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	PlatformCommandService_ReplaceChatShare_FullMethodName                           = "/controlplane.v1.PlatformCommandService/ReplaceChatShare"
 	PlatformCommandService_ReplaceChatPins_FullMethodName                            = "/controlplane.v1.PlatformCommandService/ReplaceChatPins"
 	PlatformCommandService_SendWorkMessage_FullMethodName                            = "/controlplane.v1.PlatformCommandService/SendWorkMessage"
 	PlatformCommandService_CancelWorkMessage_FullMethodName                          = "/controlplane.v1.PlatformCommandService/CancelWorkMessage"
@@ -4630,6 +4745,7 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PlatformCommandServiceClient interface {
+	ReplaceChatShare(ctx context.Context, in *ReplaceChatShareRequest, opts ...grpc.CallOption) (*ReplaceChatShareResponse, error)
 	ReplaceChatPins(ctx context.Context, in *ReplaceChatPinsRequest, opts ...grpc.CallOption) (*ReplaceChatPinsResponse, error)
 	SendWorkMessage(ctx context.Context, in *SendWorkMessageRequest, opts ...grpc.CallOption) (*SendWorkMessageResponse, error)
 	CancelWorkMessage(ctx context.Context, in *CancelWorkMessageRequest, opts ...grpc.CallOption) (*CancelWorkMessageResponse, error)
@@ -4844,6 +4960,16 @@ type platformCommandServiceClient struct {
 
 func NewPlatformCommandServiceClient(cc grpc.ClientConnInterface) PlatformCommandServiceClient {
 	return &platformCommandServiceClient{cc}
+}
+
+func (c *platformCommandServiceClient) ReplaceChatShare(ctx context.Context, in *ReplaceChatShareRequest, opts ...grpc.CallOption) (*ReplaceChatShareResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReplaceChatShareResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ReplaceChatShare_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *platformCommandServiceClient) ReplaceChatPins(ctx context.Context, in *ReplaceChatPinsRequest, opts ...grpc.CallOption) (*ReplaceChatPinsResponse, error) {
@@ -6867,6 +6993,7 @@ func (c *platformCommandServiceClient) SetArtifactScanning(ctx context.Context, 
 // All implementations must embed UnimplementedPlatformCommandServiceServer
 // for forward compatibility.
 type PlatformCommandServiceServer interface {
+	ReplaceChatShare(context.Context, *ReplaceChatShareRequest) (*ReplaceChatShareResponse, error)
 	ReplaceChatPins(context.Context, *ReplaceChatPinsRequest) (*ReplaceChatPinsResponse, error)
 	SendWorkMessage(context.Context, *SendWorkMessageRequest) (*SendWorkMessageResponse, error)
 	CancelWorkMessage(context.Context, *CancelWorkMessageRequest) (*CancelWorkMessageResponse, error)
@@ -7083,6 +7210,9 @@ type PlatformCommandServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPlatformCommandServiceServer struct{}
 
+func (UnimplementedPlatformCommandServiceServer) ReplaceChatShare(context.Context, *ReplaceChatShareRequest) (*ReplaceChatShareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplaceChatShare not implemented")
+}
 func (UnimplementedPlatformCommandServiceServer) ReplaceChatPins(context.Context, *ReplaceChatPinsRequest) (*ReplaceChatPinsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReplaceChatPins not implemented")
 }
@@ -7700,6 +7830,24 @@ func RegisterPlatformCommandServiceServer(s grpc.ServiceRegistrar, srv PlatformC
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&PlatformCommandService_ServiceDesc, srv)
+}
+
+func _PlatformCommandService_ReplaceChatShare_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplaceChatShareRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ReplaceChatShare(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ReplaceChatShare_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ReplaceChatShare(ctx, req.(*ReplaceChatShareRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _PlatformCommandService_ReplaceChatPins_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -11244,6 +11392,10 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "controlplane.v1.PlatformCommandService",
 	HandlerType: (*PlatformCommandServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ReplaceChatShare",
+			Handler:    _PlatformCommandService_ReplaceChatShare_Handler,
+		},
 		{
 			MethodName: "ReplaceChatPins",
 			Handler:    _PlatformCommandService_ReplaceChatPins_Handler,

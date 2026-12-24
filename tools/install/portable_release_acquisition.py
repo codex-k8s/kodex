@@ -130,7 +130,7 @@ def schema_details(review):
     if steps and source == upgrade.ROUTE_REGISTRATION_IMAGE_SCHEMA:
         lines += ['', 'Если действует политика RPC 125, нужны отдельные ротации.']
         lines += [policy.PROFILES[key] for key in (
-            'SEARCH_AND_ROUTE_DECISIONS_125_127', 'INSTALLATION_BACKUP_127_128', 'INSTALLATION_AVAILABILITY_128_129',
+            'SEARCH_AND_ROUTE_DECISIONS_125_127', 'INSTALLATION_BACKUP_127_128', 'INSTALLATION_AVAILABILITY_128_129', 'CHAT_SHARING_129_130',
         )]
     lines += ['', 'Установка и политика RPC не проверялись. Сверьте их отдельно.']
     return '\n'.join(lines)

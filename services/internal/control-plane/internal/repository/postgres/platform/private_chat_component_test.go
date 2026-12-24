@@ -83,6 +83,96 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 	if events, _, err := service.ListAuditEvents(ctx, owner, query.Filter{ResourceRef: private.Ref, Page: query.Page{Size: 10}}); err != nil || len(events) != 0 {
 		t.Fatalf("audit exposed another user's chat: count=%d err=%v", len(events), err)
 	}
+	t.Run("shared text never grants run or attachment access", func(t *testing.T) {
+		ref := private.SessionRef
+		target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+		peer, peerRef := previewAuthorityActor(t, ctx, repository, service, owner, "peer-chat", []string{"project.view"}, target)
+		other := execute(command.CreateProject, owner, "other", nil, command.ProjectInput{Name: "Other team", Language: "en"}).Project
+		outsider, outRef := previewAuthorityActor(t, ctx, repository, service, owner, "outside-chat", []string{"project.view"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: other.Ref})
+		denied := func(p value.Principal) {
+			t.Helper()
+			if _, err := service.ReadSharedChat(ctx, p, ref, ""); !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("shared link: %v", err)
+			}
+			if page, err := service.ListSharedChats(ctx, p, "", "", ""); err != nil || len(page.Items) != 0 {
+				t.Fatalf("private list: %v %d", err, len(page.Items))
+			}
+		}
+		denied(owner)
+		denied(peer)
+		cur, err := service.GetChatShare(ctx, member, ref)
+		if err != nil || cur.Version != 1 || cur.Audience != "PRIVATE" {
+			t.Fatalf("initial share %v %v", cur, err)
+		}
+		if _, err := service.GetChatShare(ctx, owner, ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("owner access to member sharing: %v", err)
+		}
+		change := func(version int64, key, mode string, refs ...string) (entity.ChatShare, error) {
+			return service.ReplaceChatShare(ctx, member, ref, value.Mutation{ExpectedVersion: &version, IdempotencyKey: "share-" + key}, mode, refs)
+		}
+		if _, err := change(1, "outside", "MEMBERS", outRef); !errors.Is(err, errs.ErrInvalid) {
+			t.Fatalf("outsider: %v", err)
+		}
+		for range 2 {
+			shared, err := change(1, "project", "PROJECT")
+			if err != nil || shared.Version != 2 {
+				t.Fatalf("project: %v %v", shared, err)
+			}
+		}
+		if _, err := change(1, "project", "PRIVATE"); !errors.Is(err, errs.ErrConflict) {
+			t.Fatalf("changed replay: %v", err)
+		}
+		if _, err := change(1, "stale", "PRIVATE"); !errors.Is(err, errs.ErrVersionMismatch) {
+			t.Fatalf("stale: %v", err)
+		}
+		late, _ := previewAuthorityActor(t, ctx, repository, service, owner, "later-chat", []string{"project.view"}, target)
+		denied(outsider)
+		denied(member)
+		for _, p := range []value.Principal{owner, peer, late} {
+			page, err := service.ListSharedChats(ctx, p, "PrIvAcY", "", project.Ref)
+			if err != nil || len(page.Items) != 1 || page.Items[0].SessionRef != ref || page.Items[0].Author == "" {
+				t.Fatalf("shared list: %v %v", page, err)
+			}
+			if page, err := service.ListSharedChats(ctx, p, "", ref, project.Ref); err != nil || len(page.Items) != 0 {
+				t.Fatal("cursor repeated a chat")
+			}
+			if page, err := service.ListSharedChats(ctx, p, "nonmatching", "", project.Ref); err != nil || len(page.Items) != 0 {
+				t.Fatal("ignored search")
+			}
+			history, err := service.ReadSharedChat(ctx, p, ref, "")
+			if err != nil || len(history.Items) == 0 || history.Items[len(history.Items)-1].Text != "Personal analysis" {
+				t.Fatalf("shared messages: %v %v", history, err)
+			}
+		}
+		if _, err := service.GetArtifact(ctx, owner, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("attachment: %v", err)
+		}
+		if _, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: private.Ref, Page: query.Page{Size: 10}}); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("events: %v", err)
+		}
+		if _, err := change(2, "peers", "MEMBERS", peerRef); err != nil {
+			t.Fatal(err)
+		}
+		denied(owner)
+		denied(late)
+		if _, err := service.ReadSharedChat(ctx, peer, ref, ""); err != nil {
+			t.Fatal(err)
+		}
+		bindings, _, err := service.ListAccessBindings(ctx, owner, query.AccessBindingFilter{SubjectRef: peerRef, ProjectRef: project.Ref, Page: query.Page{Size: 10}})
+		if err != nil || len(bindings) != 1 {
+			t.Fatalf("bindings: %d %v", len(bindings), err)
+		}
+		execute(command.RevokeAccessBinding, owner, "peer-revoke", &bindings[0].Version, command.AccessBindingInput{BindingRef: bindings[0].Ref})
+		denied(peer)
+		if _, err := change(3, "private", "PRIVATE"); err != nil {
+			t.Fatal(err)
+		}
+		denied(owner)
+		var changes int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM control_plane.audit_events WHERE resource_ref=$1 AND action='platform.command.chat-share.replace' AND safe_summary IN ('i18n:CHAT_SHARE_PRIVATE','i18n:CHAT_SHARE_PROJECT','i18n:CHAT_SHARE_MEMBERS')", ref).Scan(&changes); err != nil || changes != 3 {
+			t.Fatalf("audit: %d %v", changes, err)
+		}
+	})
 	card, err := service.GetAgent(ctx, owner, agent.Ref)
 	if err != nil || card.CurrentRunRef != "" {
 		t.Fatalf("agent card disclosed another user's run: %v", err)

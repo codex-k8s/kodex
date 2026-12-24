@@ -97,7 +97,19 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case availabilityFixtureVersion, runtimeFileRunTargetFixtureVersion, projectFileFoldersFixtureVersion, probeDiagnosticsFixtureVersion:
+	case chatSharesFixtureVersion:
+		if nodes != 154 || nodeDigest != "ae41e4be227bf48737de3a15a049c61d" ||
+			edges != 400 || edgeDigest != "8593dca0782a988fbe0c89db3ab0c7a5" {
+			t.Fatal("chat sharing project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case projectFileFoldersFixtureVersion, probeDiagnosticsFixtureVersion:
+		if nodes != 153 || nodeDigest != "d504f5d8312d3697e3276975485ae3c5" ||
+			edges != 399 || edgeDigest != "c7a2dc8e04fb6326b86ca3b201d2fab0" {
+			t.Fatal("project folder purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
+	case availabilityFixtureVersion, runtimeFileRunTargetFixtureVersion:
 		if nodes != 151 || nodeDigest != "060bf9b40e823cef9e75fa5a6b417e02" ||
 			edges != 396 || edgeDigest != "37bb19100783629752a545496bec6014" {
 			t.Fatal("installation availability project purge graph differs from its verified catalog")

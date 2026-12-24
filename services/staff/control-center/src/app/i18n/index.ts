@@ -1746,6 +1746,28 @@ const ru = {
     support: "Поддержка",
     calendar: "Планирование",
   },
+  chatShare: {
+    manage: "Поделиться чатом",
+    inbox: "Доступные мне",
+    search: "Найти чат, проект, автора или сотрудника",
+    current: "Сейчас — {mode}",
+    hint: "Читатели увидят текст прошлых и новых сообщений. Вложения, вызовы инструментов и управление чатом останутся закрыты.",
+    PRIVATE: "Только я",
+    PROJECT: "Все с доступом к проекту",
+    MEMBERS: "Выбранные участники проекта",
+    future:
+      "Сейчас получателей — {count}. Чат увидят и те, кому откроют доступ к проекту позже.",
+    selected: "Выбрано — {count}.",
+    copy: "Скопировать ссылку",
+    copied: "Ссылка скопирована. Она работает только для выбранных читателей.",
+    manual: "Скопируйте ссылку из поля ниже.",
+    revoke: "Закрыть доступ",
+    readOnly:
+      "Только чтение. Новые сообщения показаны первыми. Текст обновляется автоматически. Вложения и действия исполнителя скрыты.",
+    empty: "Доступных чатов по этим условиям пока нет.",
+    denied:
+      "Чат недоступен. Автор мог закрыть доступ или у вас изменились права в проекте.",
+  },
   chatNavigation: {
     archive: "В архив на этом устройстве · {name}",
     unarchive: "Вернуть из архива · {name}",
@@ -8373,6 +8395,28 @@ const en = {
     training: "Training",
     support: "Support",
     calendar: "Planning",
+  },
+  chatShare: {
+    manage: "Share chat",
+    inbox: "Shared with me",
+    search: "Find a chat, project, author or agent",
+    current: "Current access — {mode}",
+    hint: "Readers can see previous and future messages. Attachments, tool calls and chat controls remain private.",
+    PRIVATE: "Only me",
+    PROJECT: "Everyone with project access",
+    MEMBERS: "Selected project members",
+    future:
+      "Current recipients — {count}. People who get project access later will also see the conversation.",
+    selected: "Selected — {count}.",
+    copy: "Copy link",
+    copied: "Link copied. Only authorized readers can open it.",
+    manual: "Copy the link from the field below.",
+    revoke: "Revoke access",
+    readOnly:
+      "Read only. Newest messages first. The text updates automatically. Attachments and agent activity are hidden.",
+    empty: "No shared chats match your filters.",
+    denied:
+      "This chat is unavailable. The author may have revoked access or your project permissions may have changed.",
   },
   chatNavigation: {
     archive: "Archive on this device · {name}",

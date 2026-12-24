@@ -3,6 +3,7 @@ import {
   chatReadThrough,
   trackReadMessages,
 } from "@/features/chat-navigation/read-through";
+import ChatShareButton from "@/features/chat-navigation/ChatShareButton.vue";
 import SessionArchiveStatus from "@/features/runs/SessionArchiveStatus.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
@@ -2982,6 +2983,18 @@ onBeforeUnmount(() => {
     </template>
     <template #actions>
       <template v-if="fullChat && run">
+        <ChatShareButton
+          v-if="
+            run.source === 'CONTROL_CENTER' &&
+            run.projectRef &&
+            run.target.type === 'AGENT' &&
+            run.ref === run.rootRunRef &&
+            run.initiator?.ref === platform.bootstrap?.currentUser.ref &&
+            run.sessionRef
+          "
+          :key="run.sessionRef"
+          :session-ref="run.sessionRef"
+        />
         <button
           v-if="run.projectRef"
           ref="filesTrigger"
