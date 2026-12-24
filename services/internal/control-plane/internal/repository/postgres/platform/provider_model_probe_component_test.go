@@ -107,6 +107,15 @@ func exerciseProviderProbe(t *testing.T, listing bool) {
 	defer pool.Close()
 	repository := newSyntheticRuntimeComponentRepository(t, ctx, pool, func(repository *Repository) {
 		profile := *repository.defaultModelProvider()
+		if !listing {
+			profile.ProviderID = "warehouse-responses"
+			profile.RouteKind = "DIRECT"
+			profile.API = runtimecontract.ModelAPIResponses
+			profile.BaseURL = "https://warehouse.example.invalid/compatible/v1"
+			if profile.ModelProbeLimitField() != "max_output_tokens" {
+				t.Fatal("custom Responses registration did not enable the targeted probe")
+			}
+		}
 		profile.Models = append(slices.Clone(profile.Models), runtimecontract.ModelProviderModel{
 			ID: "kept-model", ContextWindowTokens: 32768, MaximumOutputTokens: 1024,
 		})
@@ -171,6 +180,9 @@ func exerciseProviderProbe(t *testing.T, listing bool) {
 		return tasks[0]
 	}
 	task := claim("gpt-5")
+	if task.ProviderDefinitionKey != repository.defaultModelProvider().DefinitionKey() || task.CredentialRef == "" || task.CredentialRevision <= 0 {
+		t.Fatal("registered route or pinned credential lost before the probe")
+	}
 	if !validModelCatalogDigest(task.ProbeConfigurationDigest) || task.AccountVersion != account.Version {
 		t.Fatal("probe claim lost exact route or account version")
 	}
@@ -410,6 +422,20 @@ func TestProviderModelCatalogExpiryComponent(t *testing.T) {
 				}
 			}
 			launch("refreshed")
+			if _, err := service.Execute(ctx, command.Command{Kind: command.SetProviderAccountEnabled, Principal: owner,
+				Mutation: value.Mutation{IdempotencyKey: "disable-after-refresh", ExpectedVersion: &account.Version},
+				Payload:  command.ProviderAccountInput{AccountRef: account.Ref, Enabled: false}}); err != nil {
+				t.Fatalf("disable refreshed account: %v", err)
+			}
+			disabled, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, model := range disabled.Models {
+				if len(model.EligibleProviderAccountRefs) > 0 || !slices.Contains(model.ReadinessBlockers, "PROVIDER_ACCOUNT_DISABLED") {
+					t.Fatal("refreshed model retained eligibility after account was disabled")
+				}
+			}
 		})
 	}
 }
