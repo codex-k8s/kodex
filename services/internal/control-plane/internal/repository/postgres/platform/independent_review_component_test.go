@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -50,17 +51,50 @@ func TestIndependentReviewComponent(t *testing.T) {
 			return command.DelegateInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), TargetAgentRef: specialist.Ref, Task: task, RetryChildRunRef: retry}
 		}
 		children := make([]string, count)
+		dispatch := make(chan struct{})
+		results := make(chan error, count)
 		for i := range children {
 			key := fmt.Sprintf("%sdelegate-%d", prefix, i)
-			child := execute(command.DelegateExecution, worker, key, nil, delegation(parent, key, "")).Run
-			children[i] = child.Ref
+			input := command.Command{Kind: command.DelegateExecution, Principal: worker, Mutation: value.Mutation{IdempotencyKey: "independent-" + key}, Payload: delegation(parent, key, "")}
+			go func() {
+				<-dispatch
+				child, err := service.Execute(ctx, input)
+				if err == nil && child.Run != nil {
+					children[i] = child.Run.Ref
+				}
+				results <- err
+			}()
+		}
+		close(dispatch)
+		for range children {
+			if err := <-results; err != nil {
+				t.Errorf("parallel dispatch: %s", completionOutcomeClass(err))
+			}
+		}
+		if t.Failed() || slices.Contains(children, "") {
+			t.Fatal("missing parallel delegation")
 		}
 		completeClaimedExecution(t, ctx, service, worker, parent, prefix+"parent-done", false)
+		// Dispatch order is concurrent. Bind each lease to its actual assignment.
+		// При параллельной выдаче связываем аренду с фактическим поручением.
+		leases := make(map[string]map[string]any, count)
+		for i := range children {
+			claim := execute(command.ClaimExecution, worker, fmt.Sprintf("%spick-%d", prefix, i), nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1})
+			if len(claim.RuntimeItems) != 1 {
+				t.Fatal("missing review workload")
+			}
+			pin := claim.RuntimeItems[0]
+			ref := stringMap(pin, "runRef")
+			if leases[ref] != nil || !slices.Contains(children, ref) {
+				t.Fatal("duplicate or unrelated review workload")
+			}
+			leases[ref] = pin
+		}
 		if count == 2 {
 			inputs := make([]command.Command, 2)
 			for i, ref := range children {
 				key := fmt.Sprintf("%srace-%d", prefix, i)
-				lease := claimComponentExecution(t, ctx, service, worker, ref, key)
+				lease := leases[ref]
 				payload := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: i == 1, ResultSummary: "Approved."}
 				if i == 0 {
 					payload.SafeErrorCode = "RUNTIME_ARTIFACT_INVALID"
@@ -108,7 +142,7 @@ func TestIndependentReviewComponent(t *testing.T) {
 		}
 		for i, ref := range children {
 			key := fmt.Sprintf("%schild-%d", prefix, i)
-			lease := claimComponentExecution(t, ctx, service, worker, ref, key)
+			lease := leases[ref]
 			if i == 0 {
 				if count == 3 {
 					auditor := worker
