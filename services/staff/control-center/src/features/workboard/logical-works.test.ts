@@ -98,6 +98,48 @@ describe("каталог логических работ", () => {
     },
   );
 
+  it("при возврате сети восстанавливает только прерванное чтение", async () => {
+    vi.useFakeTimers();
+    const browser = new EventTarget();
+    vi.stubGlobal("window", browser);
+    const scope = effectScope();
+    const read = vi
+      .fn<typeof loadLogicalWorkPage>()
+      .mockRejectedValueOnce(
+        new AppProblem({
+          status: 0,
+          code: "UNKNOWN",
+          kind: "unavailable",
+          retryable: true,
+        }),
+      )
+      .mockResolvedValue({ items: [fixture("online")], total: 1 });
+    try {
+      const catalog = scope.run(() =>
+        useLogicalWorks(
+          () => "owner",
+          () => ({}),
+          () => 10,
+          read,
+        ),
+      );
+      await nextTick();
+      expect(catalog?.problem.value?.status).toBe(0);
+      browser.dispatchEvent(new Event("online"));
+      browser.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(catalog?.problem.value).toBeUndefined();
+      expect(catalog?.items.value[0]?.rootRunRef).toBe("online");
+      browser.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("перечитывает раскрытое окно укрупнёнными страницами и сохраняет размер курсора до смены фильтра", async () => {
     const scope = effectScope();
     const query = ref("");

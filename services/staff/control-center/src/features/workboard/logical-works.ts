@@ -280,7 +280,15 @@ export function useLogicalWorks(
   }
   if (typeof document !== "undefined")
     document.addEventListener("visibilitychange", resume);
+  function restoreConnection(): void {
+    if (problem.value?.status === 0 && problem.value.retryable)
+      invalidate(400 + Math.floor(Math.random() * 1200));
+  }
+  if (typeof window !== "undefined")
+    window.addEventListener("online", restoreConnection);
   onScopeDispose(() => {
+    if (typeof window !== "undefined")
+      window.removeEventListener("online", restoreConnection);
     if (typeof document !== "undefined")
       document.removeEventListener("visibilitychange", resume);
     currentRequest?.abort();

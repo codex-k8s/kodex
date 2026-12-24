@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
@@ -71,8 +72,11 @@ func exerciseWorkspaceSnapshotAdmission(t *testing.T, ctx context.Context, repos
 	}
 	queueMutation := value.Mutation{IdempotencyKey: "snapshot-durable-queue"}
 	queueInput := platformrepo.WorkMessageInput{RunRef: run.Ref, SessionRefs: sessionRefs, Mode: "QUEUE", Text: "Keep this accepted message.", AttachmentSetRef: attachmentSet}
-	queued, err := service.SendWorkMessage(ctx, owner, queueMutation, queueInput)
-	if err != nil || queued.AttachmentSetRef != attachmentSet || len(queued.Recipients) != 1 || queued.Recipients[0].State != "ACCEPTED" {
+	queued := sendWithSessionContention(t, ctx, repository, run.Ref, func(attempt context.Context) (entity.WorkMessage, error) {
+		return service.SendWorkMessage(attempt, owner, queueMutation, queueInput)
+	})
+	confirmed, err := service.SendWorkMessage(ctx, owner, queueMutation, queueInput)
+	if err != nil || confirmed.Ref != queued.Ref || queued.AttachmentSetRef != attachmentSet || len(queued.Recipients) != 1 || queued.Recipients[0].State != "ACCEPTED" {
 		t.Fatalf("queue before final snapshot failure: %+v, %v", queued.Recipients, err)
 	}
 	lock, err := pool.Begin(ctx)
@@ -302,4 +306,49 @@ func verifyWorkspaceSnapshotMixedAdmission(t *testing.T, ctx context.Context, se
 		deliveries != 2 || scheduled != 1 || pumps != 1 {
 		t.Fatalf("mixed replay duplicated delivery or continuation: deliveries=%d, scheduled=%d, pumps=%d, %v", deliveries, scheduled, pumps, err)
 	}
+}
+
+// sendWithSessionContention releases a separate session lock only after PostgreSQL rejects NOWAIT.
+// sendWithSessionContention снимает отдельную блокировку сессии лишь после отказа PostgreSQL в NOWAIT.
+func sendWithSessionContention(t *testing.T, parent context.Context, repository *Repository, runRef string, send func(context.Context) (entity.WorkMessage, error)) entity.WorkMessage {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	original := repository.pool
+	trace := &workspaceClaimContentionTrace{observed: make(chan struct{}, 1)}
+	config := original.Config()
+	config.ConnConfig.Tracer = trace
+	traced, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer traced.Close()
+	repository.pool = traced
+	defer func() { repository.pool = original }()
+	locker, err := original.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackWorkMessageTx(parent, locker)
+	var ref string
+	if err := locker.QueryRow(ctx, queryWorkspaceClaimContentionLock, runRef).Scan(&ref); err != nil || ref == "" {
+		t.Fatal("lock message session", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		select {
+		case <-trace.observed:
+			done <- locker.Rollback(ctx)
+		case <-ctx.Done():
+			done <- ctx.Err()
+		}
+	}()
+	message, sendErr := send(ctx)
+	if sendErr != nil {
+		cancel()
+	}
+	if releaseErr := <-done; releaseErr != nil || sendErr != nil || message.Ref == "" {
+		t.Fatalf("single submission after session contention: send %v release %v", sendErr, releaseErr)
+	}
+	return message
 }
