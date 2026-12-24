@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
@@ -254,5 +256,110 @@ func TestProviderModelProbeComponent(t *testing.T) {
 		final.ProviderAccount.Verification.SafeReason != "MODEL_PROBE_FAILED" ||
 		final.ProviderAccount.Verification.State != "FAILED" {
 		t.Fatalf("lost response has no terminal outcome: %#v %v", final.ProviderAccount, err)
+	}
+}
+
+// TestProviderModelCatalogExpiryComponent checks both expiration orders in a real isolated
+// database. Only the fixture insertion uses a short TTL. The reader and refresh path use database time.
+// TestProviderModelCatalogExpiryComponent проверяет оба порядка истечения сроков в отдельной БД.
+// Короткий срок задаётся только при вставке примера. Чтение и обновление используют время базы.
+func TestProviderModelCatalogExpiryComponent(t *testing.T) {
+	for _, first := range []string{"REMOTE_API", "MODEL_PROBE"} {
+		t.Run(first, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			pool := newIsolatedAssistantComponentPool(t, ctx)
+			defer pool.Close()
+			repository := newSyntheticRuntimeComponentRepository(t, ctx, pool)
+			owner := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+				ExternalActorID: "20000000-0000-4000-8000-000000000001", ExternalTenantID: "20000000-0000-4000-8000-000000000002",
+				CallerWorkload: "control-api-gateway", Operation: "platform.command.provider-accounts.authorization.verify",
+			}, "control-api-gateway")
+			service, err := platformservice.New(repository)
+			if err != nil {
+				t.Fatal(err)
+			}
+			accounts, _, _, err := service.ListProviderAccounts(ctx, owner, query.Filter{})
+			if err != nil || len(accounts) != 1 {
+				t.Fatalf("fixture account: %v", err)
+			}
+			account := accounts[0]
+			check := func(expected string) {
+				t.Helper()
+				catalog, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
+				if err != nil || catalog.Status == nil || catalog.Status.State != "READY" || catalog.Status.Source != expected || len(catalog.Models) != 1 || catalog.Models[0].ID != "gpt-5" || !catalog.Models[0].Available {
+					t.Fatalf("expected one available model via %s, got %v (%d models): %v", expected, catalog.Status, len(catalog.Models), err)
+				}
+				accounts, _, _, err = service.ListProviderAccounts(ctx, owner, query.Filter{})
+				if err != nil || len(accounts) != 1 {
+					t.Fatalf("account list during %s: %v", expected, err)
+				}
+				detail, err := service.GetProviderAccount(ctx, owner, account.Ref)
+				if err != nil || detail.Ref != account.Ref || accounts[0].Ref != account.Ref {
+					t.Fatalf("account detail during %s: %v", expected, err)
+				}
+			}
+			request := func(key, model string) {
+				t.Helper()
+				if _, err := service.Execute(ctx, command.Command{Kind: command.VerifyProviderAuthorization, Principal: owner,
+					Mutation: value.Mutation{IdempotencyKey: key, ExpectedVersion: &account.Version},
+					Payload:  command.ProviderAccountInput{AccountRef: account.Ref, ProbeModelID: model}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var expiry time.Time
+			// Первое наблюдение получаем из начального задания аккаунта. Второе привязано к разовой проверке.
+			for _, source := range []string{"REMOTE_API", "MODEL_PROBE"} {
+				if source == "MODEL_PROBE" {
+					request("expiry-explicit-probe", "gpt-5")
+				}
+				claims, err := repository.ClaimProviderModelCatalogTasks(ctx, "expiry-test", 16, &providercredentialclient.Client{})
+				if err != nil || len(claims) != 1 || claims[0].AccountRef != account.Ref {
+					t.Fatalf("claim %s: %v", source, err)
+				}
+				var id string
+				if err := pool.QueryRow(ctx, "SELECT id::text FROM control_plane.provider_model_catalog_tasks WHERE ref = $1", claims[0].Ref).Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				insertion := queryModelCatalogComplete
+				observed := time.Now()
+				if source == first {
+					insertion = strings.Replace(insertion, "interval '15 minutes'", "interval '3 seconds'", 1)
+					expiry = observed.Add(3 * time.Second)
+				}
+				if _, err := pool.Exec(ctx, insertion, id, strings.Repeat("a", 64), source, "NONE", asJSON([]platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5"}}), strings.Repeat("b", 64), observed); err != nil {
+					t.Fatal(err)
+				}
+				if source == "MODEL_PROBE" {
+					if _, err := pool.Exec(ctx, queryProviderVerificationComplete, pgx.StrictNamedArgs{"task_id": id, "probe_failure": ""}); err != nil {
+						t.Fatal(err)
+					}
+					check("COMBINED")
+				} else {
+					check(source)
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(time.Until(expiry) + 100*time.Millisecond):
+			}
+			active := "REMOTE_API"
+			if first == "REMOTE_API" {
+				active = "MODEL_PROBE"
+			}
+			check(active)
+			for i := 0; i < 2; i++ {
+				request("expiry-catalog-"+strconv.Itoa(i), "")
+				seedObservedCatalogFixture(t, ctx, repository, func(o *platformrepo.ProviderModelCatalogObservation) {
+					o.Models = []platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5"}}
+				})
+				if active == "MODEL_PROBE" {
+					check("COMBINED")
+				} else {
+					check("REMOTE_API")
+				}
+			}
+		})
 	}
 }

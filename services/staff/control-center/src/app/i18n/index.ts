@@ -5533,6 +5533,7 @@ const ru = {
       SYSTEM_ASSISTANT: "Помощник Kodex",
     },
     resourceTypeValue: {
+      MODEL_PROVIDER_ROUTE_REGISTRATION: "Маршрут провайдера",
       SESSION: "Сессия",
       SECRET: "Секрет",
       INSTALLATION: "Установка",
@@ -12001,6 +12002,7 @@ const en = {
       SYSTEM_ASSISTANT: "Kodex Assistant",
     },
     resourceTypeValue: {
+      MODEL_PROVIDER_ROUTE_REGISTRATION: "Provider route",
       SESSION: "Session",
       SECRET: "Secret",
       INSTALLATION: "Installation",
