@@ -318,6 +318,12 @@ ARTIFACT_UPLOADED:
   other: Файл загружен
 ARTIFACT_DOWNLOADED:
   other: Файл скачан
+CHAT_SHARE_PRIVATE:
+  other: Общий доступ к чату закрыт
+CHAT_SHARE_PROJECT:
+  other: Чат открыт для чтения участникам проекта
+CHAT_SHARE_MEMBERS:
+  other: Чат открыт для чтения выбранным участникам
 ARTIFACT_PREVIEWED:
   other: Предпросмотр файла открыт
 RUN_TURN_STARTED:

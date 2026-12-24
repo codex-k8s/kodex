@@ -233,6 +233,18 @@ export function subjectBindings(
   );
 }
 
+export function subjectProjectBindings(
+  subject: AccessSubject,
+  bindings: readonly AccessBinding[],
+  projectRef?: string,
+): AccessBinding[] {
+  return subjectBindings(subject, bindings).filter(
+    ({ scope }) =>
+      scope.kind !== "ORGANIZATION" &&
+      (!projectRef || scope.projectRef === projectRef),
+  );
+}
+
 export function membershipForSubject(
   subject: AccessSubject,
   memberships: readonly Membership[],

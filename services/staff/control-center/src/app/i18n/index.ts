@@ -4394,7 +4394,7 @@ const ru = {
       removeFromOrganization: "Удалить из организации",
       noPlatformRole: "Не назначена",
       organizationWide: "Область организации",
-      noProjectAccess: "Нет проектного доступа",
+      noProjectAccess: "Проектных назначений не найдено",
       presentationUnavailable:
         "Недоступно: сервер не вернул membership presentation",
       permissionCount: "Полномочий: {count}",
@@ -10885,7 +10885,7 @@ const en = {
       removeFromOrganization: "Remove from organization",
       noPlatformRole: "Not assigned",
       organizationWide: "Organization scope",
-      noProjectAccess: "No Project access",
+      noProjectAccess: "No project assignments found",
       presentationUnavailable:
         "Unavailable: the server did not return membership presentation",
       permissionCount: "Permissions: {count}",

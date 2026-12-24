@@ -318,6 +318,12 @@ ARTIFACT_UPLOADED:
   other: File uploaded
 ARTIFACT_DOWNLOADED:
   other: File downloaded
+CHAT_SHARE_PRIVATE:
+  other: Chat sharing disabled
+CHAT_SHARE_PROJECT:
+  other: Chat shared with project members for reading
+CHAT_SHARE_MEMBERS:
+  other: Chat shared with selected members for reading
 ARTIFACT_PREVIEWED:
   other: File preview opened
 RUN_TURN_STARTED:

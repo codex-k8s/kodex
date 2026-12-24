@@ -7,7 +7,7 @@ import { useAccessCursorList } from "@/features/access/use-access-cursor-list";
 import {
   membershipForSubject,
   subjectBindings,
-  uniquePermissionKeys,
+  subjectProjectBindings,
 } from "@/features/access/model";
 
 import type {
@@ -69,8 +69,8 @@ const pageSize = useAccessCursorList({
 const groupNames = computed(
   () => new Map(props.groups.map((group) => [group.ref, group.displayName])),
 );
-function bindingCount(subject: AccessSubject): number {
-  return subjectBindings(subject, props.bindings).length;
+function projectBindings(subject: AccessSubject): AccessBinding[] {
+  return subjectProjectBindings(subject, props.bindings, props.projectRef);
 }
 function groupsFor(subject: AccessSubject): string {
   return subject.oidcGroupRefs
@@ -100,7 +100,7 @@ function projectMembership(subject: AccessSubject): Membership | undefined {
 }
 
 function scopedBindings(subject: AccessSubject): AccessBinding[] {
-  return subjectBindings(subject, props.bindings).filter(
+  return projectBindings(subject).filter(
     (binding) =>
       binding.scope.kind === "RESOURCE_KIND" ||
       binding.scope.kind === "RESOURCE_INSTANCE",
@@ -108,16 +108,14 @@ function scopedBindings(subject: AccessSubject): AccessBinding[] {
 }
 
 function assignedRoleNames(subject: AccessSubject): string[] {
-  const roleNames = subjectBindings(subject, props.bindings)
-    .filter((binding) => binding.scope.kind !== "ORGANIZATION")
-    .map((binding) => binding.roleVersion.name);
+  const roleNames = projectBindings(subject).map(
+    (binding) => binding.roleVersion.name,
+  );
   return [...new Set(roleNames)].slice(0, 2);
 }
 
 function permissionCount(subject: AccessSubject): number {
-  const membership = projectMembership(subject);
-  if (membership) return membership.permissions.length;
-  return uniquePermissionKeys(subjectBindings(subject, props.bindings)).length;
+  return projectMembership(subject)?.permissions.length ?? 0;
 }
 
 const selectedSubject = computed(() =>
@@ -307,7 +305,7 @@ onBeforeUnmount(() => searchScheduler.cancel());
                 <strong>{{ assignedRoleNames(subject).join(", ") }}</strong>
                 <small>{{
                   $t("access.participants.bindingCount", {
-                    count: bindingCount(subject),
+                    count: projectBindings(subject).length,
                   })
                 }}</small>
               </template>
@@ -386,13 +384,20 @@ onBeforeUnmount(() => searchScheduler.cancel());
                 </div>
                 <div v-if="projectRef">
                   <dt>{{ $t("access.participants.projectAccess") }}</dt>
-                  <dd>
+                  <dd v-if="projectMembershipsUnavailable">
+                    {{ $t("access.participants.presentationUnavailable") }}
+                  </dd>
+                  <dd v-else-if="selectedMembership">
                     {{
-                      selectedMembership
-                        ? $t("access.participants.permissionCount", {
-                            count: selectedMembership.permissions.length,
-                          })
-                        : $t("access.participants.noProjectAccess")
+                      $t("access.participants.permissionCount", {
+                        count: selectedMembership.permissions.length,
+                      })
+                    }}
+                  </dd>
+                  <dd v-else>
+                    {{
+                      assignedRoleNames(selectedSubject).join(", ") ||
+                      $t("access.participants.noProjectAccess")
                     }}
                   </dd>
                 </div>
