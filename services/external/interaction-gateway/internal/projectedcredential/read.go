@@ -24,6 +24,10 @@ const SecretPrefix = "kodex-system/kodex-integration-credentials#"
 // errUnavailable намеренно отбрасывает filesystem paths, descriptor contents и credential values.
 var errUnavailable = errors.New("projected interaction credential is unavailable")
 
+// ErrPending indicates the projection never became readable before the deadline.
+// ErrPending указывает, что файл проекции не стал доступен для чтения до истечения срока.
+var ErrPending = errors.New("interaction credential projection is pending")
+
 // Read waits within the supplied finite context budget for projected bytes matching the exact owner digest; the caller owns clearing the returned buffer.
 // Read ожидает в конечном context budget projected bytes с точным owner digest; очисткой возвращённого буфера владеет вызывающая сторона.
 func Read(ctx context.Context, store *credentialfs.Store, descriptor *cp.IntegrationCredentialRevision, timeout time.Duration) ([]byte, error) {
@@ -37,7 +41,7 @@ func Read(ctx context.Context, store *credentialfs.Store, descriptor *cp.Integra
 	key := strings.TrimPrefix(descriptor.GetSecretRef(), SecretPrefix)
 	for {
 		if ctx.Err() != nil {
-			return nil, errUnavailable
+			return nil, ErrPending
 		}
 		value, err := store.ReadKey(key)
 		if err == nil {
@@ -55,7 +59,7 @@ func Read(ctx context.Context, store *credentialfs.Store, descriptor *cp.Integra
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, errUnavailable
+			return nil, ErrPending
 		case <-timer.C:
 		}
 	}

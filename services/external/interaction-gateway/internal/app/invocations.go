@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/observability/errorclass"
 	"github.com/codex-k8s/kodex/libs/go/serviceruntime"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/mattermost"
+	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/projectedcredential"
 	"github.com/codex-k8s/kodex/services/external/interaction-gateway/internal/telegram"
 )
 
@@ -112,6 +114,10 @@ func processConnectionTest(ctx context.Context, control controlplanev1.RuntimeWo
 	success, code, _ := mattermost.InvocationOutcome(operationErr)
 	if claim.GetDefinitionKey() == "telegram" {
 		success, code = telegram.Outcome(operationErr)
+	} else if errors.Is(operationErr, projectedcredential.ErrPending) {
+		// Only the read-only health check may ask the owner to wait for projection.
+		// Ожидание проекции у владельца запрашивает только проверка подключения без записи.
+		code = "INTEGRATION_CREDENTIAL_PROJECTION_PENDING"
 	}
 	lease := claim.GetLease()
 	completion, cancelCompletion := context.WithTimeout(ctx, config.RequestTimeout)
