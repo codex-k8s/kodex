@@ -472,10 +472,10 @@ class RestoreTargetsDesktopTest(unittest.TestCase):
             with patch.object(messagebox, "showinfo") as popup:
                 click(steps)
                 message = popup.call_args.kwargs["detail"]
-                self.assertIn("Число промежуточных выпусков — 14", popup.call_args.args[1])
+                self.assertIn("Число промежуточных выпусков — 13", popup.call_args.args[1])
                 self.assertIn("Не включайте обслуживание", popup.call_args.args[1])
-                for text in ("20261214000100", "20261224000200", "Переходов по каталогу · 15",
-                             "125 → 127", "127 → 128", "128 → 129", "Пробное восстановление"):
+                for text in ("20261214000100", "20261224000200", "Переходов по каталогу · 14",
+                             "125 → 127", "127 → 128", "128 → 129", "129 → 130", "Пробное восстановление"):
                     self.assertIn(text, message)
             for row in (5, 6, 7):
                 self.assertIn("readonly", entries[row].state())

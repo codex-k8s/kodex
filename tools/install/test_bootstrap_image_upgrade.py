@@ -500,7 +500,8 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA),
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
             (upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
             (upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA),
             (upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),

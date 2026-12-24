@@ -95,7 +95,11 @@ def schema_steps(source):
             return tuple(reversed(steps))
         if len(predecessors) != 1 or predecessors[0] >= target:
             return None
-        target = predecessors[0]
+        # Два SQL-файла в одном комплекте требуют одной установки. Исходная
+        # промежуточная схема уже обработана проверкой непосредственного предка.
+        target = upgrade.combined_predecessor(target) or predecessors[0]
+        if target == source:
+            return tuple(reversed(steps))
     return () if source == target else None
 
 
@@ -122,6 +126,11 @@ def schema_details(review):
     if steps:
         lines += ['', f'Переходов по каталогу · {len(steps)}']
         lines += [' → '.join(map(str, steps[i:i + 2])) for i in range(0, len(steps), 2)]
+        if (upgrade.CHAT_SHARING_IMAGE_SCHEMA in steps and
+                source <= upgrade.PROJECT_FILES_IMAGE_SCHEMA and
+                upgrade.combined_predecessor(upgrade.CHAT_SHARING_IMAGE_SCHEMA)):
+            lines.append(f'Один комплект выполняет обе миграции по порядку · {upgrade.PROBE_IMAGE_SCHEMA} → '
+                         f'{upgrade.CHAT_SHARING_IMAGE_SCHEMA}. Сверьте обе схемы при пробном восстановлении.')
         lines.append('На каждый шаг нужны подписанный комплект, совместимые образы и квитанция.')
         if len(steps) > 1:
             lines.append('Наличие комплектов не проверялось.')
@@ -132,6 +141,9 @@ def schema_details(review):
         lines += [policy.PROFILES[key] for key in (
             'SEARCH_AND_ROUTE_DECISIONS_125_127', 'INSTALLATION_BACKUP_127_128', 'INSTALLATION_AVAILABILITY_128_129', 'CHAT_SHARING_129_130',
         )]
+    if source == upgrade.PROJECT_FILES_IMAGE_SCHEMA and steps and upgrade.CHAT_SHARING_IMAGE_SCHEMA in steps:
+        lines += ['', 'Если действует политика RPC 129, нужна отдельная ротация.',
+                  policy.PROFILES['CHAT_SHARING_129_130']]
     lines += ['', 'Установка и политика RPC не проверялись. Сверьте их отдельно.']
     return '\n'.join(lines)
 

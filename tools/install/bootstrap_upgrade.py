@@ -68,7 +68,8 @@ AVAILABILITY_IMAGE_SCHEMA = 20261222000600
 RUN_VISIBILITY_SCHEMA = 20261222000700
 PROJECT_FILES_IMAGE_SCHEMA = 20261223000100
 PROBE_IMAGE_SCHEMA = 20261224000100
-CURRENT_IMAGE_SCHEMA = 20261224000200
+CHAT_SHARING_IMAGE_SCHEMA = 20261224000200
+CURRENT_IMAGE_SCHEMA = CHAT_SHARING_IMAGE_SCHEMA
 CURRENT_IMAGE_HISTORY_SHA256 = '10481b1dd6edbfe684b3b8b5c1e9be24873e0f313096a8ed339e896821ab1cde'
 CURRENT_IMAGE_CATALOG_SHA256 = {
     'plain': '8247cf306e74306025f901ca7731177f4b3efd9a14ee4b3c27b1f5033227f5b1',
@@ -211,7 +212,7 @@ EXACT_CATALOG_PROOFS = {
         'plain': '416ef401569456d3da9621b46c805781408416af0d63ff9e9ee2f3b62d93ff21',
         'backup': '3fe66b69dd2b6097353d091754d9ec437f18cd69de9988bdc90dec316a981759',
     }),
-    CURRENT_IMAGE_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
+    CHAT_SHARING_IMAGE_SCHEMA: (CURRENT_IMAGE_HISTORY_SHA256, CURRENT_IMAGE_CATALOG_SHA256),
 }
 EXACT_CATALOG_FORWARD = {
     OPERATION_APPROVAL_IMAGE_SCHEMA: (MAINTENANCE_IMAGE_SCHEMA,),
@@ -263,8 +264,18 @@ EXACT_CATALOG_FORWARD = {
     RUN_VISIBILITY_SCHEMA: (AVAILABILITY_IMAGE_SCHEMA,),
     PROJECT_FILES_IMAGE_SCHEMA: (RUN_VISIBILITY_SCHEMA,),
     PROBE_IMAGE_SCHEMA: (PROJECT_FILES_IMAGE_SCHEMA,),
-    CURRENT_IMAGE_SCHEMA: (PROBE_IMAGE_SCHEMA,),
+    CHAT_SHARING_IMAGE_SCHEMA: (PROBE_IMAGE_SCHEMA,),
 }
+
+
+def combined_predecessor(target):
+    """Два последовательных изменения одного выпуска. Промежуточная схема не выпускалась отдельно."""
+    if (target == CHAT_SHARING_IMAGE_SCHEMA and
+            EXACT_CATALOG_FORWARD.get(target) == (PROBE_IMAGE_SCHEMA,) and
+            EXACT_CATALOG_FORWARD.get(PROBE_IMAGE_SCHEMA) == (PROJECT_FILES_IMAGE_SCHEMA,) and
+            all(version in EXACT_CATALOG_PROOFS for version in (PROJECT_FILES_IMAGE_SCHEMA, PROBE_IMAGE_SCHEMA, target))):
+        return PROJECT_FILES_IMAGE_SCHEMA
+    return None
 
 
 def sha(raw):
@@ -298,7 +309,8 @@ def validate(profile):
                 'UPGRADE_SCHEMA_PATH_REJECTED')
     else:
         predecessors = (contract[0],) if contract is not None else EXACT_CATALOG_FORWARD.get(target, ())
-        require(before['control-plane'] in predecessors and
+        combined = combined_predecessor(target) if contract is None else None
+        require((before['control-plane'] in predecessors or before['control-plane'] == combined) and
                 all(before[key] == after[key] for key in keys - {'control-plane'}), 'UPGRADE_SCHEMA_PATH_REJECTED')
     return copy.deepcopy(profile)
 
