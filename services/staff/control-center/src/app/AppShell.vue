@@ -926,8 +926,17 @@ onMounted(() => {
   void router.isReady().then(() => {
     selectProjectRef(projectRef.value);
     realtimeStarted.value = true;
-    realtime.openPlatform();
   });
+});
+// Через канал обслуживания нельзя получить билет основного WebSocket.
+// Его опрос заменяет проверка панели. После возврата заново читаем состояние.
+const maintenanceOnly = computed(
+  () => route.name === "administration" && platform.administrationViaService,
+);
+watch([realtimeStarted, maintenanceOnly], ([started, separate]) => {
+  if (!started) return;
+  if (separate) realtime.closePlatform();
+  else realtime.openPlatform();
 });
 onBeforeUnmount(() => {
   platform.cancelSearch();
@@ -1098,6 +1107,7 @@ onBeforeUnmount(() => {
           }}</span>
         </RouterLink>
         <RealtimeStatus
+          v-if="!maintenanceOnly"
           class="connection-status"
           :state="realtimeState"
           :labels="realtimeLabels"

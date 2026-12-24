@@ -1773,6 +1773,7 @@ export const usePlatformStore = defineStore("platform", () => {
     if (read !== appliedMaintenanceRead || maintenance !== data.maintenance)
       throw new Error("Superseded maintenance service response");
     administration.value = { ...previous, maintenance };
+    administrationViaService.value = separate;
     return administration.value.maintenance;
   }
 

@@ -463,6 +463,7 @@ describe("platform store", () => {
           code: "MAINTENANCE_READ_MISMATCH",
         });
         expect(store.administration.maintenance).toEqual(maintenance);
+        expect(store.administrationViaService).toBe(false);
       }
       // Отключение полномочий удаляет данные сразу.
       getAdministrationMock.mockResolvedValueOnce({
@@ -476,6 +477,7 @@ describe("platform store", () => {
         response: new Response(null, { status: 200 }),
       });
       await store.refreshMaintenance(separate);
+      expect(store.administrationViaService).toBe(separate);
       expect(store.administration.maintenance?.backup).toBeUndefined();
       expect(store.administration.maintenance?.availability).toBeUndefined();
     },
