@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1520" viewBox="0 0 1800 1520" role="img" aria-labelledby="title description">
+<title id="title">Kodex. Архитектура платформы</title>
+<desc id="description">От задания в Control Center к изолированному исполнителю, модели и инструментам. Сервисы, данные, интеграции и эксплуатация.</desc>
+<defs>
+<marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto">
+<path d="M0 0 L6 3 L0 6Z" fill="#7194bc"/>
+</marker>
+</defs>
+<rect x="0" y="0" width="1800" height="1520" rx="0" fill="#f1f5fa" stroke="none" stroke-width="1.5"/>
+<rect x="0" y="0" width="1800" height="152" rx="0" fill="#122743" stroke="none" stroke-width="1.5"/>
+<text x="52" y="68" font-family="Arial, Liberation Sans, sans-serif" font-size="52" fill="white" font-weight="700" data-width="515">Kodex</text>
+<text x="231" y="66" font-family="Arial, Liberation Sans, sans-serif" font-size="40" fill="#d7e8ff" font-weight="400" data-width="1100">Архитектура платформы</text>
+<text x="54" y="116" font-family="Arial, Liberation Sans, sans-serif" font-size="25" fill="#bcd6fb" font-weight="400" data-width="1320">От сообщения в чате до результата в рабочей папке проекта</text>
+<text x="1425" y="67" font-family="Arial, Liberation Sans, sans-serif" font-size="23" fill="#9bcbff" font-weight="700" data-width="515">KUBERNETES</text>
+<text x="1425" y="111" font-family="Arial, Liberation Sans, sans-serif" font-size="24" fill="white" font-weight="400" data-width="515">v0.1.0-prealpha.9</text>
+<rect x="52" y="198" width="390" height="216" rx="15" fill="#ffffff" stroke="#cbdaed" stroke-width="1.5"/>
+<rect x="74" y="220" width="58" height="56" rx="13" fill="#e6f0ff" stroke="none" stroke-width="1.5"/>
+<g transform="translate(85 231) scale(1.45)">
+<path d="M3 4H21V18H3Z M3 9H21 M8 21H16 M12 18V21" stroke="#1459bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="147" y="258" font-family="Arial, Liberation Sans, sans-serif" font-size="26" fill="#122743" font-weight="700" data-width="283">Интерфейс</text>
+<text x="75" y="317" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#1459bc" font-weight="700" data-width="347">staff-control-center</text>
+<text x="75" y="354" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">Чат, документы, процессы</text>
+<text x="75" y="383" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">и решения пользователя</text>
+<path d="M448 305h30" stroke="#7194bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="487" y="198" width="390" height="216" rx="15" fill="#ffffff" stroke="#cbdaed" stroke-width="1.5"/>
+<rect x="509" y="220" width="58" height="56" rx="13" fill="#e6f0ff" stroke="none" stroke-width="1.5"/>
+<g transform="translate(520 231) scale(1.45)">
+<path d="M3 4H21V11H3Z M3 14H21V21H3Z M7 7.5h2 M7 17.5h2" stroke="#1459bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="582" y="258" font-family="Arial, Liberation Sans, sans-serif" font-size="26" fill="#122743" font-weight="700" data-width="283">Запрос</text>
+<text x="510" y="317" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#1459bc" font-weight="700" data-width="347">control-api-gateway</text>
+<text x="510" y="354" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">HTTP и WebSocket</text>
+<text x="510" y="383" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">Вход и обновления чата</text>
+<path d="M883 305h30" stroke="#7194bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="922" y="198" width="390" height="216" rx="15" fill="#ffffff" stroke="#cbdaed" stroke-width="1.5"/>
+<rect x="944" y="220" width="58" height="56" rx="13" fill="#e6f0ff" stroke="none" stroke-width="1.5"/>
+<g transform="translate(955 231) scale(1.45)">
+<path d="M12 2L22 7V17L12 22L2 17V7Z M2 7L12 12L22 7 M12 12V22 M7 4.5L17 9.5" stroke="#1459bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="1017" y="258" font-family="Arial, Liberation Sans, sans-serif" font-size="26" fill="#122743" font-weight="700" data-width="283">Управление</text>
+<text x="945" y="317" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#1459bc" font-weight="700" data-width="347">control-plane</text>
+<text x="945" y="354" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">Права, состояние задания,</text>
+<text x="945" y="383" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">история и согласования</text>
+<path d="M1318 305h30" stroke="#7194bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<rect x="1357" y="198" width="390" height="216" rx="15" fill="#ffffff" stroke="#cbdaed" stroke-width="1.5"/>
+<rect x="1379" y="220" width="58" height="56" rx="13" fill="#e6f0ff" stroke="none" stroke-width="1.5"/>
+<g transform="translate(1390 231) scale(1.45)">
+<path d="M3 13V9A9 8 0 0 1 21 9V13 M4 10H20V20H4Z M9 14V16 M15 14V16 M12 10V6" stroke="#1459bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="1452" y="258" font-family="Arial, Liberation Sans, sans-serif" font-size="26" fill="#122743" font-weight="700" data-width="283">Исполнение</text>
+<text x="1380" y="317" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#1459bc" font-weight="700" data-width="347">runtime-controller</text>
+<text x="1380" y="354" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">Получает задание и создаёт</text>
+<text x="1380" y="383" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#405774" font-weight="400" data-width="347">Pod с образом сотрудника</text>
+<path d="M1532 414v42H326v36" stroke="#7194bc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>
+<text x="850" y="447" font-family="Arial, Liberation Sans, sans-serif" font-size="20" fill="#3c526d" font-weight="400" data-width="532">Отдельное окружение на каждый ход</text>
+<rect x="52" y="505" width="550" height="436" rx="14" fill="#fff" stroke="#ceddec" stroke-width="1.5"/>
+<g transform="translate(75 527) scale(1.45)">
+<path d="M12 2L22 7V17L12 22L2 17V7Z M2 7L12 12L22 7 M12 12V22 M7 4.5L17 9.5" stroke="#1459bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="125" y="555" font-family="Arial, Liberation Sans, sans-serif" font-size="28" fill="#1459bc" font-weight="700" data-width="464">Рабочая среда</text>
+<path d="M76 579h502" stroke="#e2e8f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+<text x="76" y="614" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">agent-runner · OpenCode</text>
+<text x="76" y="641" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">История сессии, запросы модели и инструменты</text>
+<text x="76" y="680" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">provider-runtime · workspace-executor</text>
+<text x="76" y="707" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Модель и команды в управляемой рабочей папке</text>
+<text x="76" y="746" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">PVC · контрольные точки</text>
+<text x="76" y="773" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Файлы и история восстанавливаются раздельно</text>
+<text x="76" y="812" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">egress-gateway → провайдер модели</text>
+<text x="76" y="839" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Доступ к разрешённым сетевым адресам</text>
+<text x="76" y="878" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">Системный помощник</text>
+<text x="76" y="905" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Отдельная постоянно готовая среда</text>
+<rect x="624" y="505" width="550" height="436" rx="14" fill="#fff" stroke="#ceddec" stroke-width="1.5"/>
+<g transform="translate(647 527) scale(1.45)">
+<path d="M3 6C3 1 21 1 21 6C21 11 3 11 3 6V18C3 23 21 23 21 18V6 M3 12C3 17 21 17 21 12" stroke="#087869" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="697" y="555" font-family="Arial, Liberation Sans, sans-serif" font-size="28" fill="#087869" font-weight="700" data-width="464">Данные и события</text>
+<path d="M648 579h502" stroke="#e2e8f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+<text x="648" y="614" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">PostgreSQL</text>
+<text x="648" y="641" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Проекты, запуски, права и метаданные файлов</text>
+<text x="648" y="680" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">Outbox → NATS JetStream</text>
+<text x="648" y="707" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">События и сигналы для обновления интерфейса</text>
+<text x="648" y="746" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">S3 · SeaweedFS или внешнее хранилище</text>
+<text x="648" y="773" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Версии вложений, результаты и архивы</text>
+<text x="648" y="812" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">session-archive · artifact-retention</text>
+<text x="648" y="839" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Архивация сессий и сроки хранения файлов</text>
+<text x="648" y="878" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">backup-controller</text>
+<text x="648" y="905" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Резервные копии и проверка восстановления</text>
+<rect x="1196" y="505" width="550" height="436" rx="14" fill="#fff" stroke="#ceddec" stroke-width="1.5"/>
+<g transform="translate(1219 527) scale(1.45)">
+<path d="M3 8V3H9V9H3Z M15 3H21V9H15Z M9 6H15 M9 15H15V21H9Z M12 15V6" stroke="#5c48b5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="1269" y="555" font-family="Arial, Liberation Sans, sans-serif" font-size="28" fill="#5c48b5" font-weight="700" data-width="464">Интеграции и каналы</text>
+<path d="M1220 579h502" stroke="#e2e8f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+<text x="1220" y="614" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">MCP → integration-gateway</text>
+<text x="1220" y="641" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Разрешённые операции во внешних системах</text>
+<text x="1220" y="680" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">SearXNG · Crawl4AI</text>
+<text x="1220" y="707" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Поиск и чтение страниц при подключении</text>
+<text x="1220" y="746" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">interaction-gateway</text>
+<text x="1220" y="773" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Внешние сообщения, решения и уведомления</text>
+<text x="1220" y="812" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">email-bridge · PostgreSQL</text>
+<text x="1220" y="839" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Почтовый канал и отдельная база</text>
+<text x="1220" y="878" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">stt-tts-service</text>
+<text x="1220" y="905" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Обработка голосовых запросов</text>
+<rect x="52" y="963" width="550" height="436" rx="14" fill="#fff" stroke="#ceddec" stroke-width="1.5"/>
+<g transform="translate(75 985) scale(1.45)">
+<path d="M12 2L21 6V11Q21 18 12 22 Q3 18 3 11V6Z M8 12L11 15L16 9" stroke="#1459bc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="125" y="1013" font-family="Arial, Liberation Sans, sans-serif" font-size="28" fill="#1459bc" font-weight="700" data-width="464">Вход и права</text>
+<path d="M76 1037h502" stroke="#e2e8f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+<text x="76" y="1072" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">Ingress · TLS · OAuth2 Proxy</text>
+<text x="76" y="1099" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Адрес веб-приложения и вход по HTTPS</text>
+<text x="76" y="1138" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">OpenID Connect · Keycloak</text>
+<text x="76" y="1165" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Вход через встроенный или внешний сервис</text>
+<text x="76" y="1204" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">Valkey · proxy-session-store</text>
+<text x="76" y="1231" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Хранение сессий прокси</text>
+<text x="76" y="1270" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">internal-rpc-authority · mTLS</text>
+<text x="76" y="1297" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Проверка полномочий между службами</text>
+<text x="76" y="1336" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">secret-broker</text>
+<text x="76" y="1363" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Выдача секретов для разрешённых действий</text>
+<rect x="624" y="963" width="550" height="436" rx="14" fill="#fff" stroke="#ceddec" stroke-width="1.5"/>
+<g transform="translate(647 985) scale(1.45)">
+<path d="M3 6L12 2L21 6L12 10Z M3 12L12 16L21 12 M3 18L12 22L21 18" stroke="#087869" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="697" y="1013" font-family="Arial, Liberation Sans, sans-serif" font-size="28" fill="#087869" font-weight="700" data-width="464">Сборка образов</text>
+<path d="M648 1037h502" stroke="#e2e8f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+<text x="648" y="1072" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">role-image-builder → BuildKit</text>
+<text x="648" y="1099" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Сборка среды по рецепту сотрудника</text>
+<text x="648" y="1138" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">image-admission-controller</text>
+<text x="648" y="1165" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Запуск проверки собранного образа</text>
+<text x="648" y="1204" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">image-admission · image-admission-tools</text>
+<text x="648" y="1231" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Состав, уязвимости, подпись и допуск</text>
+<text x="648" y="1270" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">OCI Registry · registry-pull-authorizer</text>
+<text x="648" y="1297" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Хранение и проверка права на скачивание</text>
+<text x="648" y="1336" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">role-base-documents · role-image-inputs</text>
+<text x="648" y="1363" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Базовая среда и материалы для сборки</text>
+<rect x="1196" y="963" width="550" height="436" rx="14" fill="#fff" stroke="#ceddec" stroke-width="1.5"/>
+<g transform="translate(1219 985) scale(1.45)">
+<path d="M2 12H7L10 4L14 20L17 12H22" stroke="#5c48b5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</g>
+<text x="1269" y="1013" font-family="Arial, Liberation Sans, sans-serif" font-size="28" fill="#5c48b5" font-weight="700" data-width="464">Эксплуатация</text>
+<path d="M1220 1037h502" stroke="#e2e8f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+<text x="1220" y="1072" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">automation-scheduler</text>
+<text x="1220" y="1099" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Запуски по расписанию и правилам</text>
+<text x="1220" y="1138" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">control-maintenance</text>
+<text x="1220" y="1165" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Канал обслуживания во время обновления</text>
+<text x="1220" y="1204" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">ClamAV · clamav-db-updater</text>
+<text x="1220" y="1231" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Проверка файлов и обновление антивирусных баз</text>
+<text x="1220" y="1270" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">Prometheus · Alertmanager · Grafana</text>
+<text x="1220" y="1297" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Метрики, оповещения и панели наблюдения</text>
+<text x="1220" y="1336" font-family="Arial, Liberation Sans, sans-serif" font-size="22" fill="#122743" font-weight="700" data-width="505">cert-manager · trust-manager</text>
+<text x="1220" y="1363" font-family="Arial, Liberation Sans, sans-serif" font-size="20.5" fill="#405774" font-weight="400" data-width="505">Сертификаты и доверенные центры выдачи</text>
+<text x="52" y="1465" font-family="Arial, Liberation Sans, sans-serif" font-size="23" fill="#122743" font-weight="700" data-width="1665">Стрелки показывают путь задания. В блоках ниже службы сгруппированы по назначению.</text>
+<text x="52" y="1499" font-family="Arial, Liberation Sans, sans-serif" font-size="21" fill="#405774" font-weight="400" data-width="1695">Внешние подключения, антивирус, голос и инструменты наблюдения зависят от профиля установки.</text>
+</svg>
