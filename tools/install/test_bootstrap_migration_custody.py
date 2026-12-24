@@ -27,6 +27,7 @@ class MigrationCustodyTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         old, _, _, _, _ = fixture()
+        self.set_job_profile(old, 'web-with-mattermost')
         self.old = old
         old[0]['metadata']['labels']['app.kubernetes.io/managed-by'] = 'kodex-install'
         old[0]['data']['release-lock.sha256'] = 'c' * 64
@@ -305,8 +306,15 @@ class MigrationCustodyTests(unittest.TestCase):
         state.assert_not_called()
         self.assertFalse(output.exists())
 
+    @staticmethod
+    def set_job_profile(resources, name):
+        for job in completion.desired_jobs(resources).values():
+            for obj in (job, job['spec']['template']):
+                obj.setdefault('metadata', {}).setdefault('labels', {})['kodex.dev/profile'] = name
+
     def adoption_inputs(self):
         _, target, _, _, _ = fixture()
+        self.set_job_profile(target, 'web-only')
         target[0]['metadata']['labels']['app.kubernetes.io/managed-by'] = 'kodex-install'
         target[0]['data'].update({'source.sha': 'e' * 40, 'profile.json': json.dumps(BUNDLED),
             'profile.sha256': fingerprint(BUNDLED), 'schema-heads.json': json.dumps(self.witness['schemaHeads'])})
