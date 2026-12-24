@@ -157,3 +157,30 @@ func TestProviderUsageLaunchPreservesQueuedAdmissionWithExhaustedCapacity(t *tes
 		t.Fatal("capacity changed owner submission admission")
 	}
 }
+
+// TestCombinedCatalogHealthBounds accepts the intersection of live observations and rejects contradictory bounds.
+// TestCombinedCatalogHealthBounds допускает пересечение действующих наблюдений и отклоняет несовместимые границы.
+func TestCombinedCatalogHealthBounds(t *testing.T) {
+	for _, test := range []struct {
+		source     string
+		start, end time.Duration
+		valid      bool
+	}{
+		{"COMBINED", -time.Minute, 30 * time.Second, true},
+		{"COMBINED", 0, time.Minute, true},
+		{"COMBINED", time.Second, time.Minute, false},
+		{"COMBINED", -time.Minute, 0, false},
+		{"COMBINED", -time.Minute, 2 * time.Minute, false},
+		{"REMOTE_API", -time.Minute, 30 * time.Second, false},
+		{"MODEL_PROBE", 0, time.Minute, false},
+	} {
+		u := providerUsageAccountFixture().Usage
+		u.CatalogStatus.Source = cp.ProviderModelCatalogSource(cp.ProviderModelCatalogSource_value["PROVIDER_MODEL_CATALOG_SOURCE_"+test.source])
+		u.CatalogStatus.ObservedAt = timestamppb.New(u.ObservedAt.AsTime().Add(test.start))
+		u.CatalogStatus.ExpiresAt = timestamppb.New(u.ObservedAt.AsTime().Add(test.end))
+		ok := validProviderUsage(u)
+		if ok != test.valid {
+			t.Errorf("catalog bounds %+v: got %t", test, ok)
+		}
+	}
+}

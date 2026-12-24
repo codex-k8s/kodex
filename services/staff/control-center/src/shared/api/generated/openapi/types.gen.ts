@@ -2485,6 +2485,7 @@ export type SubmitProviderRouteRegistration = {
     api: 'CHAT_COMPLETIONS' | 'RESPONSES' | 'MESSAGES';
     route_kind: 'DIRECT' | 'LITELLM' | 'VLLM';
     route_version?: string;
+    probe_mode?: 'DISABLED' | 'MAX_TOKENS' | 'MAX_COMPLETION_TOKENS';
     models: Array<{
         id: string;
         context_window_tokens: number;
@@ -5015,7 +5016,7 @@ export type ProviderAccountVerification = {
     modelId?: string;
     requestedAt: Timestamp;
     completedAt?: Timestamp;
-    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED';
+    safeReason: 'VERIFICATION_PENDING' | 'CREDENTIAL_REACHABILITY_VERIFIED' | 'CREDENTIAL_VERIFICATION_FAILED' | 'VERIFICATION_SOURCE_CHANGED' | 'MODEL_PROBE_VERIFIED' | 'MODEL_PROBE_FAILED' | 'MODEL_PROBE_BUDGET' | 'MODEL_PROBE_TIMEOUT' | 'MODEL_PROBE_INVALID_REPLY' | 'MODEL_PROBE_AUTHORIZATION_REJECTED' | 'MODEL_PROBE_UNAVAILABLE';
 };
 
 export type ProviderAccountBlockerKind = 'AGENT' | 'PROVIDER_POOL' | 'AUTOMATION' | 'ACTIVE_TURN' | 'QUEUED_TURN' | 'WARM_RUNTIME';

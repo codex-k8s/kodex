@@ -97,7 +97,7 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
-	case availabilityFixtureVersion, runtimeFileRunTargetFixtureVersion, projectFileFoldersFixtureVersion:
+	case availabilityFixtureVersion, runtimeFileRunTargetFixtureVersion, projectFileFoldersFixtureVersion, probeDiagnosticsFixtureVersion:
 		if nodes != 151 || nodeDigest != "060bf9b40e823cef9e75fa5a6b417e02" ||
 			edges != 396 || edgeDigest != "37bb19100783629752a545496bec6014" {
 			t.Fatal("installation availability project purge graph differs from its verified catalog")

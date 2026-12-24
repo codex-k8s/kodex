@@ -35,7 +35,7 @@ export const providerLifecycleMessages = {
     modelProbeScope:
       "Минимальный запрос к модели {model} с текущими учётными данными",
     modelProbeConfirmation:
-      "Будет отправлен короткий запрос к модели {model}. Провайдер может списать плату за запрос.",
+      "Будет отправлен короткий запрос к модели {model}. Лимит ответа — до 64 токенов, для Responses и моделей с настроенным рассуждением — до 1024. Провайдер может списать плату за запрос.",
     modelProbeSubmit: "Отправить пробный запрос",
     modelProbeProfileRequired:
       "Прямой запрос для этого профиля недоступен. Для настроенной модели используйте пробный запуск OpenCode.",
@@ -81,6 +81,16 @@ export const providerLifecycleMessages = {
         "Проверка доступности не завершилась успешно",
       MODEL_PROBE_VERIFIED: "Минимальный вызов подтверждён",
       MODEL_PROBE_FAILED: "Вызов модели не подтверждён",
+      MODEL_PROBE_TIMEOUT:
+        "Время проверки истекло. Провайдер мог принять запрос. Проверьте историю перед повтором.",
+      MODEL_PROBE_BUDGET:
+        "Модели не хватило токенов для завершения ответа. Проверьте лимит модели.",
+      MODEL_PROBE_INVALID_REPLY:
+        "Ответ не соответствует модели или протоколу. Проверьте идентификатор и формат API.",
+      MODEL_PROBE_AUTHORIZATION_REJECTED:
+        "Провайдер отклонил доступ. Проверьте ключ и права на модель.",
+      MODEL_PROBE_UNAVAILABLE:
+        "Не удалось связаться с моделью. Проверьте доступность маршрута и сертификат.",
       VERIFICATION_SOURCE_CHANGED:
         "Учётные данные изменились после запроса проверки",
     },
@@ -129,7 +139,7 @@ export const providerLifecycleMessages = {
     modelProbe: "Test a model request",
     modelProbeScope: "Minimal request to {model} with the current credentials",
     modelProbeConfirmation:
-      "A short request will be sent to {model}. Your provider may charge for the request.",
+      "A short request will be sent to {model}. Output is capped at 64 tokens, or 1,024 for Responses or models configured for reasoning. Your provider may charge for the request.",
     modelProbeSubmit: "Send test request",
     modelProbeProfileRequired:
       "Direct verification is unavailable for this profile. Use an OpenCode test run for a configured model.",
@@ -176,6 +186,16 @@ export const providerLifecycleMessages = {
         "Reachability verification did not succeed",
       MODEL_PROBE_VERIFIED: "Minimal request verified",
       MODEL_PROBE_FAILED: "Model request could not be verified",
+      MODEL_PROBE_TIMEOUT:
+        "Test timed out. The provider may have accepted it. Check request history before retrying.",
+      MODEL_PROBE_BUDGET:
+        "The model ran out of tokens. Check its output limit.",
+      MODEL_PROBE_INVALID_REPLY:
+        "Unexpected model or response format. Check the model ID and protocol.",
+      MODEL_PROBE_AUTHORIZATION_REJECTED:
+        "Access denied. Check the key and model permissions.",
+      MODEL_PROBE_UNAVAILABLE:
+        "Model unavailable. Check the endpoint and certificate.",
       VERIFICATION_SOURCE_CHANGED:
         "Credentials changed after verification was requested",
     },

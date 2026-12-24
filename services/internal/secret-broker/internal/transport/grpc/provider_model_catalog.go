@@ -139,6 +139,9 @@ func (server *Server) ObserveProviderModelCatalog(ctx context.Context, request *
 	if proto.Size(response) > 128<<10 {
 		return nil, status.Error(codes.Unavailable, "provider catalog response exceeded its bound")
 	}
+	if result.ProbeFailure != "" {
+		response.ProbeFailure = cp.ModelProbeFailure(cp.ModelProbeFailure_value["MODEL_PROBE_FAILURE_"+result.ProbeFailure])
+	}
 	server.logCatalogFailure(ctx, result)
 	return response, nil
 }

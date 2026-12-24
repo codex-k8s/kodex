@@ -29,6 +29,7 @@ WITH expired AS (
 UPDATE control_plane.provider_account_verifications verification
 SET state = CASE WHEN expired.stale THEN 'STALE' ELSE 'FAILED' END,
     safe_reason = CASE WHEN expired.stale THEN 'VERIFICATION_SOURCE_CHANGED'
+                       WHEN verification.probe_model_id <> '' AND verification.deadline <= clock_timestamp() THEN 'MODEL_PROBE_TIMEOUT'
                        WHEN verification.probe_model_id <> '' THEN 'MODEL_PROBE_FAILED'
                        ELSE 'CREDENTIAL_VERIFICATION_FAILED' END,
     completed_at = clock_timestamp()

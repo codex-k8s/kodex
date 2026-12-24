@@ -209,6 +209,25 @@ func TestProviderModelProbeComponent(t *testing.T) {
 	if err != nil || launched.Run == nil {
 		t.Fatalf("probe-derived exact runtime could not launch: %v", err)
 	}
+	for _, failure := range []string{"BUDGET", "INVALID_REPLY", "TIMEOUT", "AUTHORIZATION_REJECTED", "UNAVAILABLE"} {
+		probe.Mutation.IdempotencyKey = "probe-failure-" + strings.ToLower(failure)
+		if _, err := service.Execute(ctx, probe); err != nil {
+			t.Fatal(err)
+		}
+		failed := claim("gpt-5")
+		receipt := platformrepo.ProviderModelCatalogObservation{AccountRef: failed.AccountRef, CredentialRef: failed.CredentialRef, ObservedAt: time.Now(), Failure: failure}
+		if failure != "AUTHORIZATION_REJECTED" && failure != "UNAVAILABLE" {
+			receipt.Failure = "UNVERIFIED_SOURCE"
+			receipt.ProbeFailure = failure
+		}
+		if err := repository.CompleteProviderModelCatalogTask(ctx, failed, receipt); err != nil {
+			t.Fatal(err)
+		}
+		verified, err := service.Execute(ctx, probe)
+		if err != nil || verified.ProviderAccount == nil || verified.ProviderAccount.Verification == nil || verified.ProviderAccount.Verification.SafeReason != "MODEL_PROBE_"+failure {
+			t.Fatalf("missing safe failure %s: %v", failure, err)
+		}
+	}
 	probe.Mutation.IdempotencyKey = "probe-unknown-outcome"
 	if _, err := service.Execute(ctx, probe); err != nil {
 		t.Fatal(err)

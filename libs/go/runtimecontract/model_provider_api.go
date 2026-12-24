@@ -1,6 +1,9 @@
 package runtimecontract
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 const (
 	// ModelAPIChatCompletions selects the upstream OpenAI-compatible chat adapter, without assuming Responses support.
@@ -46,27 +49,39 @@ func modelProviderAPIPath(api string) string {
 	}
 }
 
-// ModelProbeLimitField returns the documented wire limit for a qualified direct API profile.
-// Unsupported routes and tool-only plans return an empty field and cannot be probed directly.
-// ModelProbeLimitField возвращает документированное поле лимита квалифицированного прямого профиля API.
-// Неподдерживаемые маршруты и планы для инструментов возвращают пустое поле и закрыты для прямой проверки.
+// validProbeMode restricts explicit wire alternatives to direct Chat routes.
+// validProbeMode допускает явный выбор поля лимита только для прямого Chat.
+func (config ModelProviderConfiguration) validProbeMode() bool {
+	switch config.ProbeMode {
+	case "", "DISABLED":
+		return true
+	case "MAX_TOKENS", "MAX_COMPLETION_TOKENS":
+		return (config.API == "" || config.API == ModelAPIChatCompletions) && (config.RouteKind == "" || config.RouteKind == "DIRECT")
+	}
+	return false
+}
+
+// ModelProbeLimitField resolves the wire limit before reading credentials. Tool-only
+// plans remain excluded, including existing installations without an explicit mode.
+// ModelProbeLimitField выбирает поле лимита до чтения ключа. Тарифы только для
+// инструментов исключены и в ранее опубликованных установках без явного режима.
 func (config ModelProviderConfiguration) ModelProbeLimitField() string {
-	if config.Validate() != nil || config.RouteKind != "" && config.RouteKind != "DIRECT" {
+	if config.Validate() != nil || config.RouteKind != "" && config.RouteKind != "DIRECT" || config.ProbeMode == "DISABLED" {
 		return ""
 	}
-	switch {
-	case config.ProviderID == "openai" && config.BaseURL == "https://api.openai.com/v1":
-		switch config.API {
-		case "", ModelAPIChatCompletions:
-			return "max_completion_tokens"
-		case ModelAPIResponses:
-			return "max_output_tokens"
+	if strings.HasPrefix(strings.ToLower(config.BaseURL)+"/", "https://api.z.ai/api/coding/") {
+		return ""
+	}
+	switch config.API {
+	case ModelAPIResponses:
+		return "max_output_tokens"
+	case ModelAPIMessages:
+		return "max_tokens"
+	case "", ModelAPIChatCompletions:
+		if config.ProbeMode == "MAX_TOKENS" || config.ProbeMode == "" && config.BaseURL == "https://api.z.ai/api/paas/v4" {
+			return "max_tokens"
 		}
-	case config.ProviderID == "anthropic" && config.BaseURL == "https://api.anthropic.com/v1" && config.API == ModelAPIMessages:
-		return "max_tokens"
-	case config.ProviderID == "zai" && config.BaseURL == "https://api.z.ai/api/paas/v4" &&
-		(config.API == "" || config.API == ModelAPIChatCompletions):
-		return "max_tokens"
+		return "max_completion_tokens"
 	}
 	return ""
 }

@@ -16659,6 +16659,9 @@ components:
           type: string
           enum: [DIRECT, LITELLM, VLLM]
         route_version: { type: string, minLength: 1, maxLength: 64 }
+        probe_mode:
+          type: string
+          enum: [DISABLED, MAX_TOKENS, MAX_COMPLETION_TOKENS]
         models:
           type: array
           minItems: 1
@@ -21928,6 +21931,11 @@ components:
                 VERIFICATION_SOURCE_CHANGED,
                 MODEL_PROBE_VERIFIED,
                 MODEL_PROBE_FAILED,
+                MODEL_PROBE_BUDGET,
+                MODEL_PROBE_TIMEOUT,
+                MODEL_PROBE_INVALID_REPLY,
+                MODEL_PROBE_AUTHORIZATION_REJECTED,
+                MODEL_PROBE_UNAVAILABLE,
               ],
           }
     ProviderAccountBlockerKind:

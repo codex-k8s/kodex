@@ -60,3 +60,32 @@ func TestProviderUsageReadCasterClosesMalformedOwnerProjection(t *testing.T) {
 		})
 	}
 }
+
+// TestCombinedCatalogHealthBounds accepts the intersection of live observations and rejects contradictory bounds.
+// TestCombinedCatalogHealthBounds допускает пересечение действующих наблюдений и отклоняет несовместимые границы.
+func TestCombinedCatalogHealthBounds(t *testing.T) {
+	for _, test := range []struct {
+		source     string
+		start, end time.Duration
+		valid      bool
+	}{
+		{"COMBINED", -time.Minute, 30 * time.Second, true},
+		{"COMBINED", 0, time.Minute, true},
+		{"COMBINED", time.Second, time.Minute, false},
+		{"COMBINED", -time.Minute, 0, false},
+		{"COMBINED", -time.Minute, 2 * time.Minute, false},
+		{"REMOTE_API", -time.Minute, 30 * time.Second, false},
+		{"MODEL_PROBE", 0, time.Minute, false},
+	} {
+		account := providerUsageReadFixture()
+		u := account.Usage
+		start, end := u.ObservedAt.Add(test.start), u.ObservedAt.Add(test.end)
+		u.CatalogStatus.Source = test.source
+		u.CatalogStatus.ObservedAt, u.CatalogStatus.ExpiresAt = &start, &end
+		_, err := castProviderAccountUsageRead(account)
+		ok := err == nil
+		if ok != test.valid {
+			t.Errorf("catalog bounds %+v: got %t", test, ok)
+		}
+	}
+}

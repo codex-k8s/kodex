@@ -38,6 +38,7 @@ type Registration struct {
 	API          string              `json:"api"`
 	RouteKind    string              `json:"route_kind"`
 	RouteVersion *string             `json:"route_version,omitempty"`
+	ProbeMode    string              `json:"probe_mode,omitempty"`
 	Models       []registrationModel `json:"models"`
 }
 
@@ -98,7 +99,7 @@ func (registration Registration) validate() error {
 	}
 	config := runtimecontract.ModelProviderConfiguration{
 		ProviderID: registration.ProviderID, BaseURL: registration.BaseURL,
-		API: registration.API, RouteKind: registration.RouteKind,
+		API: registration.API, RouteKind: registration.RouteKind, ProbeMode: registration.ProbeMode,
 		Models: make([]runtimecontract.ModelProviderModel, 0, len(registration.Models)),
 	}
 	if registration.RouteVersion != nil {
@@ -139,7 +140,7 @@ func RegistrationSHA256(profile runtimecontract.ModelProviderConfiguration) stri
 
 	registration := Registration{
 		Schema: registrationSchema, ProviderID: profile.ProviderID,
-		BaseURL: profile.BaseURL, API: profile.API, RouteKind: profile.RouteKind,
+		BaseURL: profile.BaseURL, API: profile.API, RouteKind: profile.RouteKind, ProbeMode: profile.ProbeMode,
 		Models: make([]registrationModel, 0, len(profile.Models)),
 	}
 	if profile.RouteVersion != "" {

@@ -49,6 +49,9 @@ func canonicalModelCatalogObservation(task platformrepo.ProviderModelCatalogTask
 	if task.AuthorizationMethod != "API_KEY" || observation.AccountRef != task.AccountRef || observation.CredentialRef != task.CredentialRef || observation.ObservedAt.IsZero() || len(observation.Models) > 128 {
 		return observation, "", "", errs.ErrInvalid
 	}
+	if observation.ProbeFailure != "" && (task.ProbeModelID == "" || observation.Failure != "UNVERIFIED_SOURCE" || !slices.Contains([]string{"BUDGET", "TIMEOUT", "INVALID_REPLY"}, observation.ProbeFailure)) {
+		return observation, "", "", errs.ErrInvalid
+	}
 	if observation.Failure == "NONE" {
 		if task.ProbeModelID == "" && observation.Source != "REMOTE_API" ||
 			task.ProbeModelID != "" && (observation.Source != "MODEL_PROBE" ||
@@ -174,7 +177,7 @@ func (repository *Repository) CompleteProviderModelCatalogTask(ctx context.Conte
 	if result.RowsAffected() != 1 {
 		return errs.ErrConflict
 	}
-	if _, err := tx.Exec(ctx, queryProviderVerificationComplete, pgx.StrictNamedArgs{"task_id": id}); err != nil {
+	if _, err := tx.Exec(ctx, queryProviderVerificationComplete, pgx.StrictNamedArgs{"task_id": id, "probe_failure": observation.ProbeFailure}); err != nil {
 		return errs.ErrUnavailable
 	}
 	if err := repository.emitPlatformEventSnapshot(ctx, tx, scope{

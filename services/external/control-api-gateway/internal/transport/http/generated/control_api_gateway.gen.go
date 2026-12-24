@@ -8175,12 +8175,17 @@ func (e ProviderAccountUsageContextPurpose) Valid() bool {
 
 // Defines values for ProviderAccountVerificationSafeReason.
 const (
-	CREDENTIALREACHABILITYVERIFIED ProviderAccountVerificationSafeReason = "CREDENTIAL_REACHABILITY_VERIFIED"
-	CREDENTIALVERIFICATIONFAILED   ProviderAccountVerificationSafeReason = "CREDENTIAL_VERIFICATION_FAILED"
-	MODELPROBEFAILED               ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
-	MODELPROBEVERIFIED             ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
-	VERIFICATIONPENDING            ProviderAccountVerificationSafeReason = "VERIFICATION_PENDING"
-	VERIFICATIONSOURCECHANGED      ProviderAccountVerificationSafeReason = "VERIFICATION_SOURCE_CHANGED"
+	CREDENTIALREACHABILITYVERIFIED  ProviderAccountVerificationSafeReason = "CREDENTIAL_REACHABILITY_VERIFIED"
+	CREDENTIALVERIFICATIONFAILED    ProviderAccountVerificationSafeReason = "CREDENTIAL_VERIFICATION_FAILED"
+	MODELPROBEAUTHORIZATIONREJECTED ProviderAccountVerificationSafeReason = "MODEL_PROBE_AUTHORIZATION_REJECTED"
+	MODELPROBEBUDGET                ProviderAccountVerificationSafeReason = "MODEL_PROBE_BUDGET"
+	MODELPROBEFAILED                ProviderAccountVerificationSafeReason = "MODEL_PROBE_FAILED"
+	MODELPROBEINVALIDREPLY          ProviderAccountVerificationSafeReason = "MODEL_PROBE_INVALID_REPLY"
+	MODELPROBETIMEOUT               ProviderAccountVerificationSafeReason = "MODEL_PROBE_TIMEOUT"
+	MODELPROBEUNAVAILABLE           ProviderAccountVerificationSafeReason = "MODEL_PROBE_UNAVAILABLE"
+	MODELPROBEVERIFIED              ProviderAccountVerificationSafeReason = "MODEL_PROBE_VERIFIED"
+	VERIFICATIONPENDING             ProviderAccountVerificationSafeReason = "VERIFICATION_PENDING"
+	VERIFICATIONSOURCECHANGED       ProviderAccountVerificationSafeReason = "VERIFICATION_SOURCE_CHANGED"
 )
 
 // Valid indicates whether the value is a known member of the ProviderAccountVerificationSafeReason enum.
@@ -8190,7 +8195,17 @@ func (e ProviderAccountVerificationSafeReason) Valid() bool {
 		return true
 	case CREDENTIALVERIFICATIONFAILED:
 		return true
+	case MODELPROBEAUTHORIZATIONREJECTED:
+		return true
+	case MODELPROBEBUDGET:
+		return true
 	case MODELPROBEFAILED:
+		return true
+	case MODELPROBEINVALIDREPLY:
+		return true
+	case MODELPROBETIMEOUT:
+		return true
+	case MODELPROBEUNAVAILABLE:
 		return true
 	case MODELPROBEVERIFIED:
 		return true
@@ -12169,6 +12184,27 @@ func (e SubmitProviderRouteRegistrationModelsImageInput) Valid() bool {
 	}
 }
 
+// Defines values for SubmitProviderRouteRegistrationProbeMode.
+const (
+	SubmitProviderRouteRegistrationProbeModeDISABLED            SubmitProviderRouteRegistrationProbeMode = "DISABLED"
+	SubmitProviderRouteRegistrationProbeModeMAXCOMPLETIONTOKENS SubmitProviderRouteRegistrationProbeMode = "MAX_COMPLETION_TOKENS"
+	SubmitProviderRouteRegistrationProbeModeMAXTOKENS           SubmitProviderRouteRegistrationProbeMode = "MAX_TOKENS"
+)
+
+// Valid indicates whether the value is a known member of the SubmitProviderRouteRegistrationProbeMode enum.
+func (e SubmitProviderRouteRegistrationProbeMode) Valid() bool {
+	switch e {
+	case SubmitProviderRouteRegistrationProbeModeDISABLED:
+		return true
+	case SubmitProviderRouteRegistrationProbeModeMAXCOMPLETIONTOKENS:
+		return true
+	case SubmitProviderRouteRegistrationProbeModeMAXTOKENS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubmitProviderRouteRegistrationRouteKind.
 const (
 	SubmitProviderRouteRegistrationRouteKindDIRECT  SubmitProviderRouteRegistrationRouteKind = "DIRECT"
@@ -14847,16 +14883,16 @@ func (e ListVFSNodesParamsLifecycleState) Valid() bool {
 
 // Defines values for SearchVFSParamsLifecycleState.
 const (
-	SearchVFSParamsLifecycleStateACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
-	SearchVFSParamsLifecycleStateDELETED SearchVFSParamsLifecycleState = "DELETED"
+	ACTIVE  SearchVFSParamsLifecycleState = "ACTIVE"
+	DELETED SearchVFSParamsLifecycleState = "DELETED"
 )
 
 // Valid indicates whether the value is a known member of the SearchVFSParamsLifecycleState enum.
 func (e SearchVFSParamsLifecycleState) Valid() bool {
 	switch e {
-	case SearchVFSParamsLifecycleStateACTIVE:
+	case ACTIVE:
 		return true
-	case SearchVFSParamsLifecycleStateDELETED:
+	case DELETED:
 		return true
 	default:
 		return false
@@ -22507,10 +22543,11 @@ type SubmitProviderRouteRegistration struct {
 		} `json:"reasoning_effort,omitempty"`
 		ThinkingBudgetTokens *int `json:"thinking_budget_tokens,omitempty"`
 	} `json:"models"`
-	ProviderId   string                                   `json:"provider_id"`
-	RouteKind    SubmitProviderRouteRegistrationRouteKind `json:"route_kind"`
-	RouteVersion *string                                  `json:"route_version,omitempty"`
-	Schema       SubmitProviderRouteRegistrationSchema    `json:"schema"`
+	ProbeMode    *SubmitProviderRouteRegistrationProbeMode `json:"probe_mode,omitempty"`
+	ProviderId   string                                    `json:"provider_id"`
+	RouteKind    SubmitProviderRouteRegistrationRouteKind  `json:"route_kind"`
+	RouteVersion *string                                   `json:"route_version,omitempty"`
+	Schema       SubmitProviderRouteRegistrationSchema     `json:"schema"`
 }
 
 // SubmitProviderRouteRegistrationApi defines model for SubmitProviderRouteRegistration.Api.
@@ -22518,6 +22555,9 @@ type SubmitProviderRouteRegistrationApi string
 
 // SubmitProviderRouteRegistrationModelsImageInput defines model for SubmitProviderRouteRegistration.Models.ImageInput.
 type SubmitProviderRouteRegistrationModelsImageInput bool
+
+// SubmitProviderRouteRegistrationProbeMode defines model for SubmitProviderRouteRegistration.ProbeMode.
+type SubmitProviderRouteRegistrationProbeMode string
 
 // SubmitProviderRouteRegistrationRouteKind defines model for SubmitProviderRouteRegistration.RouteKind.
 type SubmitProviderRouteRegistrationRouteKind string

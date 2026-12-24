@@ -21,6 +21,7 @@ RESTORED = {
     20261222000600: '80ad0c0a7455a7a6266f8e66c7029dd50c2cdfa63f9925b1333ad5dd06ed1c73',
     20261222000700: '0cb488c421b72fddba363b6c9a2b49a76e5d7ca07c94794aa8b0c3a44ee60442',
     20261223000100: '1eae94e2f6bc11a73fc12ad4150c8acb7b965a396e4fce9c3f3376021e5dd0ba',
+    20261224000100: 'e992f2226a2077fe0386ffa2cdb7fad8ec8b97754bd5164adcd748744bff400a',
 }
 INVALID = 'REHEARSAL_CATALOG_INVALID'
 FAILED = 'REHEARSAL_FAILED'
@@ -33,6 +34,7 @@ MIGRATIONS = (
     (20261222000600, 'installation_availability', '8231a59964baac314127e65f96ce6315a9f323cbfcfb682477a5ce514c21456e'),
     (20261222000700, 'runtime_file_run_target', '92be6c70c91fea291afe8bd0489ed216d06017e0070f1e7b20a92bd41876ca7f'),
     (20261223000100, 'project_file_folders', '91c6aa0b9649a446316485fb80d314590409327d22a981c5add9dfb424f8523f'),
+    (20261224000100, 'probe_diagnostics', '4fd3f6cdab18c31d61ff22ac7ffeef5a96a02540d386dccb698e19d7d4660f2a'),
 )
 COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
  (SELECT count(*) FROM control_plane.artifacts),
@@ -44,6 +46,7 @@ COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
 # восстановления. На каждом этапе допускается только его точный каталог.
 MIGRATED = RESTORED | {
     20261223000100: '85d00bb413ce10d486209f08eb45060533f4e364f74e1cc8f8e2cb500e0d30ef',
+    20261224000100: 'e992f2226a2077fe0386ffa2cdb7fad8ec8b97754bd5164adcd748744bff400a',
 }
 
 
