@@ -2261,12 +2261,23 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			payload.ResultSummary = "i18n:" + payload.PublicationRefusal
 		}
 	}
-	nodeState, runState := "SUCCEEDED", "RUNNING"
+	nodeState, runState, turnState := "SUCCEEDED", "RUNNING", "COMPLETED"
 	if !payload.Success {
-		nodeState, runState = "FAILED", "FAILED"
-	}
-	if rootAlreadyTerminal {
-		runState = lockedRootState
+		nodeState, runState, turnState = "FAILED", "FAILED", "FAILED"
+		if payload.SafeErrorCode == "RUNTIME_UNAVAILABLE" && payload.ResultSummary == "i18n:RUNTIME_INTERRUPTED" &&
+			stringMap(lease, "runID") == lockedRootID && payload.PublicationRefusal == "" {
+			stopped, stopErr := tx.Exec(ctx, queryRuntimeConfirmedStop, pgx.StrictNamedArgs{
+				"organization_id": scope.organizationID, "root_run_id": lockedRootID,
+				"lease_id": lease["leaseID"], "node_id": lease["nodeID"],
+			})
+			if stopErr != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
+			if stopped.RowsAffected() == 1 {
+				nodeState, runState, turnState = "CANCELLED", "CANCELLED", "CANCELLED"
+				payload.SafeErrorCode = ""
+			}
+		}
 	}
 	if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateRuntimeLeasesStateUpdatedAt, lease["leaseID"]); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
@@ -2284,7 +2295,7 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}
 	}
 	if turnID != "" {
-		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateSessionTurnsStateCompletedAt, turnID, map[bool]string{true: "COMPLETED", false: "FAILED"}[payload.Success]); err != nil {
+		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionUpdateSessionTurnsStateCompletedAt, turnID, turnState); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 	}
@@ -2519,12 +2530,14 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 	}
-	if !payload.Success && !rootAlreadyTerminal && runState == "FAILED" {
-		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionFailRootRun, lease["rootRunID"], truncate(payload.ResultSummary, 4000), truncate(payload.SafeErrorCode, 100), ""); err != nil {
-			return commandOutcome{}, errs.ErrUnavailable
+	if !payload.Success && !rootAlreadyTerminal && (runState == "FAILED" || runState == "CANCELLED") {
+		if runState == "FAILED" {
+			if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionFailRootRun, lease["rootRunID"], truncate(payload.ResultSummary, 4000), truncate(payload.SafeErrorCode, 100), ""); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
 		}
 		rootBecameTerminal = true
-		if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionUpdateRunNodesStateFinishedAtVersion, lease["rootRunID"], "FAILED").Scan(&terminalRootNodeRef); err != nil && !directRootWithoutProcessNode(err, lease) {
+		if err := tx.QueryRow(ctx, queryRuntimeCompleteexecutionUpdateRunNodesStateFinishedAtVersion, lease["rootRunID"], runState).Scan(&terminalRootNodeRef); err != nil && !directRootWithoutProcessNode(err, lease) {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
 	} else if payload.Success && !humanGateAfter && !rootAlreadyTerminal {
@@ -2559,7 +2572,7 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 		}
 	}
 	if rootBecameTerminal {
-		if runState == "FAILED" {
+		if runState == "FAILED" || runState == "CANCELLED" {
 			rows, queryErr := tx.Query(ctx, queryRuntimeCompleteexecutionCloseTerminalGraph, pgx.StrictNamedArgs{
 				"organization_id": scope.organizationID, "root_run_id": lease["rootRunID"], "actor_id": scope.actorID,
 			})

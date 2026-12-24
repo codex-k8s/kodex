@@ -141,6 +141,14 @@ func readCompletion(request *http.Request, input runtimecontract.RunnerInput) (r
 	case input.Provider == "opencode" && payload.Success && payload.NativeSession == nil || payload.NativeSession != nil && payload.NativeSession.ValidateCompletion(input) != nil:
 		return payload, completionProvenanceReason
 	}
+	// Preserve a settled native interruption before the owner projection drops diagnostic metadata.
+	// Only the owner can attribute it to a particular stop receipt. Never infer it from error text.
+	// Сохраняем подтверждённое прерывание до удаления диагностики из команды владельцу.
+	// Только владелец может связать его с квитанцией остановки. Текст ошибки не анализируем.
+	if d := payload.ProviderDiagnostic; d != nil && !payload.Success && payload.SafeErrorCode == "PROVIDER_UNAVAILABLE" &&
+		d.Kind == "REQUEST_FAILURE" && d.Stage == "TERMINAL_WAIT" && d.Class == "PROVIDER" && d.Detail == "INTERRUPTED" {
+		payload.SafeErrorCode, payload.ResultSummary = "RUNTIME_UNAVAILABLE", "i18n:RUNTIME_INTERRUPTED"
+	}
 	return payload, ""
 }
 

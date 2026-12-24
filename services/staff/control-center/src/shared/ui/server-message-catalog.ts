@@ -182,8 +182,8 @@ export const serverTokenTranslations = {
     "Communication with the model did not complete. Check the results of prior actions before retrying.",
   ],
   RUNTIME_INTERRUPTED: [
-    "Исполнение прервано. Причина недоступности не установлена.",
-    "Execution was interrupted. The cause of unavailability is unknown.",
+    "Исполнение прервано. Перед продолжением проверьте результаты уже выполненных действий.",
+    "Execution was interrupted. Check the results of prior actions before continuing.",
   ],
   WORK_MESSAGE_PUMP: [
     "Возобновление обработки ожидающих сообщений",

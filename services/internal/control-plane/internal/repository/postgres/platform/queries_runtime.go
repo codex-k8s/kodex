@@ -3,6 +3,11 @@ package platform
 import _ "embed"
 
 var (
+	// queryRuntimeConfirmedStop cancels a solitary agent root only for its own settled stop receipt.
+	// queryRuntimeConfirmedStop отменяет одиночный чат только по его подтверждённой остановке.
+	//go:embed sql/runtime_confirmed_stop.sql
+	queryRuntimeConfirmedStop string
+
 	// queryDelegationFailure resolves a failed ordinary child and restricts its handoff to a closed reason.
 	// queryDelegationFailure находит независимое поручение и ограничивает сообщение о сбое закрытой причиной.
 	//go:embed sql/runtime_delegate__failure.sql
