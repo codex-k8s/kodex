@@ -220,6 +220,8 @@ PROVIDER_RESPONSE_INVALID:
   other: Провайдер модели вернул некорректный ответ
 RUNTIME_PROVIDER_UNAVAILABLE:
   other: Провайдер модели временно недоступен. Повторите запрос позже.
+RUNTIME_INTERRUPTED:
+  other: Исполнение прервано. Перед продолжением проверьте результаты уже выполненных действий.
 RUNTIME_UNAVAILABLE:
   other: Среда выполнения агента временно недоступна
 RUNTIME_LIMIT_EXCEEDED:
