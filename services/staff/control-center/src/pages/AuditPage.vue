@@ -82,6 +82,7 @@ function resourceName(event: AuditEvent): string {
     return i18n.t("audit.protectedSecret");
   if (
     (event.resourceType === "ORGANIZATION" ||
+      event.resourceType === "SESSION" ||
       event.resourceType === "ATTACHMENT_SET") &&
     event.resourceName === event.safeSummary
   )

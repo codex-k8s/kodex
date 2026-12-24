@@ -5422,7 +5422,7 @@ const ru = {
       viaService:
         "Вы работаете через сервис обслуживания. Здесь можно проверить службы и запустить резервное копирование при наличии прав. Для завершения обслуживания вернитесь на основной канал.",
       transferFailed:
-        "Панель получила данные через основной API. Связь с сервисом обслуживания пока не подтверждена.",
+        "Связь с сервисом обслуживания прерывалась. Сейчас панель работает через основной API.",
       channelVerifiedAt: "Связь проверена в {time}",
       link: {
         lost: "Связь с обоими сервисами потеряна. Дождитесь восстановления основного API. Повторно отправлять команды не нужно.",
@@ -5533,6 +5533,7 @@ const ru = {
       SYSTEM_ASSISTANT: "Помощник Kodex",
     },
     resourceTypeValue: {
+      SESSION: "Сессия",
       SECRET: "Секрет",
       INSTALLATION: "Установка",
       ORGANIZATION: "Организация",
@@ -11888,7 +11889,7 @@ const en = {
       viaService:
         "Using the maintenance service. You can check services and request a backup if authorized. Return to the main connection to end maintenance.",
       transferFailed:
-        "The panel received an update from the main API. The maintenance service connection is still unverified.",
+        "The maintenance connection was interrupted. The panel is now using the main API.",
       channelVerifiedAt: "Connection verified at {time}",
       link: {
         lost: "Both services are unreachable. Wait for the main API to recover. Do not resubmit commands.",
@@ -12000,6 +12001,7 @@ const en = {
       SYSTEM_ASSISTANT: "Kodex Assistant",
     },
     resourceTypeValue: {
+      SESSION: "Session",
       SECRET: "Secret",
       INSTALLATION: "Installation",
       ORGANIZATION: "Organization",
