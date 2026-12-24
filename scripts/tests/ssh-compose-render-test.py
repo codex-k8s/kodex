@@ -36,7 +36,7 @@ def main():
             path.write_text(json.dumps(configuration))
             connections += ["--ssh-compose-connection", str(path)]
         failures = []
-        for profile in ("web-only", "web-with-mattermost"):
+        for profile in ("web-only",):
             lock = {"schema_version": 2, "profile": profile, "source_sha": "b" * 40, "build_run_id": "local",
                     "registry": {"push": "push.fixture.example", "node_pull": "pull.fixture.example", "repository_prefix": "kodex"},
                     "images": [{"component": item["component"], "repository": "kodex/" + item["component"], "digest": "sha256:" + "c" * 64,
@@ -55,8 +55,6 @@ def main():
                          "--kubernetes-api-endpoint-cidrs", "192.0.2.11/32", "--kubernetes-api-endpoint-ports", "6443",
                          "--ingress-class", "nginx", "--cluster-issuer", "fixture-issuer", "--ingress-namespace", "ingress-nginx", "--ingress-pod-name", "ingress-nginx",
                          "--oidc-namespace", "kodex-identity", "--oidc-pod-name", "keycloak", "--oidc-pod-component", "identity", "--oidc-target-port", "8443"] + connections
-            if profile == "web-with-mattermost":
-                arguments += ["--mattermost-host", "mattermost.fixture.example"]
             try:
                 run(arguments, root)
             except RuntimeError as error:

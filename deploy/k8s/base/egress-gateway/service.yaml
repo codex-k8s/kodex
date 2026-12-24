@@ -33,6 +33,7 @@ spec:
     kodex.dev/integration-egress-generation: "1"
   ports:
     - {name: openapi-connect, port: 8083, targetPort: openapi-connect, protocol: TCP}
+    - {name: chat-connect, port: 8088, targetPort: chat-connect, protocol: TCP}
 ---
 apiVersion: v1
 kind: Service

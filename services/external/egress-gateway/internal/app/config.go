@@ -30,6 +30,7 @@ type Config struct {
 	MailPolicyFile                   string `env:"EGRESS_GATEWAY_MAIL_POLICY_FILE"`
 	MailExpectedDigest               string `env:"EGRESS_GATEWAY_MAIL_POLICY_DIGEST"`
 	IntegrationConnectAddress        string `env:"EGRESS_GATEWAY_INTEGRATION_CONNECT_LISTEN"`
+	InteractionConnectAddress        string `env:"EGRESS_GATEWAY_INTERACTION_CONNECT_LISTEN"`
 	RuntimeConnectAddress            string `env:"EGRESS_GATEWAY_RUNTIME_CONNECT_LISTEN"`
 	RuntimeSigningKeyFile            string `env:"EGRESS_GATEWAY_RUNTIME_SIGNING_KEY_FILE"`
 	RuntimeProxyCACertificate        string `env:"EGRESS_GATEWAY_RUNTIME_PROXY_CA_CERTIFICATE_FILE"`
@@ -100,6 +101,7 @@ func (config Config) validate() error {
 			struct{ address, port string }{config.STTConnectAddress, "8081"},
 			struct{ address, port string }{config.MailConnectAddress, "8082"},
 			struct{ address, port string }{config.IntegrationConnectAddress, "8083"},
+			struct{ address, port string }{config.InteractionConnectAddress, "8088"},
 			struct{ address, port string }{config.RuntimeConnectAddress, "8084"})
 	}
 	if config.TelegramConnectAddress != "" {

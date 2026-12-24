@@ -30,6 +30,7 @@ spec:
               app.kubernetes.io/component: interaction-adapter
       ports:
         - {protocol: TCP, port: 8086}
+        - {protocol: TCP, port: 8088}
     - from:
         - namespaceSelector:
             matchLabels:
@@ -45,13 +46,6 @@ spec:
             matchLabels:
               app.kubernetes.io/name: integration-gateway
               app.kubernetes.io/component: integration-worker
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kodex-system
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: interaction-gateway
-              app.kubernetes.io/component: interaction-adapter
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kodex-system

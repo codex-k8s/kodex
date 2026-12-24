@@ -40,7 +40,6 @@ type Config struct {
 	CredentialDirectory         string        `env:"INTERACTION_GATEWAY_CREDENTIAL_DIRECTORY"`
 	EgressProxyURL              string        `env:"INTERACTION_GATEWAY_EGRESS_PROXY_URL"`
 	TelegramProxyURL            string        `env:"INTERACTION_GATEWAY_TELEGRAM_PROXY_URL"`
-	AllowedHosts                string        `env:"INTERACTION_GATEWAY_ALLOWED_HOSTS"`
 	StartupTimeout              time.Duration `env:"INTERACTION_GATEWAY_STARTUP_TIMEOUT"`
 	ShutdownTimeout             time.Duration `env:"INTERACTION_GATEWAY_SHUTDOWN_TIMEOUT"`
 	RequestTimeout              time.Duration `env:"INTERACTION_GATEWAY_REQUEST_TIMEOUT"`
@@ -62,7 +61,7 @@ func loadConfig() (Config, error) {
 		ControlPlanePrivateKeyFile:  "/var/run/secrets/kodex/interaction-gateway/workload-tls/tls.key",
 		ApplicationGrantFile:        "/var/run/secrets/kodex/interaction-gateway/application-grant/application-grant.jws",
 		CredentialDirectory:         "/var/run/secrets/kodex/integration-connections",
-		EgressProxyURL:              "http://egress-gateway.kodex-system.svc.cluster.local:8080",
+		EgressProxyURL:              "http://egress-gateway-openapi.kodex-system.svc.cluster.local:8088",
 		TelegramProxyURL:            "http://egress-gateway.kodex-system.svc.cluster.local:8086",
 		StartupTimeout:              30 * time.Second, ShutdownTimeout: 20 * time.Second,
 		RequestTimeout: 3 * time.Second, OperationTimeout: 30 * time.Second,
@@ -95,7 +94,7 @@ func (config Config) validate() error {
 		}
 	}
 	proxy, err := url.Parse(config.EgressProxyURL)
-	if err != nil || proxy.Scheme != "http" || proxy.Host != "egress-gateway.kodex-system.svc.cluster.local:8080" || proxy.Path != "" || proxy.User != nil || proxy.RawQuery != "" {
+	if err != nil || proxy.Scheme != "http" || proxy.Host != "egress-gateway-openapi.kodex-system.svc.cluster.local:8088" || proxy.Path != "" || proxy.User != nil || proxy.RawQuery != "" {
 		return errors.New("interaction-gateway egress proxy is invalid")
 	}
 	if config.TelegramProxyURL != "http://egress-gateway.kodex-system.svc.cluster.local:8086" {

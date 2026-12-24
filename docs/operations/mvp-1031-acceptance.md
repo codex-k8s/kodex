@@ -178,26 +178,10 @@ fresh GET с ETag и один write-only POST с Origin/CSRF/If-Match/idempotenc
 
 ## Профиль стенда
 
-`dev.sh up` и `dev.sh full-e2e` принимают `--profile web-only|web-with-mattermost`.
-Для новой установки по умолчанию используется `web-only`. В существующей
-установке отсутствие флага сохраняет профиль из `kodex-dev-source-provenance`;
-`status`, `smoke` и `e2e` используют то же правило. Старый render без поля
-`deploymentProfile` относится к ранее единственному локальному `web-only`.
-
-| Переход | Проверка и результат |
-| --- | --- |
-| Новая установка | Разрешены только два канонических профиля; выбранный профиль фиксируется в render, annotations workloads и evidence. |
-| Повторный up/readback | Профиль наследуется либо явно совпадает; чужой, повреждённый или symlink render отклоняется. |
-| Другой профиль без сброса | Отказ до обращения к Kubernetes: apply отсутствующего ресурса сам по себе не удаляет прежний workload. |
-| Явный down | Существующее owner-подтверждение и проверки disposable context сохраняются. Только после успешного удаления namespaces удаляются локальные render/authority markers; ошибка сброса их сохраняет. |
-| Новый up после сброса | Можно выбрать другой профиль; authority source fingerprint включает профиль и не смешивает его с прежним назначением ключей. |
-
-В `web-with-mattermost` загружаются модули и запускаются hot-reload контейнеры
-interaction-gateway, issuer и platform-worker-grant-agent, socket init и точное
-key-delivery назначение. В `web-only` они отсутствуют. Общие компоненты,
-включая session-archive и backup-controller, и общие назначения ключей совпадают
-между профилями; устранено расхождение #1056. Статический выбор профиля не
-подключает Mattermost автоматически и не выдаёт новые integration grants.
+`dev.sh up` и `dev.sh full-e2e` используют `web-only`. При чтении сохранённого
+состояния разрешено однократное преобразование прежнего профиля. Неизвестный
+профиль или повреждённое состояние отклоняются. Шлюз взаимодействий входит
+в общий состав. Для отправки нужны подключение и разрешение.
 
 Проверки без обращения к живому кластеру:
 
@@ -220,8 +204,6 @@ export TMPDIR="$BASELINE_TMPDIR" GOTMPDIR="$BASELINE_TMPDIR"
 make test-full-local-e2e-entrypoint test-web-only-release
 timeout 240s bash scripts/tests/local-role-image-render-contract-test.sh \
   --profile web-only --cache-root "$BASELINE_CACHE"
-timeout 240s bash scripts/tests/local-role-image-render-contract-test.sh \
-  --profile web-with-mattermost --cache-root "$BASELINE_CACHE"
 ```
 
 Через Context7 проверены официальные правила
@@ -640,8 +622,6 @@ make test-web-only-release test-go-toolchain-contract check-integration-package-
 bash scripts/tests/local-mail-projection-contract-test.sh
 timeout 300s bash scripts/tests/local-role-image-render-contract-test.sh \
   --profile web-only --cache-root "$BASELINE_CACHE"
-timeout 300s bash scripts/tests/local-role-image-render-contract-test.sh \
-  --profile web-with-mattermost --cache-root "$BASELINE_CACHE"
 timeout 450s bash scripts/tests/local-email-process-contract-test.sh "$BASELINE_CACHE"
 ```
 

@@ -147,7 +147,7 @@ test("оценка версии различает downgrade, прежнюю у�
   assert.equal(assessUpdate(candidate, installed), "SAME_SCHEMA_CANDIDATE");
   assert.equal(assessUpdate(candidate, { ...installed, tag: "v1.7.0" }), "NO_NEWER_RELEASE");
   assert.equal(assessUpdate(candidate, { ...installed, tag: undefined }), "INSTALLED_VERSION_UNKNOWN");
-  assert.equal(assessUpdate(candidate, { ...installed, profile: "web-with-mattermost" }), "PROFILE_MISMATCH");
+  assert.equal(assessUpdate(candidate, { ...installed, profile: "web-with-mattermost" }), "SAME_SCHEMA_CANDIDATE");
   assert.equal(assessUpdate(candidate, { ...installed, schemaHeads: { ...schemaHeads, "control-plane": 20261202000100 } }), "SCHEMA_CHANGE_REQUIRES_PLAN");
 });
 
@@ -319,7 +319,7 @@ test("выбранный prealpha проходит stage из локальног
   const input = { ...fixture(undefined, { tag: name }), observedTag: name };
   const manifest = verifyUpdateManifest(input);
   assert.equal(assessUpdate(manifest, { ...installed, tag: null }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
-  assert.equal(assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), "PROFILE_MISMATCH");
+  assert.equal(assessUpdate(manifest, { ...installed, profile: "web-with-mattermost" }, { explicit: true }), "SAME_SCHEMA_CANDIDATE");
   const scenario = stageFixture(t, "rc", name, input, "", true);
   await scenario.record();
   const stagedProcess = scenario.run({ bundle: scenario.directory });

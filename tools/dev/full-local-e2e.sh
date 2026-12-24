@@ -11,7 +11,7 @@ usage() {
     "Usage: $0 [--check] [--skip-build] --context <exact-context>" \
     '  [--kubeconfig <path>] [--state-directory <path>]' \
     '  [--cluster-marker <root-owned-path>] [--expected-sha <40-hex-commit>]' \
-    '  [--profile web-only|web-with-mattermost] [--mattermost-host <exact-dns>]' \
+    '  [--profile web-only]' \
     '  [--component-manifest <private-path>]' \
     '  [--resource-prefix <slug>] [--run-timeout-ms <milliseconds>]' \
     '  [--batch browser|integration|role-image|archive|backup|hot-reload]...' \
@@ -28,7 +28,6 @@ cluster_marker=""
 expected_sha=""
 component_manifest=""
 deployment_profile=""
-mattermost_host=""
 check_only=false
 skip_build=false
 targets=()
@@ -49,7 +48,6 @@ while (($# > 0)); do
     --expected-sha) expected_sha=${2:-}; shift 2 ;;
     --component-manifest) component_manifest=${2:-}; shift 2 ;;
     --profile) deployment_profile=${2:-}; shift 2 ;;
-    --mattermost-host) mattermost_host=${2:-}; shift 2 ;;
     --batch)
       batch=${2:-}
       case "$batch" in
@@ -67,12 +65,7 @@ while (($# > 0)); do
   esac
 done
 
-case "$deployment_profile" in ''|web-only|web-with-mattermost) ;; *) fail 'deployment profile is invalid' ;; esac
-if [[ -n "$mattermost_host" || ( "$deployment_profile" == web-with-mattermost && "$skip_build" == false ) ]]; then
-  [[ "$skip_build" == false ]] || fail 'Mattermost host is accepted only during render'
-  python3 "$repository_root/tools/dev/validate-local-mattermost-host.py" "${deployment_profile:-web-with-mattermost}" "$mattermost_host" ||
-    fail 'Mattermost host does not match the deployment profile'
-fi
+case "$deployment_profile" in ''|web-only) ;; *) fail 'deployment profile is invalid' ;; esac
 
 if ((${#batches[@]} == 0)); then
   for batch in browser integration role-image archive backup; do
@@ -277,7 +270,6 @@ if [[ "$skip_build" == true ]]; then
   run_phase local-readback "$repository_root/dev.sh" status "${deployment_arguments[@]}"
 else
   render_arguments=("${deployment_arguments[@]}")
-  [[ -z "$mattermost_host" ]] || render_arguments+=(--mattermost-host "$mattermost_host")
   run_phase local-render-deploy "$repository_root/dev.sh" up "${render_arguments[@]}"
 fi
 hot_reload_arguments=(

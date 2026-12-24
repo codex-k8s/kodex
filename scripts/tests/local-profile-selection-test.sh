@@ -18,8 +18,8 @@ trap 'rm -rf -- "$temporary"' EXIT
 render="$temporary/render.yaml"
 
 [[ "$("$resolver" '' "$render")" == web-only ]] || fail 'fresh default differs'
-[[ "$("$resolver" web-with-mattermost "$render")" == web-with-mattermost ]] || fail 'fresh optional profile differs'
-for profile in web-only web-with-mattermost; do
+if "$resolver" web-with-mattermost "$render" >/dev/null 2>&1; then fail 'retired profile accepted'; fi
+for profile in web-only; do
   PROFILE="$profile" yq -n '
     {"apiVersion":"v1","kind":"ConfigMap",
      "metadata":{"name":"kodex-dev-source-provenance","namespace":"kodex-system"},
@@ -27,12 +27,13 @@ for profile in web-only web-with-mattermost; do
   ' >"$render"
   [[ "$("$resolver" '' "$render")" == "$profile" ]] || fail 'stored profile is not reused'
   [[ "$("$resolver" "$profile" "$render")" == "$profile" ]] || fail 'explicit stored profile differs'
-  other=web-only
-  [[ "$profile" != web-only ]] || other=web-with-mattermost
-  if "$resolver" "$other" "$render" >/dev/null 2>&1; then
+  if "$resolver" web-with-mattermost "$render" >/dev/null 2>&1; then
     fail 'profile changed without explicit reset'
   fi
 done
+yq '.data.deploymentProfile = "web-with-mattermost"' "$render" >"$temporary/retired.yaml"
+[[ "$("$resolver" '' "$temporary/retired.yaml")" == web-only ]] || fail 'stored profile migration failed'
+[[ "$("$resolver" web-only "$temporary/retired.yaml")" == web-only ]] || fail 'profile migration retry failed'
 for mutation in '.data.deploymentProfile = "unknown"' '.data.deploymentProfile = null' '.kind = "Secret"'; do
   yq "$mutation" "$render" >"$temporary/bad.yaml"
   if "$resolver" '' "$temporary/bad.yaml" >/dev/null 2>&1; then

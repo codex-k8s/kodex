@@ -84,7 +84,7 @@ def verify(objects):
 
 
 def main():
-    for profile in ("web-only", "web-with-mattermost"):
+    for profile in ("web-only",):
         result = subprocess.run(["kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / profile)],
                                 capture_output=True, check=True, timeout=60)
         objects = [item for item in yaml.safe_load_all(result.stdout) if item]

@@ -108,11 +108,11 @@ func (projection *integrationEgressProjection) reconcile(ctx context.Context) (s
 		projection.pins = &integrationDNSResolver{source: projection.resolver}
 	}
 	if projection.pending != nil {
-		hosts, err := projection.repository.IntegrationEgressHostnames(ctx)
+		digest, err := projection.repository.IntegrationEgressSourceDigest(ctx)
 		if err != nil {
 			return "owner_projection", err
 		}
-		if projection.pending.SourceDigest != shared.SourceDigest(hosts) {
+		if projection.pending.SourceDigest != digest {
 			projection.pending = nil
 		}
 	}

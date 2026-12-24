@@ -31,7 +31,7 @@ def fixture():
 class Tests(unittest.TestCase):
     def test_both_complete_web_profile_manifests(self):
         root = Path(__file__).resolve().parents[2]
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             raw = subprocess.check_output(['kubectl','kustomize',str(root/'deploy/k8s/profiles'/name)], timeout=30)
             values = list(filter(None, yaml.safe_load_all(raw)))
             data = sandbox.one(values,'ConfigMap',sandbox.SOURCE)['data']

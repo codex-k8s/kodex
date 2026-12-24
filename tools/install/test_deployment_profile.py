@@ -134,7 +134,7 @@ class ProfileTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.renders = {}
-        for profile in ("web-only", "web-with-mattermost"):
+        for profile in ("web-only",):
             result = subprocess.run(["kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / profile)],
                                     capture_output=True, text=True, timeout=60, check=True)
             raw = result.stdout.replace("__KODEX_PUBLIC_HOST__", "app.example.invalid")

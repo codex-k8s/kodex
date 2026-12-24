@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   kubectl kustomize "$root/deploy/k8s/profiles/$profile" >"$temporary/render.yaml"
   yq -o=json -I=0 '.' "$temporary/render.yaml" | jq -s -e '
     any(.[]; .kind == "ConfigMap" and .metadata.name == "integration-gateway-runtime" and

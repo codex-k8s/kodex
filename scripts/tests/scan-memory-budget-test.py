@@ -84,7 +84,7 @@ class ScanMemoryBudgetTest(unittest.TestCase):
 
     def test_component_changes_only_optional_configmap_key(self):
         # Настоящий Kustomize проверяет базу и оба полных профиля поставки.
-        for relative in ("base/image-supply-chain", "profiles/web-only", "profiles/web-with-mattermost"):
+        for relative in ("base/image-supply-chain", "profiles/web-only"):
             with self.subTest(profile=relative):
                 self.assert_component_delta(ROOT / "deploy/k8s" / relative)
 

@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
-for profile in web-only web-with-mattermost; do
+for profile in web-only; do
   kubectl kustomize "$root/deploy/k8s/profiles/$profile" > "$temporary/$profile.yaml"
   python3 - "$temporary/$profile.yaml" "$profile" <<'PY'
 import json, sys, yaml

@@ -899,7 +899,7 @@ def registered_paths():
             "reconcile-local-ingress.sh render-current-local.sh render-local-mail.sh render-local.sh "
             "resolve-local-dockerfile-frontend.sh resolve-local-profile.sh run-authority-socket-init.sh run-frontend.sh "
             "run-go-command.sh run-go-hot-child.sh run-go-hot-reload.sh stale-playwright-processes.mjs "
-            "stt-fixture-setup.mjs trusted_cluster_render.py validate-local-mattermost-host.py "
+            "stt-fixture-setup.mjs trusted_cluster_render.py "
             "verify-discovery-readback.sh verify-hot-reload.sh verify-local-email-render.sh "
             "verify-local-integration-render.sh verify-local-profile-render.sh "
             "verify-local-session-archive-publication.py verify-local-stt-render.sh verify-provider-affinity.sh "

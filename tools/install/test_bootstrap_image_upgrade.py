@@ -24,7 +24,7 @@ class ImageUpgradeTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         heads = {'control-plane': 20261108000100, 'internal-rpc-authority': 20260912000200,
                  'email-bridge': 20260905000200}
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             with self.subTest(profile=name):
                 raw = subprocess.run(['kubectl', 'kustomize', str(root / 'deploy/k8s/profiles' / name)],
                                      capture_output=True, timeout=20, check=True).stdout
@@ -446,7 +446,10 @@ class ImageUpgradeTests(unittest.TestCase):
 
     def test_each_schema_requires_its_proved_predecessor(self):
         for target, predecessor, skipped in (
-            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
+            (upgrade.CURRENT_IMAGE_SCHEMA, upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA),
+            (upgrade.PROBE_IMAGE_SCHEMA, upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA),
+            (upgrade.PROJECT_FILES_IMAGE_SCHEMA, upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA),
+            (upgrade.RUN_VISIBILITY_SCHEMA, upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA),
             (upgrade.AVAILABILITY_IMAGE_SCHEMA, upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA),
             (upgrade.REHEARSAL_IMAGE_SCHEMA, upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA),
             (upgrade.SKILL_FILE_IMAGE_SCHEMA, upgrade.INSTALLATION_BACKUP_IMAGE_SCHEMA, upgrade.ROUTE_DECISION_IMAGE_SCHEMA),

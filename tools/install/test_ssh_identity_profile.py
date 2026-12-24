@@ -68,7 +68,7 @@ class Tests(unittest.TestCase):
 
     def test_both_real_profiles_preserve_images_and_use_direct_tls(self):
         root = Path(__file__).resolve().parents[2]
-        for name in ('web-only', 'web-with-mattermost'):
+        for name in ('web-only',):
             result = subprocess.run(['kubectl', '--kubeconfig', '/synthetic/unused', '--context', 'synthetic-offline',
                 'kustomize', str(root/'deploy/k8s/profiles'/name)], check=True, capture_output=True, timeout=30)
             resources = list(filter(None, yaml.safe_load_all(result.stdout)))

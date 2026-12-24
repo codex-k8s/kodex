@@ -25,7 +25,7 @@ import (
 // RU: claimFixture выводит синтетический claim из фактических схемы, области, риска и политики подтверждения поставленной capability с точными дайджестами.
 func claimFixture(t *testing.T, key string, input map[string]any) (*Adapter, *controlplanev1.IntegrationInvocationClaim) {
 	t.Helper()
-	adapter, err := New(Config{CredentialDirectory: t.TempDir(), ProxyURL: "http://" + egressProxyHost, AllowedHosts: "chat.example.test", Timeout: time.Second}, localizerForTest(t))
+	adapter, err := New(Config{CredentialDirectory: t.TempDir(), ProxyURL: "http://" + egressProxyHost, Timeout: time.Second}, localizerForTest(t))
 	if err != nil {
 		t.Fatal(err)
 	}

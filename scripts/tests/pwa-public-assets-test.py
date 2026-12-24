@@ -330,7 +330,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="kodex-pwa-public-") as temp:
         directory = pathlib.Path(temp)
         resources = None
-        for profile in ("web-only", "web-with-mattermost"):
+        for profile in ("web-only",):
             rendered = directory / (profile + ".yaml")
             rendered.write_text(run("kubectl", "kustomize", str(ROOT / "deploy/k8s/profiles" / profile)))
             resources = documents(rendered)

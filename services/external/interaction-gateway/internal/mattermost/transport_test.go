@@ -107,7 +107,7 @@ func TestDeliveryPreflightConfirmsNoEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	claim := systemDeliveryFixture(t, adapter)
-	claim.BaseUrl = "https://unapproved.example.test"
+	claim.BaseUrl = "https://127.0.0.1"
 	_, err = adapter.Deliver(t.Context(), claim)
 	if err == nil || !ConfirmedNoEffect(err) {
 		t.Fatalf("preflight failure not classified: %v", err)

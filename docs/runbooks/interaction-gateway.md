@@ -1,6 +1,6 @@
 ---
 id: RUN-MC-022
-title: Диагностика optional interaction-gateway
+title: Диагностика interaction-gateway
 type: runbook
 status: approved
 owner: sre
@@ -8,11 +8,10 @@ version: 1.0.0
 updated: 2026-08-23
 ---
 
-# Диагностика optional interaction-gateway
+# Диагностика interaction-gateway
 
-Компонент существует только в профиле `web-with-mattermost`. В `web-only` нет
-его Deployment, authority trust, credential mount и NetworkPolicy. Его
-отсутствие никогда не блокирует core startup, Run, Human Gate или artifact.
+Шлюз входит в `web-only`. Проверяйте готовность шлюза и состояние каждого
+внешнего подключения отдельно. Отсутствие подключения не блокирует запуск.
 
 ## Capabilities
 
@@ -27,7 +26,9 @@ updated: 2026-08-23
 
 ## Конфигурация
 
-Server URL должен совпасть с exact allowed-host catalog deployment-а. Credential
+Сверьте HTTPS-адрес с настройками активного подключения и текущим поколением
+политики. Порт 8088 предназначен для Mattermost. Неисправный DNS исключает
+адрес из списка разрешений до успешной повторной проверки. Секрет
 читается по безопасной file reference; symlink, broad mode, oversized/nonregular
 file и путь вне root закрыто отклоняются. В manifest и log нет token value.
 
