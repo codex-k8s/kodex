@@ -1552,7 +1552,11 @@ watch(
         );
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- onCleanup может прервать поиск definition во время await.
         if (controller.signal.aborted || dialog.value) return;
-        if (!canConfigureCredential(definition, connection)) return;
+        if (
+          connection.credentialsConfigured ||
+          !canConfigureCredential(definition, connection)
+        )
+          return;
         activeSection.value = "CONNECTIONS";
         await openCredential(connection, definition);
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- onCleanup может закрыть маршрут во время await.
@@ -2653,7 +2657,13 @@ onBeforeUnmount(() => {
               :disabled="!!commandRef"
               @click="openDetailsAction('CREDENTIAL')"
             >
-              {{ $t("integrations.configureCredential") }}
+              {{
+                $t(
+                  detailsConnection.credentialsConfigured
+                    ? "integrations.replaceCredential"
+                    : "integrations.configureCredential",
+                )
+              }}
             </button>
             <button
               v-if="
@@ -2764,7 +2774,9 @@ onBeforeUnmount(() => {
             : $t(
                 dialogMode === 'CREATE'
                   ? 'integrations.connectNamed'
-                  : 'integrations.configureCredentialNamed',
+                  : credentialConnection?.credentialsConfigured
+                    ? 'integrations.replaceCredentialNamed'
+                    : 'integrations.configureCredentialNamed',
                 { name: form.name },
               )
         "
@@ -2959,7 +2971,15 @@ onBeforeUnmount(() => {
             class="field field--wide card credential-summary"
           >
             <strong>{{ form.name }}</strong>
-            <p>{{ $t("integrations.metadataAlreadyCreated") }}</p>
+            <p>
+              {{
+                $t(
+                  credentialConnection?.credentialsConfigured
+                    ? "integrations.replaceCredentialHint"
+                    : "integrations.metadataAlreadyCreated",
+                )
+              }}
+            </p>
           </section>
           <IntegrationCredentialField
             v-if="showsCredentialInput"
@@ -3046,7 +3066,11 @@ onBeforeUnmount(() => {
                 : credentialStepFailed
                   ? $t("integrations.retryCredential")
                   : dialogMode === "CREDENTIAL"
-                    ? $t("integrations.configureCredential")
+                    ? $t(
+                        credentialConnection?.credentialsConfigured
+                          ? "integrations.replaceCredential"
+                          : "integrations.configureCredential",
+                      )
                     : dialogMode === "EDIT"
                       ? $t("common.save")
                       : $t("integrations.connect")

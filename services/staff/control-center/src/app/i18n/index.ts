@@ -3749,6 +3749,10 @@ const ru = {
     openapiTemplateNextStep:
       "Привяжите опубликованное определение OpenAPI. После этого настройте учётные данные и проверьте подключение.",
     configureCredential: "Настроить учётные данные",
+    replaceCredential: "Заменить учётные данные",
+    replaceCredentialNamed: "Заменить учётные данные для «{name}»",
+    replaceCredentialHint:
+      "Новый ключ заменит действующий для всех пользователей этого подключения. После сохранения проверьте подключение.",
     boundCredentialDefinition:
       "Учётные данные относятся к опубликованному определению, привязанному к этому подключению.",
     configureCredentialNamed: "Настроить учётные данные: {name}",
@@ -10248,6 +10252,10 @@ const en = {
     openapiTemplateNextStep:
       "Bind a published OpenAPI definition. Then configure credentials and test the connection.",
     configureCredential: "Configure credentials",
+    replaceCredential: "Replace credentials",
+    replaceCredentialNamed: "Replace credentials for {name}",
+    replaceCredentialHint:
+      "The new key will replace the current one for everyone using this connection. Test the connection after saving.",
     boundCredentialDefinition:
       "These credentials belong to the published definition bound to this connection.",
     configureCredentialNamed: "Configure credentials: {name}",
