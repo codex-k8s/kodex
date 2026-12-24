@@ -4,8 +4,8 @@ title: Диагностика автоматического admission обра�
 type: runbook
 status: approved
 owner: sre
-version: 1.0.12
-updated: 2026-10-05
+version: 1.0.13
+updated: 2026-12-24
 ---
 
 # Диагностика автоматического admission образов ролей
@@ -251,3 +251,59 @@ Raw report, URLs и locations остаются в памяти и не печа�
 Формат хранения сверяется по
 [Distribution2.8.3 paths.go](https://github.com/distribution/distribution/blob/v2.8.3/registry/storage/paths.go);
 Context7 Distribution использован для официальной структуры registry API.
+
+## Версионированные env inputs image policy
+
+По умолчанию `--image-policy-inputs-mode direct` сохраняет прежние ссылки на
+canonical ConfigMap. Для обновлений immutable policy доступен опциональный
+`versioned`: передайте `--image-policy-inputs-mode versioned` в
+`tools/release/render-web-only.sh` либо подготовьте render командой
+`python3 tools/install/image_policy_inputs.py --mode versioned --render desired.yaml`,
+затем закрепите новый SHA256 render и передайте
+`--image-policy-inputs-mode versioned` во все команды portable release, включая
+plan/preflight/readback. Профиль не применяется молча к уже закреплённому render.
+
+Профиль создаёт immutable env-проекцию с именем по содержимому canonical policy и
+меняет ссылки control-plane, role-image-builder, runtime-controller и registry-pull.
+Повторная materialization идемпотентна; изменённые inputs получают новое имя.
+Canonical owner policy, API/RBAC, image pins и credentials references сохраняются.
+Независимый runtime sandbox profile и его VAP binding не переключаются этим
+параметром. Старые проекции сохраняются до отдельного проверенного GC, чтобы
+не отнять inputs у ещё работающих Pod. Только render/readback не доказывает
+прочитанные процессом env: после rollout сверяйте безопасные metadata политики
+и проверяйте новую сборку/допуск без ручного изменения admission history.
+
+Это учитывает [поведение immutable ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps):
+для новых inputs используется новое имя, прежние потребители сохраняют старую
+проекцию до завершения rollout. Номер и содержательный digest политики определяет
+существующий canonical owner; профиль их не пересчитывает и не ослабляет.
+
+## Опциональный бюджет памяти сканирования образов
+
+Компонент `deploy/k8s/components/image-admission-memory-budget` добавляется в
+Kustomize overlay, который уже включает image supply chain. Он задаёт
+`scan-go-memory-limit-mib=1536` в ConfigMap `kodex-image-admission`.
+Без компонента прежний запуск сохраняется. Значение можно явно переопределить
+в своём overlay: целое число MiB от 128 до 65536, не более 75% конечного
+`/sys/fs/cgroup/memory.max`. Профиль требует cgroup v2; отсутствие/неверный limit
+закрывает scan до запуска инструмента. Default scan Job имеет жёсткий limit 2Gi;
+компонент его не увеличивает и не меняет requests/limits других фаз.
+
+Wrapper передаёт `GOMEMLIMIT` только Syft/Grype. Это мягкий бюджет Go runtime,
+а не жёсткий предел RSS и не гарантия отсутствия OOM. Полнота SBOM, catalogers,
+vulnerability policy, CA/mTLS, подпись, image subject и owner receipts сохраняются.
+ClamAV проверяет загружаемые файлы отдельно и этим компонентом не управляется.
+
+Оператор закрепляет source/render, применяет согласованный ConfigMap целиком и
+проверяет его data перед новой попыткой admission. При timeout сначала readback,
+без слепого повторного create/build. После технического отказа использовать штатный
+owner retry того же artifact, если он разрешён; не менять историю вручную.
+Успех wrapper-тестов не заменяет installed scan/admission. Для возврата удалить
+компонент/ключ бюджета и повторить render/apply; прежние receipts не переписываются.
+Проверки: `make test-scan-memory-budget` и image supply-chain fixtures.
+
+Проверены [документы Syft через Context7](https://github.com/anchore/syft/wiki/Configuration),
+[Go memory limit](https://go.dev/doc/gc-guide#Memory_limit) и
+[go.mod Syft v1.51.0](https://github.com/anchore/syft/blob/v1.51.0/go.mod).
+Документация main не доказывает поведение закреплённой версии; actual OOM/result
+проверяются отдельно на устанавливаемом образе.
