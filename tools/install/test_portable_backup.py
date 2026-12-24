@@ -175,10 +175,18 @@ class BackupTest(unittest.TestCase):
         def migrated(version):
             return proof(version, catalogSHA256=rehearsal.MIGRATED[version])
 
-        with self.assertRaises(wizard.Rejected):
-            rehearsal.check(migrated(new))
-        with self.assertRaises(wizard.Rejected):
-            rehearsal.check(proof(new), migrated=True)
+        # После миграции без изменения порядка объектов оба каталога могут совпадать.
+        for version in versions[1:]:
+            if rehearsal.MIGRATED[version] == rehearsal.RESTORED[version]:
+                self.assertEqual(rehearsal.check(migrated(version)), version)
+                self.assertEqual(rehearsal.check(proof(version), migrated=True), version)
+            else:
+                with self.assertRaises(wizard.Rejected):
+                    rehearsal.check(migrated(version))
+                with self.assertRaises(wizard.Rejected):
+                    rehearsal.check(proof(version), migrated=True)
+            with self.assertRaises(wizard.Rejected):
+                rehearsal.check(proof(version, catalogSHA256='0' * 64), migrated=True)
         counts = b'1|2|3\n'
         for i in range(len(versions) - 1):
             sequence = versions[i:]
@@ -195,7 +203,7 @@ class BackupTest(unittest.TestCase):
         ) as query:
             with self.assertRaises(wizard.Rejected):
                 rehearsal.trial(query)
-        changed = (*rehearsal.MIGRATIONS[:-1], (new, 'project_file_folders', '0' * 64))
+        changed = (*rehearsal.MIGRATIONS[:-1], (new, rehearsal.MIGRATIONS[-1][1], '0' * 64))
         with patch.object(rehearsal, 'MIGRATIONS', changed), patch.object(
             rehearsal, 'docker', side_effect=[proof(predecessor), counts]
         ) as query:
