@@ -184,3 +184,42 @@ func TestCombinedCatalogHealthBounds(t *testing.T) {
 		}
 	}
 }
+
+// TestAccountHTTPObservationWindows checks both HTTP projections when either catalog source expires first.
+// TestAccountHTTPObservationWindows сверяет список и карточку по HTTP при обоих порядках истечения наблюдений.
+func TestAccountHTTPObservationWindows(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []struct {
+		source        string
+		age, lifetime time.Duration
+		status        int
+	}{
+		{"REMOTE_API", 0, time.Minute, 200},
+		{"COMBINED", time.Minute, 30 * time.Second, 200},
+		{"COMBINED", time.Minute, time.Minute, 200},
+		{"MODEL_PROBE", time.Minute, 30 * time.Second, 200},
+		{"COMBINED", time.Minute, 2 * time.Minute, 502},
+		{"COMBINED", time.Minute, 0, 502},
+	} {
+		account := providerUsageAccountFixture()
+		u := account.Usage
+		u.CatalogStatus.Source = cp.ProviderModelCatalogSource(cp.ProviderModelCatalogSource_value["PROVIDER_MODEL_CATALOG_SOURCE_"+phase.source])
+		u.CatalogStatus.ObservedAt = timestamppb.New(u.ObservedAt.AsTime().Add(-phase.age))
+		u.CatalogStatus.ExpiresAt = timestamppb.New(u.ObservedAt.AsTime().Add(phase.lifetime))
+		if phase.source == "MODEL_PROBE" {
+			u.ProviderHealth.State = cp.ProviderUsageState_PROVIDER_USAGE_STATE_UNKNOWN
+			u.ProviderHealth.Reason = cp.ProviderUsageReason_PROVIDER_USAGE_REASON_PROVIDER_HEALTH_UNOBSERVED
+			u.ProviderHealthObservedAt, u.ProviderHealthExpiresAt = nil, nil
+		}
+		for path, response := range map[string]proto.Message{
+			"/api/v1/provider-accounts/" + account.Ref: &cp.GetProviderAccountResponse{Account: account},
+			"/api/v1/provider-accounts":                &cp.ListProviderAccountsResponse{Accounts: []*cp.ProviderAccount{account}},
+		} {
+			w := httptest.NewRecorder()
+			catalogTestHandler(&catalogRPCRecorder{response: response}).ServeHTTP(w, httptest.NewRequest("GET", path+providerConfigureQuery, nil))
+			if w.Code != phase.status || (w.Code == 200 && (strings.Count(w.Body.String(), account.Ref) != 1 || !strings.Contains(w.Body.String(), phase.source))) {
+				t.Errorf("phase %+v, path %s: unexpected response or source, status %d", phase, path, w.Code)
+			}
+		}
+	}
+}

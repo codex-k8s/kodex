@@ -199,7 +199,7 @@ func TestProbeTransportFailureDoesNotRetry(t *testing.T) {
 		reason  string
 	}{
 		{401, CatalogFailureAuthorization, ""}, {403, CatalogFailureAuthorization, ""}, {504, CatalogFailureUnverified, "TIMEOUT"},
-		{503, CatalogFailureUnavailable, ""}, {200, CatalogFailureUnverified, "INVALID_REPLY"}, {0, CatalogFailureUnavailable, ""},
+		{429, CatalogFailureUnavailable, ""}, {503, CatalogFailureUnavailable, ""}, {200, CatalogFailureUnverified, "INVALID_REPLY"}, {0, CatalogFailureUnavailable, ""},
 	} {
 		calls := 0
 		client := catalogHTTPFunc(func(r *http.Request) (*http.Response, error) {
@@ -213,5 +213,38 @@ func TestProbeTransportFailureDoesNotRetry(t *testing.T) {
 		if err != nil || calls != 1 || result.Failure != test.failure || result.ProbeFailure != test.reason || len(result.Models) != 0 || result.Source != "" {
 			t.Errorf("status %d: unexpected result %+v, calls %d, error %v", test.status, result, calls, err)
 		}
+	}
+}
+
+// TestProbeUntrustedTLS prevents an untrusted server from receiving the credential or claiming a usable model.
+// TestProbeUntrustedTLS исключает передачу ключа недоверенному серверу и ложное подтверждение модели.
+func TestProbeUntrustedTLS(t *testing.T) {
+	t.Parallel()
+	config := gatewayCatalogFixture()
+	config.RouteKind = "DIRECT"
+	config.API = runtimecontract.ModelAPIResponses
+	key, err := runtimecontract.EncodeGatewayProviderAuthentication(config.DefinitionKey(), []byte("synthetic-key-for-probe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("TLS verification allowed a request to an untrusted server")
+	}))
+	defer server.Close()
+	client := newGatewayCatalogHTTPClient(config)
+	transport := client.Transport.(*http.Transport)
+	transport.Proxy = nil
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	result, err := requestGatewayModelProbe(t.Context(), catalogHTTPFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		r.URL.Host = target.Host
+		return client.Do(r)
+	}), config, config.Models[0], key)
+	if err != nil || calls != 1 || result.Failure != CatalogFailureUnavailable || len(result.Models) != 0 || result.Source != "" {
+		t.Fatal("untrusted response accepted or retried")
 	}
 }
