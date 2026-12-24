@@ -855,22 +855,22 @@ type AssistantRunPin struct {
 // assistant/readiness views. Текст и изменяемые коллекции форма автоматически не скрывает, не
 // замораживает и не авторизует.
 type Run struct {
-	QueueReason                                                          string
-	Ref, ProjectRef, SessionRef, RootRunRef, ParentRunRef, RetryOfRunRef string
-	InputAttachmentSetRef                                                string
-	Title, Task, State, Source, ResultSummary, SafeErrorCode             string
-	SafeErrorMessage, InitiatorName, TitleSource, ActivitySummary        string
-	Target                                                               RunTarget
-	Attempt                                                              int32
-	GraphRevision, EventSequence, Version                                int64
-	Input                                                                map[string]any
-	Usage                                                                TokenUsage
-	ArtifactRefs, GateRefs, NextActions                                  []string
-	Incidents                                                            []Incident
-	AssistantPin                                                         *AssistantRunPin
-	SessionReadiness                                                     *RunSessionReadiness
-	CreatedAt                                                            time.Time
-	StartedAt, FinishedAt                                                *time.Time
+	QueueReason                                                                 string
+	Ref, ProjectRef, SessionRef, RootRunRef, ParentRunRef, RetryOfRunRef        string
+	InputAttachmentSetRef                                                       string
+	Title, Task, State, Source, ResultSummary, SafeErrorCode                    string
+	SafeErrorMessage, InitiatorName, InitiatorRef, TitleSource, ActivitySummary string
+	Target                                                                      RunTarget
+	Attempt                                                                     int32
+	GraphRevision, EventSequence, Version                                       int64
+	Input                                                                       map[string]any
+	Usage                                                                       TokenUsage
+	ArtifactRefs, GateRefs, NextActions                                         []string
+	Incidents                                                                   []Incident
+	AssistantPin                                                                *AssistantRunPin
+	SessionReadiness                                                            *RunSessionReadiness
+	CreatedAt                                                                   time.Time
+	StartedAt, FinishedAt                                                       *time.Time
 }
 
 // RunNode describes one graph execution node with parent/agent/turn/attempt,

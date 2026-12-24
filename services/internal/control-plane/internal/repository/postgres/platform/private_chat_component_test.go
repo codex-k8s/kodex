@@ -37,7 +37,7 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 	execute(command.ChangeAgentCapability, owner, "files", &updated.Agent.Version, command.AgentBindingInput{
 		AgentRef: agent.Ref, BindingRef: "platform.artifact.manage", Enabled: true,
 	})
-	member, _ := previewAuthorityActor(t, ctx, repository, service, owner, "chat-privacy-member",
+	member, memberRef := previewAuthorityActor(t, ctx, repository, service, owner, "chat-privacy-member",
 		[]string{"project.view", "agent.view", "agent.launch", "run.view", "workflow.view", "artifact.upload", "artifact.view", "artifact.download", "artifact.bind"},
 		entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
 	file, err := service.UploadArtifact(ctx, member, value.Mutation{IdempotencyKey: "private-file"}, platformrepo.ArtifactUpload{
@@ -74,7 +74,7 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 	if _, _, _, err := service.ListLogicalWorks(ctx, owner, query.Filter{ProjectRef: project.Ref, ResourceRef: private.Ref}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("private chat disclosed by work reference: %v", err)
 	}
-	if run, err := service.GetRun(ctx, member, private.Ref); err != nil || run.Ref != private.Ref || run.Source != "CONTROL_CENTER" {
+	if run, err := service.GetRun(ctx, member, private.Ref); err != nil || run.Ref != private.Ref || run.InitiatorRef != memberRef || run.Source != "CONTROL_CENTER" {
 		t.Fatalf("author cannot read personal run: %v", err)
 	}
 	if _, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: private.Ref, Page: query.Page{Size: 10}}); !errors.Is(err, errs.ErrNotFound) {

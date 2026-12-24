@@ -22,6 +22,7 @@ SELECT r.ref,COALESCE(p.ref,''),s.ref,root.ref,COALESCE(parent.ref,''),COALESCE(
        COALESCE((SELECT array_agg(artifact.ref ORDER BY artifact.created_at) FROM control_plane.artifacts artifact JOIN control_plane.runs artifact_run ON artifact_run.id=artifact.run_id WHERE artifact_run.root_run_id=r.root_run_id),'{}'::text[]),
        COALESCE((SELECT array_agg(gate.ref ORDER BY gate.created_at) FROM control_plane.owner_gates gate WHERE gate.root_run_id=r.root_run_id),'{}'::text[]),
        r.usage,r.created_at,r.started_at,r.finished_at,
+       CASE WHEN sub.id=$3::uuid AND s.created_by=sub.id THEN sub.ref ELSE '' END,
        control_plane.catalog_resource_visible(r.organization_id,$3::uuid,'run.cancel','RUN',r.id,r.project_id,
            r.initiated_by,jsonb_build_object('PROJECT',r.project_id::text),transaction_timestamp()),
        EXISTS (SELECT 1 FROM control_plane.catalog_access_targets target
