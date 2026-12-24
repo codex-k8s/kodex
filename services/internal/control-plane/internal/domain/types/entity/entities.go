@@ -1035,6 +1035,7 @@ type RunFileReadPreview struct {
 // графа, время, исполнителя и необязательные tool/delta views; сохранение формы само доменное событие
 // не публикует и маршрутизацию не проверяет.
 type RunEvent struct {
+	ModelRequestStatus                                                     *ModelRequestStatus
 	Ref, RunRef, Type, NodeRef, EdgeRef, GateRef, ArtifactRef, IncidentRef string
 	Summary, Progress, RunState, NodeState, MessageKind                    string
 	Sequence, GraphRevision                                                int64
@@ -1605,4 +1606,11 @@ type WorkflowReworkPreview struct {
 	Authors       []WorkflowReworkStepPreview `json:"authors"`
 	Rechecks      []WorkflowReworkStepPreview `json:"rechecks"`
 	BlockReason   string                      `json:"blockReason,omitempty"`
+}
+
+// ModelRequestStatus is a read-only projection of an authorized HTTP attempt without diagnostic metadata.
+// ModelRequestStatus отражает исход видимой попытки HTTP без диагностических сведений только для чтения.
+type ModelRequestStatus struct {
+	Phase, Outcome, Failure string
+	Started                 bool
 }

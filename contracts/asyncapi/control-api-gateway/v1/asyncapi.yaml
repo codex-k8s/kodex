@@ -1330,6 +1330,7 @@ components:
           minLength: 8
           maxLength: 96
           pattern: "^inv_[A-Za-z0-9_-]+$"
+        modelRequestStatus: { $ref: "#/components/schemas/ModelRequestStatus" }
         modelMeasurement: { $ref: "#/components/schemas/ModelMeasurement" }
         modelCostEstimate: { $ref: "#/components/schemas/ModelCostEstimate" }
         execution: { $ref: "#/components/schemas/RunEventExecution" }
@@ -1359,6 +1360,15 @@ components:
     ModelCostEstimateState:
       type: string
       enum: [ESTIMATED, UNKNOWN]
+    ModelRequestStatus:
+      type: object
+      additionalProperties: false
+      required: [phase, outcome, started]
+      properties:
+        phase: { $ref: "#/components/schemas/ModelMeasurementPhase" }
+        outcome: { $ref: "#/components/schemas/ModelMeasurementOutcome" }
+        failure: { $ref: "#/components/schemas/ModelMeasurementFailure" }
+        started: { type: boolean }
     ModelMeasurement:
       type: object
       additionalProperties: false

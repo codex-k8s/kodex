@@ -28,6 +28,7 @@ type RunEvent struct {
 	MessageKind              RunEventMessageKind  `json:"messageKind"`
 	ToolCall                 *RunToolCall         `json:"toolCall,omitempty"`
 	IntegrationInvocationRef *string              `json:"integrationInvocationRef,omitempty"`
+	ModelRequestStatus       *ModelRequestStatus  `json:"modelRequestStatus,omitempty"`
 	ModelMeasurement         *ModelMeasurement    `json:"modelMeasurement,omitempty"`
 	ModelCostEstimate        *ModelCostEstimate   `json:"modelCostEstimate,omitempty"`
 	Execution                *RunEventExecution   `json:"execution,omitempty"`

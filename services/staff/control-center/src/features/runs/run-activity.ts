@@ -1,5 +1,8 @@
 import { preparationProgressKey } from "./runtime-text";
-import { validModelMeasurement } from "@/shared/api/model-measurement";
+import {
+  validModelMeasurement,
+  validModelRequestStatus,
+} from "@/shared/api/model-measurement";
 import type {
   Artifact,
   AttachmentSetPurpose,
@@ -23,6 +26,7 @@ export type PresentedRunEvent = RunEvent & {
 
 export interface RunActivityItem {
   graphFailure?: { runRef: string; version: number; code?: string };
+  modelRequestStatus?: RunEvent["modelRequestStatus"];
   modelMeasurement?: RunEvent["modelMeasurement"];
   modelCostEstimate?: RunEvent["modelCostEstimate"];
   id: string;
@@ -315,7 +319,8 @@ export function workflowResultReceipt(item: RunActivityItem): boolean {
 }
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
-  if (item.modelMeasurement || item.childInstruction) return false;
+  if (item.modelMeasurement || item.modelRequestStatus || item.childInstruction)
+    return false;
   if (item.failedDelegation) return true;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
@@ -742,6 +747,15 @@ export function buildRunTranscriptItems(
         event.type === "TOOL_CALL_RECORDED"
           ? { runRef: event.runRef, eventRef: event.ref }
           : undefined,
+      modelRequestStatus:
+        scope &&
+        event.type === "TURN_PROGRESS" &&
+        !event.message &&
+        !event.toolCall &&
+        !event.modelMeasurement &&
+        validModelRequestStatus(event.modelRequestStatus)
+          ? event.modelRequestStatus
+          : undefined,
       modelMeasurement:
         scope &&
         event.modelMeasurement &&
@@ -1041,7 +1055,13 @@ export function activeTranscriptItemId(
     JSON.stringify([execution.runRef, execution.nodeRef, execution.sessionRef]);
   for (const item of items) {
     const scope = executionKey(item.execution);
-    if (!scope || !item.execution || item.historical || item.modelMeasurement)
+    if (
+      !scope ||
+      !item.execution ||
+      item.historical ||
+      item.modelMeasurement ||
+      item.modelRequestStatus
+    )
       continue;
     const key = sessionKey(item.execution);
     const previous = current.get(key);
@@ -1068,6 +1088,7 @@ export function activeTranscriptItemId(
       item.execution &&
       !item.historical &&
       !item.modelMeasurement &&
+      !item.modelRequestStatus &&
       item.kind !== "initiator" &&
       !(
         item.phase === "USER" && item.messageOrigin !== "CALLBACK_CONTINUATION"
@@ -1325,7 +1346,7 @@ export function presentRunTranscriptItems(
     )
       repeatedCommentary.add(previous.id);
     if (
-      !item.modelMeasurement ||
+      (!item.modelMeasurement && !item.modelRequestStatus) ||
       item.phase ||
       item.toolCall ||
       item.artifact ||

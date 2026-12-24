@@ -762,6 +762,9 @@ func castRunDelta(value *entity.RunDelta) *controlplanev1.RunDelta {
 func castEvent(value entity.RunEvent) *controlplanev1.RunEvent {
 	event := &controlplanev1.RunEvent{Ref: value.Ref, RunRef: value.RunRef, Sequence: value.Sequence, Type: eventType(value.Type), NodeRef: value.NodeRef, EdgeRef: value.EdgeRef, GateRef: value.GateRef, ArtifactRef: value.ArtifactRef, Summary: value.Summary, Progress: value.Progress, RunState: runState(value.RunState), NodeState: nodeState(value.NodeState), OccurredAt: timestamp(value.OccurredAt), GraphRevision: value.GraphRevision, Run: castRunDelta(value.Delta.Run), Actor: &controlplanev1.RunEventActor{Kind: controlplanev1.RunEventActorKind(controlplanev1.RunEventActorKind_value["RUN_EVENT_ACTOR_KIND_"+value.Actor.Kind]), Ref: value.Actor.Ref, Name: value.Actor.Name}, MessageKind: controlplanev1.RunEventMessageKind(controlplanev1.RunEventMessageKind_value["RUN_EVENT_MESSAGE_KIND_"+value.MessageKind])}
 	event.ModelMeasurement = modelmeasurementwire.ToProto(value.Delta.ModelMeasurement)
+	if status := value.ModelRequestStatus; status != nil {
+		event.ModelRequestStatus = &controlplanev1.ModelRequestStatus{Phase: status.Phase, Outcome: status.Outcome, Failure: status.Failure, Started: &status.Started}
+	}
 	if timing := value.Delta.StageTiming; timing != nil && value.Delta.Execution != nil {
 		event.StageTiming = &controlplanev1.RunStageTiming{Stage: timing.Stage, PausedSeconds: timing.PausedSeconds}
 		if timing.DeadlineAt != nil {

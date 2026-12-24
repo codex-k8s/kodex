@@ -1417,6 +1417,8 @@ message RunEvent {
   ModelCostEstimate model_cost_estimate = 28;
   // Необязательный срок текущей стадии для отображения в истории.
   RunStageTiming stage_timing = 29;
+  // Краткий исход без диагностических идентификаторов, времени и учёта токенов.
+  ModelRequestStatus model_request_status = 30;
 }
 
 // Оценка учтённых токенов вычисляется владельцем по закреплённому тарифу, отдельно от списаний.
@@ -11454,4 +11456,12 @@ message CreateProjectFolder {
   string project_ref = 2;
   string parent_path = 3;
   string name = 4;
+}
+
+// Проекция запроса в обычной истории выполнения. Не служит основанием для повтора.
+message ModelRequestStatus {
+  string phase = 1;
+  string outcome = 2;
+  string failure = 3;
+  optional bool started = 4;
 }

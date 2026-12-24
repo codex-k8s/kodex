@@ -1,4 +1,7 @@
-import type { ModelMeasurement } from "./generated/openapi/types.gen";
+import type {
+  ModelMeasurement,
+  ModelRequestStatus,
+} from "./generated/openapi/types.gen";
 
 // Значения приходят из owner event, но неполная/неизвестная проекция не становится измеренным нулём.
 export function validModelMeasurement(
@@ -23,27 +26,9 @@ export function validModelMeasurement(
         ].includes(key),
     ) ||
     !/^(request|step)_[A-Za-z0-9_-]{8,80}$/.test(value.ref) ||
-    !["NORMAL", "COMPACTION", "AUXILIARY"].includes(value.phase) ||
-    !["COMPLETED", "FAILED", "CANCELLED"].includes(value.outcome) ||
-    !["COMPLETE", "PARTIAL", "UNKNOWN"].includes(value.completeness)
-  )
-    return false;
-  if (
-    value.failure !== undefined &&
-    (source !== "HTTP_REQUEST" ||
-      value.outcome !== "FAILED" ||
-      ![
-        "AUTH",
-        "RATE_LIMIT",
-        "SERVER",
-        "REQUEST",
-        "TIMEOUT",
-        "TRANSPORT",
-        "STREAM_CLOSED",
-        "STREAM_INVALID",
-        "PROVIDER_ERROR",
-        "UNKNOWN",
-      ].includes(value.failure))
+    !validRequestFields(value) ||
+    !["COMPLETE", "PARTIAL", "UNKNOWN"].includes(value.completeness) ||
+    (value.failure !== undefined && source !== "HTTP_REQUEST")
   )
     return false;
   for (const duration of [value.durationMs, value.ttftMs])
@@ -103,5 +88,42 @@ export function validModelMeasurement(
       usage.inputTokens &&
     usage.reasoningOutputTokens <= usage.outputTokens &&
     (value.completeness !== "UNKNOWN" || usage.totalTokens === 0)
+  );
+}
+
+function validRequestFields(
+  value: Pick<ModelMeasurement, "phase" | "outcome" | "failure">,
+) {
+  return (
+    ["NORMAL", "COMPACTION", "AUXILIARY"].includes(value.phase) &&
+    ["COMPLETED", "FAILED", "CANCELLED"].includes(value.outcome) &&
+    (value.failure === undefined ||
+      (value.outcome === "FAILED" &&
+        [
+          "AUTH",
+          "RATE_LIMIT",
+          "SERVER",
+          "REQUEST",
+          "TIMEOUT",
+          "TRANSPORT",
+          "STREAM_CLOSED",
+          "STREAM_INVALID",
+          "PROVIDER_ERROR",
+          "UNKNOWN",
+        ].includes(value.failure)))
+  );
+}
+
+export function validModelRequestStatus(
+  input: unknown,
+): input is ModelRequestStatus {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const value = input as ModelRequestStatus;
+  return (
+    Object.keys(value).every((key) =>
+      ["phase", "outcome", "started", "failure"].includes(key),
+    ) &&
+    typeof value.started === "boolean" &&
+    validRequestFields(value)
   );
 }

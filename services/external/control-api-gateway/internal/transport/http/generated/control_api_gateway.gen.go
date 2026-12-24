@@ -19070,6 +19070,14 @@ type ModelMeasurementPhase string
 // ModelMeasurementSource defines model for ModelMeasurementSource.
 type ModelMeasurementSource string
 
+// ModelRequestStatus defines model for ModelRequestStatus.
+type ModelRequestStatus struct {
+	Failure *ModelMeasurementFailure `json:"failure,omitempty"`
+	Outcome ModelMeasurementOutcome  `json:"outcome"`
+	Phase   ModelMeasurementPhase    `json:"phase"`
+	Started bool                     `json:"started"`
+}
+
 // MyEmailMailbox defines model for MyEmailMailbox.
 type MyEmailMailbox struct {
 	Available bool                  `json:"available"`
@@ -21087,6 +21095,7 @@ type RunEvent struct {
 	MessageKind              *RunEventMessageKind `json:"messageKind,omitempty"`
 	ModelCostEstimate        *ModelCostEstimate   `json:"modelCostEstimate,omitempty"`
 	ModelMeasurement         *ModelMeasurement    `json:"modelMeasurement,omitempty"`
+	ModelRequestStatus       *ModelRequestStatus  `json:"modelRequestStatus,omitempty"`
 	Node                     *RunNode             `json:"node,omitempty"`
 	NodeRef                  *OpaqueRef           `json:"nodeRef,omitempty"`
 	NodeState                *RunEventNodeState   `json:"nodeState,omitempty"`

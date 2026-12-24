@@ -2129,6 +2129,10 @@ func projectOrdinaryWorkMessagePump(event *entity.RunEvent, pumpTurnRef string) 
 // projectChatEvent убирает диагностические данные и сохраняет последовательность, состояние
 // инструментов, пользовательские действия, сообщения и переходы графа.
 func projectChatEvent(event *entity.RunEvent) {
+	event.ModelRequestStatus = nil
+	if value := event.Delta.ModelMeasurement; value != nil && value.Source == "HTTP_REQUEST" && event.Type == "TURN_PROGRESS" && event.Delta.Execution != nil && value.Validate() == nil {
+		event.ModelRequestStatus = &entity.ModelRequestStatus{Phase: value.Phase, Outcome: value.Outcome, Failure: value.Failure, Started: value.TTFTMS != nil}
+	}
 	event.Delta.ModelMeasurement = nil
 	if tool := event.ToolCall; tool != nil {
 		tool.AuditRef = ""

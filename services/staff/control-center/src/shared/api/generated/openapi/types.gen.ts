@@ -3967,6 +3967,7 @@ export type RunEvent = {
      * Server-owned invocation binding только для новых INTEGRATION_ACTION_* completion-событий; не authority и не ссылка на общий агрегат.
      */
     integrationInvocationRef?: string;
+    modelRequestStatus?: ModelRequestStatus;
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;
@@ -3987,6 +3988,13 @@ export type ModelCostEstimate = {
     measurementRef: string;
     amount?: string;
     currency?: string;
+};
+
+export type ModelRequestStatus = {
+    phase: ModelMeasurementPhase;
+    outcome: ModelMeasurementOutcome;
+    failure?: ModelMeasurementFailure;
+    started: boolean;
 };
 
 export type ModelMeasurement = {
@@ -6761,6 +6769,7 @@ export type RunEventWritable = {
      * Server-owned invocation binding только для новых INTEGRATION_ACTION_* completion-событий; не authority и не ссылка на общий агрегат.
      */
     integrationInvocationRef?: string;
+    modelRequestStatus?: ModelRequestStatus;
     modelMeasurement?: ModelMeasurement;
     modelCostEstimate?: ModelCostEstimate;
     execution?: RunEventExecution;

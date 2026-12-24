@@ -19825,6 +19825,7 @@ components:
           minLength: 8
           maxLength: 96
           pattern: "^inv_[A-Za-z0-9_-]+$"
+        modelRequestStatus: { $ref: "#/components/schemas/ModelRequestStatus" }
         modelMeasurement: { $ref: "#/components/schemas/ModelMeasurement" }
         modelCostEstimate: { $ref: "#/components/schemas/ModelCostEstimate" }
         execution: { $ref: "#/components/schemas/RunEventExecution" }
@@ -19847,6 +19848,15 @@ components:
         measurementRef: { type: string, pattern: "^usage_[A-Za-z0-9_-]{8,80}$" }
         amount: { type: string, pattern: '^(0|[1-9][0-9]{0,20})(\.[0-9]{1,21})?$' }
         currency: { type: string, pattern: "^[A-Z]{3}$" }
+    ModelRequestStatus:
+      type: object
+      additionalProperties: false
+      required: [phase, outcome, started]
+      properties:
+        phase: { $ref: "#/components/schemas/ModelMeasurementPhase" }
+        outcome: { $ref: "#/components/schemas/ModelMeasurementOutcome" }
+        failure: { $ref: "#/components/schemas/ModelMeasurementFailure" }
+        started: { type: boolean }
     ModelMeasurement:
       type: object
       additionalProperties: false

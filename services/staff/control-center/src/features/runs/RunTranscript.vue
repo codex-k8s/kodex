@@ -7,7 +7,7 @@ import {
 } from "./tool-activity-details";
 import { webReadDetails } from "./public-web-activity";
 import ModelMeasurements from "./ModelMeasurements.vue";
-import { failedTurnRequests } from "./model-failures";
+import { failedTurnRequests, requestFailuresForItem } from "./model-failures";
 import ModelCostEstimates from "./ModelCostEstimates.vue";
 import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
@@ -173,7 +173,9 @@ function previewChange(id: string, open: boolean) {
 const modelFailures = computed(() => failedTurnRequests(props.items));
 const displayItems = computed(() => {
   const visible = presentRunTranscriptItems(
-    props.items.filter((item) => !item.modelMeasurement),
+    props.items.filter(
+      (item) => !item.modelMeasurement && !item.modelRequestStatus,
+    ),
     activeItemId.value,
     props.closedExecutionKeys,
   ).filter(
@@ -198,6 +200,7 @@ const displayItems = computed(() => {
   return entries
     .filter((item) => folders?.get(item) !== null)
     .map((item) => {
+      const requestFailures = requestFailuresForItem(item, modelFailures.value);
       const folder = folders?.get(item) ?? undefined;
       const activity =
         item.toolCall &&
@@ -270,6 +273,7 @@ const displayItems = computed(() => {
         return {
           ...item,
           folder,
+          requestFailures,
           toolResult,
           summary: key ? t(key) : item.summary,
           completedServiceHistory,
@@ -291,6 +295,7 @@ const displayItems = computed(() => {
         progress:
           preparation && progress === preparation ? undefined : progress,
         compactIntegrationSuccess,
+        requestFailures,
         serviceHistory: compactIntegrationSuccess
           ? [{ ...item, summary, progress }]
           : item.serviceHistory?.map((step) => ({
@@ -402,6 +407,7 @@ const outcomes = computed(() => {
       !key ||
       item.toolCall ||
       item.modelMeasurement ||
+      item.modelRequestStatus ||
       item.artifact ||
       item.workMessage ||
       item.kind === "initiator"
@@ -1927,12 +1933,12 @@ function time(value: string): string {
                       class="run-activity-item__message"
                     />
                     <div
-                      v-if="modelFailures.has(item.id)"
+                      v-if="item.requestFailures?.length"
                       class="model-request-failure"
                     >
                       <p
-                        v-for="request in modelFailures.get(item.id)"
-                        :key="request.ref"
+                        v-for="(request, index) in item.requestFailures"
+                        :key="index"
                       >
                         <strong
                           >{{ t("modelMeasurements.failureTitle") }} ·
@@ -1944,9 +1950,7 @@ function time(value: string): string {
                           )
                         }}
                         {{
-                          request.ttftMs !== undefined
-                            ? t("modelMeasurements.started")
-                            : ""
+                          request.started ? t("modelMeasurements.started") : ""
                         }}
                       </p>
                       <p>{{ t("modelMeasurements.reviewActions") }}</p>

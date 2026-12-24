@@ -2,7 +2,7 @@ import { renderToString } from "@vue/server-renderer";
 import { createSSRApp, h } from "vue";
 import { expect, it, vi } from "vitest";
 import { i18n } from "@/app/i18n";
-import { failedTurnRequests } from "./model-failures";
+import { failedTurnRequests, requestFailuresForItem } from "./model-failures";
 import ModelMeasurements from "./ModelMeasurements.vue";
 import { activeTranscriptItemId, type RunActivityItem } from "./run-activity";
 import { validModelMeasurement } from "@/shared/api/model-measurement";
@@ -132,8 +132,39 @@ it("связывает только подтверждённый сбой зап
     id: "other",
     execution: { ...execution, attempt: 2 },
   };
+  const status = {
+    phase: failed.phase,
+    outcome: failed.outcome,
+    failure: failed.failure,
+    started: true,
+  };
+  const second = { ...status, failure: "TRANSPORT", started: false } as const;
+  const firstItem: RunActivityItem = { ...item, id: "first", state: "RUNNING" };
+  const statuses = failedTurnRequests([
+    firstItem,
+    { ...event, modelMeasurement: undefined, modelRequestStatus: status },
+    {
+      ...event,
+      id: "later",
+      modelMeasurement: undefined,
+      modelRequestStatus: second,
+    },
+    item,
+  ]);
+  expect(
+    requestFailuresForItem(
+      { ...item, id: firstItem.id, serviceHistory: [firstItem, item] },
+      statuses,
+    ),
+  ).toEqual([status, second]);
+  expect(
+    requestFailuresForItem(
+      { ...other, serviceHistory: [firstItem, item] },
+      statuses,
+    ),
+  ).toBeUndefined();
   expect(failedTurnRequests([event, other, item])).toEqual(
-    new Map([[item.id, [failed]]]),
+    new Map([[item.id, [status]]]),
   );
   const invalid = {
     ...event,
