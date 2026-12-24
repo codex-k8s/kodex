@@ -15,7 +15,7 @@ WITH origin AS (
                 AND event.node_ref=node.ref AND event.type='TOOL_CALL_RECORDED'
                 AND COALESCE(event.tool_call->>'tool','') NOT IN
                     ('search_files','get_file_metadata','preview_file','get_file_manifest','read_file',
-                     'list_workspace_files','read_workspace_file'))
+                     'get_workspace_policy','list_workspace_files','read_workspace_file'))
           THEN 'i18n:CHILD_AGENT_FAILED_RETRYABLE' ELSE 'i18n:CHILD_AGENT_FAILED_REVIEW' END AS summary
     FROM control_plane.runs child
     JOIN control_plane.runs root ON root.id=child.root_run_id AND root.root_run_id=root.id

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
@@ -37,7 +38,10 @@ func TestIndependentReviewComponent(t *testing.T) {
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Independent reviews", Language: "ru"}).Project
 
 	manager := execute(command.CreateAgent, owner, "manager", nil, command.AgentInput{ProjectRef: project.Ref, Name: "Manager", Purpose: "Collect three independent reviews", RoleDescription: "Reviewer", Instructions: "Read reviews and report failures.\n\n{{task_message}}", InitialCapabilities: []string{"platform.run.delegate", runtimecontract.ArtifactCapability}}).Agent
-	specialist := createLifecycleAgent(t, ctx, service, owner, project.Ref, "independent-reviewer", "Reviewer")
+	specialist := execute(command.CreateAgent, owner, "independent-reviewer", nil, command.AgentInput{
+		ProjectRef: project.Ref, Name: "Reviewer", Purpose: "Check the assignment", RoleDescription: "Reviewer",
+		Instructions: "Read the assignment and report the findings.\n\n{{task_message}}", InitialCapabilities: []string{runtimecontract.ArtifactCapability},
+	}).Agent
 	for _, count := range []int{1, 3, 2} {
 		prefix := fmt.Sprintf("review-%d-", count)
 		root := execute(command.LaunchRun, owner, prefix+"launch", nil, command.LaunchRunInput{ProjectRef: project.Ref, Task: "Collect independent reviews.", Target: entity.RunTarget{Type: "AGENT", Ref: manager.Ref}}).Run
@@ -106,7 +110,34 @@ func TestIndependentReviewComponent(t *testing.T) {
 			key := fmt.Sprintf("%schild-%d", prefix, i)
 			lease := claimComponentExecution(t, ctx, service, worker, ref, key)
 			if i == 0 {
+				if count == 3 {
+					auditor := worker
+					auditor.Permission = "platform.runtime.tool-call.record"
+					call := command.RunToolCallInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), CallRef: "tcl_review_policy_read", Tool: runtimecontract.WorkspacePolicyTool, State: "SUCCEEDED", Revision: 2, SafeParameters: map[string]any{}, SafeResult: runtimecontract.WorkspacePolicyTool + ":completed", CapabilityRef: runtimecontract.ArtifactCapability}
+					execute(command.RecordRunToolCall, auditor, key+"-read", nil, call)
+				}
 				failure := command.CompleteExecutionInput{NativeSession: nativeCheckpointForClaimFixture(lease), LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation"), Success: false, SafeErrorCode: "PROVIDER_UNAVAILABLE", ResultSummary: "i18n:PROVIDER_UNAVAILABLE"}
+				if count == 3 {
+					pin := command.LeaseInput{LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: runtimeRevisionMapInt64(lease, "generation")}
+					_, err := service.SendWorkMessage(ctx, owner, value.Mutation{IdempotencyKey: key + "-stop"}, platformrepo.WorkMessageInput{RunRef: root.Ref, Mode: "STOP", SessionRefs: []string{stringMap(lease, "sessionRef")}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					claim, record := worker, worker
+					claim.Permission = "platform.runtime.session-deliveries.claim"
+					record.Permission = "platform.runtime.session-deliveries.record"
+					intent, err := service.ClaimSessionDelivery(ctx, claim, pin)
+					if err != nil || intent == nil || intent.Mode != "STOP" {
+						t.Fatalf("claim stop: %v", err)
+					}
+					receipt := runtimecontract.SessionDeliveryReceipt{Ref: intent.Ref, ClaimToken: intent.ClaimToken, NativeID: intent.NativeID, State: "STOPPED"}
+					if err := service.RecordSessionDelivery(ctx, record, pin, receipt); err != nil {
+						t.Fatal(err)
+					}
+
+					failure.SafeErrorCode = "RUNTIME_UNAVAILABLE"
+					failure.ResultSummary = "i18n:RUNTIME_INTERRUPTED"
+				}
 				for range 2 {
 					execute(command.CompleteExecution, worker, key+"-failed", nil, failure)
 				}
@@ -119,8 +150,12 @@ func TestIndependentReviewComponent(t *testing.T) {
 			}
 		}
 		join := claimComponentExecution(t, ctx, service, worker, root.Ref, prefix+"join")
+		wantFailure := "PROVIDER_UNAVAILABLE"
+		if count == 3 {
+			wantFailure = "RUNTIME_INTERRUPTED"
+		}
 		var task string
-		if err := pool.QueryRow(ctx, `SELECT content FROM control_plane.session_turns WHERE ref=$1`, stringMap(join, "turnRef")).Scan(&task); err != nil || !strings.Contains(task, "PROVIDER_UNAVAILABLE") || !strings.Contains(task, "retryAllowed") {
+		if err := pool.QueryRow(ctx, `SELECT content FROM control_plane.session_turns WHERE ref=$1`, stringMap(join, "turnRef")).Scan(&task); err != nil || !strings.Contains(task, wantFailure) || !strings.Contains(task, "retryAllowed") {
 			t.Fatalf("missing typed failure: query=%v bytes=%d", err, len(task))
 		}
 		for _, ref := range children {

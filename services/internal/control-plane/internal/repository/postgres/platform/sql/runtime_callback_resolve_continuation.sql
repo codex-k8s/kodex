@@ -26,7 +26,16 @@ SELECT parent_node.run_id::text,
                ) || CASE WHEN receipt.result_snapshot->>'state'='FAILED' AND child.source='AGENT_DELEGATION'
                        AND root.workflow_version_id IS NULL AND child.parent_run_id=root.id
                    THEN jsonb_build_object('targetAgentRef',child.target_ref,
-                       'failureCode',child.safe_error_code,
+                       'failureCode',CASE WHEN child.safe_error_code='RUNTIME_UNAVAILABLE' AND EXISTS (
+                           SELECT 1 FROM control_plane.runtime_leases stopped
+                           JOIN control_plane.work_message_deliveries delivery ON delivery.claim_lease_id=stopped.id
+                               AND delivery.claim_generation=stopped.generation AND delivery.session_id=child.session_id
+                           JOIN control_plane.work_messages message ON message.id=delivery.message_id
+                               AND message.organization_id=child.organization_id AND message.root_run_id=root.id
+                           WHERE stopped.run_id=child.id AND stopped.node_id=child_node.id
+                               AND stopped.organization_id=child.organization_id AND delivery.state='STOPPED'
+                               AND message.mode='STOP')
+                           THEN 'RUNTIME_INTERRUPTED' ELSE child.safe_error_code END,
                        'retryAllowed',receipt.result_snapshot->>'resultSummary'='i18n:CHILD_AGENT_FAILED_RETRYABLE')
                    ELSE '{}'::jsonb END
                || CASE WHEN EXISTS (SELECT 1 FROM control_plane.repository_bundle_publications publication
