@@ -141,7 +141,7 @@ func testMattermostNotificationSubscriptions(t *testing.T, ctx context.Context, 
 	defer func() { _ = tx.Rollback(ctx) }()
 	var runID, projectID string
 	if err := tx.QueryRow(ctx, interactionApprovalFixture, pgx.StrictNamedArgs{"run_ref": "mattermost_fixture_terminal",
-		"node_ref": "mattermost_fixture_terminal_node", "grant_ref": "mattermost_fixture_existing_grant",
+		"node_ref": "mattermost_fixture_terminal_node", "grant_ref": "mattermost_fixture_existing_grant", "capability": "mattermost.notifications",
 		"original_run_ref": originalRunRef, "connection_ref": connectionRef}).Scan(&runID, &projectID); err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ WITH created AS (
 ), grant_row AS (
     INSERT INTO control_plane.integration_grants
         (ref,organization_id,connection_id,capability_key,target_kind,target_ref,created_by,risk,resource_kind,definition_version,definition_digest)
-    SELECT @grant_ref,created.organization_id,connection.id,'mattermost.notifications',created.target_type,created.target_ref,
+    SELECT @grant_ref,created.organization_id,connection.id,@capability,created.target_type,created.target_ref,
         created.initiated_by,'WRITE','MATTERMOST_CHANNEL',connection.definition_version,connection.definition_digest
     FROM created,control_plane.integration_connections connection
     WHERE connection.ref=@connection_ref
