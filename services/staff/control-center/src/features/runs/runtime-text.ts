@@ -117,7 +117,8 @@ export function presentRuntimeText(
       // Пользовательское предложение может начинаться со скобки.
     }
   }
-  let visible = serverMessage(source)
+  const translated = serverMessage(source);
+  let visible = translated
     .replace(/`?i18n:[A-Z\d_]+`?/g, "")
     .replace(opaqueRefPattern, "");
   if (conversational) {
@@ -128,6 +129,11 @@ export function presentRuntimeText(
     visible = visible
       .replace(parenthesizedTechnicalCodePattern, "")
       .replace(technicalTokenPattern, "");
+    if (visible !== translated)
+      visible = visible
+        .replace(/(^|[ \t]+)\([ \t]*[,;]?[ \t]*\)/g, "")
+        .replace(/\(\s*[,;]\s*/g, "(")
+        .replace(/[,;]\s*\)/g, ")");
   }
   visible = visible
     .replace(/\s+([,.;:!?])/g, "$1")

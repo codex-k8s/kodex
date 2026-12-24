@@ -31,6 +31,24 @@ describe("сводка узла без progressSummary", () => {
 });
 
 describe("presentRuntimeText", () => {
+  it("убирает осиротевшие скобки в сводке, сохраняя формулы и вызовы функций", () => {
+    const echo = (s: string) => s;
+    expect(
+      presentRuntimeText(
+        "Ответ логиста (run_fixture001) получен (RUNTIME_INTERRUPTED, повтор разрешён).",
+        echo,
+      ),
+    ).toBe("Ответ логиста получен (повтор разрешён).");
+    expect(
+      presentRuntimeText(
+        "Посчитано (36 / (18 × N)) через calc() (run_fixture001).",
+        echo,
+      ),
+    ).toBe("Посчитано (36 / (18 × N)) через calc().");
+    expect(
+      presentRuntimeText("Введите () и calc()", echo, "USER_MESSAGE"),
+    ).toBe("Введите () и calc()");
+  });
   it("распознаёт только известные статусы выполнения для локализации", () => {
     expect(runtimeProgressKey("WORKLOAD_SCHEDULED")).toBe(
       "runs.runtimeProgress.workloadScheduled",

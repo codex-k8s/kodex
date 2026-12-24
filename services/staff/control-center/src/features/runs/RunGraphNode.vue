@@ -82,7 +82,12 @@ function nodeIcon(type: RunNode["type"]): Component {
       <span class="run-node__kind">
         {{
           data.retryAttempt
-            ? t("runs.graphRunAttempt", { attempt: data.retryAttempt })
+            ? t(
+                data.node.type === "ROOT_PROCESS"
+                  ? "runs.graphRunAttempt"
+                  : "runs.graphAttempt",
+                { attempt: data.retryAttempt },
+              )
             : t(runNodePresentationKey(data.executionLabel, data.node.type))
         }}
       </span>
