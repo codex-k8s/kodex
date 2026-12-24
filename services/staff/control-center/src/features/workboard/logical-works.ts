@@ -3,6 +3,7 @@ import { listRuns } from "@/shared/api/generated/openapi/sdk.gen";
 import type { LogicalWork } from "@/shared/api/generated/openapi/types.gen";
 import { requestSignal } from "@/shared/api/client";
 import { AppProblem, asProblem, unwrap } from "@/shared/api/problem";
+import { waitForRead } from "@/shared/api/read-retry";
 import { runPath } from "@/shared/routes";
 import { runFilterStates, type RunFilter } from "./model";
 
@@ -165,6 +166,7 @@ export function useLogicalWorks(
       const size = more
         ? (cursorPageSize ?? pageSize())
         : Math.min(100, Math.max(pageSize(), minimum));
+      let canRetry = true;
       let cursor = token;
       let expectedTotal: number | undefined;
       do {
@@ -173,7 +175,35 @@ export function useLogicalWorks(
           return;
         }
         if (cursor) cursors.add(cursor);
-        const page = await read(selection, size, cursor, request.signal);
+        let page: LogicalWorkPage;
+        try {
+          page = await read(selection, size, cursor, request.signal);
+        } catch (error) {
+          const issue = asProblem(error);
+          if (
+            !canRetry ||
+            !active() ||
+            issue.status !== 429 ||
+            issue.code !== "RATE_LIMITED" ||
+            !issue.retryable ||
+            !issue.retryAfterSeconds ||
+            issue.retryAfterSeconds > 10
+          )
+            throw error;
+          // При переподключении нескольких вкладок могут временно
+          // закончиться слоты чтения. Один повтор на всё окно каталога.
+          canRetry = false;
+          await waitForRead(
+            issue.retryAfterSeconds * 1000 + Math.floor(Math.random() * 400),
+            request.signal,
+          );
+          if (!active()) return;
+          if (hidden()) {
+            deferWindow(more ? items.value.length + size : minimum);
+            return;
+          }
+          page = await read(selection, size, cursor, request.signal);
+        }
         if (!active()) return;
         if (
           (page.nextPageToken &&

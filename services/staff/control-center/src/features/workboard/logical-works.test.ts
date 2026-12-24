@@ -39,6 +39,65 @@ function fixture(ref: string, projectRef = "project_fixture"): LogicalWork {
 }
 
 describe("каталог логических работ", () => {
+  it.each(["видима", "скрыта", "другой владелец", "отказ", "закрыта"])(
+    "после 429 повторяет чтение один раз в той же области — %s",
+    async (mode) => {
+      vi.useFakeTimers();
+      const tab = Object.assign(new EventTarget(), {
+        visibilityState: "visible",
+      });
+      vi.stubGlobal("document", tab);
+      const scope = effectScope();
+      const owner = ref("owner");
+      const limited = new AppProblem({
+        status: 429,
+        code: "RATE_LIMITED",
+        kind: "unavailable",
+        retryable: true,
+        retryAfterSeconds: 2,
+      });
+      const read = vi
+        .fn<typeof loadLogicalWorkPage>()
+        .mockRejectedValueOnce(limited);
+      if (mode === "отказ") read.mockRejectedValue(limited);
+      else read.mockResolvedValue({ items: [fixture("result")], total: 1 });
+      try {
+        const catalog = scope.run(() =>
+          useLogicalWorks(
+            () => owner.value,
+            () => ({}),
+            () => 10,
+            read,
+          ),
+        );
+        await vi.advanceTimersByTimeAsync(1999);
+        expect(read).toHaveBeenCalledTimes(1);
+        if (mode === "скрыта") tab.visibilityState = "hidden";
+        if (mode === "другой владелец") owner.value = "";
+        if (mode === "закрыта") scope.stop();
+        await vi.advanceTimersByTimeAsync(5000);
+        if (mode === "скрыта") {
+          expect(read).toHaveBeenCalledTimes(1);
+          tab.visibilityState = "visible";
+          tab.dispatchEvent(new Event("visibilitychange"));
+          await vi.advanceTimersByTimeAsync(500);
+        }
+        if (mode === "другой владелец" || mode === "закрыта") {
+          expect(read).toHaveBeenCalledTimes(1);
+          expect(catalog?.items.value).toEqual([]);
+          return;
+        }
+        expect(read).toHaveBeenCalledTimes(2);
+        if (mode === "отказ") expect(catalog?.problem.value).toBe(limited);
+        else expect(catalog?.items.value).toEqual([fixture("result")]);
+      } finally {
+        scope.stop();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("перечитывает раскрытое окно укрупнёнными страницами и сохраняет размер курсора до смены фильтра", async () => {
     const scope = effectScope();
     const query = ref("");
