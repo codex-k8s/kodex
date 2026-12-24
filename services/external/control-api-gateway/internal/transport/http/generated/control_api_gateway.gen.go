@@ -10104,16 +10104,22 @@ func (e RunEventActorKind) Valid() bool {
 
 // Defines values for RunEventServiceCode.
 const (
-	ASSISTANTTURNCANCELLED RunEventServiceCode = "ASSISTANT_TURN_CANCELLED"
-	ROOTPROCESSCOMPLETED   RunEventServiceCode = "ROOT_PROCESS_COMPLETED"
-	RUNCANCELLED           RunEventServiceCode = "RUN_CANCELLED"
-	RUNNODECANCELLED       RunEventServiceCode = "RUN_NODE_CANCELLED"
+	ASSISTANTTURNCANCELLED    RunEventServiceCode = "ASSISTANT_TURN_CANCELLED"
+	CHILDAGENTFAILEDRETRYABLE RunEventServiceCode = "CHILD_AGENT_FAILED_RETRYABLE"
+	CHILDAGENTFAILEDREVIEW    RunEventServiceCode = "CHILD_AGENT_FAILED_REVIEW"
+	ROOTPROCESSCOMPLETED      RunEventServiceCode = "ROOT_PROCESS_COMPLETED"
+	RUNCANCELLED              RunEventServiceCode = "RUN_CANCELLED"
+	RUNNODECANCELLED          RunEventServiceCode = "RUN_NODE_CANCELLED"
 )
 
 // Valid indicates whether the value is a known member of the RunEventServiceCode enum.
 func (e RunEventServiceCode) Valid() bool {
 	switch e {
 	case ASSISTANTTURNCANCELLED:
+		return true
+	case CHILDAGENTFAILEDRETRYABLE:
+		return true
+	case CHILDAGENTFAILEDREVIEW:
 		return true
 	case ROOTPROCESSCOMPLETED:
 		return true

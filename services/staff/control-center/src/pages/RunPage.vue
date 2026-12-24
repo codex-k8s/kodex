@@ -319,7 +319,11 @@ function eventFallback(event: RunEvent): string {
     case "TURN_PROGRESS":
       return translator.t("states.RUNNING");
     case "TURN_COMPLETED":
-      return translator.t("states.SUCCEEDED");
+      return (
+        stateLabel(event.nodeState) ??
+        stateLabel(event.runState) ??
+        translator.t("runs.activity")
+      );
     case "DELEGATION_CREATED":
       return translator.t("runs.source.AGENT_DELEGATION");
     case "CALLBACK_DELIVERED":

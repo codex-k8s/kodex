@@ -5049,6 +5049,8 @@ message DelegateExecutionRequest {
   string task = 6;
   google.protobuf.Struct input = 7;
   string workflow_step_key = 8;
+  // Выбор подтверждённого отказа. Владелец получает исходное задание из графа.
+  string retry_child_run_ref = 9;
 }
 message DelegateExecutionResponse {
   Run child_run = 1;

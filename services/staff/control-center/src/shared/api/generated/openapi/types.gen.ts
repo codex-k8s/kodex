@@ -3944,7 +3944,7 @@ export type RunDelta = {
 /**
  * Необязательный закрытый код служебного события до локализации; не полномочие и не привязка выполнения.
  */
-export type RunEventServiceCode = 'RUN_CANCELLED' | 'RUN_NODE_CANCELLED' | 'ASSISTANT_TURN_CANCELLED' | 'ROOT_PROCESS_COMPLETED';
+export type RunEventServiceCode = 'RUN_CANCELLED' | 'RUN_NODE_CANCELLED' | 'ASSISTANT_TURN_CANCELLED' | 'ROOT_PROCESS_COMPLETED' | 'CHILD_AGENT_FAILED_RETRYABLE' | 'CHILD_AGENT_FAILED_REVIEW';
 
 export type RunEvent = {
     ref: OpaqueRef;

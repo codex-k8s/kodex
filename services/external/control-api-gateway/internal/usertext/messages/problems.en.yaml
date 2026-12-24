@@ -550,6 +550,10 @@ CHILD_AGENT_STARTED:
   other: Child AI employee started
 CHILD_CALLBACK_REGISTERED:
   other: Child AI employee callback registered
+CHILD_AGENT_FAILED_RETRYABLE:
+  other: The assignment failed. The review is missing. The coordinator can retry this check separately.
+CHILD_AGENT_FAILED_REVIEW:
+  other: The assignment failed. The review is missing. Check prior actions before assigning new work.
 CHILD_AGENT_RESULT_DELIVERED:
   other: Child AI employee result delivered
 CHILD_RUN_DELEGATED:

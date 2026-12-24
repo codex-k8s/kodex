@@ -2,11 +2,16 @@ package callback
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"google.golang.org/protobuf/types/known/structpb"
 )
+
+// retryRunReference bounds the opaque selector. Only the owner verifies the received callback.
+// retryRunReference ограничивает формат ссылки. Квитанцию проверяет только владелец данных.
+var retryRunReference = regexp.MustCompile(`^run_[A-Za-z0-9_-]{8,100}$`)
 
 const (
 	// delegationInputInvalidCode identifies only correctable local delegation input
@@ -60,7 +65,7 @@ func validateDelegationInput(input runtimecontract.RunnerInput, arguments map[st
 	reject := func(reason string) (string, string, string, *structpb.Struct, error) {
 		return "", "", "", nil, &delegationInputError{reason: reason}
 	}
-	if !onlyKeys(arguments, "target_agent_ref", "workflow_step_key", "task", "input") {
+	if !onlyKeys(arguments, "target_agent_ref", "workflow_step_key", "task", "input", "retry_child_run_ref") {
 		return reject("shape")
 	}
 	target, targetOK := arguments["target_agent_ref"].(string)
@@ -80,6 +85,13 @@ func validateDelegationInput(input runtimecontract.RunnerInput, arguments map[st
 	}
 	if !allowed {
 		return reject("selection")
+	}
+	if raw, retry := arguments["retry_child_run_ref"]; retry {
+		ref, ok := raw.(string)
+		if !ok || !retryRunReference.MatchString(ref) || stepKey != "" || len(arguments) != 2 {
+			return reject("shape")
+		}
+		return target, "", "", nil, nil
 	}
 	task, taskOK := arguments["task"].(string)
 	if !taskOK || strings.TrimSpace(task) == "" || len(task) > 64<<10 {

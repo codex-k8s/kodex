@@ -820,6 +820,14 @@ export const serverTokenTranslations = {
     "Продолжаю работу после решения или результата действия",
     "Continuing after the decision or action result",
   ],
+  CHILD_AGENT_FAILED_RETRYABLE: [
+    "Поручение не выполнено. Заключение не получено. Координатор может повторить эту проверку отдельно.",
+    "The assignment failed. The review is missing. The coordinator can retry this check separately.",
+  ],
+  CHILD_AGENT_FAILED_REVIEW: [
+    "Поручение не выполнено. Заключение не получено. Проверьте уже выполненные действия перед новым поручением.",
+    "The assignment failed. The review is missing. Check prior actions before assigning new work.",
+  ],
   CHILD_AGENT_RESULT_DELIVERED: [
     "Результат дочернего сотрудника доставлен",
     "Child employee result delivered",

@@ -57,6 +57,7 @@ export interface RunActivityItem {
     | "NATIVE_SESSION_RECOVERING";
   serviceCancellationCode?: RunEvent["serviceCode"];
   serviceFailureCode?: string;
+  failedDelegation?: boolean;
   serviceCompletionCode?: "ROOT_PROCESS_COMPLETED";
   executionNodeType?: RunNode["type"];
   executionSafeErrorCode?: RunNode["safeErrorCode"];
@@ -315,6 +316,7 @@ export function workflowResultReceipt(item: RunActivityItem): boolean {
 
 export function ordinaryChatItem(item: RunActivityItem): boolean {
   if (item.modelMeasurement || item.childInstruction) return false;
+  if (item.failedDelegation) return true;
   if (
     (item.eventType === "DELEGATION_CREATED" &&
       item.messageKind === "USER_MESSAGE") ||
@@ -601,9 +603,17 @@ export function buildRunTranscriptItems(
       left.sequence - right.sequence || left.ref.localeCompare(right.ref),
   )) {
     if (isRedactedRunHistoryEvent(event)) continue;
+    const failedDelegation =
+      event.type === "CALLBACK_DELIVERED" &&
+      event.messageKind === "FINAL_MESSAGE" &&
+      !event.message &&
+      !event.toolCall &&
+      (event.serviceCode === "CHILD_AGENT_FAILED_RETRYABLE" ||
+        event.serviceCode === "CHILD_AGENT_FAILED_REVIEW");
     const scope = executionKey(event.execution);
     if (
       scope &&
+      !failedDelegation &&
       !event.message &&
       event.messageKind === "FINAL_MESSAGE" &&
       // После ответа модели сервер ещё может отклонить публикацию или отменить ход.
@@ -703,11 +713,14 @@ export function buildRunTranscriptItems(
             : undefined) ??
         context.platform ??
         "",
-      summary: callback
-        ? "i18n:CALLBACK_CONTINUATION_PUBLIC"
-        : event.message
-          ? message?.text
-          : (presented.displaySummary ?? event.summary),
+      failedDelegation: failedDelegation || undefined,
+      summary: failedDelegation
+        ? `i18n:${event.serviceCode}`
+        : callback
+          ? "i18n:CALLBACK_CONTINUATION_PUBLIC"
+          : event.message
+            ? message?.text
+            : (presented.displaySummary ?? event.summary),
       progress: message
         ? undefined
         : event.message
@@ -985,6 +998,7 @@ function isTranscriptService(item: RunActivityItem): boolean {
     !item.historical &&
     executionKey(item.execution) &&
     item.kind === "system" &&
+    !item.failedDelegation &&
     !item.phase &&
     !item.toolCall &&
     !item.artifact &&

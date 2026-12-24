@@ -46305,8 +46305,10 @@ type DelegateExecutionRequest struct {
 	Task            string                 `protobuf:"bytes,6,opt,name=task,proto3" json:"task,omitempty"`
 	Input           *structpb.Struct       `protobuf:"bytes,7,opt,name=input,proto3" json:"input,omitempty"`
 	WorkflowStepKey string                 `protobuf:"bytes,8,opt,name=workflow_step_key,json=workflowStepKey,proto3" json:"workflow_step_key,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Выбор подтверждённого отказа. Владелец получает исходное задание из графа.
+	RetryChildRunRef string `protobuf:"bytes,9,opt,name=retry_child_run_ref,json=retryChildRunRef,proto3" json:"retry_child_run_ref,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DelegateExecutionRequest) Reset() {
@@ -46391,6 +46393,13 @@ func (x *DelegateExecutionRequest) GetInput() *structpb.Struct {
 func (x *DelegateExecutionRequest) GetWorkflowStepKey() string {
 	if x != nil {
 		return x.WorkflowStepKey
+	}
+	return ""
+}
+
+func (x *DelegateExecutionRequest) GetRetryChildRunRef() string {
+	if x != nil {
+		return x.RetryChildRunRef
 	}
 	return ""
 }
@@ -106663,7 +106672,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x1f\n" +
 	"\varchive_ref\x18\x03 \x01(\tR\n" +
 	"archiveRef\x12'\n" +
-	"\x0fretry_scheduled\x18\x04 \x01(\bR\x0eretryScheduled\"\xc4\x02\n" +
+	"\x0fretry_scheduled\x18\x04 \x01(\bR\x0eretryScheduled\"\xf3\x02\n" +
 	"\x18DelegateExecutionRequest\x12<\n" +
 	"\bmutation\x18\x01 \x01(\v2 .controlplane.v1.MutationContextR\bmutation\x12\x1b\n" +
 	"\tlease_ref\x18\x02 \x01(\tR\bleaseRef\x12\x14\n" +
@@ -106674,7 +106683,8 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\x10target_agent_ref\x18\x05 \x01(\tR\x0etargetAgentRef\x12\x12\n" +
 	"\x04task\x18\x06 \x01(\tR\x04task\x12-\n" +
 	"\x05input\x18\a \x01(\v2\x17.google.protobuf.StructR\x05input\x12*\n" +
-	"\x11workflow_step_key\x18\b \x01(\tR\x0fworkflowStepKey\"\xb4\x01\n" +
+	"\x11workflow_step_key\x18\b \x01(\tR\x0fworkflowStepKey\x12-\n" +
+	"\x13retry_child_run_ref\x18\t \x01(\tR\x10retryChildRunRef\"\xb4\x01\n" +
 	"\x19DelegateExecutionResponse\x121\n" +
 	"\tchild_run\x18\x01 \x01(\v2\x14.controlplane.v1.RunR\bchildRun\x128\n" +
 	"\n" +

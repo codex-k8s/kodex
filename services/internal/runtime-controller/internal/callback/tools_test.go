@@ -992,11 +992,9 @@ func TestDelegationToolExplainsCatalogLocalFileHandoff(t *testing.T) {
 			}
 			schema := tool["inputSchema"].(map[string]any)
 			properties := schema["properties"].(map[string]any)
-			wanted := 3
-			if workflow {
-				wanted++
-			}
-			if schema["additionalProperties"] != false || len(properties) != wanted ||
+			_, retry := properties["retry_child_run_ref"]
+			_, step := properties["workflow_step_key"]
+			if schema["additionalProperties"] != false || len(properties) != 4 || retry == workflow || step != workflow ||
 				!reflect.DeepEqual(properties["input"], map[string]any{"type": "object", "additionalProperties": true}) ||
 				properties["entry_ref"] != nil || properties["catalog"] != nil || properties["artifact_ref"] != nil {
 				t.Fatal("handoff guidance changed the delegation input boundary")

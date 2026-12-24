@@ -86,6 +86,8 @@ const serviceCodes: Record<RunEventServiceCode, true> = {
   RUN_NODE_CANCELLED: true,
   ASSISTANT_TURN_CANCELLED: true,
   ROOT_PROCESS_COMPLETED: true,
+  CHILD_AGENT_FAILED_RETRYABLE: true,
+  CHILD_AGENT_FAILED_REVIEW: true,
 };
 
 function isConsistent(event: RunEvent): boolean {

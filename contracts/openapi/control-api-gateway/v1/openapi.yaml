@@ -19659,6 +19659,8 @@ components:
           RUN_NODE_CANCELLED,
           ASSISTANT_TURN_CANCELLED,
           ROOT_PROCESS_COMPLETED,
+          CHILD_AGENT_FAILED_RETRYABLE,
+          CHILD_AGENT_FAILED_REVIEW,
         ]
     RunEvent:
       type: object

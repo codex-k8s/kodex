@@ -3,6 +3,21 @@ package platform
 import _ "embed"
 
 var (
+	// queryDelegationFailure resolves a failed ordinary child and restricts its handoff to a closed reason.
+	// queryDelegationFailure находит независимое поручение и ограничивает сообщение о сбое закрытой причиной.
+	//go:embed sql/runtime_delegate__failure.sql
+	queryDelegationFailure string
+
+	// queryDelegationRetry locks the exact received failure and returns the original task for a single retry.
+	// queryDelegationRetry блокирует доставленный отказ и возвращает исходное задание для одного повтора.
+	//go:embed sql/runtime_delegate__retry.sql
+	queryDelegationRetry string
+
+	// queryDelegationAuthority rejects privilege changes before a retried child receives a lease.
+	// queryDelegationAuthority отклоняет изменения прав до выдачи аренды повторному поручению.
+	//go:embed sql/runtime_delegate__authority.sql
+	queryDelegationAuthority string
+
 	// queryRuntimeCapacityWait records a changed queue reason without minting execution authority.
 	// queryRuntimeCapacityWait записывает изменённую причину ожидания без выпуска полномочий исполнения.
 	//go:embed sql/runtime_capacity_wait.sql

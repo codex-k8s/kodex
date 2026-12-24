@@ -1310,6 +1310,15 @@ func (repository *Repository) claimExecution(ctx context.Context, tx pgx.Tx, sco
 				revisionDigestHex, rawSnapshot).Scan(&runtimeRevisionID); err != nil {
 				return commandOutcome{}, fmt.Errorf("insert runtime revision: %w", errs.ErrUnavailable)
 			}
+			if candidate.source == "AGENT_DELEGATION" {
+				var sameAuthority bool
+				if err := tx.QueryRow(ctx, queryDelegationAuthority, runtimeRevisionID, scope.organizationID).Scan(&sameAuthority); err != nil {
+					return commandOutcome{}, errs.ErrUnavailable
+				}
+				if !sameAuthority {
+					return commandOutcome{}, errs.ErrForbidden
+				}
+			}
 			var writerAdmission any
 			if preparedImages != nil {
 				writerAdmission = runtimeWriterAdmissionPending
@@ -2493,7 +2502,24 @@ func (repository *Repository) completeExecution(ctx context.Context, tx pgx.Tx, 
 	// graph для последующих node/gate/run events; не несёт authority, назначенной caller.
 	type terminalGraphTransition struct{ kind, ref, nodeRef string }
 	terminalGraphTransitions := []terminalGraphTransition{}
-	if !payload.Success && !rootAlreadyTerminal {
+	if !payload.Success && !rootAlreadyTerminal && !requiredPending && !hasRequiredOrigin && !legacyRework &&
+		!humanGateAfter && stringMap(lease, "runID") != stringMap(lease, "rootRunID") {
+		record := callbackRecord{childRunID: stringMap(lease, "runID"), childRunRef: stringMap(lease, "runRef"),
+			rootRunID: stringMap(lease, "rootRunID"), projectID: stringMap(lease, "projectID"),
+			runtimeRevisionID: stringMap(lease, "runtimeRevisionID"), independentFailure: true}
+		failureErr := tx.QueryRow(ctx, queryDelegationFailure, pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "child_run_id": record.childRunID, "node_id": lease["nodeID"],
+		}).Scan(&record.callbackEdgeID, &record.callbackEdgeRef, &record.parentNodeID, &record.parentNodeRef, &record.parentRunID, &record.resultSummary)
+		if failureErr == nil {
+			if _, err := repository.recordChildCallback(ctx, tx, scope, record); err != nil {
+				return commandOutcome{}, err
+			}
+			runState = lockedRootState
+		} else if !errors.Is(failureErr, pgx.ErrNoRows) {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+	}
+	if !payload.Success && !rootAlreadyTerminal && runState == "FAILED" {
 		if _, err := tx.Exec(ctx, queryRuntimeCompleteexecutionFailRootRun, lease["rootRunID"], truncate(payload.ResultSummary, 4000), truncate(payload.SafeErrorCode, 100), ""); err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
@@ -2683,7 +2709,9 @@ func runtimeSafeErrorCode(code string) bool {
 // создавая events до graph readback без commit.
 func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, scope scope, input command.Command) (commandOutcome, error) {
 	payload, ok := input.Payload.(command.DelegateInput)
-	if !ok || payload.TargetAgentRef == "" || strings.TrimSpace(payload.Task) == "" || len(payload.Task) > 64<<10 {
+	if !ok || payload.TargetAgentRef == "" || len(payload.Task) > 64<<10 ||
+		(payload.RetryChildRunRef == "" && strings.TrimSpace(payload.Task) == "") ||
+		(payload.RetryChildRunRef != "" && (payload.Task != "" || payload.WorkflowStepKey != "" || len(payload.Input) != 0)) {
 		return commandOutcome{}, errs.ErrInvalid
 	}
 	lease, err := repository.lease(ctx, tx, scope, command.LeaseInput{LeaseRef: payload.LeaseRef, Fence: payload.Fence, Generation: payload.Generation}, true)
@@ -2730,6 +2758,24 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 	}).Scan(&initiatorID, &parentRunID, &hasWorkflow, &rootInput, &workflowSpec); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
 	}
+	var originalID, originalNodeID string
+	var nextAttempt int
+	var originalInput json.RawMessage
+	if payload.RetryChildRunRef != "" {
+		if hasWorkflow {
+			return commandOutcome{}, errs.ErrForbidden
+		}
+		err = tx.QueryRow(ctx, queryDelegationRetry, pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "child_ref": payload.RetryChildRunRef, "agent_ref": payload.TargetAgentRef,
+			"parent_node_id": lease["nodeID"], "parent_run_id": parentRunID,
+		}).Scan(&originalID, &payload.Task, &originalInput, &nextAttempt, &originalNodeID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return commandOutcome{}, errs.ErrForbidden
+		}
+		if err != nil {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+	}
 	childInput := payload.Input
 	if hasWorkflow {
 		childInput, err = workflowDelegateInput(rootInput, workflowSpec, payload.Input)
@@ -2760,6 +2806,10 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 	if workflowInstructions != "" {
 		childTask = strings.TrimSpace(workflowInstructions) + "\n\nCoordinator assignment:\n" + childTask
 	}
+	encodedInput := asJSON(childInput)
+	if originalID != "" {
+		encodedInput = originalInput
+	}
 	childTask = truncate(childTask, 19_000)
 	var childID string
 	childTitle := agentName + ": " + truncate(payload.Task, 100)
@@ -2776,10 +2826,15 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 		"target_agent_ref": payload.TargetAgentRef,
 		"title":            childTitle,
 		"task":             childTask,
-		"input":            asJSON(childInput),
+		"input":            encodedInput,
 		"initiated_by":     initiatorID,
 	}).Scan(&childID); err != nil {
 		return commandOutcome{}, errs.ErrUnavailable
+	}
+	if originalID != "" {
+		if _, err := tx.Exec(ctx, queryCommandsChangerunUpdateRunsRetryOfRunIdAttempt, childID, originalID, nextAttempt); err != nil {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
 	}
 	turnRef, _ := newRef("trn")
 	var turnID string
@@ -2845,6 +2900,18 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 	if _, err := repository.emitRunEvent(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), callbackEdgeRef, "EDGE_ADDED", "", callbackEdgeRef, "", "", "i18n:CHILD_CALLBACK_REGISTERED", "RUNNING", ""); err != nil {
 		return commandOutcome{}, err
 	}
+	if originalNodeID != "" {
+		retryRef, err := newRef("edg")
+		if err != nil {
+			return commandOutcome{}, err
+		}
+		if _, err = tx.Exec(ctx, queryLegacyReworkInsertRetry, pgx.StrictNamedArgs{"edge_ref": retryRef, "organization_id": scope.organizationID, "root_run_id": lease["rootRunID"], "prior_node_id": originalNodeID, "node_id": nodeID}); err != nil {
+			return commandOutcome{}, errs.ErrUnavailable
+		}
+		if _, err = repository.emitRunEvent(ctx, tx, scope, stringMap(lease, "projectID"), stringMap(lease, "rootRunID"), retryRef, "EDGE_ADDED", "", retryRef, "", "", "i18n:CHILD_AGENT_STARTED", "RUNNING", ""); err != nil {
+			return commandOutcome{}, err
+		}
+	}
 	child, graph, err := repository.readRunGraphTx(ctx, tx, scope, childRef)
 	if err != nil {
 		return commandOutcome{}, err
@@ -2859,6 +2926,7 @@ func (repository *Repository) delegateExecution(ctx context.Context, tx pgx.Tx, 
 // result summary и artifact refs в callback persistence; одни payload locators не устанавливают
 // эти связи.
 type callbackRecord struct {
+	independentFailure                                         bool
 	repositoryBundle                                           bool
 	legacyRework                                               bool
 	childRunID, childRunRef, rootRunID, projectID, parentRunID string
@@ -2941,7 +3009,11 @@ func (repository *Repository) recordChildCallback(ctx context.Context, tx pgx.Tx
 	if _, err := tx.Exec(ctx, queryRuntimeCallbackUpdateSession, pgx.StrictNamedArgs{"session_id": sessionID}); err != nil {
 		return false, errs.ErrUnavailable
 	}
-	if _, err := repository.emitRunEvent(ctx, tx, scope, record.projectID, record.rootRunID, record.childRunRef, "CALLBACK_DELIVERED", record.parentNodeRef, record.callbackEdgeRef, "", "", "i18n:CHILD_AGENT_RESULT_DELIVERED", "RUNNING", "RUNNING"); err != nil {
+	notice := "i18n:CHILD_AGENT_RESULT_DELIVERED"
+	if record.independentFailure {
+		notice = record.resultSummary
+	}
+	if _, err := repository.emitRunEvent(ctx, tx, scope, record.projectID, record.rootRunID, record.childRunRef, "CALLBACK_DELIVERED", record.parentNodeRef, record.callbackEdgeRef, "", "", notice, "RUNNING", "RUNNING"); err != nil {
 		return false, err
 	}
 	continued, err := repository.scheduleCallbackContinuation(ctx, tx, scope, record.parentNodeID, record.projectID)
