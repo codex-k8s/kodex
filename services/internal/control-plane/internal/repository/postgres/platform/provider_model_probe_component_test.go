@@ -201,43 +201,7 @@ func exerciseProviderProbe(t *testing.T, listing bool) {
 	if !listing && (catalog.Status.Source != "MODEL_PROBE" || len(catalog.Models) != 1) {
 		t.Fatal("probe admitted an unverified model without a remote listing")
 	}
-	project, err := service.Execute(ctx, command.Command{Kind: command.CreateProject, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "probe-project"},
-		Payload:  command.ProjectInput{Name: "Model probe fixture", Language: "en"}})
-	if err != nil || project.Project == nil {
-		t.Fatalf("create probe fixture project: %v", err)
-	}
-	agent := createLifecycleAgent(t, ctx, service, owner, project.Project.Ref, "model-probe-agent", "Model probe agent")
-	view, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	configuration, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "probe-derived-runtime", ExpectedVersion: &view.AgentVersion},
-		Payload: command.AgentRuntimeConfigurationInput{
-			AgentRef: agent.Ref, RuntimeProfileRef: view.Configuration.RuntimeProfileRef, Model: "gpt-5",
-			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{{
-				AccountRef: account.Ref, Weight: 1, CatalogRevision: catalog.Revision, CatalogDigest: catalog.Digest,
-				ProviderDefinitionKey: account.DefinitionKey,
-			}},
-		}})
-	if err != nil || configuration.RuntimeConfiguration == nil {
-		t.Fatalf("probe-derived exact runtime could not be published: %v", err)
-	}
-	launched, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
-		Mutation: value.Mutation{IdempotencyKey: "probe-derived-run"},
-		Payload: command.LaunchRunInput{
-			ProjectRef: project.Project.Ref, Task: "Use the fixture model.",
-			Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
-		}})
-	if err != nil || launched.Run == nil {
-		t.Fatalf("probe-derived exact runtime could not launch: %v", err)
-	}
-	_, worker := resolveRunLaunchComponentPrincipals(t, ctx, repository)
-	pin := claimComponentExecution(t, ctx, service, worker, launched.Run.Ref, "probe-start")
-	if result := completeClaimedExecution(t, ctx, service, worker, pin, "probe-finish", false); result.Run.State != "SUCCEEDED" {
-		t.Fatalf("probe-based execution failed: %s", result.Run.State)
-	}
+	prepareProbeLaunch(t, ctx, repository, service, owner, account, catalog)("initial")
 	if !listing {
 		return
 	}
@@ -286,6 +250,54 @@ func exerciseProviderProbe(t *testing.T, listing bool) {
 		final.ProviderAccount.Verification.SafeReason != "MODEL_PROBE_FAILED" ||
 		final.ProviderAccount.Verification.State != "FAILED" {
 		t.Fatalf("lost response has no terminal outcome: %#v %v", final.ProviderAccount, err)
+	}
+}
+
+// prepareProbeLaunch fixes the model once and returns a fresh launch for each observation window.
+// prepareProbeLaunch один раз закрепляет модель и позволяет запускать того же сотрудника в разные периоды наблюдения.
+func prepareProbeLaunch(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, account entity.ProviderAccount, catalog entity.ModelCatalog) func(string) {
+	t.Helper()
+	project, err := service.Execute(ctx, command.Command{Kind: command.CreateProject, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "probe-project"},
+		Payload:  command.ProjectInput{Name: "Model probe fixture", Language: "en"}})
+	if err != nil || project.Project == nil {
+		t.Fatalf("create probe fixture project: %v", err)
+	}
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Project.Ref, "model-probe-agent", "Model probe agent")
+	view, err := service.GetAgentRuntimeConfiguration(ctx, owner, agent.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configuration, err := service.Execute(ctx, command.Command{Kind: command.PublishAgentRuntimeConfig, Principal: owner,
+		Mutation: value.Mutation{IdempotencyKey: "probe-derived-runtime", ExpectedVersion: &view.AgentVersion},
+		Payload: command.AgentRuntimeConfigurationInput{
+			AgentRef: agent.Ref, RuntimeProfileRef: view.Configuration.RuntimeProfileRef, Model: "gpt-5",
+			ProviderPolicyMode: "FIXED", ProviderAccounts: []entity.ProviderAccountCandidate{{
+				AccountRef: account.Ref, Weight: 1, CatalogRevision: catalog.Revision, CatalogDigest: catalog.Digest,
+				ProviderDefinitionKey: account.DefinitionKey,
+			}},
+		}})
+	if err != nil || configuration.RuntimeConfiguration == nil {
+		t.Fatalf("probe-derived exact runtime could not be published: %v", err)
+	}
+
+	return func(key string) {
+		t.Helper()
+		launched, err := service.Execute(ctx, command.Command{Kind: command.LaunchRun, Principal: owner,
+			Mutation: value.Mutation{IdempotencyKey: "probe-derived-run-" + key},
+			Payload: command.LaunchRunInput{
+				ProjectRef: project.Project.Ref, Task: "Use the fixture model.",
+				Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref},
+			}})
+		if err != nil || launched.Run == nil {
+			t.Fatalf("probe-derived exact runtime could not launch: %v", err)
+		}
+		_, worker := resolveRunLaunchComponentPrincipals(t, ctx, repository)
+		pin := claimComponentExecution(t, ctx, service, worker, launched.Run.Ref, "probe-start-"+key)
+		if result := completeClaimedExecution(t, ctx, service, worker, pin, "probe-finish-"+key, false); result.Run.State != "SUCCEEDED" {
+			t.Fatalf("probe-based execution failed: %s", result.Run.State)
+		}
+
 	}
 }
 
@@ -354,8 +366,8 @@ func TestProviderModelCatalogExpiryComponent(t *testing.T) {
 				insertion := queryModelCatalogComplete
 				observed := time.Now()
 				if source == first {
-					insertion = strings.Replace(insertion, "interval '15 minutes'", "interval '3 seconds'", 1)
-					expiry = observed.Add(3 * time.Second)
+					insertion = strings.Replace(insertion, "interval '15 minutes'", "interval '12 seconds'", 1)
+					expiry = observed.Add(12 * time.Second)
 				}
 				if _, err := pool.Exec(ctx, insertion, id, strings.Repeat("a", 64), source, "NONE", asJSON([]platformrepo.ProviderModelCatalogRecord{{ID: "gpt-5"}}), strings.Repeat("b", 64), observed); err != nil {
 					t.Fatal(err)
@@ -369,6 +381,13 @@ func TestProviderModelCatalogExpiryComponent(t *testing.T) {
 					check(source)
 				}
 			}
+			catalog, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			launch := prepareProbeLaunch(t, ctx, repository, service, owner, account, catalog)
+			launch("combined")
+			check("COMBINED")
 			select {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
@@ -390,6 +409,7 @@ func TestProviderModelCatalogExpiryComponent(t *testing.T) {
 					check("REMOTE_API")
 				}
 			}
+			launch("refreshed")
 		})
 	}
 }
