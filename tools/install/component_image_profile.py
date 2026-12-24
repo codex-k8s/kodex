@@ -139,6 +139,28 @@ def select_runtime(container, engine):
     if not existing:env.append(wanted)
 
 
+def update_maintenance_image(resources, component, previous, desired):
+    """Резервный канал запускает те же образы, даже если на момент обновления выключен."""
+    channel = 'control-maintenance'
+    mirrors = {'control-api-gateway': 'control-api-gateway', 'staff-control-center': channel}
+    if component not in mirrors:
+        return
+    matches = [r for r in resources if r.get('kind') == 'Deployment' and r['metadata']['name'] == channel]
+    if not matches:
+        return
+    template = matches[0]['spec']['template']
+    pod = template['spec']
+    require(len(matches) == 1 and matches[0]['metadata'].get('namespace') == 'kodex-system'
+            and all(m.get('labels', {}).get('kodex.dev/maintenance-channel') == 'v1'
+                    for m in (matches[0]['metadata'], template.get('metadata', {})))
+            and pod.get('serviceAccountName') == channel and pod.get('automountServiceAccountToken') is False
+            and [c['name'] for c in pod['containers']] == [channel, 'control-api-gateway', 'internal-rpc-authority-issuer'],
+            'EXACT_MAINTENANCE_CHANNEL_REQUIRED')
+    target, = [c for c in pod['containers'] if c['name'] == mirrors[component]]
+    require(target['image'] == previous, 'MAINTENANCE_COMPONENT_PREDECESSOR_MISMATCH')
+    target['image'] = desired
+
+
 def transform(resources, configuration, profile_sha256):
     # load() связывает profile с exact base lock; не меняем authority, Jobs или policy.
     require(isinstance(profile_sha256, str) and re.fullmatch('[a-f0-9]{64}', profile_sha256), 'COMPONENT_PROFILE_DIGEST_REQUIRED')
@@ -160,6 +182,7 @@ def transform(resources, configuration, profile_sha256):
     for key, value in ((SOURCE, configuration['source_sha']), (BASE, configuration['base_release_lock_sha256']), (PROFILE, profile_sha256)):
         require(key not in annotations or annotations[key] == value, 'COMPONENT_PROVENANCE_DRIFT')
         annotations[key] = value
+    update_maintenance_image(result, component, target[0]['image'], configuration['image_ref'])
     target[0]['image'] = configuration['image_ref']
     if component == 'registry-pull-authorizer':select_runtime(target[0], configuration['runtime_engine'])
     return result
