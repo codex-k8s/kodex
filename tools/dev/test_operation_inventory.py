@@ -286,7 +286,7 @@ class RepositoryInventoryTest(unittest.TestCase):
         for action in ("targets-check", "targets-save", "targets-readback"):
             self.assertEqual(self.entries["tools/install/portable_restore_targets.py", action], "отпечаток целей")
         self.assertEqual(self.entries[BACKUP, "preflight-restore"], "готовность восстановления")
-        for command in ("preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup"):
+        for command in ("preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill"):
             self.assertEqual(self.entries["tools/install/portable_backup_catalog.py", command],
                              self.entries[BACKUP, command])
         self.assertEqual(self.entries[BACKUP, "restore-drill"], "пробное восстановление")

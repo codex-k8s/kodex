@@ -246,6 +246,62 @@ class CatalogTest(unittest.TestCase):
             self.request('preflight-restore', dict(state='EMPTY_TARGETS_READY'))
         self.launch.assert_not_called()
 
+    def review_cleanup(self, remaining=1):
+        self.stage_files()
+        current = self.request('inspect-backup', METADATA).snapshot
+        reply = dict(operation='inspect-restore-cleanup', state='REMAINING' if remaining else 'EMPTY',
+                     remainingObjects=remaining)
+        self.process.communicate.side_effect = [(json.dumps(v).encode(), None) for v in (DRILL, reply)]
+        return self.request('inspect-restore-cleanup', reply, current).cleanup
+
+    def test_empty_or_historical_target_never_offers_deletion(self):
+        self.assertIsNone(self.review_cleanup())
+
+    def test_expired_proof_allows_read_only(self):
+        with patch.object(catalog.targets.time, 'time_ns', return_value=catalog.targets.timestamp(WHEN, 'time')):
+            self.assertIsNone(self.review_cleanup())
+
+    def test_cleanup_rechecks_fresh_proof_and_requires_independent_empty_read(self):
+        now = catalog.targets.timestamp(WHEN, 'time') - 60 * 10**9
+        with patch.object(catalog.targets.time, 'time_ns', return_value=now) as clock:
+            approved = self.review_cleanup()
+            self.assertEqual(approved.remaining, 1)
+            latest = dict(operation='inspect-restore-cleanup', state='REMAINING', remainingObjects=1)
+            absent = dict(operation='inspect-restore-cleanup', state='EMPTY', remainingObjects=0)
+            done = dict(operation='cleanup-restore-drill', state='EMPTY', remainingObjects=0)
+            def replies(*items):
+                self.process.communicate.side_effect = [(json.dumps(v).encode(), None) for v in items]
+                self.launch.reset_mock()
+            with patch.object(catalog.subprocess, 'run') as command:
+                command.return_value.stdout = json.dumps(done).encode()
+                replies(DRILL, absent)
+                with self.assertRaisesRegex(wizard.Rejected, 'CLEANUP_CHANGED'):
+                    catalog.clean_drill(self.fields, approved)
+                command.assert_not_called()
+                replies(DRILL, latest, absent)
+                result = catalog.clean_drill(self.fields, approved)
+                self.assertIn('Очистка подтверждена', result.message)
+                self.assertIsNone(result.cleanup)
+                self.assertEqual(command.call_count, 1)
+                self.assertEqual(command.call_args.args[0][-1], 'cleanup-restore-drill')
+                self.assertEqual(command.call_args.kwargs['env']['BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE'],
+                                 self.fields['targets_approval'])
+                self.assertEqual([call.args[0][-1] for call in self.launch.call_args_list],
+                                 ['inspect-restore-drill', 'inspect-restore-cleanup', 'inspect-restore-cleanup'])
+                replies(DRILL, latest, latest)
+                with self.assertRaisesRegex(wizard.Rejected, 'CLEANUP_UNCERTAIN'):
+                    catalog.clean_drill(self.fields, approved)
+                self.assertEqual(command.call_count, 2)
+                replies(DRILL, latest)
+                command.side_effect = subprocess.TimeoutExpired('controller', 90)
+                with self.assertRaisesRegex(wizard.Rejected, 'CLEANUP_UNCERTAIN'):
+                    catalog.clean_drill(self.fields, approved)
+                self.assertEqual(command.call_count, 3)
+                clock.return_value += 61 * 10**9
+                with self.assertRaisesRegex(wizard.Rejected, 'TARGETS_EXPIRY'):
+                    catalog.clean_drill(self.fields, approved)
+                self.assertEqual(command.call_count, 3)
+
     def test_staging_window_requires_confirmation_before_connection(self):
         import test_portable_desktop as desktop_tests
         self.stage_files()
@@ -277,6 +333,60 @@ class CatalogTest(unittest.TestCase):
             self.assertEqual(self.launch.call_args.args[0][-1], 'preflight-restore')
             self.assertTrue(any('папка S3 пуста' in str(item.cget('text')) for item in children(page)
                                 if isinstance(item, ttk.Label)))
+            controls['Назад'].invoke()
+
+        desktop_tests.RestoreTargetsDesktopTest.run_hidden(self, loop)
+
+    def test_staging_cleanup_requires_explicit_confirmation_and_clears_plan(self):
+        import test_portable_desktop as desktop_tests
+        self.stage_files()
+
+        def loop(root, children, ttk, filedialog, messagebox):
+            import tkinter as tk
+            parent = next(item for item in root.winfo_children() if item.winfo_manager() == 'pack')
+            fields = {key: tk.StringVar(value=self.fields.get(key, '')) for key in
+                      ('targets_file', 'targets_approval', 'targets_backup_id', 'targets_restore_id', 'targets_approval_id')}
+            catalog.open_catalog(root, parent, 'staging', fields)
+            root.update()
+            page = next(item for item in root.winfo_children() if item.winfo_manager() == 'pack')
+            entries = {item.grid_info()['row']: item for item in page.winfo_children() if isinstance(item, ttk.Entry)}
+            controls = {item.cget('text'): item for item in children(page) if isinstance(item, ttk.Button)}
+            cleanup = controls['Очистить объекты пробы…']
+            self.assertIn('disabled', cleanup.state())
+            for row, name in [(1,'file'), (3,'revision'), (4,'backup_id'), (5,'restore_id'), (6,'approval_id'), (7,'target')]:
+                entries[row].insert(0, self.fields[name])
+
+            def click(label):
+                button = controls[label]
+                self.assertNotIn('disabled', button.state())
+                button.invoke()
+                deadline = time.monotonic() + 5
+                while 'disabled' in controls['Назад'].state() and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+                self.assertNotIn('disabled', controls['Назад'].state())
+
+            pending = dict(operation='inspect-restore-cleanup', state='REMAINING', remainingObjects=2)
+            observed = dict(operation='inspect-restore-cleanup', state='EMPTY', remainingObjects=0)
+            self.process.communicate.side_effect = [(json.dumps(v).encode(), None) for v in
+                                                    (METADATA, DRILL, pending, DRILL, pending, observed)]
+            now = catalog.targets.timestamp(WHEN, 'time') - 60 * 10**9
+            with patch.object(catalog.targets.time, 'time_ns', return_value=now), \
+                    patch.object(messagebox, 'askokcancel', side_effect=[True, False, True]) as confirm, \
+                    patch.object(catalog.subprocess, 'run') as command:
+                command.return_value.stdout = json.dumps(dict(observed, operation='cleanup-restore-drill')).encode()
+                click('Открыть копию')
+                self.assertIn('disabled', cleanup.state())
+                click('Проверить остаток')
+                click('Очистить объекты пробы…')
+                command.assert_not_called()
+                self.assertEqual(confirm.call_args.kwargs['default'], 'cancel')
+                self.assertIn(TARGET, confirm.call_args.args[1])
+                click('Очистить объекты пробы…')
+                self.assertEqual(command.call_count, 1)
+                self.assertIn('disabled', cleanup.state())
+                self.assertTrue(any('Очистка подтверждена' in str(item.cget('text')) for item in children(page)
+                                    if isinstance(item, ttk.Label)))
             controls['Назад'].invoke()
 
         desktop_tests.RestoreTargetsDesktopTest.run_hidden(self, loop)

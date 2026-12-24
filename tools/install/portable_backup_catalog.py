@@ -1,4 +1,4 @@
-"""Чтение каталога и квитанций на узле оператора. Только закрытый набор команд без записи в S3."""
+"""Чтение каталога S3 и отдельно подтверждаемая очистка объектов стендовой пробы."""
 
 from dataclasses import dataclass, field
 import json
@@ -17,6 +17,7 @@ import portable_wizard as wizard
 
 
 TARGET_READS = ('preflight-restore', 'inspect-restore-targets', 'inspect-restore-cleanup')
+CLEANUP_ACTIONS = {'cleanup-restore-drill': 'Очистить объекты пробы…'}
 ACTIONS = {
     'preflight-restore': 'Проверить пустоту целей',
     'inspect-restore-targets': 'Сверить объекты пробы',
@@ -28,6 +29,8 @@ ACTIONS = {
 }
 ERRORS = {
     **targets.HELP,
+    'CLEANUP_CHANGED': 'Состав пробы или допуск изменился. Снова проверьте остаток перед очисткой.',
+    'CLEANUP_UNCERTAIN': 'Очистка не подтверждена. Откройте копию и проверьте остаток. Не повторяйте удаление вслепую.',
     'CATALOG_TARGET': 'В разделе «Цели пробы» выберите файл стенда и сверьте отпечаток с независимым планом.',
     'CATALOG_PROOF': 'Для чтения объектов выберите в «Целях пробы» файл допуска именно к этой пробе.',
     'CATALOG_SOURCE': 'Выберите свой файл repository.json с правами 0400 в личном каталоге 0700.',
@@ -89,11 +92,20 @@ class Snapshot:
 
 
 @dataclass(frozen=True)
+class CleanupPlan:
+    backup: Snapshot
+    pins: tuple
+    review: targets.Review
+    remaining: int
+
+
+@dataclass(frozen=True)
 class Result:
     message: str
     snapshot: Snapshot | None = None
     ids: tuple[str, ...] = ()
     catalog: Repository | None = None
+    cleanup: CleanupPlan | None = None
 
 
 def exact(value, *keys):
@@ -244,7 +256,54 @@ def read(executable, action, env, cancelled):
                 continue
 
 
-def execute(action, fields, previous, cancelled, catalog=None):
+def cleanup_plan(pins, review, previous, remaining):
+    if not remaining:
+        return None
+    expires = targets.compare_approval(review.inputs[1][0], (previous.backup_id, *pins[:2]), pins[2])
+    fresh = targets.Review('staging', pins[2], (previous.backup_id, *pins[:2]), expires, review.inputs)
+    try:
+        targets.unchanged(fresh)
+    except wizard.Rejected as error:
+        if str(error) == 'TARGETS_EXPIRY':
+            return None
+        raise
+    return CleanupPlan(previous, pins, fresh, remaining)
+
+
+def clean_drill(fields, approved):
+    """Однократная запись после просмотра. Даже после потери подтверждения команду не повторяем."""
+    wizard.require(isinstance(approved, CleanupPlan) and approved.remaining > 0
+                   and approved.backup.source.environment == 'staging', 'CLEANUP_CHANGED')
+    targets.unchanged(approved.review)
+    return execute('inspect-restore-cleanup', fields, approved.backup, threading.Event(),
+                   approved.backup.source, approved=approved)
+
+
+def apply_cleanup(executable, env, plan):
+    plan.backup.source.check()
+    targets.unchanged(plan.review)
+    try:
+        # Параметры берутся из повторно проверенного плана, команда закрыта, вывод контроллера не отображаем.
+        result = subprocess.run([str(executable), 'cleanup-restore-drill'], cwd=executable.parent,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=env, check=True, timeout=90)
+        expected = dict(operation='cleanup-restore-drill', state='EMPTY', remainingObjects=0)
+        reply = json.loads(result.stdout, object_pairs_hook=wizard.unique_fields)
+        wizard.require(reply == expected and type(reply['remainingObjects']) is int, INVALID)
+        plan.backup.source.check()
+        targets.unchanged(plan.review)
+        raw = read(executable, 'inspect-restore-cleanup', env, threading.Event())
+        observed = json.loads(raw, object_pairs_hook=wizard.unique_fields)
+        target_result('inspect-restore-cleanup', observed, plan.backup)
+        wizard.require(observed['state'] == 'EMPTY', INVALID)
+        plan.backup.source.check()
+        targets.unchanged(plan.review)
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError, wizard.Rejected):
+        raise wizard.Rejected('CLEANUP_UNCERTAIN') from None
+    return Result('Очистка подтверждена. В S3 не осталось объектов пробы. Базы и копия сохранены.', plan.backup)
+
+
+def execute(action, fields, previous, cancelled, catalog=None, *, approved=None):
     wizard.require(action in ACTIONS, 'UNKNOWN_OPERATION')
     environment, prefix, revision = (fields[key] for key in ('environment', 'prefix', 'revision'))
     wizard.require(environment in targets.ENVIRONMENTS and len(prefix) <= 256
@@ -293,7 +352,19 @@ def execute(action, fields, previous, cancelled, catalog=None):
             targets.unchanged(review)
         wizard.require(not cancelled.is_set(), 'CATALOG_CANCELLED')
         source.check()
-    return project(action, raw, source, backup_id, previous, pins)
+        result = project(action, raw, source, backup_id, previous, pins)
+        if action == 'inspect-restore-cleanup':
+            count_left = json.loads(raw)['remainingObjects']
+            plan = cleanup_plan(pins, review, previous, count_left)
+            if approved is not None:
+                wizard.require(plan and plan.pins == approved.pins and plan.remaining == approved.remaining
+                               and plan.review.inputs == approved.review.inputs and plan.review.expires == approved.review.expires
+                               and plan.backup == approved.backup, 'CLEANUP_CHANGED')
+                return apply_cleanup(executable, env, plan)
+            hint = (' Доступна отдельная очистка.' if plan else
+                    ' Для очистки нужен действующий допуск.' if count_left else '')
+            return Result(result.message + hint, previous, cleanup=plan)
+        return result
 
 
 def open_catalog(root, main, environment, fields):
@@ -313,6 +384,8 @@ def open_catalog(root, main, environment, fields):
     previous = None
     catalog = None
     running = False
+    cleanup = None
+    writing = False
     cancelled = threading.Event()
     results = queue.Queue()
     status = tk.StringVar(value='Выберите файл доступа к S3 и укажите ревизию выпуска контроллера.')
@@ -331,7 +404,8 @@ def open_catalog(root, main, environment, fields):
         if filename:
             variables['file'].set(filename)
 
-    ttk.Label(page, text=f'Копии в S3 · {targets.ENVIRONMENTS[environment]} · Только чтение',
+    scope = 'Сверка и очистка пробы' if environment == 'staging' else 'Только чтение'
+    ttk.Label(page, text=f'Копии в S3 · {targets.ENVIRONMENTS[environment]} · {scope}',
               font='TkHeadingFont').grid(row=0, column=0, columnspan=3, sticky='w')
     entry(1, 'file', 'repository.json · 0400')
     browse = ttk.Button(page, text='Обзор…', command=choose)
@@ -348,8 +422,9 @@ def open_catalog(root, main, environment, fields):
     actions_shown = [key for key in ACTIONS if key not in TARGET_READS]
     if environment == 'staging':
         actions_shown.extend(TARGET_READS)
+        actions_shown.extend(CLEANUP_ACTIONS)
     for index, action in enumerate(actions_shown):
-        label = ACTIONS[action]
+        label = (ACTIONS | CLEANUP_ACTIONS)[action]
         button = ttk.Button(actions, text=label, command=lambda key=action: run(key))
         buttons[action] = button
         button.grid(row=index // 4, column=index % 4, padx=3, pady=2, sticky='ew')
@@ -369,13 +444,16 @@ def open_catalog(root, main, environment, fields):
             item.state(['disabled' if running else '!disabled'])
         for action, button in buttons.items():
             disabled = running or (action not in ('list-verified', 'inspect-backup', 'preflight-restore') and not previous)
+            if action in CLEANUP_ACTIONS:
+                disabled = running or not cleanup
             button.state(['disabled' if disabled else '!disabled'])
         use.state(['disabled' if running or not previous else '!disabled'])
         back.state(['disabled' if running else '!disabled'])
-        cancel.state(['!disabled' if running else 'disabled'])
+        cancel.state(['!disabled' if running and not writing else 'disabled'])
 
     def reset(key):
-        nonlocal previous, catalog
+        nonlocal previous, catalog, cleanup
+        cleanup = None
         if key in ('file', 'prefix', 'revision'):
             catalog = None
             selector.configure(values=())
@@ -386,6 +464,9 @@ def open_catalog(root, main, environment, fields):
         toggle()
 
     def dismiss(copy=False):
+        if running and writing:
+            status.set('Команда уже передана контроллеру. Дождитесь сверки остатка.')
+            return
         if running:
             cancelled.set()
             status.set('Отмена чтения. Если идёт сборка контроллера, дождитесь её завершения.')
@@ -407,12 +488,13 @@ def open_catalog(root, main, environment, fields):
         main.pack(fill='both', expand=True)
 
     def run(action):
-        nonlocal previous, running, catalog
+        nonlocal previous, running, catalog, cleanup, writing
         if running:
             return
         selected = dict(environment=environment, **{key: variable.get() for key, variable in variables.items()})
         reviewed = previous
-        if action in TARGET_READS:
+        approved = cleanup
+        if action in TARGET_READS or action in CLEANUP_ACTIONS:
             selected['targets_file'] = fields['targets_file'].get()
             selected['targets_approval'] = fields['targets_approval'].get()
             if not selected['targets_file'] or not targets.DIGEST.fullmatch(selected['target']):
@@ -423,7 +505,15 @@ def open_catalog(root, main, environment, fields):
                 return
             effect = ('Проверить отсутствие баз PostgreSQL и объектов в S3' if action == 'preflight-restore'
                       else 'Сверить квитанцию и версии объектов в S3')
-            if not messagebox.askokcancel(ACTIONS[action],
+            if action in CLEANUP_ACTIONS:
+                if not approved or not messagebox.askokcancel(
+                        CLEANUP_ACTIONS[action],
+                        f'Стенд · копия {approved.backup.backup_id}\nПроба {approved.pins[0]} · допуск {approved.pins[1]}\n'
+                        f'Отпечаток целей · {approved.pins[2]}\n'
+                        f'Удалить версии объектов этой пробы из S3 ({approved.remaining})? Удаление необратимо. '
+                        'Базы данных и резервная копия сохранятся.', default='cancel', parent=root):
+                    return
+            elif not messagebox.askokcancel(ACTIONS[action],
                     f'{effect} на изолированном стенде?\nОтпечаток из плана · {selected["target"]}\n'
                     'Используются файлы из раздела «Цели пробы». Восстановление и удаление не выполняются.',
                     default='cancel', parent=root):
@@ -436,6 +526,8 @@ def open_catalog(root, main, environment, fields):
                 return
         previous = None
         running = True
+        writing = action in CLEANUP_ACTIONS
+        cleanup = None
         cancelled.clear()
         if action == 'list-verified':
             selector.set('')
@@ -447,27 +539,31 @@ def open_catalog(root, main, environment, fields):
         started = time.monotonic()
 
         listing = catalog
+        fallback = ERRORS['CLEANUP_UNCERTAIN'] if writing else DENIED[action]
 
         def work():
             try:
-                value = execute(action, selected, reviewed, cancelled, listing)
+                value = (clean_drill(selected, approved) if writing
+                         else execute(action, selected, reviewed, cancelled, listing))
             except wizard.Rejected as error:
-                value = ERRORS.get(str(error), DENIED[action])
+                value = ERRORS.get(str(error), fallback)
             except Exception:
                 # Не выводим пути, stderr или произвольное содержимое ответа.
-                value = DENIED[action]
+                value = fallback
             results.put(value)
 
         def poll():
-            nonlocal previous, running, catalog
+            nonlocal previous, running, catalog, cleanup, writing
             try:
                 value = results.get_nowait()
             except queue.Empty:
                 if not cancelled.is_set():
-                    status.set(f'{ACTIONS[action]} · подготовка и чтение · {int(time.monotonic() - started)} с')
+                    task = 'Сверка, очистка и проверка остатка' if writing else ACTIONS[action]
+                    status.set(f'{task} · {int(time.monotonic() - started)} с')
                 page.after(150, poll)
                 return
             running = False
+            writing = False
             progress.stop()
             if cancelled.is_set():
                 value = ERRORS['CATALOG_CANCELLED']
@@ -476,6 +572,7 @@ def open_catalog(root, main, environment, fields):
                     catalog = value.catalog
                     selector.configure(values=value.ids)
                 previous = value.snapshot
+                cleanup = value.cleanup
                 info.set(previous.summary() if previous else '')
                 status.set(value.message)
             else:
