@@ -109,12 +109,20 @@ export async function measuredModelRequest(send, input, init, api, phase, body, 
     response = await pending;
   }
   catch (error) { await interrupted("TRANSPORT"); throw error; }
-  if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+  if (!response.ok) {
     const status = response.status;
     const failure = status === 401 || status === 403 ? "AUTH" : status === 429 ? "RATE_LIMIT"
       : status === 408 || status === 504 ? "TIMEOUT" : status >= 500 ? "SERVER"
       : status >= 400 ? "REQUEST" : "UNKNOWN";
-    await finish(response.ok ? "COMPLETED" : "FAILED", failure);
+    await finish("FAILED", failure);
+    return response;
+  }
+  // HTTP 2xx не подтверждает завершение запрошенного потока. Тело остаётся в распоряжении SDK.
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (!response.body || mediaType !== "text/event-stream") {
+    if (!response.body) await interrupted("STREAM_CLOSED");
+    else if (body?.stream === true) await interrupted("STREAM_INVALID");
+    else await finish("COMPLETED");
     return response;
   }
   const reader = response.body.getReader();

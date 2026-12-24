@@ -222,3 +222,18 @@ test("обрыв после генерации отличается от нед�
     assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_/);
   });
 });
+
+for (const [status, payload, failure] of [
+  [204, null, "STREAM_CLOSED"],
+  [200, "PRIVATE_NOT_AN_EVENT_STREAM", "STREAM_INVALID"],
+]) test(`не выдаёт HTTP ${status} без запрошенного SSE за завершившийся поток`, async () => {
+  await fixture("RESPONSES", async () => new Response(payload, {status}), async (request, reports) => {
+    const response = await request();
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), payload ?? "");
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].outcome, "FAILED");
+    assert.equal(reports[0].failure, failure);
+    assert.doesNotMatch(JSON.stringify(reports), /PRIVATE_|https?:|example\.invalid/);
+  }, {body: {stream: true}, handle: async () => new Response(null, {status: 204})});
+});
