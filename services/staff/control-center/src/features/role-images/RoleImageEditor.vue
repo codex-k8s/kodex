@@ -63,6 +63,7 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import CodeDiff from "@/shared/ui/CodeDiff.vue";
 import CodeEditor from "@/shared/ui/CodeEditor.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
+import LocalEntityPicker from "@/shared/ui/LocalEntityPicker.vue";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 import { requestConfirmation } from "@/shared/ui/confirmation";
@@ -399,6 +400,13 @@ const canSave = computed(
       Boolean(
         recipe.value?.nextActions.includes("UPDATE") && editBaseline.value,
       )),
+);
+const roleOptions = computed(() =>
+  store.roleDefinitions.map((role) => ({
+    ref: role.ref,
+    title: role.label,
+    meta: t("roleImages.agentsCount", { count: role.agentCount }),
+  })),
 );
 const roleLabel = computed(() => {
   if (props.organizationScope) return t("assistant.settings.systemScope");
@@ -1152,39 +1160,18 @@ onBeforeUnmount(() => {
                   :readonly="!!recipe && !recipe.nextActions.includes('UPDATE')"
                 />
               </label>
-              <label v-if="!organizationScope" class="field">
+              <div v-if="!organizationScope" class="field">
                 <span>{{ t("roleImages.role") }}</span>
-                <span class="select-title-only">
-                  <select
-                    v-model="roleDefinitionRef"
-                    :id="`${fieldNamePrefix}-role`"
-                    :name="`${fieldNamePrefix}-role`"
-                    :disabled="!!recipe"
-                  >
-                    <option value="">
-                      {{ t("roleImages.reusableImage") }}
-                    </option>
-                    <option
-                      v-for="role in store.roleDefinitions"
-                      :key="role.ref"
-                      :value="role.ref"
-                    >
-                      {{ role.label }} ·
-                      {{
-                        t("roleImages.agentsCount", { count: role.agentCount })
-                      }}
-                    </option>
-                  </select>
-                  <span class="select-title-only__title" aria-hidden="true">{{
-                    roleLabel
-                  }}</span>
-                  <ChevronDown
-                    class="select-title-only__arrow"
-                    :size="16"
-                    aria-hidden="true"
-                  />
-                </span>
-              </label>
+                <LocalEntityPicker
+                  v-model="roleDefinitionRef"
+                  :label="t('roleImages.role')"
+                  :placeholder="t('roleImages.reusableImage')"
+                  :options="roleOptions"
+                  :selected-title="roleLabel"
+                  :disabled="!!recipe"
+                  :clearable="!recipe"
+                />
+              </div>
               <label class="field">
                 <span>{{ t("roleImages.buildBase") }}</span>
                 <span class="select-title-only">
