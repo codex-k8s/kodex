@@ -1697,6 +1697,7 @@ const ru = {
     },
   },
   project: {
+    unavailable: "Не удалось открыть проект. Проверьте подключение и доступ к проекту или выберите другой проект из списка.",
     subtitle: "Работа, сотрудники и процессы этого Проекта",
     agents: "Сотрудники",
     workflows: "Процессы",
@@ -8357,6 +8358,7 @@ const en = {
     },
   },
   project: {
+    unavailable: "Could not open this project. Check your connection and project access, or choose another project from the list.",
     subtitle: "Work, employees and processes in this Project",
     agents: "Employees",
     workflows: "Processes",

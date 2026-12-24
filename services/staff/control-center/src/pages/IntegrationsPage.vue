@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useOrganizationManagement } from "@/features/managed-configurations/organization-management";
+
 import { useServerMessage } from "@/shared/ui/server-message";
 import { Plus, RefreshCw } from "@lucide/vue";
 import { useRoute, useRouter } from "vue-router";
@@ -1126,50 +1128,8 @@ watch([dialog, githubCreate], ([open, github], _previous, onCleanup) => {
     }
   })();
 });
-const canManageDefinitions = ref(false);
-watch(
-  [
-    activeSection,
-    () => platform.bootstrap?.organizationRef,
-    () => platform.bootstrap?.platformRole,
-  ],
-  ([section, organizationRef], _previous, onCleanup) => {
-    if (section !== "CATALOG" || !organizationRef) {
-      canManageDefinitions.value = false;
-      return;
-    }
-    const controller = new AbortController();
-    onCleanup(() => controller.abort());
-    void (async () => {
-      try {
-        const { data } = await unwrap(
-          queryEffectiveAccess({
-            body: {
-              target: {
-                kind: "ORGANIZATION",
-                resourceKind: "ORGANIZATION",
-                resourceRef: organizationRef,
-              },
-              permissionKeys: ["organization.manage"],
-            },
-            headers: { "X-CSRF-Token": csrfToken() },
-            signal: requestSignal(controller.signal),
-          }),
-        );
-        if (controller.signal.aborted) return;
-        const [decision] = data.items;
-        canManageDefinitions.value =
-          data.items.length === 1 &&
-          decision?.permissionKey === "organization.manage" &&
-          decision.target.kind === "ORGANIZATION" &&
-          decision.target.resourceRef === organizationRef &&
-          decision.decision === "ALLOWED";
-      } catch {
-        if (!controller.signal.aborted) canManageDefinitions.value = false;
-      }
-    })();
-  },
-  { immediate: true },
+const { allowed: canManageDefinitions } = useOrganizationManagement(
+  () => activeSection.value === "CATALOG",
 );
 function changeGitHubMode(
   mode: IntegrationConnection["credentialPolicy"],

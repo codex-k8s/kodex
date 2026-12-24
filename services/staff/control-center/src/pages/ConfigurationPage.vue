@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useOrganizationManagement } from "@/features/managed-configurations/organization-management";
+
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import ConfigurationEditor from "@/features/managed-configurations/ConfigurationEditor.vue";
@@ -32,6 +34,13 @@ const configurationRef = computed(() =>
 const projectScoped = computed(
   () => !!kind.value && configurationRequiresProject(kind.value),
 );
+const {
+  allowed,
+  pending,
+  problem: accessProblem,
+  retry,
+} = useOrganizationManagement(() => !!kind.value && !projectScoped.value);
+const readOnly = computed(() => !projectScoped.value && !allowed.value);
 const projectRef = computed(() =>
   projectScoped.value && typeof route.query.projectRef === "string"
     ? route.query.projectRef
@@ -94,8 +103,18 @@ function created(configuration: ManagedConfiguration): void {
         <ProjectPicker :project="project" @select="changeProject" />
       </template>
       <ProblemNotice v-if="problem" :problem="problem" compact />
+      <ProblemNotice
+        v-if="accessProblem"
+        :problem="accessProblem"
+        @retry="retry"
+      />
+      <p v-else-if="pending" role="status">{{ $t("common.loading") }}</p>
+      <p v-else-if="kind && readOnly && !configurationRef" role="alert">
+        {{ $t("common.forbidden") }}
+      </p>
       <ConfigurationEditor
-        v-if="kind"
+        v-else-if="kind"
+        :read-only="readOnly"
         :key="route.fullPath"
         :kind="kind"
         :configuration-ref="configurationRef"

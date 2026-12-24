@@ -25,7 +25,7 @@ vi.mock("@/features/platform/store", () => ({
   usePlatformStore: () => store,
 }));
 vi.mock("@/features/realtime/store", () => ({
-  useRealtimeStore: () => ({ platformState: { state: "live" } }),
+  useRealtimeStore: () => ({ platformState: connection }),
 }));
 vi.mock("@/features/runtime/store", () => ({
   useRuntimeStore: () => ({ environments: {} }),
@@ -47,6 +47,7 @@ const project: Project = {
   nextActions: ["EDIT"],
 };
 
+const connection = reactive({ state: "live", problemCode: "" });
 const snapshotAvailable = ref(true);
 const store = {
   projects: reactive<Record<string, Project>>({ [project.ref]: project }),
@@ -57,6 +58,7 @@ const store = {
 const disposers: Array<() => void> = [];
 
 interface SettingsState {
+  projectUnavailable: ComputedRef<boolean>;
   canEditProject: ComputedRef<boolean>;
   settingsTarget: Ref<Project | undefined>;
   settingsForm: ProjectInput;
@@ -90,6 +92,8 @@ function mountSettings(): SettingsState {
 describe("Настройки проекта", () => {
   beforeEach(() => {
     store.projects[project.ref] = project;
+    connection.state = "live";
+    connection.problemCode = "";
     snapshotAvailable.value = true;
     store.saveProject.mockReset().mockResolvedValue(project);
     store.loadProject.mockReset().mockResolvedValue(undefined);
@@ -97,6 +101,21 @@ describe("Настройки проекта", () => {
 
   afterEach(() => {
     disposers.splice(0).forEach((dispose) => dispose());
+  });
+
+  it("отличает недоступный проект от ожидания снимка и проекта без запусков", () => {
+    snapshotAvailable.value = false;
+    delete store.projects.prj_fixture;
+    const state = mountSettings();
+    expect(state.projectUnavailable.value).toBe(false);
+    connection.state = "offline";
+    connection.problemCode = "PLATFORM_UNAVAILABLE";
+    expect(state.projectUnavailable.value).toBe(true);
+    connection.state = "live";
+    snapshotAvailable.value = true;
+    expect(state.projectUnavailable.value).toBe(true);
+    store.projects[project.ref] = project;
+    expect(state.projectUnavailable.value).toBe(false);
   });
 
   it("доступны только после снимка проекта с действием EDIT", () => {
