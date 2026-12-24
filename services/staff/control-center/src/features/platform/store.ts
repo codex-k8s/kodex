@@ -1700,6 +1700,38 @@ export const usePlatformStore = defineStore("platform", () => {
     return current;
   }
 
+  async function readAdministration(
+    scope: AbortSignal,
+    sequence: number,
+    separate: boolean,
+  ) {
+    try {
+      return await unwrap(
+        getAdministration({
+          ...maintenanceRoute(separate),
+          signal: requestSignal(scope),
+          cache: "no-store",
+        }),
+      );
+    } catch (error) {
+      assertOwnerRequest(scope);
+      const failure = asProblem(error);
+      if (
+        sequence >= appliedMaintenanceRead &&
+        (failure.status === 401 || failure.status === 403)
+      ) {
+        // Оба канала читают один административный снимок. После отказа
+        // даже более поздний ответ старого чтения не должен вернуть действия.
+        appliedMaintenanceRead = sequence;
+        administration.value = undefined;
+        administrationViaService.value = false;
+        rememberMaintenanceLink();
+        problems.administration = failure;
+      }
+      throw error;
+    }
+  }
+
   async function loadAdministration(): Promise<void> {
     const read = ++maintenanceReadSequence;
     await query(
@@ -1707,9 +1739,7 @@ export const usePlatformStore = defineStore("platform", () => {
       async () => {
         const scope = ownerRequestSignal();
         try {
-          const { data: value } = await unwrap(
-            getAdministration({ signal: requestSignal(scope) }),
-          );
+          const { data: value } = await readAdministration(scope, read, false);
           return { value, separate: false };
         } catch (error) {
           const failure = asProblem(error);
@@ -1722,13 +1752,7 @@ export const usePlatformStore = defineStore("platform", () => {
           )
             throw error;
           assertOwnerRequest(scope);
-          const { data: value } = await unwrap(
-            getAdministration({
-              ...maintenanceRoute(true),
-              signal: requestSignal(scope),
-              cache: "no-store",
-            }),
-          );
+          const { data: value } = await readAdministration(scope, read, true);
           assertOwnerRequest(scope);
           if (
             !value.maintenance?.enabled ||
@@ -1757,13 +1781,7 @@ export const usePlatformStore = defineStore("platform", () => {
   ): Promise<MaintenanceState | undefined> {
     const signal = ownerRequestSignal();
     const read = ++maintenanceReadSequence;
-    const { data } = await unwrap(
-      getAdministration({
-        ...maintenanceRoute(separate),
-        signal: requestSignal(signal),
-        cache: "no-store",
-      }),
-    );
+    const { data } = await readAdministration(signal, read, separate);
     assertOwnerRequest(signal);
     const previous = administration.value;
     if (!previous) return;

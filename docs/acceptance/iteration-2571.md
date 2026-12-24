@@ -362,3 +362,99 @@ updated: 2026-12-24
 - [x] Два одноразовых пользовательских таймера systemd с командой из `kodex-update-check.service`, тестовым ключом, локальными метками и подписанными комплектами из оснастки `update-manifest.test.mjs`. При установленной v1.6.1 канал stable обнаружил v1.7.0, канал rc обнаружил v1.7.0-rc.2. Получен SAME_SCHEMA_CANDIDATE. До отдельной команды оператора каталог подготовленных выпусков пуст. Реальные таймеры пользователя и его параметры не изменялись.
 - [x] В штатной проверке теперь запускается команда record из поставки с проверкой подписанных файлов, а status запускается отдельным процессом. Выбор другого канала возвращает CONFIGURATION_CHANGED. После сверки оператор получает только проверенный комплект. `make test-release-update-discovery` прошла, 27 проверок Node.js и 24 Python.
 - [x] В приёмке этапы проверены раздельно. Чтение опубликованной подписи и отклонение повреждённой проверены на prealpha.9. Сохранение очереди при установке и завершение после снятия обслуживания подтверждены предыдущей [проверкой на кластере](https://github.com/codex-k8s/kodex/issues/2257#issuecomment-7482581697). Точки прерывания до и после применения, сохранение исходных файлов и запрет повтора проверены в изолированной оснастке. Смена политик, миграции, резерв и возврат из обслуживания проверены на текущем локальном кластере. Установка будущего релиза из GHCR в эту проверку не входит.
+
+### Отзыв прав при обслуживании, #2532 и #2270
+
+- [x] 24.12.2026, Chrome DevTools MCP. Два независимых сеанса, владелец и временный администратор. В сборке fddd254a3 на резервном канале после исключения администратора ответ 403 оставлял видимыми настройки и кнопки сохранения до перезагрузки. Приоритет высокий. Отказ чтения 401/403 на любом из двух каналов теперь сбрасывает снимок и блокирует применение устаревшего ответа.
+- [x] Оба новых теста воспроизвели дефект до правки. После неё 84 проверки хранилища и панели прошли. На Vite при повторном отзыве после перехода на сервис обслуживания интерфейс автоматически показал «Недостаточно прав». Не осталось ни настроек, ни кнопок. Перезагрузка подтвердила отказ. Владелец вернулся на основной канал и выключил обслуживание. В 18:06 UTC шлюз готов 3/3, резервный сервис 0/0, временная учётная запись удалена.
+
+### Установленный интерфейс fddd254a3, #2254 и #2270
+
+Владелец, Chrome DevTools MCP, корневой маршрут установленной сборки. Числа в третьем столбце показывают количество видимых элементов на ширинах 1280, 1440, 1920 и при наличии 390 CSS px. Проверены границы окна, высота кнопок и общая прокрутка. Выходов за пределы окна, предупреждений интерфейса и ответов 4xx/5xx среди запросов fetch и XHR в этой матрице не обнаружено. Счётчики относятся к текущей загрузке страницы. В чате аналитика зафиксировано одно сообщение консоли, причина не установлена. Повтор того же маршрута чистый. Проверка геометрии не подтверждает сохранение каждой формы. Для GitHub переключали тип ключа без записи.
+
+| Путь | Контекст | Элементы | Запросы | Ошибки и предупреждения консоли |
+| --- | --- | --- | --- | --- |
+| `/projects/:projectRef` | Экран | 75/75/75 | 5 | 0 |
+| `/projects/:projectRef/agents` | Экран | 16/16/16 | 5 | 0 |
+| `/projects/:projectRef/workflows` | Экран | 13/13/13 | 5 | 0 |
+| `/projects/:projectRef/runs` | Экран | 86/86/86 | 9 | 0 |
+| `/projects/:projectRef/files` | Экран | 91/91/91 | 9 | 0 |
+| `/projects/:projectRef/files/trash` | Экран | 10/10/10 | 6 | 0 |
+| `/projects/:projectRef/automations` | Экран | 4/5/5 | 5 | 0 |
+| `/projects/:projectRef/environments` | Экран | 6/6/6 | 5 | 0 |
+| `/projects/:projectRef/secrets` | Экран | 4/4/4 | 5 | 0 |
+| `/projects/:projectRef/role-images` | Экран | 6/6/6 | 6 | 0 |
+| `/projects/:projectRef/members` | Экран | 21/21/21 | 5 | 0 |
+| `/` | Экран | 63/63/63 | 5 | 0 |
+| `/projects` | Экран | 11/11/11 | 5 | 0 |
+| `/administration` | Экран | 39/39/39 | 7 | 0 |
+| `/administration/access` | Экран | 22/22/22 | 5 | 0 |
+| `/administration/providers` | Экран | 51/51/51 | 8 | 0 |
+| `/administration/audit` | Экран | 4/4/4 | 6 | 0 |
+| `/me/model-accounts` | Экран | 5/5/5 | 7 | 0 |
+| `/organization/secrets` | Экран | 4/4/4 | 5 | 0 |
+| `/organization/assistant/environment` | Экран | 54/54/54 | 8 | 0 |
+| `/organization/role-images` | Экран | 9/9/9 | 7 | 0 |
+| `/decisions` | Экран | 6/6/6 | 5 | 0 |
+| `/onboarding` | Экран | 12/12/12 | 8 | 0 |
+| `/files` | Экран | 24/24/24 | 6 | 0 |
+| `/integrations` | Экран | 54/54/54 | 7 | 0 |
+| `/environments` | Экран | 5/5/5 | 5 | 0 |
+| `/secrets` | Экран | 3/3/3 | 5 | 0 |
+| `/organization/role-images/new` | Экран | 22/22/22 | 7 | 0 |
+| `/administration/access/roles` | Экран | 34/34/34 | 5 | 0 |
+| `/administration/access/groups` | Экран | 11/11/11 | 5 | 0 |
+| `/administration/access/bindings` | Экран | 27/27/27 | 5 | 0 |
+| `/administration/access/participants` | Экран | 22/22/22 | 5 | 0 |
+| `/members` | Экран | 3/3/3 | 5 | 0 |
+| `/runs` | Экран | 100/100/100 | 9 | 0 |
+| `/automations` | Экран | 3/3/3 | 5 | 0 |
+| `/workflows` | Экран | 14/14/14 | 5 | 0 |
+| `/agents` | Экран | 20/20/20 | 6 | 0 |
+| `/chats/kodex` | Экран | 9/9/9 | 9 | 0 |
+| `/projects/:projectRef/environments/new` | Экран | 10/15/15 | 5 | 0 |
+| `/projects/:projectRef/role-images/new` | Экран | 23/23/23 | 6 | 0 |
+| `/configurations/INTEGRATION_DEFINITION?projectRef=:projectRef` | Экран | 10/10/10 | 5 | 0 |
+| `/configurations/INTEGRATION_DEFINITION/new?projectRef=:projectRef` | Экран | 27/27/27 | 5 | 0 |
+| `/configurations/PROMPT_TEMPLATE?projectRef=:projectRef` | Экран | 4/4/4 | 5 | 0 |
+| `/configurations/PROMPT_TEMPLATE/new?projectRef=:projectRef` | Экран | 7/7/7 | 7 | 0 |
+| `/configurations/ROLE_IMAGE?projectRef=:projectRef` | Экран | 4/4/4 | 5 | 0 |
+| `/configurations/ROLE_IMAGE/new?projectRef=:projectRef` | Экран | 23/23/23 | 8 | 0 |
+| `/configurations/SYSTEM_STT?projectRef=:projectRef` | Экран | 3/3/3 | 5 | 0 |
+| `/configurations/SYSTEM_STT/new?projectRef=:projectRef` | Экран | 20/20/20 | 6 | 0 |
+| `/projects/:projectRef/runs/:runRef?chat=1` | Экран | 2/2/2 | 36 | 0 |
+| `/projects/:projectRef/runs/:runRef?chat=1` | Экран | 34/34/33 | 32 | 0 |
+| `/projects/:projectRef/runs/:runRef?chat=1` | Экран | 83/83/82 | 49 | 1 |
+| `/projects/:projectRef/runs/:runRef` | Экран | 6/6/6 | 18 | 0 |
+| `/projects/:projectRef/runs/:runRef` | Экран | 6/6/6 | 21 | 0 |
+| `/projects/:projectRef/runs/:runRef` | Экран | 6/6/6 | 13 | 0 |
+| `/projects/:projectRef/runs/:runRef` | Экран | 8/8/8 | 9 | 0 |
+| `/projects/:projectRef/workflows/:wflRef` | Экран | 17/17/17 | 10 | 0 |
+| `/projects/:projectRef/runs/new?targetType=WORKFLOW&targetRef=:wflRef` | Экран | 28/28/28 | 12 | 0 |
+| `/projects/:projectRef/workflows/:wflRef#workflow-editor` | Экран | 17/17/17 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Экран | 11/17/17 | 10 | 0 |
+| `/projects/:projectRef/role-images/:imgrecRef` | Экран | 33/33/33 | 11 | 0 |
+| `/projects/:projectRef/agents/:agtRef` | Экран | 24/24/24 | 9 | 0 |
+| `/projects/:projectRef/agents/:agtRef` | Профиль сотрудника | 24/24/24 | 9 | 0 |
+| `/projects/:projectRef/agents/:agtRef` | Инструкции | 28/28/28 | 12 | 0 |
+| `/projects/:projectRef/agents/:agtRef` | Runtime | 39/39/39 | 17 | 0 |
+| `/projects/:projectRef/agents/:agtRef` | Рабочее окружение | 16/16/16 | 19 | 0 |
+| `/projects/:projectRef/agents/:agtRef` | Возможности | 27/27/27 | 20 | 0 |
+| `/projects/:projectRef/files` | Файлы | 91/91/91 | 9 | 0 |
+| `/projects/:projectRef/files` | Структура проекта | 25/25/25 | 10 | 0 |
+| `/projects/:projectRef/files` | Навыки | 10/10/10 | 11 | 0 |
+| `/projects/:projectRef/files` | Память Kodex | 10/10/10 | 12 | 0 |
+| `/integrations` | Подключения | 54/54/54 | 7 | 0 |
+| `/integrations` | Каналы связи | 7/7/7 | 12 | 0 |
+| `/integrations` | Каталог пакетов | 131/131/131 | 13 | 0 |
+| `/integrations` | Разрешения | 11/11/11 | 14 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Основное | 11/17/17 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Образ и инструменты | 13/19/19 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Переменные | 10/16/16 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Секреты | 10/16/16 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Ресурсы и доступ | 11/25/25 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | Готовность | 9/15/15 | 10 | 0 |
+| `/projects/:projectRef/environments/:renvRef` | История | 14/20/20 | 10 | 0 |
+| `/integrations` | Смена ключа GitHub | 25/25/25/25 | 11 | 0 |
+| `/integrations` | Выбор владельца ключа | 6/6/6/6 | 12 | 0 |
+| `/projects/:projectRef/runs/:runRef?chat=1` | Чат аналитика, повтор | 83/83/82/82 | 48 | 0 |
