@@ -404,12 +404,39 @@ const activeNodeRefs = computed(() =>
 );
 const lifecycleState = computed(() => run.value?.state);
 
+// Ответ координатора может быть успешным при неполном наборе заключений.
+// Для каждой цепочки повторов учитываем последнюю попытку с обратной связью.
+const missingDelegateResult = computed(() => {
+  const snapshot = graph.value;
+  if (run.value?.target.type !== "AGENT" || !snapshot) return false;
+  const reports = new Set(
+    snapshot.edges
+      .filter((edge) => edge.type === "CALLBACK_TO")
+      .map((edge) => edge.sourceNodeRef),
+  );
+  const superseded = new Set(
+    snapshot.edges
+      .filter(
+        (edge) => edge.type === "RETRY_OF" && reports.has(edge.targetNodeRef),
+      )
+      .map((edge) => edge.sourceNodeRef),
+  );
+  return snapshot.nodes.some(
+    (node) =>
+      node.type === "AGENT_EXECUTION" &&
+      reports.has(node.ref) &&
+      !superseded.has(node.ref) &&
+      (node.state === "FAILED" || node.state === "CANCELLED"),
+  );
+});
+
 const resultOutcomeState = computed(() => {
   if (!run.value) return undefined;
   if (run.value.state === "FAILED") return "OUTCOME_FAILED";
   if (run.value.state === "CANCELLED") return "OUTCOME_CANCELLED";
   if (
     run.value.safeErrorCode ||
+    (run.value.state === "SUCCEEDED" && missingDelegateResult.value) ||
     incidentList.value.some((incident) => incident.coreAffected)
   )
     return "OUTCOME_NEEDS_ATTENTION";

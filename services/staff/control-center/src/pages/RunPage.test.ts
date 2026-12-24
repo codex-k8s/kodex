@@ -125,6 +125,89 @@ it("убирает обещание автоматического старта 
   );
 });
 
+it.each(["missing", "successful", "failed"] as const)(
+  "отличает итог координатора от заключений поручений, повтор %s",
+  async (retry) => {
+    const pinia = createPinia();
+    const platform = usePlatformStore(pinia);
+    const run = runActivityFixture({
+      activitySummary: "",
+      lastEventSequence: 6,
+    });
+    platform.runs[run.ref] = { ...run, state: "SUCCEEDED" };
+    const parent = {
+      ...runActivityNodeFixture(run.ref),
+      state: "SUCCEEDED" as const,
+    };
+    const child = {
+      ...parent,
+      parentNodeRef: parent.ref,
+      ref: "nod_failed",
+      state: "FAILED" as const,
+    };
+    const next = {
+      ...child,
+      ref: "nod_retry",
+      attempt: 2,
+      state:
+        retry === "successful" ? ("SUCCEEDED" as const) : ("FAILED" as const),
+    };
+    const graph = {
+      runRef: run.ref,
+      revision: run.graphRevision,
+      sequence: run.lastEventSequence,
+    };
+    const edge = (
+      sourceNodeRef: string,
+      targetNodeRef: string,
+      type: "CALLBACK_TO" | "RETRY_OF",
+    ) => ({
+      sourceNodeRef,
+      targetNodeRef,
+      runRef: run.ref,
+      ref: sourceNodeRef + targetNodeRef,
+      type,
+      label: "",
+    });
+    platform.graphs[run.ref] = {
+      ...graph,
+      nodes: [parent, child, ...(retry === "missing" ? [] : [next])],
+      edges: [
+        edge(child.ref, parent.ref, "CALLBACK_TO"),
+        ...(retry === "missing"
+          ? []
+          : [
+              edge(child.ref, next.ref, "RETRY_OF"),
+              edge(next.ref, parent.ref, "CALLBACK_TO"),
+            ]),
+      ],
+    };
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/runs/:runRef", component: RunPage }],
+    });
+    await router.push(`/runs/${run.ref}`);
+    const app = createSSRApp(RunPage);
+    app
+      .use(pinia)
+      .use(router)
+      .use(
+        createI18n({
+          legacy: false,
+          locale: "ru",
+          messages: { ru: messages() },
+        }),
+      );
+    const html = await renderToString(app);
+    expect(html).toContain(
+      retry === "successful" ? "Успешно" : "Требует внимания",
+    );
+    expect(html).not.toContain(
+      retry === "successful" ? "Требует внимания" : "Успешно",
+    );
+  },
+);
+
 function messages() {
   return {
     workboard: { projectAssistantCommand: "Команда помощнику проекта" },
@@ -242,6 +325,7 @@ function messages() {
       FAILED: "Ошибка",
       NEEDS_ATTENTION: "Требует внимания",
       OUTCOME_NEEDS_ATTENTION: "Требует внимания",
+      OUTCOME_SUCCEEDED: "Успешно",
       CLEAN: "Проверен",
     },
   };
