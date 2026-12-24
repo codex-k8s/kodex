@@ -36,7 +36,7 @@ MIGRATIONS = (
     (20261222000700, 'runtime_file_run_target', '92be6c70c91fea291afe8bd0489ed216d06017e0070f1e7b20a92bd41876ca7f'),
     (20261223000100, 'project_file_folders', '91c6aa0b9649a446316485fb80d314590409327d22a981c5add9dfb424f8523f'),
     (20261224000100, 'probe_diagnostics', '4fd3f6cdab18c31d61ff22ac7ffeef5a96a02540d386dccb698e19d7d4660f2a'),
-    (20261224000200, 'chat_shares', 'f0f99305fe482a6488539e709fa969e529537204f2699905e434d51ac89602d9'),
+    (20261224000200, 'chat_shares', '68ccd9d865f8a0b6677be4047b4d19ddfc0467ab9164773a90aeecafbe77050c'),
 )
 COUNTS = b"""SELECT (SELECT count(*) FROM control_plane.runs),
  (SELECT count(*) FROM control_plane.artifacts),

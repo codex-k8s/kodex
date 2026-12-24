@@ -141,6 +141,17 @@ class BackupTest(unittest.TestCase):
             self.assertNotIn(str(self.directory), str(start))
             self.assertEqual(run.call_args.args[0], ['rm', '-f', '-v', 'a' * 64])
 
+    def test_rehearsal_pins_each_forward_migration_file(self):
+        rehearsal = backup.portable_rehearsal
+        migrations = wizard.ROOT / 'services/internal/control-plane/cmd/cli/migrations'
+        versions = [version for version, _, _ in rehearsal.MIGRATIONS]
+        self.assertEqual(versions, sorted(rehearsal.RESTORED)[1:])
+        self.assertEqual(versions[-1], rehearsal.upgrade.CURRENT_IMAGE_SCHEMA)
+        for version, name, digest in rehearsal.MIGRATIONS:
+            with self.subTest(version=version, name=name):
+                sql = migrations / f'{version}_{name}.sql'
+                self.assertEqual(wizard.checksum(sql.read_bytes()), digest)
+
     def test_trial_requires_exact_restore_profile_and_unchanged_counts(self):
         rehearsal = backup.portable_rehearsal
 
