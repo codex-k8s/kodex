@@ -90,6 +90,17 @@ func TestProviderModelCatalogRetainsLegacyObservationComponent(t *testing.T) {
 // TestProviderModelProbeComponent проверяет, что подтверждённый вызов допускает только свою
 // закреплённую модель и сохраняет независимый список. Потеря запроса не вызывает автоматический повтор.
 func TestProviderModelProbeComponent(t *testing.T) {
+	for _, listing := range []bool{false, true} {
+		t.Run("listing-"+strconv.FormatBool(listing), func(t *testing.T) { exerciseProviderProbe(t, listing) })
+	}
+}
+
+// exerciseProviderProbe publishes a fixed selection with and without a remote listing and
+// completes the resulting turn through a synthetic runtime on a fresh PostgreSQL schema.
+// exerciseProviderProbe публикует назначение со списком моделей и без него, затем завершает
+// полученный ход тестовым исполнителем на чистой схеме PostgreSQL.
+func exerciseProviderProbe(t *testing.T, listing bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	pool := newIsolatedAssistantComponentPool(t, ctx)
@@ -116,18 +127,26 @@ func TestProviderModelProbeComponent(t *testing.T) {
 		t.Fatalf("read fixture account: %d %v", len(accounts), err)
 	}
 	account := accounts[0]
-	previousModels := []platformrepo.ProviderModelCatalogRecord{
-		{ID: "kept-model"},
-		{ID: "gpt-5", ReasoningQualificationSHA256: strings.Repeat("c", 64)},
+	if listing {
+		previousModels := []platformrepo.ProviderModelCatalogRecord{
+			{ID: "kept-model"},
+			{ID: "gpt-5", ReasoningQualificationSHA256: strings.Repeat("c", 64)},
+		}
+		for index := len(previousModels); index < 128; index++ {
+			previousModels = append(previousModels, platformrepo.ProviderModelCatalogRecord{ID: "retired-model-" + strconv.Itoa(index)})
+		}
+		storePreviousProviderCatalogFixture(t, ctx, repository, account.Ref, "REMOTE_API", previousModels)
+	} else {
+		seedObservedCatalogFixture(t, ctx, repository, func(o *platformrepo.ProviderModelCatalogObservation) {
+			o.Models, o.Source, o.Failure = nil, "", "UNVERIFIED_SOURCE"
+		})
 	}
-	for index := len(previousModels); index < 128; index++ {
-		previousModels = append(previousModels, platformrepo.ProviderModelCatalogRecord{ID: "retired-model-" + strconv.Itoa(index)})
-	}
-	storePreviousProviderCatalogFixture(t, ctx, repository, account.Ref, "REMOTE_API", previousModels)
 	baseline, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
-	if err != nil || baseline.Status == nil || baseline.Status.Source != "REMOTE_API" ||
-		slices.ContainsFunc(baseline.Models, func(item entity.ModelCapability) bool { return item.ID == "gpt-5" }) {
-		t.Fatalf("the old listing qualified the model with an obsolete digest: %#v %v", baseline, err)
+	if err != nil || baseline.Status == nil || (!listing && baseline.Status.State != "FAILED") {
+		t.Fatalf("unexpected initial listing: %v %v", baseline.Status, err)
+	}
+	if listing && (baseline.Status.Source != "REMOTE_API" || slices.ContainsFunc(baseline.Models, func(item entity.ModelCapability) bool { return item.ID == "gpt-5" })) {
+		t.Fatal("old listing qualified the model with an obsolete digest")
 	}
 	probe := command.Command{Kind: command.VerifyProviderAuthorization, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "probe-uninstalled", ExpectedVersion: &account.Version},
@@ -173,11 +192,14 @@ func TestProviderModelProbeComponent(t *testing.T) {
 		t.Fatalf("verification completion changed owner version or receipt: %#v %v", confirmed.ProviderAccount, err)
 	}
 	catalog, err := service.ListModelCatalog(ctx, owner, account.DefinitionKey, account.Ref, query.Filter{})
-	if err != nil || catalog.Status == nil || catalog.Status.State != "READY" || catalog.Status.Source != "COMBINED" ||
-		len(catalog.Models) != 2 || catalog.Models[0].ID != "gpt-5" || !catalog.Models[0].Available ||
-		catalog.Models[1].ID != "kept-model" || !catalog.Models[1].Available ||
-		catalog.Digest == baseline.Digest {
-		t.Fatalf("probe was not joined to an independent catalog revision: %#v %v", catalog, err)
+	if err != nil || catalog.Status == nil || catalog.Status.State != "READY" || len(catalog.Models) == 0 || catalog.Models[0].ID != "gpt-5" || !catalog.Models[0].Available || catalog.Digest == baseline.Digest {
+		t.Fatalf("missing current model probe: %v %v", catalog.Status, err)
+	}
+	if listing && (catalog.Status.Source != "COMBINED" || len(catalog.Models) != 2 || catalog.Models[1].ID != "kept-model" || !catalog.Models[1].Available) {
+		t.Fatal("probe replaced the independently listed model")
+	}
+	if !listing && (catalog.Status.Source != "MODEL_PROBE" || len(catalog.Models) != 1) {
+		t.Fatal("probe admitted an unverified model without a remote listing")
 	}
 	project, err := service.Execute(ctx, command.Command{Kind: command.CreateProject, Principal: owner,
 		Mutation: value.Mutation{IdempotencyKey: "probe-project"},
@@ -210,6 +232,14 @@ func TestProviderModelProbeComponent(t *testing.T) {
 		}})
 	if err != nil || launched.Run == nil {
 		t.Fatalf("probe-derived exact runtime could not launch: %v", err)
+	}
+	_, worker := resolveRunLaunchComponentPrincipals(t, ctx, repository)
+	pin := claimComponentExecution(t, ctx, service, worker, launched.Run.Ref, "probe-start")
+	if result := completeClaimedExecution(t, ctx, service, worker, pin, "probe-finish", false); result.Run.State != "SUCCEEDED" {
+		t.Fatalf("probe-based execution failed: %s", result.Run.State)
+	}
+	if !listing {
+		return
 	}
 	for _, failure := range []string{"BUDGET", "INVALID_REPLY", "TIMEOUT", "AUTHORIZATION_REJECTED", "UNAVAILABLE"} {
 		probe.Mutation.IdempotencyKey = "probe-failure-" + strings.ToLower(failure)
