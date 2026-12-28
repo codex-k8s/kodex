@@ -159,6 +159,19 @@ class ImageEvidenceTests(DesktopFixture):
         self.assertIsNone(panel.verify(self.fields)[1])
         self.assertEqual(self.calls, [])
 
+    def test_snapshot_rejects_external_proxy_or_non_static_identity_before_registry(self):
+        for target, key, value in (
+                ("cluster", "proxy-url", "https://proxy.invalid"),
+                ("cluster", "certificate-authority", "/external/ca"),
+                ("user", "client-key", "/external/key"),
+                ("user", "client-certificate", "/external/cert"),
+                ("user", "token", "")):
+            with self.subTest(key=key):
+                row = self.view[target + "s"][0][target]
+                with patch.dict(row, {key: value}):
+                    self.assertIsNone(panel.verify(self.fields)[1])
+                self.assertEqual(self.calls, [])
+
     def test_read_and_exec_permission_denials_never_disclose_output_or_retry(self):
         for verb in ("get", "exec"):
             self.calls.clear()

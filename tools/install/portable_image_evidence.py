@@ -55,13 +55,20 @@ def validate(fields):
     return ""
 
 
-def check_user(config):
+def check_user(config, *, flattened=False):
     """Запрещаем внешнюю авторизацию и подмену пользователя до обращения к кластеру."""
     context, = [item["context"] for item in config["contexts"] if item["name"] == CONTEXT]
     user, = [item["user"] for item in config["users"] if item["name"] == context["user"]]
     wizard.require(isinstance(user, dict) and not {
         "exec", "auth-provider", "as", "as-uid", "as-groups", "as-user-extra", "tokenFile",
     }.intersection(user), "IMAGE_EVIDENCE_USER_REJECTED")
+    if flattened:
+        cluster, = [item["cluster"] for item in config["clusters"] if item["name"] == context["cluster"]]
+        allowed = {"token", "client-certificate-data", "client-key-data"}
+        wizard.require(not cluster.get("proxy-url") and not cluster.get("certificate-authority") and
+                       user.keys() <= allowed and (user.get("token") or
+                       (user.get("client-certificate-data") and user.get("client-key-data"))),
+                       "IMAGE_EVIDENCE_CONNECTION_REJECTED")
 
 
 def verify(fields):
@@ -78,7 +85,8 @@ def verify(fields):
         with wizard.sealed_connection(config) as (pinned, hashes):
             if wizard.checksum(original) != hashes["kubeconfigSHA256"]:
                 return CONNECTION, None
-            check_user(diagnostic.decode(wizard.read_file(Path(pinned["kubeconfig"]), 8 << 20, private=True)))
+            snapshot = diagnostic.decode(wizard.read_file(Path(pinned["kubeconfig"]), 8 << 20, private=True))
+            check_user(snapshot, flattened=True)
             encoded = diagnostic.diagnostic_result(options, _snapshot=pinned["kubeconfig"])
             current = wizard.input_bytes(config, "kubeconfig", wizard.KUBECONFIG_SIZE_LIMIT, private=True)
             if wizard.checksum(current) != hashes["kubeconfigSHA256"]:
