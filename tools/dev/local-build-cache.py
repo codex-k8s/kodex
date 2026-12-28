@@ -205,6 +205,7 @@ def execute(mode, builder, targets=(), fingerprints=(), *, minimum_age_hours=24)
     if mode == "audit":
         return {"status": "PASS", "mode": mode, "builder": builder, "minimumAgeHours": minimum_age_hours,
                 "records": [item for _, item in sorted(initial.items()) if item["eligible"]],
+                "allRecordIDs": sorted(initial),
                 "excludedCount": sum(not item["eligible"] for item in initial.values())}
     # Весь выбранный список проверяется до первого эффекта.
     for target, fingerprint in zip(targets, fingerprints):
