@@ -63,13 +63,18 @@ def preflight(plan, helper):
     command(["/usr/bin/docker", "compose", "version", "--short"])
     if Path("/var/run/docker.sock").exists():
         raise ValueError("dedicated rootless host required; rootful Docker is active")
-    descriptor = os.open(helper, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    return read_helper(helper, plan["helperSha256"])
+
+
+def read_helper(helper, expected):
+    """До установки и при сверке проверяет один открытый файл, не ожидая писателя в канале."""
+    descriptor = os.open(helper, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as source:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 32 << 20:
             raise ValueError("root-owned helper binary required")
         raw = source.read((32 << 20) + 1)
-        if len(raw) > 32 << 20 or hashlib.sha256(raw).hexdigest() != plan["helperSha256"]:
+        if len(raw) > 32 << 20 or hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError("helper digest rejected")
         return raw
 
@@ -220,8 +225,8 @@ def readback(plan):
     account = pwd.getpwnam(plan["target"]["user"])
     if account.pw_uid != receipt.get("uid") or account.pw_dir != plan["home"]:
         raise ValueError("bootstrap user readback rejected")
-    binary = Path(plan["helperPath"])
-    if binary.is_symlink() or hashlib.sha256(binary.read_bytes()).hexdigest() != plan["helperSha256"] or json.loads(read_public(plan["configurationPath"])) != plan["configuration"]:
+    read_helper(plan["helperPath"], plan["helperSha256"])
+    if json.loads(read_public(plan["configurationPath"])) != plan["configuration"]:
         raise ValueError("bootstrap file readback rejected")
     as_user(account, ["/usr/bin/systemctl", "--user", "is-enabled", "docker.service", plan["bootUnit"]])
     as_user(account, ["/usr/bin/systemctl", "--user", "is-active", "docker.service", plan["bootUnit"]])

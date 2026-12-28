@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import struct
@@ -11,8 +12,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from target import bootstrap_plan, canonical, network_policy, target_from_configuration, unique_object
-from bootstrap import load_plan, preflight
+from target import bootstrap_plan, canonical, network_policy, read_public, target_from_configuration, unique_object
+from bootstrap import load_plan, preflight, read_helper
 
 
 class PublicTargetTest(unittest.TestCase):
@@ -24,6 +25,48 @@ class PublicTargetTest(unittest.TestCase):
         return {"project_ref": "prj_fixture_1838", "owner": "example", "repository": "project", "address": "8.8.8.8", "user": "kdx_fixture",
                 "host_key": "ssh-ed25519 " + base64.b64encode(key).decode(), "published_port": "8080", "runtime_image": "docker.io/library/python@sha256:" + "a" * 64,
                 "ssh_secret_ref": "sec_fixture_1838"}
+
+    def test_fifo_rejected_before_blocking_read(self):
+        """Любое открытие канала без писателя должно быть неблокирующим, в том числе при повторной сверке."""
+        original = os.open
+
+        def guard(path, flags):
+            self.assertTrue(flags & os.O_NONBLOCK)
+            self.assertTrue(flags & os.O_NOFOLLOW)
+            return original(path, flags)
+
+        with tempfile.TemporaryDirectory() as directory:
+            fifo = Path(directory, "pipe")
+            os.mkfifo(fifo)
+            with patch.object(os, "open", side_effect=guard) as opened:
+                with self.assertRaises(ValueError):
+                    read_public(fifo)
+                with self.assertRaises(ValueError):
+                    read_helper(fifo, "1" * 64)
+                self.assertEqual(opened.call_count, 2)
+
+    def test_helper_identity_mode_and_digest(self):
+        """Общая проверка отклоняет подмену содержимого и доступные для записи программы."""
+        content = b"fixture"
+        expected = hashlib.sha256(content).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            helper = Path(directory, "helper")
+            helper.write_bytes(content)
+            helper.chmod(0o555)
+            original = os.fstat
+
+            def root_owned(fd):
+                fields = list(original(fd))
+                fields[stat.ST_UID] = 0
+                return os.stat_result(fields)
+
+            with patch.object(os, "fstat", side_effect=root_owned):
+                self.assertEqual(read_helper(helper, expected), content)
+                with self.assertRaisesRegex(ValueError, "digest rejected"):
+                    read_helper(helper, "1" * 64)
+                helper.chmod(0o775)
+                with self.assertRaisesRegex(ValueError, "root-owned"):
+                    read_helper(helper, expected)
 
     def test_exact_ipv4_and_ipv6_policy(self):
         """Каждый render содержит единственный exact destination TCP22 без wildcard."""

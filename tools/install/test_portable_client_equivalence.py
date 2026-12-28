@@ -96,6 +96,12 @@ class ClientEquivalence(ObservationSandbox, unittest.TestCase):
                     self.document(name)
                     args.extend(["--" + name, BASE / name])
                 args.extend(["--helper-sha256", pin])
+            if step == "policy":
+                os.mkfifo(connection)
+                self.assertIn("public plan rejected", self.cli(args, ok=False))
+                self.assertIn("Проверьте права", self.operation("review"))
+                self.assertTrue(self.button("apply").instate(("disabled",)))
+                connection.unlink()
             connection.write_text(json.dumps(dict(config, user="root")))
             self.assertIn("public plan rejected", self.cli(args, ok=False))
             self.assertIn("Проверьте права", self.operation("review"))
