@@ -324,6 +324,10 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertIn(("dev.sh", "full-e2e"), self.entries)
         self.assertIn(("tools/dev/deploy-local.sh", "runtime-rbac"), self.entries)
 
+    def test_graphical_provider_modes_have_one_guarded_executor(self):
+        for mode in ("enable", "disable", "reconcile", "plan", "apply", "readback", "resume"):
+            self.assertEqual(self.entries["tools/install/portable_sandbox.py", mode], "изоляция провайдера")
+
     def test_graphical_metadata_changes_separate_from_diagnostics(self):
         for profile, modes in (("параметры стенда", ("recovery", "bounded-qa", "prove")),
                                ("ремонт метаданных", ("plan", "apply", "status"))):

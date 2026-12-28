@@ -58,7 +58,7 @@ PROFILES = {
               "test-session-archive-seaweedfs-e2e"),
     "обслуживание": ("Изоляция API, ротация ключей, смена проекции и возврат трафика", "Оператор выпуска, права Kubernetes на целевые объекты",
                      "Администрирование → Режим обслуживания → Проверить состояние и включить. Мастер → Политика RPC. После возврата проверить службы и снять паузу в Control Center", "GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check. Шаги перехода через portable_policy",
-                     "Control Center запускает сервис, проверяет связь и права, передаёт панель и восстанавливает её после перезагрузки. Переходы 125 и 126 на 127, 126 и 127 на 128, 128 на 129 выполняет мастер оператора. Веб пока не запускает смену политики", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
+                     "Control Center запускает сервис, проверяет связь и права, передаёт панель и восстанавливает её после перезагрузки. Переходы 125 и 126 на 127, 126 и 127 на 128, 128 на 129 и 129 на 130 выполняет мастер оператора. Веб пока не запускает смену политики", "test_portable_policy.py, authority-catalog-transition.cli.test.mjs"),
     "проверка архива": ("Состояние хранилища и последняя операция текущей сессии",
                     "Веб требует доступа к запуску и выбранной сессии. Режим отладки доступен владельцу и администратору",
                     "Чат → выбрать одну сессию → Режим отладки → Хранение сессии",
@@ -70,11 +70,11 @@ PROFILES = {
                     "Отладка произвольного локального исполняемого файла до публикации образа требует доступа разработчика к хосту и не передаётся веб-клиенту",
                     "Проверка состава по закреплённому дайджесту"),
     "стенд": ("Подготовка, запуск и проверка стенда разработки", "Разработчик с локальным доступом",
-              "Нет", "dev.sh и локальные утилиты", "Технический контур разработки", "test-full-local-e2e-entrypoint"),
+              "Нет", "dev.sh up → локальная установка, status и smoke → проверка, full-e2e → изолированное испытание", "Технический контур разработчика. Управление локальным кластером находится вне прав пользователя установки", "test-full-local-e2e-entrypoint"),
     "сборка": ("Сборка, генерация и проверка исходников", "Разработчик или CI",
-               "Нет", "Makefile и сценарии CI", "Технический этап сборки", "Профиль Makefile"),
+               "Нет", "Makefile → генерация, сборка, test-install-contract и test-web-only-release", "Техническая проверка перед выпуском. Владелец выбирает уже собранный выпуск в Администрировании", "Профиль Makefile"),
     "процесс": ("Запуск сервиса или шлюза из манифеста установки", "Служебная идентичность компонента",
-                "Нет", "Точка входа образа", "Внутренний запуск по манифесту", "Тесты модуля Go"),
+                "Шаг сценария", "Мастер → Установка → развёртывание Deployment или Job → точка входа образа", "Жизненным циклом управляет Kubernetes. Оператор проверяет доступность служб в Администрировании", "Тесты модуля Go, test_portable_availability.py"),
 }
 
 
@@ -369,9 +369,12 @@ PROFILES.update({
     "проверка маршрута": internal("Проверить модель, маршрут, TLS и соответствие заявки перед публикацией",
         "Служба публикации каталога", "provider_catalog_rollout и provider_catalog_online → проверка входных данных и доказательств",
         "test_model_provider_tls_proof.py, test_provider_catalog_rollout.py"),
-    "изоляция провайдера": missing("Изменить профиль изоляции AppArmor поставщика с контролем остановки",
-        "Права на целевые нагрузки и подтверждённое обслуживание", "provider_sandbox_transition.py",
-        "план, проверка отсутствия активных исполнителей, подтверждение, продолжение и сверка", "test_provider_sandbox_fence_native.py"),
+    "изоляция провайдера": ("Включить, отключить или согласовать профиль изоляции AppArmor поставщика",
+        "Оператор с правами на целевые объекты, проверку БД и подтверждённым окном обслуживания",
+        "Мастер → Вход и сеть → Изоляция поставщика → Подготовить план, Применить, Сверить состояние, Продолжить",
+        "provider_sandbox_profile.py → provider_sandbox_transition.py → проверка блокировок и готовности контроллера",
+        "Настольный. Подготовка кандидата из исходного манифеста, проверка сервера, отдельное подтверждение и продолжение по журналу",
+        "test_portable_sandbox.py, test_provider_sandbox_transition.py, test_provider_sandbox_fence_native.py"),
     "проба провайдера": internal("Проверить набор Pod перед разрешением платной пробы", "Доступ на чтение нагрузки",
         "Подготовка пробы → provider_probe_rollout.py", "test_provider_probe_rollout.py"),
     "начало восстановления доверия": missing("Подготовить восстановление БД полномочий до выбранной точки во времени",
@@ -578,6 +581,9 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_sandbox.py": {
+        "изоляция провайдера": ("enable", "disable", "reconcile", "plan", "apply", "readback", "resume"),
+    },
     "tools/install/portable_diagnostics.py": {
         "параметры стенда": ("recovery", "bounded-qa", "prove"),
         "ремонт метаданных": ("plan", "apply", "status"),
@@ -1220,7 +1226,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_diagnostics.py",
+DESKTOP_ACTIONS = {"tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
@@ -1312,6 +1318,8 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
+        if path.endswith("/portable_sandbox.py"):
+            names.add("MODES")
         if path.endswith("/portable_backup_catalog.py"):
             names.add("CLEANUP_ACTIONS")
         if path.endswith("/portable_release_acquisition.py"):
@@ -1387,7 +1395,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.5.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.6.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1416,7 +1424,8 @@ def report():
         "[восстановление и смена ключей черновиков](secret-drafts-1068.md) и "
         "[создание ключей подписи SSH Compose](../../tools/ssh-compose/README.md). В «Диагностике k3d» доступны "
         "[проверка места и процессов](staging-capacity-preflight-1931.md) и отдельная "
-        "[очистка записей вытесненных Pod](evicted-pod-metadata-recovery-2033.md).",
+        "[очистка записей вытесненных Pod](evicted-pod-metadata-recovery-2033.md). "
+        "Для [изменения профиля AppArmor](runner-policy-release.md) откройте «Изоляция поставщика».",
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "

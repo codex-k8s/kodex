@@ -313,45 +313,50 @@ def main():
             import portable_deployment_profile
             portable_deployment_profile.show(root)
 
-    profile_editor = ttk.Button(access, text="Профиль развёртывания…", command=open_profile)
-    profile_editor.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
-    controls.append(profile_editor)
+    network_tools = ttk.Frame(access)
+    network_tools.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="ew", pady=6)
+    profile_editor = ttk.Button(network_tools, text="Профиль развёртывания…", command=open_profile)
 
     def open_kubernetes():
         if not busy:
             import portable_kubernetes
             portable_kubernetes.MaterialPanel(root)
 
-    kubernetes = ttk.Button(access, text="Файлы Kubernetes…", command=open_kubernetes)
-    kubernetes.grid(row=profile_editor.grid_info()["row"], column=1, sticky="w", pady=6)
-    controls.append(kubernetes)
+    kubernetes = ttk.Button(network_tools, text="Файлы Kubernetes…", command=open_kubernetes)
 
     def open_tunnel():
         if not busy:
             import portable_kubernetes_tunnel
             portable_kubernetes_tunnel.TunnelPanel(root)
 
-    tunnel = ttk.Button(access, text="Туннель Kubernetes…", command=open_tunnel)
-    tunnel.grid(row=profile_editor.grid_info()["row"], column=1, sticky="e", pady=6)
-    controls.append(tunnel)
+    tunnel = ttk.Button(network_tools, text="Туннель Kubernetes…", command=open_tunnel)
 
     def open_keys():
         if not busy:
             import portable_keys
             portable_keys.KeyPanel(root, values["context"].get(), values["kubeconfig"].get())
 
-    keys = ttk.Button(access, text="Ключи установки…", command=open_keys)
-    keys.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
-    controls.append(keys)
+    keys = ttk.Button(network_tools, text="Ключи установки…", command=open_keys)
 
     def open_diagnostics():
         if not busy:
             import portable_diagnostics
             portable_diagnostics.DiagnosticsPanel(root, values["context"].get(), values["kubeconfig"].get())
 
-    diagnostics = ttk.Button(access, text="Диагностика k3d…", command=open_diagnostics)
-    diagnostics.grid(row=keys.grid_info()["row"], column=1, sticky="w", pady=6)
-    controls.append(diagnostics)
+    diagnostics = ttk.Button(network_tools, text="Диагностика k3d…", command=open_diagnostics)
+
+    def open_sandbox():
+        if not busy:
+            import portable_sandbox
+            portable_sandbox.SandboxPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    sandbox = ttk.Button(network_tools, text="Изоляция поставщика…", command=open_sandbox)
+
+    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox)):
+        row, column = divmod(index, 3)
+        network_tools.columnconfigure(column, weight=1)
+        control.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
+        controls.append(control)
 
     publication = tab("Маршруты")
     ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
