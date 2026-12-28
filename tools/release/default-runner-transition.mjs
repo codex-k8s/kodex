@@ -136,6 +136,30 @@ export function verifyContractWindow(bundle, policy, gateway, get, target) {
   return hash;
 }
 
+// Совпадение ссылки на образ не подтверждает UID, остальную спецификацию или завершающий проход Control Plane.
+export function inspectDefaultRunner(saved, deployments, sourcePolicies = [], target) {
+  requireValue(saved.kind === "DEFAULT_RUNNER_TRANSITION" && saved.operations.length === 2 &&
+    deployments.length === 2 && new Set(deployments.map(item => item.metadata.name)).size === 2, "DEFAULT_RUNNER_TARGETS_INVALID");
+  return deployments.map(deployment => {
+    const expected = saved.operations.find(item => item.name === deployment.metadata.name);
+    requireValue(expected && expected.afterReference === saved.nextReference, "DEFAULT_RUNNER_TARGETS_INVALID");
+    const app = application(deployment, target);
+    const reference = app.env?.find(entry => entry.name === expected.key)?.valueFrom?.configMapKeyRef;
+    const source = sourcePolicies.find(item => item.metadata.name === reference?.name);
+    const current = policyEnvironmentValue(app, expected.key, source);
+    const name = expected.name, uid = deployment.metadata.uid, specSHA256 = fingerprint(deployment.spec);
+    const final = !expected.changed ? expected.beforeSpecSHA256 :
+      name === "control-plane" ? expected.stabilizedAfterSpecSHA256 : expected.afterSpecSHA256;
+    let status = "DRIFT";
+    if (uid === expected.uid) {
+      if (specSHA256 === final && current === expected.afterReference) status = "NEW";
+      else if (expected.changed && specSHA256 === expected.beforeSpecSHA256 && current === expected.beforeReference &&
+        (!reference || expected.sourcePolicySHA256 === fingerprint(source.data))) status = "OLD";
+    }
+    return { name, uid, specSHA256, status };
+  });
+}
+
 function main(args) {
   const command=args.shift(),options={};requireValue(["plan","apply","inspect"].includes(command),"INVALID_COMMAND");
   while(args.length){const key=args.shift();requireValue(/^--[a-z-]+$/.test(key??"")&&args.length&&!Object.hasOwn(options,key),"INVALID_ARGUMENTS");options[key]=args.shift();}
@@ -209,8 +233,8 @@ function main(args) {
   }
   if(command==="inspect"){
     requireValue(!options["--confirm"]&&Object.keys(options).length===4+extra,"INSPECT_ARGUMENTS_INVALID");
-    const states=deployments().map((deployment)=>{const expected=saved.operations.find((item)=>item.name===deployment.metadata.name),app=application(deployment,portableTarget), source=sourcePolicies().find(item=>item.metadata.name===app.env?.find(entry=>entry.name===expected.key)?.valueFrom?.configMapKeyRef?.name),current=policyEnvironmentValue(app,expected.key,source);return{name:expected.name,status:current===expected.afterReference?"NEW":current===expected.beforeReference?"OLD":"DRIFT"};});
-    writeFileSync(options["--evidence"],`${JSON.stringify({at:new Date().toISOString(),status:"INSPECTED",states})}\n`,{flag:"wx",mode:0o600});process.stdout.write(`${JSON.stringify({status:"INSPECTED",states})}\n`);return;
+    const states = inspectDefaultRunner(saved, deployments(), sourcePolicies(), portableTarget);
+    writeFileSync(options["--evidence"],`${JSON.stringify({at:new Date().toISOString(),status:"INSPECTED",id:saved.id,states})}\n`,{flag:"wx",mode:0o600});process.stdout.write(`${JSON.stringify({status:"INSPECTED",id:saved.id,states})}\n`);return;
   }
   requireValue(Object.keys(options).length===5+extra,"APPLY_ARGUMENTS_INVALID");const current=planDefaultRunner(deployments(),saved.nextReference,saved.id,activePolicy,portableTarget,sourcePolicies(),runtimeSandboxAligned);requireValue(fingerprint(current.operations)===fingerprint(saved.operations),"PLAN_PRECONDITION_CHANGED");
   const fd=openSync(options["--evidence"],"wx",0o600),journal=(value)=>{writeSync(fd,`${JSON.stringify({at:new Date().toISOString(),id:saved.id,...value})}\n`);fsyncSync(fd);};

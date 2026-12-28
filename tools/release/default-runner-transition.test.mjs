@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { planDefaultRunner as createDefaultRunnerPlan, requirePublishedNodeReadback, requireRuntimeBinding, verifyContractWindow } from "./default-runner-transition.mjs";
+import { inspectDefaultRunner, planDefaultRunner as createDefaultRunnerPlan, requirePublishedNodeReadback, requireRuntimeBinding, verifyContractWindow } from "./default-runner-transition.mjs";
 import { contractAnnotation, policyDigest } from "./runner-policy-model.mjs";
 import { fingerprint } from "./scoped-release.mjs";
 function publicPolicy(host="pull.kodex.works",digest=`sha256:${"b".repeat(64)}`){return{apiVersion:"v1",kind:"ConfigMap",metadata:{name:"policy-next",namespace:"kodex-system",labels:{"app.kubernetes.io/part-of":"kodex","kodex.dev/owner-intent":"true"}},immutable:true,data:{pullRegistryHost:host,promotedPullRepository:`${host}/kodex/roles`,pullCredentialGeneration:"1",trustedRoleBaseDigest:digest,nodeReadbackImage:`${host}/kodex/agent-runner@${digest}`}};}
@@ -238,4 +238,20 @@ fs.writeFileSync(process.env.CALLED,'read');process.stdout.write(JSON.stringify(
   }
   const result=run(["--kubeconfig",config]);assert.equal(result.status,1);assert.match(result.stderr,/ACTIVE_RUNNER_POLICY_REQUIRED/);assert.equal(existsSync(called),true);
  } finally {rmSync(directory,{recursive:true,force:true});}
+});
+
+test("сверка перехода проверяет UID, полную спецификацию и стабилизацию Control Plane", () => {
+  const values = [deployment("control-plane"), deployment("runtime-controller")];
+  const plan = planDefaultRunner(values, nextRef, "33333333-3333-4333-8333-333333333333");
+  const states = () => inspectDefaultRunner(plan, values).map(item => item.status);
+  assert.deepEqual(states(), ["OLD", "OLD"]);
+  const [runtime, control] = plan.operations;
+  values[0].spec = structuredClone(control.patch.at(-1).value);
+  values[1].spec = structuredClone(runtime.patch.at(-1).value);
+  assert.deepEqual(states(), ["DRIFT", "NEW"]);
+  values[0].spec = structuredClone(control.stabilizedAfter);
+  assert.deepEqual(states(), ["NEW", "NEW"]);
+  values[0].metadata.uid = "44444444-4444-4444-8444-444444444444";
+  values[1].spec.template.spec.containers[1].name = "replaced";
+  assert.deepEqual(states(), ["DRIFT", "DRIFT"]);
 });

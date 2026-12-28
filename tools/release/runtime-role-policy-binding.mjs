@@ -51,6 +51,16 @@ export function sameRuntimeRoleBindingPlan(saved, current, context) {
   requireValue(fingerprint({ ...current, id: saved.id, context }) === fingerprint(saved), "PLAN_PRECONDITION_CHANGED");
 }
 
+// Сверка после потери ответа использует опубликованную политику и живую закрытую привязку без нового patch.
+export function inspectRuntimeRoleBinding(saved, current, context) {
+  requireValue(saved.kind === "RUNTIME_ROLE_POLICY_BINDING" && saved.context === context && saved.changed === true &&
+    saved.policyName === current.policyName && saved.runner === current.runner && saved.uid === current.uid &&
+    saved.afterSHA256 === current.afterSHA256, "PLAN_PRECONDITION_CHANGED");
+  if (current.changed) sameRuntimeRoleBindingPlan(saved, current, context);
+  return { status: "INSPECTED", id: saved.id, state: current.changed ? "OLD" : "NEW", uid: current.uid,
+    specSHA256: current.beforeSHA256 };
+}
+
 export function runtimeRoleRunner(command, options, runtimeController, saved) {
   if (command === "apply") {
     requireValue(saved && typeof saved.runner === "string" && !options["--runner-reference"], "APPLY_ARGUMENTS_INVALID");
@@ -67,7 +77,7 @@ function privateJSON(path) {
 
 function main(args) {
   const command = args.shift(), options = {};
-  requireValue(["plan", "apply"].includes(command), "INVALID_COMMAND");
+  requireValue(["plan", "apply", "inspect"].includes(command), "INVALID_COMMAND");
   while (args.length) {
     const key = args.shift();
     if (key === "--k3s-sudo") { options[key] = true; continue; }
@@ -90,6 +100,15 @@ function main(args) {
       Object.keys(options).every((key) => ["--context", "--output", "--runner-reference", "--k3s-sudo"].includes(key)), "PLAN_ARGUMENTS_INVALID");
     writeFileSync(options["--output"], `${JSON.stringify({ ...current, context })}\n`, { flag: "wx", mode: 0o600 });
     process.stdout.write(`${JSON.stringify({ status: "PLANNED", id: current.id, policyName: current.policyName })}\n`);
+    return;
+  }
+  if (command === "inspect") {
+    requireValue(options["--plan"] && Object.keys(options).every(key =>
+      ["--context", "--plan", "--k3s-sudo"].includes(key)), "INSPECT_ARGUMENTS_INVALID");
+    const saved = privateJSON(options["--plan"]);
+    const current = planRuntimeRoleBindingForRunner(controller, saved.runner, get("configmap", policyName),
+      get("validatingadmissionpolicybinding", "runtime-role-pod-exact-secret-projection"));
+    process.stdout.write(JSON.stringify(inspectRuntimeRoleBinding(saved, current, context)) + "\n");
     return;
   }
   requireValue(options["--plan"] && options["--evidence"] && options["--confirm"] === "APPLY-STAGING-RUNTIME-BINDING" &&
