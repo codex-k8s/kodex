@@ -169,7 +169,8 @@ class RouteShellTest(TeleportFixture):
         for tool in ("openssl", "curl", "yq"):
             self.tool(tool, "exit 0")
         self.tool("helm", '''case "$*" in
-  *" list "*) echo "$RELEASE"; exit "${HELM_EXIT:-0}" ;;
+  "version --short") echo "${HELM_VERSION:-v4.2.4+g1234567}"; exit "${VERSION_EXIT:-0}" ;;
+  "--namespace teleport list --filter ^teleport$ -o json") echo "$RELEASE"; exit "${HELM_EXIT:-0}" ;;
   *) echo forbidden-helm >>"$SEEN"; exit 80 ;;
 esac''')
         self.tool("kubectl", '''case "$*" in
@@ -215,6 +216,21 @@ esac''')
         self.assertFalse(self.log.exists())
         self.assertEqual(self.call("apply", "--reviewed-route-sha256", receipt).returncode, 91)
         self.assertEqual(self.log.read_text(), "challenge\n")
+
+    def test_only_helm_four_supports_the_unfiltered_status_inventory(self):
+        for case in (dict(HELM_VERSION="v3.18.6"), dict(HELM_VERSION="unknown"),
+                     dict(VERSION_EXIT="1"), dict(HELM_VERSION="v40.0.0")):
+            for mode in ("inventory", "preflight", "apply", "readback"):
+                with self.subTest(case=case, mode=mode):
+                    result = self.call(mode, direct=True, **case)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"Helm 4", result.stderr)
+                    self.assertFalse(self.log.exists())
+        for state in ("deployed", "pending-install", "failed", "uninstalled"):
+            release = json.dumps([{"name": "teleport", "status": state}])
+            with self.subTest(state=state):
+                self.assertNotEqual(self.call("apply", direct=True, RELEASE=release).returncode, 0)
+                self.assertFalse(self.log.exists())
 
     def test_direct_command_preserves_helm_and_foreign_objects_before_challenge(self):
         for case in (dict(RELEASE='[{"name":"teleport"}]'), dict(HELM_EXIT="1"),

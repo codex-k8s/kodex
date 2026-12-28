@@ -76,6 +76,11 @@ for command_name in curl helm jq kubectl openssl python3 yq; do
   command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"
 done
 
+# В Helm 4 список без фильтров состояния охватывает все статусы. Helm 3
+# при том же вызове может скрыть незавершённый или удалённый выпуск.
+helm_version=$(helm version --short) || fail 'Helm 4 version check failed'
+[[ "$helm_version" =~ ^v4\.[0-9]+\.[0-9]+(\+[A-Za-z0-9.-]+)?$ ]] || fail 'Helm 4 is required'
+
 script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 repository_root=$(cd -- "$script_directory/../.." && pwd -P)
 check_public_host() {
@@ -134,7 +139,7 @@ route_inventory() {
       [[ " $managers " != *' retiring '* && " $managers " != *' helm '* ]] ||
         fail 'retiring or Helm-owned route object requires separate review'
       if [[ "$object" == namespace/teleport ]]; then
-        helm --namespace "$namespace" list --all --filter '^teleport$' -o json |
+        helm --namespace "$namespace" list --filter '^teleport$' -o json |
           jq -e '. == []' >/dev/null || fail 'existing Helm release requires separate review'
         kubectl -n "$namespace" get deployment,statefulset,service,ingress -l app.kubernetes.io/instance=teleport -o json |
           jq -e '.items == []' >/dev/null || fail 'legacy Teleport objects require separate review'
