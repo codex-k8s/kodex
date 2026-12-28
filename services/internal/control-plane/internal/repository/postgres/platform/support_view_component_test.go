@@ -113,6 +113,11 @@ func TestSupportViewsComponent(t *testing.T) {
 	if replay := start(owner, "owner", aliceRef, reason, nil); replay != view {
 		t.Fatal("replay changed admission")
 	}
+	staleReplay := owner
+	staleReplay.CredentialAuthenticatedAt = time.Now().Add(-6 * time.Minute)
+	if replay := start(staleReplay, "owner", aliceRef, reason, nil); replay != view {
+		t.Fatal("late replay changed the active window")
+	}
 	start(owner, "owner", aliceRef, "changed", errs.ErrIdempotencyReuse)
 	start(owner, "nested", aliceRef, reason, errs.ErrConflict)
 	check(owner, "ACTIVE", false)
@@ -183,6 +188,15 @@ func TestSupportViewsComponent(t *testing.T) {
 		t.Fatalf("access after stop: %v", err)
 	}
 
+	start(owner, "repeat", aliceRef, reason, errs.ErrFreshAuthenticationRequired)
+	denied := owner
+	denied.CorrelationRef = "support-denied-new-subject"
+	start(denied, "switch", bobRef, reason, errs.ErrFreshAuthenticationRequired)
+	check(owner, "IDLE", true)
+	future := owner
+	future.CredentialAuthenticatedAt = time.Now().Add(20 * time.Second)
+	start(future, "future", bobRef, reason, errs.ErrFreshAuthenticationRequired)
+	owner.CredentialAuthenticatedAt = time.Now()
 	next := start(owner, "switch", bobRef, reason, nil)
 	if _, err := service.StopSupportView(ctx, owner, stop, view.Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("stale stop: %v", err)
@@ -229,6 +243,14 @@ func TestSupportViewsComponent(t *testing.T) {
 	}
 	check(second, "EXPIRED", true)
 	audit := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
+	var rejected int
+	err = audit.QueryRow(ctx, `SELECT count(*) FROM control_plane.support_view_events e
+ JOIN control_plane.audit_events a ON a.ref=e.audit_ref
+ WHERE a.correlation_ref='support-denied-new-subject' AND e.view_ref IS NULL
+ AND a.resource_ref='support_view' AND e.subject_id=$1::uuid AND e.actor_id=$2::uuid AND e.event_kind='DENIED'`, bob.ActorID, owner.ActorID).Scan(&rejected)
+	if err != nil || rejected != 1 {
+		t.Fatalf("new subject denial: %d %v", rejected, err)
+	}
 	var linked int
 	err = audit.QueryRow(ctx, `SELECT count(DISTINCT e.event_kind) FROM control_plane.support_view_events e
  JOIN control_plane.support_views v ON e.view_ref=v.ref AND e.actor_id=v.actor_id AND e.subject_id=v.subject_id
@@ -270,6 +292,11 @@ func supportOIDCLogout(t *testing.T) {
 	}
 	execute := newComponentCommandExecutor(t, ctx, service, "support-session-")
 	execute(command.AddPlatformMembership, owner, "member", nil, command.PlatformMembershipInput{UserRef: subjects[0].Ref, Role: "MEMBER", Active: true})
+	wrongAuth := owner
+	wrongAuth.CredentialAuthenticatedAt = time.Now().Add(-1 * time.Second)
+	if _, err := service.StartSupportView(ctx, wrongAuth, value.Mutation{IdempotencyKey: "support-oidc-session"}, subjects[0].Ref, "Synthetic reason"); !errors.Is(err, errs.ErrFreshAuthenticationRequired) {
+		t.Fatalf("mismatched interactive session: %v", err)
+	}
 	view, err := service.StartSupportView(ctx, owner, value.Mutation{IdempotencyKey: "support-oidc-session"}, subjects[0].Ref, "Synthetic reason")
 	if err != nil {
 		t.Fatal(err)

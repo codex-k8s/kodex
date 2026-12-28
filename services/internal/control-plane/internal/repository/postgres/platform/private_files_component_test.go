@@ -148,4 +148,33 @@ func TestPrivateFilesComponent(t *testing.T) {
 	if _, err := service.GetArtifact(ctx, bob, files[3].Ref); err != nil {
 		t.Fatalf("shared workflow attachment: %v", err)
 	}
+
+	t.Run("room loses only download", func(t *testing.T) {
+		member, ref := previewAuthorityActor(t, ctx, repository, service, owner, "room-readonly", []string{"project.view", "artifact.view"}, target)
+		grant := previewAuthorityGrant(t, ctx, service, owner, "room-download", ref, []string{"artifact.download"}, target)
+		room, err := service.CreateChatRoom(ctx, owner, value.Mutation{IdempotencyKey: "room-download-create"}, project, "Files", []string{ref}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := upload(owner, "gallery", "gallery-file", "", "")
+		input := finalizedAttachmentSetRef(t, ctx, service, owner, project, "RUN_INPUT", "gallery-input", file.Ref)
+		version := int64(room.Version)
+		if _, err := service.SendChatRoomMessage(ctx, owner, value.Mutation{IdempotencyKey: "room-download-message", ExpectedVersion: &version}, room.Ref, "Photo", "", nil, input); err != nil {
+			t.Fatal(err)
+		}
+		check := func(download bool) {
+			t.Helper()
+			artifact, err := service.GetArtifact(ctx, member, file.Ref)
+			if err != nil || contains(artifact.NextActions, "DOWNLOAD") != download {
+				t.Fatalf("metadata or download: %v", err)
+			}
+			history, err := service.ReadChatRoom(ctx, member, room.Ref, "")
+			if err != nil || len(history.Items) != 1 || contains(history.Items[0].Artifacts, file.Ref) != download {
+				t.Fatalf("room download=%v: %v", download, err)
+			}
+		}
+		check(true)
+		execute(command.RevokeAccessBinding, owner, "room-revoke-download", &grant.Version, command.AccessBindingInput{BindingRef: grant.Ref})
+		check(false)
+	})
 }

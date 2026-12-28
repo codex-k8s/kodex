@@ -83,6 +83,12 @@ func projectArtifactResults(ctx context.Context, runner queryRunner, current sco
 // projectArtifactReferences сверяет каждый файл с правами действующего пользователя в одном снимке.
 // При ошибке вызывающий код отбрасывает всю выдачу, включая частично отфильтрованные списки.
 func projectArtifactReferences(ctx context.Context, runner queryRunner, current scope, references []*[]string, singles []*string, artifacts []**entity.Artifact) error {
+	return filterArtifactReferences(ctx, runner, current, references, singles, artifacts, false)
+}
+
+// filterArtifactReferences can restrict projected references to files whose bytes are currently available.
+// filterArtifactReferences позволяет оставлять только ссылки на файлы с действующим доступом к содержимому.
+func filterArtifactReferences(ctx context.Context, runner queryRunner, current scope, references []*[]string, singles []*string, artifacts []**entity.Artifact, requireDownload bool) error {
 	refs := make([]string, 0)
 	for _, values := range references {
 		refs = append(refs, (*values)...)
@@ -119,7 +125,7 @@ func projectArtifactReferences(ctx context.Context, runner queryRunner, current 
 		rows, err := runner.Query(ctx, queryArtifactEffectiveReferences, pgx.StrictNamedArgs{
 			"organization_id": current.organizationID, "actor_id": current.actorID, "authority_project": current.authorityProjectID,
 			"artifact_refs":   refs[start:min(start+256, len(refs))],
-			"include_actions": len(artifacts) != 0,
+			"include_actions": requireDownload || len(artifacts) != 0,
 		})
 		if err != nil {
 			return errs.ErrUnavailable
@@ -133,7 +139,9 @@ func projectArtifactReferences(ctx context.Context, runner queryRunner, current 
 				return errs.ErrUnavailable
 			}
 			item.actions = permittedArtifactActions(scan, lifecycle, func(permission string) bool { return contains(permissions, permission) })
-			visible[ref] = item
+			if !requireDownload || contains(item.actions, "DOWNLOAD") {
+				visible[ref] = item
+			}
 		}
 		err = rows.Err()
 		rows.Close()

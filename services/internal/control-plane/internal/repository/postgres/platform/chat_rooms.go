@@ -246,7 +246,7 @@ func roomHistory(ctx context.Context, tx pgx.Tx, current scope, rec roomRecord, 
 		}
 	}
 	if len(references) > 0 {
-		if err := projectArtifactReferences(ctx, tx, current, references, nil, nil); err != nil {
+		if err := filterArtifactReferences(ctx, tx, current, references, nil, nil, true); err != nil {
 			return entity.ChatRoomHistory{}, err
 		}
 	}

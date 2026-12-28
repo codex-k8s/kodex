@@ -1,5 +1,5 @@
 -- name: support__target :one
-SELECT s.id::text, s.display_name
+SELECT s.id::text, s.display_name, statement_timestamp()
 FROM control_plane.subjects s
 WHERE s.organization_id=$1::uuid AND s.ref=$2 AND s.id<>$3::uuid AND s.active AND s.kind='USER'
   AND EXISTS (SELECT 1 FROM control_plane.memberships m

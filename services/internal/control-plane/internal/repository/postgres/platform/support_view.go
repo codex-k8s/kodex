@@ -49,6 +49,8 @@ type supportSession struct {
 	actor                                         scope
 	digest, operation, subjectID, request, reason string
 	view                                          entity.SupportView
+	endedAt, boundAuth                            *time.Time
+	startTarget                                   *string
 }
 
 // record writes the operator and subject together with a closed event type, never a request or credential.
@@ -69,7 +71,14 @@ func (s *supportSession) record(ctx context.Context, tx pgx.Tx, kind string) err
 	if !ok {
 		return errs.ErrUnavailable
 	}
-	_, err = tx.Exec(ctx, supportAudit, ref, s.actor.organizationID, s.actor.actorID, "support.view."+strings.ToLower(kind), s.view.Ref, kind, message, s.actor.correlationRef, s.subjectID, s.operation)
+	viewRef, subjectID, target := s.view.Ref, s.subjectID, ""
+	if kind == "DENIED" && s.startTarget != nil {
+		viewRef, subjectID = "", ""
+		if candidate := *s.startTarget; len(candidate) <= 96 && utf8.ValidString(candidate) && !strings.ContainsRune(candidate, 0) {
+			target = candidate
+		}
+	}
+	_, err = tx.Exec(ctx, supportAudit, ref, s.actor.organizationID, s.actor.actorID, "support.view."+strings.ToLower(kind), viewRef, kind, message, s.actor.correlationRef, subjectID, s.operation, target)
 	if err != nil {
 		return errs.ErrUnavailable
 	}
@@ -141,7 +150,7 @@ func (s *supportSession) latest(ctx context.Context, tx pgx.Tx) error {
 	var expiry time.Time
 	var expired bool
 	v := &s.view
-	err := tx.QueryRow(ctx, supportLatest, s.actor.organizationID, s.actor.actorID, s.digest).Scan(&v.Ref, &s.subjectID, &v.SubjectRef, &v.SubjectName, &v.State, &expiry, &expired, &s.request, &s.reason)
+	err := tx.QueryRow(ctx, supportLatest, s.actor.organizationID, s.actor.actorID, s.digest).Scan(&v.Ref, &s.subjectID, &v.SubjectRef, &v.SubjectName, &v.State, &expiry, &expired, &s.request, &s.reason, &s.endedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		v.State = "IDLE"
 		return nil
@@ -188,6 +197,7 @@ func (r *Repository) loadSupport(ctx context.Context, tx pgx.Tx, p value.Princip
 		if readErr != nil && !errors.Is(readErr, pgx.ErrNoRows) {
 			return nil, errs.ErrUnavailable
 		}
+		s.boundAuth = &binding.AuthenticatedAt
 		if !active || binding.State != "ACTIVE" || binding.Issuer != r.standardOIDCPolicy.Issuer || value.SessionDigest(binding.SessionID) != s.digest || !binding.AbsoluteExpiry.After(time.Now()) {
 			return nil, errs.ErrSupportViewChanged
 		}
@@ -200,7 +210,7 @@ func (r *Repository) loadSupport(ctx context.Context, tx pgx.Tx, p value.Princip
 		return s, nil
 	}
 	var id string
-	err = tx.QueryRow(ctx, supportTarget, a.organizationID, v.SubjectRef, a.actorID).Scan(&id, &v.SubjectName)
+	err = tx.QueryRow(ctx, supportTarget, a.organizationID, v.SubjectRef, a.actorID).Scan(&id, &v.SubjectName, nil)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, errs.ErrUnavailable
 	}
@@ -234,12 +244,10 @@ func (r *Repository) GetSupportView(ctx context.Context, p value.Principal) (ent
 // StartSupportView требует свежий интерактивный вход и не продлевает срок при повторе команды.
 func (r *Repository) StartSupportView(ctx context.Context, p value.Principal, m value.Mutation, subject, reason string) (entity.SupportView, error) {
 	return r.manageSupport(ctx, p, func(s *supportSession, tx pgx.Tx) error {
+		s.startTarget = &subject
 		reason = strings.TrimSpace(reason)
 		if !s.view.CanStart {
 			return errs.ErrForbidden
-		}
-		if !p.InteractiveAuthenticationIsFresh(time.Now().UTC(), 5*time.Minute) {
-			return errs.ErrFreshAuthenticationRequired
 		}
 		if !validSupportKey(m) || reason == "" || strings.ContainsAny(reason, "\x00\r\n") || !utf8.ValidString(reason) || utf8.RuneCountInString(reason) > 500 || subject == "" || len(subject) > 96 {
 			return errs.ErrInvalid
@@ -258,14 +266,28 @@ func (r *Repository) StartSupportView(ctx context.Context, p value.Principal, m 
 		if s.view.State == "ACTIVE" {
 			return errs.ErrConflict
 		}
+		// Только новая команда расходует подтверждение. До следующего входа
+		// та же сессия сохраняет право повторить команду и прочитать результат.
+		auth := p.CredentialAuthenticatedAt
+		if !p.InteractiveAuthenticationIsFresh(time.Now().UTC(), 5*time.Minute) ||
+			(s.boundAuth != nil && !auth.Equal(*s.boundAuth)) ||
+			(s.view.Ref != "" && (s.endedAt == nil || !auth.After(*s.endedAt))) {
+			return errs.ErrFreshAuthenticationRequired
+		}
 		a := s.actor
 		var id, name string
-		err := tx.QueryRow(ctx, supportTarget, a.organizationID, subject, a.actorID).Scan(&id, &name)
+		var checkedAt time.Time
+		err := tx.QueryRow(ctx, supportTarget, a.organizationID, subject, a.actorID).Scan(&id, &name, &checkedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.ErrForbidden
 		}
 		if err != nil {
 			return errs.ErrUnavailable
+		}
+		// Допуск расхождения часов у обычных запросов здесь мог бы позволить
+		// использовать одну будущую метку входа после быстрого выхода.
+		if auth.After(checkedAt) || !p.InteractiveAuthenticationIsFresh(checkedAt, 5*time.Minute) {
+			return errs.ErrFreshAuthenticationRequired
 		}
 		ref, err := newRef("sv")
 		if err != nil {
@@ -299,6 +321,7 @@ func (r *Repository) StopSupportView(ctx context.Context, p value.Principal, m v
 			return errs.ErrInvalid
 		}
 		if s.view.Ref != ref {
+			s.view.Ref, s.subjectID = "", ""
 			return errs.ErrNotFound
 		}
 		if s.view.State != "ACTIVE" {

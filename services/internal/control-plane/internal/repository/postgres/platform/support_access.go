@@ -83,6 +83,9 @@ func (r *Repository) supportAccess(ctx context.Context, p value.Principal, allow
 		return p, s.finish(ctx, tx, nil)
 	}
 	if s.view.State != "ACTIVE" || (!bootstrap && expected != s.view.Ref) {
+		if expected != s.view.Ref {
+			s.view.Ref, s.subjectID = "", ""
+		}
 		return value.Principal{}, s.finish(ctx, tx, errs.ErrSupportViewChanged)
 	}
 	if !allowed || s.actor.actorID != operator.ActorID ||
