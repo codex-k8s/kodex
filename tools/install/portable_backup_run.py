@@ -11,6 +11,7 @@ import tempfile
 
 import portable_backup_catalog as catalog
 import portable_restore_targets as targets
+import portable_restore_authority as authority
 import portable_wizard as wizard
 from portable_operation import Scope, digest, INVALID, OperationPanel, Pending, Review, perform, prior, receipt, workspace
 
@@ -34,8 +35,7 @@ class Plan(Review):
 
 
 def call(executable, command, env):
-    wizard.require(command in (*STEPS, *PREVIEWS.values(), "inspect-backup", "preflight-restore",
-                               "fingerprint-targets", "inspect-restore-drill"), INVALID)
+    wizard.require(command in (*PREVIEWS, *PREVIEWS.values()), INVALID)
     result = subprocess.run([str(executable), command], env=env, cwd=executable.parent,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             timeout=21720 if command in STEPS else 180, check=False, umask=0o077)
@@ -54,7 +54,7 @@ def environment(step, fields, home):
     prefix, revision = fields["prefix"], fields["revision"]
     wizard.require(0 < len(prefix) <= 256 and re.fullmatch(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*", prefix)
                    and ".." not in prefix and "." not in prefix.split("/") and targets.DIGEST.fullmatch(revision)
-                   and revision != "sha256:" + "0"*64 and (step != RESTORE or name == "staging"), INVALID)
+                   and revision != "sha256:" + "0"*64 and step in PREVIEWS, INVALID)
     file = "credentials.json" if step == BACKUP else "repository.json"
     identity = targets.protected_path(fields["file"], file, INVALID)
     env = dict(PATH=os.environ.get("PATH", os.defpath), HOME=home, AWS_EC2_METADATA_DISABLED="true",
@@ -96,52 +96,18 @@ def retention_plan(step, fields, folder, executable, source, env):
     return Plan(step, details, (folder, source, digest, days, keep), tuple(rows))
 
 
-def restore_plan(fields, folder, executable, source, env):
-    backup, restore, approval = (fields["targets_" + key + "_id"] for key in ("backup", "restore", "approval"))
-    wizard.require(targets.BACKUP.fullmatch(backup) and targets.NAME.fullmatch(restore)
-                   and targets.NAME.fullmatch(approval), INVALID)
-    inputs = (targets.protected_path(fields["targets_file"], "targets.json", INVALID),
-              targets.protected_path(fields["targets_approval"], "approval.json", INVALID))
-    env.update(BACKUP_CONTROLLER_RESTORE_TARGETS_FILE=str(inputs[0][0]),
-               BACKUP_CONTROLLER_RESTORE_APPROVAL_FILE=str(inputs[1][0]), BACKUP_CONTROLLER_BACKUP_ID=backup,
-               BACKUP_CONTROLLER_RESTORE_ID=restore, BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID=approval)
-    digest = catalog.digest(call(executable, "fingerprint-targets", env)["targetSetSha256"])
-    wizard.require(fields["target"] == digest, INVALID)
-    env["BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256"] = digest
-    pins = (backup, restore, approval)
-    expires = targets.compare_approval(inputs[1][0], pins, digest)
-    checked = targets.Review("staging", digest, pins, expires, inputs)
-    targets.unchanged(checked)
-    snapshot = catalog.snapshot(source, backup, call(executable, "inspect-backup", env))
-    wizard.require(call(executable, "preflight-restore", env) == {"state": "EMPTY_TARGETS_READY"}, INVALID)
-    targets.unchanged(checked)
-    details = (f"Стенд · {source.prefix}\nКопия · {backup}\nПроба · {restore}\nДопуск · {approval} до {expires}\n"
-               f"Пустые цели · {digest}\nБудут созданы базы данных и объекты пробы.")
-    return Plan(RESTORE, details, (folder, source, checked, snapshot), (snapshot.summary(),))
-
-
 def apply(plan, executable, env, group):
     folder, source = plan.binding[:2]
     source_id = source.identity
     wizard.require(source_id == targets.metadata(source_id[0], 0o400), INVALID)
-    if plan.action == RESTORE:
-        checked, snapshot = plan.binding[2:]
-        targets.unchanged(checked)
-        wizard.require(call(executable, RESTORE, dict(env, BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256=snapshot.pin))
-                       is None, INVALID)
-        data = call(executable, "inspect-restore-drill", env)
-        wizard.require(catalog.snapshot(source, snapshot.backup_id, data["backup"]) == snapshot, INVALID)
-        outcome = catalog.drill(data, snapshot, (*checked.pins[1:], checked.digest))
-        backup = snapshot.backup_id
-    else:
-        response = call(executable, plan.action, env)
-        partial = plan.action == BACKUP and response.get("status") == PARTIAL
-        catalog.exact(response, "digest", "backupId", *(("status",) if partial else ()))
-        backup = response["backupId"]
-        wizard.require(response["digest"] == plan.binding[2] and
-                       (targets.BACKUP.fullmatch(backup) if plan.action == BACKUP else backup == ""), INVALID)
-        outcome = (Pending(PARTIAL_NOTICE) if partial else
-                   ("Копия проверена. " if backup else "") + "Правила хранения проверены. Состав каталога подтверждён.")
+    response = call(executable, plan.action, env)
+    partial = plan.action == BACKUP and response.get("status") == PARTIAL
+    catalog.exact(response, "digest", "backupId", *(("status",) if partial else ()))
+    backup = response["backupId"]
+    wizard.require(response["digest"] == plan.binding[2] and
+                   (targets.BACKUP.fullmatch(backup) if plan.action == BACKUP else backup == ""), INVALID)
+    outcome = (Pending(PARTIAL_NOTICE) if partial else
+               ("Копия проверена. " if backup else "") + "Правила хранения проверены. Состав каталога подтверждён.")
     record = prior(folder, group)
     wizard.write_json(folder / f"{group}-{record['attempt']}.result.json", {"backupId": backup})
     wizard.sync_directory(folder)
@@ -153,10 +119,11 @@ def apply(plan, executable, env, group):
 def execute(action, fields, approved=None):
     step = next(key for key, title in STEPS.items() if title == fields["step"])
     folder = workspace(fields["directory"])
+    if step == RESTORE:
+        return authority.execute(action, fields, approved, folder)
     source, _ = environment(step, fields, "")
     key = digest([source.environment, source.prefix, str(source.identity[0])])
-    pins = (["targets_backup_id", "targets_restore_id", "targets_approval_id", "target"] if step == RESTORE
-            else ["days", "keep"])
+    pins = ["days", "keep"]
     group = Scope("s3-" + step, key, digest([source.revision, *(fields[name] for name in pins)]))
     if action == "receipt":
         text = receipt(folder, group, STEPS)
@@ -178,8 +145,7 @@ def execute(action, fields, approved=None):
         source, env = environment(step, fields, home)
         executable = Path(home) / "backup-controller"
         targets.build_controller(executable)
-        plan = (restore_plan(fields, folder, executable, source, env) if step == RESTORE else
-                retention_plan(step, fields, folder, executable, source, env))
+        plan = retention_plan(step, fields, folder, executable, source, env)
         wizard.require(source.identity == targets.metadata(source.identity[0], 0o400), INVALID)
         if action == "review":
             return plan
@@ -197,16 +163,17 @@ class BackupPanel(OperationPanel):
         self.field("prefix", "Префикс копий", initial="kodex")
         self.file_label = self.page.grid_size()[1]
         self.field("file", "Файл доступа", path=True, readonly=True)
-        start = self.page.grid_size()[1]
         self.field("days", "Минимум дней", initial="30")
         self.field("keep", "Сохранить копий", initial="14")
-        for key, label in (("file", "targets.json"), ("approval", "approval.json"), ("backup_id", "ID копии"),
-                           ("restore_id", "ID пробы"), ("approval_id", "ID допуска")):
-            name = "targets_" + key
-            self.field(name, label, initial=fields.get(name, ""), path=label.endswith(".json"), readonly=label.endswith(".json"))
-        self.field("target", "SHA-256 целей", initial=fields.get("target", ""))
-        self.rows = {widget: widget.grid_info()["row"] >= start + 2 for widget in self.page.winfo_children()
-                     if widget.grid_info()["row"] >= start}
+        start = self.page.grid_size()[1]
+        self.field("context", "Контекст", options=[authority.drill.CONTEXT])
+        self.field("kubeconfig", "Kubeconfig оператора", path=True, readonly=True)
+        for key, label in (("targets_backup_id", "ID копии"), ("targets_restore_id", "ID пробы"),
+                           ("targets_approval_id", "ID допуска"), ("target", "SHA-256 целей"),
+                           ("manifest", "SHA-256 версии манифеста")):
+            self.field(key, label, initial=fields.get(key, ""))
+        self.rows = {widget: widget.grid_info()["row"] >= start for widget in self.page.winfo_children()
+                     if widget.grid_info()["row"] >= self.file_label}
         self.preview = ScrolledText(self.page, height=5, width=70, wrap="word", state="disabled")
         self.preview.grid(row=self.page.grid_size()[1], column=0, columnspan=3, sticky="ew")
         self.bind(ACTIONS, execute, INTRO)
@@ -218,8 +185,10 @@ class BackupPanel(OperationPanel):
                 widget.grid()
             else:
                 widget.grid_remove()
-        self.page.grid_slaves(row=self.file_label, column=0)[0].configure(
-            text="credentials.json" if self.values["step"].get() == STEPS[BACKUP] else "repository.json")
+        self.info = authority.HELP if restore else INTRO
+        if not restore:
+            self.page.grid_slaves(row=self.file_label, column=0)[0].configure(
+                text="credentials.json" if self.values["step"].get() == STEPS[BACKUP] else "repository.json")
         super().invalidate()
 
     def refresh(self):

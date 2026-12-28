@@ -204,7 +204,9 @@ func runOnce(ctx context.Context, controller *runner.Runner, config Config, comm
 			return err
 		}
 		if command == "restore-drill-reviewed" {
-			if config.Environment != "staging" || approval.ApprovalID != config.ExpectedApprovalID || approval.RestoreID != config.RestoreID ||
+			expires, parseErr := time.Parse(time.RFC3339Nano, config.ExpectedApprovalExpiry)
+			if parseErr != nil || !approval.ExpiresAt.Equal(expires) ||
+				config.Environment != "staging" || approval.ApprovalID != config.ExpectedApprovalID || approval.RestoreID != config.RestoreID ||
 				approval.BackupID != config.BackupID || approval.TargetSetSHA256 != config.ExpectedTargetSHA256 {
 				return errors.New("reviewed restore approval binding changed")
 			}

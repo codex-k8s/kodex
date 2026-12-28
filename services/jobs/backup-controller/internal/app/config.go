@@ -36,6 +36,7 @@ type Config struct {
 	RestoreID                 string        `env:"BACKUP_CONTROLLER_RESTORE_ID"`
 	ReviewedRetentionSHA256   string        `env:"BACKUP_CONTROLLER_REVIEWED_RETENTION_SHA256"`
 	ReviewedManifestSHA256    string        `env:"BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256"`
+	ExpectedApprovalExpiry    string        `env:"BACKUP_CONTROLLER_EXPECTED_APPROVAL_EXPIRY"`
 	ExpectedApprovalID        string        `env:"BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID"`
 	ExpectedTargetSHA256      string        `env:"BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256"`
 	BackupInterval            time.Duration `env:"BACKUP_CONTROLLER_BACKUP_INTERVAL"`
@@ -110,6 +111,13 @@ func (config Config) validate(command string) error {
 		}
 	} else if config.ReviewedRetentionSHA256 != "" {
 		return errors.New("unexpected reviewed retention digest")
+	}
+	if command == "restore-drill-reviewed" {
+		if _, err := time.Parse(time.RFC3339Nano, config.ExpectedApprovalExpiry); err != nil || config.Environment != "staging" {
+			return errors.New("reviewed restore requires staging and exact approval expiry")
+		}
+	} else if config.ExpectedApprovalExpiry != "" {
+		return errors.New("unexpected restore approval expiry")
 	}
 	if command == "verify-reviewed" || command == "restore-drill-reviewed" {
 		if !regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(config.ReviewedManifestSHA256) {

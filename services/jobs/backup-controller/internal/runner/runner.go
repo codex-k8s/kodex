@@ -410,12 +410,35 @@ func (runner *Runner) RestoreReviewed(ctx context.Context, approval configspec.R
 	return runner.restoreDrill(ctx, approval, targets, expected)
 }
 
-// restoreDrill checks the optional manifest pin under lock before accepting prior success or writing intent.
-// RU: restoreDrill сверяет заданную версию под блокировкой до признания прежнего успеха и записи намерения.
-func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets, expected string) (resultErr error) {
+// admitRestoreIntent checks the full isolated target set for reviewed jobs, then rechecks
+// the deadline so a successful but slow preflight cannot authorize a late write.
+// RU: admitRestoreIntent проверяет все цели задания мастера и повторно сверяет срок,
+// чтобы затянувшаяся проверка не разрешила запись после истечения допуска.
+func (runner *Runner) admitRestoreIntent(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets,
+	reviewed bool, check func(context.Context, configspec.RestoreTargets) error) error {
 	if err := configspec.RequireFreshRestoreApproval(approval, runner.now()); err != nil {
 		return err
 	}
+	if reviewed {
+		if err := check(ctx, targets); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return configspec.RequireFreshRestoreApproval(approval, runner.now())
+}
+
+// restoreDrill checks the optional manifest pin under lock before accepting prior success or writing intent.
+// RU: restoreDrill сверяет заданную версию под блокировкой до признания прежнего успеха и записи намерения.
+func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets, expected string) (resultErr error) {
+	now := runner.now()
+	if err := configspec.RequireFreshRestoreApproval(approval, now); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, approval.ExpiresAt.Sub(now))
+	defer cancel()
 	defer func() {
 		if resultErr == nil {
 			runner.observer.RestoreFinished("success")
@@ -462,6 +485,9 @@ func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.Rest
 	intent := manifest.RestoreIntent{SchemaVersion: manifest.SchemaVersion, Kind: "kodex-restore-intent",
 		RestoreID: approval.RestoreID, ApprovalID: approval.ApprovalID, BackupID: approval.BackupID,
 		RequestSHA256: requestDigest, TargetSetSHA256: targetDigest, CreatedAt: runner.now()}
+	if err := runner.admitRestoreIntent(ctx, approval, targets, expected != "", runner.PreflightRestore); err != nil {
+		return err
+	}
 	if err := runner.repository.EnsureRestoreIntent(ctx, intent); err != nil {
 		return err
 	}
@@ -502,6 +528,9 @@ func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.Rest
 		if err := runner.repository.Download(ctx, database.Dump, dumpPath); err != nil {
 			return err
 		}
+		if err := configspec.RequireFreshRestoreApproval(approval, runner.now()); err != nil {
+			return err
+		}
 		readback, err := runner.postgres.Restore(ctx, target, source, dumpPath, database.SchemaVersion)
 		if err != nil {
 			runner.observer.DatabaseCompleted("restore", "error")
@@ -513,6 +542,9 @@ func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.Rest
 		}
 		readbacks = append(readbacks, manifest.RestoreDatabase{Name: readback.Name,
 			SchemaVersion: readback.SchemaVersion, TargetDigest: readback.TargetDigest})
+	}
+	if err := configspec.RequireFreshRestoreApproval(approval, runner.now()); err != nil {
+		return err
 	}
 	objects, err := runner.repository.RestorePlatformObjects(ctx, value, targets.ObjectStore, directory)
 	for range objects {
@@ -527,8 +559,18 @@ func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.Rest
 		RestoreID: approval.RestoreID, ApprovalID: approval.ApprovalID, BackupID: approval.BackupID,
 		RequestSHA256: requestDigest, TargetSetSHA256: targetDigest, CompletedAt: runner.now(),
 		Databases: readbacks, Objects: objects}
+	if err := configspec.RequireFreshRestoreApproval(approval, runner.now()); err != nil {
+		return err
+	}
 	if _, err := runner.repository.PutJSON(ctx, successKey, drill); err != nil {
 		return err
+	}
+	if expected != "" {
+		saved, err := runner.repository.LoadRestoreDrill(ctx, successKey, value)
+		if err != nil || saved.RequestSHA256 != requestDigest || saved.TargetSetSHA256 != targetDigest ||
+			saved.ApprovalID != approval.ApprovalID || saved.RestoreID != approval.RestoreID || !saved.CompletedAt.Equal(drill.CompletedAt) {
+			return errors.New("reviewed restore receipt could not be confirmed")
+		}
 	}
 	runner.observer.SetLastVerifiedRestore(drill.CompletedAt)
 	return nil

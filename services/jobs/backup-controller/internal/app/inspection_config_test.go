@@ -97,12 +97,25 @@ func TestReviewedControllerCommands(t *testing.T) {
 	t.Setenv("BACKUP_CONTROLLER_RESTORE_ID", "qa-restore")
 	t.Setenv("BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID", "qa-approval")
 	t.Setenv("BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256", "sha256:"+strings.Repeat("c", 64))
+	t.Setenv("BACKUP_CONTROLLER_EXPECTED_APPROVAL_EXPIRY", "2030-01-01T00:00:00Z")
 	if _, err := loadConfig("restore-drill-reviewed"); err == nil {
 		t.Fatal("missing restore manifest version accepted")
 	}
 	t.Setenv("BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256", "sha256:"+strings.Repeat("d", 64))
 	if _, err := loadConfig("restore-drill-reviewed"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := loadConfig("restore-drill"); err == nil {
+		t.Fatal("reviewed expiry used for legacy command")
+	}
+	t.Setenv("DEPLOYMENT_ENVIRONMENT", "production")
+	if _, err := loadConfig("restore-drill-reviewed"); err == nil {
+		t.Fatal("reviewed staging job allowed in production")
+	}
+	t.Setenv("DEPLOYMENT_ENVIRONMENT", "staging")
+	t.Setenv("BACKUP_CONTROLLER_EXPECTED_APPROVAL_EXPIRY", "")
+	if _, err := loadConfig("restore-drill-reviewed"); err == nil {
+		t.Fatal("missing approval expiry accepted")
 	}
 }
 

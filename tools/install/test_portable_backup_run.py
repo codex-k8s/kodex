@@ -113,38 +113,14 @@ class BackupRunTest(DesktopFixture):
         self.assertIn("Удаление запрещено", review.details)
         self.assertIn("подтверждён", panel.execute("apply", fields, review))
 
-    def test_restore_requires_independent_pins_and_validates_actual_receipt(self):
+    def test_restore_never_executes_from_local_files(self):
         fields = self.fields_for(panel.RESTORE)
-        for changed in ({"environment":"Рабочая"}, {"targets_approval_id":"foreign"}, {"target":REVISION}):
-            with self.assertRaises(panel.wizard.Rejected):
-                panel.execute("review", dict(fields, **changed))
-        plan = panel.execute("review", fields)
-        self.assertIn("совпала с планом", panel.execute("apply", fields, plan))
-        self.assertEqual([cmd for cmd, _ in self.commands[-5:]], ["fingerprint-targets", "inspect-backup",
-                        "preflight-restore", "restore-drill-reviewed", "inspect-restore-drill"])
-        env = self.commands[-2][1]
-        self.assertEqual(env["BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID"], "approval")
-        self.assertEqual(env["BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256"], TARGET)
-        self.assertEqual(env["BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256"], plan.binding[3].pin)
-        self.assertNotIn("BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256", self.commands[-1][1])
-        self.assertNotIn("hidden-fixture", str(plan.rows))
-
-    def test_missing_permission_or_nonempty_targets_do_not_start_restore(self):
-        fields = self.fields_for(panel.RESTORE)
-        def denied(*args):
-            if args[1] == "preflight-restore":
-                raise PermissionError
-            return self.call(*args)
-
-        def occupied(*args):
-            if args[1] == "preflight-restore":
-                return {"state":"NONEMPTY"}
-            return self.call(*args)
-
-        for effect, expected in ((denied, PermissionError), (occupied, panel.wizard.Rejected)):
-            with patch.object(panel, "call", side_effect=effect), self.assertRaises(expected):
-                panel.execute("review", fields)
-        self.assertNotIn("restore-drill-reviewed", [cmd for cmd, _ in self.commands])
+        fields.update(context="k3d-kodex")
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("review", fields)
+        with self.assertRaises(panel.wizard.Rejected):
+            self.real_call(self.root / "controller", panel.RESTORE, {})
+        self.assertEqual(self.commands, [])
 
     def test_tk_lists_exact_deletions_and_requires_fresh_confirmation(self):
         fields = self.fields_for(panel.BACKUP)
