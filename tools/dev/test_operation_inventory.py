@@ -368,6 +368,14 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_manual_provider_route_covers_all_isolated_steps(self):
+        desk = "tools/install/portable_manual_route.py"
+        executor = "tools/install/provider_catalog_rollout.py"
+        for mode in MODE_PROFILES[executor]["ручной маршрут"]:
+            self.assertEqual(self.entries[desk, mode], self.entries[executor, mode])
+        self.assertEqual(self.entries[desk, "acknowledge"], self.entries[executor, "reconcile"])
+        self.assertEqual(self.entries[desk, "tls"], self.paths["tools/install/model_provider_tls_proof.py"])
+
     def test_paired_release_only_offers_readback(self):
         desk = "tools/install/portable_paired_release.py"
         self.assertEqual({mode for path, mode in self.entries if path == desk}, {"plan", "status", "terminal-status"})

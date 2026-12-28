@@ -178,6 +178,7 @@ test-install-contract:
 	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_steps.py'
 	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_authority.py'
 	@timeout 60s python3 -B -m unittest discover -s tools/install -p 'test_portable_maintenance.py'
+	@timeout 100s python3 -B -m unittest discover -s tools/install -p 'test_portable_manual_route.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_availability.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_maintenance_channel.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_backup.py'

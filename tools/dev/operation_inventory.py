@@ -307,10 +307,12 @@ PROFILES.update({
     "публикация маршрутов": ("Подключить, проверить и остановить обработчик публикации",
         "Оператор установки с пользовательской службой, доступом к кластеру и приватным каталогом", "Мастер → Маршруты → Включить публикацию, Проверить состояние, Остановить публикацию",
         "provider_catalog_service → provider_catalog_rollout serve → provider_catalog_online", "Настольный. Выполняется на узле установки", "test_provider_catalog_online.py"),
-    "ручной маршрут": missing("Подготовить отдельный план и вручную провести или сверить шаги изменения каталога при изоляции",
-        "Оператор с kubeconfig, подтверждённым планом и доказательствами состояния API", "provider_catalog_rollout.py → проверка заявки, проекций и сетевых потребителей",
-        "экспорт доказательства, подтверждение плана, пошаговое применение и сверка неопределённого результата при ручном восстановлении",
-        "test_provider_catalog_rollout.py"),
+    "ручной маршрут": ("Подготовить отдельный план и вручную провести или сверить шаги изменения каталога при изоляции",
+        "Оператор с kubeconfig, подтверждённым планом и доказательствами состояния API",
+        "Мастер → Маршруты → Отдельная публикация маршрута",
+        "provider_catalog_rollout.py → проверка заявки, проекций и сетевых потребителей",
+        "Настольный. Выгрузка заявки и каталога, проверка TLS, план, одобрение, сверка фаз и неизвестного ответа",
+        "test_portable_manual_route.py, test_provider_catalog_rollout.py"),
 })
 
 
@@ -616,6 +618,11 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_manual_route.py": {
+        "ручной маршрут": ("extract", "export-request", "plan", "approve", "apply-next", "readback", "reconcile",
+            "acknowledge", "review", "apply"),
+        "проверка маршрута": ("tls",),
+    },
     "tools/install/portable_maintenance.py": {
         "управление миграцией": ("migration", "review", "apply", "receipt", "plan", "inspect", "stop", "resume",
             "abort", "check", "retry", "handoff", "activate", "start-readers",
@@ -1334,7 +1341,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1431,6 +1438,8 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
+        if path.endswith("/portable_manual_route.py"):
+            names.add("STEPS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
         if path.endswith("/portable_sandbox.py"):
@@ -1510,7 +1519,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.13.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.14.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

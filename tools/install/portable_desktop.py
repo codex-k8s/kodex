@@ -389,6 +389,15 @@ def main():
     controls.append(provider)
     provider.grid(row=3, column=0, columnspan=3, sticky="ew", padx=3, pady=8)
 
+    def open_manual_route():
+        if not busy:
+            import portable_manual_route
+            portable_manual_route.RoutePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    manual_route = ttk.Button(publication, text="Отдельная публикация маршрута…", command=open_manual_route)
+    controls.append(manual_route)
+    manual_route.grid(row=4, column=0, columnspan=3, sticky="ew", padx=3, pady=8)
+
     readiness = tab("Доступность")
     ttk.Label(readiness, text="Проверка поэтапного обновления", font="TkHeadingFont").grid(
         row=0, column=0, columnspan=2, sticky="w", pady=6)
