@@ -95,9 +95,10 @@ def schema_steps(source):
             return tuple(reversed(steps))
         if len(predecessors) != 1 or predecessors[0] >= target:
             return None
-        # Два SQL-файла в одном комплекте требуют одной установки. Исходная
+        # Несколько миграций в одном комплекте требуют одной установки. Исходная
         # промежуточная схема уже обработана проверкой непосредственного предка.
-        target = upgrade.combined_predecessor(target) or predecessors[0]
+        combined = upgrade.combined_predecessor(target)
+        target = combined if combined and source <= combined else predecessors[0]
         if target == source:
             return tuple(reversed(steps))
     return () if source == target else None
@@ -131,6 +132,9 @@ def schema_details(review):
                 upgrade.combined_predecessor(upgrade.CHAT_SHARING_IMAGE_SCHEMA)):
             lines.append(f'Один комплект выполняет обе миграции по порядку · {upgrade.PROBE_IMAGE_SCHEMA} → '
                          f'{upgrade.CHAT_SHARING_IMAGE_SCHEMA}. Сверьте обе схемы при пробном восстановлении.')
+        if upgrade.SUPPORT_VIEWS_SCHEMA in steps and source <= upgrade.CHAT_SHARING_IMAGE_SCHEMA:
+            lines.append('В одном комплекте последовательно обновляются обзор чатов, личные файлы, '
+                         'общие беседы и просмотр от имени участника. Сверьте каждую схему при восстановлении.')
         lines.append('На каждый шаг нужны подписанный комплект, совместимые образы и квитанция.')
         if len(steps) > 1:
             lines.append('Наличие комплектов не проверялось.')
@@ -144,6 +148,9 @@ def schema_details(review):
     if source == upgrade.PROJECT_FILES_IMAGE_SCHEMA and steps and upgrade.CHAT_SHARING_IMAGE_SCHEMA in steps:
         lines += ['', 'Если действует политика RPC 129, нужна отдельная ротация.',
                   policy.PROFILES['CHAT_SHARING_129_130']]
+    if steps and upgrade.SUPPORT_VIEWS_SCHEMA in steps:
+        lines += ['', 'Если действует политика RPC 130, нужна отдельная ротация.',
+                  policy.PROFILES['CHAT_ROOMS_130_131']]
     lines += ['', 'Установка и политика RPC не проверялись. Сверьте их отдельно.']
     return '\n'.join(lines)
 
