@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
@@ -31,6 +32,7 @@ func TestChatRoomsComponent(t *testing.T) {
 	execute := newComponentCommandExecutor(t, ctx, service, "room-test-")
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Project room", Language: "en"}).Project
 	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "test-room-agent", "Analyst")
+	execute(command.ChangeAgentCapability, owner, "room-artifacts", &agent.Version, command.AgentBindingInput{AgentRef: agent.Ref, BindingRef: runtimecontract.ArtifactCapability, Enabled: true})
 	second := createLifecycleAgent(t, ctx, service, owner, project.Ref, "test-room-second", "Buyer")
 	perms := []string{"project.view", "agent.view", "agent.launch", "run.view", "workflow.view", "artifact.upload", "artifact.view", "artifact.download", "artifact.bind"}
 	target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
@@ -158,10 +160,18 @@ func TestChatRoomsComponent(t *testing.T) {
 		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
 		Message: &entity.RunMessage{Ref: "msg_room_public", Phase: "FINAL", Revision: 1, Text: publicAnswer},
 	})
-	completeClaimedExecution(t, ctx, service, worker, lease, "room-complete", false)
+	completeClaimedExecution(t, ctx, service, worker, lease, "room-complete", true)
 	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
 	if err != nil || len(history.Items) != 4 || history.Items[0].Text != publicAnswer {
 		t.Fatalf("agent answer: %d %v", len(history.Items), err)
+	}
+	sent, err := service.ReadChatRoom(ctx, owner, room.Ref, "")
+	if err != nil || len(sent.Items) != 4 || len(sent.Items[0].Artifacts) != 1 {
+		t.Fatalf("missing published result: %v", err)
+	}
+	output, err := service.GetArtifact(ctx, owner, sent.Items[0].Artifacts[0])
+	if err != nil || output.FileName != "customer-response.txt" {
+		t.Fatalf("unexpected published result: %v", err)
 	}
 	original := history.Items[0].Ref
 	if _, err := send("combined", original); err != nil {

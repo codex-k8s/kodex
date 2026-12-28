@@ -18,7 +18,17 @@ FROM windowed w
 JOIN control_plane.chat_room_messages m ON m.ref=w.ref AND m.room_ref=@room AND m.organization_id=@tenant AND NOT w.is_agent
 JOIN control_plane.subjects s ON s.id=m.author_id AND s.organization_id=@tenant
 UNION ALL
-SELECT w.ref, a.ref, a.name, w.is_agent, COALESCE(answer.body,''), w.created_at, d.message_ref, '{}'::text[], '{}'::text[], r.state::text
+SELECT w.ref, a.ref, a.name, w.is_agent, COALESCE(answer.body,''), w.created_at, d.message_ref, '{}'::text[],
+       -- Файлы завершённого ответа проходят ту же проверку прав, что и вложения людей.
+       -- Служебные файлы зарезервированы только в корне выдачи исполнителя.
+       ARRAY(SELECT output.ref FROM control_plane.artifacts output
+             LEFT JOIN control_plane.vfs_result_files folder ON folder.artifact_id=output.id
+             WHERE output.organization_id=r.organization_id AND output.project_id=r.project_id
+               AND output.run_id=r.id AND output.node_id=answer.node_id AND output.source='AGENT_RESULT'
+               AND output.lifecycle_state='ACTIVE' AND output.scan_state IN ('CLEAN','NOT_SCANNED')
+               AND (folder.artifact_id IS NOT NULL OR (output.file_name,output.media_type) NOT IN (
+                   ('result.md','text/markdown'),('workspace-write-result.json','application/json')))
+             ORDER BY folder.folder_path, output.file_name, output.ref LIMIT 500), r.state::text
 FROM windowed w
 JOIN control_plane.chat_room_dispatches d ON d.ref=w.ref AND d.room_ref=@room AND d.organization_id=@tenant AND w.is_agent
 JOIN control_plane.runs r ON r.id=d.run_id AND r.organization_id=d.organization_id AND r.root_run_id=r.id
@@ -28,7 +38,7 @@ JOIN control_plane.sessions run_session ON run_session.id=r.session_id AND run_s
 LEFT JOIN LATERAL (
     -- При смене аренды исполнитель может выпустить ещё один FINAL с другим ref.
     -- Публикуем только последний ответ успешно завершённого хода.
-    SELECT event.safe_delta #>> '{Message,Text}' AS body
+    SELECT event.safe_delta #>> '{Message,Text}' AS body, node.id AS node_id
     FROM control_plane.session_turns initial
     JOIN control_plane.run_nodes node ON node.organization_id=r.organization_id AND node.run_id=r.id
       AND node.turn_id=initial.id AND node.type='AGENT_EXECUTION' AND node.state='SUCCEEDED'
