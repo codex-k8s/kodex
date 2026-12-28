@@ -324,6 +324,12 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertIn(("dev.sh", "full-e2e"), self.entries)
         self.assertIn(("tools/dev/deploy-local.sh", "runtime-rbac"), self.entries)
 
+    def test_graphical_metadata_changes_separate_from_diagnostics(self):
+        for profile, modes in (("параметры стенда", ("recovery", "bounded-qa", "prove")),
+                               ("ремонт метаданных", ("plan", "apply", "status"))):
+            for mode in modes:
+                self.assertEqual(self.entries["tools/install/portable_diagnostics.py", mode], profile)
+
     def test_graphical_key_actions_share_operator_profiles(self):
         for profile, modes in (("ключ SSH", ("keygen", "verify")), ("смена ключей", ("prepare", "rotate")),
                                ("возврат ключей", ("state", "export", "restore", "preserve"))):

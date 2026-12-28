@@ -466,8 +466,12 @@ PROFILES.update({
     "состояние служб": release("Сверить фактические версии компонентов, состояние Pod, лидера и продолжения исполнения",
         "component-serving-readback, runtime-pod-observe, runtime-leader-handoff и runtime-continuation-content-readback",
         "выбор целевой ревизии, показ активных экземпляров, сверка передачи лидерства и доказательств", "runtime-pod-observe.test.mjs, runtime-leader-handoff.test.mjs"),
-    "ремонт метаданных": release("Восстановить метаданные вытесненного Pod", "evicted-pod-metadata-recovery.py",
-        "выбор объекта, план с UID, подтверждение и повторная проверка", "Отказ при смене UID"),
+    "ремонт метаданных": ("Удалить записи о вытесненных Pod Control Plane после проверки отсутствия процессов",
+        "Оператор k3d-kodex с доступом к Docker, чтением состояния установки и правом удалить указанные Pod",
+        "Мастер → Вход и сеть → Диагностика k3d → Очистка записей Control Plane",
+        "evicted-pod-metadata-recovery.py → plan, apply, status",
+        "Настольный. Только профиль web-only с тремя работающими репликами, сохранённой целью и проверкой UID и версий",
+        "test_portable_diagnostics.py, test-evicted-pod-metadata-recovery"),
     "смена сеансов": release("Подготовить хранилище сеансов, политику cookies и окно смены билетов WebSocket",
         "proxy-session-store, proxy-session-cookies и websocket-transition",
         "выбор окна и цели, резервирование, подтверждение смены и сверка действующих подключений", "proxy-session-store.test.mjs, websocket-transition.test.mjs"),
@@ -541,9 +545,12 @@ PROFILES.update({
     "данные очереди": missing("Сменить ревизию исходников контроллера с сохранением существующей очереди",
         "Оператор стенда с доступом к целевому контроллеру и закреплённым исходникам", "queued-runtime-source-update.mjs",
         "план, проверка сохранности очереди, подтверждение остановки и сверка обслуживаемой ревизии", "queued-runtime-source-update.test.mjs"),
-    "параметры стенда": missing("Проверить запас места и состояние вытесненных Pod на стенде",
-        "Оператор k3d с доступом на чтение метаданных узла", "staging-capacity-preflight.py, prove-k3d-evicted-pods.py",
-        "выбор профиля и показ измерений, порогов и причины отказа", "Проверка отклонения при превышении порога"),
+    "параметры стенда": ("Проверить запас места и состояние вытесненных Pod на стенде",
+        "Оператор k3d-kodex с чтением метаданных узлов и kubelet. Для проверки процессов нужен локальный Docker",
+        "Мастер → Вход и сеть → Диагностика k3d → Свободное место или Процессы вытесненных Pod",
+        "staging-capacity-preflight.py, prove-k3d-evicted-pods.py. deploy-local.sh отдельно вызывает validate-terminal-jobs для проверки завершённых заданий",
+        "Настольный. Отдельные пороги восстановления и ограниченной проверки, доказательство остановки процессов без удаления",
+        "test_portable_diagnostics.py, test-staging-capacity-preflight"),
     "проекция каталога": internal("Собрать закреплённую поисковую проекцию моделей без изменения настроек провайдера",
         "Сборщик с проверяемыми входными файлами и дайджестами", "Обновление данных сборки → model-provider-catalog-refresh.py",
         "test_model_provider_catalog_refresh.py"),
@@ -571,6 +578,10 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_diagnostics.py": {
+        "параметры стенда": ("recovery", "bounded-qa", "prove"),
+        "ремонт метаданных": ("plan", "apply", "status"),
+    },
     "tools/install/portable_keys.py": {
         "возврат ключей": ("state", "preserve", "export", "restore"),
         "смена ключей": ("prepare", "rotate"), "ключ SSH": ("keygen", "verify"),
@@ -1209,7 +1220,8 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
+DESKTOP_ACTIONS = {"tools/install/portable_diagnostics.py",
+                   "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
                    "tools/install/portable_backup_catalog.py", "tools/install/portable_restore_targets.py",
@@ -1375,7 +1387,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.4.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.5.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1402,7 +1414,9 @@ def report():
         "Для [перенаправления портов](kubernetes-gateway-stream-consumer-2145.md) откройте «Туннель Kubernetes» в том же разделе. "
         "Содержимое файлов не передаётся веб-интерфейсу. В «Ключах установки» доступны "
         "[восстановление и смена ключей черновиков](secret-drafts-1068.md) и "
-        "[создание ключей подписи SSH Compose](../../tools/ssh-compose/README.md).",
+        "[создание ключей подписи SSH Compose](../../tools/ssh-compose/README.md). В «Диагностике k3d» доступны "
+        "[проверка места и процессов](staging-capacity-preflight-1931.md) и отдельная "
+        "[очистка записей вытесненных Pod](evicted-pod-metadata-recovery-2033.md).",
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "

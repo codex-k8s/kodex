@@ -344,6 +344,15 @@ def main():
     keys.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
     controls.append(keys)
 
+    def open_diagnostics():
+        if not busy:
+            import portable_diagnostics
+            portable_diagnostics.DiagnosticsPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    diagnostics = ttk.Button(access, text="Диагностика k3d…", command=open_diagnostics)
+    diagnostics.grid(row=keys.grid_info()["row"], column=1, sticky="w", pady=6)
+    controls.append(diagnostics)
+
     publication = tab("Маршруты")
     ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
         row=0,column=0,columnspan=3,sticky="w",pady=6)
