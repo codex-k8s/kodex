@@ -365,9 +365,12 @@ PROFILES.update({
         "test_portable_keys.py"),
     "служба SSH": internal("Ограничить выполнение запросов на управляемом узле", "Назначенная идентичность удалённого узла",
         "Запрос по SSH или запуск службы → закреплённая команда помощника на узле", "Проверка отказа для неподдерживаемой команды"),
-    "первичный провайдер": missing("Проверить конфигурацию модели и импортировать либо восстановить подключение при установке",
-        "Оператор с закрытым входным файлом и правами загрузки в целевую установку", "install.sh → model-provider.py и provider-bootstrap.py",
-        "выбор исходной конфигурации до входа в веб, проверка назначения, подтверждение импорта и сверка метаданных", "test_model_provider.py"),
+    "первичный провайдер": ("Проверить каталог моделей и импортировать либо восстановить подключение при установке",
+        "Оператор с закрытым файлом и доступом к целевым объектам Kubernetes и базе Control Plane",
+        "Мастер → Маршруты → Начальная настройка провайдера → Каталог и файл подключения, Первый запуск и восстановление",
+        "model-provider.py и provider-bootstrap.py. Сборка вызывает render, deploy-platform.sh вызывает check-installation",
+        "Настольный. До входа в веб и для восстановления. Для действующей установки штатные заявки ведёт Control Center",
+        "test_portable_provider.py, test_model_provider.py, provider-bootstrap-test.py"),
     "проверка маршрута": internal("Проверить модель, маршрут, TLS и соответствие заявки перед публикацией",
         "Служба публикации каталога", "provider_catalog_rollout и provider_catalog_online → проверка входных данных и доказательств",
         "test_model_provider_tls_proof.py, test_provider_catalog_rollout.py"),
@@ -583,6 +586,10 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_provider.py": {
+        "первичный провайдер": ("validate", "preset-zai-coding-plan", "prepare-registration", "prepare-auth",
+                                "verify-metadata", "seed", "recover", "import"),
+    },
     "tools/install/portable_release_discovery.py": {
         "поиск выпуска": ("discover", "poll", "record", "status"),
     },
@@ -1231,7 +1238,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1401,7 +1408,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.7.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.8.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1431,7 +1438,8 @@ def report():
         "[создание ключей подписи SSH Compose](../../tools/ssh-compose/README.md). В «Диагностике k3d» доступны "
         "[проверка места и процессов](staging-capacity-preflight-1931.md) и отдельная "
         "[очистка записей вытесненных Pod](evicted-pod-metadata-recovery-2033.md). "
-        "Для [изменения профиля AppArmor](runner-policy-release.md) откройте «Изоляция поставщика».",
+        "Для [изменения профиля AppArmor](runner-policy-release.md) откройте «Изоляция поставщика». "
+        "Для [первого подключения провайдера и восстановления](provider-bootstrap-1150.md) выберите «Маршруты» → «Начальная настройка провайдера».",
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "

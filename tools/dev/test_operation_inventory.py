@@ -329,6 +329,13 @@ class RepositoryInventoryTest(unittest.TestCase):
             self.assertEqual(self.entries["tools/install/portable_release_discovery.py", mode], self.entries[UPDATE, mode])
         self.assertIn("ReleaseTagPicker", PROFILES[self.entries[UPDATE, "select"]][3])
 
+    def test_provider_setup_and_recovery_share_cli_profiles(self):
+        for tool, actions in (("model-provider", ("validate", "preset-zai-coding-plan", "prepare-registration", "prepare-auth")),
+                              ("provider-bootstrap", ("verify-metadata", "seed", "recover", "import"))):
+            for mode in actions:
+                self.assertEqual(self.entries["tools/install/portable_provider.py", mode],
+                                 self.entries[f"tools/install/{tool}.py", mode])
+
     def test_graphical_provider_modes_have_one_guarded_executor(self):
         for mode in ("enable", "disable", "reconcile", "plan", "apply", "readback", "resume"):
             self.assertEqual(self.entries["tools/install/portable_sandbox.py", mode], "изоляция провайдера")

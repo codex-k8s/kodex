@@ -372,6 +372,15 @@ def main():
         controls.append(button)
         button.grid(row=2,column=index,padx=3,pady=8,sticky="ew")
 
+    def open_provider():
+        if not busy:
+            import portable_provider
+            portable_provider.ProviderPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    provider = ttk.Button(publication, text="Начальная настройка провайдера…", command=open_provider)
+    controls.append(provider)
+    provider.grid(row=3, column=0, columnspan=3, sticky="ew", padx=3, pady=8)
+
     readiness = tab("Доступность")
     ttk.Label(readiness, text="Проверка поэтапного обновления", font="TkHeadingFont").grid(
         row=0, column=0, columnspan=2, sticky="w", pady=6)
