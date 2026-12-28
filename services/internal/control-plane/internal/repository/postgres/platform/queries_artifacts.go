@@ -27,8 +27,10 @@ var (
 	// queryArtifactsUploadartifactInsertIdempotencyReceiptsOrganizationIdOperationIntentDigest сохраняет точный дайджест замысла загрузки и ответ в квитанции идемпотентности на 24 часа по организации, автору, операции и ключу.
 	//go:embed sql/artifacts_uploadartifact_insert_idempotency_receipts_organization_id_operation_intent_digest.sql
 	queryArtifactsUploadartifactInsertIdempotencyReceiptsOrganizationIdOperationIntentDigest string
-	// queryArtifactsDownloadartifactSelectArtifactForGrant locks the head of an ACTIVE artifact revision under organization, optional project and both view/download catalog permissions; this selection does not require CLEAN scan state.
-	// queryArtifactsDownloadartifactSelectArtifactForGrant блокирует голову ACTIVE-ревизии артефакта в области организации, необязательного проекта и обоих разрешений каталога view/download; эта выборка не требует CLEAN состояния сканирования.
+	// queryArtifactsDownloadartifactSelectArtifactForGrant checks view and download access to the
+	// active revision. Only initial admission locks its head. The caller verifies the scan state.
+	// queryArtifactsDownloadartifactSelectArtifactForGrant проверяет просмотр и скачивание активной
+	// ревизии. Блокирует голову только при первом допуске. Сканирование проверяет вызывающий.
 	//go:embed sql/artifacts_downloadartifact_select_artifact_for_grant.sql
 	queryArtifactsDownloadartifactSelectArtifactForGrant string
 	// queryArtifactsDownloadartifactInsertDownloadGrant creates a one-minute download grant pinned to exact artifact revision, version, subject, purpose and project scope.

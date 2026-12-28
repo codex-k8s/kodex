@@ -155,6 +155,9 @@ type ArtifactDownload struct {
 	Artifact entity.Artifact
 	Reader   io.ReadCloser
 	GrantRef string
+	// CheckAccess revalidates the pinned browser download without consuming another grant.
+	// CheckAccess сверяет допуск к закреплённому файлу браузера без погашения нового разрешения.
+	CheckAccess func(context.Context) error
 }
 
 // DeliveryArtifactTransfer carries an open immutable revision and a fresh authorization check for completion.

@@ -303,8 +303,18 @@ func TestArtifactPreviewParallelComponent(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		// Check both boundaries of a one-frame preview without granting or opening it again.
+		// Проверяем обе границы предпросмотра из одной части без нового допуска и открытия.
+		if download.CheckAccess == nil || download.CheckAccess(readCtx) != nil {
+			_ = download.Reader.Close()
+			return errs.ErrForbidden
+		}
 		body, readErr := io.ReadAll(io.LimitReader(download.Reader, int64(len(bodies[index])+1)))
+		checkErr := download.CheckAccess(readCtx)
 		closeErr := download.Reader.Close()
+		if checkErr != nil {
+			return checkErr
+		}
 		if readErr != nil || closeErr != nil {
 			return errs.ErrUnavailable
 		}

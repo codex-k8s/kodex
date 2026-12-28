@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	controlplanev1 "github.com/codex-k8s/kodex/libs/go/controlplaneapi/gen/controlplane/v1"
 	repository "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
@@ -491,7 +492,26 @@ func (server *Server) downloadArtifact(request *controlplanev1.DownloadArtifactR
 	if err != nil {
 		return artifactDownloadTransportError(err)
 	}
+	return sendArtifactDownload(ctx, download, send, time.Now)
+}
+
+// sendArtifactDownload rechecks the exact file before metadata, after a potentially blocking
+// read before the first and last bytes, and at most one second or four MiB between checks.
+// The transport separately verifies service and support authority on every frame.
+// sendArtifactDownload перепроверяет точный файл перед метаданными, после потенциально долгого
+// чтения перед первыми и последними байтами и через секунду либо четыре МиБ между проверками.
+// Транспорт отдельно проверяет полномочия сервиса и режим просмотра для каждого кадра.
+func sendArtifactDownload(ctx context.Context, download repository.ArtifactDownload, send func(*controlplanev1.DownloadArtifactResponse) error, now func() time.Time) error {
+	if download.Reader == nil {
+		return status.Error(codes.Internal, "artifact reader missing")
+	}
 	defer download.Reader.Close()
+	if download.CheckAccess == nil {
+		return status.Error(codes.PermissionDenied, "artifact admission missing")
+	}
+	if err := download.CheckAccess(ctx); err != nil {
+		return artifactDownloadTransportError(err)
+	}
 	if err := send(&controlplanev1.DownloadArtifactResponse{
 		FileName:  download.Artifact.FileName,
 		MediaType: download.Artifact.MediaType,
@@ -500,19 +520,32 @@ func (server *Server) downloadArtifact(request *controlplanev1.DownloadArtifactR
 		return err
 	}
 	chunk := make([]byte, 64<<10)
+	remaining := download.Artifact.SizeBytes
+	var checked time.Time
+	since := 0
 	for {
 		count, readErr := download.Reader.Read(chunk)
+		if count < 0 || count > len(chunk) || int64(count) > remaining ||
+			readErr == io.EOF && int64(count) != remaining || readErr != nil && readErr != io.EOF {
+			return status.Error(codes.Internal, "artifact stream failed")
+		}
 		if count > 0 {
+			remaining -= int64(count)
+			current := now()
+			if since == 0 || remaining == 0 || since+count > 4<<20 || current.Sub(checked) >= time.Second {
+				if err := download.CheckAccess(ctx); err != nil {
+					return artifactDownloadTransportError(err)
+				}
+				checked, since = current, 0
+			}
 			response := &controlplanev1.DownloadArtifactResponse{Data: append([]byte(nil), chunk[:count]...)}
 			if err := send(response); err != nil {
 				return err
 			}
+			since += count
 		}
 		if readErr == io.EOF {
 			return nil
-		}
-		if readErr != nil {
-			return status.Error(codes.Internal, "artifact stream failed")
 		}
 	}
 }

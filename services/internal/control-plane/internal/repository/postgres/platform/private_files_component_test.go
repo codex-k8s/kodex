@@ -400,8 +400,40 @@ func TestPrivateFilesComponent(t *testing.T) {
 			}
 		}
 		check(true)
+		// Revoke download alone after the first byte of each authorized stream.
+		// Отзываем только скачивание после первого байта каждого разрешённого потока.
+		var streams []platformrepo.ArtifactDownload
+		for _, purpose := range []string{"DOWNLOAD", "PREVIEW"} {
+			for _, pinned := range []bool{false, true} {
+				var body platformrepo.ArtifactDownload
+				if pinned {
+					body, err = service.DownloadArtifactRevision(ctx, member, file.Ref, file.CurrentRevisionRef, purpose)
+				} else {
+					body, err = service.DownloadArtifact(ctx, member, file.Ref, purpose)
+				}
+				if err != nil || body.Reader == nil {
+					t.Fatalf("open %s (pinned=%t): %v", purpose, pinned, err)
+				}
+				defer body.Reader.Close()
+				if body.CheckAccess == nil || body.CheckAccess(ctx) != nil {
+					t.Fatal("download metadata denied before revocation")
+				}
+				if _, err := io.ReadFull(body.Reader, make([]byte, 1)); err != nil || body.CheckAccess(ctx) != nil {
+					t.Fatalf("first download byte denied before revocation: %v", err)
+				}
+				streams = append(streams, body)
+			}
+		}
 		execute(command.RevokeAccessBinding, owner, "room-revoke-download", &grant.Version, command.AccessBindingInput{BindingRef: grant.Ref})
 		check(false)
+		for _, body := range streams {
+			if _, err := io.ReadFull(body.Reader, make([]byte, 3)); err != nil {
+				t.Fatalf("synthetic storage reader failed: %v", err)
+			}
+			if err := body.CheckAccess(ctx); !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("in-flight download survived loss of file permission: %v", err)
+			}
+		}
 	})
 }
 

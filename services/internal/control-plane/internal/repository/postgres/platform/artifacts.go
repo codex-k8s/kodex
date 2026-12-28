@@ -1013,6 +1013,8 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		"artifact_ref":      ref,
 		"revision_ref":      revisionRef,
 		"revision_number":   page.FileRevision,
+		"lock_head":         true,
+		"require_preview":   false,
 		"authority_project": scope.authorityProjectID,
 		"subject_id":        scope.actorID,
 	}).Scan(&artifactID, &projectID, &artifactVersion, &scanState, &revisionID, &selectedRevisionRef)
@@ -1175,7 +1177,32 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}
 	keepBody = true
-	return platformrepo.ArtifactDownload{Artifact: item, Reader: body, GrantRef: grantRef}, nil
+	download := platformrepo.ArtifactDownload{Artifact: item, Reader: body, GrantRef: grantRef}
+	if toolPage == nil {
+		// Pin the revision chosen on entry, even if the request initially named only the head.
+		// Закрепляем выбранную при входе ревизию, даже если исходный запрос указывал только голову.
+		args := pgx.StrictNamedArgs{
+			"organization_id": scope.organizationID, "authority_project": scope.authorityProjectID,
+			"subject_id": scope.actorID, "artifact_ref": ref, "revision_ref": selectedRevisionRef,
+			"revision_number": int64(0), "lock_head": false, "require_preview": purpose == "PREVIEW",
+		}
+		download.CheckAccess = func(checkCtx context.Context) error {
+			var currentArtifact, currentProject, currentRevision, scan string
+			err := repository.pool.QueryRow(checkCtx, queryArtifactsDownloadartifactSelectArtifactForGrant, args).
+				Scan(&currentArtifact, &currentProject, nil, &scan, &currentRevision, nil)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.ErrNotFound
+			}
+			if err != nil {
+				return errs.ErrUnavailable
+			}
+			if currentArtifact != artifactID || currentProject != projectID || currentRevision != revisionID || !artifactpolicy.ContentAdmitted(scan) {
+				return errs.ErrForbidden
+			}
+			return nil
+		}
+	}
+	return download, nil
 }
 
 // changeArtifactBinding requires a typed artifact/agent payload and expected version, reads the

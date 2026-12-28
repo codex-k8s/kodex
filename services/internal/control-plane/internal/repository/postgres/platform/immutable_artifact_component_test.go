@@ -146,7 +146,10 @@ func TestImmutableArtifactRevisionComponent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download before advance: %v", err)
 	}
-	oldDownload.Reader.Close()
+	defer oldDownload.Reader.Close()
+	if oldDownload.CheckAccess == nil || oldDownload.CheckAccess(ctx) != nil {
+		t.Fatal("missing initial browser admission")
+	}
 	if err := repository.ConfigureSkillScanner(componentSkillScanner{}); err != nil {
 		t.Fatal(err)
 	}
@@ -232,8 +235,20 @@ func TestImmutableArtifactRevisionComponent(t *testing.T) {
 	if _, err := tx.Exec(ctx, immutableAdvance, old.Ref, nextID); err != nil {
 		t.Fatal(err)
 	}
+	// A browser check reads committed state without waiting for the writer's head lock.
+	// Браузер сверяет зафиксированное состояние, не ожидая блокировки головы у писателя.
+	checkCtx, stopCheck := context.WithTimeout(ctx, 2*time.Second)
+	checkErr := oldDownload.CheckAccess(checkCtx)
+	stopCheck()
+	if checkErr != nil {
+		t.Fatalf("download read blocked by a pending head update: %v", checkErr)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
+	}
+	oldBytes, readErr := io.ReadAll(oldDownload.Reader)
+	if readErr != nil || oldDownload.CheckAccess(ctx) != nil || string(oldBytes) != oldBody {
+		t.Fatal("head advance replaced or rejected the pinned browser revision")
 	}
 	var snapshotAfter, catalogAfter, entriesAfter string
 	if err := pool.QueryRow(ctx, immutableFrozenReadback, stringMap(lease, "leaseRef")).Scan(&snapshotAfter, &catalogAfter, &entriesAfter); err != nil {
@@ -345,6 +360,9 @@ func TestImmutableArtifactRevisionComponent(t *testing.T) {
 		t.Fatalf("delete: %v", err)
 	}
 	_ = deleted
+	if err := oldDownload.CheckAccess(ctx); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("deleted historical revision still admitted: %v", err)
+	}
 	current, err = service.GetArtifact(ctx, owner, old.Ref)
 	if err != nil {
 		t.Fatal(err)
