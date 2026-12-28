@@ -206,6 +206,10 @@ def inputs(tool, mode, fields):
             if key == "recovery-journal" and not value:
                 params[key] = ""
                 continue
+            if not value and (tool, mode, key) == ("stable-frontend-release", "inspect", "journal"):
+                params[key] = ""
+                details.append("Осмотр без журнала. Завершение перехода не подтверждается.")
+                continue
             path = wizard.path_of(value)
             wizard.require(path.resolve() == path, INVALID)
             content = wizard.read_file(path, LIMIT, private=True)
@@ -252,6 +256,20 @@ def result(tool, mode, output, raw):
         return "NOT_CURRENT · Сейчас действует прежняя версия. Предыдущее выполнение не исключено. Повтор заблокирован."
     message = ("Состояние прочитано. Завершение не подтверждено." if mode == "inspect" or status == "OBSERVED"
                else "Штатная проверка шага прошла.")
+    if tool == "stable-frontend-release":
+        if mode == "inspect":
+            wizard.require(status == "OBSERVED" and value["complete"] is False and value["phase"] in
+                           ("SOURCE_UNCHANGED", "SOURCE_QUIESCED", "COMPILED", "COMPILED_QUIESCED"), INVALID)
+            message = f"{value['phase']} · {message}"
+        else:
+            phase = "SOURCE_PROFILE_RESTORED" if mode == "rollback" else "COMPILED_FRONTEND_ROUTE_ONLY"
+            wizard.require(status == "PASS" and value["phase"] == phase and value["browser"] == "NOT_RUN", INVALID)
+            message = f"{phase} · {message} Проверка в браузере не выполнялась (browser NOT_RUN)."
+    if tool == "node-registry-host-route":
+        wizard.require(status == "PASS" and value["phase"] == "HOST_ROUTE_ONLY" and value["freshPull"] == "NOT_RUN"
+                       and type(value["nodes"]) is int and 1 <= value["nodes"] <= 8, INVALID)
+        message = (f"Проверка маршрута реестра прошла. Узлов · {value['nodes']}. "
+                   "Получение образа не проверялось (freshPull NOT_RUN).")
     if tool == "restore-hot-go":
         wizard.require(status == "PASS" and value["phase"] == "SPEC_ONLY" and value["servingRuntime"] == "NOT_RUN", INVALID)
         message = "SPEC_ONLY · Сверены только спецификация и метки. Обслуживание запросов не проверено (servingRuntime NOT_RUN)."
@@ -390,7 +408,21 @@ class ReleasePanel(OperationPanel):
                 self.field(key, (FILES | FOLDERS)[key], path="directory" if key in FOLDERS else True, readonly=True)
         self.rows = {widget: keys[widget.grid_info()["row"] - start] for widget in self.page.winfo_children()
                      if widget.grid_info()["row"] >= start}
+        from tkinter import ttk
+        self.clear_journal = ttk.Button(self.page, text="Без журнала", command=lambda: self.values["journal"].set(""))
+        self.clear_journal.grid(row=start + keys.index("journal"), column=3, padx=4)
+        self.controls.append(self.clear_journal)
         self.bind(ACTIONS, execute, REVIEW)
+
+    def apply_failure(self, fields):
+        _, mode = selection(fields)
+        if mode in CHANGES:
+            return super().apply_failure(fields)
+        if mode in PLAN:
+            return ("План выпуска не подтверждён. Проверьте доступ, параметры и файлы в личном каталоге. "
+                    "Затем заново проверьте шаг.")
+        return ("Сверка выпуска не завершена. Проверьте доступ и повторите сверку с тем же планом. "
+                "До подтверждения результата не повторяйте изменение.")
 
     def invalidate(self, *_):
         tool, mode = selection(self.fields())
@@ -399,6 +431,10 @@ class ReleasePanel(OperationPanel):
         if mode not in options:
             self.modes.current(0)
             mode = options[0]
+        if (tool, mode) == ("stable-frontend-release", "inspect"):
+            self.clear_journal.grid()
+        else:
+            self.clear_journal.grid_remove()
         visible = fields_for(tool, mode)
         for widget, key in self.rows.items():
             if key in visible:

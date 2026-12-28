@@ -108,16 +108,23 @@ class ObservationSandbox(NetworkTools):
         display = re.fullmatch(r":([0-9]+)(?:\.0)?", os.environ["DISPLAY"])
         self.assertIsNotNone(display, "Local Xvfb required")
         socket = "/tmp/.X11-unix/X" + display[1]
-        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as snapshot:
+        with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryDirectory() as private:
+            # Внешний каталог закрыт 0700. Внутри изоляции исходники должны
+            # сохранять права публичного checkout для штатного inspectSource.
+            snapshot = Path(private, "tools")
+            snapshot.mkdir()
+            snapshot.chmod(0o755)
             # Пока проверяется чистая ревизия исполнителя, рабочее дерево может
             # измениться. В изоляцию передаём отдельную копию скриптов без кэшей.
             for group in ("install", "release", "diagnostics", "dev", "deploy"):
                 target = Path(snapshot, group)
                 target.mkdir()
+                target.chmod(0o755)
                 for path in (image.wizard.ROOT / "tools" / group).iterdir():
                     selected = path.suffix in (".mjs", ".py") or path.name.endswith("-schema-manifest.json")
                     if selected and path.is_file() and not path.is_symlink():
                         shutil.copyfile(path, target / path.name)
+                        (target / path.name).chmod(0o644)
             for name in release_files:
                 self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
                 path = image.wizard.ROOT / "tools/release" / name

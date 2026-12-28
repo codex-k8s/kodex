@@ -1719,7 +1719,18 @@ OBSERVATIONS = "test_portable_observations_equivalence.Observations."
 TRUST = "test_portable_trust_equivalence.TrustEquivalence."
 CATALOG = "test_portable_catalog_equivalence.CatalogEquivalence."
 MAINTENANCE = "test_portable_control_equivalence.ControlEquivalence."
+RELEASE_STEPS = "test_portable_release_equivalence.ReleaseEquivalence."
 PAIRS = {
+    "адресный выпуск": (RESULT, "Перезапуск Control Plane с проверкой новых ReplicaSet и Pod, потеря ответа после изменения",
+                         (RELEASE_STEPS + "test_restart", RELEASE_STEPS + "test_lost_restart")),
+    "доступ реестра": (RESULT, "Только маршрут узла до реестра, включая потерю ответа и сверку. Без получения образа",
+                        (RELEASE_STEPS + "test_route", RELEASE_STEPS + "test_lost_route")),
+    "сканер": (RESULT, "Выпуск конфигурации сканера, потеря ответа после смены Deployment и сверка ConfigMap",
+                 (RELEASE_STEPS + "test_scanner", RELEASE_STEPS + "test_lost_scanner")),
+    "стабильный выпуск": (RESULT, "План, исходное состояние, применение и сверка Control Center с пятью маршрутами, без браузера",
+                            (RELEASE_STEPS + "test_frontend",)),
+    "публичное переключение": (RESULT, "Только план публичного входа для шести Deployment и двух сертификатов, без переключения",
+                                 (RELEASE_STEPS + "test_public",)),
     "пауза почты": (RESULT, "План приостановки обработчика с двумя репликами, включая отпечаток целевой спецификации",
                      (MAINTENANCE + "test_worker",)),
     "остановка резерва": (RESULT, "План остановки перед миграцией истории файлов с проверкой состава Pod и привязки БД",
@@ -1840,7 +1851,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.38.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.39.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1883,7 +1894,10 @@ def report():
         "4. **Миграции и выпуск.** Вкладка «Политика RPC» поддерживает перечисленные ниже переходы. Для произвольной "
         "[смены версии полномочий](authority-rotation-1390.md), [активации актуальности](authority-freshness-1313.md), "
         "[ограниченных миграций](control-plane-immutable-migration-1855.md) и [отдельных выпусков компонентов](independent-releases.md) "
-        "для каждого профиля проверяйте целевую ревизию. Для адресных выпусков откройте [Пошаговое обновление служб](../runbooks/portable-install.md).",
+        "для каждого профиля проверяйте целевую ревизию. Для адресных выпусков откройте [Пошаговое обновление служб](../runbooks/portable-install.md). "
+        "Для Control Center до применения можно выбрать «Осмотреть состояние» → «Без журнала» с исходным планом. "
+        "Осмотр не подтверждает завершение. Для сверки результата или возврата нужен журнал применения. "
+        "Выпуск Control Center отдельно проверяйте в браузере, а после настройки маршрута реестра отдельно проверяйте получение образа.",
         "5. **Доступ к узлу.** На вкладке «Вход и сеть» выберите [Узел SSH Compose](../../tools/ssh-compose/README.md) "
         "или [Доступ Teleport](../runbooks/remote-hot-reload.md). Проверяйте права отдельного пользователя "
         "независимо от проверки привилегированного этапа установки.",
@@ -2049,8 +2063,12 @@ def report():
         "Для независимых планов отдельно проверяются новые идентификаторы, пути и отпечатки. "
         "Метаданные Kubernetes и ответы БД синтетические. Выполнения SQL, запуска Job, остановки служб "
         "или изменения числа реплик нет. "
+        "Группа `--group release` запускает штатные программы пошагового выпуска с моделями Kubernetes и Docker "
+        "в Bubblewrap без сети. Состояние ресурсов хранится только во временном JSON. "
+        "Для Control Center используется временный сертификат. При потере ответа после изменения "
+        "проверяются отказ при недоступности цели, сверка и защита от повторной записи. "
         "Из корня репозитория выполните "
-        "`timeout 630s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
+        "`timeout 810s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
         "Для отдельной группы добавьте `--group` и её имя, например `--group tunnel` для локального туннеля. "
         "Список групп доступен через `python3 -B tools/dev/test_operation_equivalence.py --help`. "
         "Мастер открывается в Tk, консольная программа запускается отдельно. Проверки используют временные файлы "

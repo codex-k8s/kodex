@@ -56,6 +56,67 @@ class ReleaseSteps(DesktopFixture):
             return b'{"results":[{"status":"PASS"}]}'
         return json.dumps({"status": self.status}).encode()
 
+    def test_only_mutations_block_retries_and_route_readback_does_not_confirm_pull(self):
+        window = panel.ReleasePanel.__new__(panel.ReleasePanel)
+        for key, label in panel.MODES.items():
+            message = window.apply_failure(dict(self.fields, mode=label))
+            if key in panel.CHANGES:
+                self.assertEqual(message, common.UNKNOWN)
+            else:
+                self.assertNotIn("заблокирован", message)
+        data = dict(status="PASS", phase="HOST_ROUTE_ONLY", freshPull="NOT_RUN", nodes=2)
+        for phase in ("apply", "readback"):
+            def result(value):
+                return panel.result("node-registry-host-route", phase, self.plan, json.dumps(value))
+            self.assertIn("freshPull NOT_RUN", result(data))
+            for invalid in (dict(nodes=0), dict(nodes=True), dict(phase="OTHER"), dict(freshPull="PASS")):
+                with self.assertRaises(panel.wizard.Rejected):
+                    result(data | invalid)
+
+    def test_frontend_inspection_without_journal_is_read_only_and_revokes_review(self):
+        dialog = panel.ReleasePanel(self.window(), self.fields["context"], str(self.kube))
+        for key, value in self.fields.items():
+            dialog.values[key].set(value)
+        dialog.values["tool"].set(panel.TOOLS["stable-frontend-release"][0])
+        dialog.values["mode"].set(panel.MODES["inspect"])
+        dialog.values["journal"].set(str(self.root / "journal.jsonl"))
+        journal = Path(dialog.fields()["journal"])
+        journal.touch(mode=0o600)
+        journal.write_text("{}")
+        dialog.start("plan")
+        self.idle(dialog)
+        self.assertIsInstance(dialog.approved, panel.Review)
+        self.assertTrue(dialog.clear_journal.winfo_manager())
+        dialog.clear_journal.invoke()
+        self.assertIsNone(dialog.approved)
+        self.assertTrue(dialog.action_buttons["apply"].instate(("disabled",)))
+        review = panel.execute("plan", dialog.fields())
+        self.assertIn("Осмотр без журнала", review.details)
+        self.assertEqual(journal.read_text(), "{}")
+        for tool, mode in (("stable-frontend-release", "readback"), ("stable-frontend-release", "rollback"),
+                           ("stable-admission-release", "inspect"), ("stable-registry-release", "inspect")):
+            dialog.values["tool"].set(panel.TOOLS[tool][0])
+            dialog.values["mode"].set(panel.MODES[mode])
+            self.assertFalse(dialog.clear_journal.winfo_manager())
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.execute("plan", dialog.fields())
+
+    def test_frontend_observation_does_not_confirm_rollout_or_browser(self):
+        def message(mode, **value):
+            return panel.result("stable-frontend-release", mode, self.plan, json.dumps(value))
+
+        for phase in ("SOURCE_UNCHANGED", "SOURCE_QUIESCED", "COMPILED", "COMPILED_QUIESCED"):
+            self.assertIn("Завершение не подтверждено", message("inspect", phase=phase, complete=False, status="OBSERVED"))
+            with self.assertRaises(panel.wizard.Rejected):
+                message("inspect", phase=phase, complete=True, status="OBSERVED")
+        with self.assertRaises(panel.wizard.Rejected):
+            message("inspect", phase="private-diagnostic", complete=False, status="OBSERVED")
+        for mode in ("apply", "readback", "rollback"):
+            phase = "SOURCE_PROFILE_RESTORED" if mode == "rollback" else "COMPILED_FRONTEND_ROUTE_ONLY"
+            self.assertIn("browser NOT_RUN", message(mode, phase=phase, browser="NOT_RUN", status="PASS"))
+            with self.assertRaises(panel.wizard.Rejected):
+                message(mode, phase=phase, browser="PASS", status="PASS")
+
     def test_closed_actions_use_only_flags_in_their_actual_executor(self):
         for tool, (_, modes, _) in panel.TOOLS.items():
             for mode in modes.split():
