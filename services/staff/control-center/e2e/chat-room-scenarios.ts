@@ -80,6 +80,7 @@ export async function chatRoomScenario(
   let previews = 0;
   let historyUnavailable = false;
   let created = false;
+  let denyCreation = true;
   const sent: { payload: SendChatRoomMessageInput; key: string }[] = [];
   page.on("pageerror", (error) => unexpected.push(error.message));
   page.on("console", (message) => {
@@ -98,6 +99,13 @@ export async function chatRoomScenario(
           users: [peer.ref],
           agents: [bot.ref, second.ref],
         });
+        if (denyCreation) {
+          denyCreation = false;
+          return route.fulfill({
+            status: 404,
+            json: { code: "NOT_FOUND", status: 404 },
+          });
+        }
         created = true;
         return route.fulfill({ json: room });
       }
@@ -301,8 +309,41 @@ export async function chatRoomScenario(
   await expect(modal.locator(".modal__footer")).toBeHidden();
   if (await modal.locator("select").count())
     await modal.locator("select").selectOption(projectRef);
-  for (const entry of [peer, bot, second])
-    await modal.getByRole("checkbox", { name: entry.name }).check();
+  const selectMembers = async () => {
+    if (await modal.locator("select").count())
+      await modal.locator("select").selectOption(projectRef);
+    for (const entry of [peer, bot, second])
+      await modal.getByRole("checkbox", { name: entry.name }).check();
+  };
+  await selectMembers();
+  const hideEditor = async () => {
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    try {
+      await expect(modal.getByRole("checkbox")).toHaveCount(0, {
+        timeout: 3000,
+      });
+    } finally {
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, "hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+  };
+  await hideEditor();
+  await expect(modal.getByLabel("Название беседы")).toHaveValue(room.title);
+  await selectMembers();
+  await button("Создать беседу").click();
+  await expect.poll(() => denyCreation).toBe(false);
+  await expect(modal.getByRole("checkbox")).toHaveCount(0);
+  await expect(button("Создать беседу")).toBeDisabled();
+  await hideEditor();
+  await selectMembers();
   await checkWidth();
   await button("Создать беседу").click();
   await expect(page).toHaveURL(new RegExp("chatRoom=" + room.ref));

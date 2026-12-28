@@ -42,49 +42,94 @@ const busy = ref(false);
 const life = new AbortController();
 const originalVersion = props.room?.version;
 let pending: { intent: string; key: string } | undefined;
-onBeforeUnmount(() => life.abort());
-
 const reload = ref(0);
+let reading: AbortController | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+function clearDirectory() {
+  clearTimeout(timer);
+  reading?.abort();
+  ready.value = false;
+  loading.value = false;
+  projects.value = [];
+  people.value = [];
+  agents.value = [];
+}
+function hide() {
+  clearDirectory();
+}
+function show() {
+  if (document.hidden) hide();
+  else reload.value++;
+}
+document.addEventListener("visibilitychange", show);
+window.addEventListener("pagehide", hide);
+window.addEventListener("pageshow", show);
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", show);
+  window.removeEventListener("pagehide", hide);
+  window.removeEventListener("pageshow", show);
+  clearDirectory();
+  life.abort();
+});
+
+async function readDirectory(background = false) {
+  if (document.hidden || life.signal.aborted) return;
+  if (!background) clearDirectory();
+  const controller = new AbortController();
+  reading = controller;
+  const { signal } = controller;
+  const value = project.value;
+  loading.value = !background;
+  if (!background) issue.value = undefined;
+  try {
+    const [availableProjects, page, available] = await Promise.all([
+      !props.room && !props.projectRef ? roomOptions("", [], signal) : [],
+      value ? roomDirectory(value, signal) : undefined,
+      value ? roomOptions(value, selected.value, signal) : [],
+    ]);
+    signal.throwIfAborted();
+    projects.value = availableProjects;
+    if (!page) return;
+    if (
+      !props.room &&
+      !props.projectRef &&
+      !availableProjects.some((item) => item.ref === value)
+    ) {
+      project.value = "";
+      return;
+    }
+    people.value = page.users.filter((user) => user.ref !== props.userRef);
+    agents.value = available;
+    users.value = users.value.filter((id) =>
+      people.value.some((person) => person.ref === id),
+    );
+    selected.value = selected.value.filter((id) =>
+      agents.value.some((agent) => agent.ref === id),
+    );
+    ready.value = true;
+  } catch (error) {
+    if (!signal.aborted) {
+      clearDirectory();
+      issue.value = asProblem(error);
+    }
+  } finally {
+    if (!signal.aborted) {
+      loading.value = false;
+      timer = setTimeout(() => void readDirectory(true), 15000);
+    }
+  }
+}
+
 watch(
   [project, reload],
-  async ([value], before, onCleanup) => {
-    const controller = new AbortController();
-    onCleanup(() => controller.abort());
-    const { signal } = controller;
+  ([value], before) => {
     if (before[0] !== undefined && value !== before[0]) {
       users.value = [];
       selected.value = [];
     }
-    ready.value = false;
-    loading.value = true;
-    issue.value = undefined;
-    people.value = [];
-    agents.value = [];
-    try {
-      if (!value) projects.value = await roomOptions(value, [], signal);
-      else {
-        const [page, available] = await Promise.all([
-          roomDirectory(value, signal),
-          roomOptions(value, selected.value, signal),
-        ]);
-        signal.throwIfAborted();
-        people.value = page.users.filter((user) => user.ref !== props.userRef);
-        agents.value = available;
-        users.value = users.value.filter((id) =>
-          people.value.some((person) => person.ref === id),
-        );
-        selected.value = selected.value.filter((id) =>
-          agents.value.some((agent) => agent.ref === id),
-        );
-        ready.value = true;
-      }
-    } catch (error) {
-      if (!signal.aborted) issue.value = asProblem(error);
-    } finally {
-      if (!signal.aborted) loading.value = false;
-    }
+    void readDirectory();
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 async function save() {
   if (
@@ -117,8 +162,10 @@ async function save() {
   } catch (error) {
     if (life.signal.aborted) return;
     issue.value = asProblem(error);
-    if (room && ["not-found", "forbidden"].includes(issue.value.kind))
-      emit("denied");
+    if ([401, 403, 404].includes(issue.value.status)) {
+      clearDirectory();
+      if (room) emit("denied");
+    }
   } finally {
     busy.value = false;
     emit("busy", false);
