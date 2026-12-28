@@ -44,17 +44,22 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("runtime-secret-maintenance", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	mode := flags.String("mode", "plan", "plan or apply")
+	mode := flags.String("mode", "plan", "plan, apply or reset")
 	contextName := flags.String("context", "", "exact disposable context")
 	source := flags.String("expected-sha", "", "exact clean source SHA")
 	marker := flags.String("cluster-marker", "/var/lib/kodex-dev/cluster-identity.json", "root-owned disposable cluster marker")
 	file := flags.String("plan-file", "", "private plan and receipt")
 	name := flags.String("secret-name", "", "single metadata target for plan")
 	confirmation := flags.String("confirm", "", "explicit reset confirmation")
+	reviewed := flags.String("reviewed-sha256", "", "digest of reviewed plan or reset targets")
+	inspect := flags.Bool("inspect", false, "inspect reset targets or verify deletion without writes")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || (*mode != "plan" && *mode != "apply" && *mode != "reset") || *contextName == "" || strings.Contains(strings.ToLower(*contextName), "prod") || !regexp.MustCompile(`^[a-f0-9]{40}$`).MatchString(*source) {
 		return op.ErrGuard
 	}
-	if *mode != "reset" && *confirmation != "" {
+	if (*mode != "reset" && *confirmation != "") || (*mode == "plan" && (*inspect || *reviewed != "")) ||
+		(*inspect && *mode == "apply" && *reviewed == "") ||
+		(*reviewed != "" && !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(*reviewed)) {
+
 		return op.ErrGuard
 	}
 	root, err := command(ctx, "git", "rev-parse", "--show-toplevel")
@@ -122,10 +127,19 @@ func run(ctx context.Context, args []string) error {
 	}
 	k.OwnerCheck = op.OwnerReferences
 	if *mode == "reset" {
-		if *confirmation != "DELETE-KODEX-LOCAL-DATA" || *file != "" || *name != "" {
+		if *file != "" || *name != "" {
 			return op.ErrGuard
 		}
-		return k.Reset(ctx)
+		if *inspect {
+			if *confirmation != "" || *reviewed != "" {
+				return op.ErrGuard
+			}
+			return k.ResetReviewed(ctx, "", os.Stdout)
+		}
+		if *confirmation != "DELETE-KODEX-LOCAL-DATA" {
+			return op.ErrGuard
+		}
+		return k.ResetReviewed(ctx, *reviewed, nil)
 	}
 	if !filepath.IsAbs(*file) || *file == root || strings.HasPrefix(filepath.Clean(*file), root+string(os.PathSeparator)) {
 		return op.ErrGuard
@@ -152,12 +166,18 @@ func run(ctx context.Context, args []string) error {
 	if err != nil || p.Source != *source || p.Tree != tree || p.Snapshot.Cluster != identity {
 		return op.ErrGuard
 	}
+	if *reviewed != "" && op.Digest(p) != *reviewed {
+		return op.ErrGuard
+	}
 	s, r, err := k.Namespaces(ctx)
 	if err != nil || !s.Equal(p.Snapshot.System) || !r.Equal(p.Snapshot.Runtime) {
 		return op.ErrGuard
 	}
 	k.System = s
 	k.Runtime = r
+	if *inspect {
+		return k.VerifyDeletion(ctx, p)
+	}
 	return op.Apply(ctx, k, &p, func() error { return store.Save(p, false) })
 }
 
