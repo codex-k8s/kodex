@@ -256,6 +256,8 @@ func TestPrivateFilesComponent(t *testing.T) {
 	}
 	checkSetAudit(owner, set, 1)
 	checkSetAudit(admin, set, 0)
+	knowledge := upload(owner, "workflow-knowledge", "workflow-note", "", "")
+	bound := execute(command.ChangeArtifactBinding, owner, "knowledge-on", &knowledge.Version, command.ArtifactBindingInput{ArtifactRef: knowledge.Ref, AgentRef: agent.Ref, Enabled: true}).Artifact
 	shared := execute(command.LaunchRun, owner, "shared", nil, command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Shared analysis", AttachmentSetRef: set}).Run
 	if _, err := service.GetArtifact(ctx, bob, files[3].Ref); err != nil {
 		t.Fatalf("shared workflow attachment: %v", err)
@@ -264,7 +266,33 @@ func TestPrivateFilesComponent(t *testing.T) {
 	checkSetAudit(admin, set, 1)
 	t.Run("workflow and private output with the same name", func(t *testing.T) {
 		claim := claimComponentExecution(t, ctx, service, worker, shared.Ref, "shared-coordinator")
+		verifyReceipt := recordWorkflowFileReceipt(t, ctx, repository, service, shared.Ref, claim, knowledge)
 		completeClaimedExecution(t, ctx, service, worker, claim, "shared-coordinator", true)
+		for i, reader := range actors {
+			verifyReceipt(reader, i, true)
+		}
+		metadataReader, _ := previewAuthorityActor(t, ctx, repository, service, owner, "file-metadata-reader", []string{"project.view", "run.view", "workflow.view", "artifact.view"}, target)
+		if _, err := service.GetArtifact(ctx, metadataReader, knowledge.Ref); err != nil {
+			t.Fatalf("workflow metadata permission: %v", err)
+		}
+		verifyReceipt(metadataReader, 0, false)
+		unbound := execute(command.ChangeArtifactBinding, owner, "knowledge-off", &bound.Version, command.ArtifactBindingInput{ArtifactRef: knowledge.Ref, AgentRef: agent.Ref, Enabled: false}).Artifact
+		verifyReceipt(owner, 3, true)
+		for i, reader := range actors[:3] {
+			if _, err := service.GetArtifact(ctx, reader, knowledge.Ref); !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("withdrawn workflow knowledge is still visible: %v", err)
+			}
+			verifyReceipt(reader, i, false)
+		}
+		impact, err := service.GetArtifactImpact(ctx, owner, knowledge.Ref, "DELETE")
+		if err != nil || !impact.Permitted {
+			t.Fatalf("workflow knowledge delete impact: %v", err)
+		}
+		deleted := execute(command.DeleteArtifact, owner, "knowledge-delete", &unbound.Version, command.ArtifactLifecycleInput{ArtifactRef: knowledge.Ref, ImpactDigest: impact.Digest}).Artifact
+		verifyReceipt(owner, 3, false)
+		execute(command.RestoreArtifact, owner, "knowledge-restore", &deleted.Version, command.ArtifactLifecycleInput{ArtifactRef: knowledge.Ref})
+		verifyReceipt(owner, 3, true)
+		verifyReceipt(admin, 2, false)
 		filter := query.Filter{ProjectRef: project, Query: output.FileName, Page: query.Page{Size: 1}}
 		var sharedRef string
 		for i, reader := range actors {
