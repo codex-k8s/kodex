@@ -68,7 +68,7 @@ export const kubernetesIdentitySetupMessages = {
     identityRequirement:
       "The current profile requires the selected identity to get Namespace kube-system for cluster verification. Identity health does not confirm CRUD, exec or whole-cluster permissions.",
     description:
-      "Open the Kodex desktop wizard → «Вход и сеть» → «Файлы Kubernetes» → Kubeconfig. Only enter the size and SHA-256 here. The wizard uploads directly to the secure broker. Terminal commands are also shown below.",
+      "Open the Kodex desktop wizard → Sign-in and network → Kubernetes files → Kubeconfig. Only enter the size and SHA-256 here. The wizard uploads directly to the secure broker. Terminal commands are also shown below.",
     export:
       "1. Export the selected local context into a new private file. Never send the source or exported kubeconfig to the browser, chat or agent.",
     exportContext: "This connection's canonical context name: {value}",
@@ -83,7 +83,7 @@ export const kubernetesIdentitySetupMessages = {
     protect:
       "Restrict the admission file permissions: it contains a one-time secret. Do not share it with an agent, chat or command arguments.",
     upload:
-      "4. Select the admission file in the wizard and click «Передать файл». If the response is lost, click «Сверить результат».",
+      "4. Select the admission file in the wizard and click Send file. If the response is lost, click Check result.",
     refresh: "Read setup status",
     cancel: "Cancel setup",
     unknown:

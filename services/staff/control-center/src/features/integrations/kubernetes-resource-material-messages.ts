@@ -62,7 +62,7 @@ export const kubernetesResourceMaterialMessages = {
   en: {
     title: "Protected Secret data",
     description:
-      "In the Kodex desktop wizard open «Вход и сеть» → «Файлы Kubernetes». Select the operation and file, then click «Получить метаданные». Only enter destination, SHA-256 and size here. Preparation never changes the Kubernetes Secret. Terminal commands are also shown below.",
+      "In the Kodex desktop wizard open Sign-in and network → Kubernetes files. Select the operation and file, then click Get metadata. Only enter destination, SHA-256 and size here. Preparation never changes the Kubernetes Secret. Terminal commands are also shown below.",
     destination: "Exact protected material destination",
     operation: "Operation",
     namespace: "Secret namespace",
@@ -79,7 +79,7 @@ export const kubernetesResourceMaterialMessages = {
     begin: "Prepare upload admission",
     download: "Download admission for wizard or CLI",
     protect:
-      "The admission file contains a one-time secret. Restrict its permissions. Select it in the wizard and click «Передать файл». If the response is lost, click «Сверить результат».",
+      "The admission file contains a one-time secret. Restrict its permissions. Select it in the wizard and click Send file. If the response is lost, click Check result.",
     unknown:
       "The mutation outcome is unknown. Read status using the original key; no mutation is retried automatically.",
     reference: "Material reference: {ref}",

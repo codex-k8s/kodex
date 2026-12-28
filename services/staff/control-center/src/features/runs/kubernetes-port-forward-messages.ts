@@ -46,7 +46,7 @@ export const kubernetesPortForwardMessages = {
   en: {
     title: "Approved tunnel TCP connections",
     description:
-      "Manage individual connections and send UTF-8 text here. For a local TCP listener, open «Вход и сеть» → «Туннель Kubernetes» in the Kodex desktop wizard. Find the stream by run and node, review the profile and select an approved port pair.",
+      "Manage individual connections and send UTF-8 text here. For a local TCP listener, open Sign-in and network → Kubernetes tunnel in the Kodex desktop wizard. Find the stream by run and node, review the profile and select an approved port pair.",
     refresh: "Refresh metadata",
     next: "Next page",
     capacity:
