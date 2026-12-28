@@ -21,6 +21,17 @@ class Diagnostics(DesktopFixture):
         self.kubeconfig.touch(mode=0o600)
         self.fields = {"context": "k3d-kodex", "kubeconfig": str(self.kubeconfig), "directory": str(self.root)}
 
+    def test_private_connection_failure_stops_every_action_before_contact(self):
+        self.kubeconfig.chmod(0o644)
+        with patch.object(panel, "measure") as measure, patch.object(panel, "prove") as proof, \
+                patch.object(panel, "cleanup") as cleanup:
+            for action in panel.ACTIONS:
+                with self.subTest(action=action):
+                    result = panel.execute(action, self.fields)
+                    self.assertEqual(result, panel.Report(panel.FAILURES["KUBECONFIG_FILE_UNAVAILABLE"]))
+            for call in (measure, proof, cleanup):
+                call.assert_not_called()
+
     def test_capacity_matches_cli_and_does_not_expose_raw_config_or_stats(self):
         case = capacity.CapacityTests()
         case.setUp()

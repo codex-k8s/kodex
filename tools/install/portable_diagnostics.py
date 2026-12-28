@@ -20,6 +20,7 @@ ACTIONS = {"recovery": "Для восстановления", "bounded-qa": "Д�
 PAGES = ("Свободное место", "Процессы вытесненных Pod", "Очистка записей Control Plane")
 UIDS = ("cluster", "namespace", "server_node", "agent_node")
 FAILURES = {
+    "KUBECONFIG_FILE_UNAVAILABLE": "Запрос не отправлен. Проверьте владельца, доступ и права 0600 файла kubeconfig.",
     "FILESYSTEM_BUDGET_UNSAFE": "Места недостаточно с учётом порога вытеснения, бюджета и запаса.",
     "NODE_NOT_READY": "Узел не готов. Дождитесь восстановления до продолжения.",
     "DISK_PRESSURE_NOT_CLEAR": "На узле не подтверждено снятие DiskPressure. Дождитесь восстановления.",
@@ -129,8 +130,8 @@ def cleanup(action, fields, directory, kubeconfig, connection, approved):
 def execute(action, fields, approved=None):
     wizard.require(action in ACTIONS and fields["context"] == capacity.CONTEXT, "DIAGNOSTIC_SCOPE_REJECTED")
     kubeconfig = fields["kubeconfig"]
-    connection = wizard.checksum(wizard.input_bytes(fields, "kubeconfig", wizard.KUBECONFIG_SIZE_LIMIT, private=True))
     try:
+        connection = wizard.checksum(wizard.input_bytes(fields, "kubeconfig", wizard.KUBECONFIG_SIZE_LIMIT, private=True))
         if action in ("recovery", "bounded-qa"):
             return measure(action, fields, kubeconfig)
         directory = recovery.private_directory(wizard.path_of(fields["directory"]))
@@ -220,6 +221,8 @@ class DiagnosticsPanel(Panel):
                     f"Только k3d-kodex · kodex-system · control-plane\nПлан · {approved.digest}",
                     parent=self.window, default="cancel"):
                 return
-        self.approved = None
+        # После отказа доступа или сбоя чтения прежний снимок уже не актуален.
+        # При отмене подтверждения план остаётся на экране.
+        self.show(Report(""))
         self.run(lambda: execute(action, fields, approved), self.show, UNKNOWN,
                  "Обработка запроса. При потере связи после начала удаления потребуется сверка.")
