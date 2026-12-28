@@ -13,6 +13,7 @@ import { mattermostPosts } from "./fixtures/mattermost-posts";
 import { approveTestDeliveries } from "./fixtures/mattermost-approval";
 import {
   createAgent,
+  ensureAgentCapability,
   expectRunState,
   gotoWithRetry,
   launchAgent,
@@ -61,6 +62,13 @@ test("необязательная Mattermost-доставка зеркалир�
     instructions: `Отвечай по-русски. В начале итогового ответа укажи код ${resultMarker} без изменений. Создай и опубликуй запрошенный текстовый файл.\n\n{{task_message}}`,
   });
   await publishAgent(page);
+  await ensureAgentCapability(
+    page,
+    projectRef,
+    agentRef,
+    /^Файлы и знания$/,
+    "platform.artifact.manage",
+  );
 
   const deliveries = [
     [
