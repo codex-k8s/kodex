@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   closeSync,
@@ -14,7 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fingerprint } from "../release/scoped-release.mjs";
+import { fingerprint, withPrivatePatchFile } from "../release/scoped-release.mjs";
 import { sourceGitArguments } from "../release/application-source.mjs";
 
 export const recoveryBuildContextRules = [
@@ -410,6 +411,7 @@ function privateFile(path) {
   const s = lstatSync(path);
   requireValue(
     s.isFile() &&
+      s.nlink === 1 &&
       !s.isSymbolicLink() &&
       (s.mode & 0o077) === 0 &&
       s.uid === process.getuid() &&
@@ -454,7 +456,7 @@ export function sameRecoveryReaderPlan(saved, current, now = Date.now()) {
 function main(args) {
   const command = args.shift(),
     options = {};
-  requireValue(["plan", "apply"].includes(command), "INVALID_COMMAND");
+  requireValue(["plan", "apply", "readback"].includes(command), "INVALID_COMMAND");
   while (args.length) {
     const key = args.shift();
     requireValue(
@@ -468,6 +470,7 @@ function main(args) {
         "--plan",
         "--evidence",
         "--confirm",
+        "--reviewed-plan-sha256",
       ].includes(key) &&
         !Object.hasOwn(options, key) &&
         args.length,
@@ -605,7 +608,42 @@ function main(args) {
     };
   };
   const input = { phase: options["--phase"], readerImage, source, revision };
-  const current = buildRecoveryReaderPlan(capture(), input);
+  const snapshot = capture();
+  const raw = command === "plan" ? null : privateFile(options["--plan"]);
+  const reviewed = options["--reviewed-plan-sha256"];
+  if (reviewed !== undefined)
+    requireValue(
+      raw && createHash("sha256").update(raw).digest("hex") === reviewed,
+      "RECOVERY_PLAN_BYTES_CHANGED",
+    );
+  const saved = raw && JSON.parse(raw);
+  if (command === "readback") {
+    requireValue(
+      reviewed &&
+        !options["--confirm"] &&
+        !options["--output"] &&
+        !options["--evidence"] &&
+        saved.kind === "TRUSTED_ADMISSION_RECOVERY_READER" &&
+        saved.version === 1 &&
+        saved.phase === "reader" &&
+        saved.phase === input.phase &&
+        saved.source === source &&
+        saved.revision === revision &&
+        saved.readerImage === readerImage &&
+        saved.clusterUID === snapshot.clusterUID &&
+        saved.namespaceUID === snapshot.namespaceUID &&
+        saved.controller.uid === snapshot.controller.metadata.uid &&
+        !snapshot.controller.metadata.deletionTimestamp &&
+        fingerprint(snapshot.controller.spec) === fingerprint(saved.after) &&
+        ["policy", "parameters", "binding"].every(
+          (key) => fingerprint(pin(snapshot[key])) === fingerprint(saved[key]),
+        ),
+      "EXACT_READER_DELIVERY_READBACK_REQUIRED",
+    );
+    process.stdout.write("Admission recovery reader delivery verified\n");
+    return;
+  }
+  const current = buildRecoveryReaderPlan(snapshot, input);
   if (command === "plan") {
     requireValue(
       options["--output"] && !options["--confirm"],
@@ -621,7 +659,6 @@ function main(args) {
       options["--evidence"],
     "EXPLICIT_RECOVERY_DELIVERY_CONFIRMATION_REQUIRED",
   );
-  const saved = JSON.parse(privateFile(options["--plan"]));
   sameRecoveryReaderPlan(saved, current);
   const fd = openSync(
     options["--evidence"],
@@ -656,17 +693,19 @@ function main(args) {
       { op: "test", path: "/spec", value: saved.before },
       { op: "replace", path: "/spec", value: saved.after },
     ];
-    kube([
-      "-n",
-      namespace,
-      "patch",
-      "deployment",
-      controllerName,
-      "--type=json",
-      "--field-manager=kodex-local-dev",
-      "-p",
-      JSON.stringify(patch),
-    ]);
+    withPrivatePatchFile(patch, (path) =>
+      kube([
+        "-n",
+        namespace,
+        "patch",
+        "deployment",
+        controllerName,
+        "--type=json",
+        "--field-manager=kodex-local-dev",
+        "--patch-file",
+        path,
+      ]),
+    );
     const actual = get("deployment", controllerName);
     requireValue(
       actual.metadata.uid === saved.controller.uid &&

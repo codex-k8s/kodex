@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import {
@@ -548,7 +549,7 @@ const a=process.argv.slice(2);let out='';if(a.includes('--show-toplevel'))out=pr
     `#!/usr/bin/env node
 const fs=require('node:fs'),a=process.argv.slice(2),p=process.env.FIXTURE_INVENTORY,s=JSON.parse(fs.readFileSync(p));fs.appendFileSync(process.env.FIXTURE_CALLS,JSON.stringify(a)+'\\n');let result;
 if(a.includes('config')){process.stdout.write(a.includes('current-context')?'k3d-kodex':'https://127.0.0.1:12345');process.exit(0);}
-if(a.includes('patch')){const ops=JSON.parse(a[a.indexOf('-p')+1]);for(const op of ops.filter(x=>x.op==='test')){const value=op.path==='/metadata/uid'?s.controller.metadata.uid:op.path==='/metadata/resourceVersion'?s.controller.metadata.resourceVersion:s.controller.spec;if(JSON.stringify(value)!==JSON.stringify(op.value))process.exit(2);}s.controller.spec=ops.at(-1).value;s.controller.metadata.resourceVersion='99';fs.writeFileSync(p,JSON.stringify(s));result=s.controller;}
+if(a.includes('patch')){const ops=JSON.parse(fs.readFileSync(a[a.indexOf('--patch-file')+1]));for(const op of ops.filter(x=>x.op==='test')){const value=op.path==='/metadata/uid'?s.controller.metadata.uid:op.path==='/metadata/resourceVersion'?s.controller.metadata.resourceVersion:s.controller.spec;if(JSON.stringify(value)!==JSON.stringify(op.value))process.exit(2);}s.controller.spec=ops.at(-1).value;s.controller.metadata.resourceVersion='99';fs.writeFileSync(p,JSON.stringify(s));result=s.controller;}
 else if(a.includes('get')){const i=a.indexOf('get'),kind=a[i+1],name=a[i+2];if(kind==='namespace')result={metadata:{uid:name==='kube-system'?s.clusterUID:s.namespaceUID}};else if(kind==='deployment')result=name!=='image-admission-controller'?{spec:{template:{metadata:{labels:{'kodex.dev/security-profile':'trusted-cluster'},annotations:{'kodex.dev/source-root':process.env.FIXTURE_SOURCE,'kodex.dev/cache-root':process.env.FIXTURE_STATE+'/cache'}},spec:{containers:[{name,volumeMounts:[{name:'source',mountPath:name==='staff-control-center'?'/workspace/services/staff/control-center':'/workspace',readOnly:true}]}],volumes:[{name:'source',hostPath:{path:process.env.FIXTURE_SOURCE+(name==='staff-control-center'?'/services/staff/control-center':'')}}]}}}}:s.controller;else if(kind==='configmap')result=s.policy;else if(kind==='imageadmissionpolicyparameters')result=s.parameters;else if(kind==='validatingadmissionpolicybinding')result=s.binding;else if(kind==='jobs')result={items:s.jobs};else if(kind==='persistentvolumeclaims')result={items:s.workspaces};else process.exit(3);}else process.exit(4);process.stdout.write(JSON.stringify(result));`,
   );
   chmodSync(kube, 0o755);
@@ -582,6 +583,14 @@ else if(a.includes('get')){const i=a.indexOf('get'),kind=a[i+1],name=a[i+2];if(k
     timeout: 15_000,
   });
   const oldPolicy = structuredClone(current.policy);
+  const pin = createHash("sha256").update(readFileSync(plan)).digest("hex");
+  const readback = (hash) =>
+    execFileSync(
+      process.execPath,
+      [cli, "readback", ...common, "--plan", plan, "--reviewed-plan-sha256", hash],
+      { env, stdio: "pipe", timeout: 15_000 },
+    );
+  assert.throws(() => readback(pin));
   execFileSync(
     process.execPath,
     [
@@ -590,6 +599,8 @@ else if(a.includes('get')){const i=a.indexOf('get'),kind=a[i+1],name=a[i+2];if(k
       ...common,
       "--plan",
       plan,
+      "--reviewed-plan-sha256",
+      pin,
       "--evidence",
       evidence,
       "--confirm",
@@ -597,6 +608,8 @@ else if(a.includes('get')){const i=a.indexOf('get'),kind=a[i+1],name=a[i+2];if(k
     ],
     { env, timeout: 15_000 },
   );
+  assert.throws(() => readback("0".repeat(64)));
+  assert.match(readback(pin).toString(), /delivery verified/);
   const actual = JSON.parse(readFileSync(inventory));
   assert.equal(
     actual.controller.spec.template.spec.containers[0].image,

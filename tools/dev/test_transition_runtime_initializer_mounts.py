@@ -76,6 +76,10 @@ class InitializerTransitionTest(unittest.TestCase):
             path = Path(directory) / "plan.json"
             transition.private_write(path, {"synthetic": True})
             self.assertEqual(transition.private_read(path), {"synthetic": True})
+            with self.assertRaises(transition.Failure):
+                transition.private_read(path, "0" * 64)
+            reviewed = transition.hashlib.sha256(Path(path).read_bytes()).hexdigest()
+            self.assertEqual(transition.private_read(path, reviewed), {"synthetic": True})
             with self.assertRaises(FileExistsError): transition.private_write(path, {})
             os.chmod(path, 0o644)
             with self.assertRaises(transition.Failure): transition.private_read(path)
