@@ -1,0 +1,60 @@
+import type {
+  ChatRoomMessage,
+  ChatRoomMember,
+} from "@/shared/api/generated/openapi/types.gen";
+
+export function recipients(
+  mentions: string[],
+  reply?: ChatRoomMessage,
+): string[] {
+  return [
+    ...new Set(reply?.fromAgent ? [...mentions, reply.authorRef] : mentions),
+  ];
+}
+export function lookup(members: ChatRoomMember[], ref: string) {
+  return members.find((member) => member.ref === ref)?.name;
+}
+
+export function acceptsImages(files: File[]) {
+  return (
+    files.filter(
+      (file) =>
+        file.type.startsWith("image/") ||
+        /\.(?:png|jpe?g|gif|webp|bmp|heic|avif|svg|tiff?)$/iu.test(file.name),
+    ).length <= 10
+  );
+}
+
+export function mergeRows<T extends { ref: string }>(
+  current: T[],
+  incoming: T[],
+): T[] {
+  return [
+    ...new Map(
+      [...current, ...incoming].map((item) => [item.ref, item]),
+    ).values(),
+  ];
+}
+
+// При обновлении перепроверяем все видимые страницы. Старые строки исчезают,
+// даже если первая страница после отзыва прав осталась без изменений.
+export async function readWindow<T extends { ref: string }>(
+  read: (cursor?: string) => Promise<{ items: T[]; nextCursor: string }>,
+  minimum: number,
+  signal: AbortSignal,
+) {
+  let cursor: string | undefined;
+  let items: T[] = [];
+  const seen = new Set<string>();
+  do {
+    signal.throwIfAborted();
+    const page = await read(cursor);
+    signal.throwIfAborted();
+    items = mergeRows(items, page.items);
+    cursor = page.nextCursor;
+    if (cursor && seen.has(cursor))
+      throw new Error("Repeated chat room cursor");
+    seen.add(cursor);
+  } while (cursor && items.length < minimum);
+  return { items, cursor };
+}

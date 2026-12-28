@@ -1,0 +1,333 @@
+import { expect, type Page } from "@playwright/test";
+import type {
+  Agent,
+  ChatRoom,
+  ChatRoomMessage,
+  SendChatRoomMessageInput,
+} from "../src/shared/api/generated/openapi/types.gen";
+
+// Вторая сторона беседы дописывает историю во время чтения. Работа с моделью
+// заменена квитанцией, маршруты запуска помимо отправки сообщения запрещены.
+export async function chatRoomScenario(
+  page: Page,
+  width: number,
+  agent: Agent,
+  userRef: string,
+) {
+  const unexpected: string[] = [];
+  const projectRef = agent.projectRef;
+  const peer = {
+    ref: "user_chat_peer",
+    name: "Участник" + "проверки".repeat(12),
+  };
+  const bot = { ref: agent.ref, name: agent.name };
+  const second = { ref: "agent_next", name: "Сотрудник" + "а".repeat(72) };
+  const room: ChatRoom = {
+    ref: "room_fixture",
+    title: "Совместная работа",
+    projectRef,
+    users: [{ ref: userRef, name: "Автор" }, peer],
+    agents: [bot, second],
+    version: 1,
+    canManage: true,
+  };
+  const original: ChatRoomMessage = {
+    ref: "message_old",
+    authorRef: peer.ref,
+    authorName: peer.name,
+    text: "Описание документа",
+    occurredAt: "2026-12-01T10:01:00Z",
+    replyRef: "",
+    fromAgent: false,
+    mentions: [],
+    artifacts: Array.from(
+      { length: 10 },
+      (_, i) => "artifact_pic_" + String(i),
+    ),
+    state: "SENT",
+  };
+  const answer: ChatRoomMessage = {
+    ...original,
+    ref: "message_ai",
+    authorRef: agent.ref,
+    authorName: agent.name,
+    text: "Получил документ",
+    fromAgent: true,
+    state: "SUCCEEDED",
+    artifacts: [],
+    replyRef: original.ref,
+  };
+  const messages = [answer];
+  let removed = false;
+  let created = false;
+  const sent: { payload: SendChatRoomMessageInput; key: string }[] = [];
+  page.on("pageerror", (error) => unexpected.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !/404|503/.test(message.text()))
+      unexpected.push(message.text());
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.slice("/api/v1".length);
+    if (path === "/chat/rooms") {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON()).toEqual({
+          projectRef,
+          title: room.title,
+          users: [peer.ref],
+          agents: [bot.ref, second.ref],
+        });
+        created = true;
+        return route.fulfill({ json: room });
+      }
+      return route.fulfill({
+        json: { items: created ? [room] : [], users: [peer], nextCursor: "" },
+      });
+    }
+    if (path === "/projects/" + projectRef + "/agents")
+      return route.fulfill({
+        json: { items: [agent, { ...agent, ...second }] },
+      });
+    if (path === "/chat/rooms/" + room.ref) {
+      if (removed)
+        return route.fulfill({
+          status: 404,
+          json: { code: "NOT_FOUND", status: 404 },
+        });
+      if (request.method() !== "GET") {
+        expect(request.headers()["if-match"]).toBe('"1"');
+        expect(request.postDataJSON()).toEqual({
+          users: [],
+          agents: [bot.ref, second.ref],
+        });
+        room.version++;
+        room.users = room.users.slice(0, 1);
+        return route.fulfill({ json: room });
+      }
+      const older = url.searchParams.get("cursor") === answer.ref;
+      return route.fulfill({
+        json: {
+          room,
+          items: older ? [original] : messages,
+          nextCursor: older ? "" : answer.ref,
+        },
+      });
+    }
+    const set = { ref: "aset_gallery", version: 1, state: "DRAFT" };
+    if (
+      path === "/projects/" + projectRef + "/artifacts" &&
+      request.method() === "POST"
+    ) {
+      return route.fulfill({
+        json: {
+          ref: "artifact_pic_upload",
+          projectRef,
+          lifecycleState: "ACTIVE",
+          scanState: "CLEAN",
+        },
+      });
+    }
+    if (path === "/projects/" + projectRef + "/attachment-sets") {
+      expect(request.postDataJSON()).toEqual({ purpose: "RUN_INPUT" });
+      return route.fulfill({ json: set });
+    }
+    if (path === "/attachment-sets/" + set.ref + "/items/additions") {
+      expect(request.postDataJSON()).toEqual({
+        artifactRefs: ["artifact_pic_upload"],
+        insertAfterPosition: 0,
+      });
+      return route.fulfill({ json: { ...set, version: 2 } });
+    }
+    if (path === "/attachment-sets/" + set.ref + "/finalization") {
+      expect(request.headers()["if-match"]).toBe('"2"');
+      return route.fulfill({
+        json: { ...set, version: 3, state: "FINALIZED" },
+      });
+    }
+    if (path.startsWith("/artifacts/artifact_pic_")) {
+      const ref = path.split("/")[2] ?? "";
+      if (path.endsWith("/content")) {
+        expect(url.searchParams.get("purpose")).toBe("PREVIEW");
+        return route.fulfill({
+          contentType: "image/png",
+          body: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "base64",
+          ),
+        });
+      }
+      return route.fulfill({
+        json: {
+          ref,
+          projectRef,
+          fileName: ref + "д".repeat(60) + ".png",
+          currentRevisionRef: "rev_fixture",
+          previewAvailable: true,
+          mediaType: "image/png",
+        },
+      });
+    }
+    if (path === "/chat/rooms/" + room.ref + "/messages") {
+      expect(request.headers()["if-match"]).toBe('"1"');
+      const payload = request.postDataJSON() as SendChatRoomMessageInput;
+      const key = request.headers()["idempotency-key"] ?? "";
+      sent.push({ payload, key });
+      if (sent.length < 4)
+        return route.fulfill({
+          status: 503,
+          json: { status: 503, code: "UNAVAILABLE", retryable: true },
+        });
+      const ref = "message_" + String(sent.length);
+      messages.unshift({
+        ...original,
+        ...payload,
+        ref,
+        authorRef: userRef,
+        authorName: "Автор",
+        artifacts: payload.attachmentSetRef ? ["artifact_pic_upload"] : [],
+      });
+      return route.fulfill({ json: { ref } });
+    }
+    return route.fallback();
+  });
+  const path = "/projects/" + projectRef + "/runs";
+  await page.setViewportSize({ width, height: width > 600 ? 900 : 740 });
+  if (width > 600) {
+    await page.goto(path);
+    const sidebar = page.locator("#primary-navigation");
+    await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
+    await sidebar.getByText("Общие беседы", { exact: true }).click();
+  } else await page.goto(path + "?chatRoom=list");
+  const modal = page.getByRole("dialog").first();
+  const button = (name: string) =>
+    modal.getByRole("button", { name, exact: true });
+  async function checkWidth() {
+    const over = await modal.evaluate((node) =>
+      [
+        node,
+        ...Array.from(
+          node.querySelectorAll(
+            ".modal__body,.compose,.feed,.picks,.thread,.room-editor,.room-files,.mentions,.quote,.original",
+          ),
+        ),
+      ]
+        .filter((element) => element.scrollWidth - element.clientWidth > 2)
+        .map((element) => element.getAttribute("class")),
+    );
+    expect(over).toEqual([]);
+  }
+  await button("Создать беседу").click();
+  await modal.getByLabel("Название беседы").fill(room.title);
+  if (await modal.locator("select").count())
+    await modal.locator("select").selectOption(projectRef);
+  for (const entry of [peer, bot, second])
+    await modal.getByRole("checkbox", { name: entry.name }).check();
+  await checkWidth();
+  await button("Создать беседу").click();
+  await expect(page).toHaveURL(new RegExp("chatRoom=" + room.ref));
+  await button("К исходному сообщению").click();
+  const previous = modal.locator('[data-message="message_old"]');
+  await expect(previous).toBeFocused();
+  await expect(previous.locator(".thumbnails img")).toHaveCount(10);
+  await checkWidth();
+  const thumb = previous.locator(".thumbnails button").first();
+  await thumb.focus();
+  await thumb.click();
+  const gallery = page.getByRole("dialog").nth(1);
+  await expect(gallery.locator(".original")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(gallery).toContainText("2 / 10");
+  await page.keyboard.press("ArrowLeft");
+  await expect(gallery).toContainText("1 / 10");
+  await page.keyboard.press("Escape");
+  await expect(gallery).toHaveCount(0);
+  await expect(thumb).toBeFocused();
+  await modal.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 11 }, (_, i) => ({
+      name: String(i) + ".png",
+      mimeType: "image/png",
+      buffer: Buffer.from([1]),
+    })),
+  );
+  await expect(modal).toContainText("до 10 изображений");
+  await previous.getByText("Ответить").click();
+  const text = modal.getByRole("textbox");
+  await text.fill("Обсуждаем @текст");
+  await button("Отправить").click();
+  await button("Повторить отправку").click();
+  await expect(text).toHaveValue("");
+  expect(sent).toHaveLength(4);
+  expect(new Set(sent.map((item) => item.key)).size).toBe(1);
+  expect(sent[0]?.key).toBeTruthy();
+  for (const item of sent)
+    expect(item.payload).toEqual({
+      text: "Обсуждаем @текст",
+      replyRef: original.ref,
+      mentions: [],
+    });
+  await modal
+    .locator('[data-message="message_ai"]')
+    .getByText("Ответить")
+    .click();
+  await text.fill("Сверьте @коо");
+  await button("@" + bot.name).click();
+  await button("Упомянуть ИИ-сотрудника").click();
+  await button("@" + second.name).click();
+  await checkWidth();
+  await button("Отправить").click();
+  await expect(text).toHaveValue("");
+  expect(sent[4]?.payload).toEqual({
+    text: "Сверьте",
+    replyRef: answer.ref,
+    mentions: [bot.ref, second.ref],
+  });
+  await page.reload();
+  await expect(modal.locator('[data-message="message_5"]')).toBeVisible();
+  expect(sent).toHaveLength(5);
+  await text.fill("Проверим вместе");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      value: true,
+      configurable: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(modal.locator("article")).toHaveCount(0);
+  messages.unshift({
+    ...original,
+    ref: "peer_new",
+    text: "Новое сообщение от коллеги",
+    artifacts: [],
+  });
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(text).toHaveValue("Проверим вместе");
+  await expect(modal.getByText("Новое сообщение от коллеги")).toBeVisible();
+  await modal.locator('input[type="file"]').setInputFiles({
+    name: "лист.png",
+    mimeType: "image/png",
+    buffer: Buffer.from([1]),
+  });
+  await button("Отправить").click();
+  await expect(text).toHaveValue("");
+  expect(sent[5]?.payload).toEqual({
+    text: "Проверим вместе",
+    mentions: [],
+    attachmentSetRef: "aset_gallery",
+  });
+  await expect(modal.locator('[data-message="message_6"] img')).toHaveCount(1);
+  await button("Состав беседы").click();
+  await modal.getByRole("checkbox", { name: peer.name }).uncheck();
+  await button("Сохранить").click();
+  await expect(modal.getByText(/Участники · 1/)).toBeVisible();
+  removed = true;
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(modal).toContainText("Беседа недоступна");
+  await expect(modal.locator("article,textarea,img")).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+}

@@ -50,6 +50,7 @@ import { useAssistantStore } from "@/features/assistant/store";
 import { useAccessStore } from "@/features/access/store";
 import BrandingLogo from "@/features/branding/BrandingLogo.vue";
 import { chatReadThrough } from "@/features/chat-navigation/read-through";
+import ChatRooms from "@/features/chat-rooms/ChatRooms.vue";
 import SharedChats from "@/features/chat-navigation/SharedChats.vue";
 import ChatNavigation from "@/features/chat-navigation/ChatNavigation.vue";
 import { systemChatPath } from "@/features/chat-navigation/model";
@@ -1340,10 +1341,23 @@ onBeforeUnmount(() => {
     </div>
 
     <Teleport to="body">
+      <ChatRooms
+        v-if="
+          navigationReady &&
+          platform.bootstrap &&
+          typeof route.query.chatRoom === 'string' &&
+          route.query.chatRoom
+        "
+        :key="tabOwner() + ':' + route.query.chatRoom"
+        :target="route.query.chatRoom"
+        :project-ref="chatProjectRef || undefined"
+        :user-ref="platform.bootstrap.currentUser.ref"
+      />
       <SharedChats
         v-if="
           navigationReady &&
           platform.bootstrap &&
+          !route.query.chatRoom &&
           typeof route.query.sharedChat === 'string' &&
           route.query.sharedChat
         "

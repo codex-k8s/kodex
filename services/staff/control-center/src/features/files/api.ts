@@ -8,7 +8,6 @@ import {
   createProjectFolder,
   changeArtifactBinding,
   deleteArtifact,
-  downloadArtifactRevision,
   getArtifactImpact,
   listArtifacts,
   purgeArtifact,
@@ -35,30 +34,7 @@ import type {
   AsyncEntityPickerItem,
 } from "@/shared/ui/async-entity-picker";
 
-export async function readArtifactPreview(
-  artifact: Pick<Artifact, "ref" | "currentRevisionRef">,
-  signal: AbortSignal,
-): Promise<Blob> {
-  const { data } = await readWithRetry(
-    () =>
-      unwrap(
-        downloadArtifactRevision({
-          path: {
-            artifactRef: artifact.ref,
-            revisionRef: artifact.currentRevisionRef,
-          },
-          query: { purpose: "PREVIEW" },
-          parseAs: "blob",
-          signal: requestSignal(signal),
-        }),
-      ),
-    undefined,
-    signal,
-  );
-  signal.throwIfAborted();
-  if (!(data instanceof Blob)) throw new Error("Missing artifact preview");
-  return data;
-}
+export { readArtifactPreview } from "@/shared/api/artifact-preview";
 
 export async function bindArtifactToVfsFolder(
   artifact: Pick<Artifact, "ref" | "version">,

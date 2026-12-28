@@ -1,3 +1,4 @@
+import { chatRoomScenario } from "./chat-room-scenarios";
 import {
   expect,
   test,
@@ -3088,3 +3089,14 @@ test("после потери подтверждения записи черно
   await expect(input).toHaveValue(text);
   expect([...continuedTurns, ...sentMessages, ...launches]).toEqual([]);
 });
+
+for (const width of [1440, 390, 320]) {
+  test(`Общая беседа при ширине ${String(width)} проверяет галерею, адресатов, повтор и отзыв`, async ({
+    context,
+    page,
+  }) => {
+    const { unexpected } = await installChatNavigationFixture(context);
+    await chatRoomScenario(page, width, coordinator, bootstrap.currentUser.ref);
+    expect(unexpected).toEqual([]);
+  });
+}

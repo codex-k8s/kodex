@@ -55,6 +55,7 @@ import {
   targetChatPath,
   type ChatSection,
 } from "./model";
+import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 import { pinKey, pinnedConversation, useChatPins } from "./pins";
 
 const props = defineProps<{
@@ -64,6 +65,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ selectProject: [ref: string] }>();
 const { t } = useI18n();
+const roomLabels = useRoomLabels();
 const route = useRoute();
 const sessionLabel = useChatSessionLabel();
 const navigation = ref<HTMLElement>();
@@ -719,6 +721,17 @@ function openPin(pin: ChatPin): void {
       :entry-title="$t('chatNavigation.kodex')"
       :assistant-ref="platform.assistant?.ref"
       :image-url="agentImage(platform.assistant?.ref)"
+    />
+    <ChatNavRow
+      :title="roomLabels.rooms"
+      group-icon="SHARED"
+      heading
+      actionable
+      @open="
+        $router.replace({
+          query: { ...route.query, sharedChat: undefined, chatRoom: 'list' },
+        })
+      "
     />
     <ChatNavRow
       :title="$t('chatShare.inbox')"
