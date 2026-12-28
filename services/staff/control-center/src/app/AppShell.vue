@@ -850,7 +850,11 @@ watch(
   projectRef,
   (value, previous) => {
     selectProjectRef(value);
-    if (realtimeStarted.value && value !== previous)
+    if (
+      realtimeStarted.value &&
+      value !== previous &&
+      !platform.bootstrap?.supportViewRef
+    )
       realtime.changeProjectScope();
   },
   { immediate: true },
@@ -934,8 +938,14 @@ onMounted(() => {
 const maintenanceOnly = computed(
   () => route.name === "administration" && platform.administrationViaService,
 );
+// Просмотр участника не использует билет WebSocket оператора. При смене
+// проекта каждый список читается заново с правами выбранного участника.
+watch([realtimeStarted, projectRef], ([started, scope]) => {
+  if (started && platform.bootstrap?.supportViewRef)
+    void platform.refreshSupportOverview(scope);
+});
 watch([realtimeStarted, maintenanceOnly], ([started, separate]) => {
-  if (!started) return;
+  if (!started || platform.bootstrap?.supportViewRef) return;
   if (separate) realtime.closePlatform();
   else realtime.openPlatform();
 });
@@ -1108,7 +1118,7 @@ onBeforeUnmount(() => {
           }}</span>
         </RouterLink>
         <RealtimeStatus
-          v-if="!maintenanceOnly"
+          v-if="!maintenanceOnly && !platform.bootstrap?.supportViewRef"
           class="connection-status"
           :state="realtimeState"
           :labels="realtimeLabels"

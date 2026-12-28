@@ -58,7 +58,18 @@ func (s *supportSession) record(ctx context.Context, tx pgx.Tx, kind string) err
 	if err != nil {
 		return errs.ErrUnavailable
 	}
-	_, err = tx.Exec(ctx, supportAudit, ref, s.actor.organizationID, s.actor.actorID, "support.view."+strings.ToLower(kind), s.view.Ref, kind, "i18n:SUPPORT_VIEW_"+kind, s.actor.correlationRef, s.subjectID, s.operation)
+	message, ok := map[string]string{
+		"START":   "i18n:SUPPORT_VIEW_START",
+		"STOP":    "i18n:SUPPORT_VIEW_STOP",
+		"EXPIRED": "i18n:SUPPORT_VIEW_EXPIRED",
+		"REVOKED": "i18n:SUPPORT_VIEW_REVOKED",
+		"READ":    "i18n:SUPPORT_VIEW_READ",
+		"DENIED":  "i18n:SUPPORT_VIEW_DENIED",
+	}[kind]
+	if !ok {
+		return errs.ErrUnavailable
+	}
+	_, err = tx.Exec(ctx, supportAudit, ref, s.actor.organizationID, s.actor.actorID, "support.view."+strings.ToLower(kind), s.view.Ref, kind, message, s.actor.correlationRef, s.subjectID, s.operation)
 	if err != nil {
 		return errs.ErrUnavailable
 	}

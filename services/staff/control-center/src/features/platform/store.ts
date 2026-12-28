@@ -532,6 +532,16 @@ export const usePlatformStore = defineStore("platform", () => {
     );
   }
 
+  async function refreshSupportOverview(projectRef?: string): Promise<void> {
+    if (!bootstrap.value?.supportViewRef) return;
+    overview.value = undefined;
+    await Promise.all([
+      loadProjects(),
+      loadOverview(projectRef),
+      loadRuns(projectRef),
+    ]);
+  }
+
   async function loadOverview(projectRef?: string): Promise<void> {
     await query(
       "overview",
@@ -689,6 +699,8 @@ export const usePlatformStore = defineStore("platform", () => {
       (value) => {
         replace(projects, value.items);
         projectCollectionActions.value = value.nextActions;
+        if (bootstrap.value?.supportViewRef)
+          markRealtimeSnapshot("PROJECT", selectedProjectRef());
       },
       [0, 200, 600, 1_500, 3_000, 5_000],
     );
@@ -888,6 +900,8 @@ export const usePlatformStore = defineStore("platform", () => {
         ).data.items,
       (values) => {
         reconcileRuns(values);
+        if (bootstrap.value?.supportViewRef)
+          markRealtimeSnapshot("RUN", projectRef, { runs: values });
       },
     );
   }
@@ -3732,6 +3746,7 @@ export const usePlatformStore = defineStore("platform", () => {
     loadBootstrap,
     applyAuthenticatedBootstrap,
     loadOverview,
+    refreshSupportOverview,
     search,
     loadMoreSearch,
     cancelSearch,
