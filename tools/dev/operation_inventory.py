@@ -357,8 +357,8 @@ PROFILES.update({
         "test-install-contract"),
     "подготовка хоста": ("Настроить узел, сеть и доступ узла к реестру образов до первого запуска", "root на целевом узле и независимый вход по SSH",
         "Мастер → Установка → Установка по компонентам → Подготовка узла, Реестр образов",
-        "prepare-host.sh preflight → apply → readback. install.sh registry → configure-node-registry.sh", "Настольный. Второй вход по SSH оператор сохраняет и проверяет лично",
-        "test_portable_components.py, install-contract-test.sh"),
+        "prepare-host.sh preflight → apply → readback. install.sh registry → configure-node-registry.sh → node-registry-activation.sh для проверки применения настроек K3s", "Настольный. Второй вход по SSH оператор сохраняет и проверяет лично",
+        "test_portable_components.py, registry-credential-files-test.py, node-registry-activation-test.py, install-contract-test.sh"),
     "сброс хоста": ("Удалить установку с согласованного пустого узла", "root и подтверждение с независимым входом и проверенной копией",
         "Мастер → Установка → Установка по компонентам → Сброс пустого узла → Проверить узел, Сбросить узел",
         "reset-host.sh --confirm-destroy", "Настольный. Защита имени и загрузки узла, сверка внешнего SHA-256 копии, отдельное подтверждение и проверка удаления",
@@ -399,8 +399,8 @@ PROFILES.update({
         "Установщик на отдельном узле разработки и обычный пользователь на своём рабочем месте",
         "Мастер → Вход и сеть → Доступ Teleport",
         "portable_teleport → infra/teleport/bootstrap-host.sh, bootstrap.sh и install-tsh-client.sh. Перед изменением узла remote-dev.sh teleport и up сверяют состав маршрута через bootstrap.sh --mode inventory",
-        "Настольный. Первоначальная установка на свободном узле, привязка маршрута с проверкой UID и resourceVersion, клиент и вход GitHub. При обнаружении прежнего выпуска Helm установка останавливается без его удаления. SSH и права API проверяются независимо",
-        "test_portable_teleport.py, remote-disposable-cluster-contract-test.sh"),
+        "Настольный. Подготовка нового узла и продолжение своей подтверждённой попытки через host-checkpoint.sh, привязка маршрута с проверкой UID и resourceVersion, клиент и вход GitHub. При обнаружении прежнего выпуска Helm установка останавливается без его удаления. SSH и права API проверяются независимо",
+        "test_portable_teleport.py, test_portable_teleport_resume.py, remote-disposable-cluster-contract-test.sh"),
     "установка служб": ("Подготовить базовые службы и реестр первичной установки", "Оператор кластера и хранилища",
         "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
         "install.sh trust и registry → infra/bootstrap-registry и infra/service-infrastructure", "Настольный. Параметры из закрытого файла, подтверждение и штатная проверка обеих служб",
@@ -686,7 +686,7 @@ MODE_PROFILES = {
     "tools/install/portable_session_watch.py": {"проверка архива": ("watch",)},
     "tools/install/portable_image_evidence.py": {"отчёт образа": ("verify",)},
     "tools/install/portable_teleport.py": {
-        "доступ к хосту": ("host", "route", "client", "login", "review", "apply", "readback"),
+        "доступ к хосту": ("host", "resume", "route", "client", "login", "review", "apply", "readback"),
     },
     "tools/install/portable_ssh.py": {
         "доступ SSH": ("policy", "plan", "install", "revoke", "review", "apply", "readback"),
@@ -1041,7 +1041,7 @@ def registered_paths():
             "workspace_storage_profile.py write-env-file.sh"
         ),
         "первичный провайдер": "model-provider.py provider-bootstrap.py",
-        "подготовка хоста": "configure-ipv6-ingress-bridge.sh configure-node-registry.sh prepare-host.sh",
+        "подготовка хоста": "configure-ipv6-ingress-bridge.sh configure-node-registry.sh node-registry-activation.sh prepare-host.sh",
         "поставка Actions": "release-platform.sh",
         "проба провайдера": "provider_probe_rollout.py",
         "проверка маршрута": "model_provider_tls_proof.py provider_catalog_request.py",
@@ -1248,7 +1248,7 @@ def registered_paths():
     add("infra", {
         "GitHub и ARC": "arc/bootstrap.sh github/bootstrap-actions-policy.sh",
         "вход и сертификаты": "identity/bootstrap.sh",
-        "доступ к хосту": "teleport/bootstrap-host.sh teleport/bootstrap.sh",
+        "доступ к хосту": "teleport/bootstrap-host.sh teleport/bootstrap.sh teleport/host-checkpoint.sh",
         "исполнитель входа": "public-ingress/edge-unit-worker.mjs",
         "контроль сборки": (
             "arc/job-started-owner-gate.sh arc/lib/registry-host.sh arc/render-helm-values.sh "
@@ -1700,7 +1700,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.26.1", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.27.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

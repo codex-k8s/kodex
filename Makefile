@@ -185,6 +185,7 @@ test-install-contract:
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_change_delivery.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_ssh.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_teleport.py'
+	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_teleport_resume.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_api_access.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_public_edge.py'
 	@timeout 120s python3 -B -m unittest discover -s tools/install -p 'test_portable_runner_delivery.py'
@@ -717,6 +718,7 @@ check-proto-codegen: check-proto-toolchain
 .PHONY: test-registry-credential-files
 test-registry-credential-files:
 	@timeout 60s python3 scripts/tests/registry-credential-files-test.py
+	@timeout 120s python3 -B scripts/tests/node-registry-activation-test.py
 
 .PHONY: test-managed-consumer-contract
 test-managed-consumer-contract:
