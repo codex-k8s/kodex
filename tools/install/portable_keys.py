@@ -172,24 +172,31 @@ def drafts(action, fields, approved=None):
         detail = f"{config['context']} · {draft.NAMESPACE} · {namespace}\nБрокер · {status(current)}\n"
         if action == "restore":
             wizard.require(not serving and current == candidate, "EXACT_RECOVERY_REQUIRED")
-            detail += "Создать отсутствующую проекцию и проверить резерв. Счётчики останутся без изменений."
+            detail += ("Создать отсутствующую проекцию. Сверить резерв или создать его при отсутствии. "
+                       "Счётчики останутся без изменений.")
         elif action == "export":
             wizard.require(reserved, "BACKUP_REQUIRED")
             detail += f"Выгрузить проверенный резерв в {operator.name(current)}.json."
+        elif action == "preserve" and reserved:
+            wizard.require(not serving or serving[1] == current, "BROKER_ACK_REQUIRED")
+            detail += "Сверить существующий резерв. В кластере изменений не будет."
+            if not serving:
+                detail += " Проекция отсутствует. Для её возврата выберите «Восстановить»."
         else:
             wizard.require(serving and serving[1] == current, "BROKER_ACK_REQUIRED")
             if action == "preserve":
-                detail += "Сверить существующий резерв." if reserved else "Создать неизменяемый резерв в кластере."
+                detail += "Создать неизменяемый резерв в кластере."
+            elif action == "prepare":
+                wizard.require(reserved, "BACKUP_REQUIRED")
+                output = folder / f"draft-next-r{rev + 1}.json"
+                wizard.require(not os.path.lexists(output), "NEW_OUTPUT_REQUIRED")
+                detail += (f"Выгрузить {operator.name(current)}.json и сохранить {output.name} с новым ключом. "
+                           "В кластере изменений не будет.")
             else:
                 wizard.require(reserved, "BACKUP_REQUIRED")
-                if action == "prepare":
-                    output = folder / f"draft-next-r{rev + 1}.json"
-                    wizard.require(not os.path.lexists(output), "NEW_OUTPUT_REQUIRED")
-                    detail += (f"Выгрузить {operator.name(current)}.json и сохранить {output.name} с новым ключом. "
-                               "В кластере изменений не будет.")
-                else:
-                    wizard.require(candidate["revision"] == rev + 1, "NEXT_REVISION_REQUIRED")
-                    detail += f"Заменить проекцию с сохранением прежних ключей. Новая {status(candidate)}"
+                wizard.require(candidate["revision"] == rev + 1, "NEXT_REVISION_REQUIRED")
+                detail += ("Создать или проверить неизменяемый резерв следующей ревизии. "
+                           f"Заменить проекцию с сохранением прежних ключей. Новая {status(candidate)}")
         binding = (hashes, namespace, guard["metadata"]["uid"], serving[2] if serving else None,
                    reserved, location(folder), fields["file"] if candidate else None,
                    wizard.checksum(material) if material else None)
@@ -201,7 +208,13 @@ def drafts(action, fields, approved=None):
         def apply():
             wizard.require(operator.serving() == serving, "KEY_PROJECTION_CHANGED")
             if action == "preserve":
-                operator.backup(serving[0], current, snapshot)
+                if reserved:
+                    # Подтверждение сверки не разрешает восстановить исчезнувший
+                    # Secret или принять новый объект с тем же именем.
+                    wizard.require(backup(operator, snapshot) == reserved, "KEY_BACKUP_CHANGED")
+                else:
+                    operator.backup(serving[0], current, snapshot)
+                operator.same(snapshot)
                 wizard.require(operator.serving() == serving, "KEY_PROJECTION_CHANGED")
                 return f"Резерв проверен. {status(current)}", None
             if action in ("export", "prepare"):

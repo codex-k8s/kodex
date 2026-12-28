@@ -27,6 +27,9 @@ def fixture():
         path = root / args[args.index("get") + 2]
         if path.exists():
             sys.stdout.buffer.write(path.read_bytes())
+            if path.name.startswith("draft-key-backup-") and (root / "expire").exists():
+                (root / "expire").unlink()
+                path.unlink()
         elif "--ignore-not-found" not in args:
             sys.exit(1)
         return
@@ -147,6 +150,16 @@ class KeyActions(DesktopFixture):
             operator.export(self.root, expected=preview)
         get.assert_not_called()
         self.assertFalse(list(self.root.iterdir()))
+
+    def test_check_only_confirmation_never_recreates_disappearing_backup(self):
+        api = self.setup_cluster()
+        approved = keys.drafts("preserve", self.fields)
+        self.assertIn("Сверить существующий резерв", approved.details)
+        (api / "expire").touch()
+        with self.assertRaises((keys.wizard.Rejected, keys.draft.Rejected)):
+            keys.drafts("preserve", self.fields, approved)
+        self.assertFalse((api / "expire").exists())
+        self.assertFalse(list(api.glob("draft-key-backup-*")))
 
     def test_real_bootstrap_recovery_and_interrupted_rotation(self):
         api = self.setup_cluster()
