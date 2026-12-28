@@ -1,8 +1,10 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +145,39 @@ func TestChatRoomsComponent(t *testing.T) {
 	history, err = service.ReadChatRoom(ctx, owner, room.Ref, "")
 	if err != nil || len(history.Items) != 8 {
 		t.Fatalf("reply dispatches: %d %v", len(history.Items), err)
+	}
+	image := avatarPNG(t)
+	var photos []string
+	for i := range 11 {
+		key := fmt.Sprintf("photo-%02d", i)
+		photo, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "room-file-" + key}, platformrepo.ArtifactUpload{
+			ProjectRef: project.Ref, FileName: key + ".png", MediaType: "image/png", SizeBytes: int64(len(image)), Reader: bytes.NewReader(image)})
+		if err != nil {
+			t.Fatalf("image %d: %v", i, err)
+		}
+		photos = append(photos, photo.Ref)
+	}
+	oversized := finalizedAttachmentSetRef(t, ctx, service, owner, project.Ref, "RUN_INPUT", "room-too-many", photos...)
+	if _, err := service.SendChatRoomMessage(ctx, owner, mutation("too-many"), room.Ref, "Photos", "", nil, oversized); !errors.Is(err, errs.ErrInvalid) {
+		t.Fatalf("eleven images: %v", err)
+	}
+	batch := finalizedAttachmentSetRef(t, ctx, service, owner, project.Ref, "RUN_INPUT", "room-gallery", photos[:10]...)
+	if _, err := service.SendChatRoomMessage(ctx, member, mutation("borrow"), room.Ref, "Repost", "", nil, batch); err == nil {
+		t.Fatal("another user forwarded an unshared set")
+	}
+	if _, err := service.SendChatRoomMessage(ctx, owner, mutation("ten"), room.Ref, "", "", nil, batch); err != nil {
+		t.Fatalf("ten images: %v", err)
+	}
+	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(history.Items) != 9 || len(history.Items[0].Artifacts) != 10 {
+		t.Fatalf("image-only message: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, owner, mutation("two-agents"), room.Ref, "Review", "", staff, ""); err != nil {
+		t.Fatalf("two employees: %v", err)
+	}
+	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(history.Items) != 12 || !history.Items[0].FromAgent || !history.Items[1].FromAgent || history.Items[0].AuthorRef == history.Items[1].AuthorRef {
+		t.Fatalf("expected two employees: %v", err)
 	}
 	updated, err := service.ReplaceChatRoomMembers(ctx, owner, mutation("remove"), room.Ref, nil, staff)
 	if err != nil || updated.Version != 2 {

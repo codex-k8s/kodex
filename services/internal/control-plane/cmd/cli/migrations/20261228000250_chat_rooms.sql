@@ -82,6 +82,36 @@ $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION control_plane.private_file_allowed(uuid,uuid,uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION control_plane.private_file_allowed(uuid,uuid,uuid) TO control_plane_runtime;
+
+-- +goose StatementBegin
+DO $graph$
+DECLARE
+    target constant regprocedure := 'control_plane.purge_project_database(uuid,uuid,text)'::regprocedure;
+    original text;
+    definition text;
+    attributes jsonb;
+    repaired text;
+BEGIN
+    SELECT p.prosrc, pg_get_functiondef(p.oid), to_jsonb(p)-'prosrc'
+      INTO STRICT original, definition, attributes FROM pg_proc p WHERE p.oid=target;
+    IF encode(sha256(convert_to(original,'UTF8')),'hex') <> '0eda2492d441ac4ecd0d8dff27ec4ea2e1d76188ff0e44a515de440ab02ff054' THEN
+        RAISE EXCEPTION 'Unexpected project purge predecessor';
+    END IF;
+    repaired := replace(replace(original,
+        'IF v_nodes <> 154 OR v_node_fingerprint <> ''ae41e4be227bf48737de3a15a049c61d'' THEN',
+        'IF v_nodes <> 157 OR v_node_fingerprint <> ''6ed7fadd3b713a065fd999ddf87efeeb'' THEN'),
+        'IF v_edges <> 400 OR v_edge_fingerprint <> ''8593dca0782a988fbe0c89db3ab0c7a5'' THEN',
+        'IF v_edges <> 405 OR v_edge_fingerprint <> ''cd5a68a731ed50fbe432aaf23e1ed999'' THEN');
+    EXECUTE 'DO $verify$ DECLARE v_nodes integer; v_node_fingerprint text; v_edges integer; v_edge_fingerprint text; BEGIN '
+            || substr(repaired, position('    WITH RECURSIVE nodes(relation_id) AS (' IN repaired),
+            position('    v_transaction_id := pg_current_xact_id();' IN repaired)-position('    WITH RECURSIVE nodes(relation_id) AS (' IN repaired))
+            || 'END $verify$';
+    EXECUTE replace(definition,original,repaired);
+    IF NOT EXISTS (SELECT 1 FROM pg_proc p WHERE p.oid=target AND to_jsonb(p)-'prosrc'=attributes AND p.prosrc=repaired) THEN
+        RAISE EXCEPTION 'Chat rooms purge replacement mismatch';
+    END IF;
+END $graph$;
+-- +goose StatementEnd
 RESET ROLE;
 
 -- +goose Down
