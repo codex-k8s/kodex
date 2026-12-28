@@ -105,6 +105,7 @@ function sessionRetryDelay(problem: AppProblem, attempt: number) {
   if (minimum <= 5_000) return Math.max(minimum, delay);
 }
 const runtimeSecretRevealPendingLifetimeMs = 5 * 60 * 1000;
+const logoutSignalKey = "kodex.session.logout";
 const renewalChannelName = "kodex.session";
 
 export interface LoginCompletion {
@@ -204,6 +205,44 @@ export const useSessionStore = defineStore("session", () => {
   renewalBus.subscribe(() => {
     void refreshMetadata();
   });
+  // Соседняя вкладка может только закрыть старый экран. Открыть новый
+  // профиль можно лишь после проверки обеих частей сеанса на сервере.
+  let sessionStartedAt = Date.now();
+  function observeLogout(completedAt: unknown): void {
+    if (
+      loggingOut ||
+      (!metadata.value && phase.value !== "checking") ||
+      typeof completedAt !== "number" ||
+      !Number.isSafeInteger(completedAt) ||
+      completedAt < sessionStartedAt
+    )
+      return;
+    setUnauthenticated();
+  }
+  function logoutStorage(event: StorageEvent): void {
+    if (event.key === logoutSignalKey && event.newValue)
+      observeLogout(Number(event.newValue));
+  }
+  function logoutMessage(event: MessageEvent<unknown>): void {
+    const data = event.data as { type?: unknown; completedAt?: unknown } | null;
+    if (data?.type === "session-logout") observeLogout(data.completedAt);
+  }
+  function finishLogout(): void {
+    setUnauthenticated();
+    const completedAt = Date.now();
+    try {
+      window.localStorage.setItem(logoutSignalKey, String(completedAt));
+      window.localStorage.removeItem(logoutSignalKey);
+    } catch {
+      try {
+        renewalChannel?.postMessage({ type: "session-logout", completedAt });
+      } catch {
+        // При закрытии документа канал мог уже завершить работу.
+      }
+    }
+  }
+  window.addEventListener("storage", logoutStorage);
+  renewalChannel?.addEventListener("message", logoutMessage);
   const handleWake = (): void => {
     if (document.visibilityState === "hidden" || loggingOut || !metadata.value)
       return;
@@ -229,6 +268,8 @@ export const useSessionStore = defineStore("session", () => {
     generation += 1;
     loggingOut = true;
     void cancelRenewal();
+    window.removeEventListener("storage", logoutStorage);
+    renewalChannel?.removeEventListener("message", logoutMessage);
     renewalBus.close();
     document.removeEventListener("visibilitychange", handleWake);
     window.removeEventListener("pageshow", handleWake);
@@ -305,6 +346,13 @@ export const useSessionStore = defineStore("session", () => {
   function isCurrentSession(current: number): boolean {
     return current === generation && !loggingOut;
   }
+  function sameSession(value: OwnerSessionMetadata): boolean {
+    // Продление не меняет поколение. При смене профиля без нового
+    // bootstrap запрещено повторно использовать прежние данные.
+    if (metadata.value?.generation === value.generation) return true;
+    setUnauthenticated();
+    return false;
+  }
   function currentMetadataRequest(): Promise<void> | undefined {
     return metadataRequest;
   }
@@ -323,6 +371,7 @@ export const useSessionStore = defineStore("session", () => {
           getOwnerSession({ signal: requestSignal() }),
         );
         if (!isCurrentSession(current)) return;
+        if (!sameSession(response.data)) return;
         acceptMetadata(response.data, performance.now() - started, true);
         phase.value = "authenticated";
         renewalFailures = 0;
@@ -455,6 +504,7 @@ export const useSessionStore = defineStore("session", () => {
     const signal = background ? backgroundSignal : undefined;
     if (signal?.aborted) return;
     const current = ++generation;
+    sessionStartedAt = Date.now();
     loginFailed.value = false;
     if (!background) {
       phase.value = "checking";
@@ -516,6 +566,7 @@ export const useSessionStore = defineStore("session", () => {
   ): Promise<void> {
     if (loginRedirectRequest) return await loginRedirectRequest;
     const current = ++generation;
+    sessionStartedAt = Date.now();
     loginFailed.value = false;
     phase.value = "checking";
     problem.value = undefined;
@@ -751,6 +802,7 @@ export const useSessionStore = defineStore("session", () => {
   }
   async function performLoginCompletion(): Promise<LoginCompletion> {
     const current = ++generation;
+    sessionStartedAt = Date.now();
     pendingEmailConfirmation.value = undefined;
     phase.value = "checking";
     problem.value = undefined;
@@ -928,7 +980,7 @@ export const useSessionStore = defineStore("session", () => {
               signal: requestSignal(),
             }),
           );
-          setUnauthenticated();
+          finishLogout();
           const oidc = runtimeConfig().oidc;
           if (oidc.endSessionUrl) {
             const endSession = new URL(oidc.endSessionUrl);
@@ -947,7 +999,7 @@ export const useSessionStore = defineStore("session", () => {
             normalized.kind === "unauthorized" ||
             normalized.code === "OWNER_CONTEXT_CHANGED"
           ) {
-            setUnauthenticated();
+            finishLogout();
             return;
           }
           if (attempt === 0 && normalized.retryable) continue;
@@ -1036,6 +1088,7 @@ export const useSessionStore = defineStore("session", () => {
           }),
         );
         if (controller.signal.aborted || !isCurrentSession(current)) return;
+        if (!sameSession(response.data)) return;
         acceptMetadata(response.data, performance.now() - started);
         const completedAt = Date.now();
         renewalFailures = 0;

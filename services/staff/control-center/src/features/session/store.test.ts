@@ -622,6 +622,81 @@ describe("BFF session lifecycle", () => {
     expect(api.getBootstrapState).toHaveBeenCalledTimes(2);
     expect(session.phase).toBe("authenticated");
   });
+  test("завершает соседнюю вкладку и отбрасывает запоздалый ответ без повторного выхода", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    let complete!: (value: { data: OwnerSessionMetadata }) => void;
+    api.getOwnerSession.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const pending = session.refreshMetadata();
+    const closedAt = String(Date.now());
+    const signal = () =>
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), {
+          key: "kodex.session.logout",
+          newValue: closedAt,
+        }),
+      );
+    signal();
+    complete({ data: metadata({ version: 99 }) });
+    await pending;
+    expect(session.phase).toBe("unauthenticated");
+    expect(session.connectionIdentity).toBe("");
+    expect(api.deleteOwnerSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await session.probe();
+    signal();
+    expect(session.phase).toBe("authenticated");
+  });
+  test("успешный выход передаёт только время и не зависит от доступности хранилища", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class extends EventTarget {
+        postMessage = postMessage;
+        close() {}
+      },
+    );
+    const session = useSessionStore();
+    await session.probe();
+    const store = window.localStorage.setItem.bind(window.localStorage);
+    vi.spyOn(window.localStorage, "setItem").mockImplementation(
+      (key, value) => {
+        if (key === "kodex.session.logout") throw new Error("storage disabled");
+        store(key, value);
+      },
+    );
+    await session.logout();
+    expect(session.phase).toBe("unauthenticated");
+    expect(postMessage).toHaveBeenCalledWith({
+      type: "session-logout",
+      completedAt: Date.now(),
+    });
+  });
+  test("при смене поколения нельзя оставить данные прежнего профиля", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    api.getOwnerSession.mockResolvedValueOnce({
+      data: metadata({ generation: "22222222-2222-4222-8222-222222222222" }),
+    });
+    await session.refreshMetadata();
+    expect(session.phase).toBe("unauthenticated");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+  });
+  test("продление не подменяет поколение сеанса", async () => {
+    const session = useSessionStore();
+    await session.probe();
+    api.renewOwnerSession.mockResolvedValueOnce({
+      data: metadata({ generation: "22222222-2222-4222-8222-222222222222" }),
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(api.renewOwnerSession).toHaveBeenCalledOnce();
+    expect(session.phase).toBe("unauthenticated");
+    expect(session.authenticatedBootstrap).toBeUndefined();
+  });
   test("берёт CP revision с сервера для logout и очищает локальные recovery", async () => {
     values.set("kodex.configuration.git-source-attempts", "safe-intent");
     values.set("kodex.oidc.runtime-secret-draft-suggestion", "safe-intent");
