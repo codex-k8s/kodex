@@ -12,10 +12,14 @@ usage() {
     '  --backend-address <private-IPv4> --kube-cluster-name <name>' \
     '  --kubeconfig <root-owned-path> --github-client-id-file <path>' \
     '  --github-client-secret-file <path> --github-organization <name>' \
-    '  --github-team <slug> [--ssh-login <name>] [--kubernetes-group <name>] [--new-host-only]' >&2
+    '  --github-team <slug> [--ssh-login <name>] [--kubernetes-group <name>] [--new-host-only]' \
+    '  [--host-attempt <id> [--resume-host [--reviewed-host-sha256 <sha256>]]]' >&2
 }
 
 new_host_only=false
+host_attempt=""
+resume_host=false
+reviewed_host=""
 mode=""
 host=""
 backend_address=""
@@ -29,6 +33,9 @@ ssh_login=kodex-teleport
 kubernetes_group=kodex-teleport-dev-observers
 while (($# > 0)); do
   case "$1" in
+    --host-attempt) host_attempt=${2:-}; shift 2 ;;
+    --resume-host) resume_host=true; shift ;;
+    --reviewed-host-sha256) reviewed_host=${2:-}; shift 2 ;;
     --new-host-only) new_host_only=true; shift ;;
     --mode) mode=${2:-}; shift 2 ;;
     --host) host=${2:-}; shift 2 ;;
@@ -74,14 +81,17 @@ done
 
 config_file=/etc/teleport.yaml
 data_directory=/var/lib/teleport
-certificate_directory=$data_directory/certs
-system_ca_file=/etc/ssl/certs/ca-certificates.crt
-ca_key_file=$certificate_directory/internal-ca.key
-ca_certificate_file=$certificate_directory/internal-ca.crt
-proxy_key_file=$certificate_directory/proxy.key
-proxy_certificate_file=$certificate_directory/proxy.crt
-trust_bundle_file=$certificate_directory/trust-bundle.pem
-teleport_kubeconfig=$data_directory/kubeconfig
+set_material_paths() {
+  certificate_directory=$data_directory/certs
+  system_ca_file=/etc/ssl/certs/ca-certificates.crt
+  ca_key_file=$certificate_directory/internal-ca.key
+  ca_certificate_file=$certificate_directory/internal-ca.crt
+  proxy_key_file=$certificate_directory/proxy.key
+  proxy_certificate_file=$certificate_directory/proxy.crt
+  trust_bundle_file=$certificate_directory/trust-bundle.pem
+  teleport_kubeconfig=$data_directory/kubeconfig
+}
+set_material_paths
 unit_file=/etc/systemd/system/teleport.service
 role_name=kodex-dev-access
 
@@ -269,55 +279,49 @@ readback_teleport_kubeconfig() {
     fail 'Teleport Kubernetes configuration differs from the supported profile'
 }
 
-if [[ "$new_host_only" == true && "$mode" != readback ]]; then
-  [[ "$ssh_login" == kodex-teleport && "$kubernetes_group" == kodex-teleport-dev-observers ]] ||
-    fail 'unexpected development access profile'
-  if getent passwd "$ssh_login" >/dev/null || getent group "$ssh_login" >/dev/null; then
-    fail 'dedicated Teleport account already exists'
-  fi
-  for candidate in "$config_file" "$data_directory" "$unit_file" "/home/$ssh_login" /etc/systemd/system/teleport.service.d; do
-    [[ ! -e "$candidate" && ! -L "$candidate" ]] || fail 'existing Teleport host requires separate review'
-  done
-  [[ "$(systemctl show -p LoadState --value teleport.service)" == not-found ]] ||
-    fail 'existing Teleport unit requires separate review'
-fi
+verify_role() {
+  teleport_ctl --config="$config_file" get "role/$role_name" --format=json | jq -e \
+    --arg login "$ssh_login" --arg group "$kubernetes_group" '
+      length == 1 and
+      (.[0].spec | keys | sort) == ["allow","deny","options"] and
+      (.[0].spec.allow | keys | sort) ==
+        ["kubernetes_groups","kubernetes_labels","kubernetes_resources","logins","node_labels"] and
+      .[0].spec.allow.logins == [$login] and
+      .[0].spec.allow.node_labels.environment == "development" and
+      .[0].spec.allow.node_labels == {"environment":"development"} and
+      .[0].spec.allow.kubernetes_labels.environment == "development" and
+      .[0].spec.allow.kubernetes_labels == {"environment":"development"} and
+      .[0].spec.allow.kubernetes_groups == [$group] and
+      .[0].spec.allow.kubernetes_resources ==
+        [{"api_group":"*","kind":"*","name":"*","namespace":"*","verbs":["*"]}] and
+      .[0].spec.deny == {} and
+      .[0].spec.options.forward_agent == false and
+      .[0].spec.options.ssh_file_copy == false and
+      .[0].spec.options.create_db_user == false and
+      .[0].spec.options.create_desktop_user == false and
+      .[0].spec.options.max_session_ttl == "8h0m0s"
+    ' >/dev/null || fail 'Teleport bounded development role readback failed'
+}
 
-if [[ "$mode" == preflight ]]; then
-  validate_identity_inputs
-  [[ -d /run/systemd/system ]] || fail 'systemd is required'
-  printf 'Kodex Teleport host preflight completed\n'
-  exit 0
-fi
+verify_connector() {
+  teleport_ctl --config="$config_file" get github/github --format=json --with-secrets | jq -e \
+    --arg host "$host" --arg organization "$github_organization" --arg team "$github_team" \
+    --rawfile client_id "$github_client_id_file" --rawfile client_secret "$github_client_secret_file" '
+      length == 1 and
+      (.[0].spec | keys | sort) ==
+        ["api_endpoint_url","client_id","client_secret","display","endpoint_url","redirect_url","teams_to_logins","teams_to_roles"] and
+      .[0].spec.client_id == ($client_id | rtrimstr("\n")) and
+      .[0].spec.client_secret == ($client_secret | rtrimstr("\n")) and
+      .[0].spec.display == "GitHub" and
+      .[0].spec.endpoint_url == "" and .[0].spec.api_endpoint_url == "" and
+      .[0].spec.teams_to_logins == null and
+      .[0].spec.redirect_url == ("https://" + $host + "/v1/webapi/github/callback") and
+      .[0].spec.teams_to_roles ==
+        [{"organization":$organization,"team":$team,"roles":["kodex-dev-access"]}]
+    ' >/dev/null || fail 'Teleport GitHub connector readback failed'
+}
 
-validate_identity_inputs
-if [[ "$mode" == apply ]]; then
-  if [[ "$new_host_only" == true ]] || ! getent passwd "$ssh_login" >/dev/null; then
-    useradd --create-home --shell /bin/bash --user-group "$ssh_login"
-  fi
-  [[ "$(id -u "$ssh_login")" -ge 1000 ]] || fail 'Teleport SSH login is not an unprivileged user'
-  if [[ "$new_host_only" == true ]]; then
-    passwd --lock "$ssh_login" >/dev/null 2>&1 || fail 'Teleport password lock failed'
-  else
-    passwd --lock "$ssh_login" >/dev/null 2>&1 || true
-  fi
-
-  install -d -m 0700 -o root -g root "$data_directory"
-  ensure_certificates
-  install_teleport_kubeconfig
-
-  temporary_directory=$(mktemp -d)
-  cleanup() { rm -rf -- "$temporary_directory"; }
-  trap cleanup EXIT
-  candidate_config=$temporary_directory/teleport.yaml
-  candidate_unit=$temporary_directory/teleport.service
-  render_config "$candidate_config"
-  render_unit "$candidate_unit"
-  teleport configure --test="$candidate_config" >/dev/null || fail 'Teleport host configuration is invalid'
-  install -m 0600 -o root -g root "$candidate_config" "$config_file"
-  install -m 0644 -o root -g root "$candidate_unit" "$unit_file"
-  systemctl daemon-reload
-  systemctl enable teleport >/dev/null
-  systemctl restart teleport
+wait_for_teleport() {
   for _ in $(seq 1 90); do
     systemctl is-active --quiet teleport &&
       teleport_ctl --config="$config_file" status >/dev/null 2>&1 && break
@@ -325,6 +329,86 @@ if [[ "$mode" == apply ]]; then
   done
   systemctl is-active --quiet teleport || fail 'Teleport host service is unavailable'
   teleport_ctl --config="$config_file" status >/dev/null 2>&1 || fail 'Teleport Auth Service is unavailable'
+}
+
+# shellcheck source=infra/teleport/host-checkpoint.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/host-checkpoint.sh"
+if [[ -n "$host_attempt" ]]; then
+  [[ "$new_host_only" == true && "$host_attempt" =~ ^[a-f0-9]{32}$ &&
+     "$ssh_login" == kodex-teleport && "$kubernetes_group" == kodex-teleport-dev-observers ]] ||
+    fail 'invalid Teleport host attempt'
+elif [[ "$resume_host" == true ]]; then
+  fail 'Teleport host attempt required'
+fi
+if [[ "$resume_host" == true && "$mode" == apply ]]; then
+  [[ "$reviewed_host" =~ ^[a-f0-9]{64}$ ]] || fail 'reviewed Teleport checkpoint required'
+elif [[ -n "$reviewed_host" || ( "$resume_host" == true && "$mode" == readback ) ]]; then
+  fail 'unexpected Teleport continuation'
+fi
+validate_identity_inputs
+if [[ "$mode" == apply || -n "$host_attempt" ]]; then
+  lock_host_setup
+fi
+if [[ "$resume_host" == true || ( -n "$host_attempt" && "$mode" == readback ) ]]; then
+  open_checkpoint
+elif [[ "$new_host_only" == true && "$mode" != readback ]]; then
+  [[ "$ssh_login" == kodex-teleport && "$kubernetes_group" == kodex-teleport-dev-observers ]] ||
+    fail 'unexpected development access profile'
+  check_account_free
+  for candidate in "$config_file" "$data_directory" "$unit_file" "$unit_file.d" "$checkpoint_dir"; do
+    require_absent "$candidate"
+  done
+  check_unit_free
+  if [[ -n "$host_attempt" && "$mode" == apply ]]; then
+    checkpoint_digest 0 >/dev/null
+    mkdir -m 0700 "$checkpoint_dir"
+    save_checkpoint 0
+  fi
+elif [[ "$mode" == apply && -e "$checkpoint_dir" ]]; then
+  # Старый клиент не может перезаписать незавершённую попытку мастера.
+  if [[ ! -f "$checkpoint_file" || -L "$checkpoint_file" ]] ||
+     ! grep -Eq '^7 [a-f0-9]{64}$' "$checkpoint_file"; then
+    fail 'unfinished Teleport setup requires review'
+  fi
+fi
+
+if [[ "$mode" == preflight ]]; then
+  [[ -d /run/systemd/system ]] || fail 'systemd is required'
+  printf 'Kodex Teleport host preflight completed\n'
+  exit 0
+fi
+
+if [[ "$mode" == apply ]]; then
+  temporary_directory=$(mktemp -d)
+  cleanup() { rm -rf -- "$temporary_directory"; }
+  trap cleanup EXIT
+  candidate_config=$temporary_directory/teleport.yaml
+  candidate_unit=$temporary_directory/teleport.service
+  render_config "$candidate_config"
+  render_unit "$candidate_unit"
+  if [[ -n "$host_attempt" ]]; then
+    prepare_attempt
+  else
+    if [[ "$new_host_only" == true ]] || ! getent passwd "$ssh_login" >/dev/null; then
+      useradd --create-home --shell /bin/bash --user-group "$ssh_login"
+    fi
+    [[ "$(id -u "$ssh_login")" -ge 1000 ]] || fail 'Teleport SSH login is not an unprivileged user'
+    if [[ "$new_host_only" == true ]]; then
+      passwd --lock "$ssh_login" >/dev/null 2>&1 || fail 'Teleport password lock failed'
+    else
+      passwd --lock "$ssh_login" >/dev/null 2>&1 || true
+    fi
+    install -d -m 0700 -o root -g root "$data_directory"
+    ensure_certificates
+    install_teleport_kubeconfig
+    teleport configure --test="$candidate_config" >/dev/null || fail 'Teleport host configuration is invalid'
+    install -m 0600 -o root -g root "$candidate_config" "$config_file"
+    install -m 0644 -o root -g root "$candidate_unit" "$unit_file"
+    systemctl daemon-reload
+    systemctl enable teleport >/dev/null
+    systemctl restart teleport
+    wait_for_teleport
+  fi
 
   role_file=$temporary_directory/role.json
   connector_file=$temporary_directory/github.json
@@ -359,8 +443,21 @@ if [[ "$mode" == apply ]]; then
       }
     ' >"$connector_file"
   chmod 0600 "$role_file" "$connector_file"
-  teleport_ctl --config="$config_file" create -f "$role_file" >/dev/null
-  teleport_ctl --config="$config_file" create -f "$connector_file" >/dev/null
+  if [[ -n "$host_attempt" ]]; then
+    check_checkpoint
+    check_identity_vacancy
+    if ((phase == 5)); then
+      teleport_ctl --config="$config_file" create "$role_file" >/dev/null
+      save_checkpoint 6
+    fi
+    check_identity_vacancy
+    check_checkpoint
+    teleport_ctl --config="$config_file" create "$connector_file" >/dev/null
+    save_checkpoint 7
+  else
+    teleport_ctl --config="$config_file" create -f "$role_file" >/dev/null
+    teleport_ctl --config="$config_file" create -f "$connector_file" >/dev/null
+  fi
 fi
 
 systemctl is-enabled --quiet teleport || fail 'Teleport host service is not enabled'
@@ -395,44 +492,11 @@ HOST="$host" BACKEND_ADDRESS="$backend_address" TELEPORT_KUBECONFIG="$teleport_k
   .kubernetes_service.kubeconfig_file == strenv(TELEPORT_KUBECONFIG) and
   .kubernetes_service.labels.environment == "development"
 ' "$config_file" >/dev/null || fail 'Teleport host service configuration differs from the supported profile'
-teleport_ctl --config="$config_file" get "role/$role_name" --format=json | jq -e \
-  --arg login "$ssh_login" --arg group "$kubernetes_group" '
-    length == 1 and
-    (.[0].spec | keys | sort) == ["allow","deny","options"] and
-    (.[0].spec.allow | keys | sort) ==
-      ["kubernetes_groups","kubernetes_labels","kubernetes_resources","logins","node_labels"] and
-    .[0].spec.allow.logins == [$login] and
-    .[0].spec.allow.node_labels.environment == "development" and
-    .[0].spec.allow.node_labels == {"environment":"development"} and
-    .[0].spec.allow.kubernetes_labels.environment == "development" and
-    .[0].spec.allow.kubernetes_labels == {"environment":"development"} and
-    .[0].spec.allow.kubernetes_groups == [$group] and
-    .[0].spec.allow.kubernetes_resources ==
-      [{"api_group":"*","kind":"*","name":"*","namespace":"*","verbs":["*"]}] and
-    .[0].spec.deny == {} and
-    .[0].spec.options.forward_agent == false and
-    .[0].spec.options.ssh_file_copy == false and
-    .[0].spec.options.create_db_user == false and
-    .[0].spec.options.create_desktop_user == false and
-    .[0].spec.options.max_session_ttl == "8h0m0s"
-  ' >/dev/null || fail 'Teleport bounded development role readback failed'
-teleport_ctl --config="$config_file" get github/github --format=json --with-secrets | jq -e \
-  --arg host "$host" --arg organization "$github_organization" --arg team "$github_team" \
-  --rawfile client_id "$github_client_id_file" --rawfile client_secret "$github_client_secret_file" '
-    length == 1 and
-    (.[0].spec | keys | sort) ==
-      ["api_endpoint_url","client_id","client_secret","display","endpoint_url","redirect_url","teams_to_logins","teams_to_roles"] and
-    .[0].spec.client_id == ($client_id | rtrimstr("\n")) and
-    .[0].spec.client_secret == ($client_secret | rtrimstr("\n")) and
-    .[0].spec.display == "GitHub" and
-    .[0].spec.endpoint_url == "" and .[0].spec.api_endpoint_url == "" and
-    .[0].spec.teams_to_logins == null and
-    .[0].spec.redirect_url == ("https://" + $host + "/v1/webapi/github/callback") and
-    .[0].spec.teams_to_roles ==
-      [{"organization":$organization,"team":$team,"roles":["kodex-dev-access"]}]
-  ' >/dev/null || fail 'Teleport GitHub connector readback failed'
+verify_role
+verify_connector
 curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
   --resolve "$host:3080:$backend_address" --cacert "$ca_certificate_file" \
   "https://$host:3080/webapi/ping" | jq -e '.auth.type == "github"' >/dev/null ||
   fail 'Teleport host TLS endpoint readback failed'
+if [[ -n "$host_attempt" ]]; then check_checkpoint; fi
 printf 'Kodex Teleport host bootstrap completed: %s\n' "$mode"

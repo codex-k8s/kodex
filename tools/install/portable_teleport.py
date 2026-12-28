@@ -12,14 +12,17 @@ import stat
 import subprocess
 
 import portable_wizard as wizard
-from portable_operation import INVALID, OperationPanel, Review, Scope, digest, invoke, perform, reconcile, receipt, workspace
+from portable_operation import (INVALID, OperationPanel, Review, Scope, UNRESOLVED, digest, invoke,
+                                perform, prior, reconcile, receipt, workspace)
 from portable_release_steps import target
 
-STEPS = {"host": "Подготовить новый узел", "route": "Опубликовать маршрут",
+STEPS = {"host": "Подготовить новый узел", "resume": "Продолжить подготовку узла",
+         "route": "Опубликовать маршрут",
          "client": "Установить клиент", "login": "Проверить вход через GitHub"}
 ACTIONS = {"review": "Проверить", "apply": "Выполнить…", "readback": "Сверить результат"}
 HINTS = {
     "host": "Только на свободном узле разработки от root. Сохраните резервный вход до проверки с другого рабочего места.",
+    "resume": "Сначала сверьте результат. Выберите тот же план и журнал своей незавершённой установки. Сохраните резервный вход.",
     "route": "На том же узле от root. Прежний выпуск Helm и чужие объекты блокируют изменение. Адреса через запятую.",
     "client": "Выполните на рабочем месте обычного пользователя. Заменяются только клиент и обёртка Kodex.",
     "login": "Выполните на рабочем месте обычного пользователя. После подтверждения завершите вход в браузере.",
@@ -85,6 +88,10 @@ def bootstrap(kind, config, mode, args):
     lines = raw.decode().strip().splitlines()
     suffix = "preflight completed" if mode == "preflight" else "bootstrap completed: " + mode
     check(lines[-1] == f"Kodex Teleport {kind} {suffix}")
+    if kind == "host" and mode == "preflight" and "--resume-host" in args:
+        match = re.fullmatch(r"Kodex Teleport host checkpoint: ([0-6]) ([0-9a-f]{64})", lines[-2])
+        check(match)
+        return int(match[1]), match[2]
     if kind == "route" and mode == "preflight":
         match = re.fullmatch(r"Kodex Teleport route identity: ([0-9a-f]{64})", lines[-2])
         check(match)
@@ -127,7 +134,8 @@ def server(step, action, fields, folder, approved):
                       f"Адреса {ipv4} {ipv6}. Сохраняется прежний выпуск. Проверка ACME создаст временные объекты "
                       "в kodex-acme-preflight и передаст имя сервера в letsdebug.net, check-host.net и при необходимости tcpdata.com.")
             message = "Проверены узел, сертификат, маршрут и роль. Отдельно проверьте пользовательский вход."
-        scope = Scope("teleport-" + step, uid, digest([host, org, team, route, revision, pins]))
+        original = "host" if step == "resume" else step
+        scope = Scope("teleport-" + original, uid, digest([host, org, team, route, revision, pins]))
 
         def check_target():
             check(wizard.namespace_uid(config, "kube-system") == uid and pins == [private(path) for path in files])
@@ -135,7 +143,9 @@ def server(step, action, fields, folder, approved):
 
         def readback():
             check_target()
-            bootstrap("host", config, "readback", owner)
+            previous = prior(folder, scope) if original == "host" else None
+            proof = ["--host-attempt", previous["attempt"]] if previous and previous["state"] in UNRESOLVED else []
+            bootstrap("host", config, "readback", [*owner, *proof])
             if route:
                 check_dns(host, ipv4, ipv6)
                 bootstrap("route", config, "readback", route)
@@ -144,7 +154,30 @@ def server(step, action, fields, folder, approved):
 
         if action == "readback":
             with wizard.lock_directory(folder):
-                reconcile(folder, scope, step, "VERIFIED", readback())
+                reconcile(folder, scope, original, "VERIFIED", readback())
+                return message + "\n" + receipt(folder, scope, STEPS)
+
+        if step == "resume":
+            with wizard.lock_directory(folder):
+                previous = prior(folder, scope)
+                check(previous and previous["action"] == original and previous["state"] in UNRESOLVED)
+                check_target()
+                attempt = previous["attempt"]
+                continuation = [*owner, "--host-attempt", attempt, "--resume-host"]
+                stage, seal = bootstrap("host", config, "preflight", continuation)
+                remaining = ("создать пользователя", "подготовить сертификаты и доступ к k3s",
+                             "записать настройки", "установить службу", "запустить службу от root",
+                             "создать роль доступа", "подключить команду GitHub")
+                details = (f"{host} · {org}/{team}\nКластер {uid} · исходники {revision}\n"
+                           f"Продолжение попытки {attempt}. Осталось " + ", ".join(remaining[stage:]) +
+                           ". Прежние шаги не заменяются. После подключения команда получит доступ к узлу.")
+                review = Review(step, details, (folder, identity, scope, pins, files, attempt, stage, seal))
+                if action == "review":
+                    return review
+                check(approved == review)
+                check_target()
+                bootstrap("host", config, "apply", [*continuation, "--reviewed-host-sha256", seal])
+                check(reconcile(folder, scope, original, "VERIFIED", readback()))
                 return message + "\n" + receipt(folder, scope, STEPS)
 
         bootstrap("host", config, "readback" if route else "preflight", owner)
@@ -160,7 +193,12 @@ def server(step, action, fields, folder, approved):
             return review
 
         def apply():
-            bootstrap(step, config, "apply", publish_route or owner)
+            if step == "host":
+                record = prior(folder, scope)
+                check(record and record["state"] == "STARTED" and record["action"] == step)
+                bootstrap(step, config, "apply", [*owner, "--host-attempt", record["attempt"]])
+            else:
+                bootstrap(step, config, "apply", publish_route)
             readback()
             return message
 
@@ -254,7 +292,7 @@ def client(step, action, fields, folder, approved):
 def execute(action, fields, approved=None):
     check(action in ACTIONS)
     step = next(key for key, name in STEPS.items() if name == fields["step"])
-    handler = server if step in ("host", "route") else client
+    handler = server if step in ("host", "resume", "route") else client
     return handler(step, action, fields, workspace(fields["directory"]), approved)
 
 
@@ -265,14 +303,14 @@ class TeleportPanel(OperationPanel):
         self.field("directory", "Личный журнал (0700)", path="directory", readonly=True)
         self.optional = []
         for steps, key, label, options in (
-            (("host", "route", "login"), "host", "Имя сервера DNS", {}),
-            (("host", "route"), "context", "Контекст k3s", dict(initial="default")),
-            (("host", "route"), "uid", "Ожидаемый UID kube-system", {}),
-            (("host", "route"), "revision", "Согласованный коммит", {}),
-            (("host", "route"), "organization", "Организация GitHub", dict(initial="codex-k8s")),
-            (("host", "route"), "team", "Команда GitHub", dict(initial="kodex-teleport-admins")),
-            (("host", "route"), "app", "Файл Client ID (0600)", dict(path=True, readonly=True)),
-            (("host", "route"), "secret", "Файл Client secret (0600)", dict(path=True, readonly=True)),
+            (("host", "resume", "route", "login"), "host", "Имя сервера DNS", {}),
+            (("host", "resume", "route"), "context", "Контекст k3s", dict(initial="default")),
+            (("host", "resume", "route"), "uid", "Ожидаемый UID kube-system", {}),
+            (("host", "resume", "route"), "revision", "Согласованный коммит", {}),
+            (("host", "resume", "route"), "organization", "Организация GitHub", dict(initial="codex-k8s")),
+            (("host", "resume", "route"), "team", "Команда GitHub", dict(initial="kodex-teleport-admins")),
+            (("host", "resume", "route"), "app", "Файл Client ID (0600)", dict(path=True, readonly=True)),
+            (("host", "resume", "route"), "secret", "Файл Client secret (0600)", dict(path=True, readonly=True)),
             (("route",), "ipv4", "Разрешённые адреса IPv4", {}),
             (("route",), "ipv6", "IPv6, если используется", {}),
         ):
