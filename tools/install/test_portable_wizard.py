@@ -707,6 +707,49 @@ class WizardTest(unittest.TestCase):
             self.assertEqual([c.args[1] for c in install.call_args_list].count("workload-resume"), 1)
         self.assertEqual(wizard.checksum(self.previous.read_bytes()), self.config["render_sha256"])
 
+    def test_composed_profile_binds_inventory_reloads_from_intent_and_never_reapplies(self):
+        import portable_upgrade_delivery as delivery
+
+        self.saved_workloads()
+        fields = dict(directory=str(self.state), context=self.config["context"], kubeconfig=self.config["kubeconfig"],
+                      mirrors="", step=delivery.STEPS["resume"])
+        fields.update((key, choices[0]) for key, (_, choices) in delivery.POLICY.items())
+        fields.update(api="Исправить", egress="Исправить")
+        started = False
+
+        def native(config, mode, directory, **pins):
+            nonlocal started
+            if mode == "readback":
+                if not started:
+                    raise wizard.Rejected("READBACK_FAILED")
+                intent = wizard.read_json(self.state / wizard.WORKLOAD_ATTEMPT / "intent.json")
+                self.assertEqual(config["render_sha256"], intent["renderSHA256"])
+                self.assertTrue(intent["profile"]["api"] and intent["profile"]["egress"])
+                return
+            argv = wizard.installation_command(config, mode, directory, **pins)
+            self.assertIn("--repair-kubernetes-api-endpoints", argv)
+            self.assertIn("--repair-egress-secret-access", argv)
+            if mode == "workload-resume-plan":
+                return self.proof
+            self.assertEqual(mode, "workload-resume")
+            self.assertEqual(argv[argv.index("--expected-resume-inventory-sha256") + 1], self.proof["inventorySHA256"])
+            started = True
+            raise wizard.Rejected("WORKLOAD_RESUME_FAILED")
+
+        with patch.object(wizard, "installer", side_effect=native) as install:
+            review = delivery.execute("review", fields)
+            with self.assertRaises(wizard.Rejected):
+                delivery.execute("apply", fields | {"api": "Сохранить"}, review)
+            self.assertFalse(wizard.workload_started(self.state))
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_RESUME_FAILED"):
+                delivery.execute("apply", fields, review)
+            with self.assertRaisesRegex(wizard.Rejected, "WORKLOAD_READBACK_REQUIRED"):
+                delivery.execute("apply", fields, review)
+            self.assertIn("зарегистрирована", delivery.execute("receipt", fields))
+            inspect = fields | {"step": delivery.STEPS["inspect"], "api": "Сохранить", "egress": "Сохранить"}
+            self.assertIn("подтверждён", delivery.execute("apply", inspect, delivery.execute("review", inspect)))
+            self.assertEqual([call.args[1] for call in install.call_args_list].count("workload-resume"), 1)
+
     def test_workload_no_repeat_after_unknown_outcome_or_interrupted_intent(self):
         self.saved_workloads()
         with patch.object(wizard, "installer", side_effect=[
