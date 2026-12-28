@@ -347,6 +347,15 @@ class RepositoryInventoryTest(unittest.TestCase):
             self.assertEqual({name for entry, name, *_ in self.rows if entry == path}, {group})
             self.assertIn("Пошаговое обновление", PROFILES[group][2])
 
+    def test_authority_desktop_scopes_match_job_and_cli(self):
+        desk = "tools/install/portable_authority.py"
+        for mode in ("freshness-status", "freshness-watch", "freshness-activate", "rotation-watch"):
+            self.assertEqual(self.entries[desk, mode], self.entries[AUTHORITY, mode])
+        self.assertEqual(self.entries[desk, "abort"], self.entries[AUTHORITY, "rotation-abort"])
+        self.assertEqual(self.entries[desk, "repair"], self.entries[AUTHORITY, "legacy-provenance-repair"])
+        for mode in ("outage", "readers", "watcher"):
+            self.assertIn("Состояние и восстановление доверия", PROFILES[self.entries[desk, mode]][2])
+
     def test_paired_release_only_offers_readback(self):
         desk = "tools/install/portable_paired_release.py"
         self.assertEqual({mode for path, mode in self.entries if path == desk}, {"plan", "status", "terminal-status"})

@@ -493,6 +493,15 @@ def main():
     paired_release.grid(row=5, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     controls.append(paired_release)
 
+    def open_authority():
+        if not busy:
+            import portable_authority
+            portable_authority.AuthorityPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    authority = ttk.Button(rpc, text="Состояние и восстановление доверия…", command=open_authority)
+    authority.grid(row=6, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(authority)
+
     release = tab("Выпуск")
     release_candidate = None
 

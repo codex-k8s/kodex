@@ -97,6 +97,12 @@ def internal(purpose, access, caller, check):
     return purpose, access, "Шаг сценария", caller, "Внутренний вызов без отдельной формы", check
 
 
+def authority_step(purpose, access, executor, step, check):
+    return (purpose, access, "Мастер → Политика RPC → Состояние и восстановление доверия → " + step, executor,
+            "Настольный. Только испытательный стенд. Сверка плана, UID цели и результата штатного исполнителя",
+            "test_portable_authority.py, " + check)
+
+
 PROFILES.update({
     "запуск мастера": ("Открыть мастер или передать параметры текстовому установщику", "Оператор ОС",
         "Установка и восстановление", "install.sh → portable_desktop или portable_wizard",
@@ -179,22 +185,22 @@ PROFILES.update({
     "выдача полномочий": missing("Подготовить материал, объекты и специальную миграцию издателя полномочий очистки артефактов",
         "Оператор инфраструктуры доверия, доступ к выделенным объектам Kubernetes и роли миграций", "artifact-retention-issuer-*.mjs → cli up-artifact-retention-issuer",
         "сверка исходной схемы, план, подтверждение и проверка активации роли", "artifact-retention-issuer-migration.test.mjs"),
-    "наблюдение доверия": missing("Проверить актуальность полномочий или отслеживать её изменение",
-        "Доступ читающей роли полномочий", "cli freshness-status, freshness-watch",
-        "отображение версии, срока актуальности, результата ожидания и причины отказа", "go test ./cmd/cli в internal-rpc-authority"),
-    "активация доверия": missing("Активировать проверку актуальности для начальной версии 1",
+    "наблюдение доверия": authority_step("Проверить актуальность полномочий или отслеживать её изменение",
+        "Доступ читающей роли полномочий", "authority-freshness-transition.mjs → cli freshness-status, freshness-watch",
+        "Версия и срок актуальности или Наблюдать 45 секунд", "go test ./cmd/cli в internal-rpc-authority"),
+    "активация доверия": authority_step("Активировать проверку актуальности для начальной версии 1",
         "Роль активации в staging и явное подтверждение", "authority-freshness-transition.mjs → cli freshness-activate",
-        "сверка версии, план с идентификатором активации, подтверждение и проверка факта активации", "authority-freshness-transition.test.mjs"),
+        "Включить проверку актуальности", "authority-freshness-transition.test.mjs"),
     "наблюдение ротации": ("Получить состояние или следить за конкретной операцией ротации",
         "Оператор полномочий с доступом к чтению, для watch требуется идентификатор операции", "Мастер → Политика RPC → Проверить состояние ротации. При таймауте на шаге публикации выбрать «Сверить ротацию новым заданием чтения»",
-        "authority-rotation-transition.mjs → cli rotation-status, rotation-watch", "Часть. Нет самостоятельного наблюдения по --operation-id вне обслуживаемого перехода",
-        "authority-rotation-transition.test.mjs"),
-    "прерывание ротации": missing("Прервать намерение ротации до необратимой смены версии",
+        "authority-rotation-transition.mjs → cli rotation-status, rotation-watch", "Настольный. Состояние и восстановление доверия → Состояние ротации или Сверить ротацию по номеру операции. Проверяется существующее задание rotation-watch с исходным планом и точным UUID вне перехода. Для профилей поставки сохраняется их собственное чтение",
+        "test_portable_authority.py, authority-rotation-transition.test.mjs"),
+    "прерывание ротации": authority_step("Прервать намерение ротации до необратимой смены версии",
         "Выделенная роль полномочий staging, явное подтверждение", "authority-rotation-transition.mjs → cli rotation-abort",
-        "сверка идентификатора намерения, ревизии и дайджеста источника, подтверждение и проверка ABORTED", "authority-rotation-transition.test.mjs"),
-    "происхождение": missing("Восстановить сведения о происхождении прежней ревизии полномочий",
+        "Прервать подготовленную ротацию", "authority-rotation-transition.test.mjs"),
+    "происхождение": authority_step("Восстановить сведения о происхождении прежней ревизии полномочий",
         "Оператор восстановления staging с файлом доказательства и подтверждением", "authority-legacy-provenance-repair.mjs → cli legacy-provenance-repair",
-        "проверка доказательства, план исправления, подтверждение и сверка результата", "authority-legacy-provenance-repair.test.mjs"),
+        "Восстановить происхождение ревизии", "authority-legacy-provenance-repair.test.mjs"),
 })
 
 
@@ -441,14 +447,14 @@ PROFILES.update({
     "материалы доверия": internal("Подготовить или прочитать проверяемые доказательства исполнения и обращения к полномочиям",
         "Оператор с чтением утверждённых источников и доступом к каталогу доказательств", "Смена версии полномочий → подготовка допуска, подтверждение Job и проверка исполняемого файла",
         "authority-executable-readback.test.mjs, authority-freshness-job-proof.test.mjs"),
-    "наблюдатель доверия": release("Начать или продолжить наблюдение за доказательством выполнения Job полномочий",
-        "authority-freshness-job-proof-watcher.mjs", "привязка Job, просмотр доказательства, возобновление после прерывания", "authority-freshness-job-proof-watcher.test.mjs"),
+    "наблюдатель доверия": authority_step("Начать или продолжить наблюдение за доказательством выполнения Job полномочий",
+        "Оператор с допуском чтения заданий и их исполняемого файла", "authority-freshness-job-proof-watcher.mjs", "Снять доказательство исполнения задания", "authority-freshness-job-proof-watcher.test.mjs"),
     "доставка доверия": release("Обновить схему, издателя или потребителей полномочий с проверкой готовности",
         "authority-rotation-source-delivery, authority-distribute-status-migration, authority-publisher-image и authority-sidecar-rollout",
         "выбор этапа доставки, план с версией и образом, подтверждение, наблюдение и допустимый возврат", "authority-sidecar-rollout.test.mjs, authority-rotation-source-delivery.cli.test.mjs"),
-    "возврат доверия": release("Проверить нарушение доступности и восстановить чтение полномочий",
-        "authority-freshness-outage и authority-reader-recovery",
-        "предварительная проверка области, подтверждение, контроль отказа и сверка восстановления", "authority-freshness-outage.test.mjs, authority-reader-recovery.test.mjs"),
+    "возврат доверия": authority_step("Проверить нарушение доступности и восстановить чтение полномочий",
+        "Оператор стенда с правами на сетевые правила или локальным доступом k3s", "authority-freshness-outage и authority-reader-recovery",
+        "Проверить потерю связи на 40 секунд или Восстановить чтение полномочий", "authority-freshness-outage.test.mjs, authority-reader-recovery.test.mjs"),
     "адресный выпуск": release_step("Провести ограниченный выпуск или восстановить выбранный компонент",
         "scoped-release.mjs, restore-hot-go.mjs и application-restart.mjs",
         "Ограниченный выпуск, Перезапуск службы или Возврат к локальной сборке Go", "scoped-release.test.mjs"),
@@ -604,6 +610,15 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_authority.py": {
+        "наблюдение доверия": ("freshness-status", "freshness-watch", "review", "apply", "receipt"),
+        "активация доверия": ("freshness-activate",),
+        "наблюдение ротации": ("status", "rotation-watch"),
+        "прерывание ротации": ("abort",),
+        "происхождение": ("repair",),
+        "наблюдатель доверия": ("watcher",),
+        "возврат доверия": ("outage", "readers"),
+    },
     "tools/install/portable_release_steps.py": {
         "адресный выпуск": ("application-restart", "restore-hot-go", "scoped-release"),
         "стабильный выпуск": ("plan", "apply", "status", "stable-go-release", "stable-frontend-release",
@@ -1279,7 +1294,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1372,7 +1387,7 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
-        if path.endswith("/portable_release_steps.py"):
+        if path.endswith(("/portable_authority.py", "/portable_release_steps.py")):
             names.add("TOOLS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
@@ -1453,7 +1468,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.11.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.12.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
