@@ -162,18 +162,22 @@ class RouteShellTest(DesktopFixture):
         self.log = self.root / "seen"
         self.ca = self.root / "fixture.crt"
         self.ca.touch()
-        self.tool("tools/dev/preflight-public-hosts.sh", 'echo challenge >>"$SEEN"; exit 91')
+        self.tool("tools/dev/preflight-public-hosts.sh", 'echo challenge >>"$SEEN"; exit "${ACME_EXIT:-91}"')
         for tool in ("openssl", "curl", "yq"):
             self.tool(tool, "exit 0")
         self.tool("helm", '''case "$*" in
-  *" list "*) echo "$RELEASE" ;;
+  *" list "*) echo "$RELEASE"; exit "${HELM_EXIT:-0}" ;;
   *) echo forbidden-helm >>"$SEEN"; exit 80 ;;
 esac''')
         self.tool("kubectl", '''case "$*" in
   "config current-context") echo default ;;
-  "get namespace teleport --ignore-not-found -o name") echo namespace/teleport ;;
-  *"get deployment,statefulset,service,ingress "*) echo '{"items":[]}' ;;
-  *"get namespace/teleport "*) echo "test-uid $REVISION $MANAGER" ;;
+  *"get deployment,statefulset,service,ingress "*) echo "$LEGACY" ;;
+  *"get namespace/teleport "*)
+    if [[ -s "$SEEN" ]]; then
+      echo "${AFTER_UID:-test-uid} ${AFTER_REVISION:-$REVISION} ${AFTER_MANAGER:-$MANAGER}"
+    else
+      echo "test-uid $REVISION $MANAGER"
+    fi ;;
   *" get "*" --show-managed-fields=true "*) ;;
   *) echo forbidden-kubectl >>"$SEEN"; exit 80 ;;
 esac''')
@@ -184,10 +188,11 @@ esac''')
         path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
         path.chmod(0o700)
 
-    def call(self, mode, *extra, **overrides):
+    def call(self, mode, *extra, direct=False, **overrides):
         env = dict(PATH=f"{self.root}:/usr/bin:/bin", SEEN=str(self.log), REVISION="1",
-                   RELEASE="[]", MANAGER="kodex-teleport-route")
-        return subprocess.run(["bash", str(self.route), "--mode", mode, "--preserve-existing", "--context", "default",
+                   RELEASE="[]", MANAGER="route", LEGACY='{"items":[]}')
+        review = [] if direct else ["--preserve-existing"]
+        return subprocess.run(["bash", str(self.route), "--mode", mode, *review, "--context", "default",
                                "--backend-address", "10.254.254.1", "--backend-ca-file", str(self.ca), "--host", "fixture.test",
                                "--ingress-class", "traefik", "--cluster-issuer", "fixture", *extra],
                               timeout=10, capture_output=True, env=env | overrides, check=False)
@@ -203,3 +208,96 @@ esac''')
         self.assertFalse(self.log.exists())
         self.assertEqual(self.call("apply", "--reviewed-route-sha256", receipt).returncode, 91)
         self.assertEqual(self.log.read_text(), "challenge\n")
+
+    def test_direct_command_preserves_helm_and_foreign_objects_before_challenge(self):
+        for case in (dict(RELEASE='[{"name":"teleport"}]'), dict(HELM_EXIT="1"),
+                     dict(LEGACY='{"items":[{}]}'), dict(MANAGER="unknown"),
+                     dict(MANAGER="route helm"), dict(MANAGER="route retiring")):
+            for mode in ("inventory", "preflight", "apply"):
+                with self.subTest(case=case, mode=mode):
+                    self.assertNotEqual(self.call(mode, direct=True, **case).returncode, 0)
+                    self.assertFalse(self.log.exists())
+
+    def test_acme_window_rechecks_uid_revision_and_owner_before_writes(self):
+        receipt = self.call("inventory", direct=True).stdout.decode().strip()
+        self.assertRegex(receipt, r"^[0-9a-f]{64}$")
+        for direct in (True, False):
+            approval = [] if direct else ["--reviewed-route-sha256", receipt]
+            for case in (dict(AFTER_UID="replacement"), dict(AFTER_REVISION="2"), dict(AFTER_MANAGER="unknown")):
+                with self.subTest(direct=direct, case=case):
+                    result = self.call("apply", *approval, direct=direct, ACME_EXIT="0", **case)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(self.log.read_text(), "challenge\n")
+                    self.log.unlink()
+
+    def test_direct_creation_repeat_checked_apply_and_readback(self):
+        # Реальный yq рендерит манифесты. Вместо API сохраняем тела в приватном каталоге.
+        yq = self.root / "yq"
+        yq.unlink()
+        yq.symlink_to(shutil.which("yq"))
+        objects = self.root / "objects"
+        objects.mkdir()
+        self.tool("curl", """echo '{"auth":{"type":"github"}}'""")
+        self.tool("kubectl", r'''objects=$(dirname "$SEEN")/objects
+if [[ "$1" == -n ]]; then shift 2; fi
+case "$*" in
+  "config current-context") echo default ;;
+  "get deployment,statefulset,service,ingress "*) echo "$LEGACY" ;;
+  "get "*" --show-managed-fields=true "*)
+    kind=${2%%/*}
+    kind=${kind%%.*}
+    case "$kind" in certificates|endpointslices|serverstransports) kind=${kind%s} ;; esac
+    if [[ "$2" == secret/teleport-tls && -f "$objects/certificate" ]]; then
+      echo "test-tls 7 issuer"
+    elif [[ -f "$objects/$kind" ]]; then
+      echo "test-$kind 5 route"
+    elif [[ "$kind" == clusterrole && "${FOREIGN_CLUSTER_ROLE:-}" == true ]]; then
+      echo 'unknown-uid 3 unknown'
+    elif [[ "$kind" != namespace && "$kind" != clusterrole* && ! -f "$objects/namespace" ]]; then
+      echo forbidden-namespaced-read >>"$SEEN"; exit 81
+    fi ;;
+  "create namespace teleport --dry-run=client -o yaml")
+    echo '{"kind":"Namespace","metadata":{"name":"teleport"}}' ;;
+  "create secret generic teleport-host-internal-ca "*"--dry-run=client"*)
+    echo '{"kind":"Secret","metadata":{"name":"teleport-host-internal-ca"}}' ;;
+  "create --field-manager=kodex-teleport-route -f -"|"apply --server-side --field-manager=kodex-teleport-route -f -")
+    record=$(yq -o=json -I=0 '.' -)
+    kind=$(jq -er '.kind | ascii_downcase' <<<"$record")
+    if [[ "$1" == create ]]; then
+      [[ ! -e "$objects/$kind" ]]
+    else
+      [[ -f "$objects/$kind" ]]
+      jq -e --arg uid "test-$kind" '.metadata.uid==$uid and .metadata.resourceVersion=="5"' <<<"$record" >/dev/null
+    fi
+    echo "$1 $kind" >>"$SEEN"
+    echo "$record" >"$objects/$kind" ;;
+  "wait --for=condition=Ready certificate/teleport-tls --timeout=10m") ;;
+  "get certificate teleport-tls -o json")
+    jq '.status.conditions=[{"type":"Ready","status":"True"}]' "$objects/certificate" ;;
+  "get service teleport-host -o json")
+    jq '.spec.clusterIP="10.0.0.3"' "$objects/service" ;;
+  "get "*" -o json") cat "$objects/$2" ;;
+  *) echo forbidden-kubectl >>"$SEEN"; exit 80 ;;
+esac''')
+        self.ca.unlink()
+        self.assertNotEqual(self.call("inventory", direct=True, FOREIGN_CLUSTER_ROLE="true").returncode, 0)
+        empty = self.call("inventory", direct=True)
+        self.assertRegex(empty.stdout.strip(), rb"^[0-9a-f]{64}$")
+        self.assertNotEqual(self.call("apply", direct=True).returncode, 0)
+        self.assertFalse(self.log.exists())
+        self.ca.touch()
+        for verb, direct in (("create", True), ("apply", True), ("apply", False)):
+            with self.subTest(verb=verb, direct=direct):
+                receipt = self.call("inventory", direct=True).stdout.decode().strip()
+                approval = [] if direct else ["--reviewed-route-sha256", receipt]
+                result = self.call("apply", *approval, direct=direct, ACME_EXIT="0")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                writes = self.log.read_text().splitlines()
+                self.assertEqual(writes[0], "challenge")
+                self.assertEqual(len(writes[1:]), 9)
+                self.assertTrue(all(line.startswith(verb + " ") for line in writes[1:]))
+                self.log.unlink()
+                self.assertEqual(self.call("readback", direct=direct).returncode, 0)
+                self.assertFalse(self.log.exists())
+        self.assertNotEqual(self.call("apply", "--reviewed-route-sha256", empty.stdout.decode().strip()).returncode, 0)
+        self.assertFalse(self.log.exists())
