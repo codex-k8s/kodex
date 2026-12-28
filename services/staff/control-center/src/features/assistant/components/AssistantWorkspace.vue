@@ -98,7 +98,11 @@ import {
 } from "@/features/assistant/workspace-state";
 import RunStageTimer from "@/features/runs/RunStageTimer.vue";
 import { currentStageTiming } from "@/features/runs/run-stage-timing";
-import { withoutToolDetails } from "@/features/runs/logical-chat-progress";
+import {
+  fileActivity,
+  withoutFileDetails,
+  withoutToolDetails,
+} from "@/features/runs/logical-chat-progress";
 import RunActivityView from "@/features/runs/RunActivityView.vue";
 import { useChatDebug } from "@/features/runs/chat-debug";
 import {
@@ -411,6 +415,10 @@ async function loadTranscriptHistory(runRef: string, signal: AbortSignal) {
       const problem = asProblem(error);
       if ([401, 403, 404].includes(problem.status))
         verifiedHistory.delete(runRef);
+      else if (staleHistory.has(runRef)) {
+        const entry = verifiedHistory.get(runRef);
+        if (entry) verifiedHistory.set(runRef, withoutFileDetails(entry));
+      }
       historyProblems.set(runRef, problem);
     }
   }
@@ -2365,17 +2373,66 @@ watch(
 );
 
 function revalidateHistory() {
+  revalidateTranscript(false);
+}
+function revalidateTranscript(filesOnly: boolean) {
   if (!transcriptScope.value) return;
   for (const [runRef, entry] of verifiedHistory) {
-    if (!entry.events.some((event) => event.toolCall)) continue;
+    if (
+      !entry.events.some((event) =>
+        filesOnly ? fileActivity(event) : event.toolCall,
+      )
+    )
+      continue;
     staleHistory.add(runRef);
-    verifiedHistory.set(runRef, {
-      ...entry,
-      events: entry.events.map(withoutToolDetails),
-    });
+    verifiedHistory.set(
+      runRef,
+      filesOnly
+        ? withoutFileDetails(entry)
+        : {
+            ...entry,
+            events: entry.events.map(withoutToolDetails),
+          },
+    );
   }
   transcriptSubscriptions.revalidate();
 }
+watch(
+  [
+    () => platform.realtimeSnapshot("ARTIFACT")?.artifactGeneration,
+    () =>
+      platform.realtimeSnapshot(
+        "ARTIFACT",
+        store.selectedConversation?.projectRef,
+      )?.artifactGeneration,
+  ],
+  () => {
+    if (
+      transcriptScope.value &&
+      conversationRunRefs.value.some((ref) => {
+        const history = verifiedHistory.get(ref);
+        return (
+          !history ||
+          history.events.some(fileActivity) ||
+          history.graph.sequence !== platform.graphs[ref]?.sequence
+        );
+      })
+    )
+      revalidateTranscript(true);
+  },
+  { flush: "sync" },
+);
+watch(
+  () => platform.supportVerification,
+  () => {
+    if (!supportReadOnly || !transcriptScope.value || document.hidden) return;
+    for (const [runRef, entry] of verifiedHistory) {
+      if (!entry.events.some(fileActivity)) continue;
+      staleHistory.add(runRef);
+      transcriptSubscriptions.retry(runRef);
+    }
+  },
+);
 watch(() => platform.integrationRealtimeRevision, revalidateHistory, {
   flush: "sync",
 });

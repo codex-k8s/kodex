@@ -96,9 +96,32 @@ export function needsToolDetails(event: RunEvent): boolean {
   return !!event.toolCall;
 }
 
+const fileTools = new Set([
+  "read_file",
+  "search_files",
+  "get_file_manifest",
+  "get_file_metadata",
+  "preview_file",
+]);
+
+export function fileActivity(event: RunEvent): boolean {
+  return !!event.toolCall && fileTools.has(event.toolCall.tool);
+}
+
 // При отзыве удаляем из отображаемой строки всё, что требует нового чтения.
 export function withoutToolDetails(event: RunEvent): RunEvent {
   if (!event.toolCall) return event;
+  if (fileActivity(event)) {
+    return {
+      ...event,
+      toolCall: {
+        ...event.toolCall,
+        grantRef: undefined,
+        safeResult: "",
+        safeParameters: { activityRefreshing: true },
+      },
+    };
+  }
   const safeParameters = { ...event.toolCall.safeParameters };
   // Пока проверяются права, сохраняем только факт отображения строки.
   // Повторная проверка не должна превращать её в скрытое служебное событие.
@@ -107,4 +130,24 @@ export function withoutToolDetails(event: RunEvent): RunEvent {
   delete safeParameters.workspaceActivity;
   delete safeParameters.userActivity;
   return { ...event, toolCall: { ...event.toolCall, safeParameters } };
+}
+
+// При изменении прав на файлы оставляем в чате другие результаты и ввод.
+export function withoutFileDetails(
+  entry: ChatExecutionHistory,
+): ChatExecutionHistory {
+  return {
+    ...entry,
+    events: entry.events.map((event) =>
+      fileActivity(event) ? withoutToolDetails(event) : event,
+    ),
+  };
+}
+
+// В журнале достаточно перечитать часть от первого файлового события.
+export function beforeFileDetails(
+  entry: ChatExecutionHistory,
+): ChatExecutionHistory {
+  const first = entry.events.findIndex(fileActivity);
+  return first < 0 ? entry : { ...entry, events: entry.events.slice(0, first) };
 }

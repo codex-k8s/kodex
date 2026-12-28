@@ -65,8 +65,14 @@ function openedChat(
   const bucket = reactive<Record<number, RunEvent>>({});
   const cursor = reactive({ ...graph });
   const integrationRevision = ref(0);
+  const artifactRevision = ref(0);
+  const supportVerification = ref(0);
   stores.platform.mockReturnValue({
     runs: {},
+    realtimeSnapshot: () => ({ artifactGeneration: artifactRevision.value }),
+    get supportVerification() {
+      return supportVerification.value;
+    },
     get integrationRealtimeRevision() {
       return integrationRevision.value;
     },
@@ -187,6 +193,8 @@ function openedChat(
     page,
     events,
     integrationRevision,
+    artifactRevision,
+    supportVerification,
   };
 }
 
@@ -423,6 +431,140 @@ describe("Сверка истории активного чата", () => {
       expect(api.getRunGraph).toHaveBeenCalledTimes(1);
       expect(api.listRunEvents).not.toHaveBeenCalled();
       expect(stream.acquireRun).toHaveBeenCalledTimes(1);
+    } finally {
+      scope.stop();
+    }
+  });
+  it.each([true, false])(
+    "очищает квитанцию при отзыве и повторно читает при том же курсоре, инициатор %s",
+    async (initiator) => {
+      const {
+        scope,
+        chat,
+        events,
+        append,
+        artifactRevision,
+        supportVerification,
+      } = openedChat();
+      const tool = () =>
+        chat.snapshot.value?.executions[0]?.events[0]?.toolCall;
+      try {
+        await vi.advanceTimersByTimeAsync(1000);
+        supportVerification.value++;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(api.listRunEvents).not.toHaveBeenCalled();
+        append("TOOL_CALL_RECORDED", false, {
+          ref: "tcl_read_file",
+          tool: "read_file",
+          state: "SUCCEEDED",
+          durationMs: 10,
+          grantRef: "vfc_original",
+          safeResult: '{"artifact_ref":"art_original"}',
+          safeParameters: {
+            purpose: "PROJECT",
+            ...(initiator ? { userActivity: { response: "file.txt" } } : {}),
+          },
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        const event = events[0];
+        if (!event?.toolCall) throw new Error("Missing file event");
+        expect(tool()).toEqual(event.toolCall);
+        supportVerification.value++;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tool()).toEqual(event.toolCall);
+        const revoked = {
+          ...event,
+          toolCall: {
+            ...event.toolCall,
+            safeResult: "",
+            grantRef: undefined,
+            safeParameters: { activityRestricted: true },
+          },
+        };
+        const pending = createDeferred<unknown>();
+        api.listRunEvents.mockReturnValueOnce(pending.promise);
+        supportVerification.value++;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tool()).toEqual(event.toolCall);
+        events[0] = revoked;
+        artifactRevision.value++;
+        expect(tool()?.safeResult).toBe("");
+        expect(tool()?.grantRef).toBeUndefined();
+        expect(tool()?.safeParameters).toEqual({ activityRefreshing: true });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tool()).toEqual(revoked.toolCall);
+        pending.resolve({
+          data: { items: [event], complete: true },
+          response: new Response(),
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tool()).toEqual(revoked.toolCall);
+        events[0] = event;
+        artifactRevision.value++;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tool()).toEqual(event.toolCall);
+        events[0] = revoked;
+        supportVerification.value++;
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(tool()).toEqual(revoked.toolCall);
+      } finally {
+        scope.stop();
+      }
+    },
+  );
+  it("скрывает старую выдачу поиска при неполном ответе, сохраняя разрешённые вызовы", async () => {
+    const {
+      scope,
+      chat,
+      events,
+      append,
+      supportVerification,
+      artifactRevision,
+    } = openedChat();
+    const tools = () =>
+      chat.snapshot.value?.executions[0]?.events.map((event) => event.toolCall);
+    try {
+      await vi.advanceTimersByTimeAsync(1000);
+      append("TOOL_CALL_RECORDED", false, {
+        ref: "tcl_other",
+        tool: "read_public_web",
+        state: "SUCCEEDED",
+        durationMs: 10,
+        safeResult: "COMPLETED",
+        safeParameters: { userActivity: { response: "other" } },
+      });
+      append("TOOL_CALL_RECORDED", false, {
+        ref: "tcl_file_search",
+        tool: "search_files",
+        state: "SUCCEEDED",
+        durationMs: 10,
+        safeResult: "search_files:completed",
+        safeParameters: {
+          purpose: "PROJECT",
+          userActivity: { response: "private.txt" },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tools()).toEqual(events.map((event) => event.toolCall));
+      api.listRunEvents.mockReturnValueOnce({
+        data: { items: [], complete: true },
+        response: new Response(),
+      });
+      supportVerification.value++;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(api.listRunEvents.mock.lastCall?.[0].query.afterSequence).toBe(1);
+      expect(tools()?.[0]).toEqual(events[0]?.toolCall);
+      expect(tools()?.[1]?.safeParameters).toEqual({
+        activityRefreshing: true,
+      });
+      supportVerification.value++;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tools()).toEqual(events.map((event) => event.toolCall));
+      artifactRevision.value++;
+      expect(tools()?.[0]).toEqual(events[0]?.toolCall);
+      expect(tools()?.[1]?.safeParameters).toEqual({
+        activityRefreshing: true,
+      });
     } finally {
       scope.stop();
     }

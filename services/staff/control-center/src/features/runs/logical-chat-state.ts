@@ -12,6 +12,9 @@ import {
   type LogicalChatSnapshot,
 } from "./logical-chat";
 import {
+  beforeFileDetails,
+  fileActivity,
+  withoutFileDetails,
   needsToolDetails,
   withoutToolDetails,
   advanceChatProgress,
@@ -45,6 +48,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
   let fullRead = false;
   let recheckGraphs = false;
   let permissionsChanged = false;
+  let checkFiles = false;
   let disposed = false;
   const readers = new Map<string, () => void>();
   let historyDepth = chatHistoryPageSize;
@@ -84,10 +88,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       refreshPending = true;
       return;
     }
+    const verifyFiles = checkFiles;
+    checkFiles = false;
     const previous = snapshot.value;
     const renew = permissionsChanged;
     permissionsChanged = false;
-    const eventsOnly = !fullRead && previous && !renew;
+    const eventsOnly = !fullRead && previous && !renew && !verifyFiles;
     const incremental = !recheckGraphs && !renew;
     recheckGraphs = false;
     fullRead = false;
@@ -137,7 +143,14 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
         active.organizationRef,
         active.debug,
         signal,
-        renew ? undefined : previous,
+        renew
+          ? undefined
+          : verifyFiles && previous
+            ? {
+                ...previous,
+                executions: previous.executions.map(beforeFileDetails),
+              }
+            : previous,
         incremental
           ? ({ run, graph }) => {
               const known = platform.runs[run.ref];
@@ -160,6 +173,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     } catch (error) {
       if (!current()) return;
       if (renew) permissionsChanged = true;
+      if (verifyFiles && snapshot.value) {
+        snapshot.value = {
+          ...snapshot.value,
+          executions: snapshot.value.executions.map(withoutFileDetails),
+        };
+      }
       const failure = asProblem(error);
       if ([401, 403, 404].includes(failure.status)) snapshot.value = undefined;
       problem.value = failure;
@@ -192,7 +211,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     );
   }
 
-  function revalidate(): void {
+  function revalidate(filesOnly = false): void {
     const hasDetails = snapshot.value?.executions.some((entry) =>
       entry.events.some(needsToolDetails),
     );
@@ -207,10 +226,12 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
       // до подтверждения текущих прав на сервере.
       snapshot.value = {
         ...snapshot.value,
-        executions: snapshot.value.executions.map((entry) => ({
-          ...entry,
-          events: entry.events.map(withoutToolDetails),
-        })),
+        executions: filesOnly
+          ? snapshot.value.executions.map(withoutFileDetails)
+          : snapshot.value.executions.map((entry) => ({
+              ...entry,
+              events: entry.events.map(withoutToolDetails),
+            })),
       };
     }
     recheckGraphs = true;
@@ -226,6 +247,7 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     stopWaiting();
     recheckGraphs = false;
     permissionsChanged = false;
+    checkFiles = false;
     fullRead = false;
     request?.abort();
     request = undefined;
@@ -279,6 +301,32 @@ export function useLogicalRunChat(source: () => ChatReadContext | undefined) {
     },
     (next, previous) => {
       if (previous && next && snapshot.value) scheduleRefresh();
+    },
+  );
+  const hasFiles = () =>
+    snapshot.value?.executions.some((entry) => entry.events.some(fileActivity));
+  // Права на запись каталога меняются без нового события в журнале запуска.
+  watch(
+    [
+      () => platform.realtimeSnapshot("ARTIFACT")?.artifactGeneration,
+      () =>
+        platform.realtimeSnapshot("ARTIFACT", context.value?.anchor.projectRef)
+          ?.artifactGeneration,
+    ],
+    () => {
+      if (request || hasFiles()) revalidate(true);
+    },
+    { flush: "sync" },
+  );
+  // Просмотр без WebSocket. Проверяем только историю с файлами и не
+  // закрываем действующий предпросмотр при неизменном результате.
+  watch(
+    () => platform.supportVerification,
+    () => {
+      if (!hidden() && hasFiles()) {
+        checkFiles = true;
+        scheduleRefresh(false);
+      }
     },
   );
   // Отзыв разрешения меняет каталог интеграций даже у завершённой работы.
