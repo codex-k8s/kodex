@@ -277,8 +277,21 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 	modelPOST := access.WebRead == nil && !websocket && request.Method == http.MethodPost && request.URL.RawPath == "" &&
 		access.ProviderAllowsRequest(target.Hostname, request.URL.Path, request.Method)
 	upstream := upstreamRequest(request, target)
-	upstreamContext, cancelUpstream := context.WithCancelCause(server.context)
+	parent := server.context
+	if modelPOST {
+		parent = server.modelBodies
+	}
+	upstreamContext, cancelUpstream := context.WithCancelCause(parent)
 	defer cancelUpstream(nil)
+	var stopAdmissionCancel func() bool
+	if modelPOST {
+		// Stop the request on lifecycle cancellation until the provider accepts it.
+		// До подтверждения запроса провайдером отмена процесса прерывает запрос.
+		stopAdmissionCancel = context.AfterFunc(server.context, func() {
+			cancelUpstream(context.Cause(server.context))
+		})
+		defer stopAdmissionCancel()
+	}
 	if access.WebRead != nil {
 		// The inner CONNECT remains TLS/443 even for a signed HTTP origin. Rebuild
 		// the request headers here so no proxy, provider or client metadata reaches it.
@@ -322,6 +335,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		upstream.Header.Set("Connection", "Upgrade")
 		upstream.Header.Set("Upgrade", "websocket")
 	}
+	if server.draining.Load() || server.context.Err() != nil {
+		return
+	}
 	response, roundTripErr := transport.RoundTrip(upstream)
 	if roundTripErr != nil {
 		if modelPOST {
@@ -337,6 +353,9 @@ func (server *Server) proxyTLS(client net.Conn, reader *bufio.Reader, target con
 		return
 	}
 	if modelPOST {
+		if response.StatusCode >= 200 && response.StatusCode < 300 && server.context.Err() == nil {
+			stopAdmissionCancel()
+		}
 		server.metrics.ModelPOSTHTTPError(response.StatusCode)
 	}
 	responsesDiagnostic.upstream(response.StatusCode, nil, false)

@@ -137,6 +137,7 @@ type Server struct {
 	readiness     Readiness
 	metrics       *observability.Metrics
 	context       context.Context
+	modelBodies   context.Context
 	cancel        context.CancelFunc
 	listener      net.Listener
 	draining      atomic.Bool
@@ -177,6 +178,22 @@ func NewAuthenticated(parent context.Context, address string, accessPolicy Authe
 	server, err := New(parent, address, accessPolicy, resolver, dialer, readiness, metrics)
 	if err != nil {
 		return nil, err
+	}
+	// Only successful model response bodies may outlive process cancellation.
+	// Keep any earlier deadline and the hard stop owned by Shutdown.
+	// Только тела успешных ответов модели могут пережить отмену процесса.
+	// Сохраняем более ранний срок и принудительную остановку в Shutdown.
+	base := context.WithoutCancel(parent)
+	var stopResponses context.CancelFunc
+	if deadline, ok := parent.Deadline(); ok {
+		server.modelBodies, stopResponses = context.WithDeadline(base, deadline)
+	} else {
+		server.modelBodies, stopResponses = context.WithCancel(base)
+	}
+	stopAdmission := server.cancel
+	server.cancel = func() {
+		stopAdmission()
+		stopResponses()
 	}
 	server.authenticated = true
 	server.interceptCA = interceptCA

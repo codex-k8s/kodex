@@ -3,7 +3,7 @@
 # loopback, тестовый исполняемый файл и проверенная политика исходящего доступа.
 set -euo pipefail
 umask 077
-(( EUID != 0 )) || { echo 'Run the DNS test as an unprivileged user' >&2; exit 1; }
+(( EUID != 0 )) || { echo 'Run the egress tests as an unprivileged user' >&2; exit 1; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
@@ -16,5 +16,7 @@ env -i PATH=/usr/bin:/bin timeout -k 2s 25s bwrap --die-with-parent --new-sessio
   --ro-bind "$root/deploy/k8s/base/egress-gateway/policy.json" /deploy/k8s/base/egress-gateway/policy.json \
   --dir /services/external/egress-gateway/internal/gateway --chdir /services/external/egress-gateway/internal/gateway \
   --setenv GOMAXPROCS 2 --setenv GOMEMLIMIT 500MiB \
-  /gateway.test -test.v -test.timeout=20s -test.run '^TestIntegrationDNSContinuity$' | tee "$tmp/result"
+  /gateway.test -test.v -test.timeout=20s -test.run '^(TestIntegrationDNSContinuity|TestProviderRouteContinuity|TestProviderRouteCancellation)$' | tee "$tmp/result"
 grep -q '^--- PASS: TestIntegrationDNSContinuity ' "$tmp/result"
+grep -q '^--- PASS: TestProviderRouteContinuity ' "$tmp/result"
+grep -q '^--- PASS: TestProviderRouteCancellation ' "$tmp/result"
