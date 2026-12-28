@@ -62,7 +62,8 @@ temporary_wrapper=$(mktemp)
 render_wrapper >"$temporary_wrapper"
 cmp -s "$temporary_wrapper" "$wrapper" || fail 'Teleport wrapper differs from repository contract'
 install -d -m 0700 "$temporary_directory/home"
+version_pattern=${version//./[.]}
 HOME="$temporary_directory/home" "$binary" version |
-  grep -Eq "Teleport v?$version([[:space:]]|$)" ||
+  grep -Eq "^Teleport v?${version_pattern}([[:space:]]|$)" ||
   fail 'Teleport client version differs from repository lock'
 printf 'Kodex Teleport client installation completed: %s\n' "$mode"

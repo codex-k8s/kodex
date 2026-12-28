@@ -118,6 +118,19 @@ class RunnerDelivery(DesktopFixture):
                         self.assertEqual("--k3s-sudo" in flags, tool in panel.LOCAL)
                         self.assertNotIn("private-sentinel", repr(argv))
 
+    def test_finished_phase_preserves_success_and_allows_distinct_plan(self):
+        for tool, phase in (("binding", "—"), ("default", "—"), ("worker", "rolling"), ("policy", "schema")):
+            with self.subTest(tool=tool):
+                self.calls.clear()
+                for index in (1, 2):
+                    self.plan.update(id=f"operation-{index}", phase=phase)
+                    self.reply = dict(id=self.plan["id"], status="PASS", phase=phase)
+                    self.action(tool, "plan", phase)
+                    self.assertIn("подтвердил шаг", self.action(tool, "apply"))
+                    self.assertIn("Повторный запуск", self.action(tool, "apply"))
+                    self.assertIn("подтвердил завершение", self.action(tool, "apply", action="receipt"))
+                    self.assertEqual(sum(call[2] == "apply" for call in self.calls), index)
+
     def test_worker_target_spec_and_uid_are_checked_after_uncertain_write(self):
         self.action("worker", "plan", "rolling")
         with self.assertRaises(wizard.Rejected):

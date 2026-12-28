@@ -503,6 +503,27 @@ EOF
 }
 
 validate_host_contract
+# Сверяем именно набор загрузок действующего профиля до первого изменения пакетов.
+python3 - "$lock_file" <<'PY' || fail 'component lock is invalid'
+import json
+import re
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    lock = json.load(source)
+artifacts, charts = lock.get("artifacts", []), lock.get("charts", [])
+expected = {"k3s", "go", "node", "helm", "yq", "cosign", "nsc", "teleport-client"}
+if (len(artifacts) != len(expected) or {item.get("name") for item in artifacts} != expected
+        or len(charts) != 1 or charts[0].get("name") != "cert-manager"):
+    raise SystemExit(1)
+for item in artifacts + charts:
+    if (not re.fullmatch(r"[a-f0-9]{64}", item.get("sha256", "")) or "integrity" in item
+            or not isinstance(item.get("version"), str) or not item["version"]):
+        raise SystemExit(1)
+if not all(item.get("url", "").startswith("https://") for item in artifacts):
+    raise SystemExit(1)
+PY
+
 if [[ "$mode" == apply ]]; then
   locked_package_arguments=()
   for package in "${locked_host_packages[@]}"; do
@@ -518,27 +539,6 @@ if [[ "$mode" == apply ]]; then
 else
   command -v python3 >/dev/null 2>&1 || fail 'python3 is required'
 fi
-python3 - "$lock_file" <<'PY' || fail 'component lock is invalid'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as source:
-    lock = json.load(source)
-if lock.get("schemaVersion") != 1:
-    raise SystemExit(1)
-artifacts = lock.get("artifacts", [])
-if len(artifacts) != 10 or len(lock.get("charts", [])) != 1:
-    raise SystemExit(1)
-for artifact in artifacts:
-    sha256 = artifact.get("sha256", "")
-    integrity = artifact.get("integrity", "")
-    if bool(sha256) == bool(integrity):
-        raise SystemExit(1)
-    if sha256 and (len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256)):
-        raise SystemExit(1)
-    if integrity and not integrity.startswith("sha512-"):
-        raise SystemExit(1)
-PY
 
 "$ipv6_ingress_bridge_script" --mode preflight \
   --server-public-ipv6-address "$server_public_ipv6_address"
@@ -553,29 +553,6 @@ fi
 
 # shellcheck source=artifact-download.sh
 source "$script_directory/artifact-download.sh"
-
-download_integrity_artifact() {
-  local name=$1 output=$2 url expected_integrity actual_integrity
-  url=$(jq -er --arg name "$name" '.artifacts[] | select(.name == $name) | .url' "$lock_file")
-  expected_integrity=$(jq -er --arg name "$name" \
-    '.artifacts[] | select(.name == $name) | .integrity' "$lock_file")
-  curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-    --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 \
-    "$url" --output "$output"
-  actual_integrity="sha512-$(openssl dgst -sha512 -binary "$output" | base64 -w0)"
-  [[ "$actual_integrity" == "$expected_integrity" ]] ||
-    fail "artifact integrity mismatch: $name"
-}
-
-extract_npm_package() {
-  local archive=$1 target=$2
-  tar -tzf "$archive" | awk '
-    !/^package\// || /(^|\/)\.\.(\/|$)/ || /^\// { exit 1 }
-  ' || fail 'npm package archive contains an unsafe path'
-  install -d -m 0755 "$target"
-  tar -xzf "$archive" -C "$target" --strip-components=1 \
-    --no-same-owner --no-same-permissions
-}
 
 if [[ "$mode" == apply ]]; then
   temporary_directory=$(mktemp -d)

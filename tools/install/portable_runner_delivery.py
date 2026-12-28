@@ -422,7 +422,10 @@ def execute(action, fields, approved=None):
         if step in MUTATIONS:
             # Продолжение сверяет единственный исходный журнал. Новая попытка привязана к его точным байтам.
             attempt = Scope(stem + step, identity[1], fingerprint([plan, phase, previous])) if step in CONTINUATIONS else group
-            return perform(folder, attempt, review, approved, run, evidence=journal, validate=validate)
+            # Подтверждённая фаза одноразовая. Повтор с прежним планом потерял бы
+            # успешную квитанцию при отказе исполнителя открыть журнал второй раз.
+            return perform(folder, attempt, review, approved, run, evidence=journal, validate=validate,
+                           single_use_plan=True)
         wizard.require(review == approved, INVALID)
         with wizard.lock_directory(folder):
             validate()

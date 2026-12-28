@@ -104,7 +104,7 @@ sys.stdout.buffer.write(payload)
 
 
 class ObservationSandbox(NetworkTools):
-    def sandbox(self, script, case, client_script, mounts=(), *, release_files=()):
+    def sandbox(self, script, case, client_script, mounts=(), *, release_files=(), extra_files=(), client_lock=None):
         display = re.fullmatch(r":([0-9]+)(?:\.0)?", os.environ["DISPLAY"])
         self.assertIsNotNone(display, "Local Xvfb required")
         socket = "/tmp/.X11-unix/X" + display[1]
@@ -116,15 +116,19 @@ class ObservationSandbox(NetworkTools):
             snapshot.chmod(0o755)
             # Пока проверяется чистая ревизия исполнителя, рабочее дерево может
             # измениться. В изоляцию передаём отдельную копию скриптов без кэшей.
-            for group in ("install", "release", "diagnostics", "dev", "deploy"):
+            for group in ("install", "release", "diagnostics", "dev", "deploy", "ssh-compose"):
                 target = Path(snapshot, group)
                 target.mkdir()
                 target.chmod(0o755)
                 for path in (image.wizard.ROOT / "tools" / group).iterdir():
                     selected = path.suffix in (".mjs", ".py") or path.name.endswith("-schema-manifest.json")
+                    if group == "deploy" and path.name == "kubernetes-api-egress.sh":
+                        selected = True
+                    if group + "/" + path.name in extra_files:
+                        selected = True
                     if selected and path.is_file() and not path.is_symlink():
                         shutil.copyfile(path, target / path.name)
-                        (target / path.name).chmod(0o644)
+                        (target / path.name).chmod(0o755 if path.suffix == ".sh" else 0o644)
             for name in release_files:
                 self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
                 path = image.wizard.ROOT / "tools/release" / name
@@ -132,6 +136,9 @@ class ObservationSandbox(NetworkTools):
                 target = Path(snapshot, "release", name)
                 target.parent.mkdir(exist_ok=True)
                 shutil.copyfile(path, target)
+            if client_lock:
+                # Только тестовый выпуск клиента. Рабочая ведомость не изменяется.
+                (snapshot / "install/components.lock.json").write_text(json.dumps(client_lock))
             config = Path(temp, "fixture")
             config.write_text(json.dumps(session.CONNECTION))
             config.chmod(0o600)

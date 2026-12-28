@@ -1720,7 +1720,66 @@ TRUST = "test_portable_trust_equivalence.TrustEquivalence."
 CATALOG = "test_portable_catalog_equivalence.CatalogEquivalence."
 MAINTENANCE = "test_portable_control_equivalence.ControlEquivalence."
 RELEASE_STEPS = "test_portable_release_equivalence.ReleaseEquivalence."
+HOSTS = "test_portable_hosts_equivalence.HostEquivalence."
+TRUST_ACCESS = "test_portable_trust_access_equivalence.AccessEquivalence."
+TRUST_RESTORE = "test_portable_trust_restore_equivalence.RestoreEquivalence."
+TRUST_DELIVERY = "test_portable_trust_delivery_equivalence.DeliveryEquivalence."
+ROLE = "test_portable_role_equivalence.RoleEquivalence."
+RECOVERY = "test_portable_recovery_equivalence.RecoveryEquivalence."
 PAIRS = {
+    "доступ SSH": (RESULT, "Создание NetworkPolicy и плана SSH Compose, отказ для root, отмена и повторная сверка. Без установки и SSH",
+                  ("test_portable_client_equivalence.ClientEquivalence.test_ssh",)),
+    "доступ к хосту": (RESULT, "Только установка клиента Teleport, отказ на повреждённом архиве, сверка версии и обёртки. Без входа",
+                       ("test_portable_client_equivalence.ClientEquivalence.test_client",)),
+    "ручной маршрут": (RESULT, "Одинаковая заявка после утверждения, фазы до PUBLISHED, потеря первого подтверждения и сверка. Без TLS",
+                       ("test_portable_route_equivalence.Route.test_explicit_route",)),
+    "связанные токены": (PREFLIGHT, "План и повторная сверка пары служб, отказ при изменении БД и запрет запуска. Без возврата трафика",
+                        ("test_portable_trust_paired_equivalence.PairedEquivalence.test_tokens",)),
+    "доступ резерва": (PREFLIGHT, "План читателя при подменённом kubectl, отмена, отказ доступа и отказ после смены версии Secret",
+                       (RECOVERY + "test_reader",)),
+    "пробное восстановление": (PREFLIGHT, "План Job и допуск из шаблонов CLI, запрет самовыдачи, подмена допуска и проверка UID. Без восстановления БД",
+                               (RECOVERY + "test_restore",)),
+    "переход исполнителей": (RESULT, "Привязка политики роли, точный патч, отмена, потеря ответа, сверка и повтор без второй записи",
+                             (ROLE + "test_role", ROLE + "test_lost_role")),
+    "выдача полномочий": (PREFLIGHT, "План ключей издателя очистки и отказ при неизменяемом доверии. Без активации роли",
+                         (TRUST_DELIVERY + "test_issuer",)),
+    "доставка доверия": (PREFLIGHT, "План смены образа потребителя и сверка исходного состояния. Без развёртывания",
+                        (TRUST_DELIVERY + "test_sidecar",)),
+    "пауза допуска": (RESULT, "Удержание заданий подтверждения до указанного срока, патч и повторная сверка. Без полной остановки",
+                      (TRUST_DELIVERY + "test_hold",)),
+    "ремонт прав копии": (RESULT, "Возврат SELECT в PostgreSQL 18 на схеме 20261114140000, отмена, отказ устаревшему плану и повторная сверка",
+                          (CATALOG + "test_acl",)),
+    "перенастройка стенда": (RESULT, "Ключи исходящих соединений, выпуск CA прокси и подписи, проверка проекций и отказ после подмены",
+                            (HOSTS + "test_egress",)),
+    "первичный провайдер": (RESULT, "Каталог, два профиля Z.ai, смена модели и подготовка, восстановление, импорт и сверка на модели Kubernetes и SQL",
+                            ("test_portable_provider_equivalence.Provider.test_catalog_command_equivalence",
+                             "test_portable_provider_equivalence.Provider.test_connection_equivalence")),
+    "локальные кэши": (RESULT, "Личный профиль Go на временной ФС, отказ, отмена и удаление с сохранением изменившегося файла",
+                       (HOSTS + "test_cache",)),
+    "начало восстановления доверия": (PREFLIGHT, "Хеш манифеста CNPG, проверка WAL, пробный запуск и привязка prepare-reviewed. Без PITR",
+                                      (TRUST_RESTORE + "test_prepare",)),
+    "завершение восстановления доверия": (PREFLIGHT, "Хеш манифеста CNPG, complete-reviewed, сверка UUID и ключа подтверждения. Без PITR",
+                                          (TRUST_RESTORE + "test_complete",)),
+    "подготовка хоста": (PREFLIGHT, "Ubuntu 24.04 и ведомость компонентов, отмена и отказ перед обновлением пакетов",
+                         (HOSTS + "test_host",)),
+    "сброс хоста": (RESULT, "Сброс синтетического узла без моста IPv6 в изоляции, точный набор путей и квитанция",
+                    (HOSTS + "test_reset",)),
+    "локальная ёмкость": (RESULT, "Лимит CPU PostgreSQL, единственный патч, потеря ответа и повторное чтение. Без дисков",
+                          (HOSTS + "test_capacity", HOSTS + "test_lost_capacity")),
+    "доступ API": (RESULT, "Точные IP NetworkPolicy, пробный запуск, отмена, применение, повторная сверка и отказ. Без таймера",
+                   (TRUST_ACCESS + "test_api",)),
+    "смена сеансов": (RESULT, "Срок действия прежних билетов WebSocket и отключение, патч и повторное чтение. Без входа",
+                      (TRUST_ACCESS + "test_window", TRUST_ACCESS + "test_retire")),
+    "резерв по запросу": (RESULT, "Копия PostgreSQL 18 с пустым хранилищем источника в локальной модели S3, отмена и отказ чтения",
+                          (CATALOG + "test_create",)),
+    "срок хранения": (RESULT, "Удаление версий одной старой копии в локальной модели S3 с защитой проверенной точки",
+                      (CATALOG + "test_retention",)),
+    "сверка резерва": (RESULT, "Запись и чтение квитанции, отмена и отказ при порче содержимого в локальной модели S3",
+                       (CATALOG + "test_verify",)),
+    "чтение целей": (RESULT, "Версии объектов пробы и остаток, отказ при подмене версии в локальной модели S3",
+                     (CATALOG + "test_targets",)),
+    "готовность восстановления": (RESULT, "Пустая БД PostgreSQL 18 и префикс S3 в отдельной сети, отказ при обнаружении объекта",
+                                   (CATALOG + "test_preflight",)),
     "адресный выпуск": (RESULT, "Перезапуск Control Plane с проверкой новых ReplicaSet и Pod, потеря ответа после изменения",
                          (RELEASE_STEPS + "test_restart", RELEASE_STEPS + "test_lost_restart")),
     "доступ реестра": (RESULT, "Только маршрут узла до реестра, включая потерю ответа и сверку. Без получения образа",
@@ -1851,7 +1910,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.39.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.40.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -2046,18 +2105,21 @@ def report():
         "",
         "Нужны Linux с пользовательскими пространствами имён, Python с Tk и PyYAML, Xvfb, xauth, Bubblewrap, "
         "Bash, jq, yq, kubectl, Node.js, OpenSSL, Go и заполненный локальный кеш зависимостей. "
-        "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub. "
+        "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub.",
+        "",
         "В группе `--group settings` сравниваются файлы после локального рендера. "
         "Группа `--group observations` запускает обе программы в Bubblewrap без сети. Синтетический kubeconfig "
         "расположен внутри изоляции по штатному пути. Метаданные Kubernetes, слои реестра и журнал "
         "исполнителя предоставляет тестовый kubectl. Сверка контроллера использует одноразовый репозиторий Git. "
         "Для `--group archive` нужны непривилегированный пользователь, полный комплект PostgreSQL 18 в PATH "
         "и минимум 4 ГиБ свободного места для штатной проверки каталога. Тест заменяет kubectl, запускает "
-        "PostgreSQL без TCP и независимо восстанавливает обе копии с проверкой данных в отдельных базах. "
+        "PostgreSQL без TCP и независимо восстанавливает обе копии с проверкой данных в отдельных базах.",
+        "",
         "В группе `--group trust` мастер и CLI внутри Bubblewrap создают отдельные планы. Тест сравнивает все "
         "поля, кроме заново назначаемого идентификатора намерения. Отпечаток каждого плана проверяется целиком. "
         "Состояния заданий, журнал, отпечатки программ и правила сети предоставляет оснастка. Изменения в кластере, "
-        "ротация и запуск программ внутри Pod не выполняются. "
+        "ротация и запуск программ внутри Pod не выполняются.",
+        "",
         "В группе `--group control` в той же изоляции открывается окно «Миграции и остановка служб». "
         "Сверяются параметры программ, отмена, отказы и результаты подготовки планов или чтения состояния. "
         "Для независимых планов отдельно проверяются новые идентификаторы, пути и отпечатки. "
@@ -2066,9 +2128,25 @@ def report():
         "Группа `--group release` запускает штатные программы пошагового выпуска с моделями Kubernetes и Docker "
         "в Bubblewrap без сети. Состояние ресурсов хранится только во временном JSON. "
         "Для Control Center используется временный сертификат. При потере ответа после изменения "
-        "проверяются отказ при недоступности цели, сверка и защита от повторной записи. "
+        "проверяются отказ при недоступности цели, сверка и защита от повторной записи.",
+        "",
+        "В группе `--group hosts` проверяются подготовка и сброс узла, лимит PostgreSQL, кэш Go и ключи исходящих соединений. "
+        "UID 0 действует в изолированном пользовательском пространстве без привилегий. Пакеты не устанавливаются. "
+        "Удаление при сбросе разрешено имитатору только для тестовых файлов и пустых каталогов. "
+        "Кэш и проекции создаются заново в изоляции. `--group client` устанавливает клиент Teleport из синтетического "
+        "архива во временный каталог и готовит документы SSH Compose. `--group role` проверяет привязку политики роли "
+        "на модели Kubernetes, включая повторное открытие плана после подтверждения или потери ответа.",
+        "",
+        "Для `--group catalog` дополнительно нужны программы PostgreSQL 18 в PATH и локальный кеш Go. "
+        "Проверки используют временную БД и модель S3. В `--group recovery` сверяются планы читателя и пробы "
+        "по подставным ответам Kubernetes. Базы рабочей установки не читаются. "
+        "В группах `trust_access`, `trust_restore`, `trust_delivery` и `trust_paired` службы и Kubernetes заменены моделями. "
+        "Для проверки манифеста восстановления используется штатная программа Go. "
+        "Группы `provider` и `route` сверяют подготовку провайдера и публикацию ручного маршрута по моделям установки "
+        "без запросов к поставщику и подключения к действующим службам.",
+        "",
         "Из корня репозитория выполните "
-        "`timeout 810s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
+        "`timeout 1500s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
         "Для отдельной группы добавьте `--group` и её имя, например `--group tunnel` для локального туннеля. "
         "Список групп доступен через `python3 -B tools/dev/test_operation_equivalence.py --help`. "
         "Мастер открывается в Tk, консольная программа запускается отдельно. Проверки используют временные файлы "
