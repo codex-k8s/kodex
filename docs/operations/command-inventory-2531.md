@@ -4,7 +4,7 @@ title: Реестр консольных операций
 type: operations
 status: approved
 owner: developer
-version: 1.28.0
+version: 1.29.0
 updated: 2026-12-28
 ---
 
@@ -604,7 +604,7 @@ updated: 2026-12-28
 | [tools/install/model-provider.py](../../tools/install/model-provider.py) | первичный провайдер | check-installation, prepare-auth, prepare-registration, preset-zai-coding-plan, render, validate | --address-cidr, --api-key-file, --configuration, --context, --default-model, --kubeconfig, --output, --registration, --render, --source-revision | --ignore-not-found, --namespace, --request-timeout |
 | [tools/install/model_provider_tls_proof.py](../../tools/install/model_provider_tls_proof.py) | проверка маршрута | — | --address-cidr, --context, --kubeconfig, --output, --registration, --request-ref, --resolve-addresses, --source-sha | — |
 | [tools/install/native_integration_egress.py](../../tools/install/native_integration_egress.py) | параметры поставки | — | --check, --configuration, --configuration-sha256, --render | — |
-| [tools/install/node-registry-activation.sh](../../tools/install/node-registry-activation.sh) | подготовка хоста | — | — | --arg, --context, --kubeconfig, --minify, --property, --raw, --request-timeout |
+| [tools/install/node-registry-activation.sh](../../tools/install/node-registry-activation.sh) | подготовка хоста | — | — | --all, --arg, --context, --kubeconfig, --minify, --property, --raw, --request-timeout, --value |
 | [tools/install/observability_profile.py](../../tools/install/observability_profile.py) | параметры поставки | — | --disabled, --render | — |
 | [tools/install/observability_qualification.py](../../tools/install/observability_qualification.py) | параметры поставки | — | --check, --configuration, --configuration-sha256, --render | — |
 | [tools/install/oidc_authority_profile.py](../../tools/install/oidc_authority_profile.py) | параметры поставки | render, validate | --input, --output, --profile | — |
