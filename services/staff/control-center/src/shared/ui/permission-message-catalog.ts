@@ -96,6 +96,12 @@ export const additionalPermissionTranslations = {
     "Manage provider accounts",
     "Create and update allowed provider accounts.",
   ],
+  "support.view": [
+    "Просматривать от имени участника",
+    "Разрешить администратору после повторного входа временно видеть данные с правами участника без внесения изменений.",
+    "View as a member",
+    "Allow an administrator to reauthenticate for temporary read-only access as a member.",
+  ],
   "chat.overview": [
     "Просматривать чужие чаты",
     "Разрешить администратору читать текст бесед с сотрудниками в доступных проектах без доступа к файлам.",
@@ -191,6 +197,7 @@ export const serverPermissionKeys = [
   "artifact.revision.create",
   "artifact.upload",
   "artifact.view",
+  "support.view",
   "chat.overview",
   "audit.view",
   "environment.privileged.manage",

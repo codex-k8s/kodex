@@ -27,6 +27,7 @@ import type {
 } from "@/shared/api/generated/openapi/types.gen";
 import type { AppProblem } from "@/shared/api/problem";
 import AsyncState from "@/shared/ui/AsyncState.vue";
+import SupportAction from "./SupportAction.vue";
 import ParticipantOrganization from "./ParticipantOrganization.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 
@@ -492,6 +493,29 @@ onBeforeUnmount(() => searchScheduler.cancel());
               </p>
             </div>
             <footer class="participant-detail__actions">
+              <SupportAction
+                v-if="
+                  !projectRef &&
+                  selectedSubject.active &&
+                  selectedSubject.kind === 'USER' &&
+                  selectedPlatformMembership?.active &&
+                  !['OWNER', 'ADMINISTRATOR'].includes(
+                    selectedPlatformMembership.platformRole,
+                  ) &&
+                  !organizationRoles(selectedSubject).some((binding) =>
+                    binding.roleVersion.permissionKeys.some((key) =>
+                      [
+                        'support.view',
+                        'chat.overview',
+                        'access.manage',
+                        'organization.manage',
+                      ].includes(key),
+                    ),
+                  )
+                "
+                :key="selectedSubject.ref"
+                :subject="selectedSubject"
+              />
               <button
                 class="button"
                 type="button"

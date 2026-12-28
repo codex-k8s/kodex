@@ -15888,6 +15888,7 @@ type BootstrapState struct {
 	OrganizationRef     OpaqueRef                       `json:"organizationRef"`
 	PlatformRole        BootstrapStatePlatformRole      `json:"platformRole"`
 	SpeechTranscription SpeechTranscriptionAvailability `json:"speechTranscription"`
+	SupportViewRef      *OpaqueRef                      `json:"supportViewRef,omitempty"`
 	WebOnlyReady        bool                            `json:"webOnlyReady"`
 }
 

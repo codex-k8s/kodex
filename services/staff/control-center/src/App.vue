@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SupportBoundary from "@/features/session/SupportBoundary.vue";
 import { provide } from "vue";
 import { useRoute } from "vue-router";
 
@@ -20,7 +21,11 @@ provide(chatAgentAvatarLookup, (agentRef) => {
 
 <template>
   <RouterView v-if="route.meta.public" />
-  <AppShell v-else-if="session.phase === 'authenticated'" />
+  <SupportBoundary
+    v-else-if="session.phase === 'authenticated'"
+    :bootstrap="session.authenticatedBootstrap ?? platform.bootstrap"
+    ><AppShell
+  /></SupportBoundary>
   <AuthGate v-else />
   <ConfirmDialogHost />
 </template>

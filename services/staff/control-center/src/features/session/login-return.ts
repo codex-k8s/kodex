@@ -14,6 +14,7 @@ const queryPatterns = {
   gateRef: reference,
   planRef: reference,
   projectRef: reference,
+  memberRef: reference,
   scheduleRef: reference,
 };
 

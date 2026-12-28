@@ -481,6 +481,7 @@ export type BootstrapState = {
     initialized: boolean;
     onboardingComplete: boolean;
     webOnlyReady: boolean;
+    supportViewRef?: OpaqueRef;
     assistant: SystemAssistant;
     currentUser: UserSummary;
     platformRole: 'OWNER' | 'ADMINISTRATOR' | 'OPERATOR' | 'MEMBER' | 'AUDITOR';

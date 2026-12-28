@@ -1,3 +1,4 @@
+import { supportMessages } from "@/features/session/support-messages";
 import { releaseBundleMessages } from "@/features/administration/release-bundle-messages";
 import { handoffMessages } from "@/features/administration/ReleaseUpdatePanelHandoffMessages";
 import { installationMessages } from "@/features/administration/ReleaseUpdatePanelMessages";
@@ -43,6 +44,7 @@ import { serverMessagesFor } from "@/shared/ui/server-message-catalog";
 import { additionalPermissionMessages } from "@/shared/ui/permission-message-catalog";
 
 const ru = {
+  supportView: supportMessages.ru,
   kubernetesStreamInput: kubernetesStreamInputMessages.ru,
   kubernetesTool: kubernetesToolMessages.ru,
   kubernetesFile: kubernetesFileMessages.ru,
@@ -1630,7 +1632,8 @@ const ru = {
     settingsConflict:
       "Проект изменился. Скопируйте нужные правки и откройте настройки заново.",
     emptyTitle: "Создайте первый Проект",
-    noneAvailable: "Нет доступных проектов. Попросите администратора добавить вас в проект.",
+    noneAvailable:
+      "Нет доступных проектов. Попросите администратора добавить вас в проект.",
     noMatches: "По вашему запросу проекты не найдены.",
     emptyText:
       "Интеграции подключать не обязательно — начать можно с инструкций и задачи.",
@@ -1699,7 +1702,8 @@ const ru = {
     },
   },
   project: {
-    unavailable: "Не удалось открыть проект. Проверьте подключение и доступ к проекту или выберите другой проект из списка.",
+    unavailable:
+      "Не удалось открыть проект. Проверьте подключение и доступ к проекту или выберите другой проект из списка.",
     subtitle: "Работа, сотрудники и процессы этого Проекта",
     agents: "Сотрудники",
     workflows: "Процессы",
@@ -1754,7 +1758,8 @@ const ru = {
     manage: "Поделиться чатом",
     inbox: "Доступные мне",
     overview: "Показать все чужие чаты с сотрудниками",
-    overviewHint: "Просмотр только для чтения. Доступны тексты бесед в разрешённых проектах. Просмотры записываются в журнал аудита.",
+    overviewHint:
+      "Просмотр только для чтения. Доступны тексты бесед в разрешённых проектах. Просмотры записываются в журнал аудита.",
     search: "Найти чат, проект, автора или сотрудника",
     current: "Сейчас — {mode}",
     hint: "Читатели увидят текст прошлых и новых сообщений. Вложения, вызовы инструментов и управление чатом останутся закрыты.",
@@ -6581,6 +6586,7 @@ const ru = {
 
 const en = {
   ...ru,
+  supportView: supportMessages.en,
   kubernetesStreamInput: kubernetesStreamInputMessages.en,
   kubernetesTool: kubernetesToolMessages.en,
   kubernetesFile: kubernetesFileMessages.en,
@@ -8327,7 +8333,8 @@ const en = {
     settingsConflict:
       "The project changed. Copy any edits you want to keep and reopen settings.",
     emptyTitle: "Create your first Project",
-    noneAvailable: "No projects are available. Ask an administrator to add you to a project.",
+    noneAvailable:
+      "No projects are available. Ask an administrator to add you to a project.",
     noMatches: "No projects match your search.",
     emptyText:
       "Integrations are optional — start with instructions and a task.",
@@ -8395,7 +8402,8 @@ const en = {
     },
   },
   project: {
-    unavailable: "Could not open this project. Check your connection and project access, or choose another project from the list.",
+    unavailable:
+      "Could not open this project. Check your connection and project access, or choose another project from the list.",
     subtitle: "Work, employees and processes in this Project",
     agents: "Employees",
     workflows: "Processes",
@@ -8449,7 +8457,8 @@ const en = {
     manage: "Share chat",
     inbox: "Shared with me",
     overview: "Show all other users’ chats with agents",
-    overviewHint: "Read-only access to conversations in permitted projects. Views are recorded in the audit log.",
+    overviewHint:
+      "Read-only access to conversations in permitted projects. Views are recorded in the audit log.",
     search: "Find a chat, project, author or agent",
     current: "Current access — {mode}",
     hint: "Readers can see previous and future messages. Attachments, tool calls and chat controls remain private.",

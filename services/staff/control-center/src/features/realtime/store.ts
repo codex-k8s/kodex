@@ -1,3 +1,4 @@
+import { supportViewRef } from "@/shared/api/support-context";
 import { isRecord } from "@/shared/lib/exact-object";
 import {
   documentRequestSignal,
@@ -1360,7 +1361,7 @@ export const useRealtimeStore = defineStore("realtime", () => {
   }
 
   async function connect(): Promise<void> {
-    if (hiddenPaused) return;
+    if (hiddenPaused || supportViewRef()) return;
     if (hiddenTimer === undefined) updateVisibility();
     if (documentRequestSignal().aborted || session.stopped || !hasConsumers())
       return;

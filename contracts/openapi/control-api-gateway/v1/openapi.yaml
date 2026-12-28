@@ -6,6 +6,14 @@ info:
     Owner-facing web-first API Kodex. Actor, organization, ownership,
     permissions и root lineage выводятся из проверенной сессии и состояния
     control-plane. Внешние интеграции не являются обязательными.
+    Временный просмотр от имени участника ограничивает доступ режимом чтения.
+    После получения supportViewRef в bootstrap клиент передаёт этот идентификатор
+    в заголовке X-Kodex-Support-View каждого прикладного запроса. Для прямого
+    чтения через GET вместо заголовка разрешён один параметр supportViewRef.
+    Идентификатор не заменяет сессию. При несовпадении состояния ответ
+    X-Kodex-Support-Ended со значением 1 требует сброса вкладки. Операции
+    входа, проверки сессии, bootstrap и управления просмотром используют
+    исходную сессию оператора без этого заголовка.
 servers:
   - url: https://kodex.example.com
     description: Environment-owned HTTPS endpoint
@@ -12124,6 +12132,7 @@ components:
         initialized: { type: boolean }
         onboardingComplete: { type: boolean }
         webOnlyReady: { type: boolean }
+        supportViewRef: { $ref: "#/components/schemas/OpaqueRef" }
         assistant: { $ref: "#/components/schemas/SystemAssistant" }
         currentUser: { $ref: "#/components/schemas/UserSummary" }
         platformRole:

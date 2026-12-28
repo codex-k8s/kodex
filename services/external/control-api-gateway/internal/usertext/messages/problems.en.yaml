@@ -320,6 +320,24 @@ ARTIFACT_UPLOADED:
   other: File uploaded
 ARTIFACT_DOWNLOADED:
   other: File downloaded
+SUPPORT_VIEW_START:
+  other: "Started viewing as a member"
+SUPPORT_VIEW_STOP:
+  other: "Stopped viewing as a member"
+SUPPORT_VIEW_EXPIRED:
+  other: "Member view expired"
+SUPPORT_VIEW_REVOKED:
+  other: "Member view permission was revoked"
+SUPPORT_VIEW_READ:
+  other: "Viewed data as a member"
+SUPPORT_VIEW_DENIED:
+  other: "Member view denied"
+CHAT_ROOM_ACTIVITY:
+  other: "Project group chat activity"
+PERMISSION_SUPPORT_VIEW_NAME:
+  other: "View as a member"
+PERMISSION_SUPPORT_VIEW_DESCRIPTION:
+  other: "Allow an administrator to reauthenticate for temporary read-only access as a member."
 CHAT_OVERVIEW_READ:
   other: "Read a conversation in chat overview mode"
 CHAT_SHARE_PRIVATE:

@@ -320,6 +320,24 @@ ARTIFACT_UPLOADED:
   other: Файл загружен
 ARTIFACT_DOWNLOADED:
   other: Файл скачан
+SUPPORT_VIEW_START:
+  other: "Начат просмотр от имени участника"
+SUPPORT_VIEW_STOP:
+  other: "Просмотр от имени участника завершён"
+SUPPORT_VIEW_EXPIRED:
+  other: "Время просмотра от имени участника истекло"
+SUPPORT_VIEW_REVOKED:
+  other: "Право просмотра от имени участника отозвано"
+SUPPORT_VIEW_READ:
+  other: "Просмотр данных от имени участника"
+SUPPORT_VIEW_DENIED:
+  other: "Отказ в просмотре от имени участника"
+CHAT_ROOM_ACTIVITY:
+  other: "Действие в общем чате проекта"
+PERMISSION_SUPPORT_VIEW_NAME:
+  other: "Просматривать от имени участника"
+PERMISSION_SUPPORT_VIEW_DESCRIPTION:
+  other: "Разрешить администратору после повторного входа временно видеть данные с правами участника без внесения изменений."
 CHAT_OVERVIEW_READ:
   other: "Просмотр переписки в режиме обзора чатов"
 CHAT_SHARE_PRIVATE:
