@@ -64,10 +64,10 @@ func checkMattermostUpgrade(t *testing.T, connected bool) {
 	}
 	read := func() string {
 		t.Helper()
-		var count int
+		var count, history int
 		var state string
-		if err := observer.QueryRow(ctx, mattermostUpgradeRead).Scan(&count, &state); err != nil || count != want {
-			t.Fatalf("unexpected connection count %d: %v", count, err)
+		if err := observer.QueryRow(ctx, mattermostUpgradeRead).Scan(&count, &history, &state); err != nil || count != want || history != want {
+			t.Fatalf("unexpected connection or authorized delivery count %d/%d: %v", count, history, err)
 		}
 		return state
 	}
