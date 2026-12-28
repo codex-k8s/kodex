@@ -176,6 +176,13 @@ func run(ctx context.Context, args []string) error {
 	k.System = s
 	k.Runtime = r
 	if *inspect {
+		if p.State == "PLANNED" || p.State == "PAUSE_UNKNOWN" || p.State == "PAUSED" {
+			if err := op.VerifyBeforeDelete(ctx, k, p); err != nil {
+				return err
+			}
+			fmt.Println("Runtime secret deletion was not attempted")
+			return nil
+		}
 		return k.VerifyDeletion(ctx, p)
 	}
 	return op.Apply(ctx, k, &p, func() error { return store.Save(p, false) })

@@ -25,6 +25,7 @@ class LocalSecretTest(unittest.TestCase):
         self.pins = {"kube-system": "cluster", "identity": "login", "kodex-system": "system:12"}
         self.current = {"kube-system": "cluster", "identity": "login"}
         self.lost = False
+        self.refused = False
         self.effects = 0
         self.version = "11"
         for stub in (patch.object(panel, "target", target),
@@ -56,8 +57,12 @@ class LocalSecretTest(unittest.TestCase):
             self.assertEqual(argv[argv.index("--reviewed-sha256") + 1], panel.wizard.checksum(path.read_bytes()))
             data = panel.wizard.read_json(path)
             if "--inspect" in argv:
+                if data["state"] == "PLANNED":
+                    return b"Runtime secret deletion was not attempted\nRuntime secret maintenance completed\n"
                 self.assertEqual(data["state"], "COMPLETE")
                 return
+            if self.refused:
+                raise panel.wizard.Rejected("guard")
             panel.wizard.write_json(path, dict(data, state="COMPLETE", restored=True), replace=True)
         self.effects += 1
         if self.lost:
@@ -110,6 +115,33 @@ class LocalSecretTest(unittest.TestCase):
             panel.execute("apply", self.fields, other)
         self.assertIn("подтверждено", panel.execute("readback", self.fields))
         panel.execute("apply", self.fields, other)
+        self.assertEqual(self.effects, 2)
+
+    def test_new_review_after_verified_refusal(self):
+        self.fields["step"] = panel.STEPS["orphan"]
+        self.refused = True
+        with self.assertRaises(panel.wizard.Rejected):
+            panel.execute("apply", self.fields, panel.execute("review", self.fields))
+        self.assertIn("не начиналось", panel.execute("readback", self.fields))
+        self.assertEqual(self.effects, 0)
+        self.refused = False
+        panel.execute("apply", self.fields, panel.execute("review", self.fields))
+        self.assertEqual(self.effects, 1)
+
+    def test_partial_reset_requires_unmodified_second_target_and_new_review(self):
+        self.pins["kodex-runtime"] = "work:9"
+        self.lost = True
+        with self.assertRaises(TimeoutError):
+            panel.execute("apply", self.fields, panel.execute("review", self.fields))
+        del self.pins["kodex-runtime"]
+        self.current["kodex-system"] = "system"
+        self.pins["kodex-system"] = "changed:13"
+        self.assertIn("не завершена", panel.execute("readback", self.fields))
+        self.pins["kodex-system"] = "system:12"
+        self.assertIn("только kodex-runtime", panel.execute("readback", self.fields))
+        self.assertEqual(self.effects, 1)
+        self.lost = False
+        panel.execute("apply", self.fields, panel.execute("review", self.fields))
         self.assertEqual(self.effects, 2)
 
     def test_permission_denied(self):

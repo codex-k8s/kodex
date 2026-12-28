@@ -59,14 +59,22 @@ def verify(config, identity, folder, group):
         return receipt(folder, group, STEPS)
     step = record["action"]
     path = folder / (record["attempt"] + ".maintenance.json")
+    resolution = "VERIFIED"
     if step == "reset":
         pins = wizard.read_json(path)
         anchor = digest(pins)
         proof = {item["metadata"]["name"]: item["metadata"]["uid"]
                  for item in wizard.kubectl(config, "get", "namespaces", "-o", "json")["items"]}
-        wizard.require(not any(key in proof for key in TARGETS) and
-                       all(proof.get(key) == value for key, value in pins.items() if key not in TARGETS), INVALID)
-        result = "Пространства имён удалены. UID сохранённых пространств совпадают."
+        wizard.require(all(proof.get(key) == value for key, value in pins.items() if key not in TARGETS), INVALID)
+        if "kodex-runtime" in pins and "kodex-runtime" not in proof and "kodex-system" in proof:
+            # Вторая цель должна совпасть с прежним планом вплоть до версии, включая все сохранённые UID.
+            remaining = prepare(config, identity, "reset", "", None)[0]
+            wizard.require(remaining == {key: value for key, value in pins.items() if key != "kodex-runtime"}, INVALID)
+            resolution = "RESUMABLE"
+            result = "Удалено только kodex-runtime. Заново проверьте и подтвердите сброс оставшегося kodex-system."
+        else:
+            wizard.require(not any(key in proof for key in TARGETS), INVALID)
+            result = "Пространства имён удалены. UID сохранённых пространств совпадают."
     else:
         data, anchor, checksum = read_plan(path)
         wizard.require(step == "orphan" and data["source"] == identity[2], INVALID)
@@ -74,8 +82,14 @@ def verify(config, identity, folder, group):
         result = "Удаление Secret подтверждено. Исходные реплики secret-broker доступны."
     wizard.require(record["evidence"] == witness(anchor), INVALID)
     if step == "orphan":
-        cli(config, identity[2], "apply", "--inspect", "--reviewed-sha256", checksum, "--plan-file", str(path))
-    reconcile(folder, group, step, "VERIFIED", proof, evidence=anchor)
+        raw = cli(config, identity[2], "apply", "--inspect", "--reviewed-sha256", checksum, "--plan-file", str(path))
+        if data["state"] in ("PLANNED", "PAUSE_UNKNOWN", "PAUSED"):
+            wizard.require(raw.startswith(b"Runtime secret deletion was not attempted\n"), INVALID)
+            resolution = "NOT_APPLIED"
+            result = "Удаление не начиналось. Исходные реплики восстановлены. Заново проверьте план."
+        else:
+            wizard.require(data["state"] in ("DELETE_UNKNOWN", "DELETED", "COMPLETE"), INVALID)
+    reconcile(folder, group, step, resolution, proof, evidence=anchor)
     return result + "\nПопытка " + record["attempt"]
 
 

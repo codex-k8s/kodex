@@ -391,3 +391,39 @@ func TestPrivateReceipt(t *testing.T) {
 		t.Fatal("public receipt accepted")
 	}
 }
+
+// TestReviewBeforeDelete permits only a new review after a failed pause with the original
+// replicas restored. Ambiguous deletion, drift, and active consumers block this outcome.
+// TestReviewBeforeDelete разрешает новое согласование после сбоя остановки и возврата исходных
+// реплик. Неизвестный исход удаления, замена цели и действующие потребители блокируют этот исход.
+func TestReviewBeforeDelete(t *testing.T) {
+	f := fixture()
+	p, err := Prepare(t.Context(), f, "source", "tree", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Writer.RV = "42"
+	for _, state := range []string{"PLANNED", "PAUSED", "PAUSE_UNKNOWN"} {
+		p.State = state
+		if err := VerifyBeforeDelete(t.Context(), f, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, reason := range []string{"deleted", "paused", "drift", "consumer"} {
+		f = fixture()
+		p.State = "PAUSE_UNKNOWN"
+		switch reason {
+		case "deleted":
+			p.State = "DELETE_UNKNOWN"
+		case "paused":
+			f.paused = true
+		case "drift":
+			f.drift = true
+		case "consumer":
+			f.consumers = true
+		}
+		if VerifyBeforeDelete(t.Context(), f, p) == nil || f.deletes != 0 || f.restores != 0 {
+			t.Fatal("unconfirmed state accepted")
+		}
+	}
+}

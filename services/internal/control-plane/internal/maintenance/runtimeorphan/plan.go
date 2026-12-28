@@ -258,6 +258,26 @@ func Prepare(ctx context.Context, b Boundary, source, tree, name string) (Plan, 
 	return Plan{Version: 1, Source: source, Tree: tree, Snapshot: s, State: "PLANNED"}, nil
 }
 
+// VerifyBeforeDelete authorizes a fresh review only if no deletion could have started and
+// the original writer, target metadata and reference guards are intact after a failed pause.
+// VerifyBeforeDelete разрешает новое согласование только до первой попытки удаления, если
+// после сбоя остановки совпали исходный контроллер, метаданные цели и все проверки ссылок.
+func VerifyBeforeDelete(ctx context.Context, b Boundary, p Plan) error {
+	if p.State != "PLANNED" && p.State != "PAUSE_UNKNOWN" && p.State != "PAUSED" {
+		return ErrGuard
+	}
+	current, err := Prepare(ctx, b, p.Source, p.Tree, p.Snapshot.Secret.Name)
+	if err != nil {
+		return err
+	}
+	// После остановки и возврата реплик может измениться только версия контроллера.
+	current.Snapshot.Writer.RV = p.Snapshot.Writer.RV
+	if !current.Snapshot.Equal(p.Snapshot) {
+		return ErrGuard
+	}
+	return nil
+}
+
 // Apply persists pause/delete uncertainty before effects, rechecks exact metadata and references,
 // attempts deletion only from PLANNED and resolves resumed outcomes by absence readback with
 // guarded restoration; completed restored receipts return immediately.
