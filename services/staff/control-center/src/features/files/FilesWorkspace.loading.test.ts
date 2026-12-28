@@ -25,6 +25,9 @@ const api = vi.hoisted(() => ({
   downloadRevisionContent: vi.fn(),
   downloadBlob: vi.fn(),
   loadArtifactPage: vi.fn(),
+  loadArtifactImpact: vi.fn(),
+  deleteArtifactItem: vi.fn(),
+  mutateArtifactsSequentially: vi.fn(),
   loadVfsPage: vi.fn(),
   uploadArtifactItem: vi.fn<typeof import("./api").uploadArtifactItem>(),
 }));
@@ -43,9 +46,6 @@ vi.mock("@/shared/ui/download-blob", () => api);
 vi.mock("./vfs", () => api);
 vi.mock("./api", () => ({
   ...api,
-  deleteArtifactItem: vi.fn(),
-  loadArtifactImpact: vi.fn(),
-  mutateArtifactsSequentially: vi.fn(),
   purgeArtifactItem: vi.fn(),
   restoreArtifactItem: vi.fn(),
 }));
@@ -84,6 +84,15 @@ const unavailable = new AppProblem({
 
 type State = {
   openPreview: (file: Artifact) => Promise<void>;
+  selectedRefs: Ref<string[]>;
+  lifecycleDialog: Ref<{ artifact: Artifact } | undefined>;
+  bulkDialog: Ref<{ artifacts: Artifact[] } | undefined>;
+  bulkReceipts: Ref<{ artifact: Artifact }[]>;
+  openLifecycleDialog: (file: Artifact, action: "DELETE") => Promise<void>;
+  openSelectedBulk: (action: "DELETE") => Promise<void>;
+  openEmptyTrash: () => Promise<void>;
+  confirmBulkOperation: () => Promise<void>;
+  confirmLifecycleOperation: () => Promise<void>;
   download: (file: Artifact) => Promise<void>;
   previewOpen: Ref<boolean>;
   previewText: Ref<
@@ -106,7 +115,12 @@ type State = {
   operationProblem: Ref<AppProblem | undefined>;
 };
 const unmounts: (() => void)[] = [];
-function mount(initialArtifactRef?: string, embedded = false, folder?: string) {
+function mount(
+  initialArtifactRef?: string,
+  embedded = false,
+  folder?: string,
+  mode = "ACTIVE",
+) {
   let state!: State;
   const renderer = createNoopRenderer();
   const component = FilesWorkspace as unknown as {
@@ -118,7 +132,7 @@ function mount(initialArtifactRef?: string, embedded = false, folder?: string) {
         state = component.setup(
           reactive({
             projectRef: "prj_fixture",
-            mode: "ACTIVE",
+            mode,
             initialArtifactRef,
             embedded,
             folder,
@@ -153,6 +167,191 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
   vi.useRealTimers();
+});
+
+describe("Утрата доступа во время подтверждения операции с файлами", () => {
+  const file: Artifact = { ...artifact, nextActions: ["DELETE"] };
+  const deleted: Artifact = {
+    ...artifact,
+    lifecycleState: "DELETED",
+    nextActions: ["PURGE"],
+  };
+  const impact = {
+    artifactRef: file.ref,
+    artifactVersion: file.version,
+    action: "DELETE",
+    permitted: true,
+  };
+  function prepare() {
+    const snapshot = reactive({
+      scopeKey: file.projectRef,
+      artifactGeneration: 1,
+    });
+    platform.artifacts[file.ref] = file;
+    platform.realtimeSnapshot.mockReturnValue(snapshot);
+    const state = mount();
+    state.selectedRefs.value = [file.ref];
+    return {
+      state,
+      revoke: () => {
+        delete platform.artifacts.art_fixture;
+        snapshot.artifactGeneration++;
+      },
+    };
+  }
+  it.each(["проверка", "подтверждение", "массовая операция"])(
+    "не показывает имя после прямого отказа сервера — %s",
+    async (step) => {
+      const { state } = prepare();
+      const forbidden = new AppProblem({
+        status: 403,
+        code: "FORBIDDEN",
+        kind: "forbidden",
+        retryable: false,
+      });
+      if (step === "проверка")
+        api.loadArtifactImpact.mockRejectedValueOnce(forbidden);
+      else api.loadArtifactImpact.mockResolvedValue(impact);
+      if (step === "массовая операция") {
+        api.mutateArtifactsSequentially.mockResolvedValueOnce([
+          { artifact: file, status: "FAILED", problem: forbidden },
+        ]);
+        await state.openSelectedBulk("DELETE");
+        await state.confirmBulkOperation();
+      } else {
+        await state.openLifecycleDialog(file, "DELETE");
+        if (step === "подтверждение") {
+          api.deleteArtifactItem.mockRejectedValueOnce(forbidden);
+          await state.confirmLifecycleOperation();
+        }
+      }
+      expect(state.lifecycleDialog.value).toBeUndefined();
+      expect(state.bulkReceipts.value).toEqual([]);
+      expect(state.items.value).toHaveLength(0);
+      expect(state.operationProblem.value?.status).toBe(403);
+    },
+  );
+  it("оставляет доступную квитанцию до смены прав", async () => {
+    const { state, revoke } = prepare();
+    api.loadArtifactImpact.mockResolvedValueOnce(impact);
+    api.mutateArtifactsSequentially.mockResolvedValueOnce([
+      { artifact: file, status: "FAILED", problem: unavailable },
+    ]);
+    await state.openSelectedBulk("DELETE");
+    await state.confirmBulkOperation();
+    expect(state.bulkReceipts.value[0]?.artifact.fileName).toBe(file.fileName);
+    revoke();
+    expect(state.bulkReceipts.value).toEqual([]);
+  });
+  it("останавливает следующие команды массовой операции при уходе с экрана", async () => {
+    const { state } = prepare();
+    api.loadArtifactImpact.mockResolvedValueOnce(impact);
+    api.mutateArtifactsSequentially.mockImplementationOnce(
+      async (_artifacts, command: (artifact: Artifact) => Promise<void>) => {
+        unmounts.pop()?.();
+        await expect(command(file)).rejects.toThrow();
+        return [];
+      },
+    );
+    await state.openSelectedBulk("DELETE");
+    await state.confirmBulkOperation();
+    expect(api.deleteArtifactItem).not.toHaveBeenCalled();
+  });
+
+  it.each(["один", "выбранные"])(
+    "закрывает готовое подтверждение сразу при отзыве — %s",
+    async (kind) => {
+      const { state, revoke } = prepare();
+      api.loadArtifactImpact.mockResolvedValue(impact);
+      if (kind === "один") {
+        await state.openLifecycleDialog(file, "DELETE");
+        expect(state.lifecycleDialog.value?.artifact.fileName).toBe(
+          file.fileName,
+        );
+      } else {
+        await state.openSelectedBulk("DELETE");
+        expect(state.bulkDialog.value?.artifacts[0]?.fileName).toBe(
+          file.fileName,
+        );
+      }
+      revoke();
+      expect(state.lifecycleDialog.value).toBeUndefined();
+      expect(state.bulkDialog.value).toBeUndefined();
+      await state.confirmBulkOperation();
+      expect(api.mutateArtifactsSequentially).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["один", "выбранные", "отказ", "выход"])(
+    "не открывает окно по запоздалому ответу — %s",
+    async (kind) => {
+      const { state, revoke } = prepare();
+      let resolve!: (value: unknown) => void;
+      api.loadArtifactImpact.mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      );
+      const pending =
+        kind === "один"
+          ? state.openLifecycleDialog(file, "DELETE")
+          : state.openSelectedBulk("DELETE");
+      if (kind === "выход") unmounts.pop()?.();
+      else revoke();
+      resolve({ ...impact, permitted: kind !== "отказ" });
+      await pending;
+      expect(state.lifecycleDialog.value).toBeUndefined();
+      expect(state.bulkDialog.value).toBeUndefined();
+    },
+  );
+  it("не возобновляет подготовку всей корзины после отзыва на первой странице", async () => {
+    const snapshot = reactive({
+      scopeKey: file.projectRef,
+      artifactGeneration: 1,
+    });
+    platform.realtimeSnapshot.mockReturnValue(snapshot);
+    const page = {
+      items: [{ id: deleted.ref, label: deleted.fileName, artifact: deleted }],
+      total: 1,
+    };
+    api.loadArtifactPage.mockResolvedValue(page);
+    const state = mount(undefined, false, undefined, "TRASH");
+    await vi.waitFor(() => expect(state.items.value).toHaveLength(1));
+    let resolve!: (value: unknown) => void;
+    api.loadArtifactPage
+      .mockImplementationOnce(
+        () =>
+          new Promise((done) => {
+            resolve = done;
+          }),
+      )
+      .mockResolvedValue({ items: [], total: 0 });
+    const pending = state.openEmptyTrash();
+    snapshot.artifactGeneration++;
+    resolve({ ...page, nextCursor: "later" });
+    await pending;
+    expect(api.loadArtifactImpact).not.toHaveBeenCalled();
+    expect(state.lifecycleDialog.value).toBeUndefined();
+    expect(state.bulkDialog.value).toBeUndefined();
+    expect(state.items.value).toHaveLength(0);
+  });
+  it("не возвращает старое имя с опоздавшей квитанцией групповой операции", async () => {
+    const { state, revoke } = prepare();
+    api.loadArtifactImpact.mockResolvedValue(impact);
+    await state.openSelectedBulk("DELETE");
+    let resolve!: (value: unknown) => void;
+    api.mutateArtifactsSequentially.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    const pending = state.confirmBulkOperation();
+    revoke();
+    resolve([{ artifact: file, status: "FAILED" }]);
+    await pending;
+    expect(state.bulkReceipts.value).toEqual([]);
+  });
 });
 
 describe("защищённый просмотр файла", () => {

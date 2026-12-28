@@ -101,6 +101,7 @@ import type {
   ArtifactImpact,
 } from "@/shared/api/generated/openapi/types.gen";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
 import AsyncState from "@/shared/ui/AsyncState.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
@@ -972,7 +973,7 @@ watch(artifactRealtimeRevision, () => {
   if (supportReadOnly) return;
   // Результаты поиска и папки имеют собственную выдачу. Старые строки
   // и предпросмотр нужно убрать до повторного чтения с текущими правами.
-  if (!applyRealtimeSnapshot() && !trashMode.value) resetCollection();
+  if (!applyRealtimeSnapshot()) resetCollection();
 });
 watch(
   () => props.mode,
@@ -1202,18 +1203,99 @@ function clearFinishedUploads(): void {
   );
 }
 
+// Для уже отправленной команды решение принимает сервер. При смене видимости
+// отменяем подготовку и скрываем имена, в том числе в запоздалых квитанциях.
+let lifecycleRead: AbortController | undefined;
+let visibilityGeneration = 0;
+function clearLifecycle() {
+  visibilityGeneration++;
+  lifecycleRead?.abort();
+  lifecycleDialog.value = undefined;
+  bulkDialog.value = undefined;
+  bulkReceipts.value = [];
+}
+watch(
+  [
+    artifactRealtimeRevision,
+    () => props.projectRef,
+    () => props.mode,
+    () => props.folder,
+    query,
+    collectionTab,
+    kind,
+    scanState,
+    source,
+  ],
+  clearLifecycle,
+  { flush: "sync" },
+);
+// При ручном обновлении страницы списка может не быть события.
+watch(
+  items,
+  (current, previous) => {
+    if (
+      !lifecycleRead &&
+      !lifecycleDialog.value &&
+      !bulkDialog.value &&
+      !bulkReceipts.value.length
+    )
+      return;
+    const versions = new Map(
+      current.map(({ artifact }) => [artifact.ref, artifact.version]),
+    );
+    if (
+      previous.some(
+        ({ artifact }) => versions.get(artifact.ref) !== artifact.version,
+      )
+    )
+      clearLifecycle();
+  },
+  { flush: "sync" },
+);
+
+function hideDeniedFile(artifact: Artifact, problem: AppProblem): boolean {
+  if (![401, 403, 404].includes(problem.status)) return false;
+  clearLifecycle();
+  unverified.value.add(artifact.ref);
+  if (previewArtifact.value?.ref === artifact.ref) closePreview();
+  operationProblem.value = problem;
+  return true;
+}
+
+async function prepareLifecycle(
+  prepare: (signal: AbortSignal) => Promise<void>,
+) {
+  if (disposed || supportReadOnly || contentBusy.value) return;
+  const request = new AbortController();
+  lifecycleRead = request;
+  contentBusy.value = true;
+  operationProblem.value = undefined;
+  validationMessage.value = "";
+  try {
+    await prepare(request.signal);
+  } catch (error) {
+    if (!request.signal.aborted) operationProblem.value = asProblem(error);
+  } finally {
+    lifecycleRead = undefined;
+    contentBusy.value = false;
+  }
+}
 async function resolveLifecycleState(
   artifact: Artifact,
   action: ArtifactLifecycleAction,
+  signal: AbortSignal,
 ): Promise<ArtifactLifecycleState> {
   if (action === "RESTORE") return artifactLifecycleState(artifact, action);
   try {
     return artifactLifecycleState(
       artifact,
       action,
-      await loadArtifactImpact(artifact, action),
+      await loadArtifactImpact(artifact, action, signal),
     );
-  } catch {
+  } catch (error) {
+    signal.throwIfAborted();
+    const problem = asProblem(error);
+    if (hideDeniedFile(artifact, problem)) throw problem;
     return artifactLifecycleState(artifact, action);
   }
 }
@@ -1226,17 +1308,11 @@ async function openLifecycleDialog(
     validationMessage.value = custom.value.actionUnavailable;
     return;
   }
-  contentBusy.value = true;
-  validationMessage.value = "";
-  try {
-    lifecycleDialog.value = {
-      action,
-      artifact,
-      state: await resolveLifecycleState(artifact, action),
-    };
-  } finally {
-    contentBusy.value = false;
-  }
+  await prepareLifecycle(async (signal) => {
+    const state = await resolveLifecycleState(artifact, action, signal);
+    signal.throwIfAborted();
+    lifecycleDialog.value = { action, artifact, state };
+  });
 }
 
 function lifecycleBlockLabel(
@@ -1265,26 +1341,24 @@ function toggleAllVisible(): void {
   selectedRefs.value = [...refs];
 }
 
-async function resolveBulkLifecycle(
+async function prepareBulk(
   artifacts: readonly Artifact[],
-  action: Extract<ArtifactTrashBulkAction, "DELETE" | "RESTORE" | "PURGE">,
-): Promise<
-  | {
-      available: true;
-      artifacts: Artifact[];
-      impacts: Record<string, ArtifactImpact>;
-    }
-  | { available: false; artifact: Artifact; state: ArtifactLifecycleState }
-> {
-  const permitted: Artifact[] = [];
+  action: ArtifactTrashBulkAction,
+  signal: AbortSignal,
+): Promise<void> {
+  const command = action === "EMPTY" ? "PURGE" : action;
   const impacts: Record<string, ArtifactImpact> = {};
   for (const artifact of artifacts) {
-    const state = await resolveLifecycleState(artifact, action);
-    if (!state.available) return { artifact, available: false, state };
-    permitted.push(artifact);
+    const state = await resolveLifecycleState(artifact, command, signal);
+    signal.throwIfAborted();
+    if (!state.available) {
+      lifecycleDialog.value = { action: command, artifact, state };
+      return;
+    }
     if (state.impact) impacts[artifact.ref] = state.impact;
   }
-  return { artifacts: permitted, available: true, impacts };
+  bulkReceipts.value = [];
+  bulkDialog.value = { action, artifacts: [...artifacts], impacts };
 }
 
 async function openSelectedBulk(
@@ -1294,30 +1368,10 @@ async function openSelectedBulk(
     artifactLifecycleAnnounced(artifact, action),
   );
   if (artifacts.length === 0) return;
-  contentBusy.value = true;
-  try {
-    const result = await resolveBulkLifecycle(artifacts, action);
-    if (!result.available) {
-      lifecycleDialog.value = {
-        action,
-        artifact: result.artifact,
-        state: result.state,
-      };
-      return;
-    }
-    bulkReceipts.value = [];
-    bulkDialog.value = {
-      action,
-      artifacts: result.artifacts,
-      impacts: result.impacts,
-    };
-  } finally {
-    contentBusy.value = false;
-  }
+  await prepareLifecycle((signal) => prepareBulk(artifacts, action, signal));
 }
 
-async function loadEntireTrash(): Promise<Artifact[]> {
-  const controller = new AbortController();
+async function loadEntireTrash(signal: AbortSignal): Promise<Artifact[]> {
   const artifacts: Artifact[] = [];
   const seenCursors = new Set<string>();
   let cursor: string | undefined;
@@ -1327,12 +1381,13 @@ async function loadEntireTrash(): Promise<Artifact[]> {
     if (cursor) seenCursors.add(cursor);
     const page = await loadArtifactPage(
       props.projectRef,
-      { cursor, query: "", signal: controller.signal },
+      { cursor, query: "", signal },
       {
         allSources: true,
         lifecycleState: "DELETED",
       },
     );
+    signal.throwIfAborted();
     artifacts.push(...page.items.map((item) => item.artifact));
     cursor = page.nextCursor ?? undefined;
   } while (cursor);
@@ -1340,60 +1395,68 @@ async function loadEntireTrash(): Promise<Artifact[]> {
 }
 
 async function openEmptyTrash(): Promise<void> {
-  contentBusy.value = true;
-  operationProblem.value = undefined;
-  try {
-    const artifacts = (await loadEntireTrash()).filter((artifact) =>
+  await prepareLifecycle(async (signal) => {
+    const trash = await loadEntireTrash(signal);
+    signal.throwIfAborted();
+    const artifacts = trash.filter((artifact) =>
       artifactLifecycleAnnounced(artifact, "PURGE"),
     );
-    if (artifacts.length > 0) {
-      const result = await resolveBulkLifecycle(artifacts, "PURGE");
-      if (!result.available) {
-        lifecycleDialog.value = {
-          action: "PURGE",
-          artifact: result.artifact,
-          state: result.state,
-        };
-        return;
-      }
-      bulkReceipts.value = [];
-      bulkDialog.value = {
-        action: "EMPTY",
-        artifacts: result.artifacts,
-        impacts: result.impacts,
-      };
-    } else validationMessage.value = custom.value.actionUnavailable;
-  } catch (error) {
-    operationProblem.value = asProblem(error);
-  } finally {
-    contentBusy.value = false;
+    if (artifacts.length) await prepareBulk(artifacts, "EMPTY", signal);
+    else validationMessage.value = custom.value.actionUnavailable;
+  });
+}
+
+async function applyLifecycle(
+  artifact: Artifact,
+  action: ArtifactTrashBulkAction,
+  impact: ArtifactImpact | undefined,
+  generation: number,
+) {
+  let updated: Artifact | undefined;
+  if (action === "RESTORE") updated = await restoreArtifactItem(artifact);
+  else {
+    if (!impact) throw new Error("Artifact impact is unavailable");
+    if (action === "DELETE")
+      updated = await deleteArtifactItem(artifact, impact);
+    else await purgeArtifactItem(artifact, impact);
   }
+  if (generation !== visibilityGeneration) return;
+  if (updated) replaceArtifact(updated);
+  else collection.remove(artifact.ref);
 }
 
 async function confirmBulkOperation(): Promise<void> {
   const operation = bulkDialog.value;
-  if (!operation) return;
+  if (!operation || contentBusy.value) return;
+  const generation = visibilityGeneration;
+  const owner = ownerRequestSignal();
+  const project = props.projectRef;
+  bulkDialog.value = undefined;
   contentBusy.value = true;
   operationProblem.value = undefined;
   try {
-    bulkReceipts.value = await mutateArtifactsSequentially(
+    const receipts = await mutateArtifactsSequentially(
       operation.artifacts,
       async (artifact) => {
-        const impact = operation.impacts[artifact.ref];
-        if (operation.action === "DELETE") {
-          if (!impact) throw new Error("Artifact delete impact is unavailable");
-          replaceArtifact(await deleteArtifactItem(artifact, impact));
-        } else if (operation.action === "RESTORE")
-          replaceArtifact(await restoreArtifactItem(artifact));
-        else {
-          if (!impact) throw new Error("Artifact purge impact is unavailable");
-          await purgeArtifactItem(artifact, impact);
-          collection.remove(artifact.ref);
-        }
+        // Каждая команда отправляется отдельно. Следующая не наследует
+        // сеанс пользователя, вошедшего во время предыдущего запроса.
+        owner.throwIfAborted();
+        if (disposed || project !== props.projectRef)
+          throw new Error("Artifact operation scope changed");
+        await applyLifecycle(
+          artifact,
+          operation.action,
+          operation.impacts[artifact.ref],
+          generation,
+        );
       },
     );
-    bulkDialog.value = undefined;
-    selectedRefs.value = bulkReceipts.value
+    if (generation !== visibilityGeneration || owner.aborted) return;
+    for (const receipt of receipts)
+      if (receipt.problem) hideDeniedFile(receipt.artifact, receipt.problem);
+    if (generation !== visibilityGeneration) return;
+    bulkReceipts.value = receipts;
+    selectedRefs.value = receipts
       .filter((receipt) => receipt.status === "FAILED")
       .map((receipt) => receipt.artifact.ref);
     selectedRef.value = "";
@@ -1404,33 +1467,30 @@ async function confirmBulkOperation(): Promise<void> {
 
 async function confirmLifecycleOperation(): Promise<void> {
   const operation = lifecycleDialog.value;
-  if (!operation?.state.available) {
+  if (contentBusy.value || !operation) return;
+  if (!operation.state.available) {
     validationMessage.value = custom.value.actionUnavailable;
     lifecycleDialog.value = undefined;
     return;
   }
+  const generation = visibilityGeneration;
   contentBusy.value = true;
   operationProblem.value = undefined;
   validationMessage.value = "";
   try {
-    if (operation.action === "DELETE") {
-      if (!operation.state.impact)
-        throw new Error("Artifact delete impact is unavailable");
-      replaceArtifact(
-        await deleteArtifactItem(operation.artifact, operation.state.impact),
-      );
-    } else if (operation.action === "RESTORE")
-      replaceArtifact(await restoreArtifactItem(operation.artifact));
-    else {
-      if (!operation.state.impact)
-        throw new Error("Artifact purge impact is unavailable");
-      await purgeArtifactItem(operation.artifact, operation.state.impact);
-      collection.remove(operation.artifact.ref);
-    }
+    await applyLifecycle(
+      operation.artifact,
+      operation.action,
+      operation.state.impact,
+      generation,
+    );
     selectedRef.value = "";
     lifecycleDialog.value = undefined;
   } catch (error) {
-    operationProblem.value = asProblem(error);
+    if (generation !== visibilityGeneration) return;
+    const problem = asProblem(error);
+    if (!hideDeniedFile(operation.artifact, problem))
+      operationProblem.value = problem;
   } finally {
     contentBusy.value = false;
   }
@@ -1587,6 +1647,7 @@ onMounted(() => {
   if (!applyRealtimeSnapshot()) refresh();
 });
 onBeforeUnmount(() => {
+  clearLifecycle();
   if (props.folder) persistList();
   disposed = true;
   for (const controller of uploadControllers.values()) controller.abort();
