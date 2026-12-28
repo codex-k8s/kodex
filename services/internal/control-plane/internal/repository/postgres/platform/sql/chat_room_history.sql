@@ -40,6 +40,13 @@ LEFT JOIN LATERAL (
       AND event.safe_delta #>> '{Execution,Attempt}'=node.attempt::text
     WHERE initial.session_id=r.session_id AND initial.run_id=r.id AND initial.turn_number=1
       AND r.state='SUCCEEDED'
+      AND event.sequence > (
+          SELECT MAX(started.sequence) FROM control_plane.run_events started
+          WHERE started.organization_id=r.organization_id AND started.project_id=r.project_id
+            AND started.root_run_id=r.id AND started.type='TURN_STARTED' AND started.node_ref=node.ref
+            AND started.safe_delta #>> '{Execution,TurnRef}'=initial.ref
+            AND started.safe_delta #>> '{Execution,Attempt}'=node.attempt::text
+      )
       AND event.safe_delta #>> '{Message,Source,Origin}'='ORDINARY'
       AND event.safe_delta #>> '{Message,Phase}'='FINAL'
       AND event.safe_delta #>> '{Message,Text}'<>''

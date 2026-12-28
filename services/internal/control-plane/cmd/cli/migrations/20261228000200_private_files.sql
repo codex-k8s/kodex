@@ -82,17 +82,17 @@ BEGIN
           AND aset.created_by = head.created_by AND aset.state = 'FINALIZED'
         JOIN LATERAL (
             SELECT r.root_run_id FROM control_plane.runs r
-            WHERE r.input_attachment_set_id = aset.id AND r.organization_id = tenant
+            WHERE r.input_attachment_set_id = aset.id AND r.organization_id = tenant AND r.initiated_by = aset.created_by
             UNION ALL
             SELECT m.root_run_id FROM control_plane.work_messages m
-            WHERE m.attachment_set_id = aset.id AND m.organization_id = tenant
+            WHERE m.attachment_set_id = aset.id AND m.organization_id = tenant AND m.actor_id = aset.created_by
             UNION ALL
             SELECT COALESCE(r.root_run_id,g.root_run_id)
             FROM control_plane.attachment_bindings b
             LEFT JOIN control_plane.session_turns t ON t.id = b.session_turn_id AND t.organization_id = tenant
             LEFT JOIN control_plane.runs r ON r.id = COALESCE(b.run_id,t.run_id) AND r.organization_id = tenant
             LEFT JOIN control_plane.owner_gates g ON g.id = b.owner_gate_id AND g.organization_id = tenant
-            WHERE b.attachment_set_id = aset.id AND b.organization_id = tenant
+            WHERE b.attachment_set_id = aset.id AND b.organization_id = tenant AND b.created_by = aset.created_by
         ) consumer ON true
         JOIN control_plane.runs root ON root.id = consumer.root_run_id AND root.root_run_id = root.id
           AND root.organization_id = tenant AND root.project_id = head.project_id

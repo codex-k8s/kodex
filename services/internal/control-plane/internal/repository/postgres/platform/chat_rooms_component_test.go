@@ -167,6 +167,32 @@ func TestChatRoomsComponent(t *testing.T) {
 	if _, err := send("combined", original); err != nil {
 		t.Fatalf("reply and mention: %v", err)
 	}
+	next := execute(command.ClaimExecution, worker, "lost-writer", nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1})
+	if len(next.RuntimeItems) != 1 {
+		t.Fatal("expected one reply execution")
+	}
+	lost := next.RuntimeItems[0]
+	execute(command.ReportExecutionProgress, progress, "lost-answer", nil, command.LeaseInput{
+		LeaseRef: stringMap(lost, "leaseRef"), Fence: stringMap(lost, "fence"), Generation: lost["generation"].(int64),
+		Message: &entity.RunMessage{Ref: "msg_room_lost", Phase: "FINAL", Revision: 1, Text: "Abandoned answer."},
+	})
+	if tag, err := pool.Exec(ctx, queryAssistantParallelLifecycleExpire, stringMap(lost, "leaseRef")); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("expire writer: %v", err)
+	}
+	if expired := execute(command.ClaimExecution, worker, "expire-writer", nil, command.LeaseInput{WorkloadInstance: "runtime-test", Limit: 1}); len(expired.RuntimeItems) != 0 {
+		t.Fatal("unexpected claim before the expired writer stopped")
+	}
+	execute(command.CompleteExecution, worker, "stop-writer", nil, command.CompleteExecutionInput{
+		NativeSession: nativeCheckpointForClaimFixture(lost), LeaseRef: stringMap(lost, "leaseRef"),
+		Fence: stringMap(lost, "fence"), Generation: lost["generation"].(int64), Success: true,
+		ResultSummary: "Stopped writer checkpoint", Usage: turnUsageFixture(),
+	})
+	replacement := claimComponentExecution(t, ctx, service, worker, stringMap(lost, "runRef"), "replacement")
+	completeClaimedExecution(t, ctx, service, worker, replacement, "replacement", false)
+	recovered, err := service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(recovered.Items) != 6 || !recovered.Items[0].FromAgent || recovered.Items[0].Text != "" {
+		t.Fatalf("response leaked across writer replacement: %v", err)
+	}
 	if _, err := service.SendChatRoomMessage(ctx, member, mutation("quote"), room.Ref, "Next", original, nil, ""); err != nil {
 		t.Fatalf("reply only: %v", err)
 	}
