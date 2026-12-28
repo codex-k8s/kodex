@@ -101,6 +101,7 @@ for (const completion of ["stop", "revoke"])
     async ({ page, context }) => {
       test.setTimeout(75_000);
       const attempts = completion === "stop" ? 2 : 1;
+      let listed = true;
       let active = false,
         auth = 0,
         callback = 0,
@@ -243,6 +244,7 @@ for (const completion of ["stop", "revoke"])
           return send({ items: [project], nextActions: [] });
         if (name === "/projects/" + project.ref) return send(project);
         if (name === "/vfs/nodes" && active) {
+          if (!listed) return send({ items: [], total: 0, nextPageToken: "" });
           const path = url.searchParams.get("path") ?? "/projects";
           return send({
             items: [
@@ -479,6 +481,18 @@ for (const completion of ["stop", "revoke"])
         await expect(
           page.getByRole("button", { name: "Убрать доступ из папки" }),
         ).toHaveCount(0);
+        if (completion === "revoke") {
+          // Убираем привязку файла только из папки. Право на беседу
+          // и сам режим просмотра пока действуют. Вкладку не переключаем.
+          listed = false;
+          await expect(entry).toHaveCount(0, { timeout: 12000 });
+          await expect(page.locator(".vfs-browser")).not.toContainText(
+            attachment.fileName,
+          );
+          await expect(page.locator(".support-banner")).toContainText(
+            user.displayName,
+          );
+        }
         await rendered(page);
         await page.goto("/?chatRoom=new");
         await expect(page.locator(".room-row")).toContainText(room.title);
