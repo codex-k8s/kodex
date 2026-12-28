@@ -268,7 +268,7 @@ export function readCatalogTarget(profile, context, get, transitionProfile=catal
 
 export function catalogKubeconfig(path) {
   requireValue(typeof path === 'string' && path === resolve(path), 'EXPLICIT_KUBECONFIG_REQUIRED');
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try { requireValue(fstatSync(fd).isFile(), 'EXPLICIT_KUBECONFIG_REQUIRED'); }
   finally { closeSync(fd); }
   return path;

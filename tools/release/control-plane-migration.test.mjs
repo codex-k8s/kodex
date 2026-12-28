@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from "node:crypto";
-import { validatePortableKubeconfig } from "./portable-kubernetes-transport.mjs";
+import { createHash } from 'node:crypto';
+import { personalIntegrationsDeliveryPrerequisite } from './personal-integrations-migration-contract.mjs';
+import { validatePortableKubeconfig, portableInspection, checkInspectionError,
+  unsupportedInspection } from './portable-kubernetes-transport.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -77,7 +79,8 @@ function cliFixture(t, profile = 'legacy', missingBase = false) {
  const base=fixture(repo),render=join(dir,'render.json');delete base.metadata.uid;delete base.metadata.resourceVersion;delete base.status;writeFileSync(render,JSON.stringify(base),{mode:0o600});
  const state=join(dir,'state.json'), plan=join(dir,'plan.json'), evidence=join(dir,'evidence.jsonl');writeFileSync(state,JSON.stringify({...(missingBase?{}:{base:fixture(repo)}),deployment:{metadata:{uid:'deployment-uid',resourceVersion:'7'},spec:{replicas:2,template:{spec:{containers:[{name:'control-plane'}]}}}},calls:[],mode:'',profile,replicas:0,pods:[]}),{mode:0o600});const executable=join(dir,'kubectl');writeFileSync(executable,`#!/usr/bin/env node
 const fs=require('fs'),path=${JSON.stringify(state)},s=JSON.parse(fs.readFileSync(path)),a=process.argv.slice(2);s.calls.push(a);const save=()=>fs.writeFileSync(path,JSON.stringify(s));const out=x=>{save();process.stdout.write(JSON.stringify(x));};
-if(a.includes('namespace'))out({metadata:{uid:'cluster'}});
+if(a.includes('view')){save();process.stdout.write(fs.readFileSync(a[1]));}
+else if(a.includes('namespace'))out({metadata:{uid:'cluster'}});
 else if(a.includes('patch')){const p=JSON.parse(a[a.indexOf('-p')+1]);if(s.mode==='cas'){save();process.exit(1);}if(p[0].value!==s.base.metadata.uid||p[1].value!==s.base.metadata.resourceVersion)process.exit(2);s.base.metadata.annotations=p[2].value;s.base.metadata.resourceVersion='2';if(s.mode==='reservation-lost-ack'){save();process.exit(1);}out(s.base);}
 else if(a.includes('create')){s.job=JSON.parse(fs.readFileSync(0,'utf8'));s.job.metadata.uid='created';s.job.status={succeeded:1,conditions:[{type:'Complete',status:'True'}]};save();if(s.mode==='lost-ack')process.exit(1);out(s.job);}
 else if(a.includes('logs')){const versions={'mailbox-observation':'20260908000500','materialization-global':'20260913000100','default-runner-readiness':'20260913000200','artifact-retention-trigger':'20260913000300','runtime-profile-default':'20260914000100','prompt-service-v3':'20261010150000','provider-managed-renewal':'20261014000100','artifact-antivirus-admission':'20261016000100','project-purge-recovery':'20261019000100','project-purge-indexed-graph':'20261019000200','project-purge-audit-references':'20261019000300','project-purge-deferred-graph':'20261019000400'};save();process.stdout.write('goose: successfully migrated database to version: '+(s.logVersion??versions[s.profile]??'20260908000300')+'\\n');}
@@ -88,7 +91,7 @@ else if(a.includes('control-plane-migrate')){if(s.base){out(s.base);}else{save()
 else if(s.job)out(s.job);else{save();if(!a.includes('--ignore-not-found=true'))process.exit(1);}
 `,{mode:0o700});chmodSync(executable,0o700);
  const run=(phase,extra=[])=>spawnSync(process.execPath,[new URL('./control-plane-migration.mjs',import.meta.url).pathname,phase,'--context','staging','--plan',plan,...(profile==='legacy'?[]:['--profile',profile]),...(phase==='plan'?['--source',repo,'--revision',rev,...(missingBase?['--base-render',render]:[])]:['--evidence',evidence]),...(phase==='apply'?['--confirm','APPLY-STAGING-CP-MIGRATION']:[]),...extra],{env:{...process.env,PATH:`${dir}:${process.env.PATH}`},encoding:'utf8',timeout:15000});
- return {run,read:()=>JSON.parse(readFileSync(state)),edit:(fn)=>{const s=JSON.parse(readFileSync(state));fn(s);writeFileSync(state,JSON.stringify(s));},evidence};
+ return {run,dir,plan,read:()=>JSON.parse(readFileSync(state)),edit:(fn)=>{const s=JSON.parse(readFileSync(state));fn(s);writeFileSync(state,JSON.stringify(s));},evidence};
 }
 test('public CLI plan → CAS reserve → create → inspect; repeated apply never creates again',t=>{const f=cliFixture(t);for(const phase of ['plan','apply','inspect','apply']){const r=f.run(phase);assert.equal(r.status,0,r.stderr);assert.equal(JSON.parse(r.stdout).status,phase==='plan'?'PLANNED':'PASS');}assert.equal(f.read().calls.filter(a=>a.includes('create')).length,1);assert.equal(f.read().calls.filter(a=>a.includes('patch')).length,1);});
 test('public CLI lost create ACK recovers only readback, no second Job',t=>{const f=cliFixture(t);assert.equal(f.run('plan').status,0);f.edit(s=>s.mode='lost-ack');assert.notEqual(f.run('apply').status,0);assert.equal(f.run('inspect').status,0);assert.equal(f.run('apply').status,0);assert.equal(f.read().calls.filter(a=>a.includes('create')).length,1);assert.match(readFileSync(f.evidence,'utf8'),/UNKNOWN/);});
@@ -236,4 +239,59 @@ process.exit(1);
  save(original,'changed');inspect(sha);
  save(original,raw);rmSync(snapshot);execFileSync('mkfifo',[snapshot]);inspect(sha);
  assert.equal(readFileSync(log,'utf8'),'');
+});
+
+test('Осмотр с закреплённым именем использует снимок, не меняет план и распознаёт отказ прежней версии',t=>{
+ const f=cliFixture(t),snapshot=join(f.dir,'snapshot'),original=join(f.dir,'original');
+ const raw=JSON.stringify(syntheticConnection()).replaceAll('k3d-fixture','staging');
+ for(const path of [snapshot,original])writeFileSync(path,raw,{mode:0o600});
+ assert.equal(f.run('plan').status,0);
+ // Воспроизводим дополнительное поле исторических профилей до создания
+ // журнала. После фиксации плана ни его байты, ни привязку не меняем.
+ const plan={...JSON.parse(readFileSync(f.plan)),kubeconfig:original};
+ writeFileSync(f.plan,JSON.stringify(plan)+'\n');
+ const before=readFileSync(f.plan);
+ assert.equal(f.run('apply').status,0);
+ const start=f.read().calls.length;
+ const env={PATH:f.dir+':'+process.env.PATH,HOME:f.dir};
+ const cmd=[new URL('./control-plane-migration.mjs',import.meta.url).pathname,'inspect',
+  '--context','staging','--kubeconfig',original,'--plan',f.plan,'--evidence',f.evidence];
+ const extra={KUBECONFIG:snapshot,KODEX_PORTABLE_CONNECTION_SHA256:createHash('sha256').update(raw).digest('hex'),
+  PATH:env.PATH};
+ const previous=Object.fromEntries(Object.keys(extra).map(key=>[key,process.env[key]]));
+ let child;
+ try{
+  Object.assign(process.env,extra);
+  child=portableInspection(cmd,env,plan);
+  assert.throws(()=>portableInspection(cmd,env,{...plan,kubeconfig:snapshot}),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+ }finally{
+  for(const [key,value] of Object.entries(previous)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
+ assert.equal(child.args.includes(original),false);
+ assert.equal(Object.values(child.env).includes(original),false);
+ const run=variables=>spawnSync(process.execPath,child.args,{env:variables,encoding:'utf8',timeout:15000});
+ const result=run(child.env);
+ assert.equal(result.status,0,result.stderr);
+ assert.equal(JSON.parse(result.stdout).status,'PASS');
+ assert.deepEqual(readFileSync(f.plan),before);
+ const reads=f.read().calls.slice(start).filter(args=>!args.includes('view'));
+ assert.ok(reads.length>0&&reads.every(args=>args[0]==='--kubeconfig'&&args[1]===snapshot));
+ const count=f.read().calls.length;
+ assert.equal(run({...child.env,KODEX_PORTABLE_INSPECTION_SHA256:'0'.repeat(64)}).status,1);
+ assert.equal(f.read().calls.length,count);
+ // Моделируем прежний исполнитель, которому неизвестен протокол
+ // сопоставления снимка. Сравнение пути выполняет реальный CLI профиля.
+ const previousPlan=join(f.dir,'previous.json');
+ writeFileSync(previousPlan,JSON.stringify({profile:'personal-integrations',apiMaintenance:{},
+  deliveryPrerequisite:personalIntegrationsDeliveryPrerequisite,kubeconfig:original}),{mode:0o600});
+ const historical=[...child.args,'--profile','personal-integrations'];
+ historical[historical.indexOf('--plan')+1]=previousPlan;
+ const mismatch=spawnSync(process.execPath,historical,{env:{...env,KUBECONFIG:snapshot},encoding:'utf8',timeout:15000});
+ assert.equal(mismatch.status,1);
+ assert.equal(JSON.parse(mismatch.stderr).code,'MIGRATION_KUBECONFIG_CHANGED');
+ assert.throws(()=>checkInspectionError(mismatch,child.env),{message:unsupportedInspection});
+ checkInspectionError(mismatch,env);
+ checkInspectionError({status:1,stderr:'private-sentinel'},child.env);
 });

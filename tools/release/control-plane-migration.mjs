@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
+import {portableKubeconfig,inspectionOrigin} from './portable-kubernetes-transport.mjs';
 import {isWorkflowFileProvenanceMigrationProfile} from './workflow-file-provenance-migration-contract.mjs';
 import {personalMigrationRetryJob} from './personal-integrations-migration-recovery.mjs';
 import {isPersonalIntegrationsMigrationProfile,requirePersonalIntegrationsDeliveryPrerequisite} from './personal-integrations-migration-contract.mjs';
@@ -196,8 +196,8 @@ async function main() {
     ? options['--base-render'] && (componentInput ? !options['--publication-plan'] && !options['--publication-evidence'] : options['--publication-plan'] && options['--publication-evidence'])
     : !options['--publication-plan'] && !options['--publication-evidence'], 'PHASE_ARGUMENT_INVALID');
   if(!artifactRepair) requirePersonalIntegrationsDeliveryPrerequisite(profile,phase);
-  const transport = telegramProfile && phase === 'inspect'
-    ? portableKubeconfig(options['--kubeconfig'], context) : options['--kubeconfig'];
+  options['--kubeconfig'] = inspectionOrigin(phase, options, privateJSON);
+  const transport = portableKubeconfig(options['--kubeconfig'], context);
   const kube = (argv, input) => { try { return execFileSync('kubectl', [...(transport ? ['--kubeconfig',transport] : []),'--context',context,'--request-timeout=30s',...argv], { input, encoding:'utf8', timeout:35000, maxBuffer:4<<20, stdio:['pipe','pipe','pipe'] }); } catch { throw new Error('KUBERNETES_OPERATION_UNKNOWN'); } };
   const get = (kind,name) => JSON.parse(kube(['-n',namespace,'get',kind,name,'-o','json']));
   const optional = (kind,name) => { const raw = kube(['-n',namespace,'get',kind,name,'--ignore-not-found=true','-o','json']); return raw.trim() ? JSON.parse(raw) : undefined; };

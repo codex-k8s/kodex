@@ -65,3 +65,46 @@ export function portableKubeconfig(original,context){
   return path;
  }catch{throw Error(rejected);}
 }
+
+// Историческая ревизия inspect может ещё не знать о снимках. Передаём ей
+// только закрытый файл. Имя из плана не заменяем и не передаём отдельным
+// аргументом. Новая ревизия сверит хеш имени со своим исходным планом.
+const bindingDigest=path=>createHash('sha256').update(path).digest('hex');
+export const unsupportedInspection='PORTABLE_INSPECTOR_KUBECONFIG_BINDING_UNSUPPORTED';
+
+export function portableInspection(args,env,plan){
+ const expected=process.env.KODEX_PORTABLE_CONNECTION_SHA256;
+ if(expected===undefined)return {args,env};
+ const index=args.indexOf('--kubeconfig'),context=args.indexOf('--context');
+ requireValue(args[1]==='inspect'&&index>1&&context>1);
+ const original=args[index+1],snapshot=portableKubeconfig(original,args[context+1]);
+ const child=[...args],variables={...env,KUBECONFIG:snapshot};
+ child[index+1]=snapshot;
+ delete variables.KODEX_PORTABLE_CONNECTION_SHA256;
+ delete variables.KODEX_PORTABLE_INSPECTION_SHA256;
+ if(plan.kubeconfig!==undefined){
+  requireValue(plan.kubeconfig===original);
+  variables.KODEX_PORTABLE_CONNECTION_SHA256=expected;
+  variables.KODEX_PORTABLE_INSPECTION_SHA256=bindingDigest(original);
+ }
+ return {args:child,env:variables};
+}
+
+export function inspectionOrigin(phase,options,readPlan){
+ const digest=process.env.KODEX_PORTABLE_INSPECTION_SHA256;
+ if(digest===undefined)return options['--kubeconfig'];
+ requireValue(phase==='inspect'&&process.env.KODEX_PORTABLE_CONNECTION_SHA256&&
+  options['--kubeconfig']===process.env.KUBECONFIG);
+ const original=readPlan(options['--plan']).kubeconfig;
+ requireValue(nonempty(original)&&bindingDigest(original)===digest);
+ return original;
+}
+
+// Никакой диагностики дочерней программы наружу. Различаем только
+// подтверждённый отказ старого исполнителя по имени файла подключения.
+export function checkInspectionError(error,env){
+ if(!env.KODEX_PORTABLE_INSPECTION_SHA256||error?.status!==1)return;
+ let response;
+ try{response=JSON.parse(String(error.stderr));}catch{return;}
+ if(response?.status==='FAIL'&&response.code==='MIGRATION_KUBECONFIG_CHANGED')throw Error(unsupportedInspection);
+}

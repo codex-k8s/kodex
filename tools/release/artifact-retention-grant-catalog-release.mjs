@@ -1,3 +1,4 @@
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -64,7 +65,7 @@ export async function readArtifactGrantCatalogCandidate(path,migration){
  verify(Array.isArray(nodes.binding)&&same(nodes.binding.map(node=>node.uid).sort(),[...migration.imageEvidence.nodeUIDs].sort()));
  const target={context:migration.context,clusterUID:migration.clusterUID,namespaceUID:migration.namespaceUID,
   nodes:nodes.binding.map(({name,uid})=>({name,uid}))};
- const ready=await qualifyComponentNodeImages({target,kubeconfig:migration.kubeconfig,images:[imageRef],mode:'readback',expectedBinding:nodes.binding});
+ const ready=await qualifyComponentNodeImages({target,kubeconfig:portableKubeconfig(migration.kubeconfig,target.context),images:[imageRef],mode:'readback',expectedBinding:nodes.binding});
  verify(same(ready,nodes)&&inspectSource(input.source).revision===input.sourceSHA);
  return {imageRef,sourceSHA:input.sourceSHA,migrationSQLSHA256:digest(readFileSync(resolve(input.source,cliRoot,'migrations',migrationFile))),
   publicationSHA256:fingerprint({publicationPlan,publicationEvidence}),nodeProofSHA256:fingerprint(ready)};

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig,portableInspection,checkInspectionError,unsupportedInspection} from './portable-kubernetes-transport.mjs';
 import {execFileSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
@@ -28,7 +29,7 @@ const observerPath='tools/release/authority-distribute-status-migration-state.sq
 const observerSHA256='130f6f1bed14ceda426e6f2ca7d23193a647dfe531963fb096b2755c9bafc099';
 const migrationSHA256='89ae531747933fd0e3c05c79e5111a83a3f88984ab8ee1bae53b7eaea2278224';
 const migrationsPath='services/internal/internal-rpc-authority/cmd/cli/migrations';
-const execute=(command,args,input,timeout=35000)=>execFileSync(command,args,{input,encoding:'utf8',timeout,maxBuffer:8<<20,stdio:['pipe','pipe','pipe']});
+const execute=(command,args,input,timeout=35000,env)=>execFileSync(command,args,{input,env,encoding:'utf8',timeout,maxBuffer:8<<20,stdio:['pipe','pipe','pipe']});
 const reference=path=>({path:resolve(path),sha256:sha(readAuthorityPrivateText(path))});
 const readReference=ref=>{const raw=readAuthorityPrivateText(ref.path);fail(sha(raw)===ref.sha256,'AUTHORITY_STATUS_MIGRATION_INPUT_CHANGED');return raw;};
 const readJSONReference=ref=>parseAuthorityPrivateJSON(readReference(ref));
@@ -151,7 +152,9 @@ export function readAuthorityStatusStaged(projection,refs,io={}){
  let result;
  try{
   readReference(refs.migrationEvidence);
-  result=JSON.parse((io.execute??execute)(process.execPath,args,undefined,180000));
+  const child=portableInspection(args,process.env,predecessor);
+  try{result=JSON.parse((io.execute??execute)(process.execPath,child.args,undefined,180000,child.env));}
+  catch(error){checkInspectionError(error,child.env);throw error;}
   readReference(refs.migrationEvidence);
  }finally{journal.close();}
  fail(result.evidenceReadOnly===true&&result.status==='PASS'&&result.schemaPostcondition==='PASS'&&result.cpStage==='STAGED'&&result.podsGone===true&&
@@ -220,7 +223,8 @@ async function main(){
  fail(same(Object.keys(options).sort(),required.sort()),'AUTHORITY_STATUS_MIGRATION_ARGUMENTS_REJECTED');
  const kubeconfig=catalogKubeconfig(options['--kubeconfig']),context=options['--context'];
  fail(/^[A-Za-z0-9_.:@/-]{1,160}$/.test(context),'EXPLICIT_CONTEXT_REQUIRED');
- const kube=(args,input)=>execute('kubectl',['--kubeconfig',kubeconfig,'--context',context,...args],input);
+ const transport=portableKubeconfig(kubeconfig,context);
+ const kube=(args,input)=>execute('kubectl',['--kubeconfig',transport,'--context',context,...args],input);
  if(phase==='plan'){
   const refs=inputs(options['--projection-plan'],options['--projection-evidence'],options['--publication-plan'],options['--publication-evidence']);
   const projection=readJSONReference(refs.projection);
@@ -243,5 +247,6 @@ async function main(){
  try{console.log(JSON.stringify(await executeAuthorityStatusMigration(phase,plan,journal,createAuthorityStatusIO(plan,kube))));}finally{journal.close();}
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(error=>{
+ if(error?.message===unsupportedInspection)console.log(unsupportedInspection);
  console.error(/^[A-Z][A-Z0-9_]+$/.test(error?.message??'')?error.message:'AUTHORITY_STATUS_MIGRATION_FAILED');process.exitCode=1;
 });

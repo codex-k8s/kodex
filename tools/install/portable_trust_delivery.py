@@ -354,7 +354,8 @@ def execute(action, fields, approved=None):
                            inputs(tool, step, fields) == (files, pins) and snapshot() == previous, INVALID)
 
         def run():
-            raw = invoke(command, 1800, keep=4 << 20, kubeconfig=pinned["kubeconfig"])
+            raw = invoke(command, 1800, keep=4 << 20, kubeconfig=pinned["kubeconfig"],
+                         connection_binding=identity[0] if tool not in ("source", "sidecar") else None)
             verify_connection()
             if creating:
                 return generated(tool, step, path, raw, binding)

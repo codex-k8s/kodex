@@ -18,6 +18,10 @@ UNKNOWN = ("Результат не подтверждён. Сначала св�
 INVALID = "OPERATION_INPUT_CHANGED"
 
 
+class UnsupportedInspection(wizard.Rejected):
+    """Закреплённая ревизия не смогла сопоставить снимок с исходным путём плана."""
+
+
 class Pending(str):
     """Исполнитель принял команду, но не подтвердил её завершение."""
 
@@ -74,6 +78,8 @@ def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfi
                     del tail[:len(tail)-keep]
             code = child.wait()
             wizard.require(not expired.is_set(), "OPERATION_UNCONFIRMED")
+            if connection_binding is not None and code == 1 and tail.strip() == b"PORTABLE_INSPECTOR_KUBECONFIG_BINDING_UNSUPPORTED":
+                raise UnsupportedInspection()
             if code:
                 wizard.require(accept_status and code in accept_status and
                                json.loads(tail, object_pairs_hook=wizard.unique_fields)["status"] in accept_status[code],
@@ -265,8 +271,16 @@ class OperationPanel(Panel):
                 self.status.set(f"{self.actions[action]} · прошло {int(time.monotonic() - started)} с")
                 self.timer_handle = self.window.after(1000, tick)
 
+        def execute():
+            try:
+                return self.execute(action, fields, approved)
+            except UnsupportedInspection:
+                return ("Закреплённая версия проверки миграции отклонила защищённый снимок подключения. "
+                        "Используйте совместимый проверяющий модуль. План и журнал нужно сохранить. "
+                        "Результат операции не подтверждён.")
+
         self.timer_started = started
-        self.run(lambda: self.execute(action, fields, approved), finish,
+        self.run(execute, finish,
                  self.apply_failure(fields) if action == "apply" else self.info + " Проверьте права, параметры и файлы.",
                  self.actions[action] + "…")
         self.timer_handle = self.window.after(1000, tick)

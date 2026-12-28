@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {migrationOwnerDatabase} from './migration-owner-database.mjs';
@@ -255,7 +256,8 @@ async function main(args){
   const env=Object.fromEntries(['HOME','PATH','LANG'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]));
   const run=(cmd,argv,input)=>{try{return execFileSync(cmd,argv,{cwd:root,env,input,encoding:'utf8',timeout:35000,maxBuffer:4<<20,stdio:[input===undefined?'ignore':'pipe','pipe','pipe']});}
     catch{throw Error('COMPONENT_API_MAINTENANCE_OPERATION_FAILED_OR_UNKNOWN');}};
-  const kube=(argv,input)=>run('kubectl',['--kubeconfig',options['--kubeconfig'],'--context',options['--context'],'--request-timeout=25s',...argv],input);
+  const transport=portableKubeconfig(options['--kubeconfig'],options['--context']);
+  const kube=(argv,input)=>run('kubectl',['--kubeconfig',transport,'--context',options['--context'],'--request-timeout=25s',...argv],input);
   const get=(kind,name)=>JSON.parse(kube(['-n','kodex-system','get',kind,name,'-o','json']));
   const sourceSHA=run('git',['rev-parse','HEAD']).trim();requireValue(run('git',['status','--porcelain','--untracked-files=normal']).trim()==='',
     'COMPONENT_API_MAINTENANCE_CLEAN_SOURCE_REQUIRED');

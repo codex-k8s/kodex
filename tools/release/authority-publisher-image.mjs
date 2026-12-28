@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {execFileSync} from 'node:child_process';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -188,7 +189,8 @@ export async function main(args,io={}){
  };
  const kubeconfig=catalogKubeconfig(options['--kubeconfig']),context=options['--context'];
  requireValue(/^[A-Za-z0-9_.:@/-]{1,160}$/.test(context??''),'AUTHORITY_IMAGE_ARGUMENTS_REJECTED');
- const kube=(argv,input)=>execute('kubectl',['--kubeconfig',kubeconfig,'--context',context,'--request-timeout=25s',...argv],input);
+ const transport=portableKubeconfig(kubeconfig,context);
+ const kube=(argv,input)=>execute('kubectl',['--kubeconfig',transport,'--context',context,'--request-timeout=25s',...argv],input);
  const get=(kind,resource)=>parseAuthorityPrivateJSON(kube(['-n',namespace,'get',kind,resource,'-o','json']));
  const retained=['apply','status'].includes(phase)?readAuthorityPrivateJSON(options['--plan']):undefined;
  const executorPath=resolve(fileURLToPath(new URL('../..',import.meta.url)));

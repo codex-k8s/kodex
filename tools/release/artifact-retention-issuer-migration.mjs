@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {existsSync, readFileSync, readdirSync} from 'node:fs';
@@ -470,7 +471,8 @@ export async function mainIssuerMigration(args) {
   while(args.length) { const key=args.shift(); requireValue(flags.includes(key)&&!Object.hasOwn(opts,key)&&args[0]&&!args[0].startsWith('--'),diagnostic.argumentRejected); opts[key]=args.shift(); }
   requireValue(Object.keys(opts).length===flags.length && /^[A-Za-z0-9_.:@/-]{1,160}$/.test(opts['--context']),diagnostic.argumentRejected);
   const config=catalogKubeconfig(opts['--kubeconfig']);
-  const kube=(argv,input)=>{try{return execFileSync('kubectl',['--kubeconfig',config,'--context',opts['--context'],'--request-timeout=10s',...argv],{input,encoding:'utf8',timeout:12000,maxBuffer:4<<20,stdio:['pipe','pipe','pipe']});}catch{throw Error(diagnostic.targetOperationUnconfirmed);}};
+  const transport=portableKubeconfig(config,opts['--context']);
+  const kube=(argv,input)=>{try{return execFileSync('kubectl',['--kubeconfig',transport,'--context',opts['--context'],'--request-timeout=10s',...argv],{input,encoding:'utf8',timeout:12000,maxBuffer:4<<20,stdio:['pipe','pipe','pipe']});}catch{throw Error(diagnostic.targetOperationUnconfirmed);}};
   const source={path:root,revision:inspectSource(root).revision};
   if(phase==='plan') {
     const publication={publicationPlan:readAuthorityPrivateJSON(opts['--publication-plan']),publicationEvidence:readAuthorityPrivateText(opts['--publication-evidence']).trimEnd().split('\n').map(parseAuthorityPrivateJSON)};

@@ -1,3 +1,4 @@
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readPinnedArchiveInput,readMigrationArchiveState,readMigrationArchiveContinuity,observeMigrationContinuity,
@@ -198,10 +199,11 @@ function main(args) {
   ensure(args.length === 4 && /^[A-Za-z0-9_.:@/-]{1,160}$/.test(context) &&
     kubeconfig.startsWith('/') && !/[\r\n\0]/.test(kubeconfig),'MIGRATION_ADOPTION_ARGUMENTS_REJECTED');
   const deadline = performance.now() + 90000;
+  const transport=portableKubeconfig(kubeconfig,context);
   const kube = (argv,input) => {
     const timeout = Math.min(24000,Math.floor(deadline - performance.now()));
     ensure(timeout > 0,'MIGRATION_ADOPTION_READBACK_DEADLINE');
-    return execFileSync('kubectl',['--kubeconfig',kubeconfig,'--context',context,'--request-timeout=20s',...argv],
+    return execFileSync('kubectl',['--kubeconfig',transport,'--context',context,'--request-timeout=20s',...argv],
       {input,encoding:'utf8',timeout,maxBuffer:4<<20,stdio:['pipe','pipe','pipe']});
   };
   const read = continuity ? readMigrationContinuity : readMigrationAdoption;

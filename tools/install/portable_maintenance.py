@@ -516,7 +516,8 @@ def execute(action, fields, approved=None):
             wizard.require(wizard.checksum(raw) == identity[0]["kubeconfigSHA256"], INVALID)
 
         def run():
-            raw = invoke(command, 1800, keep=4 << 20, kubeconfig=pinned["kubeconfig"])
+            raw = invoke(command, 1800, keep=4 << 20, kubeconfig=pinned["kubeconfig"],
+                         connection_binding=identity[0] if tool not in ("mail", "worker") else None)
             verify_config()
             message = result(tool, profile, mode, raw, output, identity, plan)
             if plan and mode in ("status", "inspect"):

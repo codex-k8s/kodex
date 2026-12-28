@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
+import sys
 from unittest.mock import patch
 
 import portable_maintenance as panel
@@ -200,6 +201,26 @@ class Maintenance(DesktopFixture):
             else:
                 with self.assertRaises(panel.wizard.Rejected):
                     read(result, "cancel-stop")
+
+    def test_historical_inspector_rejection_keeps_attempt_unconfirmed(self):
+        def incompatible(*args, **kwargs):
+            script = ("import sys; print('private-sentinel', file=sys.stderr); "
+                      "print('PORTABLE_INSPECTOR_KUBECONFIG_BINDING_UNSUPPORTED'); sys.exit(1)")
+            return common.invoke([sys.executable, "-c", script], 5, kubeconfig=str(self.kube),
+                                 connection_binding={"resolvedKubeconfigSHA256": "a" * 64})
+
+        dialog = panel.MaintenancePanel(self.window(), self.fields["context"], str(self.kube))
+        for key, value in self.fields.items():
+            dialog.values[key].set(value)
+        dialog.start("review")
+        self.idle(dialog)
+        with patch.object(panel, "invoke", incompatible), patch("tkinter.messagebox.askokcancel", return_value=True):
+            dialog.start("apply")
+            self.idle(dialog)
+        self.assertIn("отклонила защищённый снимок", dialog.status.get())
+        self.assertIn("не подтверждён", dialog.status.get())
+        self.assertNotIn("private-sentinel", dialog.status.get())
+        self.assertIsNone(dialog.approved)
 
     def test_dialog_cancellation_and_file_input_revocation(self):
         dialog = panel.MaintenancePanel(self.window(), self.fields["context"], str(self.kube))

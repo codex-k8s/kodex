@@ -1,3 +1,4 @@
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
@@ -224,7 +225,8 @@ function main(args) {
   const terminal = verifyArchivedMigrationRestoration(migration,read(migrationJournal,migrationJournalSHA,true),
     restore,read(restoreJournal,restoreJournalSHA,true));
   ensure(migration.context === context && migration.kubeconfig === kubeconfig, 'MIGRATION_ARCHIVE_TARGET_MISMATCH');
-  const kube = (argv,input) => execFileSync('kubectl',['--kubeconfig',kubeconfig,'--context',context,
+  const transport=portableKubeconfig(kubeconfig,context);
+  const kube = (argv,input) => execFileSync('kubectl',['--kubeconfig',transport,'--context',context,
     '--request-timeout=20s',...argv],{input,encoding:'utf8',timeout:24000,maxBuffer:4<<20,stdio:['pipe','pipe','pipe']});
   const state = readMigrationArchiveState(migration,restore,terminal,context,kube);
   console.log(JSON.stringify({...state,archiveInputsSHA256:{

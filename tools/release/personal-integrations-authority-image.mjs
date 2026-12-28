@@ -1,3 +1,4 @@
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {fingerprint} from './scoped-release.mjs';
 import {readAuthorityPrivateJSON,readAuthorityPrivateText,parseAuthorityPrivateJSON} from './authority-catalog-transition.mjs';
 import {validatedStablePublication} from './stable-image-publication.mjs';
@@ -21,7 +22,7 @@ export async function readPersonalIntegrationsAuthorityImage({sourceSHA,target,k
  fail(Array.isArray(pinned)&&pinned.length===nodes.binding.length,'PERSONAL_INTEGRATIONS_AUTHORITY_NODE_PROOF_REQUIRED');
  const nodeTarget={context:target.context,clusterUID:target.clusterUID,namespaceUID:target.namespaceUID,
   nodes:pinned.map(({name,uid})=>({name,uid}))};
- const fresh=await qualifyComponentNodeImages({target:nodeTarget,kubeconfig,images:[imageRef],mode:'readback',expectedBinding:nodes.binding},io.operation);
+ const fresh=await qualifyComponentNodeImages({target:nodeTarget,kubeconfig:portableKubeconfig(kubeconfig,target.context),images:[imageRef],mode:'readback',expectedBinding:nodes.binding},io.operation);
  fail(fingerprint(fresh)===fingerprint(nodes),'PERSONAL_INTEGRATIONS_AUTHORITY_NODE_PROOF_CHANGED');
  return {schema:'kodex.personal-integrations-authority-image/v1',sourceSHA,imageRef,
   publicationSHA256:fingerprint(evidence),nodeProofSHA256:fingerprint(nodes)};
