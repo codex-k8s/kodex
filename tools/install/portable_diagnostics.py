@@ -159,7 +159,7 @@ class DiagnosticsPanel(Panel):
         start = self.page.grid_size()[1]
         for key, name in zip(UIDS, ("kube-system", "kodex-system", "k3d-kodex-server-0", "k3d-kodex-agent-0")):
             self.field(key, "UID " + name)
-        self.field("budget", "Ожидаемый рост, байты")
+        self.field("budget", "Пиковый рост, байты")
         self.field("reserve", "Резерв, байты", initial=str(capacity.MIN_RESERVE_BYTES))
         self.buttons({key: ACTIONS[key] for key in ("recovery", "bounded-qa")}, self.start)
         directory = self.page.grid_size()[1]
@@ -193,7 +193,8 @@ class DiagnosticsPanel(Panel):
                 widget.grid()
             else:
                 widget.grid_remove()
-        self.show(Report(("Сверьте UID с независимой ведомостью. Объём укажите в байтах.",
+        self.show(Report(("Сверьте UID с независимой ведомостью. Учтите одновременную распаковку слоёв "
+                          "и кеши всех новых и перезапускаемых реплик BuildKit.",
                           "Только остановленный Deployment профиля hot-reload. Нужен доступ к локальному Docker.",
                           "Только старые записи Evicted у Control Plane с тремя работающими репликами. "
                           "После перерыва выберите прежний каталог и сверьте результат.")[mode]))
