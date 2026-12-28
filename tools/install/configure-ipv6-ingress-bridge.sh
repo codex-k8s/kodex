@@ -220,34 +220,42 @@ pair_files_match() {
 
 # Отличаем известное изменение от недоступного systemd. Не останавливаем
 # исправный прокси при потере связи или если unit подменён извне.
+declare -A state
+read_unit_state() {
+  local unit=$1 properties snapshot key value status=0
+  properties=LoadState,FragmentPath,DropInPaths,ActiveState,NeedDaemonReload,UnitFileState
+  if [[ "$unit" == *.socket ]]; then
+    properties+=,SubState,Listen,InvocationID
+  fi
+  snapshot=$(LC_ALL=C systemctl show --all --property="$properties" "$unit") || status=$?
+  ((status == 0 || status == 4)) || fail "unit state is unavailable: $unit"
+  state=()
+  while IFS='=' read -r key value; do
+    [[ "$key" =~ ^[A-Za-z]+$ && ",$properties," == *",$key,"* && ! -v "state[$key]" ]] ||
+      fail "invalid unit response: $unit"
+    state[$key]=$value
+  done <<<"$snapshot"
+  [[ "${state[DropInPaths]-unknown}" == "" ]] || fail "unexpected unit override: $unit"
+  if [[ "${state[LoadState]:-}" == not-found && "${state[ActiveState]:-}" == inactive &&
+        "${state[FragmentPath]-unknown}" == "" && -z "${state[UnitFileState]:-}" ]]; then
+    return 0
+  fi
+  [[ "$status" == 0 && "${state[LoadState]:-}" == loaded &&
+     "${state[FragmentPath]:-}" == "$systemd_unit_directory/$unit" ]] ||
+    fail "unexpected unit source: $unit"
+}
+
 inspect_pair() {
-  local port=$1 kind unit properties snapshot key value file_kind status
+  local port=$1 kind unit file_kind
   socket_invocation=""
   pair_ready=true
   for kind in service socket; do
     unit="$unit_prefix-$port.$kind"
-    properties=LoadState,FragmentPath,DropInPaths,ActiveState,NeedDaemonReload
-    if [[ "$kind" == socket ]]; then
-      properties+=,SubState,UnitFileState,Listen,InvocationID
-    fi
-    status=0
-    snapshot=$(LC_ALL=C systemctl show --all --property="$properties" "$unit") || status=$?
-    ((status == 0 || status == 4)) || fail "unit state is unavailable: $unit"
-    local -A state=()
-    while IFS='=' read -r key value; do
-      [[ "$key" =~ ^[A-Za-z]+$ && ",$properties," == *",$key,"* && ! -v "state[$key]" ]] ||
-        fail "invalid unit response: $unit"
-      state[$key]=$value
-    done <<<"$snapshot"
-    [[ "${state[DropInPaths]-unknown}" == "" ]] || fail "unexpected unit override: $unit"
-    if [[ "${state[LoadState]:-}" == not-found && "${state[ActiveState]:-}" == inactive &&
-          "${state[FragmentPath]-unknown}" == "" ]]; then
+    read_unit_state "$unit"
+    if [[ "${state[LoadState]}" == not-found ]]; then
       pair_ready=false
       continue
     fi
-    [[ "$status" == 0 && "${state[LoadState]:-}" == loaded &&
-       "${state[FragmentPath]:-}" == "$systemd_unit_directory/$unit" ]] ||
-      fail "unexpected unit source: $unit"
     case "${state[NeedDaemonReload]:-}" in
       no) ;;
       yes) pair_ready=false ;;
@@ -333,41 +341,122 @@ probe_ipv6_http() {
 
 assert_retired() {
   local port kind path unit
+  [[ ! -e "$receipt_directory/retiring" ]] || fail 'bridge retirement is incomplete'
+  assert_all_paths_safe
   for port in "${ports[@]}"; do
     for kind in socket service; do
       path=$(unit_path "$port" "$kind")
-      [[ ! -e "$path" && ! -L "$path" ]] || fail "retired unit remains: $path"
+      [[ ! -e "$path" ]] || fail "retired unit remains: $path"
       unit="$unit_prefix-$port.$kind"
-      ! systemctl is-active --quiet "$unit" || fail "retired unit remains active: $unit"
-      ! systemctl is-enabled --quiet "$unit" || fail "retired unit remains enabled: $unit"
+      read_unit_state "$unit"
+      [[ "${state[LoadState]}" == not-found ]] || fail "retired unit remains loaded: $unit"
+    done
+  done
+}
+
+# Одной метки недостаточно для удаления. Сверяем каждый файл с шаблоном
+# своего порта, в том числе при прерванной смене адреса или удалении пары.
+declare -A retiring_files=()
+assert_retiring_file() {
+  local unit=$1 path="$systemd_unit_directory/$1"
+  if [[ ! -f "$path" || -L "$path" || "$(stat -c '%u:%a:%h' "$path")" != "$EUID:644:1" ]] ||
+     ! cmp -s "${retiring_files[$unit]}" "$path"; then
+    fail "unrecognized bridge unit: $unit"
+  fi
+}
+
+check_retiring_files() {
+  local port kind path unit address expected proxy
+  assert_all_paths_safe
+  for port in "${ports[@]}"; do
+    path=$(unit_path "$port" socket)
+    [[ -e "$path" || -e "$(unit_path "$port" service)" ]] || continue
+    address=""
+    if [[ -e "$path" ]]; then
+      address=$(sed -n 's/^ListenStream=\[\([^]]*\)\]:.*/\1/p' "$path")
+      address=$(normalize_ipv6_address "$address") || fail "unexpected bridge listener: $path"
+    fi
+    expected="$temporary_directory/$port"
+    proxy=$(resolve_socket_proxy_binary)
+    render_units "$address" "$proxy" "$expected"
+    for kind in socket service; do
+      unit="$unit_prefix-$port.$kind"
+      path="$systemd_unit_directory/$unit"
+      [[ -e "$path" ]] || continue
+      retiring_files[$unit]="$expected/$unit"
+      assert_retiring_file "$unit"
+    done
+  done
+}
+
+# Перед остановкой и ещё раз перед удалением проверяем обе пары целиком.
+# Сбой чтения, подмена или новый запуск оставляют файлы для сверки.
+declare -a disable_units stop_units failed_units
+inspect_retirement() {
+  local port kind unit path
+  disable_units=()
+  stop_units=()
+  failed_units=()
+  assert_all_paths_safe
+  for port in "${ports[@]}"; do
+    for kind in socket service; do
+      unit="$unit_prefix-$port.$kind"
+      path="$systemd_unit_directory/$unit"
+      read_unit_state "$unit"
+      if [[ ! -v "retiring_files[$unit]" ]]; then
+        # До повторного daemon-reload systemd может помнить остановленный
+        # unit из прерванного удаления. Для readback это ещё не успех.
+        if [[ "$mode" == preflight && -d "$receipt_directory/retiring" &&
+              ! -e "$path" && "${state[ActiveState]:-}" == inactive &&
+              "${state[NeedDaemonReload]:-}" == yes ]]; then
+          continue
+        fi
+        [[ ! -e "$path" && "${state[LoadState]}" == not-found ]] || fail "unexpected bridge unit: $unit"
+        continue
+      fi
+      [[ "${state[LoadState]}" == loaded && "${state[NeedDaemonReload]:-}" == no ]] ||
+        fail "bridge unit changed: $unit"
+      assert_retiring_file "$unit"
+      case "$kind:${state[UnitFileState]:-}" in
+        socket:enabled) disable_units+=("$unit") ;;
+        socket:disabled|service:static) ;;
+        *) fail "unexpected bridge install state: $unit" ;;
+      esac
+      case "${state[ActiveState]:-}" in
+        inactive) ;;
+        failed) failed_units+=("$unit") ;;
+        active) stop_units+=("$unit") ;;
+        *) fail "unexpected bridge state: $unit" ;;
+      esac
     done
   done
 }
 
 retire_bridge() {
-  local owner_units_present=false port kind path socket_path service_path
-  assert_all_paths_safe
-  for port in "${ports[@]}"; do
-    for kind in socket service; do
-      path=$(unit_path "$port" "$kind")
-      [[ ! -e "$path" ]] || owner_units_present=true
-    done
-  done
-  if [[ "$owner_units_present" == true ]]; then
-    for port in "${ports[@]}"; do
-      socket_path=$(unit_path "$port" socket)
-      service_path=$(unit_path "$port" service)
-      if [[ -e "$socket_path" ]]; then
-        systemctl disable --now "$unit_prefix-$port.socket" >/dev/null 2>&1 || true
-      fi
-      if [[ -e "$service_path" ]]; then
-        systemctl stop "$unit_prefix-$port.service" >/dev/null 2>&1 || true
-      fi
-      rm -f -- "$socket_path" "$service_path"
+  local unit
+  temporary_directory=$(mktemp -d)
+  check_retiring_files
+  # После потери ответа на daemon-reload повторяем только перечитывание.
+  if [[ -e "$receipt_directory/retiring" ]]; then
+    systemctl daemon-reload
+    rmdir "$receipt_directory/retiring"
+  fi
+  inspect_retirement
+  if ((${#retiring_files[@]})); then
+    if ((${#disable_units[@]})); then systemctl disable "${disable_units[@]}"; fi
+    if ((${#stop_units[@]})); then systemctl stop "${stop_units[@]}"; fi
+    if ((${#failed_units[@]})); then systemctl reset-failed "${failed_units[@]}"; fi
+    inspect_retirement
+    ((${#disable_units[@]} + ${#stop_units[@]} + ${#failed_units[@]} == 0)) ||
+      fail 'bridge stop is not confirmed'
+    assert_all_paths_safe
+    mkdir -m 0700 "$receipt_directory/retiring"
+    for unit in "${!retiring_files[@]}"; do
+      assert_retiring_file "$unit"
+      rm -- "$systemd_unit_directory/$unit"
     done
     systemctl daemon-reload
-    systemctl reset-failed \
-      "$unit_prefix-80.service" "$unit_prefix-443.service" >/dev/null 2>&1 || true
+    rmdir "$receipt_directory/retiring"
   fi
   assert_retired
 }
@@ -381,8 +470,15 @@ if [[ -z "$server_public_ipv6_address" ]]; then
       retire_bridge
       rm -f -- "$receipt_directory/80" "$receipt_directory/443"
       ;;
-    readback) assert_retired ;;
-    preflight) ;;
+    readback)
+      if [[ -e "$receipt_directory" || -L "$receipt_directory" ]]; then lock_bridge; fi
+      assert_retired
+      ;;
+    preflight)
+      temporary_directory=$(mktemp -d)
+      check_retiring_files
+      inspect_retirement
+      ;;
   esac
   printf 'Kodex IPv6 ingress bridge completed: %s (disabled)\n' "$mode"
   exit 0
@@ -401,6 +497,7 @@ if [[ "$mode" == preflight ]]; then
 fi
 
 lock_bridge
+[[ ! -e "$receipt_directory/retiring" ]] || fail 'bridge retirement is incomplete'
 assert_all_paths_safe
 if [[ "$mode" == apply ]]; then
   changed=()
