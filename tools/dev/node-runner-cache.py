@@ -178,29 +178,57 @@ def selected(records, refs, hosts=()):
     return result
 
 
-def read_plan(path, expected):
+def read_plan(path, expected, *, historical=False):
     """Не открывать план после preflight повторно: проверять immutable прочитанные bytes."""
     from installation_cleanup import read_private
     result = read_private(path, expected)
     require(result['schema'] == SCHEMA and result['source'] == git_source())
-    require(0 <= time.time() - result['created'] <= 7200)
+    require(result['created'] <= time.time() and (historical or time.time() - result['created'] <= 7200))
     return result
+
+
+def readback(plan, args):
+    """После потери ответа проверить узлы и все ссылки без установки программы или повторной записи."""
+    remaining, total = 0, 0
+    for node in plan['nodes']:
+        container, path = node['container'], node['helper']
+        images.verify_helper(container, path, args.helper_sha256)
+        records = decode(run(['docker', 'exec', container, path, 'inspect']))
+        require(isinstance(records, list) and all(isinstance(item['name'], str) and
+                re.fullmatch(r'sha256:[a-f0-9]{64}', item['digest']) for item in records))
+        for image in node['images']:
+            if args.phase != 'plan':
+                verify(args.archives / (image['digest'][7:] + '.oci.tar'), image['digest'])
+            aliases = {record['name'] for record in image['aliases']} | {image['ref']}
+            total += 1
+            if any(row['name'] in aliases or row['digest'] == image['digest'] for row in records):
+                remaining += 1
+    return {'status': 'OBSERVED', 'images': total, 'remaining': remaining}
 
 
 def main():
     """Повторять target/consumer guards; неизвестный outcome не разрешает blind replay."""
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('mode', choices=('plan', 'export', 'apply'))
+    parser.add_argument('mode', choices=('plan', 'export', 'apply', 'inspect', 'readback'))
     for name in ('kubectl', 'kubeconfig', 'context', 'cluster-uid', 'helper-sha256'):
         parser.add_argument('--' + name, required=True)
     for name in ('helper', 'plan', 'archives', 'journal'):
         parser.add_argument('--' + name, required=True, type=Path)
     parser.add_argument('--plan-sha256')
+    parser.add_argument('--reviewed-nodes-sha256')
+    parser.add_argument('--phase', choices=('plan', 'export', 'apply'))
     args = parser.parse_args()
+    require(bool(args.phase) == (args.mode == 'readback'))
+    require(args.mode == 'plan' or args.reviewed_nodes_sha256 is None)
     source = git_source()
     helper = images.helper_file(args.helper, args.helper_sha256, source)
     nodes, refs, hosts = target(args)
+    nodes_sha = hashlib.sha256(json.dumps(nodes, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    if args.mode == 'inspect':
+        print(json.dumps({'status': 'INSPECTED', 'nodes': nodes, 'nodesSHA256': nodes_sha}))
+        return
     if args.mode == 'plan':
+        require(args.reviewed_nodes_sha256 is None or args.reviewed_nodes_sha256 == nodes_sha)
         for node in nodes:
             path = images.install_helper(node['container'], helper, args.helper_sha256)
             node['helper'] = path
@@ -208,17 +236,24 @@ def main():
             node['images'] = selected(records, refs, hosts)
         plan = {'schema': SCHEMA, 'source': source, 'clusterUID': args.cluster_uid, 'nodes': nodes,
                 'helperSHA256': args.helper_sha256, 'created': time.time(), 'registryHosts': sorted(hosts)}
+        checksum = hashlib.sha256((json.dumps(plan, ensure_ascii=False, indent=2) + '\n').encode()).hexdigest()
         write_private(args.plan, plan)
+        require(hashlib.sha256(args.plan.read_bytes()).hexdigest() == checksum)
+        if args.reviewed_nodes_sha256:
+            write_private(args.plan.with_suffix('.pin.json'), {'sha256': checksum})
         print(json.dumps({'status': 'PLANNED', 'images': sum(len(n['images']) for n in nodes),
-                          'planSHA256': hashlib.sha256(args.plan.read_bytes()).hexdigest()}))
+                          'planSHA256': checksum}))
         return
-    plan = read_plan(args.plan, args.plan_sha256)
+    plan = read_plan(args.plan, args.plan_sha256, historical=args.mode == 'readback')
     require(plan['clusterUID'] == args.cluster_uid and plan['helperSHA256'] == args.helper_sha256)
     require(plan['registryHosts'] == sorted(hosts))
     require([{k: n[k] for k in ('name', 'uid', 'container')} for n in plan['nodes']] == nodes)
     require(args.archives.is_absolute() and args.archives.resolve(strict=True) == args.archives)
     directory = args.archives.stat()
     require(directory.st_uid == os.getuid() and directory.st_mode & 0o777 == 0o700)
+    if args.mode == 'readback':
+        print(json.dumps(readback(plan, args)))
+        return
     if args.mode == 'export':
         for node in plan['nodes']:
             for image in node['images']:
