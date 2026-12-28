@@ -23,6 +23,21 @@ def outcomes(index, passed, failed):
     return profiles
 
 
+def coverage(index, result, revision):
+    """Общий тест учитывается один раз, даже если его результат нужен нескольким профилям."""
+    profiles = outcomes(index, result.passed, result.failed)
+    methods = {}
+    for key, profile in profiles.items():
+        for case in profile["tests"]:
+            state = "FAIL" if case in result.failed else "PASS" if case in result.passed else "NOT RUN"
+            methods.setdefault(case, {"state": state, "profiles": []})["profiles"].append(key)
+    return {
+        "revision": revision, "cases": result.testsRun,
+        "totals": Counter(row["state"] for row in profiles.values()), "profiles": profiles,
+        "methodTotals": Counter(row["state"] for row in methods.values()), "methods": methods,
+    }
+
+
 class Results(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -81,10 +96,7 @@ def main():
     if sorted(expected) != sorted(actual):
         raise SystemExit(f"Comparison tests differ from inventory: {sorted(expected ^ set(actual))}")
     result = unittest.TextTestRunner(resultclass=Results, verbosity=2).run(suite)
-    profiles = outcomes(index, result.passed, result.failed)
-    print(json.dumps({"revision": revision, "cases": result.testsRun,
-                      "totals": Counter(row["state"] for row in profiles.values()), "profiles": profiles},
-                     ensure_ascii=False))
+    print(json.dumps(coverage(index, result, revision), ensure_ascii=False))
     return 0 if result.wasSuccessful() and result.passed == expected else 1
 
 

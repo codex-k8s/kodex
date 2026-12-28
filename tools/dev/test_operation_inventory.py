@@ -1,6 +1,8 @@
 """Проверка учёта новых режимов в консольных точках входа."""
 
+from collections import Counter
 import re
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -48,6 +50,35 @@ class InventoryTest(unittest.TestCase):
         rows = outcomes(index, cases - shared, shared)
         self.assertEqual(rows["состав установки"]["state"], "FAIL")
         self.assertEqual(rows["материалы"]["state"], "FAIL")
+
+    def test_method_coverage_propagates_every_missing_or_failed_case_once(self):
+        from test_operation_equivalence import coverage, groups
+        index = comparison_index()
+        owners = {}
+        internal = set()
+        for profile, (level, _, cases) in index.items():
+            if level == INTERNAL:
+                internal.add(profile)
+            for case in cases:
+                owners.setdefault(case, set()).add(profile)
+        self.assertTrue(any(len(keys) > 1 for keys in owners.values()))
+        self.assertEqual(Counter(case for group in groups(index).values() for case in group),
+                         Counter(owners.keys()))
+        # При поочерёдном пропуске и сбое каждого метода меняются только
+        # связанные с ним профили. Пропущенный метод не считается успешным.
+        for case, affected in owners.items():
+            for state in ("NOT RUN", "FAIL"):
+                with self.subTest(case=case, state=state):
+                    failed = {case} if state == "FAIL" else set()
+                    result = SimpleNamespace(passed=owners.keys() - {case}, failed=failed, testsRun=len(owners))
+                    report = coverage(index, result, "fixture")
+                    self.assertEqual(report["cases"], len(owners))
+                    self.assertEqual(report["methodTotals"], {"PASS": len(owners) - 1, state: 1})
+                    self.assertEqual(report["methods"][case], {"state": state, "profiles": sorted(affected)})
+                    expected = {key: ("N/A" if key in internal else state if key in affected else "PASS")
+                                for key in index}
+                    self.assertEqual({key: row["state"] for key, row in report["profiles"].items()}, expected)
+                    self.assertEqual(report["totals"], Counter(expected.values()))
 
     def test_selected_group_accounts_for_only_the_profiles_run(self):
         from test_operation_equivalence import groups, outcomes
