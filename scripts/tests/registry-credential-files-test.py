@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+from node_registry_fixture import NODE_WRAPPER, registry_fixture
+
 ROOT = Path(__file__).resolve().parents[2]
 SEED = ROOT / "tools/dev/seed-local-image-supply-chain.sh"
 ADMISSION = ROOT / "deploy/k8s/base/image-supply-chain/image-admission.sh"
@@ -70,108 +72,6 @@ if sys.argv[1:3] == ["image", "digest"]:
     print("sha256:" + "a"*64)
 '''
 
-# Полные node scripts исполняются только против этих fake commands. Host/cluster
-# команды не доступны: argv/env проверяется перед каждой синтетической операцией.
-NODE_WRAPPER = r'''#!/usr/bin/env python3
-import json, os, pathlib, shutil, stat, subprocess, sys
-root = pathlib.Path(os.environ["FIXTURE_ROOT"])
-values = json.loads((root / "values.json").read_text())
-secrets = [*values.values(), *[value.rstrip("\n") for value in values.values()]]
-for secret in secrets:
-    assert secret not in "\0".join(sys.argv), "credential in argv"
-    assert secret not in "\0".join(os.environ.values()), "credential in environment"
-name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
-with (root / "calls.jsonl").open("a") as out:
-    out.write(json.dumps([name, *args])+"\n")
-configuration = root / "configuration.json"
-if name == "jq":
-    for option in ("--rawfile", "--slurpfile"):
-        for index, argument in enumerate(args):
-            if argument == option:
-                path = pathlib.Path(args[index+2])
-                assert path.is_file() and not path.is_symlink()
-                assert stat.S_IMODE(path.stat().st_mode) == 0o600
-                assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
-    os.execv(os.environ["REAL_JQ"], ["jq", *args])
-if name == "yq":
-    path = next((pathlib.Path(arg) for arg in args if arg.startswith("/")), None)
-    text = path.read_text() if path else sys.stdin.read()
-    if path is None:
-        temporary = pathlib.Path(os.environ["TMPDIR"])
-        for directory in temporary.iterdir():
-            assert stat.S_IMODE(directory.stat().st_mode) == 0o700
-            for child in directory.iterdir():
-                assert stat.S_IMODE(child.stat().st_mode) == 0o600
-    print(text, end="")
-    sys.exit(0)
-if name == "kubectl":
-    if args == ["config", "current-context"]:
-        print(os.environ["EXPECTED_CONTEXT"])
-    else:
-        assert args[0] in ("get", "wait")
-    sys.exit(0)
-if name == "k3d":
-    assert args == ["node", "list", "-o", "json"]
-    print(json.dumps([{"name":"k3d-fixture-server-0","role":"server"},
-                      {"name":"k3d-fixture-agent-0","role":"agent"}]))
-    sys.exit(0)
-if name in ("sleep", "systemctl"):
-    if name == "systemctl":
-        assert os.environ["MODE"] == "apply" and args == ["restart", "k3s"]
-    sys.exit(0)
-def digest(path):
-    import hashlib
-    print(hashlib.sha256(path.read_bytes()).hexdigest()+"  "+str(path))
-if name == "sudo":
-    assert args[0] == "-n"
-    command = args[1:]
-    if command[:2] == ["test", "-f"]:
-        sys.exit(0 if (configuration.exists() if command[2].endswith("registries.yaml") else True) else 1)
-    if command[0] == "yq":
-        print(configuration.read_text(), end="")
-    elif command[0] == "sha256sum":
-        digest(root / "material/node-pull" / pathlib.Path(command[1]).name)
-    elif command[0] == "install":
-        assert os.environ["MODE"] == "apply"
-        if command[-1].endswith("registries.yaml"):
-            source = pathlib.Path(command[-2])
-            assert stat.S_IMODE(source.stat().st_mode) == 0o600
-            configuration.write_text(source.read_text())
-    elif command[0] == "systemctl":
-        assert os.environ["MODE"] == "apply" and command == ["systemctl", "restart", "k3s"]
-    else:
-        raise AssertionError("unsupported synthetic sudo operation")
-    sys.exit(0)
-assert name == "docker"
-if args[0] == "inspect":
-    print("running" if "{{.State.Status}}" in args else "10.1.2.3")
-elif args[0] in ("cp", "restart"):
-    assert os.environ["MODE"] == "apply", "readback attempted node mutation"
-    if args[0] == "cp" and args[-1].endswith("registries.yaml"):
-        source = pathlib.Path(args[1])
-        assert stat.S_IMODE(source.stat().st_mode) == 0o600
-        configuration.write_text(source.read_text())
-else:
-    assert args[0] == "exec"
-    command = args[2:]
-    if command == ["true"]:
-        pass
-    elif command[:2] == ["test", "-f"]:
-        sys.exit(0 if configuration.exists() else 1)
-    elif command[0] == "cat":
-        assert command[1].endswith("registries.yaml")
-        print(configuration.read_text(), end="")
-    elif command[0] == "sha256sum":
-        digest(root / "material/node-pull" / pathlib.Path(command[1]).name)
-    elif command[0] in ("sh", "install", "chmod"):
-        assert os.environ["MODE"] == "apply", "readback attempted node mutation"
-        if command[0] == "sh":
-            (root / "alias").write_text("present")
-    elif command[0] == "grep":
-        sys.exit(0 if (root / "alias").exists() else 1)
-    else:
-        raise AssertionError("unsupported synthetic docker operation")
-'''
 
 
 class InstallerCredentialFiles(unittest.TestCase):
@@ -345,17 +245,19 @@ class CredentialFiles(unittest.TestCase):
                 "tls": {"ca_file": "/etc/rancher/k3s/kodex-registry/ca.crt",
                         "cert_file": "/etc/rancher/k3s/kodex-registry/client.crt",
                         "key_file": "/etc/rancher/k3s/kodex-registry/client.key"}}}
-            configuration = root / "configuration.json"
+            local = "k3d" not in script_path.name
+            configuration = registry_fixture(root) if local else root / "configuration.json"
             if existing != "absent":
                 document = expected if mode == "readback" else prior if existing == "object" else None
                 configuration.write_text(json.dumps(document))
+                configuration.chmod(0o600)
                 if existing == "multiple":
                     configuration.write_text("{}\n{}\n")
             if alias:
                 (root / "alias").write_text("present")
             temporary = root / "temporary"
             temporary.mkdir(mode=0o700)
-            for name in ("jq", "yq", "docker", "k3d", "kubectl", "sudo", "systemctl", "sleep"):
+            for name in (() if local else ("jq", "yq", "docker", "k3d", "kubectl", "sudo", "systemctl", "sleep")):
                 path = root / name
                 path.write_text(NODE_WRAPPER)
                 path.chmod(0o700)
@@ -366,10 +268,17 @@ class CredentialFiles(unittest.TestCase):
                            "username": "public inherited placeholder", "password": "public inherited placeholder"}
             for name in ("actual", "expected", "actual_host", "expected_host"):
                 environment[name] = "public inherited placeholder"
-            result = subprocess.run(["/bin/bash", str(script_path), "--mode", mode,
-                                     "--context", context, "--material-directory", str(work.parent),
-                                     "--promoted-pull-host", host] + (["--bind-platform-registry"] if bind_platform else []), env=environment,
-                                    capture_output=True, text=True, timeout=15)
+            def run(step):
+                return subprocess.run(["/bin/bash", str(script_path), "--mode", step,
+                                       "--context", context, "--material-directory", str(work.parent),
+                                       "--promoted-pull-host", host] + (["--bind-platform-registry"] if bind_platform else []),
+                                      env=environment | {"MODE": step}, capture_output=True, text=True, timeout=15)
+
+            if local and mode == "readback":
+                setup = run("apply")
+                self.assertEqual(setup.returncode, 0, setup.stderr)
+                (root / "calls.jsonl").unlink()
+            result = run(mode)
             failed = existing == "multiple" or (mode == "readback" and not alias and "k3d" in script_path.name)
             self.assertEqual(result.returncode != 0, failed, "synthetic node script outcome mismatch")
             calls = (root / "calls.jsonl").read_text()

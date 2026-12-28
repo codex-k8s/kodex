@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
+set +x
 set -euo pipefail
+umask 077
 
 fail() {
   printf 'Kodex node registry configuration failed: %s\n' "$*" >&2
@@ -53,6 +55,7 @@ for command_name in jq kubectl systemctl yq; do
 done
 ((EUID == 0)) || fail 'node registry configuration must run as root'
 
+export -n username password promoted_pull_username promoted_pull_password
 username=$(<"$username_file")
 password=$(<"$password_file")
 promoted_pull_username=$(<"$promoted_pull_username_file")
@@ -67,6 +70,7 @@ promoted_pull_password=$(<"$promoted_pull_password_file")
   "$promoted_pull_password" != *$'\r'* && ${#promoted_pull_password} -ge 32 ]] ||
   fail 'promoted pull password is invalid'
 
+unset username password promoted_pull_username promoted_pull_password
 temporary_directory=$(mktemp -d)
 trap 'rm -rf -- "$temporary_directory"' EXIT
 umask 077
@@ -87,21 +91,8 @@ jq -n --arg host "$registry_host" --rawfile username "$username_file" --rawfile 
 }' | yq -P >"$expected"
 chmod 0600 "$expected"
 
-if [[ "$mode" == apply ]]; then
-  install -d -m 0700 /etc/rancher/k3s
-  install -m 0600 "$expected" /etc/rancher/k3s/registries.yaml
-  systemctl restart k3s
-fi
-
-[[ -f /etc/rancher/k3s/registries.yaml ]] || fail 'K3s registry configuration is absent'
-actual_registry_configuration=$(yq -o=json /etc/rancher/k3s/registries.yaml | jq -Sc .)
-expected_registry_configuration=$(yq -o=json "$expected" | jq -Sc .)
-[[ "$actual_registry_configuration" == "$expected_registry_configuration" ]] ||
-  fail 'K3s registry configuration readback mismatch'
-for attempt in $(seq 1 120); do
-  kubectl get --raw=/readyz >/dev/null 2>&1 && break
-  ((attempt < 120)) || fail 'Kubernetes API did not recover after registry configuration'
-  sleep 2
-done
-unset password promoted_pull_password
+# shellcheck source=node-registry-activation.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/node-registry-activation.sh"
+registry_begin bare "$mode" "$temporary_directory"
+registry_activate
 printf 'Kodex node registry configuration completed: %s\n' "$mode"
