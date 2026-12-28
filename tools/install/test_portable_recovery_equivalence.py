@@ -1,0 +1,347 @@
+"""Сравнение планов CLI с окнами пробы. В Bubblewrap работает только модель API Kubernetes."""
+
+import base64
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sys
+import unittest
+from unittest.mock import patch
+
+import portable_backup_run as run
+import portable_drill as panel
+from test_portable_gui import descendants
+from test_portable_observations_equivalence import BASE, CONFIG, ObservationSandbox
+
+
+ROOT = panel.wizard.ROOT
+SOURCE = "deploy/k8s/base/platform-state/"
+CLUSTER = "eecf7cd0-b13d-4782-941d-81327283ba08"
+TARGET = "kodex-qa-restore-fixture"
+JOB_UID = "10000000-0000-4000-8000-000000000008"
+BACKUP = "20261010T102030Z-" + "c" * 16
+PREFIX = "qa-1830-fixture"
+REVISION = "sha256:" + "d" * 64
+DESTINATION = "sha256:" + "e" * 64
+MANIFEST = "sha256:" + "f" * 64
+
+# Этот клиент не умеет исполнять переданную команду и читает только данные текущей пробы.
+CLIENT = r'''#!/usr/bin/python3 -IS
+import json, os, sys
+from pathlib import Path
+root = Path(__file__).parent
+config = Path("/home/s/.kube/config")
+mode = (root / "mode").read_text()
+a = sys.argv[1:]
+
+
+def check(ok):
+    if not ok:
+        (root / "unexpected").touch()
+        sys.exit(1)
+
+
+def emit(value):
+    print(json.dumps(value))
+    sys.exit(0)
+
+
+def verify(path):
+    check(path.read_bytes() == config.read_bytes())
+    check(path.stat().st_mode & 0o777 == 0o600)
+
+
+def read(name):
+    return json.loads((root / name).read_bytes())
+
+
+namespaces = read("namespaces")
+if a[0] == "--kubeconfig":
+    verify(Path(a[1]))
+    check(a[2:4] == ["--context", "k3d-kodex"] and a[4] in ("--request-timeout=12s", "--request-timeout=10s"))
+    a = a[5:]
+    if a == ["config", "view", "--minify", "--flatten", "--raw", "-o", "json"]:
+        sys.stdout.buffer.write(config.read_bytes())
+        sys.exit(0)
+    check(a[-3:] == ["--ignore-not-found", "-o", "json"])
+    if a[:2] == ["get", "namespace"]:
+        emit(namespaces[a[2]])
+    check(a[:3] == ["-n", "kodex-qa-restore-fixture", "get"])
+    if a[3:5] == ["secret", "backup-controller-restore-approval"]:
+        doc = read("grant")
+        if mode == "changed":
+            (root / "changed").touch()
+            doc["metadata"]["resourceVersion"] = "51"
+        emit(doc)
+    check(a[3] == "job")
+    pre = read("preflight")
+    if a[4] == pre["metadata"]["name"]:
+        emit(pre)
+    check(a[4] == read("expected")["metadata"]["name"])
+    if not (root / "submitted").exists():
+        sys.exit(0)
+    doc = read("submitted")
+    if mode == "replace":
+        (root / "replaced").touch()
+        doc["metadata"]["uid"] = "10000000-0000-4000-8000-000000000009"
+    doc["status"] = pre["status"]
+    emit(doc)
+
+verify(Path(os.environ["KUBECONFIG"]))
+check(a[:2] == ["--context", "k3d-kodex"])
+if a[2] == "--request-timeout=12s":
+    check(a[3:] == ["create", "-f", "-", "-o", "json"])
+    doc = json.load(sys.stdin)
+    if doc["kind"] == "SelfSubjectAccessReview":
+        attrs = doc["spec"]["resourceAttributes"]
+        check(attrs["namespace"] == "kodex-qa-restore-fixture")
+        check(attrs["resource"] in ("secrets", "jobs"))
+        if mode == "overpowered" and attrs["resource"] == "secrets":
+            (root / "overpowered").touch()
+        doc["status"] = dict(allowed=attrs["resource"] == "jobs" or mode == "overpowered")
+        emit(doc)
+    check(doc["kind"] == "Job" and mode == "normal")
+    doc["metadata"]["uid"] = "10000000-0000-4000-8000-000000000008"
+    with (root / "submitted").open("x") as stream:
+        json.dump(doc, stream)
+    emit(doc)
+
+check(a[2] == "--request-timeout=20s")
+a = a[3:]
+if a == ["get", "namespace", "kodex-system", "-o", "jsonpath={.metadata.labels}"]:
+    emit(namespaces["kodex-system"]["metadata"]["labels"])
+check(a[0] == "-n" and a[2] == "get" and a[5:] == ["-o", 'jsonpath={.metadata.uid}{"|"}{.metadata.resourceVersion}'])
+if a[3] == "namespace":
+    check(a[1] == a[4])
+    uid = namespaces[a[1]]["metadata"]["uid"]
+else:
+    check(a[1] == "kodex-system")
+    index = [("statefulset", "kodex-postgresql"), ("secret", "kodex-postgresql-runtime-credentials"),
+             ("secret", "kodex-postgresql-bootstrap"), ("configmap", "backup-controller-postgresql-ca")].index(tuple(a[3:5]))
+    uid = "10000000-0000-4000-8000-00000000000" + str(index + 1)
+    if mode == "denied" and index == 1:
+        (root / "denied").touch()
+        sys.exit(1)
+    if mode == "changed" and index == 1:
+        (root / "changed").touch()
+        sys.stdout.write(uid + "|31")
+        sys.exit(0)
+sys.stdout.write(uid + "|30")
+'''
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+class RecoveryEquivalence(ObservationSandbox, unittest.TestCase):
+    def isolated(self, case, files):
+        yq = shutil.which("yq")
+        self.assertIsNotNone(yq, "yq required")
+        mounts = ["--ro-bind", yq, BASE / "yq"]
+        for name in files:
+            path = ROOT / name
+            self.assertTrue(path.is_file() and path.resolve() == path)
+            mounts.extend(("--ro-bind", path, Path("/src") / name))
+        self.sandbox(__file__, case, CLIENT, mounts)
+
+    def test_reader(self):
+        self.isolated("reader", [SOURCE + "postgresql/reconcile-runtime-credentials.sh",
+                                 SOURCE + "postgresql-runtime-credentials.yaml"])
+
+    def test_restore(self):
+        files = [SOURCE + "postgresql/10-bootstrap.sql", SOURCE + "postgresql.yaml",
+                 "deploy/k8s/base/backup-controller/restore-drill-job.template.yaml"]
+        for service in ("control-plane", "internal-rpc-authority"):
+            migrations = ROOT / "services/internal" / service / "cmd/cli/migrations"
+            sql = list(migrations.glob("*.sql"))
+            self.assertTrue(sql)
+            files.extend(path.relative_to(ROOT) for path in sql)
+        self.isolated("restore", files)
+
+    def prepare(self):
+        self.assertEqual(socket.if_nameindex(), [(1, "lo")])
+        self.assertEqual(ROOT, Path("/src"))
+        self.assertEqual(Path.cwd(), ROOT)
+        self.assertEqual(Path(shutil.which("kubectl")), BASE / "kubectl")
+        # В изолированной копии учитываем шаблоны и SQL в проверке чистой ревизии.
+        self.cli(["git", "init", "-q"])
+        self.cli(["git", "add", "."])
+        self.cli(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Поставка"])
+        self.mode("normal")
+        self.directory = BASE / "receipts"
+        self.directory.mkdir(mode=0o700)
+        labels = {"kodex.dev/environment": "staging", "kodex.dev/local-profile": "hot-reload",
+                  "app.kubernetes.io/part-of": "kodex"}
+        self.namespaces = {name: dict(kind="Namespace", metadata=dict(name=name, uid=uid, labels=labels))
+                           for name, uid in (("kube-system", CLUSTER), ("kodex-system", panel.NAMESPACE_UID))}
+        self.save("namespaces", self.namespaces)
+
+    def save(self, name, data):
+        (BASE / name).write_text(json.dumps(data))
+
+    def window(self, name, drive):
+        self.open_tool(name + "…", panel.CONTEXT, CONFIG, drive, tab="Цели пробы")
+        self.assertFalse((BASE / "unexpected").exists())
+
+    def reader(self):
+        from tkinter import ttk
+        self.actions = panel.ACTIONS
+        cli = [sys.executable, "-B", ROOT / "tools/dev/scoped_backup_reader.py"]
+        output = BASE / "plan"
+        create = cli + ["plan", "--run", "fixture", "--output", output]
+        result = json.loads(self.cli(create))
+        plan = json.loads(output.read_bytes())
+        sha = panel.fingerprint(plan)
+        self.assertEqual(result, dict(planSHA256=sha, state="PLAN_ONLY"))
+        self.assertEqual(plan["clusterUID"], CLUSTER)
+        self.assertEqual(plan["reader"]["resourceVersion"], "30")
+
+        def drive():
+            self.fill("Шаг", panel.STEPS["reader-plan"])
+            self.fill("Личный каталог (0700)", self.directory)
+            self.fill(panel.PARAMS["run"][0], "fixture")
+            review = self.operation("review")
+            self.assertIn(CLUSTER, review)
+            self.assertIn(panel.NAMESPACE_UID, review)
+            self.operation("apply", "cancel")
+            self.assertFalse(list(self.directory.iterdir()))
+            self.mode("denied")
+            self.cli(create[:-1] + [BASE / "missing"], ok=False)
+            self.assertTrue((BASE / "denied").exists())
+            self.mode("denied")
+            self.safe(self.operation("apply", "ok"))
+            self.assertTrue((BASE / "denied").exists())
+            self.assertFalse(list(self.directory.glob("*.json")))
+            self.mode("normal")
+            self.operation("review")
+            completed = self.operation("apply", "ok")
+            self.assertIn("План сохранён", completed)
+            self.assertIn(sha, completed)
+            generated, = self.directory.glob("reader-plan-*.json")
+            self.assertEqual(generated.stat().st_mode & 0o777, 0o600)
+            self.assertTrue(output.read_bytes() == generated.read_bytes(), "reader plan differs")
+            self.fill("Шаг", panel.STEPS["reader-apply"])
+            self.frame.update_idletasks()
+            self.fill(panel.PARAMS["approved-plan-sha"][0], sha)
+            table = next(w for w in descendants(self.frame) if isinstance(w, ttk.Treeview))
+            button = next(w for w in descendants(self.frame)
+                          if isinstance(w, ttk.Button) and w.cget("text") == "Выбрать файл…")
+            table.selection_set("plan")
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(generated)):
+                button.invoke()
+            self.assertIn(sha, self.operation("review"))
+            self.mode("changed")
+            rejection = self.cli(cli + ["apply", "--plan", output, "--approved-plan-sha", sha,
+                                        "--output", BASE / "refused"], ok=False)
+            self.assertIn("BACKUP_READER_PLAN_CHANGED", rejection)
+            (BASE / "changed").unlink()
+            report = self.operation("apply", "ok")
+            self.safe(report)
+            self.assertTrue((BASE / "changed").exists())
+            self.assertNotIn("Задание создано", report)
+            self.assertFalse(list(self.directory.glob("reader-apply-*.json*")))
+
+        self.window("Проба на отдельном стенде", drive)
+
+    def restore(self):
+        from tkinter import Text
+        self.actions = run.ACTIONS
+        cli = [sys.executable, "-B", ROOT / "tools/dev/scoped_backup_drill.py"]
+        expires = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.cli(cli + ["render-restore", "--run", "fixture", "--image",
+                        "registry.local.kodex/kodex/backup-controller@" + REVISION, "--prefix", PREFIX,
+                        "--output", BASE / "render"])
+        self.cli(cli + ["render-approval", "--run", "fixture", "--backup-id", BACKUP, "--target-sha", DESTINATION,
+                        "--expires-at", expires, "--output", BASE / "approval"])
+        grant = json.loads((BASE / "approval").read_bytes())
+        raw = grant.pop("stringData")["approval.json"]
+        grant["data"] = {"approval.json": base64.b64encode(raw.encode()).decode()}
+        grant["metadata"].update(uid="10000000-0000-4000-8000-000000000005", resourceVersion="50")
+        self.save("grant", grant)
+        rendered = json.loads((BASE / "render").read_bytes())
+        namespace = next(item for item in rendered["resources"] if item["kind"] == "Namespace")
+        namespace["metadata"]["uid"] = "10000000-0000-4000-8000-000000000006"
+        self.namespaces[TARGET] = namespace
+        self.save("namespaces", self.namespaces)
+        pre = rendered["preflightJob"]
+        pre["metadata"]["uid"] = "10000000-0000-4000-8000-000000000007"
+        pre["status"] = dict(succeeded=1, conditions=[dict(type="Complete", status="True")])
+        self.save("preflight", pre)
+        template = rendered["restoreJob"]
+        self.save("expected", template)
+        submitted = BASE / "submitted"
+
+        def drive():
+            self.fill("Операция", run.STEPS[run.RESTORE])
+            self.frame.update_idletasks()
+            self.fill("Личный журнал (0700)", self.directory)
+            self.fill("Среда", "Стенд")
+            self.fill("SHA-256 выпуска", REVISION)
+            self.fill("Префикс копий", PREFIX)
+            self.fill("Контекст", panel.CONTEXT)
+            self.fill("Kubeconfig оператора", CONFIG)
+            self.fill("ID копии", BACKUP)
+            self.fill("ID пробы", "qa-restore-fixture")
+            self.fill("ID допуска", "qa-approval-fixture")
+            self.fill("SHA-256 целей", DESTINATION)
+            self.fill("SHA-256 версии манифеста", MANIFEST)
+            self.mode("overpowered")
+            self.safe(self.operation("review"))
+            self.assertTrue((BASE / "overpowered").exists())
+            self.assertTrue(self.button("apply").instate(("disabled",)))
+            self.mode("normal")
+            review = self.operation("review")
+            for key in (BACKUP, PREFIX, TARGET, namespace["metadata"]["uid"], template["metadata"]["name"],
+                        "qa-approval-fixture", expires):
+                self.assertIn(key, review)
+            preview = next(w for w in descendants(self.frame) if isinstance(w, Text)).get("1.0", "end")
+            for pin in (REVISION, MANIFEST, DESTINATION):
+                self.assertIn(pin, preview)
+            self.operation("apply", "cancel")
+            self.assertFalse(submitted.exists())
+            self.mode("changed")
+            self.safe(self.operation("apply", "ok"))
+            self.assertTrue((BASE / "changed").exists())
+            self.assertFalse(submitted.exists())
+            self.assertFalse(list(self.directory.glob("*.json")))
+            self.mode("normal")
+            self.assertEqual(self.operation("review"), review)
+            self.assertIn(JOB_UID, self.operation("apply", "ok"))
+            job = json.loads(submitted.read_bytes())
+            self.assertEqual(job["metadata"].pop("uid"), JOB_UID)
+            annotations = job["metadata"].pop("annotations")
+            proof, = self.directory.glob("*.plan.json")
+            binding = json.loads(proof.read_bytes())
+            self.assertEqual(binding["expires"], expires)
+            self.assertEqual(annotations, {"kodex.dev/restore-attempt": proof.name.split(".")[0].split("-")[-1],
+                                           "kodex.dev/restore-plan": binding["binding"]})
+            # Лишь однократная команда и явно выбранные пины дополняют шаблон CLI.
+            container = template["spec"]["template"]["spec"]["containers"][0]
+            self.assertEqual(container["args"], ["restore-drill"])
+            container["args"] = ["restore-drill-reviewed"]
+            for key, value in (("BACKUP_ID", BACKUP), ("RESTORE_ID", "qa-restore-fixture"),
+                               ("EXPECTED_APPROVAL_ID", "qa-approval-fixture"), ("EXPECTED_TARGET_SHA256", DESTINATION),
+                               ("REVIEWED_MANIFEST_SHA256", MANIFEST), ("EXPECTED_APPROVAL_EXPIRY", expires)):
+                container["env"].append(dict(name="BACKUP_CONTROLLER_" + key, value=value))
+            self.assertEqual(job, template)
+            self.mode("replace")
+            self.assertNotIn("Проба завершена", self.operation("receipt"))
+            self.assertTrue((BASE / "replaced").exists())
+            self.mode("normal")
+            verified = self.operation("receipt")
+            self.assertIn("Проба завершена", verified)
+            self.assertIn(JOB_UID, verified)
+            self.assertIn("подтвердил завершение", self.operation("receipt"))
+
+        self.window("Копирование и хранение в S3", drive)
+
+
+if __name__ == "__main__":
+    case = RecoveryEquivalence()
+    case.prepare()
+    if sys.argv[1] == "reader":
+        case.reader()
+    else:
+        case.restore()
+    print("PASS")
