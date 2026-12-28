@@ -11,6 +11,7 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useArtifactCatalogRevision } from "./artifact-catalog-revision";
 import { projectDirectory } from "./vfs-location";
 import { useRoute, useRouter } from "vue-router";
 import type {
@@ -348,11 +349,13 @@ async function revokeFolderAccess(): Promise<void> {
     if (actionController === request) actionBusy.value = false;
   }
 }
-function clearFolder(): void {
+let refreshPending = false;
+function clearFolder(keepUpload = false): void {
+  refreshPending = false;
   actionController?.abort();
   actionBusy.value = false;
   uploadTarget.value = undefined;
-  uploadingTo.value = undefined;
+  if (!keepUpload) uploadingTo.value = undefined;
   checked.value = [];
   prepared.value = [];
   receipts.value = [];
@@ -362,7 +365,11 @@ function clearFolder(): void {
   total.value = 0;
   consumedCursors.clear();
 }
-async function load(more = false): Promise<void> {
+async function load(more = false, recheck = false): Promise<void> {
+  const previous = recheck
+    ? { checked: checked.value, selected: selected.value?.ref }
+    : undefined;
+  if (recheck) clearFolder(true);
   if (queryNeedsMoreCharacters.value) {
     nodes.value = [];
     total.value = 0;
@@ -402,18 +409,31 @@ async function load(more = false): Promise<void> {
     if (!more) consumedCursors.clear();
     if (!more)
       uploadTarget.value = supportReadOnly ? undefined : page.uploadTarget;
+    const draft = uploadingTo.value?.target;
+    if (
+      !more &&
+      draft &&
+      (draft.path !== uploadTarget.value?.path ||
+        draft.kind !== uploadTarget.value.kind ||
+        draft.projectRef !== uploadTarget.value.projectRef ||
+        draft.targetRef !== uploadTarget.value.targetRef)
+    )
+      uploadingTo.value = undefined;
     if (token) consumedCursors.add(token);
     nodes.value = entries;
-    checked.value = checked.value.filter((item) =>
-      entries.some(
-        (node) =>
-          node.ref === item.ref &&
-          node.version === item.version &&
-          node.revisionRef === item.revisionRef &&
-          node.selectable,
-      ),
+    const selection = previous?.checked ?? checked.value;
+    checked.value = entries.filter(
+      (node) =>
+        node.selectable &&
+        selection.some(
+          (item) =>
+            node.ref === item.ref &&
+            node.version === item.version &&
+            node.revisionRef === item.revisionRef,
+        ),
     );
-    selected.value = entries.find((node) => node.ref === selected.value?.ref);
+    const focus = previous?.selected ?? selected.value?.ref;
+    selected.value = entries.find((node) => node.ref === focus);
     total.value = page.total;
     nextPageToken.value = page.nextPageToken;
   } catch (error) {
@@ -535,6 +555,23 @@ watch(
   },
   { immediate: true, flush: "sync" },
 );
+// Перечитываем папку или поиск при смене видимости файлов. Заканчиваем
+// начатую пользователем операцию до обновления, сохраняя ввод и очередь загрузки.
+function refreshCatalog() {
+  if (actionBusy.value) {
+    refreshPending = true;
+    return;
+  }
+  if (timer) clearTimeout(timer);
+  void load(false, true);
+}
+watch(
+  useArtifactCatalogRevision(() => props.projectRef),
+  refreshCatalog,
+);
+watch(actionBusy, (busy) => {
+  if (!busy && refreshPending) refreshCatalog();
+});
 onBeforeUnmount(() => {
   controller?.abort();
   actionController?.abort();

@@ -87,6 +87,7 @@ import {
   type FileTab,
   type UploadQueueItem,
 } from "@/features/files/model";
+import { useArtifactCatalogRevision } from "./artifact-catalog-revision";
 import { usePlatformStore } from "@/features/platform/store";
 import type {
   Artifact,
@@ -342,19 +343,9 @@ function applyRealtimeSnapshot(): boolean {
   return true;
 }
 
-const artifactRealtimeRevision = computed(() => {
-  const snapshot = platform.realtimeSnapshot("ARTIFACT", props.projectRef);
-  return [
-    snapshot?.scopeKey ?? "",
-    // После отзыва за пределами первой страницы меняется только счётчик.
-    snapshot?.total ?? "",
-    snapshot?.nextPageToken ?? "",
-    ...Object.values(platform.artifacts)
-      .filter((artifact) => artifact.projectRef === props.projectRef)
-      .sort((left, right) => left.ref.localeCompare(right.ref))
-      .map((artifact) => `${artifact.ref}:${String(artifact.version)}`),
-  ].join("|");
-});
+const artifactRealtimeRevision = useArtifactCatalogRevision(
+  () => props.projectRef,
+);
 watch(
   () => items.value.length,
   (count) => {
