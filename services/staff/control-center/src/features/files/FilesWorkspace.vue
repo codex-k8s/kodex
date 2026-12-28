@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   readPreviewText,
   type PreviewText,
@@ -102,6 +103,7 @@ import {
 } from "@/shared/ui/async-entity-picker";
 import { useAdaptiveCursorPageSize } from "@/shared/ui/cursor-list";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{
   projectRef: string;
   mode: FileCollectionMode;
@@ -362,6 +364,7 @@ watch(
 const project = computed(() => platform.projects[props.projectRef]);
 const canUpload = computed(
   () =>
+    !supportReadOnly &&
     project.value?.nextActions.includes("UPLOAD_ARTIFACT") &&
     (!props.folder || writable.value),
 );
@@ -1712,7 +1715,7 @@ onBeforeUnmount(() => {
     </section>
 
     <section
-      v-if="trashMode || selectedArtifacts.length > 0"
+      v-if="!supportReadOnly && (trashMode || selectedArtifacts.length > 0)"
       :class="trashMode ? 'trash-toolbar' : 'selection-toolbar'"
     >
       <div>
@@ -1889,12 +1892,13 @@ onBeforeUnmount(() => {
               :key="artifact.ref"
               class="file-collection-item"
               :class="{
-                'file-collection-item--selectable': true,
+                'file-collection-item--selectable': !supportReadOnly,
               }"
               role="listitem"
               :data-artifact-ref="artifact.ref"
             >
               <label
+                v-if="!supportReadOnly"
                 class="file-collection-item__select"
                 :aria-label="`${custom.selected}: ${artifact.fileName}`"
               >
@@ -1987,6 +1991,7 @@ onBeforeUnmount(() => {
                   <Download :size="16" aria-hidden="true" />
                 </button>
                 <button
+                  v-if="!supportReadOnly"
                   class="icon-button"
                   :class="{
                     'file-collection-item__lifecycle--danger': !trashMode,
@@ -2021,7 +2026,7 @@ onBeforeUnmount(() => {
                   <Trash2 v-else :size="16" aria-hidden="true" />
                 </button>
                 <button
-                  v-if="trashMode"
+                  v-if="!supportReadOnly && trashMode"
                   class="icon-button file-collection-item__lifecycle--danger"
                   type="button"
                   :disabled="
@@ -2151,6 +2156,7 @@ onBeforeUnmount(() => {
             {{ $t("common.download") }}
           </button>
           <button
+            v-if="!supportReadOnly"
             class="button file-details__lifecycle"
             :class="trashMode ? '' : 'button--danger'"
             type="button"
@@ -2181,7 +2187,7 @@ onBeforeUnmount(() => {
             {{ trashMode ? custom.restore : custom.delete }}
           </button>
           <button
-            v-if="trashMode"
+            v-if="!supportReadOnly && trashMode"
             class="button button--danger file-details__lifecycle"
             type="button"
             :disabled="
@@ -2207,6 +2213,7 @@ onBeforeUnmount(() => {
       :document-body="previewDocument"
       :labels="custom.preview"
       :delete-label="trashMode ? custom.restore : custom.delete"
+      :no-lifecycle="supportReadOnly"
       :lifecycle-action="trashMode ? 'RESTORE' : 'DELETE'"
       :lifecycle-available="
         !lifecycleBlockLabel(previewArtifact, trashMode ? 'RESTORE' : 'DELETE')

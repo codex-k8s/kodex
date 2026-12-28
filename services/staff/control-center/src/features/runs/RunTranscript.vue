@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import { opaqueRefPattern } from "@/shared/ui/safe-summary";
 import {
   integrationOperation,
@@ -82,6 +83,7 @@ import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import { isExecutionControl, pendingMessage } from "./work-messages";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = withDefaults(
   defineProps<{
     items: readonly RunActivityItem[];
@@ -1830,6 +1832,7 @@ function time(value: string): string {
                     </ul>
                     <button
                       v-if="
+                        !supportReadOnly &&
                         item.workMessage.mine &&
                         !isExecutionControl(item.workMessage.mode) &&
                         pendingMessage(item.workMessage)
@@ -1843,6 +1846,7 @@ function time(value: string): string {
                     </button>
                     <button
                       v-if="
+                        !supportReadOnly &&
                         item.workMessage.mine &&
                         item.workMessage.text &&
                         item.workMessage.recipients.every(
@@ -1858,6 +1862,7 @@ function time(value: string): string {
                     </button>
                     <button
                       v-if="
+                        !supportReadOnly &&
                         item.workMessage.mine &&
                         item.workMessage.recipients.some(
                           (recipient) =>

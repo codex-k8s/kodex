@@ -604,12 +604,14 @@ describe("AssistantWorkspace layout", () => {
 
   it("открывает защищённую форму секрета только в текущем проекте", () => {
     const composer = template.slice(
-      template.indexOf('<footer class="assistant-composer">'),
+      template.indexOf(
+        '<footer v-if="!supportReadOnly" class="assistant-composer">',
+      ),
       template.indexOf("</footer>"),
     );
     expect(composer).toContain('v-if="canCreateSecret"');
-    expect(source).toContain(
-      'platform.projects[props.projectRef]?.nextActions.includes("CREATE_SECRET")',
+    expect(source).toMatch(
+      /platform\.projects\[props\.projectRef\]\?\.nextActions\.includes\(\s*"CREATE_SECRET",?\s*\)/,
     );
     expect(source).toContain("if (!canCreateSecret.value) return;");
     expect(composer).toContain('@click="openPlainSecretForm"');
@@ -714,7 +716,9 @@ describe("AssistantWorkspace layout", () => {
     );
     expect(loader).toContain("if (props.routeScope)");
     expect(loader).toContain("requestedConversationRef.value");
-    expect(loader).toContain('if (store.assistantScope === "PROJECT")');
+    expect(loader).toContain(
+      'if (supportReadOnly || store.assistantScope === "PROJECT")',
+    );
     expect(loader).toContain(
       "void store.load(props.context, props.projectRef, true, scope)",
     );
@@ -879,7 +883,7 @@ describe("AssistantWorkspace layout", () => {
 
   it("ведёт provider-free first-run к авторизации без включения диалога", () => {
     expect(source).toContain("assistantRequiresProviderAccount");
-    expect(template).toContain('v-if="providerAccountRequired"');
+    expect(template).toContain('v-else-if="providerAccountRequired"');
     expect(template).toContain("assistant.providerAccountRequiredHelp");
     expect(template).toContain(":to=\"{ name: 'provider-accounts' }\"");
     expect(template).toContain("assistant.openProviderAccounts");

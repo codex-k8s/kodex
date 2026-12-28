@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import { computed, ref, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -17,6 +18,7 @@ import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{ target: string; projectRef?: string }>();
 const router = useRouter();
 const route = useRoute();
@@ -92,7 +94,7 @@ async function load(more = false) {
         }),
       );
       if (active.signal.aborted) return;
-      canOverview.value = data.canOverview;
+      canOverview.value = !supportReadOnly && data.canOverview;
       if (
         !more &&
         data.items.every(

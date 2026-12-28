@@ -149,6 +149,11 @@ export async function chatRoomScenario(
       const ref = path.split("/")[2] ?? "";
       if (path.endsWith("/content")) {
         expect(url.searchParams.get("purpose")).toBe("PREVIEW");
+        if (ref === "artifact_pic_hidden")
+          return route.fulfill({
+            status: 404,
+            json: { status: 404, code: "NOT_FOUND" },
+          });
         return route.fulfill({
           contentType: "image/png",
           body: Buffer.from(
@@ -187,6 +192,19 @@ export async function chatRoomScenario(
         authorName: "Автор",
         artifacts: payload.attachmentSetRef ? ["artifact_pic_upload"] : [],
       });
+      if (payload.mentions.length === 2) {
+        for (const author of [bot, second]) {
+          messages.unshift({
+            ...answer,
+            ref: "pending_" + author.ref,
+            authorRef: author.ref,
+            authorName: author.name,
+            text: "",
+            state: "RUNNING",
+            replyRef: ref,
+          });
+        }
+      }
       return route.fulfill({ json: { ref } });
     }
     return route.fallback();
@@ -196,6 +214,7 @@ export async function chatRoomScenario(
   if (width > 600) {
     await page.goto(path);
     const sidebar = page.locator("#primary-navigation");
+    await expect(sidebar).toBeVisible();
     await sidebar.getByRole("button", { name: "Чаты", exact: true }).click();
     await sidebar.getByText("Общие беседы", { exact: true }).click();
   } else await page.goto(path + "?chatRoom=list");
@@ -282,7 +301,27 @@ export async function chatRoomScenario(
     replyRef: answer.ref,
     mentions: [bot.ref, second.ref],
   });
+  const parallel = modal.locator('article[data-message^="pending_"]');
+  await expect(parallel).toHaveCount(2);
+  for (const author of [bot, second]) {
+    const row = parallel.filter({ hasText: author.name });
+    await expect(row).toContainText("Выполняется");
+    await expect(row.locator(".respond")).toBeDisabled();
+    await expect(row.locator(".quoted")).toContainText("Сверьте");
+    const result = messages.find(
+      (item) => item.ref === "pending_" + author.ref,
+    );
+    if (!result) throw new Error("Missing agent message");
+    result.state = "SUCCEEDED";
+    result.text = "Ответ " + author.name;
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(row).toContainText(result.text);
+    await expect(row.locator(".respond")).toBeEnabled();
+  }
   await page.reload();
+  await expect(parallel).toHaveCount(2);
   await expect(modal.locator('[data-message="message_5"]')).toBeVisible();
   expect(sent).toHaveLength(5);
   await text.fill("Проверим вместе");
@@ -298,7 +337,7 @@ export async function chatRoomScenario(
     ...original,
     ref: "peer_new",
     text: "Новое сообщение от коллеги",
-    artifacts: [],
+    artifacts: ["artifact_pic_hidden"],
   });
   await page.evaluate(() => {
     Reflect.deleteProperty(document, "hidden");
@@ -306,6 +345,8 @@ export async function chatRoomScenario(
   });
   await expect(text).toHaveValue("Проверим вместе");
   await expect(modal.getByText("Новое сообщение от коллеги")).toBeVisible();
+  await expect(modal.getByText("Файл недоступен")).toBeVisible();
+  await expect(modal.getByText(/artifact_pic_hidden/)).toHaveCount(0);
   await modal.locator('input[type="file"]').setInputFiles({
     name: "лист.png",
     mimeType: "image/png",

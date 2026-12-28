@@ -126,7 +126,7 @@ async function settle() {
   for (let index = 0; index < 8; index += 1) await nextTick();
 }
 
-function creationWorkspace() {
+function creationWorkspace(supportReadOnly = false) {
   const view = workspace();
   let resolveCreate!: () => void;
   let rejectCreate!: (error: Error) => void;
@@ -190,6 +190,7 @@ function creationWorkspace() {
       computed,
       nextTick,
       store,
+      supportReadOnly,
       props: { live: true },
       route: { fullPath: "/projects/project_one" },
       requestedConversationRef: ref(null),
@@ -369,6 +370,24 @@ describe("AssistantWorkspace создание диалога", () => {
         "QUEUE",
       );
     } finally {
+      view.dispose();
+    }
+  });
+
+  it("сохраняет черновик и запрещает отправку и новый диалог при просмотре от имени участника", async () => {
+    const view = creationWorkspace(true);
+    try {
+      view.message.value = "Черновик участника";
+      expect(view.canSend.value).toBe(false);
+      expect(view.canStartConversation.value).toBe(false);
+      await view.startConversation();
+      await view.send();
+      expect(view.store.startConversation).not.toHaveBeenCalled();
+      expect(view.finalize).not.toHaveBeenCalled();
+      expect(view.store.send).not.toHaveBeenCalled();
+      expect(view.message.value).toBe("Черновик участника");
+    } finally {
+      view.resolveCreate();
       view.dispose();
     }
   });

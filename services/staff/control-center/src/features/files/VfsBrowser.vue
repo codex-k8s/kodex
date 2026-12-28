@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   ArrowLeft,
   ExternalLink,
@@ -45,6 +46,7 @@ import {
   type VfsActionReceipt,
 } from "./vfs-actions";
 
+const supportReadOnly = Boolean(supportViewRef());
 const { locale, t } = useI18n();
 const serverMessage = useServerMessage();
 const russian = computed(() => locale.value.toLowerCase().startsWith("ru"));
@@ -113,6 +115,7 @@ function nodeLabel(node: VfsNode): string {
 }
 function selectable(node: VfsNode): boolean {
   return (
+    !supportReadOnly &&
     node.selectable &&
     (checked.value.some((item) => item.ref === node.ref) ||
       checked.value.length < 100)
@@ -345,6 +348,20 @@ async function revokeFolderAccess(): Promise<void> {
     if (actionController === request) actionBusy.value = false;
   }
 }
+function clearFolder(): void {
+  actionController?.abort();
+  actionBusy.value = false;
+  uploadTarget.value = undefined;
+  uploadingTo.value = undefined;
+  checked.value = [];
+  prepared.value = [];
+  receipts.value = [];
+  nodes.value = [];
+  selected.value = undefined;
+  nextPageToken.value = "";
+  total.value = 0;
+  consumedCursors.clear();
+}
 async function load(more = false): Promise<void> {
   if (queryNeedsMoreCharacters.value) {
     nodes.value = [];
@@ -383,7 +400,8 @@ async function load(more = false): Promise<void> {
     )
       throw new Error("Invalid VFS cursor sequence");
     if (!more) consumedCursors.clear();
-    if (!more) uploadTarget.value = page.uploadTarget;
+    if (!more)
+      uploadTarget.value = supportReadOnly ? undefined : page.uploadTarget;
     if (token) consumedCursors.add(token);
     nodes.value = entries;
     checked.value = checked.value.filter((item) =>
@@ -399,8 +417,13 @@ async function load(more = false): Promise<void> {
     total.value = page.total;
     nextPageToken.value = page.nextPageToken;
   } catch (error) {
-    if (current === generation && !request.signal.aborted)
+    if (current === generation && !request.signal.aborted) {
       problem.value = asProblem(error);
+      if (
+        ["forbidden", "not-found", "unauthorized"].includes(problem.value.kind)
+      )
+        clearFolder();
+    }
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -497,21 +520,10 @@ watch(
   ],
   () => {
     controller?.abort();
-    actionController?.abort();
-    actionBusy.value = false;
-    uploadTarget.value = undefined;
-    uploadingTo.value = undefined;
-    checked.value = [];
-    prepared.value = [];
-    receipts.value = [];
+    clearFolder();
     generation += 1;
     if (timer) clearTimeout(timer);
-    nodes.value = [];
-    selected.value = undefined;
-    nextPageToken.value = "";
-    total.value = 0;
     problem.value = undefined;
-    consumedCursors.clear();
     loading.value = !queryNeedsMoreCharacters.value;
     if (queryNeedsMoreCharacters.value) return;
     timer = setTimeout(
@@ -740,7 +752,10 @@ onBeforeUnmount(() => {
       <div ref="scrollRoot" class="vfs-list" :aria-busy="loading">
         <div v-for="node in nodes" :key="node.ref" class="vfs-entry">
           <span
-            v-if="node.directory && node.resourceKind !== 'SKILL_BUNDLE'"
+            v-if="
+              supportReadOnly ||
+              (node.directory && node.resourceKind !== 'SKILL_BUNDLE')
+            "
             class="vfs-entry__selection-placeholder"
             aria-hidden="true"
           />
@@ -818,6 +833,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="
+            !supportReadOnly &&
             uploadTarget?.kind !== 'PROJECT' &&
             selected.parentPath === uploadTarget?.path &&
             selected.nextActions.includes('BIND')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import { createRuntimeResourceCatalogs } from "@/features/runtime/resource-catalog-api";
 import { environmentReadinessMessage } from "@/features/runtime/environment-readiness-message";
 import {
@@ -168,6 +169,7 @@ import OwnerInstructionBudget from "./OwnerInstructionBudget.vue";
 import { useOwnerInstructions } from "../owner-instructions";
 import { runPath } from "@/shared/routes";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = withDefaults(
   defineProps<{
     context: AssistantContextDescriptor;
@@ -214,7 +216,9 @@ function planCardPresentation(plan: AssistantPlan) {
 const serverMessage = useServerMessage();
 const route = useRoute();
 const router = useRouter();
-const assistantFormActive = computed(() => route.query.assistantForm === "1");
+const assistantFormActive = computed(
+  () => !supportReadOnly && route.query.assistantForm === "1",
+);
 const store = useAssistantStore();
 const lookupAvatar = inject(chatAgentAvatarLookup, () => undefined);
 const systemAvatar = ref<{ agentRef: string; path?: string }>();
@@ -252,7 +256,7 @@ const transcriptScope = computed(() => {
   if (
     !owner ||
     !open.value ||
-    !props.live ||
+    (!props.live && !supportReadOnly) ||
     !conversation ||
     conversation.assistantScope !== store.assistantScope
   )
@@ -444,11 +448,15 @@ const historyOpen = ref(false);
 const contextOpen = ref(false);
 const integrationImportOpen = ref(false);
 const secretDialogOpen = ref(false);
-const canCreateSecret = computed(() =>
-  Boolean(
-    props.projectRef &&
-    platform.projects[props.projectRef]?.nextActions.includes("CREATE_SECRET"),
-  ),
+const canCreateSecret = computed(
+  () =>
+    !supportReadOnly &&
+    Boolean(
+      props.projectRef &&
+      platform.projects[props.projectRef]?.nextActions.includes(
+        "CREATE_SECRET",
+      ),
+    ),
 );
 watch(canCreateSecret, (allowed) => {
   if (!allowed) secretDialogOpen.value = false;
@@ -523,22 +531,26 @@ const settingsProblem = ref<AppProblem>();
 const projectProfileName = ref("");
 const projectProfilePurpose = ref("");
 const projectProfileInstructions = ref("");
-const canCreateProjectProfile = computed(() =>
-  Boolean(
-    props.projectRef &&
-    platform.projects[props.projectRef]?.nextActions.includes(
-      "CREATE_PROJECT_ASSISTANT",
+const canCreateProjectProfile = computed(
+  () =>
+    !supportReadOnly &&
+    Boolean(
+      props.projectRef &&
+      platform.projects[props.projectRef]?.nextActions.includes(
+        "CREATE_PROJECT_ASSISTANT",
+      ),
     ),
-  ),
 );
 const activeSettingsAgentRef = computed(() => store.activeAssistantRef);
 const activeSettingsProjectRef = computed(() =>
   store.assistantScope === "SYSTEM" ? "" : store.projectAssistant?.projectRef,
 );
-const activeSettingsCanEdit = computed(() =>
-  store.assistantScope === "PROJECT"
-    ? Boolean(store.projectAssistantAgent?.nextActions.includes("EDIT"))
-    : Boolean(store.assistant?.nextActions.includes("EDIT")),
+const activeSettingsCanEdit = computed(
+  () =>
+    !supportReadOnly &&
+    (store.assistantScope === "PROJECT"
+      ? Boolean(store.projectAssistantAgent?.nextActions.includes("EDIT"))
+      : Boolean(store.assistant?.nextActions.includes("EDIT"))),
 );
 const projectEnvironment = ref<RuntimeEnvironmentSet>();
 const projectEnvironmentProblem = ref<AppProblem>();
@@ -949,6 +961,7 @@ const requestedConversationRef = computed(() =>
 );
 const canSend = computed(
   () =>
+    !supportReadOnly &&
     props.live &&
     !store.loading &&
     !store.busy &&
@@ -969,6 +982,7 @@ const canSend = computed(
 );
 const canStartConversation = computed(
   () =>
+    !supportReadOnly &&
     props.live &&
     store.conversationCreationReady &&
     !store.busy &&
@@ -977,6 +991,7 @@ const canStartConversation = computed(
 );
 const composerDisabled = computed(
   () =>
+    supportReadOnly ||
     startingConversation.value ||
     store.busy ||
     !props.live ||
@@ -1245,7 +1260,7 @@ function loadWorkspace(scope = props.routeScope): void {
     return;
   }
   store.setContext(props.context, props.projectRef, scope);
-  if (store.assistantScope === "PROJECT") {
+  if (supportReadOnly || store.assistantScope === "PROJECT") {
     void store.load(props.context, props.projectRef, true, scope);
   } else hydrateFromRealtimeSnapshot();
 }
@@ -1333,6 +1348,7 @@ async function closeAssistantForm(): Promise<void> {
 }
 
 async function resumeAssistantSecretForm(): Promise<void> {
+  if (supportReadOnly) return;
   if (
     secretResumePending ||
     !props.projectRef ||
@@ -2505,7 +2521,7 @@ onBeforeUnmount(() => {
           </select>
         </label>
         <StatusBadge
-          v-if="activeSettingsAgentRef"
+          v-if="!supportReadOnly && activeSettingsAgentRef"
           :state="live ? assistantRuntimeState : 'RECOVERING'"
           :label="assistantReadinessLabel"
         />
@@ -2514,6 +2530,7 @@ onBeforeUnmount(() => {
           type="button"
           :aria-label="$t('assistant.newConversation')"
           :title="$t('assistant.newConversation')"
+          v-if="!supportReadOnly"
           :disabled="!canStartConversation"
           @click="startConversation"
         >
@@ -2617,6 +2634,7 @@ onBeforeUnmount(() => {
         <button
           class="button"
           type="button"
+          v-if="!supportReadOnly"
           :disabled="!canStartConversation"
           @click="startConversation"
         >
@@ -2630,6 +2648,7 @@ onBeforeUnmount(() => {
         />
         <button
           v-if="
+            !supportReadOnly &&
             store.historyState === 'ARCHIVED' &&
             store.sortedConversations.length
           "
@@ -2670,7 +2689,7 @@ onBeforeUnmount(() => {
               new Date(conversation.updatedAt).toLocaleString()
             }}</time>
           </button>
-          <div class="assistant-conversation-actions">
+          <div v-if="!supportReadOnly" class="assistant-conversation-actions">
             <button
               class="icon-button assistant-conversation-actions__toggle"
               type="button"
@@ -2759,6 +2778,7 @@ onBeforeUnmount(() => {
         <div class="assistant-drawer__view">
           <AssistantProjectProfileSetup
             v-if="
+              !supportReadOnly &&
               store.assistantScope === 'PROJECT' &&
               !store.projectAssistant &&
               !store.loading &&
@@ -2783,6 +2803,7 @@ onBeforeUnmount(() => {
             />
             <div
               v-else-if="
+                !supportReadOnly &&
                 store.assistantScope === 'PROJECT' &&
                 store.projectAssistant &&
                 !projectAssistantCanRun &&
@@ -2896,7 +2917,10 @@ onBeforeUnmount(() => {
                   )
                 }}</strong>
                 <button
-                  v-if="store.selectedConversation.state !== 'ARCHIVED'"
+                  v-if="
+                    !supportReadOnly &&
+                    store.selectedConversation.state !== 'ARCHIVED'
+                  "
                   class="icon-button"
                   type="button"
                   :aria-label="$t('assistant.renameConversation')"
@@ -2905,7 +2929,10 @@ onBeforeUnmount(() => {
                   <Pencil :size="16" aria-hidden="true" />
                 </button>
                 <button
-                  v-if="store.selectedConversation.state !== 'ARCHIVED'"
+                  v-if="
+                    !supportReadOnly &&
+                    store.selectedConversation.state !== 'ARCHIVED'
+                  "
                   class="icon-button"
                   type="button"
                   :disabled="
@@ -2921,6 +2948,7 @@ onBeforeUnmount(() => {
                   <StatusBadge :state="store.selectedConversation.state" />
                   <button
                     v-if="
+                      !supportReadOnly &&
                       routeScope &&
                       store.selectedConversation.state === 'ARCHIVED'
                     "
@@ -2936,6 +2964,7 @@ onBeforeUnmount(() => {
                   </button>
                   <button
                     v-if="
+                      !supportReadOnly &&
                       routeScope &&
                       store.selectedConversation.state === 'ARCHIVED'
                     "
@@ -2988,7 +3017,8 @@ onBeforeUnmount(() => {
                   :size="28"
                   aria-hidden="true"
                 />
-                <template v-if="providerAccountRequired">
+                <h2 v-if="supportReadOnly">{{ $t("supportView.label") }}</h2>
+                <template v-else-if="providerAccountRequired">
                   <h2>{{ $t("assistant.providerAccountRequired") }}</h2>
                   <p>{{ $t("assistant.providerAccountRequiredHelp") }}</p>
                   <RouterLink
@@ -3213,7 +3243,7 @@ onBeforeUnmount(() => {
                         :plan="turn.plan"
                         :busy="store.busy || store.loading"
                         :readonly="composerDisabled || Boolean(store.problem)"
-                        :can-request-changes="props.live"
+                        :can-request-changes="!supportReadOnly && props.live"
                         @save="
                           (summary, operations) => {
                             if (turn.plan && inlineActionAllowed(turn.plan))
@@ -3469,7 +3499,7 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <footer class="assistant-composer">
+            <footer v-if="!supportReadOnly" class="assistant-composer">
               <RunStageTimer v-if="stageTiming" :timing="stageTiming" />
               <p
                 v-if="store.sessionStorageBlocker"
@@ -3630,9 +3660,13 @@ onBeforeUnmount(() => {
         :variant="planVariantNumber(currentPlan.ref)"
         :receipt="store.receipt"
         :busy="store.busy"
-        :readonly="store.selectedConversation?.state === 'ARCHIVED'"
+        :readonly="
+          supportReadOnly || store.selectedConversation?.state === 'ARCHIVED'
+        "
         :can-request-changes="
-          props.live && store.selectedConversation?.state === 'ACTIVE'
+          !supportReadOnly &&
+          props.live &&
+          store.selectedConversation?.state === 'ACTIVE'
         "
         :problem="store.problem"
         @close="closePlan"

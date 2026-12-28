@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import MeasuredListPage from "@/shared/ui/MeasuredListPage.vue";
 import { measuredListPages } from "@/shared/ui/cursor-list";
 import { GripVertical } from "@lucide/vue";
@@ -58,6 +59,7 @@ import {
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 import { pinKey, pinnedConversation, useChatPins } from "./pins";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{
   owner: string;
   projectRef?: string;
@@ -143,7 +145,9 @@ const {
 const pinned = computed(
   () => new Set<string>(page.value?.items.map(pinKey) ?? []),
 );
-const pinDisabled = computed(() => saving.value || !page.value);
+const pinDisabled = computed(
+  () => supportReadOnly || saving.value || !page.value,
+);
 const pinKeyboardHint = useId();
 const pinList = ref<HTMLElement>();
 

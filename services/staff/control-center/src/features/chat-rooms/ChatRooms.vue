@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   computed,
   nextTick,
@@ -25,6 +26,7 @@ import RoomFiles from "./RoomFiles.vue";
 import { lookup, readWindow } from "./model";
 import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 
+const supportReadOnly = Boolean(supportViewRef());
 const props = defineProps<{
   target: string;
   projectRef?: string;
@@ -39,8 +41,10 @@ const rooms = ref<ChatRoom[]>([]);
 const room = ref<ChatRoom>();
 const messages = ref<ChatRoomMessage[]>([]);
 const byRef = computed(() => new Map(messages.value.map((m) => [m.ref, m])));
-const directory = computed(() => props.target === "list");
-const creating = computed(() => props.target === "new");
+const directory = computed(
+  () => props.target === "list" || (supportReadOnly && props.target === "new"),
+);
+const creating = computed(() => !supportReadOnly && props.target === "new");
 const editing = ref(false);
 const suspended = ref(false);
 const busy = ref(false);
@@ -265,6 +269,7 @@ onBeforeUnmount(() => {
       />
       <section v-if="directory" class="directory">
         <button
+          v-if="!supportReadOnly"
           class="button button--primary"
           type="button"
           @click="navigate('new')"
@@ -273,7 +278,7 @@ onBeforeUnmount(() => {
         </button>
         <div v-if="!rooms.length && !busy && !issue" class="empty">
           <MessagesSquare :size="30" /><strong>{{ labels.empty }}</strong
-          >{{ labels.start }}
+          ><span v-if="!supportReadOnly">{{ labels.start }}</span>
         </div>
         <button
           v-for="entry in rooms"
@@ -312,7 +317,7 @@ onBeforeUnmount(() => {
             </p>
           </details>
           <button
-            v-if="room.canManage"
+            v-if="!supportReadOnly && room.canManage"
             type="button"
             class="button button--small"
             :disabled="writing"
@@ -394,6 +399,7 @@ onBeforeUnmount(() => {
               :project-ref="room.projectRef"
             />
             <button
+              v-if="!supportReadOnly"
               class="respond"
               type="button"
               :disabled="writing || (message.fromAgent && !message.text.trim())"
@@ -404,6 +410,7 @@ onBeforeUnmount(() => {
           </article>
         </div>
         <RoomComposer
+          v-if="!supportReadOnly"
           :room="room"
           :reply="byRef.get(reply)"
           :missing-reply="!!reply && !byRef.has(reply)"

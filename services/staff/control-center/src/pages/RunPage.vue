@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import {
   chatReadThrough,
   trackReadMessages,
@@ -158,6 +159,7 @@ import {
   runtimeStartupMessage,
 } from "@/shared/ui/runtime-queue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
+const supportReadOnly = Boolean(supportViewRef());
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -625,6 +627,7 @@ const broadcastSessionLimitExceeded = computed(
     participants.value.length > broadcastSessionLimit,
 );
 const defaultRecipientScope = computed(() => {
+  if (supportReadOnly) return "";
   if (
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
@@ -1208,6 +1211,7 @@ const canDeliverWithoutTerminalPreflight = computed(
       canSendCoordinatorFollowUp.value),
 );
 const attachmentTargetKey = computed(() => {
+  if (supportReadOnly) return "";
   const work = logicalChat.value?.work;
   const terminal = terminalFollowUpTarget.value;
   return (canDeliverWithoutTerminalPreflight.value || terminal) &&
@@ -1291,6 +1295,7 @@ const canDeliverWorkMessage = computed(
       )),
 );
 const continuationNotificationProject = computed(() => {
+  if (supportReadOnly) return undefined;
   const target = activityTarget.value;
   return activityVisible.value &&
     !canDeliverWorkMessage.value &&
@@ -1859,6 +1864,7 @@ async function copyBlockedDraft() {
   }
 }
 const historyOnly = computed(() => {
+  if (supportReadOnly) return true;
   const reason = continuationNotice.value?.message;
   if (
     !canChooseRecipients.value &&
@@ -2039,6 +2045,7 @@ function clarifyMessage(message: WorkMessage): void {
 }
 async function submitChat(mode: WorkMessageMode = "STEER"): Promise<void> {
   if (
+    supportReadOnly ||
     checkingRecipientSelection.value ||
     !activityVisible.value ||
     unresolvedGraphTarget.value ||
@@ -3012,6 +3019,7 @@ onBeforeUnmount(() => {
       <template v-if="fullChat && run">
         <ChatShareButton
           v-if="
+            !supportReadOnly &&
             run.source === 'CONTROL_CENTER' &&
             run.projectRef &&
             run.target.type === 'AGENT' &&
@@ -3087,6 +3095,7 @@ onBeforeUnmount(() => {
       <RouterLink
         v-if="
           fullChat &&
+          !supportReadOnly &&
           !writerBlocked &&
           continuationNotice?.action === 'START_NEW' &&
           startAgain
@@ -3098,11 +3107,14 @@ onBeforeUnmount(() => {
       >
         <Plus :size="18" aria-hidden="true" />
       </RouterLink>
-      <span v-if="run && !fullChat" class="run-connection" role="status">{{
-        $t(streamStatusKey)
-      }}</span>
+      <span
+        v-if="!supportReadOnly && run && !fullChat"
+        class="run-connection"
+        role="status"
+        >{{ $t(streamStatusKey) }}</span
+      >
       <button
-        v-if="actionRun?.nextActions.includes('CANCEL')"
+        v-if="!supportReadOnly && actionRun?.nextActions.includes('CANCEL')"
         :class="
           fullChat ? 'icon-button run-chat-cancel' : 'button button--danger'
         "
@@ -3116,6 +3128,7 @@ onBeforeUnmount(() => {
         <template v-else>{{ $t("runs.cancel") }}</template></button
       ><button
         v-if="
+          !supportReadOnly &&
           actionRun?.state === 'FAILED' &&
           actionRun.target.type !== 'SYSTEM_ASSISTANT' &&
           failedDiagnosticNodes.length > 0
@@ -3132,7 +3145,11 @@ onBeforeUnmount(() => {
           $t("runs.delegateDiagnostics")
         }}</template></button
       ><button
-        v-if="actionRun?.nextActions.includes('RETRY') && !retryBlocked"
+        v-if="
+          !supportReadOnly &&
+          actionRun?.nextActions.includes('RETRY') &&
+          !retryBlocked
+        "
         :class="fullChat ? 'icon-button' : 'button button--primary'"
         :aria-label="$t('runs.retry')"
         :title="$t('runs.retry')"
@@ -3197,7 +3214,7 @@ onBeforeUnmount(() => {
           />
           <ProblemNotice v-if="problem" :problem="problem" compact />
           <p
-            v-if="!fullChat && retryStorageUnavailable"
+            v-if="!supportReadOnly && !fullChat && retryStorageUnavailable"
             class="offline-banner"
             role="status"
           >
@@ -3311,6 +3328,7 @@ onBeforeUnmount(() => {
                 />
                 <IntegrationApprovalConsentFields
                   v-if="
+                    !supportReadOnly &&
                     gate.integrationIntent &&
                     gate.nextActions.includes('RESOLVE_GATE')
                   "
@@ -3331,7 +3349,9 @@ onBeforeUnmount(() => {
                 @verified="setBundleVerified(gate, $event)"
               />
               <div
-                v-if="gate.nextActions.includes('RESOLVE_GATE')"
+                v-if="
+                  !supportReadOnly && gate.nextActions.includes('RESOLVE_GATE')
+                "
                 class="gate-response"
               >
                 <label class="field"
@@ -3467,6 +3487,7 @@ onBeforeUnmount(() => {
             <template #composer>
               <SessionArchiveStatus
                 v-if="
+                  !supportReadOnly &&
                   chatDebug &&
                   logicalChat &&
                   !logicalChatProblem &&
@@ -3515,7 +3536,7 @@ onBeforeUnmount(() => {
                 @retry="workMessages.refresh"
               />
               <p
-                v-if="broadcastSessionLimitExceeded"
+                v-if="!supportReadOnly && broadcastSessionLimitExceeded"
                 class="run-chat-delivery-notice"
                 role="status"
               >
@@ -3527,7 +3548,7 @@ onBeforeUnmount(() => {
                 }}
               </p>
               <div
-                v-else-if="continuationNotice"
+                v-else-if="!supportReadOnly && continuationNotice"
                 class="run-chat-actions run-chat-actions--notice"
                 :class="{ 'run-chat-actions--history': historyOnly }"
               >

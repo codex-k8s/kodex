@@ -3096,7 +3096,22 @@ for (const width of [1440, 390, 320]) {
     page,
   }) => {
     const { unexpected } = await installChatNavigationFixture(context);
+    let memberBootstrap = false;
+    if (width === 1440) {
+      // После смены роли права на проект сохранились. Повторный вход загружает
+      // полномочия участника до создания комнаты из общего списка чатов.
+      await page.goto("/");
+      await expect(page.locator("#primary-navigation")).toBeVisible();
+      await page.route("**/api/v1/bootstrap", (route) => {
+        memberBootstrap = true;
+        return route.fulfill({
+          json: { ...bootstrap, platformRole: "MEMBER" },
+          headers: { ETag: '"1"' },
+        });
+      });
+    }
     await chatRoomScenario(page, width, coordinator, bootstrap.currentUser.ref);
+    if (width === 1440) expect(memberBootstrap).toBe(true);
     expect(unexpected).toEqual([]);
   });
 }

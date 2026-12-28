@@ -7,6 +7,7 @@ import {
   downloadRevisionContent,
 } from "@/shared/api/artifact-revisions";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
+import { asProblem } from "@/shared/api/problem";
 import { readArtifactPreview } from "@/shared/api/artifact-preview";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -36,9 +37,10 @@ watch(
       for (const url of urls) URL.revokeObjectURL(url);
     });
     let index = 0;
+    const cancelled = () => task.signal.aborted;
     const queue = async () => {
       while (index < props.refs.length) {
-        if (task.signal.aborted) return;
+        if (cancelled()) return;
         const n = index++;
         const item = items.value[n];
         const ref = props.refs[n];
@@ -60,8 +62,17 @@ watch(
             item.preview = URL.createObjectURL(image);
             urls.push(item.preview);
           }
-        } catch {
-          if (!item.file) item.missing = true;
+        } catch (error) {
+          if (cancelled()) return;
+          if (
+            !item.file ||
+            ["forbidden", "unauthorized", "not-found"].includes(
+              asProblem(error).kind,
+            )
+          ) {
+            item.file = undefined;
+            item.missing = true;
+          }
         }
       }
     };
