@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Copy, Share2 } from "@lucide/vue";
-import { computed, ref, onBeforeUnmount } from "vue";
+import { computed, ref, onBeforeUnmount, watch } from "vue";
 import { useRouter } from "vue-router";
 import { systemChatPath } from "./model";
 import {
@@ -62,23 +62,49 @@ const url = computed(
     ).href,
 );
 let controller: AbortController | undefined;
-function close() {
+let timer: ReturnType<typeof setTimeout> | undefined;
+let draftVersion: number | undefined;
+function suspend() {
+  clearTimeout(timer);
   controller?.abort();
-  opened.value = false;
+  busy.value = false;
   current.value = undefined;
-  filter.value = "";
   copyStatus.value = "";
+  filter.value = "";
 }
+function resume() {
+  if (!opened.value) return;
+  if (document.hidden) suspend();
+  else if (!current.value && !busy.value) void update(false, true);
+}
+function close() {
+  suspend();
+  opened.value = false;
+  draftVersion = undefined;
+  draft.value = { audience: "PRIVATE", recipients: [] };
+  document.removeEventListener("visibilitychange", resume);
+  window.removeEventListener("pagehide", suspend);
+  window.removeEventListener("pageshow", resume);
+}
+watch(() => props.sessionRef, close, { flush: "sync" });
 onBeforeUnmount(close);
-async function update(save = false) {
-  if (busy.value && opened.value) return;
+async function update(save = false, refresh = false) {
+  if (busy.value || document.hidden || (save && !current.value)) return;
+  if (refresh && !opened.value) return;
+  if (!opened.value) {
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pagehide", suspend);
+    window.addEventListener("pageshow", resume);
+  }
+  clearTimeout(timer);
+  controller?.abort();
   const path = { sessionRef: props.sessionRef };
   const active = new AbortController();
   controller = active;
-  busy.value = true;
+  busy.value = !refresh || !current.value;
   opened.value = true;
   problem.value = undefined;
-  copyStatus.value = "";
+  if (!refresh) copyStatus.value = "";
   const snapshot = current.value;
   const body: ChatShareInput = {
     audience: draft.value.audience,
@@ -103,11 +129,24 @@ async function update(save = false) {
           );
     if (active.signal.aborted) return;
     current.value = response.data;
-    draft.value = {
-      audience: response.data.audience,
-      recipients: [...response.data.recipients],
-    };
-    filter.value = "";
+    if (refresh && draftVersion === response.data.version) {
+      // Не теряем несохранённый выбор, но исключаем выбывших участников.
+      const eligible = new Set(
+        response.data.members.map((member) => member.ref),
+      );
+      draft.value.recipients = draft.value.recipients.filter((ref) =>
+        eligible.has(ref),
+      );
+    } else {
+      draft.value = {
+        audience: response.data.audience,
+        recipients: [...response.data.recipients],
+      };
+      filter.value = "";
+      copyStatus.value = "";
+    }
+    draftVersion = response.data.version;
+    timer = setTimeout(() => void update(false, true), 10000);
   } catch (error) {
     if (!active.signal.aborted) {
       current.value = undefined;

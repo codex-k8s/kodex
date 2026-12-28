@@ -10,6 +10,7 @@ import { i18n } from "@/app/i18n";
 import { AppProblem } from "@/shared/api/problem";
 import { apiResponse } from "@/test-utils/api-response";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
+import ChatShareButton from "./ChatShareButton.vue";
 import SharedChats from "./SharedChats.vue";
 
 vi.mock("@/shared/locale", async (importOriginal) => ({
@@ -24,13 +25,22 @@ const reads = vi.hoisted(() => ({
       }) => Promise<unknown>
     >(),
   readSharedChat: vi.fn(),
+  getChatShare: vi.fn(),
+  replaceChatShare: vi.fn(),
 }));
 vi.mock("@/shared/api/generated/openapi/sdk.gen", () => reads);
 vi.mock("@/shared/api/client", () => ({
   requestSignal: (signal: AbortSignal) => signal,
 }));
 
+interface Sharing {
+  update(save?: boolean): Promise<void>;
+  current: Ref<{ version: number; members: { ref: string }[] } | undefined>;
+  draft: Ref<{ audience: string; recipients: string[] }>;
+  close(): void;
+}
 interface Directory {
+  messages: Ref<{ ref: string; actor: string }[]>;
   canOverview: Ref<boolean>;
   overview: Ref<boolean>;
   list: Ref<{ sessionRef: string }[]>;
@@ -46,7 +56,10 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function view() {
+function view(target = "list") {
+  return mount<Directory>(SharedChats, { target });
+}
+async function mount<T>(component: unknown, props: object) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/", component: { render: () => null } }],
@@ -54,14 +67,15 @@ async function view() {
   await router.push("/");
   vi.useFakeTimers();
   vi.stubGlobal("document", new EventTarget());
-  let state!: Directory;
-  const page = SharedChats as unknown as {
-    setup(props: object, context: SetupContext): Directory;
+  vi.stubGlobal("window", new EventTarget());
+  let state!: T;
+  const page = component as {
+    setup(props: object, context: SetupContext): T;
   };
   const app = createNoopRenderer().createApp(
     defineComponent({
       setup(_, context) {
-        state = page.setup({ target: "list" }, context);
+        state = page.setup(props, context);
         return () => null;
       },
     }),
@@ -178,4 +192,67 @@ it("скрывает переключатель при отзыве доступ
   expect(state.canOverview.value).toBe(false);
   expect(state.overview.value).toBe(false);
   expect(reads.listSharedChats).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])(
+  "при скрытии сотрудника очищает подписи на всех страницах истории, догрузка %s",
+  async (more) => {
+    const page = (ref: string, agent: string, nextCursor?: string) =>
+      apiResponse({
+        chat: { agent },
+        items: [{ ref, actor: agent, fromUser: false }],
+        nextCursor,
+      });
+    reads.readSharedChat
+      .mockImplementationOnce(() => page("one", "Прежнее имя", "one"))
+      .mockImplementationOnce(() => page("two", "Прежнее имя", "two"))
+      .mockImplementationOnce(() =>
+        more ? page("three", "") : page("one", "", "one"),
+      );
+    const state = await view("session");
+    await state.load(true);
+    expect(state.messages.value[1]?.actor).toBe("Прежнее имя");
+    await state.load(more);
+    expect(state.messages.value.map((m) => m.ref)).toEqual(
+      more ? ["one", "two", "three"] : ["one", "two"],
+    );
+    expect(state.messages.value.every((m) => !m.actor)).toBe(true);
+  },
+);
+
+it("при отзыве доступа к проекту удаляет только выбывшего из черновика и очищает список при скрытии", async () => {
+  const page = (members: string[], version = 1) =>
+    apiResponse({
+      version,
+      audience: "PRIVATE",
+      recipients: [],
+      members: members.map((ref) => ({ ref, name: ref })),
+    });
+  reads.getChatShare
+    .mockImplementationOnce(() => page(["first", "second"]))
+    .mockImplementationOnce(() => page(["second"]))
+    .mockImplementationOnce(() => page(["second"]))
+    .mockImplementationOnce(() => page(["second"], 2));
+  const state = await mount<Sharing>(ChatShareButton, {
+    sessionRef: "session",
+  });
+  await state.update();
+  state.draft.value = { audience: "MEMBERS", recipients: ["first", "second"] };
+  await vi.advanceTimersByTimeAsync(10001);
+  expect(state.current.value?.members.map((m) => m.ref)).toEqual(["second"]);
+  expect(state.draft.value.recipients).toEqual(["second"]);
+  window.dispatchEvent(new Event("pagehide"));
+  expect(state.current.value).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(reads.getChatShare).toHaveBeenCalledTimes(2);
+  window.dispatchEvent(new Event("pageshow"));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.draft.value.recipients).toEqual(["second"]);
+  await vi.advanceTimersByTimeAsync(10001);
+  expect(state.current.value?.version).toBe(2);
+  expect(state.draft.value).toEqual({ audience: "PRIVATE", recipients: [] });
+  state.close();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(reads.getChatShare).toHaveBeenCalledTimes(4);
+  expect(reads.replaceChatShare).not.toHaveBeenCalled();
 });

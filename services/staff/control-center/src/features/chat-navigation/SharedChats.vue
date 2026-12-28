@@ -136,6 +136,12 @@ async function load(more = false) {
         readSharedChat({ path: { sessionRef: props.target }, query, signal }),
       );
       if (active.signal.aborted) return;
+      // После отзыва agent.view подпись скрыта и на ранее загруженных страницах.
+      if (!data.chat.agent && chat.value?.agent) {
+        messages.value = messages.value.map((message) =>
+          message.fromUser ? message : { ...message, actor: "" },
+        );
+      }
       chat.value = data.chat;
       if (more) {
         messages.value.push(...data.items);
@@ -213,7 +219,9 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <ModalDialog
-    :title="chat?.title || $t('chatShare.inbox')"
+    :title="
+      chat ? chat.title || $t('chatShare.untitled') : $t('chatShare.inbox')
+    "
     size="lg"
     @close="navigate()"
   >
@@ -243,15 +251,17 @@ onBeforeUnmount(() => {
           class="entry"
           @click="navigate(item.sessionRef)"
         >
-          <strong>{{ item.title }}</strong>
+          <strong>{{ item.title || $t("chatShare.untitled") }}</strong>
           <span
-            >{{ item.projectName }} · {{ item.author }} · {{ item.agent }}</span
+            >{{ item.projectName }} · {{ item.author }} ·
+            {{ item.agent || $t("nav.agent") }}</span
           >
         </button>
       </template>
       <template v-else-if="chat">
         <strong
-          >{{ chat.projectName }} · {{ chat.author }} · {{ chat.agent }}</strong
+          >{{ chat.projectName }} · {{ chat.author }} ·
+          {{ chat.agent || $t("nav.agent") }}</strong
         >
         <p class="muted">{{ $t("chatShare.readOnly") }}</p>
         <article
@@ -260,7 +270,8 @@ onBeforeUnmount(() => {
           :class="{ user: m.fromUser }"
         >
           <strong>{{
-            m.actor || (m.fromUser ? chat.author : chat.agent)
+            m.actor ||
+            (m.fromUser ? chat.author : chat.agent || $t("nav.agent"))
           }}</strong>
           <time :datetime="m.occurredAt">{{
             date.format(new Date(m.occurredAt))

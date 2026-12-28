@@ -1764,6 +1764,7 @@ const ru = {
   chatShare: {
     manage: "Поделиться чатом",
     inbox: "Доступные мне",
+    untitled: "Чат без названия",
     overview: "Показать все чужие чаты с сотрудниками",
     overviewRevoked:
       "Доступ к обзору отозван. В списке остались только чаты, которыми с вами поделились.",
@@ -8474,6 +8475,7 @@ const en = {
   chatShare: {
     manage: "Share chat",
     inbox: "Shared with me",
+    untitled: "Untitled chat",
     overview: "Show all other users’ chats with agents",
     overviewRevoked:
       "Overview access was revoked. Only chats shared with you are listed.",
