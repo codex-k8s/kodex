@@ -127,8 +127,13 @@ function focusMessage(ref: string) {
     target.scrollIntoView({ block: "center" });
   }
 }
-async function load(more = false, scroll = false) {
+let reading: Promise<void> | undefined;
+function load(more = false, scroll = false) {
   if (creating.value || document.hidden || (more && !cursor.value)) return;
+  reading = readPage(more, scroll);
+  return reading;
+}
+async function readPage(more: boolean, scroll: boolean) {
   clearTimeout(timer);
   controller?.abort();
   const active = new AbortController();
@@ -205,6 +210,9 @@ async function load(more = false, scroll = false) {
 async function jump(ref: string) {
   if (jumping.value) return;
   jumping.value = ref;
+  // Если автозагрузка уже запросила страницу, переходим к записи
+  // после её отрисовки, не отправляя второй запрос с тем же курсором.
+  if (busy.value) await reading;
   while (
     !byRef.value.has(ref) &&
     cursor.value &&
@@ -447,6 +455,7 @@ onBeforeUnmount(() => {
             <RoomFiles
               v-if="!issue && message.artifacts.length"
               :refs="message.artifacts"
+              @layout="scrollState.adjust"
               :project-ref="room.projectRef"
             />
             <button

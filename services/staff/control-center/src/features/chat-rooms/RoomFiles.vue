@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onUpdated, ref, watch } from "vue";
 import { ChevronLeft, ChevronRight, Download, FileText } from "@lucide/vue";
 import {
   readProjectArtifact,
@@ -15,6 +15,10 @@ import { useRoomLabels } from "@/shared/ui/chat-room-labels";
 
 const props = defineProps<{ refs: string[]; projectRef: string }>();
 const labels = useRoomLabels();
+const emit = defineEmits<{ layout: [] }>();
+// При переходе от одной миниатюры к сетке браузер может ограничить
+// scrollTop ещё до ResizeObserver. Восстанавливаем позицию после правки DOM.
+onUpdated(() => emit("layout"));
 type Item = { file?: Artifact; preview?: string; missing?: boolean };
 const items = ref<Item[]>([]);
 const images = computed(() => items.value.filter((item) => item.preview));

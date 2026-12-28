@@ -60,6 +60,11 @@ export async function chatRoomScenario(
   const messages = [answer];
   let removed = false;
   let deniedPreview = "";
+  let historyRequested = false;
+  let continueHistory!: () => void;
+  const historyReady = new Promise<void>((resolve) => {
+    continueHistory = resolve;
+  });
   let previewRequested = false;
   let continuePreview!: () => void;
   const previewReady = new Promise<void>((resolve) => {
@@ -119,6 +124,10 @@ export async function chatRoomScenario(
           json: { status: 503, code: "UNAVAILABLE", retryable: true },
         });
       const older = url.searchParams.get("cursor") === answer.ref;
+      if (older && width === 1440) {
+        historyRequested = true;
+        await historyReady;
+      }
       return route.fulfill({
         json: {
           room,
@@ -272,7 +281,13 @@ export async function chatRoomScenario(
     await expect(previous).toHaveCount(1);
     await expect(button("Предыдущие сообщения")).toHaveCount(0);
   }
-  await button("К исходному сообщению").click();
+  // На широком экране автоматическая загрузка начинается ещё до перехода по цитате.
+  try {
+    if (width === 1440) await expect.poll(() => historyRequested).toBe(true);
+    await button("К исходному сообщению").click();
+  } finally {
+    continueHistory();
+  }
   await expect(previous).toBeFocused();
   await expect(previous.locator(".thumbnails img")).toHaveCount(10);
   // Новые сообщения должны прокручивать только ленту, поля ввода остаются на месте.
