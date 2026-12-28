@@ -210,17 +210,36 @@ class DesktopTest(unittest.TestCase):
 
         folder = self.state / ('provider-routes-' + wizard.checksum(b'fixture')[:16])
         folder.mkdir(mode=0o700)
-        response = subprocess.CompletedProcess([], 0, stdout=b'active\n')
-        with patch.object(routes, 'command', return_value=response) as control, patch.object(routes.time, 'time', return_value=500):
+        token = 'a' * 32
+        source = 'b' * 40
+        response = subprocess.CompletedProcess([], 0, stdout=(
+            'LoadState=loaded\nActiveState=active\nInvocationID=' + token + '\n').encode())
+        def reply(args):
+            if args[0] == 'git':
+                return subprocess.CompletedProcess(args, 0, stdout=source.encode())
+            return response
+
+        with patch.object(routes, 'command', side_effect=reply) as control, patch.object(
+            routes.time, 'time', return_value=500
+        ), patch('provider_catalog_rollout.source_identity', return_value=source):
             self.assertIn('первой проверки', routes.service('routes-status', self.fields))
             status = folder / 'status.json'
-            wizard.write_json(status, dict(step='PUBLISHED', updated=100))
-            self.assertIn('свежего подтверждения нет', routes.service('routes-status', self.fields))
-            wizard.write_json(status, dict(step='PUBLISHED', updated=499), replace=True)
+            record = dict(step='PUBLISHED', updated=499, invocation=token, source=source)
+            wizard.write_json(status, record)
             self.assertEqual(routes.service('routes-status', self.fields), routes.HELP['PUBLISHED'])
-            wizard.write_json(status, dict(step='PRIVATE', updated=499), replace=True)
+            for change in (dict(updated=100), dict(updated=501), dict(updated=True), dict(invocation='c'*32),
+                           dict(source='c'*40), dict(invocation=None), dict(updated='PRIVATE')):
+                wizard.write_json(status, record | change, replace=True)
+                self.assertIn('свежего подтверждения нет', routes.service('routes-status', self.fields))
+            wizard.write_json(status, record | dict(step='PRIVATE'), replace=True)
             self.assertNotIn('PRIVATE', routes.service('routes-status', self.fields))
-            self.assertEqual(control.call_args.args[0], ['systemctl', '--user', 'is-active', routes.unit_name(folder, 'fixture')])
+            self.assertIn('--property=InvocationID', control.call_args.args[0])
+            self.assertEqual(control.call_args.args[0][-1], routes.unit_name(folder, 'fixture'))
+            wizard.write_json(status, record, replace=True)
+            changed = subprocess.CompletedProcess([], 0, stdout=response.stdout.replace(token.encode(), b'c'*32))
+            with patch.object(routes, 'command', side_effect=[response, reply(['git']), changed]):
+                with self.assertRaisesRegex(wizard.Rejected, 'ROUTE_SERVICE_UNAVAILABLE'):
+                    routes.service('routes-status', self.fields)
             status.chmod(0o644)
             with self.assertRaises(wizard.Rejected):
                 routes.service('routes-status', self.fields)

@@ -1,6 +1,7 @@
 """Последовательная публикация одобренных добавлений к действующему каталогу без остановки сервисов."""
 
 import json
+import os
 import subprocess
 
 import jsonschema
@@ -446,6 +447,8 @@ def serve(state, source, directory):
             ) as error:
                 result = {'step': 'RETRY', 'problem': review.failure(error)}
             rollout.private_json(
-                directory / 'status.json', {**result, 'updated': int(time.time()), 'source': source}
+                directory / 'status.json',
+                {**result, 'updated': int(time.time()), 'source': source,
+                 'invocation': os.environ.get('INVOCATION_ID', '')},
             )
             time.sleep({'IDLE': 10, 'RETRY': 30, 'AWAITING_READBACK': 5}.get(result['step'], 1))

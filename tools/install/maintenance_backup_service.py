@@ -17,7 +17,7 @@ import maintenance_backup_queue as queue
 import portable_wizard as wizard
 import provider_catalog_request as database
 import provider_catalog_rollout as rollout
-from provider_catalog_service import command
+from provider_catalog_service import INVOCATION, checked_release, command, unit_invocation
 
 ACTIONS = {
     'copies-start': 'Подключить к Control Center',
@@ -63,36 +63,14 @@ def backup_node(path=None):
 UNKNOWN = 'BACKUP_SERVICE_UNKNOWN'
 BUSY = 'BACKUP_SERVICE_BUSY'
 RELEASE = 'BACKUP_SERVICE_RELEASE'
-INVOCATION = re.compile('[0-9a-f]{32}')
 
 
 def invocation(unit):
-    """Идентификатор меняется при каждом старте, даже для одного имени и выпуска."""
-    result = command(['systemctl', '--user', 'show', '--property=LoadState',
-                      '--property=ActiveState', '--property=InvocationID', unit])
-    wizard.require(result.returncode in (0, 4), UNKNOWN)
-    values = {}
-    for line in result.stdout.decode('ascii').splitlines():
-        key, sep, value = line.partition('=')
-        wizard.require(sep and key in ('ActiveState', 'LoadState', 'InvocationID') and key not in values, UNKNOWN)
-        values[key] = value
-    if values.get('LoadState') == 'not-found' and values.get('ActiveState') == 'inactive':
-        return None
-    token = values.get('InvocationID', '')
-    wizard.require(result.returncode == 0 and values.get('LoadState') == 'loaded' and values.get('ActiveState') == 'active'
-                   and INVOCATION.fullmatch(token) and token != '0' * 32, UNKNOWN)
-    return token
+    return unit_invocation(unit, command, UNKNOWN)
 
 
 def release():
-    result = command(['git', '-C', str(wizard.ROOT), 'rev-parse', 'HEAD'])
-    wizard.require(result.returncode == 0, RELEASE)
-    source = result.stdout.decode('ascii').strip()
-    try:
-        rollout.source_identity(source)
-    except (rollout.Rejected, OSError, subprocess.SubprocessError):
-        raise wizard.Rejected(RELEASE) from None
-    return source
+    return checked_release(command, RELEASE)
 
 
 def status(folder, token, source, verify):
