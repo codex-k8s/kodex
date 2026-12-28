@@ -217,18 +217,26 @@ class RepositoryInventoryTest(unittest.TestCase):
         matrix = REPORT.with_name("api-release-drain-1229.md").read_text()
         rows = matrix.split("### Выпуск, обновление и первая установка", 1)[1].split(
             "### Дополнительные триггеры", 1)[0]
+        sources = {key: set() for key in PROFILES}
+        for path, key, *_ in self.rows:
+            sources[key].add((ROOT / path).resolve())
         covered = set()
+        matched = set()
         for row in rows.splitlines():
             if not row.startswith("| `"):
                 continue
             fields = [cell.strip() for cell in re.split(r"(?<!\\)\|", row)[1:-1]]
             self.assertEqual(len(fields), 5, row[:140])
             self.assertTrue(all(fields), row[:140])
-            covered.update(re.findall(r"`([^`]+)`", fields[0]))
+            profiles = set(re.findall(r"`([^`]+)`", fields[0]))
+            covered.update(profiles)
             for link in re.findall(r"\]\(([^)]+)\)", fields[1]):
                 if not link.startswith(("https://", "#")):
-                    self.assertTrue((REPORT.parent / link.split("#")[0]).is_file(), link)
+                    path = (REPORT.parent / link.split("#")[0]).resolve()
+                    self.assertTrue(path.is_file(), link)
+                    matched.update(key for key in profiles if path in sources.get(key, set()))
         self.assertEqual(set(PROFILES), covered)
+        self.assertEqual(covered, matched, "Profile has no link to its own entry point")
 
     def test_report_links_and_columns(self):
         document = REPORT.read_text()
