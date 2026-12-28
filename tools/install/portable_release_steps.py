@@ -362,7 +362,9 @@ def execute(action, fields, approved=None):
                 journal = str(output) + ".restart.jsonl"
             elif tool not in NO_JOURNAL and tool != "stable-go-release":
                 journal = params.get("journal", str(output))
-            return perform(folder, scope(mode), review, approved, apply, evidence=journal, validate=validate)
+            # План перезапуска содержит уникальный restartID. Смена имени журнала не создаёт новый перезапуск.
+            return perform(folder, scope(mode), review, approved, apply, evidence=journal, validate=validate,
+                           single_use_plan=(tool, mode) == ("application-restart", "apply"))
         wizard.require(review == approved, INVALID)
         with wizard.lock_directory(folder):
             validate()

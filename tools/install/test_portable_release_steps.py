@@ -173,6 +173,34 @@ class ReleaseSteps(DesktopFixture):
         self.fields.update(mode=panel.MODES["apply"])
         self.assertIn("Дождитесь", panel.execute("status", self.fields))
 
+    def test_successful_restart_keeps_original_receipt_for_same_plan(self):
+        self.fields.update(tool=panel.TOOLS["application-restart"][0])
+        first = dict(schema="kodex.application-restart/v1", restartID="40000000-0000-4000-8000-000000000004",
+                     context="k3d-kodex", clusterUID=self.uid,
+                     target=dict(name="control-plane", uid="50000000-0000-4000-8000-000000000005"))
+        panel.wizard.write_json(self.plan, first, replace=True)
+
+        def apply():
+            return panel.execute("apply", self.fields, panel.execute("plan", self.fields))
+
+        self.assertIn("проверка шага", apply())
+        receipt = panel.execute("status", self.fields)
+        self.assertIn("подтвердил завершение", receipt)
+        previous = {path: path.read_bytes() for path in self.root.glob("application-restart-*")}
+        copy = self.root / "same-plan.json"
+        panel.wizard.write_json(copy, first)
+        self.fields.update(plan=str(copy))
+        self.assertIn("Повторный запуск не выполнялся", apply())
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(panel.execute("status", self.fields), receipt)
+        self.assertEqual({path: path.read_bytes() for path in self.root.glob("application-restart-*")}, previous)
+
+        panel.wizard.write_json(copy, dict(first, restartID="60000000-0000-4000-8000-000000000006"), replace=True)
+        self.assertIn("проверка шага", apply())
+        self.assertEqual(len(self.calls), 2)
+        self.fields.update(plan=str(self.plan))
+        self.assertEqual(panel.execute("status", self.fields), receipt)
+
     def test_application_restart_exact_no_intent_exit_two_and_lost_ack(self):
         restart_id = "40000000-0000-4000-8000-000000000004"
         deployment_uid = "50000000-0000-4000-8000-000000000005"
