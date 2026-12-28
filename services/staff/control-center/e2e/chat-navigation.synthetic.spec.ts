@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { unzipSync } from "fflate";
 import { approveTestDeliveries } from "./fixtures/mattermost-approval";
 import { grantOperations } from "./fixtures/grant-wizard";
 import { chatRoomScenario } from "./chat-room-scenarios";
@@ -5,6 +8,7 @@ import {
   expect,
   test,
   type BrowserContext,
+  type Page,
   type WebSocketRoute,
 } from "@playwright/test";
 import type {
@@ -42,6 +46,7 @@ import {
 import {
   forwardSyntheticStaticRequest,
   handleSyntheticRuntimeRequest,
+  syntheticRuntimeConfig,
 } from "./synthetic-runtime-route";
 
 const assistant: SystemAssistant = {
@@ -2052,17 +2057,11 @@ test("продолжение из чата отправляет только в�
   expect(unexpected).toEqual([]);
 });
 
-test("файл и папка открываются в чате без потери черновика и маршрута", async ({
-  context,
-  page,
-}) => {
-  const { unexpected } = await installChatNavigationFixture(
-    context,
-    "ACTIVITY",
-  );
+async function installResultFile(page: Page, folderPath?: string) {
   const artifact: Artifact = {
     ref: "art_fixture_123456",
     currentRevisionRef: "rev_fixture_123456",
+    folderPath,
     fileName: "Отчёт.txt",
     mediaType: "text/plain",
     source: "AGENT_RESULT",
@@ -2076,7 +2075,7 @@ test("файл и папка открываются в чате без поте�
     version: 1,
     revision: 1,
     lifecycleState: "ACTIVE",
-    digest: "sha256:" + "a".repeat(64),
+    digest: "sha256:" + createHash("sha256").update("Text").digest("hex"),
     createdAt: priorRun.createdAt,
     nextActions: ["DOWNLOAD"],
   };
@@ -2106,6 +2105,135 @@ test("файл и папка открываются в чате без поте�
   await page.route(`**/artifacts/${artifact.ref}`, async (route) =>
     route.fulfill({ json: artifact }),
   );
+  return { artifact, errorMessages };
+}
+
+test("ZIP из чата повторно проверяет права на файлы перед сохранением", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+  );
+  const { artifact, errorMessages } = await installResultFile(page, "Смета");
+  // В WebKit активация живёт чуть дольше обычного таймаута стенда (10 с).
+  // Отделяем проверку истечения жеста от отказа по таймауту запроса.
+  await page.route("**/config/runtime-config.json", (route) =>
+    route.fulfill({
+      json: { ...syntheticRuntimeConfig(), requestTimeoutMs: 25000 },
+    }),
+  );
+  const folder = `/projects/${alpha.project.ref}/runs/${priorRun.ref}/workspace/results/dir:Смета`;
+  let allowed = true;
+  let checks = 0;
+  let reads = 0;
+  const saved: string[] = [];
+  page.on("download", (item) => saved.push(item.suggestedFilename()));
+  await page.route(
+    `**/artifacts/${artifact.ref}/revisions/*/content?*`,
+    async (route) => {
+      reads++;
+      await route.fulfill({ body: "Text", contentType: "text/plain" });
+    },
+  );
+  await page.route("**/vfs/nodes?*", async (route) => {
+    expect(new URL(route.request().url()).searchParams.get("path")).toBe(
+      folder,
+    );
+    checks++;
+    if (!allowed)
+      return route.fulfill({
+        status: 403,
+        json: { code: "FORBIDDEN", status: 403 },
+      });
+    if (checks === 4) {
+      // Целенаправленно отвечаем уже после окончания активации от нажатия кнопки.
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            // Каждый новый вызов evaluate сам может активировать вкладку.
+            const end = performance.now() + 15000;
+            const timer = window.setInterval(() => {
+              if (!navigator.userActivation.isActive) {
+                clearInterval(timer);
+                resolve();
+              } else if (performance.now() > end) {
+                clearInterval(timer);
+                reject(new Error("Transient activation did not expire"));
+              }
+            }, 100);
+          }),
+      );
+    }
+    return route.fulfill({
+      json: {
+        total: 1,
+        nextPageToken: "",
+        items: [
+          {
+            ...artifact,
+            entityRef: artifact.ref,
+            name: artifact.fileName,
+            parentPath: folder,
+            path: folder + "/" + artifact.ref,
+            directory: false,
+            selectable: true,
+            selectionReason: "AVAILABLE",
+            kind: "RESULT",
+            resourceKind: "ARTIFACT",
+            revisionRef: artifact.currentRevisionRef,
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(`/projects/${alpha.project.ref}/runs/${priorRun.ref}?chat=1`);
+  const prepare = page.getByRole("button", {
+    name: "Скачать папку «Смета» в ZIP",
+  });
+  const modal = page.getByRole("dialog", { name: "Файл готов к скачиванию" });
+  const confirm = modal.getByRole("button", { name: "Скачать", exact: true });
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  allowed = false;
+  await confirm.click();
+  await expect.poll(() => checks).toBe(2);
+  await expect(prepare).toBeVisible();
+  expect(saved).toEqual([]);
+  allowed = true;
+  await prepare.click();
+  await expect(confirm).toBeVisible();
+  // Опрос локатора во время запроса сам продлевает активацию в Chromium.
+  const verified = page.waitForResponse("**/vfs/nodes?*");
+  await confirm.click();
+  await (await verified).finished();
+  const save = modal.getByRole("button", { name: "Сохранить сейчас" });
+  await expect(save).toBeVisible({ timeout: 20000 });
+  expect(saved).toEqual([]);
+  const next = page.waitForEvent("download");
+  await save.click();
+  const result = await next;
+  expect(saved).toEqual(["Смета.zip"]);
+  expect(checks).toBe(4);
+  expect(reads).toBe(2);
+  const bytes = await readFile(await result.path());
+  expect(new TextDecoder().decode(unzipSync(bytes)["Смета/Отчёт.txt"])).toBe(
+    "Text",
+  );
+  expect(errorMessages).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+test("файл и папка открываются в чате без потери черновика и маршрута", async ({
+  context,
+  page,
+}) => {
+  const { unexpected } = await installChatNavigationFixture(
+    context,
+    "ACTIVITY",
+  );
+  const { artifact, errorMessages } = await installResultFile(page);
   await page.route(
     `**/artifacts/${artifact.ref}/revisions/*/content?*`,
     async (route) => route.fulfill({ body: "Text", contentType: "text/plain" }),

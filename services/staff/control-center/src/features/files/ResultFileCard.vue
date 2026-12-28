@@ -17,10 +17,14 @@ import {
 import { useI18n } from "vue-i18n";
 
 import type { ResultFolder } from "./result-folder";
-import { downloadRevisionContent } from "@/shared/api/artifact-revisions";
+import {
+  downloadRevisionContent,
+  readProjectArtifact,
+  readArtifactRevision,
+} from "@/shared/api/artifact-revisions";
 import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import { ownerRequestSignal } from "@/shared/api/owner-lifetime";
-import { asProblem, type AppProblem } from "@/shared/api/problem";
+import { asProblem, AppProblem } from "@/shared/api/problem";
 import { formatFileSize } from "@/shared/lib/file-size";
 import { downloadBlob } from "@/shared/ui/download-blob";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
@@ -107,12 +111,29 @@ const prepared = shallowRef<{
   body: Blob;
   name: string;
   signal: AbortSignal;
+  verify?: (signal: AbortSignal) => Promise<void>;
 }>();
+// Если жест истёк во время сетевой проверки, сохранение требует нового
+// клика. После паузы или смены вкладки проверяем доступ заново.
+const verifiedUntil = ref(0);
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+function forgetCheck(): void {
+  clearTimeout(saveTimer);
+  verifiedUntil.value = 0;
+  if (typeof document !== "undefined")
+    document.removeEventListener("visibilitychange", forgetCheck);
+}
 function clearPrepared(): void {
+  forgetCheck();
   prepared.value?.signal.removeEventListener("abort", clearPrepared);
   prepared.value = undefined;
 }
-function offerDownload(body: Blob, name: string, signal: AbortSignal): void {
+function offerDownload(
+  body: Blob,
+  name: string,
+  signal: AbortSignal,
+  verify?: (signal: AbortSignal) => Promise<void>,
+): void {
   signal.throwIfAborted();
   // Архив собираем асинхронно после обхода вложенных каталогов. Даже
   // при isActive браузер может не принять отложенное скачивание ZIP.
@@ -125,14 +146,70 @@ function offerDownload(body: Blob, name: string, signal: AbortSignal): void {
     downloadBlob(body, name);
     return;
   }
-  prepared.value = { body, name, signal };
+  prepared.value = { body, name, signal, verify };
   signal.addEventListener("abort", clearPrepared, { once: true });
 }
-function savePrepared(): void {
+async function savePrepared(): Promise<void> {
   const file = prepared.value;
-  clearPrepared();
-  if (file && !file.signal.aborted && downloadAllowed.value)
+  if (!file || downloading.value) return;
+  if (file.signal.aborted || !downloadAllowed.value) return clearPrepared();
+  if (verifiedUntil.value > performance.now()) {
+    clearPrepared();
     downloadBlob(file.body, file.name);
+    return;
+  }
+  forgetCheck();
+  const request = new AbortController();
+  const signal = AbortSignal.any([request.signal, file.signal]);
+  downloadRequest = request;
+  downloading.value = true;
+  try {
+    if (file.verify) await file.verify(signal);
+    else {
+      const artifact = props.artifact;
+      const [current, revision] = await Promise.all([
+        readProjectArtifact(artifact.projectRef, artifact.ref, signal),
+        readArtifactRevision(artifact.ref, artifact.currentRevisionRef, signal),
+      ]);
+      if (
+        !canDownloadArtifact({ ...current, scanState: revision.scanState }) ||
+        revision.digest !== artifact.digest ||
+        revision.sizeBytes !== file.body.size ||
+        revision.fileName !== file.name
+      )
+        throw new Error("Download changed");
+    }
+    if (signal.aborted || prepared.value !== file) return;
+    if (!canDownloadArtifact(props.artifact)) return clearPrepared();
+    if ("userActivation" in navigator && !navigator.userActivation.isActive) {
+      if (typeof document !== "undefined") {
+        if (document.hidden) return;
+        document.addEventListener("visibilitychange", forgetCheck);
+      }
+      verifiedUntil.value = performance.now() + 5000;
+      saveTimer = setTimeout(forgetCheck, 5000);
+      return;
+    }
+    clearPrepared();
+    downloadBlob(file.body, file.name);
+  } catch (error) {
+    if (signal.aborted) return;
+    resetCard();
+    problem.value =
+      error instanceof AppProblem
+        ? error
+        : new AppProblem({
+            status: 409,
+            kind: "conflict",
+            code: "CONFLICT",
+            retryable: false,
+          });
+  } finally {
+    if (downloadRequest === request) {
+      downloadRequest = undefined;
+      downloading.value = false;
+    }
+  }
 }
 function cancelDownload(): void {
   clearPrepared();
@@ -217,7 +294,7 @@ async function download(): Promise<void> {
       const { resultArchive } = await import("./result-archive");
       signal.throwIfAborted();
       const archive = await resultArchive(folder, signal);
-      offerDownload(archive, folder.name + ".zip", signal);
+      offerDownload(archive.body, folder.name + ".zip", signal, archive.verify);
       return;
     }
     const data = await downloadRevisionContent(
@@ -403,23 +480,30 @@ onBeforeUnmount(resetCard);
     <ModalDialog
       size="sm"
       :title="$t('files.resultCard.readyDownload')"
-      @close="clearPrepared"
+      @close="cancelDownload"
     >
       <p class="result-file__prepared">
         {{ prepared.name }} · {{ size(prepared.body.size) }}
       </p>
       <template #actions>
-        <button type="button" class="button" @click="clearPrepared">
+        <button type="button" class="button" @click="cancelDownload">
           {{ $t("common.cancel") }}
         </button>
         <button
           type="button"
           class="button button--primary"
           data-dialog-initial-focus
+          :disabled="downloading"
           @click="savePrepared"
         >
           <Download :size="17" aria-hidden="true" />
-          {{ labels.download }}
+          {{
+            downloading
+              ? labels.loading
+              : verifiedUntil
+                ? $t("files.resultCard.saveNow")
+                : labels.download
+          }}
         </button>
       </template>
     </ModalDialog>
