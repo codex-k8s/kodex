@@ -23,7 +23,9 @@ export function useKubernetesFileInputs(
   context: ComputedRef<KubernetesFileContext>,
   port: Pick<
     typeof api,
-    "listKubernetesFileInputs" | "listKubernetesFileCleanup"
+    | "listKubernetesFileInputs"
+    | "listKubernetesFileCleanup"
+    | "readKubernetesFileInput"
   > = api,
 ) {
   const items = shallowRef<KubernetesFileInputView[]>([]),
@@ -49,8 +51,13 @@ export function useKubernetesFileInputs(
   function isCurrent(id: number, signal: AbortSignal) {
     return !disposed && !signal.aborted && generation === id;
   }
-  async function refresh() {
-    if (inactive.value) return;
+  async function refresh(sourceRef?: string) {
+    if (
+      inactive.value ||
+      (sourceRef !== undefined &&
+        !items.value.some((item) => item.sourceRef === sourceRef))
+    )
+      return;
     cancel();
     const id = generation,
       invocationRef = context.value.invocationRef;
@@ -59,7 +66,19 @@ export function useKubernetesFileInputs(
     busy.value = true;
     problem.value = undefined;
     try {
-      const result = await port.listKubernetesFileInputs(invocationRef, signal);
+      const selected =
+        sourceRef === undefined
+          ? undefined
+          : await port.readKubernetesFileInput(
+              invocationRef,
+              sourceRef,
+              signal,
+            );
+      const result = selected
+        ? items.value.map((item) =>
+            item.sourceRef === sourceRef ? selected : item,
+          )
+        : await port.listKubernetesFileInputs(invocationRef, signal);
       if (isCurrent(id, signal)) {
         items.value = result;
         cleanupItems.value = result.flatMap((item) =>

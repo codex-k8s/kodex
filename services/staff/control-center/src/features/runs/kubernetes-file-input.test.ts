@@ -23,6 +23,7 @@ function harness() {
       .fn()
       .mockRejectedValue(new Error("Unavailable")),
     listKubernetesFileInputs: vi.fn().mockResolvedValue([value]),
+    readKubernetesFileInput: vi.fn().mockResolvedValue(value),
   };
   scope = effectScope();
   const model = scope.run(() =>
@@ -117,4 +118,27 @@ it("source denial can discover only cleanup metadata and never restores artifact
   expect(h.model.items.value).toEqual([]);
   expect(h.model.cleanupItems.value).toEqual([minimal]);
   expect(h.model.problem.value).toBeUndefined();
+});
+
+it("проверяет конкретный источник и удаляет данные при отказе", async () => {
+  const h = harness();
+  await vi.waitFor(() => expect(h.model.items.value).toEqual([h.value]));
+  await h.model.refresh("kfs_foreign00");
+  expect(h.port.readKubernetesFileInput).not.toHaveBeenCalled();
+  await h.model.refresh(h.value.sourceRef);
+  expect(h.port.readKubernetesFileInput).toHaveBeenCalledWith(
+    h.value.invocationRef,
+    h.value.sourceRef,
+    expect.any(AbortSignal),
+  );
+  expect(h.model.items.value).toEqual([h.value]);
+  expect(h.port.listKubernetesFileInputs).toHaveBeenCalledTimes(1);
+  if (process.env.KODEX_TEST_FILE_PAIR === "1")
+    console.log("FILE_SOURCE", JSON.stringify(h.model.items.value[0]));
+  h.port.readKubernetesFileInput.mockRejectedValueOnce(
+    new Error("Unavailable"),
+  );
+  await h.model.refresh(h.value.sourceRef);
+  expect(h.model.items.value).toEqual([]);
+  expect(h.model.cleanupItems.value).toEqual([]);
 });

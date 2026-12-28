@@ -15,7 +15,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parseKubernetesFileArguments } from "./managed-kubernetes-file.mjs";
 import { readOwnerRuntimeCA } from "./owner-runtime-https.mjs";
-import { fileInputFixture } from "../../services/staff/control-center/src/shared/lib/kubernetes-file-input.test-support.ts";
+import {
+  cleanupFixture,
+  fileInputFixture,
+} from "../../services/staff/control-center/src/shared/lib/kubernetes-file-input.test-support.ts";
 
 const run = promisify(execFile),
   command = new URL("./managed-kubernetes-file.mjs", import.meta.url).pathname;
@@ -87,26 +90,9 @@ test(
       paths = [];
     let mode = "normal",
       cleanupPosts = 0;
-    const cleanupView = {
-        sourceRef: view.sourceRef,
-        invocationRef: view.invocationRef,
-        cleanup: {
-          version: 4,
-          repairGeneration: 1,
-          outstandingCount: 1,
-          outstandingBytes: 2048,
-          exhaustedCount: 0,
-          eligibleExhaustedCount: 0,
-        },
-      },
-      cleanupReceipt = {
-        sourceRef: view.sourceRef,
-        version: 4,
-        repairGeneration: 1,
-        repairedCount: 1,
-        remainingExhaustedCount: 0,
-        acceptedAt: new Date().toISOString(),
-      };
+    const accepted = cleanupFixture(true),
+      { cleanup, sourceRef, invocationRef } = cleanupFixture().cleanupView,
+      cleanupView = { cleanup, sourceRef, invocationRef };
     const server = createServer(
       {
         key: readFileSync(join(dir, "key.pem")),
@@ -181,17 +167,21 @@ test(
         ) {
           const query = new URL(req.url, "https://localhost").searchParams;
           const publishedView =
-            mode === "repair-capable"
-              ? { ...cleanupView, repairAvailable: true }
-              : cleanupView;
+            cleanupPosts || mode === "ineligible"
+              ? accepted.cleanupView
+              : mode === "repair-capable"
+                ? cleanupFixture().cleanupView
+                : cleanupView;
           res.end(
             JSON.stringify(
               req.url.includes("/kfs_synthetic")
                 ? {
                     projection: "CLEANUP_ONLY",
                     cleanupView: publishedView,
-                    ...(query.has("cleanupIdempotencyKey")
-                      ? { cleanupReceipt }
+                    ...(cleanupPosts &&
+                    query.get("cleanupIdempotencyKey") ===
+                      "original-cleanup-key"
+                      ? { cleanupReceipt: accepted.cleanupReceipt }
                       : {}),
                   }
                 : { projection: "CLEANUP_ONLY", items: [publishedView] },
@@ -256,7 +246,8 @@ test(
       "--source-ref",
       view.sourceRef,
     ];
-    assert.deepEqual(JSON.parse((await child(get)).stdout), view);
+    const selected = JSON.parse((await child(get)).stdout);
+    assert.deepEqual(selected, view);
     for (mode of ["forbidden", "malformed"]) {
       const before = paths.length;
       await assert.rejects(
@@ -301,13 +292,18 @@ test(
       (error) => error.code === 2 && error.stdout === "",
     );
     assert.equal(cleanupPosts, 0);
+    mode = "ineligible";
+    const stale = [...repairArgs];
+    stale[stale.indexOf("--version") + 1] = "4";
+    await assert.rejects(child(stale), (error) => error.code === 2);
+    assert.equal(cleanupPosts, 0);
     mode = "repair-capable";
+    await assert.rejects(child(stale), (error) => error.code === 2);
+    assert.equal(cleanupPosts, 0);
+    const progress = await child(["cleanup-get", ...get.slice(1)]);
+    assert.deepEqual(JSON.parse(progress.stdout), cleanupFixture());
     const repaired = await child(repairArgs);
-    assert.deepEqual(JSON.parse(repaired.stdout), {
-      projection: "CLEANUP_ONLY",
-      cleanupView: { ...cleanupView, repairAvailable: true },
-      cleanupReceipt,
-    });
+    assert.deepEqual(JSON.parse(repaired.stdout), accepted);
     assert.equal(cleanupPosts, 1);
     assert.equal(
       paths.filter(([, path]) =>
@@ -317,5 +313,9 @@ test(
     );
     assert.equal(paths.filter(([method]) => method === "POST").length, 2);
     assert.ok(!repaired.stdout.includes("artifact"));
+    if (process.env.KODEX_TEST_FILE_PAIR === "1") {
+      console.log("FILE_SOURCE", JSON.stringify(selected));
+      console.log("FILE_CLEANUP", repaired.stdout.trim());
+    }
   },
 );

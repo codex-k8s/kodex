@@ -7,6 +7,7 @@ import {
 } from "vue";
 import * as api from "@/shared/api/kubernetes-file-input";
 import type { KubernetesFileCleanupReadback } from "@/shared/api/generated/openapi/types.gen";
+import { canRepairFileCleanup } from "@/shared/lib/kubernetes-file-input";
 import { idempotencyKey } from "@/shared/api/mutation";
 import { ownerInvalidationSignal } from "@/shared/api/owner-lifetime";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
@@ -34,8 +35,8 @@ export function useKubernetesFileCleanup(
       !inactive.value &&
       !busy.value &&
       !uncertain.value &&
-      current.value?.cleanupView.repairAvailable === true &&
-      current.value.cleanupView.cleanup.eligibleExhaustedCount === 1,
+      !!current.value &&
+      canRepairFileCleanup(current.value.cleanupView),
   );
   function cancel() {
     generation++;
@@ -77,7 +78,10 @@ export function useKubernetesFileCleanup(
       );
       if (active(id)) {
         current.value = result;
-        if (pendingKey) uncertain.value = !result.cleanupReceipt;
+        if (pendingKey) {
+          uncertain.value = !result.cleanupReceipt;
+          if (!uncertain.value) pendingKey = "";
+        }
       }
     } catch (error) {
       if (active(id)) {
@@ -88,7 +92,12 @@ export function useKubernetesFileCleanup(
       if (active(id)) busy.value = false;
     }
   }
-  async function repair() {
+  async function repair(
+    confirm: (
+      view: KubernetesFileCleanupReadback["cleanupView"],
+      signal: AbortSignal,
+    ) => Promise<boolean>,
+  ) {
     if (!canRepair.value || !current.value) return;
     cancel();
     const id = generation,
@@ -96,8 +105,15 @@ export function useKubernetesFileCleanup(
       view = current.value.cleanupView;
     controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, owner]);
-    pendingKey = idempotencyKey();
     busy.value = true;
+    let confirmed = false;
+    try {
+      confirmed = await confirm(view, signal);
+    } finally {
+      if (!confirmed && active(id)) busy.value = false;
+    }
+    if (!confirmed || !active(id)) return;
+    pendingKey = idempotencyKey();
     problem.value = undefined;
     try {
       const result = await port.repairKubernetesFileCleanup(
@@ -157,7 +173,7 @@ export function useKubernetesFileCleanup(
       pendingKey = "";
       void refresh();
     },
-    { immediate: true },
+    { immediate: true, flush: "sync" },
   );
   return {
     current,

@@ -13,6 +13,7 @@
       import { loadRuntimeConfig } from "../../src/shared/config/runtime";
       import { configureApiClient } from "../../src/shared/api/client";
       import RunActivityDrawer from "../../src/features/runs/RunActivityDrawer.vue";
+      import ConfirmDialogHost from "../../src/shared/ui/ConfirmDialogHost.vue";
       import ModalDialog from "../../src/shared/ui/ModalDialog.vue";
       import KubernetesToolPanel from "../../src/features/runs/KubernetesToolPanel.vue";
       import KubernetesCaptureHistoryPanel from "../../src/features/runs/KubernetesCaptureHistoryPanel.vue";
@@ -59,6 +60,7 @@
                 },
               )
             : h("main", { class: "stack" }, [
+                h(ConfirmDialogHost),
                 h(KubernetesToolPanel, { ...scope, showCaptures: false }),
                 h(KubernetesCaptureHistoryPanel, scope),
                 h(KubernetesStreamInputPanel, scope),
