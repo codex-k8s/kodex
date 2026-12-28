@@ -46,6 +46,23 @@ COMMANDS = {
 }
 INVALID = 'POLICY_PLAN_CHANGED'
 UNKNOWN = 'POLICY_OUTCOME_UNKNOWN'
+ROLLOUT = 'WORK_CHAT_PROJECTION_ROLLOUT_INCOMPLETE'
+HELP = {
+    ROLLOUT: ('Control Plane не подтвердил готовность Pod после смены политики. Проверьте реплики Deployment '
+              'control-plane, состояние Pod и события вытеснения. В «Политика RPC» сверьте результат шага '
+              '«Сменить политику Control Plane». До проверки не возвращайте трафик.'),
+}
+
+
+def restore_failure(raw):
+    """В окно попадает только известный код из терминальной строки контролируемого исполнителя."""
+    try:
+        record = json.loads(raw.rstrip().splitlines()[-1], object_pairs_hook=wizard.unique_fields)
+        if record == {'status': 'FAIL_OR_UNKNOWN', 'code': ROLLOUT}:
+            return ROLLOUT
+    except (ValueError, TypeError, IndexError, UnicodeError, RecursionError, wizard.Rejected):
+        pass
+    return UNKNOWN
 
 
 @dataclass(frozen=True)
@@ -282,13 +299,14 @@ class Transition:
             try:
                 while time.monotonic() < deadline:
                     try:
-                        output, _ = process.communicate(timeout=0.5)
+                        output, diagnostic = process.communicate(timeout=0.5)
                     except subprocess.TimeoutExpired as e:
                         if not started and waiting(e.stderr, intent):
                             started = True
                             self.fresh_status(name)
                         continue
-                    wizard.require(process.returncode == 0, UNKNOWN)
+                    if process.returncode:
+                        raise wizard.Rejected(restore_failure(diagnostic or b""))
                     return output
                 raise wizard.Rejected(UNKNOWN)
             finally:

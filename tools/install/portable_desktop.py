@@ -881,7 +881,7 @@ def main():
                 result.put((True, value))
             except (wizard.Rejected, wizard.storage_probe.ProbeError) as error:
                 code = str(error)
-                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or releases.HELP.get(code) or {
+                result.put((False, wizard.failure_help(code) or targets.HELP.get(code) or releases.HELP.get(code) or policy.HELP.get(code) or {
                     "POLICY_PLAN_CHANGED": "Проверьте версию исходников, установку и каталог сохранённого плана.",
                     "POLICY_OUTCOME_UNKNOWN": "Шаг не подтверждён. Сверьте журнал и состояние перед продолжением.",
                     "REHEARSAL_CATALOG_INVALID": "Схема или контрольные данные расходятся с эталоном. Не применяйте миграцию.",

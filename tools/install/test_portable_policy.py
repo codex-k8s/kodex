@@ -22,6 +22,25 @@ class TransitionTest(unittest.TestCase):
         self.target = dict(clusterUID='cluster', resources=[])
         wizard.write_json(self.tx.path('target'), self.target)
 
+    def test_restore_failure_only_projects_known_terminal_diagnostic(self):
+        diagnostic = json.dumps(dict(status='FAIL_OR_UNKNOWN', code=policy.ROLLOUT)).encode()
+        with patch.object(policy, 'invoke'), patch.object(wizard, 'read_json', return_value={'intentID': 'fixture'}), \
+                patch.object(subprocess, 'Popen') as launch:
+            process = launch.return_value.__enter__.return_value
+            process.returncode = 1
+            for raw, expected in ((b'private-sentinel\n' + diagnostic, policy.ROLLOUT),
+                                  (diagnostic + b'\nprivate-sentinel', policy.UNKNOWN),
+                                  (diagnostic.replace(b'}', b',"detail":"private-sentinel"}'), policy.UNKNOWN),
+                                  (diagnostic.replace(b'}', b',"code":"other"}'), policy.UNKNOWN),
+                                  (b'private-sentinel', policy.UNKNOWN), (b'', policy.UNKNOWN)):
+                process.communicate.return_value = (b'', raw)
+                with self.assertRaises(wizard.Rejected) as rejected:
+                    self.tx.restore('plan', None)
+                self.assertEqual(str(rejected.exception), expected)
+                self.assertNotIn('private-sentinel', policy.HELP.get(expected, ''))
+        self.assertIn('вытеснения', policy.HELP[policy.ROLLOUT])
+        self.assertIn('Сменить политику Control Plane', policy.HELP[policy.ROLLOUT])
+
     def test_exact_target_and_issuer(self):
         for step in policy.STEPS:
             args = self.tx.command(step, 'plan', fresh='status-1')
