@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/install"))
-from deployment_profile import exact_hosts, Rejected
+from deployment_profile import validate_cidrs
 
 
 def require(value):
@@ -33,11 +33,11 @@ def unique_object(pairs):
 def validate_values(value):
     exposure = value["exposure"]
     if value["registry"].get("nodeCIDRs"):
-        exact_hosts(value["registry"]["nodeCIDRs"])
+        validate_cidrs(value["registry"]["nodeCIDRs"])
     if value["storage"]["trustedProxyCIDRs"]:
-        exact_hosts(value["storage"]["trustedProxyCIDRs"])
+        validate_cidrs(value["storage"]["trustedProxyCIDRs"])
     if exposure["trustedProxyCIDRs"]:
-        exact_hosts(exposure["trustedProxyCIDRs"])
+        validate_cidrs(exposure["trustedProxyCIDRs"])
     for field in ("sharedHost", "s3Host", "storageHost", "registryHost"):
         host = exposure[field]
         if not host:
@@ -99,5 +99,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, TypeError, KeyError, Rejected, subprocess.SubprocessError):
+    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         raise SystemExit("Portable services plan rejected") from None
