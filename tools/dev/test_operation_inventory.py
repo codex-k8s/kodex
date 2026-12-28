@@ -6,11 +6,45 @@ from unittest.mock import patch
 
 from operation_inventory import (
     AUTHORITY, BACKUP, CONTROL, MAIL, MODE_PROFILES, PORTABLE, PROFILES, REPORT, RESTORE_OPERATOR, ROOT, UPDATE,
-    group_modes, inventory, profile, report, scan, surface,
+    INTERNAL, PREFLIGHT, RESULT, UNPAIRED, comparison_index, group_modes, inventory, profile, report, scan, surface,
 )
 
 
 class InventoryTest(unittest.TestCase):
+    def test_comparison_index_distinguishes_static_steps_from_real_gui_pairs(self):
+        index = comparison_index()
+        self.assertEqual(set(index), set(PROFILES))
+        self.assertEqual(index["состав установки"][0], PREFLIGHT)
+        self.assertEqual(index["материалы"][0], PREFLIGHT)
+        self.assertEqual(index["архив сессии"][0], INTERNAL)
+        self.assertEqual(index["ключ SSH"][0], RESULT)
+        tested = set()
+        for level, scope, cases in index.values():
+            self.assertIn(level, (UNPAIRED, INTERNAL, RESULT, PREFLIGHT))
+            self.assertEqual(bool(scope and cases), level in (RESULT, PREFLIGHT))
+            for case in cases:
+                module, suite, method = case.split(".")
+                self.assertRegex(method, r"^test_[a-z0-9_]+$")
+                source = ROOT / "tools/install" / (module + ".py")
+                self.assertIn("class " + suite + "(", source.read_text())
+                tested.add(source)
+        self.assertEqual(tested, set((ROOT / "tools/install").glob("test_portable_*_equivalence.py")))
+
+    def test_dynamic_index_requires_every_case_and_propagates_shared_failure(self):
+        from test_operation_equivalence import outcomes
+        index = comparison_index()
+        cases = set(index["состав установки"][2])
+        shared = set(index["материалы"][2])
+        self.assertTrue(shared < cases)
+        rows = outcomes(index, cases - shared, set())
+        self.assertEqual(rows["состав установки"]["state"], "NOT RUN")
+        self.assertEqual(rows["материалы"]["state"], "NOT RUN")
+        self.assertEqual(rows["вход и сертификаты"]["state"], "PASS")
+        self.assertEqual(rows["архив сессии"]["state"], "N/A")
+        rows = outcomes(index, cases - shared, shared)
+        self.assertEqual(rows["состав установки"]["state"], "FAIL")
+        self.assertEqual(rows["материалы"]["state"], "FAIL")
+
     def test_python_modes(self):
         modes, flags = surface("driver.py", """
 for mode in ('plan', 'approve'):
@@ -244,7 +278,7 @@ class RepositoryInventoryTest(unittest.TestCase):
             if not link.startswith(("https://", "#")):
                 self.assertTrue((REPORT.parent / link).is_file(), link)
         profiles, entries = document.split("## Точки входа и обёртки")
-        for table, separators in ((profiles, 8), (entries, 6)):
+        for table, separators in ((profiles, 9), (entries, 6)):
             for row in table.splitlines():
                 if row.startswith("|"):
                     self.assertEqual(len(re.findall(r"(?<!\\)\|", row)), separators, row[:140])

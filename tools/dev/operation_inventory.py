@@ -349,9 +349,11 @@ PROFILES.update({
     "проверки установки": internal("Проверить носители и готовность компонентов на целевом кластере",
         "Чтение ресурсов цели, для пробы создание и удаление временного тома", "Проверка установки и проба тома в portable_wizard, сверка служб в deploy-platform.sh",
         "test_portable_storage_probe.py, test_assistant_readback.py"),
-    "материалы": internal("Подготовить приватные материалы и проекции учётных данных сервисов",
-        "Приватный каталог оператора, права на целевые Secret для применения", "install.sh secrets → generate-material.sh, materialize-secrets.sh и помощники",
-        "test_materialize_secrets_context.py"),
+    "материалы": ("Подготовить приватные материалы и проекции учётных данных сервисов",
+        "Приватный каталог оператора, права на целевые Secret для применения",
+        "Мастер → Установка → Установка по компонентам → Закрытые данные",
+        "install.sh secrets → generate-material.sh, materialize-secrets.sh и помощники",
+        "Настольный. Внутренние шаги выполняет установщик", "test_portable_components.py, test_materialize_secrets_context.py"),
     "доступ NATS": internal("Создать и сверить пользователей и материалы подключения NATS",
         "Оператор файлов брокера и его учётных записей", "Подготовка служебных подключений → materialize-nats-runtime-users.sh и reconcile-nats-runtime-users.sh",
         "test-install-contract"),
@@ -1695,12 +1697,91 @@ def inventory():
         raise ValueError(f"Missing registered entry points: {sorted(absent)}")
 
 
+# В индекс включаются только пары с открытием окна мастера и отдельным вызовом CLI.
+# Идентификаторы привязаны к методам unittest. Проверки отдельных обработчиков не учитываются.
+RESULT = "Результат"
+PREFLIGHT = "До записи"
+UNPAIRED = "Нет пары"
+INTERNAL = "Служебный"
+COMPONENTS = "test_portable_components_equivalence.ComponentEquivalence."
+DRILL = "test_portable_drill_equivalence.DrillEquivalence."
+KEYS = "test_portable_keys_equivalence.KeyEquivalence."
+MATERIAL = "test_portable_material_equivalence.MaterialEquivalence."
+DELIVERY = "test_portable_delivery_equivalence.DeliveryEquivalence."
+DIAGNOSTICS = "test_portable_diagnostics_equivalence.DesktopEquivalence."
+PAIRS = {
+    "мастер": (RESULT, "Расчёт плана без kubeconfig", (DELIVERY + "test_plan_external",)),
+    "вход поставки": (RESULT, "Передача плана установки из мастера и текстового установщика",
+                       (DELIVERY + "test_plan_external",)),
+    "применение": (RESULT, "Только plan с внешними OIDC и TLS", (DELIVERY + "test_plan_external",)),
+    "получение выпуска": (RESULT, "Получение и повторная сверка локального подписанного комплекта",
+                           (DELIVERY + "test_acquire_and_stage",)),
+    "подготовка обновления": (RESULT, "Проверка квитанции подготовки и сравнение файлов версий",
+                               (DELIVERY + "test_acquire_and_stage",)),
+    "отпечаток целей": (RESULT, "Отпечаток, сверка допуска и отказ для служебной БД",
+                        (DELIVERY + "test_target_fingerprint",)),
+    "файл Kubernetes": (RESULT, "Побайтовый экспорт одного контекста и метаданные", (MATERIAL + "test_export",)),
+    "загрузка Kubernetes": (RESULT, "TLS на loopback, отмена, передача, перенаправление и запрет повтора",
+                            (MATERIAL + "test_identity", MATERIAL + "test_identity_redirect")),
+    "данные Secret": (RESULT, "TLS на loopback для create, отмена, потеря ответа, запрет повтора, сверка",
+                       (MATERIAL + "test_secret", MATERIAL + "test_secret_lost_response", MATERIAL + "test_secret_observe")),
+    "параметры стенда": (RESULT, "Расчёты и доказательство отсутствия процессов",
+                          (DIAGNOSTICS + "test_capacity", DIAGNOSTICS + "test_absence_proof")),
+    "ремонт метаданных": (RESULT, "План и удаление вытесненного Pod на макете",
+                          (DIAGNOSTICS + "test_restart_after_failed_and_unacknowledged_delete",)),
+    "ключ SSH": (RESULT, "Создание и сверка файлов", (KEYS + "test_owner_signing_files",)),
+    "возврат ключей": (RESULT, "Сохранение, экспорт и восстановление на макете",
+                        (KEYS + "test_check_backup_after_loss_of_projection",
+                         KEYS + "test_preserve_export_restore_and_unacknowledged_rotation")),
+    "смена ключей": (RESULT, "Ротация и потеря ответа на макете",
+                      (KEYS + "test_preserve_export_restore_and_unacknowledged_rotation",)),
+    "подготовка пробы": (RESULT, "Побайтовая сверка пяти документов без применения",
+                         tuple(DRILL + "test_" + name for name in ("pull", "backup", "restore", "readback", "approval"))),
+    "учётная запись S3": (RESULT, "Файл плана переключения по снимку без применения", (DRILL + "test_s3",)),
+}
+for group, modes in MODE_PROFILES["tools/install/portable_components.py"].items():
+    if group not in ("состав установки", "подготовка хоста", "сброс хоста"):
+        PAIRS[group] = PREFLIGHT, ", ".join(modes), tuple(COMPONENTS + "test_" + mode.replace("-", "_") for mode in modes)
+PAIRS["состав установки"] = PREFLIGHT, "Все варианты для существующего Kubernetes по отдельности", tuple(
+    case for level, _, cases in PAIRS.values() if level == PREFLIGHT for case in cases)
+
+
+def comparison_index():
+    if set(PAIRS) - PROFILES.keys():
+        raise ValueError("Unknown comparison profile")
+    index = {}
+    for key, fields in sorted(PROFILES.items()):
+        if key in PAIRS:
+            level, scope, cases = PAIRS[key]
+            if level not in (RESULT, PREFLIGHT) or not cases or len(set(cases)) != len(cases) or not scope:
+                raise ValueError(f"Invalid comparison: {key}")
+            index[key] = level, scope, cases
+        elif fields[2] in ("Шаг сценария", "Разработка и CI") or key == "архив сессии":
+            index[key] = INTERNAL, "", ()
+        else:
+            index[key] = UNPAIRED, "", ()
+    return index
+
+
+def comparison_column(level, scope, cases):
+    if not cases:
+        return level
+    links = []
+    for case in cases:
+        module, _, method = case.split(".")
+        links.append(f"[`{method}`](../../tools/install/{module}.py)")
+    return f"**{level}** · {scope} · " + ", ".join(links)
+
+
 def report():
+    index = comparison_index()
+    totals = {level: sum(item[0] == level for item in index.values())
+              for level in (RESULT, PREFLIGHT, UNPAIRED, INTERNAL)}
     rows = list(inventory())
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.31.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.32.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1880,12 +1961,31 @@ def report():
         "",
         "Сверка с CLI на искусственном подписанном выпуске без сети из корня репозитория выполняется командой "
         "`timeout 180s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'`.",
+        "", "## Индекс парных проверок GUI и CLI", "",
+        f"Из {len(index)} профилей для {totals[RESULT]} можно сравнить результат указанного действия, "
+        f"для {totals[PREFLIGHT]} — только шаги до записи. Число самостоятельных профилей без парного теста — {totals[UNPAIRED]}. "
+        f"Служебные профили ({totals[INTERNAL]}) относятся к внутренним этапам, фоновым вызовам, разработке и CI.",
+        "",
+        "Это статический указатель на тесты. Последняя колонка задаёт границы сравнения. Проверка одного шага "
+        "не подтверждает весь профиль. Один запуск может проверять несколько профилей. Для компонентов сравниваются "
+        "приём и отклонение параметров, отмена, отказ на проверке готовности Kubernetes, журнал и защита повтора. "
+        "Тесты не устанавливают компоненты и не обращаются к GitHub или рабочему кластеру.",
+        "",
+        "Нужны Linux с пользовательскими пространствами имён, Python с Tk и PyYAML, Xvfb, xauth, Bubblewrap, "
+        "Bash, jq, yq, kubectl, Node.js, OpenSSL, Go и заполненный локальный кеш зависимостей. "
+        "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub. "
+        "Из корня репозитория выполните "
+        "`timeout 420s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
+        "Мастер открывается в Tk, консольная программа запускается отдельно. Проверки используют временные файлы "
+        "и имитацию внешних исполнителей. JSON выводит результат по каждому профилю на текущей ревизии. "
+        "`PASS` требует успешного выполнения всех перечисленных тестов, `FAIL` означает сбой, "
+        "`NOT RUN` — отсутствие прогона или пропуск, `N/A` — служебный профиль без отдельного сравнения.",
         "", "## Профили операций", "",
-        "| Профиль | Назначение | Права | Экран и действие | API или исполнитель | Покрытие | Проверка |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Профиль | Назначение | Права | Экран и действие | API или исполнитель | Покрытие | Проверка | Сравнение GUI и CLI |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for key, fields in sorted(PROFILES.items()):
-        lines.append("| " + " | ".join((key, *fields)) + " |")
+        lines.append("| " + " | ".join((key, *fields, comparison_column(*index[key]))) + " |")
     lines.extend(["", "## Точки входа и обёртки", "",
         "Сканирование читает отслеживаемые и новые неигнорируемые файлы без исполнения. Включены Go, shell, Python, "
         "JavaScript, TypeScript, Makefile, сценарии package.json и вызываемые модули установщика. "
