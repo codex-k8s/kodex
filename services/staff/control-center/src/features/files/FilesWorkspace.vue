@@ -22,6 +22,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  onServerPrefetch,
   ref,
   shallowRef,
   useId,
@@ -284,15 +285,29 @@ const {
   error: loadError,
   hasMore,
   initialLoading,
-  items,
+  items: catalogItems,
   loadMore,
   loadingMore,
   query,
-  total,
+  total: catalogTotal,
   refresh: resetCollection,
   refreshPreservingItems: refresh,
   applySnapshot,
 } = collection;
+
+// Старая запись могла сохраниться с момента, когда доступ ещё был у пользователя.
+// До чтения прямой ссылки скрываем и карточку, и совпадающую строку списка.
+const unverified = ref(new Set<string>());
+const items = computed(() =>
+  unverified.value.size
+    ? catalogItems.value.filter((item) => !unverified.value.has(item.id))
+    : catalogItems.value,
+);
+const total = computed(() =>
+  items.value.length === catalogItems.value.length
+    ? catalogTotal.value
+    : undefined,
+);
 
 function artifactListItem(artifact: Artifact): ArtifactListItem {
   return {
@@ -419,6 +434,7 @@ function persistList() {
 }
 
 const selectedArtifact = computed(() => {
+  if (unverified.value.has(selectedRef.value)) return undefined;
   const artifact =
     platform.artifacts[selectedRef.value] ??
     loadedArtifacts.value.find((item) => item.ref === selectedRef.value);
@@ -427,14 +443,19 @@ const selectedArtifact = computed(() => {
     ? artifact
     : undefined;
 });
+let exactRead: Promise<void> | undefined;
+onServerPrefetch(async () => {
+  await exactRead;
+});
 watch(
   () => props.initialArtifactRef,
   (value, _previous, onCleanup) => {
     selectedRef.value = value ?? "";
     if (!value) return;
+    unverified.value.add(value);
     const controller = new AbortController();
     onCleanup(() => controller.abort());
-    void (async () => {
+    exactRead = (async () => {
       try {
         const artifact = await platform.readArtifact(
           value,
@@ -448,6 +469,7 @@ watch(
           artifact.lifecycleState !== (trashMode.value ? "DELETED" : "ACTIVE")
         )
           throw new Error("Artifact deep-link eligibility mismatch");
+        unverified.value.delete(value);
         if (props.folder) {
           const path = projectDirectory(props.projectRef, artifact.folderPath)
             ? artifact.folderPath
@@ -456,12 +478,13 @@ watch(
         }
       } catch (error) {
         if (controller.signal.aborted || selectedRef.value !== value) return;
+        if (previewArtifact.value?.ref === value) closePreview();
         selectedRef.value = "";
         operationProblem.value = asProblem(error);
       }
     })();
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 // Переход из структуры проекта должен приводить к карточке даже за длинным
 // списком. Обновления из realtime не перехватывают фокус повторно.
@@ -1306,7 +1329,7 @@ watch(
       artifactContentKey(file),
       artifactContentKey(platform.artifacts[file.ref]),
       artifactContentKey(
-        loadedArtifacts.value.find((item) => item.ref === file.ref),
+        catalogItems.value.find((item) => item.id === file.ref)?.artifact,
       ),
     ]);
   },
@@ -1367,7 +1390,8 @@ async function openPreview(artifact: Artifact): Promise<void> {
   } catch (error) {
     if (request.signal.aborted) return;
     operationProblem.value = asProblem(error);
-    previewUnavailable.value = true;
+    if ([401, 403, 404].includes(operationProblem.value.status)) closePreview();
+    else previewUnavailable.value = true;
   } finally {
     if (previewRequest === request) contentBusy.value = false;
   }

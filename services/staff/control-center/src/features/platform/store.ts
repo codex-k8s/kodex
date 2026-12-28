@@ -1276,6 +1276,34 @@ export const usePlatformStore = defineStore("platform", () => {
       : uploadOrganizationArtifactFile(file, signal);
   }
 
+  // После точного отказа старые ответы списка и параллельного чтения файла
+  // не могут вернуть его в выдачу. Новый запрос снова проверяет права у сервера.
+  const artifactDenials = new Map<string, number>();
+  function forgetArtifact(ref: string): void {
+    artifactDenials.set(ref, (artifactDenials.get(ref) ?? 0) + 1);
+    Reflect.deleteProperty(artifacts, ref);
+    if (overview.value?.recentArtifacts.some((item) => item.ref === ref))
+      overview.value = {
+        ...overview.value,
+        recentArtifacts: overview.value.recentArtifacts.filter(
+          (item) => item.ref !== ref,
+        ),
+      };
+    if (
+      loading.search ||
+      loading.searchMore ||
+      searchResults.value.some(
+        (item) => item.kind === "ARTIFACT" && item.ref === ref,
+      )
+    )
+      cancelSearch();
+    for (const key of ["overview", "artifacts"] as const) {
+      if (!loading[key]) continue;
+      generation.set(key, (generation.get(key) ?? 0) + 1);
+      loading[key] = false;
+    }
+  }
+
   async function readArtifact(
     artifactRef: string,
     parentSignal?: AbortSignal,
@@ -1287,15 +1315,29 @@ export const usePlatformStore = defineStore("platform", () => {
     );
     const signal = requestSignal(parentSignal);
     assertOwnerRequest(ownerSignal);
+    const denial = artifactDenials.get(artifactRef);
     const result = await unwrap(
       getArtifact({
         path: { artifactRef },
         signal,
         cache: "no-store",
       }),
-    );
+    ).catch((error: unknown) => {
+      assertOwnerRequest(ownerSignal);
+      signal.throwIfAborted();
+      if ([401, 403, 404].includes(asProblem(error).status))
+        forgetArtifact(artifactRef);
+      throw error;
+    });
     assertOwnerRequest(ownerSignal);
     signal.throwIfAborted();
+    if (denial !== artifactDenials.get(artifactRef))
+      throw new AppProblem({
+        kind: "not-found",
+        status: 404,
+        code: "NOT_FOUND",
+        retryable: false,
+      });
     if (
       requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
       organizationRef
@@ -3527,6 +3569,7 @@ export const usePlatformStore = defineStore("platform", () => {
     platformReloadPromise = undefined;
     platformReloadScope = undefined;
     generation.clear();
+    artifactDenials.clear();
     runReadGeneration.clear();
     runTranscriptGeneration.clear();
     runSnapshotRefs.clear();

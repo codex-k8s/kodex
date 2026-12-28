@@ -373,6 +373,27 @@ describe("FilesWorkspace initial loading and retry", () => {
     expect(state.selectedRef.value).toBe(artifact.ref);
   });
 
+  it("не показывает прежний снимок до подтверждения прямой ссылки и после отзыва", async () => {
+    vi.useFakeTimers();
+    platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });
+    platform.artifacts[artifact.ref] = artifact;
+    platform.readArtifact.mockRejectedValueOnce(
+      new AppProblem({
+        kind: "not-found",
+        status: 404,
+        code: "NOT_FOUND",
+        retryable: false,
+      }),
+    );
+    const state = mount(artifact.ref);
+    expect(state.selectedArtifact.value).toBeUndefined();
+    expect(state.items.value).toHaveLength(0);
+    await vi.runAllTimersAsync();
+    expect(state.selectedArtifact.value).toBeUndefined();
+    expect(state.selectedRef.value).toBe("");
+    expect(state.items.value).toHaveLength(0);
+  });
+
   it("не показывает чужой проект, удалённый файл и отказ прямого чтения", async () => {
     vi.useFakeTimers();
     platform.realtimeSnapshot.mockReturnValue({ scopeKey: "prj_fixture" });

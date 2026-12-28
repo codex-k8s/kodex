@@ -497,13 +497,20 @@ describe("platform store", () => {
         incidents: [],
         observedAt: "2026-12-05T00:00:00Z",
       };
-      const late = deferred<{ data: AdministrationState; response: Response }>();
+      const late = deferred<{
+        data: AdministrationState;
+        response: Response;
+      }>();
       store.administration = previous;
       store.administrationViaService = separate;
       getAdministrationMock
         .mockReturnValueOnce(late.promise)
         .mockResolvedValueOnce({
-          error: { status: 403, code: "ACCESS_DENIED", correlationId: "forbidden" },
+          error: {
+            status: 403,
+            code: "ACCESS_DENIED",
+            correlationId: "forbidden",
+          },
           response: new Response(null, { status: 403 }),
         });
       const loading = store.loadAdministration();
@@ -513,7 +520,10 @@ describe("platform store", () => {
       expect(store.administration).toBeUndefined();
       expect(store.administrationViaService).toBe(false);
       expect(store.problems.administration?.kind).toBe("forbidden");
-      late.resolve({ data: previous, response: new Response(null, { status: 200 }) });
+      late.resolve({
+        data: previous,
+        response: new Response(null, { status: 200 }),
+      });
       await loading;
       expect(store.administration).toBeUndefined();
       vi.unstubAllGlobals();
@@ -799,6 +809,63 @@ describe("platform store", () => {
     );
     expect(store.artifacts).toEqual({});
   });
+  it.each([403, 404])(
+    "после отказа %i удаляет файл из каталога, обзора и поиска и отбрасывает запоздалый ответ",
+    async (status) => {
+      const store = usePlatformStore();
+      const previous = artifact("art_private", "project_synthetic");
+      const shared = artifact("art_shared", "project_synthetic");
+      store.artifacts[previous.ref] = previous;
+      store.artifacts[shared.ref] = shared;
+      store.overview = {
+        recentArtifacts: [previous, shared],
+        projectCount: 1,
+        agentCount: 0,
+        activeRunCount: 0,
+        pendingGateCount: 0,
+        activeRuns: [],
+        pendingGates: [],
+      };
+      store.searchResults = [
+        { ...searchResult(previous.ref), kind: "ARTIFACT" },
+      ];
+      store.searchTotal = 1;
+      const success = {
+        data: previous,
+        error: undefined,
+        request: new Request("https://kodex.test/api/v1/artifacts/art_private"),
+        response: new Response(null, { status: 200 }),
+      };
+      const pending = deferred<typeof success>();
+      getArtifactMock
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValueOnce({
+          data: undefined,
+          error: {
+            type: "about:blank",
+            title: "Unavailable",
+            code: status === 404 ? "NOT_FOUND" : "FORBIDDEN",
+            status,
+            correlationId: "file-removed",
+            retryable: false,
+          },
+          response: new Response(null, { status }),
+        });
+      const old = store.readArtifact(previous.ref);
+      await expect(store.readArtifact(previous.ref)).rejects.toMatchObject({
+        status,
+      });
+      pending.resolve(success);
+      await expect(old).rejects.toMatchObject({ status: 404 });
+      expect(store.artifacts).toEqual({ [shared.ref]: shared });
+      expect(store.overview.recentArtifacts).toEqual([shared]);
+      expect(store.searchResults).toEqual([]);
+      expect(store.searchTotal).toBe(0);
+      getArtifactMock.mockResolvedValueOnce(success);
+      await expect(store.readArtifact(previous.ref)).resolves.toEqual(previous);
+    },
+  );
+
   it("не кеширует поздний artifact после смены owner lifetime", async () => {
     const store = usePlatformStore();
     store.bootstrap = { organizationRef: "org_synthetic" } as BootstrapState;
