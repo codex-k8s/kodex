@@ -60,7 +60,10 @@ import {
   tabString,
   useTabValue,
 } from "@/shared/lib/tab-state";
-import { usePlatformStore } from "@/features/platform/store";
+import {
+  usePlatformStore,
+  watchSupportOverview,
+} from "@/features/platform/store";
 import { brandingLogoSource } from "@/features/branding/model";
 import OnboardingReturn from "@/features/onboarding/components/OnboardingReturn.vue";
 import { useOnboardingStore } from "@/features/onboarding/store";
@@ -944,12 +947,11 @@ onMounted(() => {
 const maintenanceOnly = computed(
   () => route.name === "administration" && platform.administrationViaService,
 );
-// Просмотр участника не использует билет WebSocket оператора. При смене
-// проекта каждый список читается заново с правами выбранного участника.
-watch([realtimeStarted, projectRef], ([started, scope]) => {
-  if (started && platform.bootstrap?.supportViewRef)
-    void platform.refreshSupportOverview(scope);
-});
+watchSupportOverview(
+  realtimeStarted,
+  projectRef,
+  () => route.name === "home" || route.name === "project",
+);
 watch([realtimeStarted, maintenanceOnly], ([started, separate]) => {
   if (!started || platform.bootstrap?.supportViewRef) return;
   if (separate) realtime.closePlatform();

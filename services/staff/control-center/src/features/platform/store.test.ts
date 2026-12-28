@@ -1,5 +1,6 @@
 import { createDeferred } from "@/test-utils/create-deferred";
 import { createPinia, setActivePinia } from "pinia";
+import { nextTick, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -136,7 +137,10 @@ vi.mock("@/shared/api/client", () => ({
     parent ?? new AbortController().signal,
 }));
 
-import { usePlatformStore } from "@/features/platform/store";
+import {
+  usePlatformStore,
+  watchSupportOverview,
+} from "@/features/platform/store";
 
 function project(ref: string, version = 1): Project {
   return {
@@ -813,6 +817,115 @@ describe("platform store", () => {
     expect(store.runs).toEqual({});
     expect(store.overview).toBeUndefined();
   });
+  it("при подтверждении режима обновляет только открытый обзор текущего пользователя и проекта", async () => {
+    const store = usePlatformStore();
+    if (!store.bootstrap) throw new Error("Missing session fixture");
+    const ready = ref(false);
+    const projectRef = ref<string>();
+    const visible = ref(true);
+    const full = vi.spyOn(store, "refreshSupportOverview").mockResolvedValue();
+    const update = vi.spyOn(store, "loadOverview").mockResolvedValue();
+    const stop = watchSupportOverview(ready, projectRef, () => visible.value);
+    try {
+      ready.value = true;
+      await nextTick();
+      expect(full).not.toHaveBeenCalled();
+      store.bootstrap.supportViewRef = "view_active";
+      await nextTick();
+      expect(full).toHaveBeenCalledWith(undefined);
+      store.refreshSupportData("view_previous");
+      await nextTick();
+      expect(update).not.toHaveBeenCalled();
+      store.refreshSupportData("view_active");
+      await nextTick();
+      expect(update).toHaveBeenCalledWith(undefined);
+      visible.value = false;
+      await nextTick();
+      store.refreshSupportData("view_active");
+      await nextTick();
+      expect(update).toHaveBeenCalledTimes(1);
+      projectRef.value = "project_synthetic";
+      await nextTick();
+      expect(full).toHaveBeenLastCalledWith(projectRef.value);
+      visible.value = true;
+      await nextTick();
+      expect(update).toHaveBeenLastCalledWith(projectRef.value);
+      store.refreshSupportData("view_active");
+      await nextTick();
+      expect(update).toHaveBeenCalledTimes(3);
+      expect(full).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it.each([undefined, "project_synthetic"])(
+    "проверяет недавние файлы режима просмотра в области %s отдельно от кэша и отклоняет поздний ответ",
+    async (scope) => {
+      const store = usePlatformStore();
+      if (!store.bootstrap) throw new Error("Missing session fixture");
+      store.bootstrap.supportViewRef = "view_active";
+      selectProjectRef(scope);
+      const previous = artifact("art_private", "project_synthetic");
+      const shared = artifact("art_shared", "project_synthetic");
+      const response = (recentArtifacts: Artifact[]) => ({
+        data: { activeRuns: [], pendingGates: [], recentArtifacts },
+        response: new Response(null, { status: 200 }),
+      });
+      const late = deferred<ReturnType<typeof response>>();
+      getOverviewMock
+        .mockResolvedValueOnce(response([previous, shared]))
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce(response([shared]));
+      await store.loadOverview(scope);
+      const old = store.loadOverview(scope);
+      expect(store.overview?.recentArtifacts).toEqual([previous, shared]);
+      await store.loadOverview(scope);
+      late.resolve(response([previous, shared]));
+      await old;
+      expect(store.overview?.recentArtifacts).toEqual([shared]);
+      expect(store.artifacts[previous.ref]).toBeUndefined();
+      expect(getOverviewMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          query: scope ? { projectRef: scope } : {},
+          cache: "no-store",
+        }),
+      );
+      getOverviewMock.mockResolvedValueOnce({
+        error: { status: 403, code: "FORBIDDEN", retryable: false },
+        response: new Response(null, { status: 403 }),
+      });
+      await store.loadOverview(scope);
+      expect(store.problems.overview).toBeDefined();
+      expect(store.overview).toBeUndefined();
+    },
+  );
+
+  it.each(["view", "project"])(
+    "не применяет задержанный обзор при смене %s без следующего запроса",
+    async (change) => {
+      const store = usePlatformStore();
+      if (!store.bootstrap) throw new Error("Missing session fixture");
+      store.bootstrap.supportViewRef = "view_active";
+      const late = deferred<unknown>();
+      getOverviewMock.mockReturnValueOnce(late.promise);
+      const old = store.loadOverview();
+      if (change === "project") selectProjectRef("project_new");
+      else store.bootstrap.supportViewRef = "view_new";
+      late.resolve({
+        data: {
+          activeRuns: [],
+          pendingGates: [],
+          recentArtifacts: [artifact("art_private")],
+        },
+        response: new Response(null, { status: 200 }),
+      });
+      await old;
+      expect(store.overview).toBeUndefined();
+      expect(store.artifacts).toEqual({});
+    },
+  );
+
   it("не читает artifact без bootstrap и не кеширует чужой exact ref", async () => {
     const store = usePlatformStore();
     store.bootstrap = undefined;

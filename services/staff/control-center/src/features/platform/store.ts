@@ -1,7 +1,7 @@
 import { acceptMaintenanceRead } from "@/shared/api/maintenance-observation";
 import { utf8HeaderValue } from "@/shared/api/artifact-filename";
 import { defineStore } from "pinia";
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch, type Ref } from "vue";
 import {
   invalidSearchResult,
   isSearchResult,
@@ -546,6 +546,10 @@ export const usePlatformStore = defineStore("platform", () => {
   }
 
   async function loadOverview(projectRef?: string): Promise<void> {
+    const view = bootstrap.value?.supportViewRef;
+    const currentScope = () =>
+      view === bootstrap.value?.supportViewRef &&
+      (!view || projectRef === selectedProjectRef());
     await query(
       "overview",
       async () =>
@@ -553,21 +557,29 @@ export const usePlatformStore = defineStore("platform", () => {
           await unwrap(
             getOverview({
               query: projectRef ? { projectRef } : {},
-              signal: requestSignal(),
+              // Проверка режима повторяется каждые пять секунд. Не накладываем
+              // на следующий цикл долгие повторы прежнего обзора.
+              signal: requestSignal(undefined, view ? 4000 : undefined),
+              ...(view ? { cache: "no-store" } : {}),
             }),
           )
         ).data,
       (value) => {
+        if (!currentScope()) return;
         for (const run of value.activeRuns)
           assertRunOwner(run, bootstrap.value?.organizationRef);
         for (const gate of value.pendingGates)
           assertGateScope(gate, bootstrap.value?.organizationRef);
-        overview.value = value;
+        setSnapshotValue(overview, value);
         upsert(runs, value.activeRuns);
         upsert(gates, value.pendingGates);
-        upsert(artifacts, value.recentArtifacts);
+        // У просмотра нет подписки, которая могла бы убрать файл из общего
+        // кэша. Обе сводки читают один и тот же снимок недавних файлов.
+        if (!view) upsert(artifacts, value.recentArtifacts);
       },
+      view ? [0] : undefined,
     );
+    if (view && currentScope() && problems.overview) overview.value = undefined;
   }
 
   let searchController: AbortController | undefined;
@@ -3896,3 +3908,35 @@ export const usePlatformStore = defineStore("platform", () => {
     clearOwnerState,
   };
 });
+
+// В режиме просмотра без WebSocket начальная загрузка и смена области
+// обновляют все списки. При подтверждении режима перечитываем только
+// видимый обзор. Возврат на обзор в той же области требует свежей выдачи.
+export function watchSupportOverview(
+  started: Ref<boolean>,
+  projectRef: Ref<string | undefined>,
+  visible: () => boolean,
+) {
+  const platform = usePlatformStore();
+  return watch(
+    [
+      started,
+      projectRef,
+      () => platform.bootstrap?.supportViewRef,
+      visible,
+      () => platform.supportVerification,
+    ],
+    (
+      [ready, scope, view, shown],
+      [wasReady, previousScope, previousView, wasShown],
+    ) => {
+      if (!ready || !view) return;
+      if (!wasReady || scope !== previousScope || view !== previousView) {
+        void platform.refreshSupportOverview(scope);
+      } else if (shown) {
+        if (!wasShown) platform.overview = undefined;
+        void platform.loadOverview(scope);
+      }
+    },
+  );
+}
