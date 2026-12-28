@@ -99,6 +99,8 @@ def prepare_step(action, fields, folder, approved):
                "Прежний манифест · " + hashes["previous"], "Новый манифест · " + hashes["target"],
                ("История пяти заданий сохранена." if profile["schema"] == upgrade.IMAGE_SCHEMA else
                 "После миграции потребуется новая квитанция."),
+               "Подключённые службы оператора требуют отдельной проверки выпуска. "
+               "До смены схемы откройте «Копия базы» и проверьте пробное восстановление.",
                "Результат · " + output.name]
     review = Review("prepare", "\n".join(summary), (files, hashes, digest, output, folder.stat().st_ino))
     if action == "review":
@@ -203,7 +205,9 @@ def change_step(step, action, fields, folder, approved):
             details.append("Досье · " + hashes["dossier"])
         if step == "apply":
             details.append("Обновление ресурсов и перезапуск служб остановят обслуживание. "
-                           "Подтвердите резервную копию и окно работ. Миграция не повторяется.")
+                           "Подтвердите резервную копию и окно работ. Миграция не повторяется. "
+                           "При подключённой службе копирования заранее проверьте её выпуск и пробное "
+                           "восстановление на вкладке «Копия базы». Службы оператора обновляются отдельно.")
         review = Review(step, "\n".join(details), (files, hashes, identity, config, folder, folder.stat().st_ino))
         if action == "review":
             return review

@@ -508,7 +508,9 @@ def main():
         "Для k3d-kodex. На вкладке «Установка» выберите приватный каталог, контекст и kubeconfig. "
         "Нужны pg_restore, минимум 4 ГиБ свободного места и права на запуск pg_dump в Pod базы. "
         "В копию входят конфиденциальные данные. Храните её в защищённом месте. "
-        "Для повторной сверки выберите receipt.json в папке копии."
+        "Для повторной сверки выберите receipt.json в папке копии. "
+        "Перед миграцией проверьте версию службы. Для замены откройте мастер из нового выпуска "
+        "и нажмите «Подключить к Control Center» в прежнем каталоге."
     ), wraplength=610, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=8)
     copy_buttons = {}
     for index,(action,label) in enumerate(backup.ACTIONS.items()):
@@ -918,6 +920,8 @@ def main():
             impact = ("Владелец сможет подтвердить увеличение времени устойчивой готовности служб до 10 секунд. "
                       "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="readiness-start" else (
                       "Новые заявки обрабатываться не будут. Дождитесь завершения изменений.")
+            if action == "readiness-start":
+                impact += " При смене выпуска заменим прежнюю службу между заявками. Приложение продолжит работу."
             if not messagebox.askokcancel(copies_service.READINESS[action],
                     f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
                 return
@@ -925,6 +929,9 @@ def main():
             impact = ("Владелец установки сможет создавать копии и проверять восстановление из Control Center. "
                       "Нужны чистая копия выпуска и пользовательский сеанс systemd.") if action=="copies-start" else (
                       "Новые заявки обрабатываться не будут. Перед отключением дождитесь конца копирования.")
+            if action == "copies-start":
+                impact += (" При смене выпуска заменим прежнюю службу между заявками. До подтверждения нового "
+                           "запуска не запрашивайте копии и пробы. Архивы останутся в прежнем каталоге.")
             if not messagebox.askokcancel(copies_service.ACTIONS[action],
                     f"{impact}\nКонтекст Kubernetes · {fields['context']}\nКаталог · {fields['state']}",default="cancel"):
                 return
@@ -1023,7 +1030,10 @@ def main():
                     "REHEARSAL_FAILED": "Проверка прервана. Проверьте локальный Docker, образ PostgreSQL и память.",
                     "BACKUP_LOCAL_CONTEXT_REQUIRED": "Этот профиль копирует базу локальной установки k3d-kodex.",
                     "BACKUP_NODE_REQUIRED": "Установите Node.js и запустите мастер из сеанса, в котором доступна команда node.",
-                    "BACKUP_SERVICE_UNKNOWN": "Проверьте службу копирования и доступность пользовательского сеанса systemd.",
+                    "BACKUP_SERVICE_UNKNOWN": "Результат не подтверждён. Нажмите «Проверить подключение» и сверьте журнал пользовательской службы systemd.",
+                    "BACKUP_SERVICE_RELEASE": "Откройте мастер из чистой копии целевого выпуска.",
+                    "BACKUP_SERVICE_BUSY": "Есть незавершённая заявка. Сначала сверьте её результат в Control Center.",
+                    "BACKUP_SCHEMA_UNSUPPORTED": "Схема базы не входит в профиль восстановления этого выпуска. Выберите совместимый выпуск.",
                     "BACKUP_TARGET_CHANGED": "Источник копии изменился. Проверьте установку перед повтором.",
                     "BACKUP_DATABASE_NOT_READY": "База данных недоступна. Проверьте состояние PostgreSQL.",
                     "BACKUP_RECEIPT_INVALID": "Не удалось подтвердить источник, права или целостность архива.",

@@ -53,6 +53,7 @@ class Delivery(DesktopFixture):
         self.action("prepare")
         path, = self.root.glob("upgrade-*.yaml")
         self.assertEqual(path.read_bytes(), upgrade.render_bytes(ready))
+        self.assertIn("Копия базы", self.action("prepare", "review").details)
         self.fields["render"] = str(path)
         self.assertIn(wizard.checksum(path.read_bytes()), self.action("prepare", "receipt"))
         self.stage("original", json.dumps(original).encode())
