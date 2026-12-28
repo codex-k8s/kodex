@@ -111,6 +111,9 @@ class MaterialEquivalence(NetworkTools, unittest.TestCase):
             self.assertEqual(self.sample.invoke("--target-context", "operator-context", output=self.sample.output).returncode, 0)
             case.material.write_bytes(self.sample.output.read_bytes())
         inspect = ("--kubeconfig",) if identity else ("--operation", operation, "--secret-file")
+        case.material.chmod(0o644)
+        self.assertEqual(case.invoke("inspect", *inspect, case.material).returncode, 2)
+        case.material.chmod(0o600)
         expected = json.loads(case.invoke("inspect", *inspect, case.material).stdout)
 
         def run():
@@ -129,6 +132,10 @@ class MaterialEquivalence(NetworkTools, unittest.TestCase):
                 self.fill("Одноразовый допуск (0600)", admission)
                 if action == "upload":
                     self.fill("Экспорт, Secret или patch (JSON)", case.material)
+                    case.material.chmod(0o644)
+                    self.assertIn("Проверьте права", self.invoke("inspect"))
+                    self.assertTrue(self.button("upload").instate(("disabled",)))
+                    case.material.chmod(0o600)
                     self.assertIn("Укажите эти метаданные", self.invoke("inspect"))
                     self.metadata(expected)
                 self.assertIn("Отменено", self.invoke(action, False))

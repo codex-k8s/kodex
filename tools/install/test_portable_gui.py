@@ -32,6 +32,10 @@ class NetworkTools:
             except Exception as error:
                 errors.append(error)
             finally:
+                # Один процесс открывает несколько корневых окон. Освобождаем
+                # таймеры, включая проверку срока допуска, пока доступны команды Tcl.
+                for callback in root.tk.call("after", "info"):
+                    root.after_cancel(callback)
                 root.destroy()
 
         def run(root):
