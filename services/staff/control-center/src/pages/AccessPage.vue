@@ -68,6 +68,12 @@ const routeSection = computed(() => {
     ? (raw as AccessSection)
     : "participants";
 });
+const platformMembershipPage = computed(() =>
+  platform.realtimeSnapshot(
+    "PLATFORM_MEMBERSHIP",
+    projectRef.value || undefined,
+  ),
+);
 const participantSubjects = computed(() =>
   access.subjects.filter((subject) => subject.kind !== "OIDC_GROUP"),
 );
@@ -500,6 +506,9 @@ async function saveBinding(
 
 watch(routeSection, (section) => {
   if (!applyRealtimeBaseline()) void loadSection(section);
+  // При возврате из «Назначений» выборка могла остаться отфильтрованной.
+  else if (section === "participants")
+    void access.loadBindings({ projectRef: projectRef.value || undefined });
 });
 watch([projectRef, memberRef], ([value, selected]) => {
   if (applyRealtimeBaseline() && !selected) return;
@@ -599,15 +608,37 @@ onMounted(() => {
       :subjects="participantSubjects"
       :groups="access.groups"
       :projects="access.projects"
-      :bindings="access.bindings"
+      :bindings="access.problems.bindings ? [] : access.bindings"
+      :bindings-unavailable="
+        Boolean(
+          access.problems.bindings ||
+          access.loading.bindings ||
+          access.realtimeScopeKey !== projectRef,
+        )
+      "
+      :bindings-next-page-token="access.bindingNextPageToken"
+      @more-bindings="
+        access.loadBindings({ projectRef: projectRef || undefined }, true, 100)
+      "
       :platform-memberships="access.platformMemberships"
       :project-memberships="access.projectMemberships"
       :project-ref="projectRef"
       :platform-memberships-unavailable="
-        Boolean(access.problems.platformMemberships)
+        Boolean(
+          access.problems.platformMemberships ||
+          access.loading.platformMemberships ||
+          !platformMembershipPage,
+        )
+      "
+      :platform-memberships-partial="
+        Boolean(platformMembershipPage?.nextPageToken)
       "
       :project-memberships-unavailable="
-        Boolean(access.problems.projectMemberships)
+        Boolean(
+          access.problems.projectMemberships ||
+          access.loading.projectMemberships ||
+          platform.realtimeSnapshot('MEMBERSHIP', projectRef)?.nextPageToken,
+        )
       "
       :loading="access.loading.subjects"
       :problem="access.problems.subjects"
