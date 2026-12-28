@@ -356,6 +356,18 @@ class RepositoryInventoryTest(unittest.TestCase):
         for mode in ("outage", "readers", "watcher"):
             self.assertIn("Состояние и восстановление доверия", PROFILES[self.entries[desk, mode]][2])
 
+    def test_migration_desktop_profiles_reach_native_dispatchers(self):
+        desk = "tools/install/portable_maintenance.py"
+        command = "tools/release/control-plane-migration.mjs"
+        for mode in MODE_PROFILES[command]["управление миграцией"]:
+            self.assertEqual(self.entries[desk, mode], self.entries[command, mode])
+        for mode in MODE_PROFILES[command]["ремонт миграции"]:
+            self.assertEqual(self.entries[desk, mode.split("-", 1)[1]], self.entries[command, mode])
+        self.assertEqual(self.entries[desk, "personal-integrations"], self.entries[CONTROL, "up-personal-integrations"])
+        self.assertEqual(self.entries[desk, "workspace-backup"], self.entries[CONTROL, "up-workspace-backup-compatible"])
+        self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
+        self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
+
     def test_paired_release_only_offers_readback(self):
         desk = "tools/install/portable_paired_release.py"
         self.assertEqual({mode for path, mode in self.entries if path == desk}, {"plan", "status", "terminal-status"})

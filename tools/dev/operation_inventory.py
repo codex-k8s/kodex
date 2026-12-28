@@ -103,6 +103,12 @@ def authority_step(purpose, access, executor, step, check):
             "test_portable_authority.py, " + check)
 
 
+def maintenance_step(purpose, executor, step, check, access="Оператор выпуска с правами на целевую установку"):
+    return (purpose, access, "Мастер → Выпуск → Миграции и остановка служб → " + step, executor,
+            "Настольный. Только поддерживаемые профилем фазы и документы. Допуск проверяет штатный исполнитель",
+            "test_portable_maintenance.py, " + check)
+
+
 PROFILES.update({
     "запуск мастера": ("Открыть мастер или передать параметры текстовому установщику", "Оператор ОС",
         "Установка и восстановление", "install.sh → portable_desktop или portable_wizard",
@@ -173,12 +179,12 @@ PROFILES.update({
         "выбор компонента и вывод текущей и ожидаемой версий без реквизитов подключения", "go test ./cmd/cli соответствующего сервиса"),
     "миграция": internal("Применить штатную последовательность миграций БД компонента", "Роль миграций нужной БД",
         "Задача миграции соответствующего компонента при развёртывании → cli up", "go test ./cmd/cli соответствующего сервиса"),
-    "миграция профиля": missing("Продвинуть схему только до закреплённой версии указанной функции",
-        "Оператор выпуска с правом запуска Job и выделенная роль миграций Control Plane", "control-plane-migration.mjs → Job → cli up-…",
-        "выбор совместимого профиля, предварительная сверка версии, план, остановка потребителей, подтверждение и чтение результата", "control-plane-migration.test.mjs"),
-    "миграция с резервом": missing("Выполнить ограниченную миграцию с проверкой и восстановлением прав чтения резервных копий",
-        "Оператор миграции и остановленного резервного копирования, роль миграций Control Plane", "backup-controller-maintenance-cli.mjs → control-plane-migration.mjs → cli up-…",
-        "сверка остановки, точной версии и прав до и после миграции, безопасное возобновление", "control-plane-immutable-migration.test.mjs"),
+    "миграция профиля": maintenance_step("Продвинуть схему только до закреплённой версии указанной функции",
+        "control-plane-migration.mjs → Job → cli up-…",
+        "Миграция Control Plane → профиль из реестра, каталог прав артефактов привязан к личным подключениям", "control-plane-migration.test.mjs", "Оператор выпуска с правом запуска Job и выделенная роль миграций Control Plane"),
+    "миграция с резервом": maintenance_step("Выполнить ограниченную миграцию с проверкой и восстановлением прав чтения резервных копий",
+        "backup-controller-maintenance-cli.mjs → control-plane-migration.mjs → cli up-…",
+        "Приостановить резервное копирование → Миграция Control Plane → Возобновить резервное копирование. Для workspace-backup нужна исходная остановленная среда", "control-plane-immutable-migration.test.mjs", "Оператор миграции и остановленного резервного копирования, роль миграций Control Plane"),
     "ремонт прав копии": missing("Восстановить ограниченный набор SELECT после прерванного обслуживания",
         "Роль миграций Control Plane при остановленных потребителях", "cli restore-workspace-backup-acl",
         "сравнение ожидаемых и фактических прав, подтверждение и повторная сверка", "go test ./cmd/cli в control-plane"),
@@ -271,9 +277,9 @@ PROFILES.update({
     "учётная запись S3": missing("Переключить статическую идентичность резервного копирования и вернуть исходное состояние",
         "Оператор конкретной установки с разрешением владельца", "static_backup_identity_plan.py → static_backup_identity_operator.py",
         "план, проверка назначения, подтверждение переключения или восстановления Pod и проверка возврата", "test_static_backup_identity_operator.py, test_static_backup_identity_plan.py"),
-    "остановка резерва": missing("Остановить резервное копирование при миграции, отменить остановку или возобновить работу",
-        "Оператор миграций с правами на целевую нагрузку и согласованным дайджестом плана", "backup-controller-maintenance-cli.mjs",
-        "выбор профиля миграции, план и подтверждение остановки, проверка состояния и безопасного возврата", "backup-controller-maintenance-cli.test.mjs"),
+    "остановка резерва": maintenance_step("Остановить резервное копирование при миграции, отменить остановку или возобновить работу",
+        "backup-controller-maintenance-cli.mjs",
+        "Приостановить, отменить остановку или возобновить резервное копирование по плану", "backup-controller-maintenance-cli.test.mjs", "Оператор миграций с правами на целевую нагрузку и согласованным дайджестом плана"),
     "ключи черновиков": internal("Создать, проверить или скопировать набор ключей и проверить защиту от отката",
         "Оператор установки с приватными файлами ключей", "bootstrap-secret-drafts.sh и draft-key-recovery.py → secret-draft-keys",
         "go test ./cmd/secret-draft-keys в secret-broker"),
@@ -430,17 +436,17 @@ def release_step(purpose, executor, step, check, access="Оператор вып
 
 
 PROFILES.update({
-    "отмена остановки": release("Отменить начатое закрытие API", "component-api-maintenance.mjs --action cancel",
-        "сверка исходного плана, подтверждение отмены и проверка доступности", "component-api-maintenance-cli.test.mjs"),
-    "подготовка миграции": release("Принять или архивировать доказательства миграции существующего компонента",
+    "отмена остановки": maintenance_step("Отменить начатое закрытие API", "component-api-maintenance.mjs --action cancel",
+        "Отменить закрытие API до изоляции для миграции истории файлов", "component-api-maintenance-cli.test.mjs"),
+    "подготовка миграции": maintenance_step("Принять или архивировать доказательства миграции существующего компонента",
         "component-migration-adoption.mjs и component-migration-archive.mjs",
-        "проверка UID и архива, план принятия или восстановления и сверка истории", "component-migration-adoption.test.mjs, component-migration-archive.test.mjs"),
-    "управление миграцией": release("Остановить потребителей, проверить БД и провести переход схемы, повтор или отмену",
+        "Сверить архив и восстановление, принятие или непрерывность миграции", "component-migration-adoption.test.mjs, component-migration-archive.test.mjs"),
+    "управление миграцией": maintenance_step("Остановить потребителей, проверить БД и провести переход схемы, повтор или отмену",
         "control-plane-migration.mjs → Job и контроль сохранённых доказательств",
-        "выбор профиля и допустимой фазы, план по версии, подтверждение, показ хода и повторная сверка", "control-plane-migration.test.mjs"),
-    "ремонт миграции": release("Исправить доступ к артефактам, наблюдаемость или ревизию исходящего доступа в ходе миграции",
+        "Миграция Control Plane → Профиль → Шаг", "control-plane-migration.test.mjs"),
+    "ремонт миграции": maintenance_step("Исправить доступ к артефактам, наблюдаемость или ревизию исходящего доступа в ходе миграции",
         "control-plane-migration.mjs → парные фазы plan-… и apply-…",
-        "сопоставление отклонения с конкретной фазой, показ изменений и подтверждение ремонта", "personal-integrations-migration-recovery.test.mjs"),
+        "Миграция Control Plane → Подготовить исправление или Применить исправление", "personal-integrations-migration-recovery.test.mjs"),
     "доказательства схемы": internal("Собрать и проверить данные для ограничений отдельных переходов схемы",
         "Разработчик выпуска, доступ к исходным схемам и материалам перехода", "Подготовка профиля миграции → generate-…-proof.py и проверка совместимости",
         "Сверка воспроизводимости полученного доказательства по закреплённой версии"),
@@ -486,9 +492,9 @@ PROFILES.update({
     "пауза допуска": release("Приостановить или вернуть обработку допуска образов и проверить доказательства",
         "image-admission-hold-delivery, image-admission-proof-hold и image-admission-quiesce",
         "выбор области, подтверждение паузы, сверка остановки обработчиков и возврат", "image-admission-quiesce.test.mjs, image-admission-proof-hold.test.mjs"),
-    "пауза почты": release("Приостановить, заменить или возобновить обработчик почты",
+    "пауза почты": maintenance_step("Приостановить, заменить или возобновить обработчик почты",
         "control-plane-mailbox-maintenance и mailbox-worker-pause",
-        "проверка состояния и активных обработчиков, план остановки, подтверждение и сверка возобновления", "control-plane-mailbox-maintenance.test.mjs"),
+        "Обслуживание почты в Control Plane или Приостановить получение почты", "control-plane-mailbox-maintenance.test.mjs"),
     "переход исполнителей": release("Перевести исполнителей на новую политику, образ, назначение роли или полномочия",
         "default-runner-transition, runner-policy-transition, runtime-role-policy-binding и worker-grant-transition",
         "выбор набора служб, план с версиями и подтверждение поэтапной смены с проверкой старых исполнителей", "runner-policy-transition.test.mjs, worker-grant-transition.test.mjs"),
@@ -610,6 +616,40 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_maintenance.py": {
+        "управление миграцией": ("migration", "review", "apply", "receipt", "plan", "inspect", "stop", "resume",
+            "abort", "check", "retry", "handoff", "activate", "start-readers",
+            "github-repository-scope", "workspace-unbound-stop", "workspace-archive-abi",
+            "opencode-native-sessions", "workflow-workspace", "managed-workspace", "artifact-optional-antivirus",
+            "integration-resource-policies", "integration-resource-policies-backup", "authority-proof-counter",
+            "authority-proof-counter-backup", "jira-create-fields", "jira-create-fields-backup",
+            "personal-credentials", "personal-credentials-backup", "platform-oidc-identity",
+            "platform-oidc-identity-backup", "workflow-content-page", "workflow-content-page-backup",
+            "workflow-pdlc", "workflow-pdlc-backup", "github-pr", "github-pr-backup", "github-autonomous",
+            "github-autonomous-backup", "workspace-restore", "workspace-volume-ssh", "workflow-upstream-rework",
+            "workflow-exception-context", "workflow-review-qa-evidence", "legacy-workflow-rework", "ssh-compose",
+            "server-workflow", "project-purge-authority", "owner-gate-expiry", "outbox-index",
+            "repository-bundle", "legacy", "mailbox-observation", "materialization-global",
+            "default-runner-readiness", "artifact-retention-trigger", "runtime-profile-default",
+            "prompt-service-v3", "provider-managed-renewal", "provider-financial-observations",
+            "artifact-antivirus-admission", "project-purge-recovery", "project-purge-indexed-graph",
+            "project-purge-audit-references", "project-purge-deferred-graph",
+        ),
+        "миграция профиля": (
+            "workflow-file-provenance-backup", "personal-integrations", "sentry-observability",
+            "telegram-notifications",
+        ),
+        "миграция с резервом": (
+            "github-repository-scope-backup", "workspace-backup", "personal-integrations-backup",
+            "sentry-observability-backup", "telegram-notifications-backup",
+        ),
+        "остановка резерва": ("backup-stop", "backup-resume", "backup-unbound", "cancel-stop", "status"),
+        "отмена остановки": ("api-close", "api-open", "api-cancel"),
+        "пауза почты": ("worker", "mail", "pause", "replace"),
+        "подготовка миграции": ("archive", "adoption", "continuity"),
+        "ремонт миграции": ("artifact-socket-repair", "artifact-grant-repair", "artifact-grant-catalog",
+            "observability-repair", "egress-revision-repair"),
+    },
     "tools/install/portable_authority.py": {
         "наблюдение доверия": ("freshness-status", "freshness-watch", "review", "apply", "receipt"),
         "активация доверия": ("freshness-activate",),
@@ -1294,7 +1334,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1389,6 +1429,8 @@ def scan(path, source):
         names = {"ACTIONS"}
         if path.endswith(("/portable_authority.py", "/portable_release_steps.py")):
             names.add("TOOLS")
+        if path.endswith("/portable_maintenance.py"):
+            names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
         if path.endswith("/portable_sandbox.py"):
@@ -1468,7 +1510,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.12.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.13.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

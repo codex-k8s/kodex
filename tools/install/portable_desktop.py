@@ -572,6 +572,15 @@ def main():
     release_steps.grid(row=12, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     controls.append(release_steps)
 
+    def open_maintenance():
+        if not busy:
+            import portable_maintenance
+            portable_maintenance.MaintenancePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    maintenance = ttk.Button(release, text="Миграции и остановка служб…", command=open_maintenance)
+    maintenance.grid(row=13, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(maintenance)
+
     def toggle():
         prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
         schema_button.state(["disabled" if busy or not release_review else "!disabled"])
