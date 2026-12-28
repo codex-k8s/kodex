@@ -122,6 +122,15 @@ export const useAccessStore = defineStore("access", () => {
     simulation: 0,
   });
 
+  // Снимок и квитанция записи заменяют данные так же, как новое чтение.
+  // Поздний ответ HTTP не должен возвращать роль или курсор прежней страницы.
+  function supersedeRead(key: AccessLoadKey): void {
+    sequence[key]++;
+    loading[key] = false;
+  }
+
+  let pendingSubjectSearch: (() => Promise<void>) | undefined;
+
   // Членство и соответствующее назначение используют один ref и версию.
   // Они приходят по разным каналам. Старый снимок не отменяет квитанцию.
   function reconcileMemberships(
@@ -173,8 +182,8 @@ export const useAccessStore = defineStore("access", () => {
       list.value,
       appendUnique(list.value, [updated], (item) => item.ref),
     );
-    sequence.bindings++;
-    loading.bindings = false;
+    supersedeRead(key);
+    supersedeRead("bindings");
     bindings.value = currentBindings(bindings.value);
   }
 
@@ -209,6 +218,7 @@ export const useAccessStore = defineStore("access", () => {
     bindingNextPageToken?: string;
     projectMemberships: Membership[];
   }): void {
+    const restartSearch = loading.subjects ? pendingSubjectSearch : undefined;
     setSnapshotValue(permissions, input.permissions);
     setSnapshotValue(subjects, input.subjects);
     subjectNextPageToken.value = input.subjectNextPageToken;
@@ -231,8 +241,14 @@ export const useAccessStore = defineStore("access", () => {
       "bindings",
       "projectMemberships",
     ] as const) {
-      loading[key] = false;
+      supersedeRead(key);
       Reflect.deleteProperty(problems, key);
+    }
+    // Курсор устарел вместе с прежним снимком. Поиск продолжаем с первой страницы.
+    if (restartSearch) {
+      void restartSearch();
+      // Серия снимков не должна порождать очередь повторных запросов.
+      pendingSubjectSearch = undefined;
     }
   }
 
@@ -261,7 +277,7 @@ export const useAccessStore = defineStore("access", () => {
       "integrations",
       "platformMemberships",
     ] as const) {
-      loading[key] = false;
+      supersedeRead(key);
       Reflect.deleteProperty(problems, key);
     }
   }
@@ -279,6 +295,10 @@ export const useAccessStore = defineStore("access", () => {
     pageSize = 20,
   ): Promise<void> {
     const pageToken = append ? subjectNextPageToken.value : undefined;
+    pendingSubjectSearch =
+      queryText || kind
+        ? () => loadSubjects(queryText, kind, false, pageSize)
+        : undefined;
     await query(
       "subjects",
       () =>
@@ -442,6 +462,10 @@ export const useAccessStore = defineStore("access", () => {
     projectRef = "",
     selectedUserRef = "",
   ): Promise<void> {
+    // Резервируем обе ступени до первого await. Если пока запрашивали
+    // организацию, область сменилась, старый проект больше не читаем.
+    supersedeRead("projectMemberships");
+    const projectRead = sequence.projectMemberships;
     await query("platformMemberships", api.fetchPlatformMemberships, (page) => {
       platformMemberships.value = reconcileMemberships(
         platformMemberships.value,
@@ -450,6 +474,7 @@ export const useAccessStore = defineStore("access", () => {
       bindings.value = currentBindings(bindings.value);
       platformMembershipActions.value = page.nextActions;
     });
+    if (projectRead !== sequence.projectMemberships) return;
     if (!projectRef) {
       projectMemberships.value = [];
       delete problems.projectMemberships;
@@ -562,6 +587,7 @@ export const useAccessStore = defineStore("access", () => {
           input as AccessBindingChangeInput,
         )
       : await api.addAccessBinding(input as AccessBindingInput);
+    supersedeRead("bindings");
     bindings.value = appendUnique(
       bindings.value,
       [binding],
@@ -572,6 +598,7 @@ export const useAccessStore = defineStore("access", () => {
 
   async function revokeBinding(binding: AccessBinding): Promise<void> {
     const updated = await api.removeAccessBinding(binding);
+    supersedeRead("bindings");
     bindings.value = appendUnique(
       bindings.value,
       [updated],
@@ -619,6 +646,7 @@ export const useAccessStore = defineStore("access", () => {
   }
 
   function clearOwnerState(): void {
+    pendingSubjectSearch = undefined;
     permissions.value = [];
     subjects.value = [];
     groups.value = [];
