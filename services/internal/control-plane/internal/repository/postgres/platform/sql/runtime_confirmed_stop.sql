@@ -1,4 +1,4 @@
--- name: runtime_confirmed_stop :execrows
+-- name: runtime_confirmed_stop :exec
 UPDATE control_plane.runs root
 SET state = 'CANCELLED', result_summary = 'i18n:RUNTIME_INTERRUPTED', safe_error_code = '', safe_error_message = '',
     finished_at = clock_timestamp(), updated_at = clock_timestamp(), version = version + 1
