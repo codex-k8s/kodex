@@ -1,6 +1,8 @@
 import { effectScope, nextTick, ref, shallowRef } from "vue";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { resetOwnerRequests } from "@/shared/api/owner-lifetime";
+import { AppProblem } from "@/shared/api/problem";
 import { watchAssistantReadback } from "./readback-lifecycle";
 
 type Target = { ref: string };
@@ -107,6 +109,76 @@ describe("жизненный цикл чтения карточки помощн
     await recovered;
     expect(state.result.value?.label).toBe("Обновлённый");
     expect(state.problem.value).toBe(false);
+    expect(state.loading.value).toBe(false);
+  });
+
+  test.each([401, 403, 404, 410])(
+    "очищает карточку после ответа %i",
+    async (status) => {
+      const state = fixture(
+        { ref: "file" },
+        { ref: "file", label: "Личный файл" },
+      );
+      expect(state.result.value?.label).toBe("Личный файл");
+      const denied = state.refresh();
+      state.reads[0]?.reject(
+        new AppProblem({
+          status,
+          code: "DENIED",
+          retryable: false,
+          kind: "forbidden",
+        }),
+      );
+      await denied;
+      expect(state.problem.value).toBe(true);
+      expect(state.result.value).toBeUndefined();
+    },
+  );
+
+  test("отзыв во время чтения удаляет старое имя и исключает возврат по позднему ответу", async () => {
+    const state = fixture(
+      { ref: "file" },
+      { ref: "file", label: "Прежнее имя" },
+    );
+    const pending = state.refresh();
+    resetOwnerRequests();
+    expect(state.result.value).toBeUndefined();
+    expect(state.loading.value).toBe(false);
+    state.reads[0]?.resolve({ ref: "file", label: "Новое имя" });
+    await pending;
+    await state.refresh();
+    expect(state.reads).toHaveLength(1);
+    expect(state.result.value).toBeUndefined();
+  });
+
+  test("при несовпадении ресурса больше не показывает прежнюю ссылку", async () => {
+    const state = fixture(
+      { ref: "file" },
+      { ref: "file", label: "Прежнее имя" },
+    );
+    const pending = state.refresh();
+    state.reads[0]?.resolve({ ref: "other", label: "Чужое имя" });
+    await pending;
+    expect(state.result.value).toBeUndefined();
+    expect(state.problem.value).toBe(true);
+  });
+
+  test("позднее чтение той же цели не перекрывает свежий отказ", async () => {
+    const state = fixture({ ref: "file" });
+    const latest = state.refresh();
+    state.reads[1]?.reject(
+      new AppProblem({
+        status: 404,
+        code: "NOT_FOUND",
+        kind: "not-found",
+        retryable: false,
+      }),
+    );
+    await latest;
+    state.reads[0]?.resolve({ ref: "file", label: "Прежнее имя" });
+    await nextTick();
+    expect(state.result.value).toBeUndefined();
+    expect(state.problem.value).toBe(true);
     expect(state.loading.value).toBe(false);
   });
 

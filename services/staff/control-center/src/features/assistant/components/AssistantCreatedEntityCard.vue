@@ -137,7 +137,10 @@ watch(
         problem.value = false;
       } catch {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- onCleanup может прервать запрос во время await.
-        if (!controller.signal.aborted) problem.value = true;
+        if (!controller.signal.aborted) {
+          entity.value = undefined;
+          problem.value = true;
+        }
       } finally {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- onCleanup может прервать запрос во время await.
         if (!controller.signal.aborted) loading.value = false;
