@@ -1,56 +1,62 @@
 #!/usr/bin/env sh
 set -eu
-export LC_ALL=C
 
 repository_root="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
-policy="$repository_root/deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json"
-migrations="$repository_root/services/internal/control-plane/cmd/cli/migrations"
+python3 - "$repository_root" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
 
-temporary_directory="$(mktemp -d)"
-trap 'rm -rf "$temporary_directory"' EXIT HUP INT TERM
+root = Path(sys.argv[1])
+policy = root / "deploy/k8s/base/internal-rpc-authority-publisher/authority-policy.json"
+migrations = root / "services/internal/control-plane/cmd/cli/migrations"
 
-jq -er '.policy.authority_proof_producers[] | select(.application_credential == "PLATFORM_WORKER_GRANT") | .caller_workload_id' "$policy" \
-  >"$temporary_directory/producers"
-sort -u "$temporary_directory/producers" >"$temporary_directory/policy-workloads"
+# Разрешён только точный CHECK списка исполнителей. Произвольный SQL нельзя
+# проверять сравнением найденных в нём строковых литералов.
+name = "worker_grant_high_watermarks_workload_id_check"
+table = r"ALTER\s+TABLE\s+control_plane\.worker_grant_high_watermarks\s+"
+drop = rf"DROP\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?{name}"
+literal = r"'[a-z][a-z0-9-]*'"
+replacement = re.compile(
+    table + rf"(?:{drop}\s*,\s*)?ADD\s+CONSTRAINT\s+{name}\s+"
+    rf"CHECK\s*\(\s*workload_id\s+IN\s*\(\s*({literal}(?:\s*,\s*{literal})*)\s*\)\s*\)",
+    re.IGNORECASE | re.ASCII,
+)
 
-# Имена миграций начинаются с 14 цифр, поэтому glob в C-локали идёт по версии.
-# Проверяем последнее изменение в Up. Удаление без замены закрывает проверку.
-awk -F "'" '
-  FNR == 1 { up = 0; statement = "" }
-  /^-- \+goose Up[[:space:]]*$/ { up = 1 }
-  /^-- \+goose Down[[:space:]]*$/ { up = 0 }
-  !up || /^[[:space:]]*--/ { next }
-  {
-    statement = statement " " $0
-    if ($0 !~ /;/) next
-    sql = tolower(statement)
-    gsub(/[[:space:]]+/, " ", sql)
-    if (sql ~ /(drop|add) constraint worker_grant_high_watermarks_workload_id_check([ ,;]|$)/) {
-      latest = FILENAME
-      workloads = ""
-      if (sql ~ /add constraint worker_grant_high_watermarks_workload_id_check check *\(workload_id in *\(/) {
-        count = split(statement, literals, FS)
-        for (i = 2; i <= count; i += 2) workloads = workloads literals[i] "\n"
-      }
-    }
-    statement = ""
-  }
-  END {
-    if (!workloads) {
-      print "platform worker grant workload constraint missing or unsupported" > "/dev/stderr"
-      exit 1
-    }
-    print latest > path
-    printf "%s", workloads
-  }
-' path="$temporary_directory/latest" "$migrations"/[0-9]*.sql >"$temporary_directory/workloads"
-migration="$(cat "$temporary_directory/latest")"
-sort -u "$temporary_directory/workloads" >"$temporary_directory/migration-workloads"
 
-if ! cmp -s "$temporary_directory/policy-workloads" "$temporary_directory/migration-workloads"; then
-  printf 'platform worker grant workload constraint in %s does not match authority policy\n' "${migration##*/}" >&2
-  diff -u "$temporary_directory/policy-workloads" "$temporary_directory/migration-workloads" >&2 || true
-  exit 1
-fi
+def changes(text):
+    if name not in text.lower():
+        return
+    up = re.split(r"(?m)^-- \+goose Down\s*$", text, maxsplit=1)[0]
+    for statement in re.sub(r"(?m)--[^\n]*", "", up).split(";"):
+        # Чтение conname из pg_constraint в проверке предшественника не меняет DDL.
+        if name not in statement.lower() or not re.search(r"\bconstraint\b", statement, re.I):
+            continue
+        match = replacement.fullmatch(statement.strip())
+        yield set(re.findall(r"'([^']+)'", match[1])) if match else None
 
-printf '%s\n' 'platform worker grant workload contract: PASS'
+
+# Отрицательные примеры следуют за корректным ограничением. Обе ошибки
+# раньше оставляли тест зелёным при полном совпадении списка литералов.
+alter = "ALTER TABLE control_plane.worker_grant_high_watermarks"
+sample = f"{alter} ADD CONSTRAINT {name} CHECK (workload_id IN ('worker'))"
+remove = f"{alter} DROP CONSTRAINT IF EXISTS {name}"
+for invalid in (remove, sample.replace("))", ") OR TRUE)")):
+    if list(changes(f"-- +goose Up\n{sample}; {invalid};")) != [{"worker"}, None]:
+        sys.exit("unsafe worker grant constraint accepted")
+
+producers = json.loads(policy.read_text())["policy"]["authority_proof_producers"]
+expected = {p["caller_workload_id"] for p in producers if p["application_credential"] == "PLATFORM_WORKER_GRANT"}
+actual = None
+latest = "unknown"
+# Имена миграций начинаются с 14 цифр. Значимо только последнее изменение в Up.
+for path in sorted(migrations.glob("[0-9]*.sql")):
+    for updated in changes(path.read_text()):
+        actual, latest = updated, path.name
+if not actual:
+    sys.exit(f"platform worker grant workload constraint missing or unsupported in {latest}")
+if actual != expected:
+    sys.exit(f"platform worker grant workload mismatch in {latest}: {sorted(actual ^ expected)}")
+print("platform worker grant workload contract: PASS")
+PY
