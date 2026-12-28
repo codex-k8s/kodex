@@ -384,6 +384,20 @@ describe("исходный запуск в ответе сотрудника", (
     expect(html).not.toContain("PRIVATE_VALUE");
   });
 
+  it("сохраняет подписи и соседние ссылки при скобках внутри отклонённого адреса", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const valid = "[Принято](" + origin + path + ")";
+    const invalid =
+      "[Проверить](" + origin + path + "&token=(part)PRIVATE_VALUE)";
+    const html = await render(
+      "(" + valid + ") " + invalid + valid + "[Сайт](https://example.org/help)",
+    );
+    expect(html.match(/<a href=/g)).toHaveLength(3);
+    expect(html).toContain("Проверить");
+    expect(html).not.toContain("PRIVATE_VALUE");
+    expect(html).toContain('href="https://example.org/help"');
+  });
+
   it("оставляет доступным только разрешённый адрес рядом с отклонённым", async () => {
     vi.stubGlobal("location", new URL(origin));
     const content =
@@ -407,10 +421,17 @@ describe("исходный запуск в ответе сотрудника", (
     "//user:PRIVATE_VALUE@example.invalid" + path,
     origin + "/x/.." + path + "#PRIVATE_VALUE",
     "url=" + origin + path + "&token=__PRIVATE__",
+    origin + path + "&token=(PRIVATE_VALUE)",
+    origin + path + "&token[]=PRIVATE_VALUE",
+    origin + path + "&token=(part)PRIVATE_VALUE",
+    "url=" + origin + path + "&filter[1]=(part)PRIVATE_VALUE",
+    origin + path + "&token=part)PRIVATE_VALUE",
+    origin + path + "]&token=PRIVATE_VALUE",
   ])("скрывает недоверенный адрес целиком в %s", async (url) => {
     vi.stubGlobal("location", new URL(origin));
     for (const content of [
       "См. " + url + ", конец",
+      "[Проверить](" + url + ")",
       "`" + url + "`",
       "```\n" + url + "\n```",
       JSON.stringify({ url }),

@@ -6,6 +6,7 @@ import { useI18n } from "vue-i18n";
 import {
   internalRunHref,
   plainRunAddress,
+  redactBrokenRunTargets,
   redactRejectedRunAddresses,
   runAddressCandidate,
 } from "./run-links";
@@ -131,7 +132,8 @@ const inlinePattern = new RegExp(
   "gu",
 );
 
-function parseInline(source: string): InlineToken[] {
+function parseInline(raw: string): InlineToken[] {
+  const source = props.literal ? raw : redactBrokenRunTargets(raw);
   const tokens: InlineToken[] = [];
   let cursor = 0;
   for (const match of source.matchAll(inlinePattern)) {

@@ -1,4 +1,7 @@
-import { redactRejectedRunAddresses } from "./run-links";
+import {
+  redactBrokenRunTargets,
+  redactRejectedRunAddresses,
+} from "./run-links";
 
 // Заявка и версия процесса получают 18 байт в base64url без дополнения.
 // Не скрываем похожие артикулы. Подчёркивания могут обрамлять ссылку в Markdown.
@@ -38,7 +41,7 @@ export function safeSummary(
     return { text: "", structured: true, truncated: false };
 
   const normalized = redactRejectedRunAddresses(
-    source
+    redactBrokenRunTargets(source)
       .replace(/```(?:\w+)?\s*([\s\S]*?)```/g, "$1")
       .replace(/!\[([^\]]*)]\([^)]*\)/g, "$1")
       .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")

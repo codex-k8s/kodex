@@ -44,6 +44,14 @@ describe("safeSummary", () => {
     ).toBe("См. url=—, затем —.");
   });
 
+  it("не обрывает скрытие адреса на скобках параметров", () => {
+    const url = "/runs/run_source123?token[]=(part)PRIVATE_VALUE";
+    expect(safeSummary("[Отчёт](" + url + ")").text).toBe("Отчёт");
+    expect(safeSummary("См. " + url + ", затем url=" + url + ".").text).toBe(
+      "См. —, затем url=—.",
+    );
+  });
+
   it("удаляет ссылки процесса до сокращения, оставляя артикул", () => {
     const result = safeSummary(
       "Итог, ref `wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_` (wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-). wfv_00123456",
