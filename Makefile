@@ -166,6 +166,7 @@ test-install-contract:
 	@timeout 30s python3 -B -m unittest discover -s tools/dev -p 'test_operation_inventory.py'
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_desktop.py'
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_kubernetes.py'
+	@timeout 180s python3 -B -m unittest discover -s tools/install -p 'test_portable_keys.py'
 	@$(MAKE) --no-print-directory test-portable-backup-views
 	@timeout 90s python3 -B -m unittest discover -s tools/install -p 'test_portable_release_acquisition.py'
 	@timeout 30s python3 -B -m unittest discover -s tools/install -p 'test_portable_availability.py'

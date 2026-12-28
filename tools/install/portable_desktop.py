@@ -335,6 +335,15 @@ def main():
     tunnel.grid(row=profile_editor.grid_info()["row"], column=1, sticky="e", pady=6)
     controls.append(tunnel)
 
+    def open_keys():
+        if not busy:
+            import portable_keys
+            portable_keys.KeyPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    keys = ttk.Button(access, text="Ключи установки…", command=open_keys)
+    keys.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
+    controls.append(keys)
+
     publication = tab("Маршруты")
     ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
         row=0,column=0,columnspan=3,sticky="w",pady=6)

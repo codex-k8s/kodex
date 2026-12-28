@@ -155,8 +155,9 @@ class Operator:
             self.validate_backup(backup, snapshot, snapshot[2])
         self.same(snapshot)
 
-    def export(self, directory):
-        snapshot = self.snapshot()
+    def export(self, directory, *, expected=None):
+        # Мастер связывает экспорт с уже подтверждённой оператором ревизией.
+        snapshot = self.same(expected) if expected is not None else self.snapshot()
         if snapshot[2] is None:
             return ""
         value = self.get("secret", self.name(snapshot[2]))

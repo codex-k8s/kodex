@@ -324,6 +324,12 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertIn(("dev.sh", "full-e2e"), self.entries)
         self.assertIn(("tools/dev/deploy-local.sh", "runtime-rbac"), self.entries)
 
+    def test_graphical_key_actions_share_operator_profiles(self):
+        for profile, modes in (("ключ SSH", ("keygen", "verify")), ("смена ключей", ("prepare", "rotate")),
+                               ("возврат ключей", ("state", "export", "restore", "preserve"))):
+            for mode in modes:
+                self.assertEqual(self.entries["tools/install/portable_keys.py", mode], profile)
+
     def test_graphical_kubernetes_modes_share_existing_constraints(self):
         for mode, expected in (("export", "файл Kubernetes"), ("inspect", "файл Kubernetes"),
                                ("upload", "загрузка Kubernetes"), ("observe", "загрузка Kubernetes"),

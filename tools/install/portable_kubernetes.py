@@ -220,7 +220,8 @@ class Panel:
         self.controls.append(field)
         if path:
             def choose():
-                item = filedialog.askopenfilename(parent=self.window, title=title)
+                dialog = filedialog.askdirectory if path == "directory" else filedialog.askopenfilename
+                item = dialog(parent=self.window, title=title)
                 if item:
                     value.set(item)
             button = ttk.Button(self.page, text="Обзор…", command=choose)

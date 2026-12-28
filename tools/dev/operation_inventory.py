@@ -268,12 +268,18 @@ PROFILES.update({
     "ключи черновиков": internal("Создать, проверить или скопировать набор ключей и проверить защиту от отката",
         "Оператор установки с приватными файлами ключей", "bootstrap-secret-drafts.sh и draft-key-recovery.py → secret-draft-keys",
         "go test ./cmd/secret-draft-keys в secret-broker"),
-    "смена ключей": missing("Сменить ревизию ключей черновиков с проверкой исходной версии",
-        "Оператор с доступом к ключам и счётчику ревизии", "bootstrap-secret-drafts.sh rotate → secret-draft-keys rotate",
-        "план с ожидаемой ревизией, подтверждение и проверка устойчивого состояния без выдачи ключей", "go test ./cmd/secret-draft-keys в secret-broker"),
-    "возврат ключей": missing("Сохранить, проверить и восстановить набор ключей черновиков при повторной установке",
-        "Оператор хранилища ключей и целевой установки", "draft-key-recovery.py → bootstrap-secret-drafts.sh restore",
-        "выбор защищённой копии на хосте, проверка ревизии и подтверждение восстановления", "test-install-contract"),
+    "смена ключей": ("Сменить ревизию ключей черновиков с проверкой исходной версии",
+        "Оператор с правом читать резерв, создавать новые резервы, заменять проекцию и читать состояние брокера",
+        "Мастер → Вход и сеть → Ключи установки → Подготовить смену, Сменить ключ, Сверить состояние",
+        "secret-draft-keys rotate → bootstrap-secret-drafts.sh rotate",
+        "Настольный. До смены нужен проверенный резерв. Успех требует подтверждения брокера",
+        "test_portable_keys.py, go test ./cmd/secret-draft-keys в secret-broker"),
+    "возврат ключей": ("Сохранить, проверить и восстановить набор ключей черновиков при повторной установке",
+        "Оператор с правом читать и создавать резерв и проекцию, читать состояние брокера",
+        "Мастер → Вход и сеть → Ключи установки → Сохранить резерв, Экспортировать резерв, Восстановить",
+        "draft-key-recovery.py → bootstrap-secret-drafts.sh restore",
+        "Настольный. Только при сохранённом состоянии брокера и точном совпадении набора",
+        "test_portable_keys.py, test-secret-draft-key-recovery-api"),
     "локальные секреты": missing("Подготовить, применить план обслуживания или сбросить локальное состояние",
         "Оператор одноразового кластера, проверенный sudo-маркер и чистая ревизия", "runtime-secret-maintenance.sh → runtime-secret-maintenance",
         "отдельная локальная форма с проверкой кластера, планом и явным подтверждением сброса. Для production запрещено",
@@ -351,8 +357,10 @@ PROFILES.update({
     "доступ SSH": missing("Подготовить целевой узел SSH Compose, применить или откатить конфигурацию",
         "Оператор конкретного узла с его разрешённым профилем", "tools/ssh-compose/target.py → bootstrap.py",
         "выбор узла, просмотр плана и сетевой политики, подтверждение, проверка и возврат", "Проверка отказа при подмене цели"),
-    "ключ SSH": missing("Создать пару ключей владельца SSH Compose", "Локальный владелец приватного файла",
-        "ssh-compose-owner-keygen", "выбор защищённых файлов на узле и подтверждение сохранения без вывода ключа", "Проверка отказа при занятом выходном пути"),
+    "ключ SSH": ("Создать пару ключей подписи владельца SSH Compose", "Локальный владелец личного каталога",
+        "Мастер → Вход и сеть → Ключи установки → Создать пару SSH Compose, Проверить пару",
+        "ssh-compose-owner-keygen", "Настольный. Новые файлы в личном каталоге. Установку на узел выполняют отдельно",
+        "test_portable_keys.py"),
     "служба SSH": internal("Ограничить выполнение запросов на управляемом узле", "Назначенная идентичность удалённого узла",
         "Запрос по SSH или запуск службы → закреплённая команда помощника на узле", "Проверка отказа для неподдерживаемой команды"),
     "первичный провайдер": missing("Проверить конфигурацию модели и импортировать либо восстановить подключение при установке",
@@ -563,6 +571,10 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_keys.py": {
+        "возврат ключей": ("state", "preserve", "export", "restore"),
+        "смена ключей": ("prepare", "rotate"), "ключ SSH": ("keygen", "verify"),
+    },
     "tools/install/portable_kubernetes.py": {
         "файл Kubernetes": ("export", "inspect"), "загрузка Kubernetes": ("upload", "observe"),
         "данные Secret": ("kubernetes.create", "kubernetes.replace", "kubernetes.apply", "kubernetes.edit", "kubernetes.patch"),
@@ -1197,7 +1209,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
+DESKTOP_ACTIONS = {"tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
                    "tools/install/portable_backup_catalog.py", "tools/install/portable_restore_targets.py",
@@ -1363,7 +1375,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.3.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.4.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1388,7 +1400,9 @@ def report():
         "2. **Работа с Kubernetes.** В [личном подключении](kubernetes-identity-setup-ui-2145.md) "
         "и при [подготовке Secret](managed-kubernetes-secret-material-2145.md) выберите «Вход и сеть» → «Файлы Kubernetes» в мастере. "
         "Для [перенаправления портов](kubernetes-gateway-stream-consumer-2145.md) откройте «Туннель Kubernetes» в том же разделе. "
-        "Содержимое файлов не передаётся веб-интерфейсу.",
+        "Содержимое файлов не передаётся веб-интерфейсу. В «Ключах установки» доступны "
+        "[восстановление и смена ключей черновиков](secret-drafts-1068.md) и "
+        "[создание ключей подписи SSH Compose](../../tools/ssh-compose/README.md).",
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
