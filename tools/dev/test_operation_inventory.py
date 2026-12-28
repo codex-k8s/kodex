@@ -258,6 +258,11 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[MAIL, "status"], "проверка БД")
         self.assertEqual(self.entries[RESTORE_OPERATOR, "prepare"], "начало восстановления доверия")
         self.assertEqual(self.entries[RESTORE_OPERATOR, "complete"], "завершение восстановления доверия")
+        for stage in ("prepare", "complete"):
+            profile = self.entries[RESTORE_OPERATOR, stage]
+            self.assertEqual(self.entries["tools/install/portable_authority_restore.py", stage], profile)
+            self.assertEqual(self.entries[RESTORE_OPERATOR, stage + "-reviewed"], profile)
+        self.assertEqual(self.entries[RESTORE_OPERATOR, "inspect-manifest"], "начало восстановления доверия")
         self.assertEqual(self.entries[AUTHORITY, "freshness-activate"], "активация доверия")
         self.assertEqual(self.entries[AUTHORITY, "rotation-abort"], "прерывание ротации")
         self.assertEqual(self.entries[AUTHORITY, "legacy-provenance-repair"], "происхождение")

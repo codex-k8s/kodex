@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ type RestoreOperatorConfig struct {
 	KubernetesTokenFile     string        `env:"INTERNAL_RPC_AUTHORITY_KUBERNETES_TOKEN_FILE"`
 	RestoreID               string        `env:"INTERNAL_RPC_AUTHORITY_RESTORE_ID"`
 	DatabaseClusterID       string        `env:"INTERNAL_RPC_AUTHORITY_DATABASE_CLUSTER_ID"`
+	ExpectedManifestSHA256  string        `env:"INTERNAL_RPC_AUTHORITY_EXPECTED_BACKUP_MANIFEST_SHA256"`
 	BackupResourceName      string        `env:"INTERNAL_RPC_AUTHORITY_CNPG_BACKUP_NAME"`
 	BarmanObjectName        string        `env:"INTERNAL_RPC_AUTHORITY_CNPG_BARMAN_OBJECT_NAME"`
 	RecoveryTarget          time.Time     `env:"INTERNAL_RPC_AUTHORITY_RECOVERY_TARGET"`
@@ -66,6 +68,15 @@ func LoadRestoreOperatorConfig() (RestoreOperatorConfig, error) {
 	}
 	if err := parseEnvironment(&config); err != nil {
 		return RestoreOperatorConfig{}, err
+	}
+	if config.Action == "prepare-reviewed" || config.Action == "complete-reviewed" {
+		if !regexp.MustCompile(`^[a-f0-9]{64}$`).MatchString(config.ExpectedManifestSHA256) ||
+			config.ExpectedManifestSHA256 == strings.Repeat("0", 64) {
+			return RestoreOperatorConfig{}, errors.New("reviewed restore manifest digest is required")
+		}
+		config.Action = strings.TrimSuffix(config.Action, "-reviewed")
+	} else if config.ExpectedManifestSHA256 != "" {
+		return RestoreOperatorConfig{}, errors.New("unexpected restore manifest digest")
 	}
 	config.RecoveryTarget = config.RecoveryTarget.UTC().Truncate(time.Second)
 	host, _, splitErr := net.SplitHostPort(config.ControllerAddress)
@@ -158,6 +169,9 @@ func RunRestoreOperator(
 	defer cancel()
 	manifest, err := manifestResolver.Resolve(callContext, config.RecoveryTarget)
 	if err != nil {
+		return err
+	}
+	if err := config.verifyManifest(manifest); err != nil {
 		return err
 	}
 	tokenRaw, err := securefile.ReadProjectedServiceAccountToken(
@@ -294,4 +308,13 @@ func loadRestoreClientTLS(
 		ServerName:   serverName,
 		Certificates: []tls.Certificate{certificate},
 	}, nil
+}
+
+// verifyManifest compares the freshly resolved digest before any reviewed controller RPC, leaving the original commands unchanged.
+// RU: verifyManifest сверяет полученный отпечаток до вызова контроллера с подтверждением, сохраняя исходные команды.
+func (config RestoreOperatorConfig) verifyManifest(manifest kubernetespitr.BackupManifest) error {
+	if config.ExpectedManifestSHA256 != "" && config.ExpectedManifestSHA256 != manifest.DigestSHA256 {
+		return errors.New("reviewed CNPG manifest changed")
+	}
+	return nil
 }

@@ -530,6 +530,15 @@ def main():
     authority.grid(row=6, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     controls.append(authority)
 
+    def open_authority_restore():
+        if not busy:
+            import portable_authority_restore
+            portable_authority_restore.RestorePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    authority_restore = ttk.Button(rpc, text="Восстановление БД полномочий…", command=open_authority_restore)
+    authority_restore.grid(row=7, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(authority_restore)
+
     release = tab("Выпуск")
     release_candidate = None
 

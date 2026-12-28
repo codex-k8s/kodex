@@ -179,6 +179,36 @@ func (resolver *ManifestResolver) Resolve(
 	if err != nil {
 		return BackupManifest{}, err
 	}
+	return resolver.inspect(backupRaw, clusterRaw, recoveryTarget)
+}
+
+// PreviewManifest checks an operator's local snapshot with the same CNPG rules as the live resolver, without authorizing recovery.
+// RU: PreviewManifest проверяет снимок оператора по тем же правилам CNPG, что и рабочий обработчик, без разрешения на восстановление.
+func PreviewManifest(raw []byte, now time.Time) (string, error) {
+	var input struct {
+		Backup         json.RawMessage `json:"backup"`
+		Cluster        json.RawMessage `json:"cluster"`
+		RecoveryTarget time.Time       `json:"recoveryTarget"`
+	}
+	if len(raw) > 2*maxResponseBytes+256 || json.Unmarshal(raw, &input) != nil ||
+		len(input.Backup) > maxResponseBytes || len(input.Cluster) > maxResponseBytes {
+		return "", errors.New("invalid CNPG preview input")
+	}
+	resolver := ManifestResolver{
+		config: ManifestResolverConfig{Namespace: "kodex-system", BackupName: "internal-rpc-authority-backup",
+			SourceCluster: "internal-rpc-authority-primary", BarmanObjectName: "internal-rpc-authority-backup", BarmanServerName: "internal-rpc-authority-primary"},
+		now: func() time.Time { return now },
+	}
+	manifest, err := resolver.inspect(input.Backup, input.Cluster, input.RecoveryTarget)
+	if err != nil {
+		return "", err
+	}
+	return manifest.DigestSHA256, nil
+}
+
+// inspect validates both snapshots and binds their exact resource versions into one canonical manifest.
+// RU: inspect проверяет два снимка и закрепляет их точные версии в едином каноническом манифесте.
+func (resolver *ManifestResolver) inspect(backupRaw, clusterRaw []byte, recoveryTarget time.Time) (BackupManifest, error) {
 	var backup backupEnvelope
 	var cluster sourceClusterEnvelope
 	if json.Unmarshal(backupRaw, &backup) != nil ||

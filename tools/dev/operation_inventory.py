@@ -414,12 +414,18 @@ PROFILES.update({
         "test_portable_sandbox.py, test_provider_sandbox_transition.py, test_provider_sandbox_fence_native.py"),
     "проба провайдера": internal("Проверить набор Pod перед разрешением платной пробы", "Доступ на чтение нагрузки",
         "Подготовка пробы → provider_probe_rollout.py", "test_provider_probe_rollout.py"),
-    "начало восстановления доверия": missing("Подготовить восстановление БД полномочий до выбранной точки во времени",
-        "Владелец операции, отдельный restore-operator с mTLS и служебным токеном", "INTERNAL_RPC_AUTHORITY_RESTORE_ACTION=prepare → RestoreControllerService.PrepareRestore",
-        "выбор манифеста и времени, проверка кластера, подтверждение и проверка перехода в QUIESCING", "go test ./internal/app в internal-rpc-authority"),
-    "завершение восстановления доверия": missing("Завершить подтверждённое восстановление БД полномочий",
-        "Тот же контур restore-operator с привязкой к восстановлению, кластеру, манифесту и времени", "INTERNAL_RPC_AUTHORITY_RESTORE_ACTION=complete → RestoreControllerService.CompleteRestore",
-        "сверка доказательств PITR и идентификатора операции, подтверждение и проверка COMPLETED", "go test ./internal/app в internal-rpc-authority"),
+    "начало восстановления доверия": ("Подготовить восстановление БД полномочий до выбранной точки во времени",
+        "Владелец операции, отдельный restore-operator с mTLS и служебным токеном",
+        "Мастер → Политика RPC → Восстановление БД полномочий → Подготовить восстановление БД полномочий",
+        "inspect-manifest → prepare-reviewed → общий с prepare вызов RestoreControllerService.PrepareRestore",
+        "Настольный. Стенд с проверенным образом. Манифест CNPG, время, задание, сверка QUIESCING и PREPARED",
+        "test_portable_authority_restore.py, go test ./internal/app в internal-rpc-authority"),
+    "завершение восстановления доверия": ("Завершить подтверждённое восстановление БД полномочий",
+        "Тот же контур restore-operator с привязкой к восстановлению, кластеру, манифесту и времени",
+        "Мастер → Политика RPC → Восстановление БД полномочий → Подтвердить независимое восстановление",
+        "inspect-manifest → complete-reviewed → общий с complete вызов RestoreControllerService.CompleteRestore",
+        "Настольный. Состояние PREPARED и точный манифест, проверка доказательств PITR контроллером и сверка COMPLETED",
+        "test_portable_authority_restore.py, go test ./internal/app в internal-rpc-authority"),
     "восстановление доверия": internal("Разделить управление восстановлением, выполнение PostgreSQL PITR и возврат работоспособности",
         "Раздельные служебные идентичности controller, pitr и recovery", "Заявка restore-operator → RunRestoreController, RunRestorePITR, RunRestoreRecovery",
         "go test ./internal/app в internal-rpc-authority"),
@@ -630,6 +636,10 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_authority_restore.py": {
+        "начало восстановления доверия": ("review", "apply", "readback", "prepare"),
+        "завершение восстановления доверия": ("complete",),
+    },
     "tools/install/portable_sessions.py": {
         "смена сеансов": ("install", "fresh", "cookies", "cutover", "backup", "window", "retire", "review", "apply", "readback"),
     },
@@ -781,8 +791,8 @@ MODE_PROFILES = {
         "происхождение": ("legacy-provenance-repair",),
     },
     RESTORE_OPERATOR: {
-        "начало восстановления доверия": ("prepare",),
-        "завершение восстановления доверия": ("complete",),
+        "начало восстановления доверия": ("inspect-manifest", "prepare", "prepare-reviewed"),
+        "завершение восстановления доверия": ("complete", "complete-reviewed"),
     },
     "tools/install/portable_backup_catalog.py": {
         "сверка резерва": ("inspect-candidate", "verify-reviewed"),
@@ -1369,7 +1379,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_sessions.py", "tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_authority_restore.py", "tools/install/portable_sessions.py", "tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1466,7 +1476,7 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
+        if path.endswith(("/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
@@ -1547,7 +1557,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.18.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.19.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1562,13 +1572,13 @@ def report():
         "`BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID` и `BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256`. "
         "Для восстановления доверия оператор отдельно задаёт `INTERNAL_RPC_AUTHORITY_RESTORE_ACTION`, "
         "`INTERNAL_RPC_AUTHORITY_RESTORE_ID`, `INTERNAL_RPC_AUTHORITY_DATABASE_CLUSTER_ID` и `INTERNAL_RPC_AUTHORITY_RECOVERY_TARGET`. "
-        "Доступ определяют серверные проверки, служебные идентичности и допуски соответствующего контура.",
+        "Для prepare-reviewed и complete-reviewed обязателен `INTERNAL_RPC_AUTHORITY_EXPECTED_BACKUP_MANIFEST_SHA256`. Доступ определяют серверные проверки, служебные идентичности и допуски соответствующего контура.",
         "", "## Приоритеты незакрытых сценариев", "",
         "1. **Восстановление и доступ к данным.** В [мастере и администрации](../runbooks/portable-install.md) "
         "доступна локальная копия Control Plane. Мастер также читает [копии из S3](#чтение-копий-и-квитанций-из-s3), "
         "сверяет содержимое, записывает квитанцию проверки после подтверждения, сверяет квитанцию пробы и отпечаток целей с файлом допуска. Для [репозитория резервных копий](backup-restore.md) "
         "доступны [создание копии и управление хранением](../runbooks/backup-controller.md), для отдельного стенда — проба с проверкой задания и допуска владельца. "
-        "Управление восстановлением доверия и ремонт прав после прерванной миграции требуют независимого от Control Center доступа оператора.",
+        "В разделе «Политика RPC» доступно [восстановление БД полномочий](authority-rotation-1390.md). Ремонт прав после прерванной миграции требует независимого от Control Center доступа оператора.",
         "2. **Работа с Kubernetes.** В [личном подключении](kubernetes-identity-setup-ui-2145.md) "
         "и при [подготовке Secret](managed-kubernetes-secret-material-2145.md) выберите «Вход и сеть» → «Файлы Kubernetes» в мастере. "
         "Для [перенаправления портов](kubernetes-gateway-stream-consumer-2145.md) откройте «Туннель Kubernetes» в том же разделе. "
