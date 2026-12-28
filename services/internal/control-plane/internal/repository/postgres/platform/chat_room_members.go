@@ -213,6 +213,11 @@ func (repository *Repository) ReplaceChatRoomMembers(ctx context.Context, p valu
 	if err != nil {
 		return empty, err
 	}
+	// The creator is first and the other users are sorted by roomAudience.
+	// Автор стоит первым, остальных участников упорядочивает roomAudience.
+	audienceChanged := !slices.EqualFunc(rec.room.Users, people, func(member entity.ChatRoomMember, ref string) bool {
+		return member.Ref == ref
+	})
 	err = tx.QueryRow(ctx, chatRoomReplace, current.organizationID, current.actorID, roomRef, people, staff, m.IdempotencyKey, digest, rec.room.Version).Scan(&rec.room.Version)
 	if err != nil {
 		return empty, chatPinWriteError(err)
@@ -220,6 +225,15 @@ func (repository *Repository) ReplaceChatRoomMembers(ctx context.Context, p valu
 	rec, err = readRoom(ctx, tx, current, roomRef)
 	if err != nil {
 		return empty, err
+	}
+	if audienceChanged {
+		// Changing room readers can revoke past uploads and run results at once.
+		// Force fresh project catalogs without sending room or file references.
+		// Смена читателей беседы может одновременно закрыть вложения и результаты.
+		// Перечитываем каталоги проекта без передачи ссылок на беседу или файлы.
+		if err := repository.emitPlatformEvent(ctx, tx, current, "PROJECT_CHANGED", rec.room.ProjectRef, rec.room.ProjectRef, "i18n:PROJECT_ACCESS_UPDATED"); err != nil {
+			return empty, err
+		}
 	}
 	if err := commitRoom(ctx, tx, current, rec, action); err != nil {
 		return empty, err

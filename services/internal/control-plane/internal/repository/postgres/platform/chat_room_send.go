@@ -16,30 +16,31 @@ import (
 )
 
 // roomAttachments validates the sender, exact file versions, current binding permissions and gallery limit.
+// The first checked file identifies a single catalog refresh for the entire set.
 // roomAttachments проверяет автора, редакции, текущее право передачи и размер галереи.
-func (repository *Repository) roomAttachments(ctx context.Context, tx pgx.Tx, current scope, rec roomRecord, ref string) (string, error) {
+func (repository *Repository) roomAttachments(ctx context.Context, tx pgx.Tx, current scope, rec roomRecord, ref string) (string, string, error) {
 	if ref == "" {
-		return "", nil
+		return "", "", nil
 	}
 	set, err := repository.resolveFinalizedAttachmentSet(ctx, tx, current, rec.projectID, ref, "RUN_INPUT", false)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var images int
 	var refs []string
 	if err := tx.QueryRow(ctx, chatRoomFiles, set.ID, current.actorID, current.organizationID, rec.projectID).Scan(&refs, &images); err != nil {
-		return "", errs.ErrUnavailable
+		return "", "", errs.ErrUnavailable
 	}
-	if int64(len(refs)) != set.ItemCount {
-		return "", errs.ErrNotFound
+	if len(refs) == 0 || int64(len(refs)) != set.ItemCount {
+		return "", "", errs.ErrNotFound
 	}
 	if images > 10 {
-		return "", errs.ErrInvalid
+		return "", "", errs.ErrInvalid
 	}
 	if _, _, err := repository.resolveAttachmentArtifacts(ctx, tx, current, rec.projectID, refs); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return set.ID, nil
+	return set.ID, refs[0], nil
 }
 
 // roomAddressees uses only structured mentions and a server-resolved reply, never text matching.
@@ -158,7 +159,7 @@ func (repository *Repository) SendChatRoomMessage(ctx context.Context, p value.P
 	if len(agents) > 0 && strings.TrimSpace(text) == "" {
 		return empty, errs.ErrInvalid
 	}
-	set, err := repository.roomAttachments(ctx, tx, current, rec, attachmentSetRef)
+	set, firstFile, err := repository.roomAttachments(ctx, tx, current, rec, attachmentSetRef)
 	if err != nil {
 		return empty, err
 	}
@@ -172,6 +173,15 @@ func (repository *Repository) SendChatRoomMessage(ctx context.Context, p value.P
 	task := roomTask(text, quote)
 	for _, agent := range agents {
 		if err := repository.dispatchRoomMessage(ctx, tx, p, current, rec, receipt.Ref, task, agent, attachmentSetRef); err != nil {
+			return empty, err
+		}
+	}
+	if firstFile != "" {
+		// A projectless wake makes each socket reread its own authorized catalog.
+		// The internal aggregate reference never enters a browser cursor.
+		// Без ссылки на проект каждая подписка перечитывает свой доступный каталог.
+		// Внутренняя ссылка на файл не передаётся в курсор браузера.
+		if err := repository.emitPlatformEvent(ctx, tx, current, "ARTIFACT_CHANGED", "", firstFile, "i18n:ARTIFACT_AVAILABLE"); err != nil {
 			return empty, err
 		}
 	}
