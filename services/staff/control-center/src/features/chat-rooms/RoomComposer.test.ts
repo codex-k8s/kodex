@@ -92,7 +92,14 @@ function mount(reply?: ChatRoomMessage) {
   return { state, room, props };
 }
 function mountForm(form: unknown, props: object) {
-  vi.stubGlobal("document", { cookie: "__Host-kodex-csrf=" + "a".repeat(43) });
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal(
+    "document",
+    Object.assign(new EventTarget(), {
+      cookie: "__Host-kodex-csrf=" + "a".repeat(43),
+      hidden: false,
+    }),
+  );
   let state: unknown;
   const component = form as {
     setup(props: object, context: SetupContext): unknown;
@@ -289,7 +296,7 @@ it("при повторе создания после обновления сп�
   }) as {
     title: Ref<string>;
     users: Ref<string[]>;
-    reload: Ref<number>;
+    people: Ref<{ ref: string }[]>;
     ready: Ref<boolean>;
     save(): Promise<void>;
   };
@@ -299,10 +306,17 @@ it("при повторе создания после обновления сп�
   await nextTick();
   await state.save();
   expect(keys.size).toBe(1);
-  state.reload.value++;
-  await nextTick();
-  await vi.waitFor(() => expect(state.ready.value).toBe(true));
+  const attempts = sdk.createChatRoom.mock.calls.length;
+  window.dispatchEvent(new Event("pagehide"));
+  expect(state.ready.value).toBe(false);
+  expect(state.people.value).toEqual([]);
   await state.save();
+  expect(sdk.createChatRoom).toHaveBeenCalledTimes(attempts);
+  window.dispatchEvent(new Event("pageshow"));
+  await vi.waitFor(() => expect(state.ready.value).toBe(true));
+  expect(state.users.value).toEqual(["other"]);
+  await state.save();
+  expect(sdk.createChatRoom.mock.calls.length).toBeGreaterThan(attempts);
   expect(keys.size).toBe(1);
   state.users.value = [];
   await nextTick();
