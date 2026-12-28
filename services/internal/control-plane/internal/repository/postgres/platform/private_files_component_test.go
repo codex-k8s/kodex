@@ -110,6 +110,20 @@ func TestPrivateFilesComponent(t *testing.T) {
 		t.Fatalf("foreign impact: %v", err)
 	}
 	mixed := finalizedAttachmentSetRef(t, ctx, service, alice, project, "RUN_INPUT", "mixed-files", common.Ref, files[0].Ref)
+	// checkSetAudit compares existence and pagination of the exact set on the audit read path.
+	// checkSetAudit сравнивает доступность и разбиение записей точного набора в журнале аудита.
+	checkSetAudit := func(actor value.Principal, ref string, expected int) {
+		t.Helper()
+		filter := query.Filter{ProjectRef: project, ResourceRef: ref, Page: query.Page{Size: 1}}
+		events, next, err := service.ListAuditEvents(ctx, actor, filter)
+		if err != nil || len(events) != expected || next != "" {
+			t.Fatalf("attachment audit expected=%d got=%d err=%v", expected, len(events), err)
+		}
+		if expected != 0 && (events[0].ResourceKind != "ATTACHMENT_SET" || events[0].ResourceRef != ref) {
+			t.Fatal("wrong attachment set audit identity")
+		}
+	}
+	checkSetAudit(owner, mixed, 0)
 	for _, token := range []string{"", encodeAttachmentSetCursor(2)} {
 		if _, _, err := service.GetAttachmentSet(ctx, owner, mixed, query.Page{Size: 1, Token: token}); !errors.Is(err, errs.ErrNotFound) {
 			t.Fatalf("mixed attachment set exposed metadata: %v", err)
@@ -198,6 +212,7 @@ func TestPrivateFilesComponent(t *testing.T) {
 
 	// Оставляем черновик второго участника рядом с общим файлом до получения каталога инструментов.
 	pending := execute(command.CreateAttachmentSetDraft, bob, "pending", nil, command.AttachmentSetDraftInput{ProjectRef: project, Purpose: "RUN_INPUT", ArtifactRefs: []string{files[1].Ref}}).AttachmentSet
+	checkSetAudit(owner, pending.Ref, 0)
 	if _, _, err := service.GetAttachmentSet(ctx, owner, pending.Ref, query.Page{}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("foreign unsubmitted draft exposed: %v", err)
 	}
@@ -239,11 +254,14 @@ func TestPrivateFilesComponent(t *testing.T) {
 	if _, err := service.GetArtifact(ctx, bob, files[3].Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("unused finalized attachment: %v", err)
 	}
+	checkSetAudit(owner, set, 1)
+	checkSetAudit(admin, set, 0)
 	shared := execute(command.LaunchRun, owner, "shared", nil, command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "WORKFLOW", Ref: workflow.Ref}, Task: "Shared analysis", AttachmentSetRef: set}).Run
 	if _, err := service.GetArtifact(ctx, bob, files[3].Ref); err != nil {
 		t.Fatalf("shared workflow attachment: %v", err)
 	}
 
+	checkSetAudit(admin, set, 1)
 	t.Run("workflow and private output with the same name", func(t *testing.T) {
 		claim := claimComponentExecution(t, ctx, service, worker, shared.Ref, "shared-coordinator")
 		completeClaimedExecution(t, ctx, service, worker, claim, "shared-coordinator", true)
