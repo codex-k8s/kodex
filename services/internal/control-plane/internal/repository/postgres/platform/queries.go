@@ -46,6 +46,7 @@ func (repository *Repository) GetBootstrapState(ctx context.Context, principal v
 	if err != nil {
 		return platformrepo.BootstrapState{}, errs.ErrUnavailable
 	}
+	state.SupportViewRef = principal.SupportViewRef
 	state.Bootstrapped = bootstrappedAt != nil
 	state.OnboardingCompleted = onboardingAt != nil
 	state.OrganizationRef = scope.organizationRef

@@ -67,6 +67,7 @@ var definitions = []entity.PermissionDefinition{
 	permission("runtime.environment.delete", "ADMIN", []string{"ORGANIZATION", "PROJECT", "RESOURCE_KIND", "RESOURCE_INSTANCE"}, []string{"RUNTIME_ENVIRONMENT"}, false),
 	permission("provider.account.view", "READ", []string{"ORGANIZATION", "RESOURCE_KIND", "RESOURCE_INSTANCE"}, []string{"PROVIDER_ACCOUNT"}, false),
 	permission("chat.overview", "ADMIN", []string{"ORGANIZATION"}, []string{"ORGANIZATION"}, false),
+	permission("support.view", "ADMIN", []string{"ORGANIZATION"}, []string{"ORGANIZATION"}, false),
 	permission("provider.route.approve", "APPROVE", []string{"ORGANIZATION"}, []string{"ORGANIZATION"}, false),
 	permission("provider.account.manage", "ADMIN", []string{"ORGANIZATION", "RESOURCE_KIND", "RESOURCE_INSTANCE"}, []string{"PROVIDER_ACCOUNT"}, false),
 	permission("provider.account.authorize", "ADMIN", []string{"ORGANIZATION", "RESOURCE_KIND", "RESOURCE_INSTANCE"}, []string{"PROVIDER_ACCOUNT"}, false),

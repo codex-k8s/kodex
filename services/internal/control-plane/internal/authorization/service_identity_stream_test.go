@@ -98,7 +98,7 @@ func (owner *streamOwnerFixture) VerifyToken(context.Context, string) (oidcverif
 	if !owner.user {
 		return oidcverifier.Principal{}, errors.New("unexpected user verification")
 	}
-	return oidcverifier.Principal{Subject: "external-user", OrganizationID: "external-org", SessionRevision: 9}, nil
+	return oidcverifier.Principal{Subject: "external-user", OrganizationID: "external-org", SessionID: "session-fixture", SessionRevision: 9}, nil
 }
 
 // TestServiceStreamBindsArtifactMetadataAndAcceptsBodyChunks checks first artifact metadata

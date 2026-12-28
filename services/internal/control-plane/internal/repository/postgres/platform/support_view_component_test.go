@@ -1,0 +1,293 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+)
+
+// TestSupportViewsComponent exercises session-scoped read authority, receipt replay, revocation
+// and private file visibility against an isolated installation with synthetic participants.
+// TestSupportViewsComponent проверяет область сессии, повторы квитанций, отзыв права и видимость
+// личных файлов на изолированной установке с синтетическими участниками.
+func TestSupportViewsComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	t.Run("OIDC logout", supportOIDCLogout)
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	r := newSyntheticRuntimeComponentRepository(t, ctx, pool)
+	configureComponentArtifactScanner(t, r)
+	seedObservedCatalogFixture(t, ctx, r)
+	service, owner := newProjectOwnerComponentService(t, ctx, r)
+	execute := newComponentCommandExecutor(t, ctx, service, "support-")
+	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Support", Language: "en"}).Project.Ref
+	target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project}
+	member := func(name, role string) (value.Principal, string) {
+		t.Helper()
+		p, ref := previewAuthorityActor(t, ctx, r, service, owner, "support-"+name, []string{"project.view", "artifact.view", "artifact.upload", "artifact.download"}, target)
+		execute(command.AddPlatformMembership, owner, name, nil, command.PlatformMembershipInput{UserRef: ref, Role: role, Active: true})
+		return p, ref
+	}
+	alice, aliceRef := member("alice", "MEMBER")
+	bob, bobRef := member("bob", "MEMBER")
+	admin, adminRef := member("admin", "ADMINISTRATOR")
+	for _, p := range []*value.Principal{&alice, &admin, &owner} {
+		p.CredentialSessionDigest = value.SessionDigest("session-" + p.ActorID)
+		p.CredentialAuthenticatedAt = time.Now()
+		p.CredentialACR = "1"
+		p.CredentialAMR = []string{"pwd"}
+		p.Permission = "platform.query.artifacts.get"
+	}
+	upload := func(p value.Principal, name string) string {
+		t.Helper()
+		file, err := service.UploadArtifact(ctx, p, value.Mutation{IdempotencyKey: "support-file-" + name}, platformrepo.ArtifactUpload{
+			ProjectRef: project, FileName: "view-" + name + ".txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file.Ref
+	}
+	personal, operator := upload(alice, "private"), upload(owner, "operator")
+	other := upload(bob, "second")
+	initial, err := service.GetBootstrapState(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(p value.Principal, state string, canStart bool) {
+		t.Helper()
+		v, err := service.GetSupportView(ctx, p)
+		if err != nil || v.State != state || v.CanStart != canStart || (state != "ACTIVE" && (v.SubjectName != "" || v.SubjectRef != "" || v.Ref != "" || v.ExpiresAt != "")) {
+			t.Fatalf("support state=%s canStart=%v want=%s/%v err=%v", v.State, v.CanStart, state, canStart, err)
+		}
+	}
+	const reason = "Synthetic request"
+	start := func(p value.Principal, key, subject, cause string, want error) entity.SupportView {
+		t.Helper()
+		v, err := service.StartSupportView(ctx, p, value.Mutation{IdempotencyKey: "support-start-" + key}, subject, cause)
+		if !errors.Is(err, want) {
+			t.Fatalf("start %s: %v, want %v", key, err, want)
+		}
+		return v
+	}
+	check(owner, "IDLE", true)
+	check(alice, "IDLE", false)
+	check(admin, "IDLE", false)
+	stale := owner
+	stale.CredentialAuthenticatedAt = time.Now().Add(-6 * time.Minute)
+	start(stale, "stale", aliceRef, reason, errs.ErrFreshAuthenticationRequired)
+	stale = owner
+	stale.CredentialAMR = nil
+	start(stale, "noninteractive", aliceRef, reason, errs.ErrFreshAuthenticationRequired)
+	stale = owner
+	stale.CredentialSessionDigest = ""
+	start(stale, "nosession", aliceRef, reason, errs.ErrForbidden)
+	start(admin, "unbound", aliceRef, reason, errs.ErrForbidden)
+	start(owner, "self", initial.Actor.Ref, reason, errs.ErrForbidden)
+	start(owner, "elevated", adminRef, reason, errs.ErrForbidden)
+	if _, err := pool.Exec(ctx, `WITH foreign_org AS (
+ INSERT INTO control_plane.organizations(ref,name) VALUES ('org_support_foreign','Foreign support fixture') RETURNING id)
+ INSERT INTO control_plane.subjects(organization_id,ref,issuer,external_subject_digest,display_name)
+ SELECT id,'usr_support_foreign','fixture',repeat('f',64),'Foreign support user' FROM foreign_org`); err != nil {
+		t.Fatal(err)
+	}
+	start(owner, "foreign", "usr_support_foreign", reason, errs.ErrForbidden)
+	start(owner, "unknown", "usr_unavailable", reason, errs.ErrForbidden)
+	start(owner, "blank", aliceRef, "   ", errs.ErrInvalid)
+	start(owner, "long", aliceRef, strings.Repeat("я", 501), errs.ErrInvalid)
+	view := start(owner, "owner", aliceRef, reason, nil)
+	expires, err := time.Parse(time.RFC3339Nano, view.ExpiresAt)
+	if err != nil || time.Until(expires) < 9*time.Minute || time.Until(expires) > 10*time.Minute || view.State != "ACTIVE" || view.Ref == "" || view.SubjectRef != aliceRef || view.CanStart {
+		t.Fatal("invalid active view")
+	}
+	if replay := start(owner, "owner", aliceRef, reason, nil); replay != view {
+		t.Fatal("replay changed admission")
+	}
+	start(owner, "owner", aliceRef, "changed", errs.ErrIdempotencyReuse)
+	start(owner, "nested", aliceRef, reason, errs.ErrConflict)
+	check(owner, "ACTIVE", false)
+	if err := r.CheckSupportResponse(ctx, owner, true); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("late original response: %v", err)
+	}
+	if _, err := r.SupportPrincipal(ctx, owner, false, view.Ref); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("write: %v", err)
+	}
+	for _, ref := range []string{"", "sv_stale"} {
+		if _, err := r.SupportPrincipal(ctx, owner, true, ref); !errors.Is(err, errs.ErrSupportViewChanged) {
+			t.Fatalf("missing or stale binding: %v", err)
+		}
+	}
+	bootstrap := owner
+	bootstrap.Permission = "platform.query.bootstrap.get"
+	if p, err := r.SupportPrincipal(ctx, bootstrap, true, ""); err != nil || p.SupportViewRef != view.Ref {
+		t.Fatalf("bootstrap binding: %v", err)
+	}
+	effective, err := r.SupportPrincipal(ctx, owner, true, view.Ref)
+	if err != nil || effective.ActorID != alice.ActorID || effective.SupportActorID != owner.ActorID || effective.SupportViewRef != view.Ref || !effective.CredentialAuthenticatedAt.IsZero() {
+		t.Fatalf("switch identity: %v", err)
+	}
+	if state, err := service.GetBootstrapState(ctx, effective); err != nil || state.SupportViewRef != view.Ref || state.Actor.Ref != aliceRef || state.PlatformRole == "OWNER" {
+		t.Fatalf("bootstrap: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, effective, personal); err != nil {
+		t.Fatalf("read as member: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, effective, operator); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("operator file disclosed: %v", err)
+	}
+	page, count, _, err := service.ListArtifacts(ctx, effective, query.Filter{ProjectRef: project, Query: "view-", Page: query.Page{Size: 1}})
+	if err != nil || count != 1 || len(page) != 1 || page[0].Ref != personal {
+		t.Fatalf("visible files: %v, count %d", err, count)
+	}
+	if err := r.CheckSupportResponse(ctx, effective, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SupportPrincipal(ctx, effective, true, view.Ref); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("nested: %v", err)
+	}
+	second := owner
+	second.CredentialSessionDigest = value.SessionDigest("second")
+	check(second, "IDLE", true)
+	stop := value.Mutation{IdempotencyKey: "support-stop"}
+	if _, err := service.StopSupportView(ctx, second, stop, view.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("stop in another session: %v", err)
+	}
+	for range 2 {
+		if v, err := service.StopSupportView(ctx, owner, stop, view.Ref); err != nil || v.State != "IDLE" {
+			t.Fatalf("stop: %v", err)
+		}
+	}
+	start(owner, "owner", aliceRef, reason, errs.ErrConflict)
+	for _, read := range []bool{false, true} {
+		if _, err := r.SupportPrincipal(ctx, owner, read, view.Ref); !errors.Is(err, errs.ErrSupportViewChanged) {
+			t.Fatalf("request became operator after stop: %v", err)
+		}
+	}
+	if err := r.CheckSupportResponse(ctx, effective, true); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("late response: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, effective, personal); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale principal: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, owner, personal); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("access after stop: %v", err)
+	}
+
+	next := start(owner, "switch", bobRef, reason, nil)
+	if _, err := service.StopSupportView(ctx, owner, stop, view.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("stale stop: %v", err)
+	}
+	if err := r.CheckSupportResponse(ctx, effective, true); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("stale view after switch: %v", err)
+	}
+	switched, err := r.SupportPrincipal(ctx, owner, true, next.Ref)
+	if err != nil || switched.ActorID != bob.ActorID {
+		t.Fatalf("second view: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, switched, personal); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("stale file after switch: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, switched, other); err != nil {
+		t.Fatalf("second member file: %v", err)
+	}
+	if _, err := service.StopSupportView(ctx, owner, value.Mutation{IdempotencyKey: "support-stop-next"}, next.Ref); err != nil {
+		t.Fatal(err)
+	}
+	role := createRoleImageAccessRole(t, ctx, service, owner, "support-supervisor-role", "Support view", []string{"support.view"}, []string{"ORGANIZATION"})
+	binding := createRoleImageAccessBinding(t, ctx, service, owner, "support-grant", adminRef, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+	check(admin, "IDLE", true)
+	adminView := start(admin, "bound", aliceRef, reason, nil)
+	delegated, err := r.SupportPrincipal(ctx, admin, true, adminView.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execute(command.RevokeAccessBinding, owner, "revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
+	if err := r.CheckSupportResponse(ctx, delegated, true); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("revoked response: %v", err)
+	}
+	check(admin, "REVOKED", false)
+	_, err = pool.Exec(ctx, `INSERT INTO control_plane.support_views
+ (ref,organization_id,actor_id,subject_id,session_digest,request_digest,reason,started_at,expires_at)
+ SELECT 'sv_expired',organization_id,actor_id,subject_id,$2,request_digest,reason,statement_timestamp()-interval '11 minutes',statement_timestamp()-interval '1 minute'
+ FROM control_plane.support_views WHERE ref=$1`, view.Ref, second.CredentialSessionDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Permission = "platform.query.bootstrap.get"
+	if restored, err := r.SupportPrincipal(ctx, second, true, ""); err != nil || restored.ActorID != owner.ActorID || restored.SupportViewRef != "" {
+		t.Fatalf("expired bootstrap: %v", err)
+	}
+	check(second, "EXPIRED", true)
+	audit := evidenceRetentionAdministrator(t, ctx, pool.Config().ConnConfig)
+	var linked int
+	err = audit.QueryRow(ctx, `SELECT count(DISTINCT e.event_kind) FROM control_plane.support_view_events e
+ JOIN control_plane.support_views v ON e.view_ref=v.ref AND e.actor_id=v.actor_id AND e.subject_id=v.subject_id
+ WHERE e.view_ref=$1 AND e.actor_id=$2::uuid AND e.subject_id=$3::uuid AND v.reason=$4`, view.Ref, owner.ActorID, alice.ActorID, reason).Scan(&linked)
+	if err != nil || linked != 4 {
+		t.Fatalf("audit parties: %d %v", linked, err)
+	}
+	var audited int
+	err = pool.QueryRow(ctx, `SELECT count(DISTINCT action) FROM control_plane.audit_events WHERE resource_kind='SUPPORT_VIEW' AND safe_summary NOT LIKE '%'||$1::text||'%'`, reason).Scan(&audited)
+	if err != nil || audited != 6 {
+		t.Fatalf("audit actions: %d %v", audited, err)
+	}
+}
+
+// supportOIDCLogout checks that session revocation closes the active view and rejects the remaining
+// download chunks, even when the previous admission and client locator still match.
+// supportOIDCLogout проверяет закрытие просмотра при отзыве сессии и запрет оставшихся частей
+// скачивания даже при совпадении прежнего допуска и ссылки клиента.
+func supportOIDCLogout(t *testing.T) {
+	r, pool, identity := standardOIDCSessionFixture(t)
+	ctx := t.Context()
+	identity.Operation = platformrepo.StandardOIDCResolveOperation
+	binding, err := r.ResolveStandardOIDCIdentity(ctx, identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := value.Principal{ActorID: binding.ActorID, AuthorityTenant: binding.OrganizationID, CredentialRevision: binding.Revision, CredentialSessionDigest: value.SessionDigest(identity.SessionID), CredentialAuthenticatedAt: binding.AuthenticatedAt, CredentialACR: "1", CredentialAMR: []string{"pwd"}, CallerWorkload: identity.CallerWorkload, Permission: "platform.command.support-view.start", CorrelationRef: "support-oidc-logout"}
+	identity.Subject, identity.SessionID, identity.DisplayName = "20000000-0000-4000-8000-000000000022", "30000000-0000-4000-8000-000000000022", "Synthetic support user"
+	if _, err := r.ResolveStandardOIDCIdentity(ctx, identity); !errors.Is(err, errs.ErrOIDCAccessPending) {
+		t.Fatal("expected pending user")
+	}
+	service, err := platformservice.New(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subjects, _, err := service.ListAccessSubjects(ctx, owner, query.Filter{Query: identity.DisplayName, Page: query.Page{Size: 10}}, "USER")
+	if err != nil || len(subjects) != 1 {
+		t.Fatal("missing user")
+	}
+	execute := newComponentCommandExecutor(t, ctx, service, "support-session-")
+	execute(command.AddPlatformMembership, owner, "member", nil, command.PlatformMembershipInput{UserRef: subjects[0].Ref, Role: "MEMBER", Active: true})
+	view, err := service.StartSupportView(ctx, owner, value.Mutation{IdempotencyKey: "support-oidc-session"}, subjects[0].Ref, "Synthetic reason")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.SupportPrincipal(ctx, owner, true, view.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := r.RevokeStandardOIDCSession(ctx, owner.AuthorityTenant, owner.ActorID, owner.CredentialRevision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.CheckSupportResponse(ctx, p, true); !errors.Is(err, errs.ErrSupportViewChanged) {
+		t.Fatalf("download after logout: %v", err)
+	}
+	var closed int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.support_views WHERE ref=$1 AND state='REVOKED' AND ended_at IS NOT NULL`, view.Ref).Scan(&closed); err != nil || closed != 1 {
+		t.Fatal("support session not closed at logout")
+	}
+}

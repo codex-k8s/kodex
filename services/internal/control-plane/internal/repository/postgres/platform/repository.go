@@ -839,6 +839,11 @@ func (repository *Repository) ResolvePrincipal(ctx context.Context, principal va
 	if uuid.Validate(principal.ActorID) != nil || uuid.Validate(principal.AuthorityTenant) != nil {
 		return value.Principal{}, errs.ErrForbidden
 	}
+	if principal.SupportActorID != "" || principal.SupportViewRef != "" {
+		if err := repository.CheckSupportResponse(ctx, principal, true); err != nil {
+			return value.Principal{}, err
+		}
+	}
 	var actorRef, organizationRef string
 	if err := repository.pool.QueryRow(ctx, queryResolveVerifiedPrincipal, principal.ActorID, principal.AuthorityTenant).Scan(&actorRef, &organizationRef); errors.Is(err, pgx.ErrNoRows) {
 		return value.Principal{}, errs.ErrForbidden

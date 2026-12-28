@@ -50,6 +50,9 @@ func writeRPCProblem(writer http.ResponseWriter, err error) {
 		statusCode, name = http.StatusUnauthorized, "UNAUTHENTICATED"
 	case codes.PermissionDenied:
 		statusCode, name = http.StatusForbidden, "PERMISSION_DENIED"
+		if rpcErrorHasClosedReason(err, "SUPPORT_VIEW_CHANGED") {
+			writer.Header().Set("X-Kodex-Support-Ended", "1")
+		}
 		if rpcErrorHasReason(err, freshAuthenticationRequiredReason) {
 			name = freshAuthenticationRequiredReason
 		}

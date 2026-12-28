@@ -17,7 +17,7 @@ import (
 // lease field в commitment.
 func TestRoleImageBuildIntentCorrelation(t *testing.T) {
 	lease := roleimagerepo.BuildLeaseInput{
-		Principal: value.Principal{ActorID: "actor", AuthorityTenant: "organization", ProjectRef: "project",
+		Principal: value.Principal{CredentialSessionDigest: value.SessionDigest("intent-session"), SupportActorID: "operator", SupportViewRef: "view", ActorID: "actor", AuthorityTenant: "organization", ProjectRef: "project",
 			Permission: "permission", CorrelationRef: "first-verified-RPC", CallerWorkload: "role-image-builder",
 			CredentialRevision: 3, CredentialAuthenticatedAt: time.Unix(100, 0).UTC(), CredentialACR: "acr", CredentialAMR: []string{"amr"}},
 		IdempotencyKey: "same-key", BuildRef: "build", LeaseToken: "lease", ExpectedVersion: 2, ExpectedFence: 3, ExpectedAttempt: 1,

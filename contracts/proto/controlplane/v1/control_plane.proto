@@ -2272,6 +2272,8 @@ message BootstrapState {
   PlatformRole platform_role = 7;
   SpeechTranscriptionAvailability speech_transcription = 8;
   string organization_ref = 9;
+  // Ссылка активного просмотра этой сессии, только для сверки состояния клиента.
+  string support_view_ref = 10;
 }
 
 message SpeechTranscriptionAvailability {

@@ -206,7 +206,7 @@ func (service *Service) Resolve(ctx context.Context, input Input) (value.Princip
 	if resolved.RuntimeExecution != nil {
 		return value.Principal{}, errs.ErrForbidden
 	}
-	principal := value.Principal{ActorID: resolved.ActorID, AuthorityTenant: resolved.OrganizationID, ProjectRef: resolved.ProjectID, Permission: admission.Permission, CallerWorkload: workload, CorrelationRef: uuid.NewString(), CredentialRevision: generation, CredentialAuthenticatedAt: credential.AuthenticatedAt, CredentialACR: credential.ACR, CredentialAMR: append([]string(nil), credential.AMR...)}
+	principal := value.Principal{CredentialSessionDigest: value.SessionDigest(credential.SessionID), ActorID: resolved.ActorID, AuthorityTenant: resolved.OrganizationID, ProjectRef: resolved.ProjectID, Permission: admission.Permission, CallerWorkload: workload, CorrelationRef: uuid.NewString(), CredentialRevision: generation, CredentialAuthenticatedAt: credential.AuthenticatedAt, CredentialACR: credential.ACR, CredentialAMR: append([]string(nil), credential.AMR...)}
 	if err = principal.Validate(); err != nil {
 		return value.Principal{}, errs.ErrForbidden
 	}

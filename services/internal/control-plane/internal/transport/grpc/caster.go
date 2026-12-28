@@ -1225,7 +1225,7 @@ func castIncident(value entity.Incident) *controlplanev1.Incident {
 // castBootstrap projects initialization/onboarding, resolved actor/role and assistant readiness, while forwarding STT eligibility/reason with Available explicitly false; speech readiness is not inferred here.
 // castBootstrap отображает инициализацию, первичную настройку, разрешённых пользователя и роль и готовность помощника, передавая допустимость и причину STT с явно ложным Available; готовность распознавания речи здесь не выводит.
 func castBootstrap(value repository.BootstrapState) *controlplanev1.BootstrapState {
-	return &controlplanev1.BootstrapState{OrganizationRef: value.OrganizationRef, Initialized: value.Bootstrapped, OnboardingComplete: value.OnboardingCompleted, WebOnlyReady: value.Assistant.Ready, Assistant: castAssistant(value.Assistant), CurrentUser: castUser(value.Actor), PlatformRole: platformRole(value.PlatformRole), NextActions: nextActions(value.NextActions),
+	return &controlplanev1.BootstrapState{SupportViewRef: value.SupportViewRef, OrganizationRef: value.OrganizationRef, Initialized: value.Bootstrapped, OnboardingComplete: value.OnboardingCompleted, WebOnlyReady: value.Assistant.Ready, Assistant: castAssistant(value.Assistant), CurrentUser: castUser(value.Actor), PlatformRole: platformRole(value.PlatformRole), NextActions: nextActions(value.NextActions),
 		SpeechTranscription: &controlplanev1.SpeechTranscriptionAvailability{Eligible: value.SpeechTranscription.Eligible, Available: false, Reason: value.SpeechTranscription.Reason}}
 }
 

@@ -32,6 +32,7 @@ type WorkMessageInput struct {
 // помощника и доступность транскрипции; это не principal и не доказательство
 // новой bootstrap-транзакции.
 type BootstrapState struct {
+	SupportViewRef                    string
 	SpeechTranscription               entity.SpeechTranscriptionAvailability
 	Bootstrapped, OnboardingCompleted bool
 	OrganizationRef                   string

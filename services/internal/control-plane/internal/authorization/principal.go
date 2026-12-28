@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/authorityclient"
+	api "github.com/codex-k8s/kodex/libs/go/internalrpcauth/gen/internalrpcauthority/v1"
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
@@ -51,8 +52,16 @@ func Principal(ctx context.Context, fullMethod string) (value.Principal, error) 
 		principal.CredentialAMR = append([]string(nil), principal.CredentialAMR...)
 		return principal, nil
 	}
-	verified, ok := authorityclient.VerifiedAuthorizationContext(ctx)
-	if !ok || verified.GetContractVersion() != 1 ||
+	verified, _ := authorityclient.VerifiedAuthorizationContext(ctx)
+	return legacyPrincipal(verified, fullMethod)
+}
+
+// legacyPrincipal binds a verified signed proof to the RPC. Browser authority must carry matching
+// OIDC provenance. Runtime grants may describe a human origin without granting browser access.
+// legacyPrincipal связывает проверенное подписанное доказательство с RPC. Для браузера нужна
+// соответствующая сессия OIDC. Указание автора задания не даёт ему полномочий браузера.
+func legacyPrincipal(verified *api.VerifiedAuthorizationContext, fullMethod string) (value.Principal, error) {
+	if verified.GetContractVersion() != 1 ||
 		verified.GetAudience() != expectedAudience ||
 		verified.GetTargetWorkloadId() != expectedWorkloadID ||
 		verified.GetFullMethod() != fullMethod ||
@@ -69,6 +78,13 @@ func Principal(ctx context.Context, fullMethod string) (value.Principal, error) 
 		CorrelationRef:     verified.GetJti(),
 		CallerWorkload:     verified.GetCallerWorkloadId(),
 		CredentialRevision: verified.GetCallerCredentialRevision(),
+	}
+	if verified.GetCallerWorkloadId() == "control-api-gateway" {
+		provenance := verified.GetAuthority().GetActor().GetProvenance()
+		principal.CredentialSessionDigest = value.SessionDigest(provenance.GetReference())
+		if verified.GetAuthority().GetActorKind() != api.ActorKind_ACTOR_KIND_HUMAN || principal.CredentialSessionDigest == "" || provenance.GetSource() != api.AuthoritySource_AUTHORITY_SOURCE_OIDC_SESSION || provenance.GetRevision() != principal.CredentialRevision {
+			return value.Principal{}, errors.New("verified session provenance is invalid")
+		}
 	}
 	if authenticatedAt := verified.GetCredentialAuthenticatedAt(); authenticatedAt != nil && authenticatedAt.IsValid() {
 		principal.CredentialAuthenticatedAt = authenticatedAt.AsTime().UTC()

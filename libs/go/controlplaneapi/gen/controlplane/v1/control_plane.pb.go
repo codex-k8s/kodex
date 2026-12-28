@@ -19314,8 +19314,10 @@ type BootstrapState struct {
 	PlatformRole        PlatformRole                     `protobuf:"varint,7,opt,name=platform_role,json=platformRole,proto3,enum=controlplane.v1.PlatformRole" json:"platform_role,omitempty"`
 	SpeechTranscription *SpeechTranscriptionAvailability `protobuf:"bytes,8,opt,name=speech_transcription,json=speechTranscription,proto3" json:"speech_transcription,omitempty"`
 	OrganizationRef     string                           `protobuf:"bytes,9,opt,name=organization_ref,json=organizationRef,proto3" json:"organization_ref,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Ссылка активного просмотра этой сессии, только для сверки состояния клиента.
+	SupportViewRef string `protobuf:"bytes,10,opt,name=support_view_ref,json=supportViewRef,proto3" json:"support_view_ref,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *BootstrapState) Reset() {
@@ -19407,6 +19409,13 @@ func (x *BootstrapState) GetSpeechTranscription() *SpeechTranscriptionAvailabili
 func (x *BootstrapState) GetOrganizationRef() string {
 	if x != nil {
 		return x.OrganizationRef
+	}
+	return ""
+}
+
+func (x *BootstrapState) GetSupportViewRef() string {
+	if x != nil {
+		return x.SupportViewRef
 	}
 	return ""
 }
@@ -106590,7 +106599,7 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\rcore_affected\x18\t \x01(\bR\fcoreAffected\x129\n" +
 	"\n" +
 	"created_at\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x9e\x04\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xc8\x04\n" +
 	"\x0eBootstrapState\x12 \n" +
 	"\vinitialized\x18\x01 \x01(\bR\vinitialized\x12/\n" +
 	"\x13onboarding_complete\x18\x02 \x01(\bR\x12onboardingComplete\x12$\n" +
@@ -106600,7 +106609,9 @@ const file_controlplane_v1_control_plane_proto_rawDesc = "" +
 	"\fnext_actions\x18\x06 \x03(\x0e2\x1b.controlplane.v1.NextActionR\vnextActions\x12B\n" +
 	"\rplatform_role\x18\a \x01(\x0e2\x1d.controlplane.v1.PlatformRoleR\fplatformRole\x12c\n" +
 	"\x14speech_transcription\x18\b \x01(\v20.controlplane.v1.SpeechTranscriptionAvailabilityR\x13speechTranscription\x12)\n" +
-	"\x10organization_ref\x18\t \x01(\tR\x0forganizationRef\"s\n" +
+	"\x10organization_ref\x18\t \x01(\tR\x0forganizationRef\x12(\n" +
+	"\x10support_view_ref\x18\n" +
+	" \x01(\tR\x0esupportViewRef\"s\n" +
 	"\x1fSpeechTranscriptionAvailability\x12\x1a\n" +
 	"\beligible\x18\x01 \x01(\bR\beligible\x12\x1c\n" +
 	"\tavailable\x18\x02 \x01(\bR\tavailable\x12\x16\n" +

@@ -9,6 +9,7 @@ import (
 	"github.com/codex-k8s/kodex/libs/go/internalrpcauth/transportprofile"
 	"github.com/codex-k8s/kodex/libs/go/oidcverifier"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
 
 // TestTrustedSTTUserDelegationUsesVerifiedCredentialAndClosedOperations checks the three closed
@@ -122,7 +123,7 @@ type credentialFixture struct{ calls int }
 // организацию и поколение сессии независимо от реальных credentials.
 func (verifier *credentialFixture) VerifyToken(context.Context, string) (oidcverifier.Principal, error) {
 	verifier.calls++
-	return oidcverifier.Principal{Subject: "verified-subject", OrganizationID: "verified-org", SessionRevision: 9}, nil
+	return oidcverifier.Principal{Subject: "verified-subject", OrganizationID: "verified-org", SessionID: "synthetic-session", SessionRevision: 9}, nil
 }
 
 // TestServiceGenerationComesFromOwnerWithoutUserCredential checks service identity uses owner
@@ -169,7 +170,7 @@ func TestUserResolutionPreservesVerifiedSubjectAndProjectBoundary(t *testing.T) 
 	}
 	input := Input{Admission: serviceidentity.Admission{TargetSPIFFEID: target, Peer: serviceidentity.PeerIdentity{SPIFFEID: gateway}, OperationID: "project.read", Permission: "project.read", ActorMode: serviceidentity.UserActor, ProjectRequired: true}, ProjectRef: "project-locator", Authorization: "Bearer synthetic", RequestDigestSHA256: strings.Repeat("b", 64)}
 	principal, err := service.Resolve(t.Context(), input)
-	if err != nil || principal.ActorID != "resolved-actor" || principal.CredentialRevision != 9 || owner.input.ExternalActorID != "verified-subject" || owner.input.ProjectRef != input.ProjectRef {
+	if err != nil || principal.ActorID != "resolved-actor" || principal.CredentialRevision != 9 || principal.CredentialSessionDigest != value.SessionDigest("synthetic-session") || owner.input.ExternalActorID != "verified-subject" || owner.input.ProjectRef != input.ProjectRef {
 		t.Fatal("verified identity was not resolved by owner")
 	}
 	input.ProjectRef = ""

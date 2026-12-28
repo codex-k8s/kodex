@@ -2,6 +2,8 @@
 package value
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -12,6 +14,9 @@ import (
 // Principal переносит проверенный actor и контекст реквизита из внутренней
 // границы авторизации; payload вызывающего не создаёт полномочия.
 type Principal struct {
+	CredentialSessionDigest   string `json:",omitempty"`
+	SupportActorID            string `json:",omitempty"`
+	SupportViewRef            string `json:",omitempty"`
 	ActorID                   string
 	AuthorityTenant           string
 	Permission                string
@@ -94,4 +99,14 @@ func (mutation Mutation) Validate() error {
 		return errors.New("expected version is invalid")
 	}
 	return nil
+}
+
+// SessionDigest binds an authenticated session to owner state without storing its external ID.
+// SessionDigest связывает подтверждённую сессию с состоянием владельца без хранения внешнего идентификатора.
+func SessionDigest(id string) string {
+	if id == "" || len(id) > 512 || strings.TrimSpace(id) != id {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("kodex-support-session\x00" + id))
+	return hex.EncodeToString(sum[:])
 }

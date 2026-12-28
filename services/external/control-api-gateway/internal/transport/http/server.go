@@ -91,7 +91,7 @@ func (server *Server) Handler() http.Handler {
 	generated.HandlerWithOptions(server, generated.StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: func(writer http.ResponseWriter, _ *http.Request, _ error) {
 		writeLocalProblem(writer, http.StatusBadRequest, "INVALID_REQUEST", false)
 	}})
-	return server.localizationMiddleware(server.boundary.Middleware(mux))
+	return server.localizationMiddleware(server.boundary.Middleware(bindSupportView(mux)))
 }
 
 // localizedResponseWriter carries the selected locale and shared localizer while wrapping ResponseWriter; Unwrap preserves access to the underlying writer for response controllers.
