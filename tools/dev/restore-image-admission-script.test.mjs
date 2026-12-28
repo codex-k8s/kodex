@@ -5,11 +5,12 @@ import { SOURCE_ROOT, API_SERVER, fingerprint, refresh } from './refresh-image-a
 import { traceCandidate } from './refresh-image-admission-transport-trace.mjs';
 import { RESTORE_PINS, restoreCandidate, restoreWorkspaceBoundary } from './restore-image-admission-script.mjs';
 
-const canonical = readFileSync(new URL('../../deploy/k8s/base/image-supply-chain/image-admission.sh', import.meta.url), 'utf8');
+// Историческая операция #1797 закреплена за содержимым ConfigMap из b5f6fcde8.
+const canonical = readFileSync(new URL('./fixtures/image-admission-1797/image-admission.sh.txt', import.meta.url), 'utf8');
 const sql = readFileSync(new URL('./supply-chain-owner-readback.sql', import.meta.url), 'utf8');
 const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 function fixture(mode = 'apply') {
-  const data = Object.fromEntries(['image-admission.sh', 'provenance-policy.jq', 'vulnerability-policy.jq'].map(name => [name, readFileSync(new URL(`../../deploy/k8s/base/image-supply-chain/${name}`, import.meta.url), 'utf8')]));
+  const data = Object.fromEntries(['image-admission.sh', 'provenance-policy.jq', 'vulnerability-policy.jq'].map(name => [name, readFileSync(new URL(`./fixtures/image-admission-1797/${name}.txt`, import.meta.url), 'utf8')]));
   data['image-admission.sh'] = traceCandidate(canonical);
   assert.equal(fingerprint(data), RESTORE_PINS.baselineDataSHA256);
   const cm = { apiVersion: 'v1', kind: 'ConfigMap', immutable: false, metadata: { uid: RESTORE_PINS.configmapUID, resourceVersion: RESTORE_PINS.resourceVersion, namespace: 'kodex-system', name: 'kodex-image-admission', labels: { 'app.kubernetes.io/part-of': 'kodex', 'kodex.dev/local-profile': 'hot-reload', 'kodex.dev/security-profile': 'trusted-cluster' }, annotations: { retained: 'fixture' }, managedFields: [{ manager: 'kubectl-replace', operation: 'Update', fieldsType: 'FieldsV1', fieldsV1: { 'f:data': { 'f:image-admission.sh': {} } } }] }, data };

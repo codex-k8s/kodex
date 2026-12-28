@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { digest, fingerprint, refresh, verifySourceProof, SOURCE_ROOT } from './refresh-image-admission-diagnostics.mjs';
 import { BASELINE_SCRIPT_SHA256, CURRENT_SCRIPT_SHA256, CANDIDATE_SCRIPT_SHA256, FAILURE_INVOCATION, CURRENT_TRACE_INVOCATION, TRACE_INVOCATION, TRACE_CHILD, candidateConfigMap, traceCandidate } from './refresh-image-admission-transport-trace.mjs';
 
-const baseline = readFileSync(new URL('../../deploy/k8s/base/image-supply-chain/image-admission.sh', import.meta.url), 'utf8');
+// Историческая операция #1797 закреплена за содержимым ConfigMap из b5f6fcde8.
+const baseline = readFileSync(new URL('./fixtures/image-admission-1797/image-admission.sh.txt', import.meta.url), 'utf8');
 const candidate = traceCandidate(baseline);
 const currentScript = baseline.replace(FAILURE_INVOCATION, CURRENT_TRACE_INVOCATION);
 const id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -36,7 +37,7 @@ function mock(f) {
   } };
 }
 
-test('dev candidate заменяет только одну fail invocation; production source неизменён', () => {
+test('Диагностика #1797 заменяет только один вызов fail в закреплённом скрипте', () => {
   assert.equal(digest(baseline), BASELINE_SCRIPT_SHA256);
   assert.equal(digest(currentScript), CURRENT_SCRIPT_SHA256);
   assert.equal(digest(candidate), CANDIDATE_SCRIPT_SHA256);
