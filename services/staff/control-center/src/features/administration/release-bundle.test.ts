@@ -643,6 +643,38 @@ describe("сверка со снимком установки и квитанц�
       expect(html).toContain("verify-stage");
     }
   });
+  it("сверяет prealpha как verify без выбора канала и исключает допуск по квитанции", async () => {
+    const candidate = "v0.1.0-prealpha.10";
+    const { files, installed, request } = await stageFixture(
+      candidate,
+      "rc",
+      true,
+    );
+    const result = await cliVerify(files, installed, undefined, candidate);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout) as unknown).toMatchObject({
+      status: "INSTALLED_VERSION_UNKNOWN",
+    });
+    const standalone = {
+      file: request.file,
+      bundle: request.bundle,
+      ...selection,
+      offline: true,
+    };
+    expect(await checkInstallation(standalone)).toMatchObject({
+      ok: true,
+      outcome: "INSTALLED_VERSION_UNKNOWN",
+    });
+    for (const extra of [
+      { stage: request.stage },
+      { exact: true },
+      { report: request.report },
+    ]) {
+      expect(
+        await checkInstallation({ ...standalone, ...extra }),
+      ).toMatchObject({ ok: false });
+    }
+  });
   it("повторяет все исходы сравнения CLI verify", async () => {
     const files = bundle();
     const verified = await verifyReleaseBundle(files, tag, source);

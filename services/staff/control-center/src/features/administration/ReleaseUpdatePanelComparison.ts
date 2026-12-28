@@ -24,6 +24,7 @@ export type Channel = "stable" | "rc";
 type Selection = { channel: Channel; exact: boolean };
 type Stage = { file?: File; receiptSHA256: string; lockSHA256: string };
 type Comparison = Selection & {
+  offline?: boolean;
   file?: File;
   expectedSHA256?: string;
   bundle?: VerifiedBundle;
@@ -180,6 +181,11 @@ export async function checkInstallation(
       return { ok: false, reason: "report" };
     if (!bundle) return stage ? { ok: false, reason: "selection" } : inspected;
     const { manifest } = bundle;
+    // Отдельная сверка повторяет verify без канала и без допуска к подготовке.
+    if (input.offline) {
+      if (stage || report || exact) return { ok: false, reason: "selection" };
+      return { ...inspected, outcome: assess(snapshot, manifest, false) };
+    }
     if (
       !["stable", "rc"].includes(channel) ||
       (channel === "stable"
