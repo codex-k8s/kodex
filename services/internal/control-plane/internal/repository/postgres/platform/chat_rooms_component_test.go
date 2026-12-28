@@ -173,6 +173,22 @@ func TestChatRoomsComponent(t *testing.T) {
 	if err != nil || output.FileName != "customer-response.txt" {
 		t.Fatalf("unexpected published result: %v", err)
 	}
+	if len(history.Items[0].Artifacts) != 1 || history.Items[0].Artifacts[0] != output.Ref {
+		t.Fatalf("member did not receive published result: %d", len(history.Items[0].Artifacts))
+	}
+	shared, err := service.GetArtifact(ctx, member, output.Ref)
+	if err != nil {
+		t.Fatalf("member cannot open shared answer file: %v", err)
+	}
+	if shared.RunRef != "" || shared.SessionRef != "" || shared.NodeRef != "" || shared.FolderPath != "" || len(shared.NextActions) != 1 || shared.NextActions[0] != "DOWNLOAD" {
+		t.Fatal("room attachment revealed execution context or mutation rights")
+	}
+	if _, err := service.GetArtifact(ctx, peer, output.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("non-member sees shared answer file: %v", err)
+	}
+	if _, _, _, err := service.ListRunEvents(ctx, member, query.Filter{ResourceRef: runs[0].Ref, Page: query.Page{Size: 10}}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("shared answer exposed private run: %v", err)
+	}
 	original := history.Items[0].Ref
 	if _, err := send("combined", original); err != nil {
 		t.Fatalf("reply and mention: %v", err)
@@ -256,6 +272,9 @@ func TestChatRoomsComponent(t *testing.T) {
 	}
 	if _, err := service.ReadChatRoom(ctx, member, room.Ref, ""); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("revoked room: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, member, output.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("revoked answer file: %v", err)
 	}
 	if _, err := service.GetArtifact(ctx, member, file.Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("revoked file: %v", err)
