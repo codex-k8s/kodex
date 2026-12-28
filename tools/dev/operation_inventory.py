@@ -518,9 +518,12 @@ PROFILES.update({
         "evicted-pod-metadata-recovery.py → plan, apply, status",
         "Настольный. Только профиль web-only с тремя работающими репликами, сохранённой целью и проверкой UID и версий",
         "test_portable_diagnostics.py, test-evicted-pod-metadata-recovery"),
-    "смена сеансов": release("Подготовить хранилище сеансов, политику cookies и окно смены билетов WebSocket",
-        "proxy-session-store, proxy-session-cookies и websocket-transition",
-        "выбор окна и цели, резервирование, подтверждение смены и сверка действующих подключений", "proxy-session-store.test.mjs, websocket-transition.test.mjs"),
+    "смена сеансов": ("Подготовить хранилище сеансов, политику cookies и окно смены билетов WebSocket",
+        "Оператор стенда с правами чтения, создания и изменения нужных ресурсов, для копии нужен pods/exec",
+        "Мастер → Выпуск → Сеансы и вход → Проверить изменения, Выполнить, Сверить по файлу",
+        "portable_sessions → proxy-session-store, proxy-session-cookies и websocket-transition",
+        "Настольный. Создание с отдельной проверкой готовности, закрытая копия, переключение и срок старых билетов. Вход проверяют отдельно",
+        "test_portable_sessions.py, proxy-session-store.test.mjs, websocket-transition.test.mjs"),
     "зависимости клиента": release("Провести совместимый переход зависимостей интерфейса и шлюза",
         "frontend-dependency-transition.mjs", "сверка версий, план по этапам, подтверждение и проверка готовности либо плана отката", "frontend-dependency-transition.test.mjs"),
     "связанные токены": ("Сверить парное обновление Control Plane и Integration Gateway для профиля персональных токенов",
@@ -627,6 +630,9 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_sessions.py": {
+        "смена сеансов": ("install", "fresh", "cookies", "cutover", "backup", "window", "retire", "review", "apply", "readback"),
+    },
     "tools/install/portable_backup_run.py": {
         "резерв по запросу": ("backup-reviewed", "review", "apply", "receipt"),
         "срок хранения": ("retain-reviewed",),
@@ -1344,10 +1350,10 @@ def javascript_modes(source):
     selector = rf"""(?:{selector}|\boptions\[['"]--(?:mode|action|phase)['"]\])"""
     # Значения массивов разрешаем только при сравнении с селектором операции.
     choice_selector = rf"(?:{selector}|plan\.action)"
-    for choices in re.findall(r"\[([^\[\]]+)\]\s*\.includes\(\s*" + choice_selector + r"\s*\)", source):
+    for choices in re.findall(r"\[([^\[\]]+)\]\s*\.includes\(\s*" + choice_selector + r"\s*,?\s*\)", source):
         yield from QUOTED.findall(choices)
     arrays = dict(re.findall(r"\b(?:const|let)\s+(\w+)\s*=\s*(?:new\s+Set\s*\(\s*)?\[([^\[\]]+)\]", source))
-    pending = set(re.findall(r"\b(\w+)\.(?:includes|has)\(\s*" + selector + r"\s*\)", source))
+    pending = set(re.findall(r"\b(\w+)\.(?:includes|has)\(\s*" + selector + r"\s*,?\s*\)", source))
     while pending:
         values = arrays.pop(pending.pop(), "")
         yield from QUOTED.findall(values)
@@ -1363,7 +1369,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_sessions.py", "tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1460,7 +1466,7 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
+        if path.endswith(("/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
@@ -1541,7 +1547,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.17.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.18.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1561,7 +1567,7 @@ def report():
         "1. **Восстановление и доступ к данным.** В [мастере и администрации](../runbooks/portable-install.md) "
         "доступна локальная копия Control Plane. Мастер также читает [копии из S3](#чтение-копий-и-квитанций-из-s3), "
         "сверяет содержимое, записывает квитанцию проверки после подтверждения, сверяет квитанцию пробы и отпечаток целей с файлом допуска. Для [репозитория резервных копий](backup-restore.md) "
-        "остаются создание копии, подтверждение допуска и изоляции целей и сама проба. "
+        "доступны [создание копии и управление хранением](../runbooks/backup-controller.md), для отдельного стенда — проба с проверкой задания и допуска владельца. "
         "Управление восстановлением доверия и ремонт прав после прерванной миграции требуют независимого от Control Center доступа оператора.",
         "2. **Работа с Kubernetes.** В [личном подключении](kubernetes-identity-setup-ui-2145.md) "
         "и при [подготовке Secret](managed-kubernetes-secret-material-2145.md) выберите «Вход и сеть» → «Файлы Kubernetes» в мастере. "

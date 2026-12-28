@@ -609,6 +609,15 @@ def main():
     maintenance.grid(row=13, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     controls.append(maintenance)
 
+    def open_sessions():
+        if not busy:
+            import portable_sessions
+            portable_sessions.SessionPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    sessions = ttk.Button(release, text="Сеансы и вход…", command=open_sessions)
+    sessions.grid(row=14, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(sessions)
+
     def toggle():
         prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
         schema_button.state(["disabled" if busy or not release_review else "!disabled"])

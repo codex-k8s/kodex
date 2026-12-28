@@ -373,6 +373,14 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_session_transition_covers_store_cookies_and_ticket_window(self):
+        profile = self.paths["tools/install/portable_sessions.py"]
+        for name in ("proxy-session-store", "proxy-session-cookies", "websocket-transition"):
+            self.assertEqual(self.paths[f"tools/release/{name}.mjs"], profile)
+        self.assertIn("Сеансы и вход", PROFILES[profile][2])
+        for command in ("plan-install", "install", "plan-cutover", "cutover", "backup", "readback"):
+            self.assertEqual(self.entries["tools/release/proxy-session-store.mjs", command], profile)
+
     def test_drill_steps_are_bound_to_matching_operators(self):
         desk = "tools/install/portable_drill.py"
         for script, prefix, modes in (

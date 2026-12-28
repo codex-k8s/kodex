@@ -249,7 +249,7 @@ function main(argv) {
   const command = argv.shift(),
     options = {};
   assert(
-    ["plan-install", "install", "plan-cutover", "cutover", "backup"].includes(
+    ["plan-install", "install", "plan-cutover", "cutover", "backup", "readback"].includes(
       command,
     ),
     "INVALID_COMMAND",
@@ -257,7 +257,7 @@ function main(argv) {
   while (argv.length) {
     const key = argv.shift();
     assert(
-      ["--context", "--output", "--plan", "--evidence", "--confirm", "--local-fresh-cluster-uid", "--local-fresh-namespace-uid"].includes(
+      ["--context", "--output", "--plan", "--evidence", "--confirm", "--backup-pod-uid", "--local-fresh-cluster-uid", "--local-fresh-namespace-uid"].includes(
         key,
       ) &&
         !Object.hasOwn(options, key) &&
@@ -296,7 +296,7 @@ function main(argv) {
   const localFresh = options["--local-fresh-cluster-uid"] !== undefined || options["--local-fresh-namespace-uid"] !== undefined;
   if (localFresh) {
     // Отдельный fresh scope не изменяет метки окружения и не допускает cutover/backup.
-    assert(["plan-install", "install"].includes(command) && /^k3d-[a-z0-9-]+$/.test(context), "LOCAL_FRESH_INSTALL_ONLY");
+    assert(["plan-install", "install", "readback"].includes(command) && /^k3d-[a-z0-9-]+$/.test(context), "LOCAL_FRESH_INSTALL_ONLY");
     const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
     assert(uuid.test(options["--local-fresh-cluster-uid"] ?? "") && uuid.test(options["--local-fresh-namespace-uid"] ?? "") &&
       cluster.metadata.uid === options["--local-fresh-cluster-uid"] && ns.metadata.uid === options["--local-fresh-namespace-uid"] &&
@@ -310,6 +310,7 @@ function main(argv) {
     clusterUID: cluster.metadata.uid,
     ...(localFresh ? {installationProfile: "LOCAL_FRESH"} : {}),
   };
+  assert(options["--backup-pod-uid"] === undefined || command === "backup", "BACKUP_SCOPE_REQUIRED");
   if (command === "backup") {
     assert(
       options["--output"] &&
@@ -319,6 +320,8 @@ function main(argv) {
       "BACKUP_CONFIRMATION_REQUIRED",
     );
     const pod = get("pod", `${storeName}-0`);
+    assert(options["--backup-pod-uid"] === undefined ||
+      (options["--backup-pod-uid"] && options["--backup-pod-uid"] === pod.metadata.uid), "BACKUP_POD_CHANGED");
     assert(
       pod.status.conditions?.some(
         (c) => c.type === "Ready" && c.status === "True",
@@ -402,8 +405,7 @@ function main(argv) {
       targets: targets.map((r) => ({ kind: r.kind, name: r.metadata.name })),
     };
   } else {
-    const store = get("statefulset", storeName),
-      dep = get("deployment", proxyName);
+    const store = get("statefulset", storeName);
     const secret = {
       metadata: JSON.parse(
         kubectl([
@@ -438,6 +440,14 @@ function main(argv) {
       store.status.observedGeneration === store.metadata.generation,
       "DEPENDENCY_OBSERVATION_STALE",
     );
+    if (command === "readback") {
+      assert(!options["--plan"] && !options["--confirm"] && !options["--output"] && !options["--evidence"], "READ_ONLY_REQUIRED");
+      process.stdout.write(JSON.stringify({
+        ...identity, status: "READY", dependencies, secretUID: secret.metadata.uid, storeUID: store.metadata.uid,
+      }) + "\n");
+      return;
+    }
+    const dep = get("deployment", proxyName);
     const after = sessionStoreProxySpec(dep);
     operation = {
       kind: "cutover",

@@ -58,7 +58,7 @@ function main(args) {
   const options = {};
   while (args.length) {
     const key = args.shift();
-    requireValue(["--context", "--until", "--confirm"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
+    requireValue(["--context", "--until", "--confirm", "--reviewed-plan-sha256"].includes(key) && !Object.hasOwn(options, key) && args.length, "INVALID_ARGUMENTS");
     options[key] = args.shift();
   }
   requireValue(typeof options["--context"] === "string" && options["--context"].length > 0 && options["--until"], "CONTEXT_AND_CUTOFF_REQUIRED");
@@ -67,8 +67,13 @@ function main(args) {
   const kubectl = (command) => execFileSync("kubectl", [...prefix, ...command], { encoding: "utf8", timeout: 190_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
   const read = () => JSON.parse(kubectl(["get", "deployment", "control-api-gateway", "-o", "json"]));
   const plan = planWebSocketTransition(read(), options["--until"] === "retire" ? null : options["--until"]);
+  const review = options["--reviewed-plan-sha256"];
+  if (review !== undefined) {
+    requireValue(options["--confirm"] ? review === fingerprint(plan) : review === "inspect", "REVIEWED_PLAN_MISMATCH");
+  }
   if (!options["--confirm"]) {
-    process.stdout.write(`${JSON.stringify({ status: "PLANNED", target: "control-api-gateway", until: plan.until, retirement: plan.retirement })}\n`);
+    const identity = review === "inspect" ? { uid: plan.uid, planSHA256: fingerprint(plan), afterSpecSHA256: plan.afterSpecSHA256 } : {};
+    process.stdout.write(`${JSON.stringify({ status: "PLANNED", target: "control-api-gateway", until: plan.until, retirement: plan.retirement, ...identity })}\n`);
     return;
   }
   const directory = mkdtempSync(join(tmpdir(), "kodex-ws-transition-"));
