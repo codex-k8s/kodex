@@ -29,7 +29,16 @@
     <title>Kodex Control Center</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <!-- Доступно даже при обрыве загрузки самого входного модуля. Vue заменяет блок при запуске. -->
+      <section class="auth-gate" aria-label="Kodex">
+        <div class="auth-card">
+          <strong>Kodex</strong>
+          <p role="status">Загрузка интерфейса…</p>
+          <a class="button button--primary" href="">Повторить загрузку</a>
+        </div>
+      </section>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
