@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -137,4 +140,43 @@ ALTER DEFAULT PRIVILEGES FOR ROLE control_plane_owner IN SCHEMA control_plane GR
 		}
 		assertBackupReadable(t)
 	}
+	t.Run("reviewed_acl_repair", func(t *testing.T) {
+		var before, after backupACLPlan
+		read := func() backupACLPlan {
+			var output bytes.Buffer
+			var result backupACLPlan
+			if err := reviewedBackupACL(ctx, database, inspectBackupACLCommand, "", &output); err != nil {
+				t.Fatal("read-only ACL review failed", err)
+			}
+			if err := json.Unmarshal(output.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			return result
+		}
+		before = read()
+		if len(before.Missing) != 0 || before.Version != version {
+			t.Fatal("unexpected initial plan")
+		}
+		if err := reviewedBackupACL(ctx, database, repairBackupACLCommand, before.Digest, io.Discard); err == nil {
+			t.Fatal("repair without missing grants was accepted")
+		}
+		if _, err := observer.Exec(ctx, "REVOKE SELECT ON control_plane.session_workspace_storage FROM kodex_backup_reader"); err != nil {
+			t.Fatal("remove exact disposable reader grants", err)
+		}
+		after = read()
+		if before.Target == "" || before.Target != after.Target || len(after.Missing) == 0 || before.Digest == after.Digest || read().Digest != after.Digest {
+			t.Fatal("preview changed database or failed to bind grants")
+		}
+		if err := reviewedBackupACL(ctx, database, repairBackupACLCommand, before.Digest, io.Discard); err == nil || read().Digest != after.Digest {
+			t.Fatal("stale plan was accepted or changed grants")
+		}
+		if err := reviewedBackupACL(ctx, database, repairBackupACLCommand, after.Digest, io.Discard); err != nil {
+			t.Fatal("exact repair failed", err)
+		}
+		if len(read().Missing) != 0 {
+			t.Fatal("grant readback mismatch")
+		}
+		assertBackupReadable(t)
+	})
+
 }

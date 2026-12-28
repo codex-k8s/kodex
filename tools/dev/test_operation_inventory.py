@@ -378,6 +378,28 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_database_panel_covers_all_migration_identities_and_the_reviewed_acl(self):
+        desk = "tools/install/portable_database.py"
+        self.assertEqual(self.entries[desk, "check"], self.entries[CONTROL, "check"])
+        for name, path in (("control-plane", CONTROL), ("email-bridge", MAIL), ("internal-rpc-authority", AUTHORITY)):
+            self.assertEqual(self.entries[desk, name], self.entries[path, "status"])
+        for mode in ("inspect-workspace-backup-acl", "restore-workspace-backup-acl-reviewed", "restore-workspace-backup-acl"):
+            self.assertEqual(self.entries[desk, "repair"], self.entries[CONTROL, mode])
+
+    def test_runtime_panel_links_the_controller_and_queue_profiles(self):
+        desk = "tools/install/portable_runtime.py"
+        self.assertEqual(self.entries[desk, "queue"], self.paths["tools/dev/queued-runtime-source-update.mjs"])
+        for mode, source in (("component", "component-serving-readback"), ("handoff", "runtime-leader-handoff"),
+                             ("pod", "runtime-pod-observe"), ("continuation", "runtime-continuation-content-readback"),
+                             ("mcp", "managed-mcp-health-readback")):
+            self.assertEqual(self.entries[desk, mode], self.paths[f"tools/release/{source}.mjs"])
+
+    def test_local_capacity_panel_includes_recovery_and_preserves_operator_boundaries(self):
+        for mode, source in (("cpu", "local-postgresql-cpu"), ("reserve", "local-root-reserve"),
+                             ("resume", "local-node-storage"), ("rollback", "local-node-storage"),
+                             ("repair-boot", "local-node-storage"), ("retire", "local-node-storage")):
+            self.assertEqual(self.entries["tools/install/portable_capacity.py", mode], self.paths[f"tools/dev/{source}.py"])
+
     def test_session_transition_covers_store_cookies_and_ticket_window(self):
         profile = self.paths["tools/install/portable_sessions.py"]
         for name in ("proxy-session-store", "proxy-session-cookies", "websocket-transition"):

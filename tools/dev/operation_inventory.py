@@ -179,9 +179,12 @@ PROFILES.update({
         "test_portable_release_acquisition.py, test_portable_desktop.py, release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, update-release-source.test.mjs"),
     "потоки": internal("Создать и проверить три потока JetStream для Control Plane, отзыва сессий и состояния браузера",
         "Учётная запись bootstrap NATS", "deploy-platform.sh → control-plane-broker-bootstrap → cli broker bootstrap", "go test ./cmd/cli в control-plane"),
-    "проверка БД": missing("Проверить соединение либо состояние версий Goose для выбранного компонента",
-        "Идентичность миграций соответствующей БД, включая доступ к таблице версий", "cli check проверяет соединение Control Plane, cli status читает состояние Goose",
-        "выбор компонента и вывод текущей и ожидаемой версий без реквизитов подключения", "go test ./cmd/cli соответствующего сервиса"),
+    "проверка БД": ("Проверить соединение либо состояние версий Goose для выбранного компонента",
+        "Идентичность миграций соответствующей БД, включая доступ к таблице версий",
+        "Мастер → Выпуск → Базы данных и права копии → Проверить подключение или Версии схемы",
+        "portable_database → cli check проверяет соединение Control Plane, cli status читает состояние Goose трёх служб",
+        "Настольный. Только чтение на узле с маршрутом и доверенным TLS к БД. Для списка версий нужна существующая таблица Goose",
+        "test_portable_database.py, go test ./cmd/cli соответствующего сервиса"),
     "миграция": internal("Применить штатную последовательность миграций БД компонента", "Роль миграций нужной БД",
         "Задача миграции соответствующего компонента при развёртывании → cli up", "go test ./cmd/cli соответствующего сервиса"),
     "миграция профиля": maintenance_step("Продвинуть схему только до закреплённой версии указанной функции",
@@ -190,9 +193,12 @@ PROFILES.update({
     "миграция с резервом": maintenance_step("Выполнить ограниченную миграцию с проверкой и восстановлением прав чтения резервных копий",
         "backup-controller-maintenance-cli.mjs → control-plane-migration.mjs → cli up-…",
         "Приостановить резервное копирование → Миграция Control Plane → Возобновить резервное копирование. Для workspace-backup нужна исходная остановленная среда", "control-plane-immutable-migration.test.mjs", "Оператор миграции и остановленного резервного копирования, роль миграций Control Plane"),
-    "ремонт прав копии": missing("Восстановить ограниченный набор SELECT после прерванного обслуживания",
-        "Роль миграций Control Plane при остановленных потребителях", "cli restore-workspace-backup-acl",
-        "сравнение ожидаемых и фактических прав, подтверждение и повторная сверка", "go test ./cmd/cli в control-plane"),
+    "ремонт прав копии": ("Восстановить права чтения резервной копии после прерванного обслуживания",
+        "Роль миграций Control Plane при остановленных потребителях",
+        "Мастер → Выпуск → Базы данных и права копии → Восстановить права чтения резервной копии",
+        "portable_database → cli inspect-workspace-backup-acl и restore-workspace-backup-acl-reviewed используют SQL restore-workspace-backup-acl",
+        "Настольный. Закрытый реестр версий, список недостающих прав, подтверждение и сверка в транзакции",
+        "test_portable_database.py, test-workspace-backup-upgrade-postgres"),
     "выдача полномочий": missing("Подготовить материал, объекты и специальную миграцию издателя полномочий очистки артефактов",
         "Оператор инфраструктуры доверия, доступ к выделенным объектам Kubernetes и роли миграций", "artifact-retention-issuer-*.mjs → cli up-artifact-retention-issuer",
         "сверка исходной схемы, план, подтверждение и проверка активации роли", "artifact-retention-issuer-migration.test.mjs"),
@@ -515,9 +521,12 @@ PROFILES.update({
     "переход исполнителей": release("Перевести исполнителей на новую политику, образ, назначение роли или полномочия",
         "default-runner-transition, runner-policy-transition, runtime-role-policy-binding и worker-grant-transition",
         "выбор набора служб, план с версиями и подтверждение поэтапной смены с проверкой старых исполнителей", "runner-policy-transition.test.mjs, worker-grant-transition.test.mjs"),
-    "состояние служб": release("Сверить фактические версии компонентов, состояние Pod, лидера и продолжения исполнения",
-        "component-serving-readback, runtime-pod-observe, runtime-leader-handoff и runtime-continuation-content-readback",
-        "выбор целевой ревизии, показ активных экземпляров, сверка передачи лидерства и доказательств", "runtime-pod-observe.test.mjs, runtime-leader-handoff.test.mjs"),
+    "состояние служб": ("Сверить состав служб, процесс Pod, передачу лидерства, продолжение исполнения или доступность MCP",
+        "Оператор целевой установки, с доступом к её БД для закрытых показателей. Для процесса Pod требуется узел staging",
+        "Мастер → Выпуск → Контроллер и очередь → Проверить или Сверить результат",
+        "portable_runtime → component-serving-readback, runtime-pod-observe, runtime-leader-handoff, runtime-continuation-content-readback и managed-mcp-health-readback",
+        "Настольный. Для передачи лидерства нужен отдельный свободный стенд и подтверждение плана",
+        "test_portable_runtime.py, runtime-pod-observe.test.mjs, runtime-leader-handoff.test.mjs"),
     "ремонт метаданных": ("Удалить записи о вытесненных Pod Control Plane после проверки отсутствия процессов",
         "Оператор k3d-kodex с доступом к Docker, чтением состояния установки и правом удалить указанные Pod",
         "Мастер → Вход и сеть → Диагностика k3d → Очистка записей Control Plane",
@@ -600,9 +609,12 @@ PROFILES.update({
         "Исполнитель с отдельным допуском на очистку", "Задание хранения Control Plane → artifact-retention", "test-artifact-retention-claim-postgres"),
     "планировщик": internal("Проверить наступление срока запуска автоматизации",
         "Служебная идентичность планировщика", "Периодическая проверка automation-scheduler → Control Plane", "test-automation-scheduler"),
-    "данные очереди": missing("Сменить ревизию исходников контроллера с сохранением существующей очереди",
-        "Оператор стенда с доступом к целевому контроллеру и закреплённым исходникам", "queued-runtime-source-update.mjs",
-        "план, проверка сохранности очереди, подтверждение остановки и сверка обслуживаемой ревизии", "queued-runtime-source-update.test.mjs"),
+    "данные очереди": ("Сменить ревизию исходников контроллера с сохранением существующей очереди",
+        "Оператор k3d-kodex с доступом к контроллеру и закреплённым исходникам",
+        "Мастер → Выпуск → Контроллер и очередь → Обновить исходники с очередью",
+        "portable_runtime → queued-runtime-source-update.mjs",
+        "Настольный. Проверка состояния очереди, подтверждение плана и сверка обслуживаемой ревизии",
+        "test_portable_runtime.py, queued-runtime-source-update.test.mjs"),
     "параметры стенда": ("Проверить запас места и состояние вытесненных Pod на стенде",
         "Оператор k3d-kodex с чтением метаданных узлов и kubelet. Для проверки процессов нужен локальный Docker",
         "Мастер → Вход и сеть → Диагностика k3d → Свободное место или Процессы вытесненных Pod",
@@ -618,9 +630,12 @@ PROFILES.update({
     "перенастройка стенда": missing("Сменить версии ограничений локальных исполнителей либо согласовать материалы и доступ",
         "Оператор одноразового стенда с доступом к целевым политикам", "Локальная миграция, восстановление и сверка компонентов в tools/dev",
         "сравнение версий, подтверждение адресного изменения и сверка сохранённых ограничений", "test_transition_runtime_initializer_mounts.py"),
-    "локальная ёмкость": missing("Проверить и изменить резерв диска, размещение данных или лимит CPU PostgreSQL",
-        "Оператор локального узла с разрешением на конкретное изменение", "local-node-storage.py, local-root-reserve.py, local-postgresql-cpu.py",
-        "сравнение ресурсов до и после, план, подтверждение и проверка завершения или восстановления", "Проверка отказа при смене целевого узла"),
+    "локальная ёмкость": ("Проверить и изменить резерв диска, размещение данных или лимит CPU PostgreSQL",
+        "Оператор локального узла с разрешением на конкретное изменение",
+        "Мастер → Вход и сеть → Ресурсы локального стенда → Подготовить план, Применить, Сверить состояние",
+        "portable_capacity → local-node-storage.py, local-root-reserve.py, local-postgresql-cpu.py",
+        "Настольный. Только локальный узел. Перенос, продолжение, исправление загрузки, возврат или удаление прежней копии подтверждаются отдельно",
+        "test_portable_capacity.py"),
     "локальные кэши": missing("Проверить принадлежность локальных артефактов сборки, перенести или очистить выбранные файлы",
         "Владелец локальных каталогов сборки", "Аудит и очистка кэшей и архивов OCI инструментами tools/dev",
         "инвентаризация, защита активных файлов, подтверждение по плану и повторная сверка", "Проверка сохранности активных файлов"),
@@ -636,6 +651,17 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_database.py": {
+        "проверка БД": ("check", "control-plane", "email-bridge", "internal-rpc-authority", "review"),
+        "ремонт прав копии": ("repair", "apply", "readback"),
+    },
+    "tools/install/portable_runtime.py": {
+        "данные очереди": ("queue",),
+        "состояние служб": ("component", "handoff", "pod", "continuation", "mcp", "review", "apply", "readback"),
+    },
+    "tools/install/portable_capacity.py": {
+        "локальная ёмкость": ("cpu", "reserve", "apply", "resume", "retire", "rollback", "repair-boot", "plan", "observe"),
+    },
     "tools/install/portable_authority_restore.py": {
         "начало восстановления доверия": ("review", "apply", "readback", "prepare"),
         "завершение восстановления доверия": ("complete",),
@@ -777,7 +803,7 @@ MODE_PROFILES = {
         "миграция с резервом": ("up-github-repository-scope-backup-compatible", "up-workspace-backup-compatible",
             "up-personal-integrations-backup-maintenance", "up-sentry-observability-backup-maintenance",
             "up-telegram-notifications-backup-maintenance"),
-        "ремонт прав копии": ("restore-workspace-backup-acl",),
+        "ремонт прав копии": ("restore-workspace-backup-acl", "inspect-workspace-backup-acl", "restore-workspace-backup-acl-reviewed"),
     },
     MAIL: {"проверка БД": ("status",), "миграция": ("up",)},
     AUTHORITY: {
@@ -1379,7 +1405,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_authority_restore.py", "tools/install/portable_sessions.py", "tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_database.py", "tools/install/portable_runtime.py", "tools/install/portable_capacity.py", "tools/install/portable_authority_restore.py", "tools/install/portable_sessions.py", "tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1476,8 +1502,10 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
+        if path.endswith(("/portable_database.py", "/portable_runtime.py", "/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
+        if path.endswith("/portable_capacity.py"):
+            names.add("OPERATIONS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
         if path.endswith("/portable_sandbox.py"):
@@ -1557,7 +1585,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.19.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.20.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

@@ -360,7 +360,14 @@ def main():
 
     sandbox = ttk.Button(network_tools, text="Изоляция поставщика…", command=open_sandbox)
 
-    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox)):
+    def open_capacity():
+        if not busy:
+            import portable_capacity
+            portable_capacity.CapacityPanel(root)
+
+    capacity = ttk.Button(network_tools, text="Ресурсы локального стенда…", command=open_capacity)
+
+    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity)):
         row, column = divmod(index, 3)
         network_tools.columnconfigure(column, weight=1)
         control.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
@@ -623,9 +630,23 @@ def main():
             import portable_sessions
             portable_sessions.SessionPanel(root, values["context"].get(), values["kubeconfig"].get())
 
-    sessions = ttk.Button(release, text="Сеансы и вход…", command=open_sessions)
-    sessions.grid(row=14, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
-    controls.append(sessions)
+    def open_runtime():
+        if not busy:
+            import portable_runtime
+            portable_runtime.RuntimePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    def open_database():
+        if not busy:
+            import portable_database
+            portable_database.DatabasePanel(root)
+
+    release_tools = ttk.Frame(release)
+    release_tools.grid(row=14, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    for name, callback in (("Сеансы и вход…", open_sessions), ("Контроллер и очередь…", open_runtime),
+                           ("Базы данных и права копии…", open_database)):
+        button = ttk.Button(release_tools, text=name, command=callback)
+        button.pack(side="left", fill="x", expand=True)
+        controls.append(button)
 
     def toggle():
         prepare_button.state(["disabled" if busy or not (release_review and release_review.saved) else "!disabled"])
