@@ -5,7 +5,7 @@ import { fingerprint } from "./scoped-release.mjs";
 import { policyBase, policyDigest, preparePolicy, requireIdle, planBuildKitSpec, prepareBuildKitUpgrade, requireBuildKitDeployment, planDeployment, planBinding, planGatewayMaintenance, policyEnvironmentValue } from "./runner-policy-model.mjs";
 import { planToolsMetadata } from "./policy-tools-metadata.mjs";
 import { bootstrapDigests } from "./runner-policy-model.mjs";
-import { rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
+import { inspectPolicyPhase, rolloutBudget, planReaderRecovery, requireCompatibleReaderBeforeMaintenance, requireDrainedInventory, samePlan } from "./runner-policy-transition.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, copyFileSync, symlinkSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -747,6 +747,9 @@ const r=cp.spawnSync(path.join(path.dirname(process.argv[1]),'kubectl'),a.slice(
     const result = spawnSync(process.execPath, [cli, "apply", ...common,"--kubeconfig",kubeconfig, "--plan", plan, "--evidence", evidence, "--confirm", confirmation, ...portableArgs, ...(issuerOnly?["--k3s-sudo"]:[])], { env: { ...environment, FIXTURE_LOST_ACK: "true" }, encoding: "utf8" });
     assert.equal(result.status, 1);
     assert.equal(JSON.parse(readFileSync(evidence, "utf8").trim().split("\n").at(-1)).status, "UNKNOWN");
+    const observed = join(directory, "lost-observed.json");
+    run(["inspect", ...common, "--plan", plan, "--output", observed]);
+    assert.equal(JSON.parse(readFileSync(observed)).verified.id, JSON.parse(readFileSync(plan)).id);
     assert.equal(readFileSync(callsPath, "utf8").trim().split("\n").length, before + 1);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
@@ -848,5 +851,30 @@ test("Ожидание последовательного прогрева Build
   }
   for (const value of ["", "29", "3601", "60s", "030", "1e2", "+30", "60 ", "60.0"]) {
     assert.throws(() => rolloutBudget("kodex-buildkit", value), /INVALID_ROLLOUT_TIMEOUT/);
+  }
+});
+
+test("сверка потерянного ответа проверяет состав фазы, поды и нетронутые ресурсы без новой записи", () => {
+  const bundle = prepared(), controller = deployment("image-admission-controller");
+  const uid = controller.metadata.uid, after = fingerprint(controller.spec);
+  const scope = { context: "fixture", kubeconfig: "/fixture", clusterUID: "cluster", namespaceUID: "system" };
+  const saved = { ...scope, version: 1, id: uid, phase: "reader", bundleSHA256: fingerprint(bundle),
+    guards: { controller: { uid, spec: "before" }, builder: { uid, spec: "unchanged" } },
+    operations: [{ type: "patch", uid, kind: controller.kind, name: controller.metadata.name, field: "spec", afterSHA256: after }] };
+  const guards = structuredClone(saved.guards);
+  guards.controller.spec = after;
+  const inspect = (plan, live, observed) => inspectPolicyPhase(plan, scope, bundle, observed, { controller: live },
+    () => assert.fail("Проверка этой фазы не требует запроса произвольного объекта"));
+  assert.equal(inspect(saved, controller, guards).planSHA256, fingerprint(saved));
+  for (const change of [
+    p => p.clusterUID = "other", p => p.bundleSHA256 = "stale", p => p.phase = "resources",
+    p => p.operations.push(p.operations[0]), p => p.operations[0].name = "foreign",
+    (_, item) => item.metadata.uid = "other", (_, item) => item.status.readyReplicas = 0,
+    (_, item) => item.spec.replicas++, (_, item) => item.status.terminatingReplicas = 1,
+    (_, item, snapshot) => snapshot.builder.spec = "drift",
+  ]) {
+    const args = structuredClone([saved, controller, guards]);
+    change(...args);
+    assert.throws(() => inspect(...args), /RUNNER_POLICY_PHASE_READBACK_MISMATCH|Проверка этой фазы/);
   }
 });

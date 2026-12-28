@@ -45,6 +45,66 @@ export function samePlan(saved, current) {
     fingerprint(saved.guards) === fingerprint(current.guards), "PLAN_PRECONDITION_CHANGED");
 }
 
+// Для сверки потерянного ответа читаем только ресурсы проверенного комплекта и закрытого набора фазы.
+// Имена из сохранённого плана не попадают в аргументы kubectl.
+export function inspectPolicyPhase(saved, scope, bundle, guards, resources, get) {
+  const mismatch = "RUNNER_POLICY_PHASE_READBACK_MISMATCH";
+  requireValue(saved.version === 1 && phases.includes(saved.phase) && /^[a-f0-9-]{36}$/.test(saved.id) &&
+    ["context", "kubeconfig", "clusterUID", "namespaceUID", "portableTargetSHA256"].every(key => saved[key] === scope[key]) &&
+    saved.bundleSHA256 === fingerprint(bundle) && Array.isArray(saved.operations) && saved.operations.length <= 8, mismatch);
+  const fields = {
+    maintenance: ["gateway"], reader: ["controller"], schema: ["crd"], admission: ["admission"], resources: [],
+    binding: ["role", "binding"], "control-plane": ["cp"], "role-image-builder": ["buildkit", "builder"],
+    controller: ["controller"], resume: ["role", "controller"], open: ["gateway"],
+  };
+  const expected = structuredClone(saved.guards);
+  if (saved.phase === "resources") {
+    for (const resource of bundle.resources) {
+      const current = get(resource.kind, resource.metadata.name);
+      requireValue(!current.metadata.deletionTimestamp && current.metadata.labels?.["kodex.dev/owner-intent"] === "true" &&
+        fingerprint(content(current)) === fingerprint(content(resource)), mismatch);
+    }
+  }
+  const seen = new Set();
+  for (const operation of saved.operations) {
+    if (operation.type === "create") {
+      requireValue(saved.phase === "resources" && bundle.resources.some(item => fingerprint(item) === fingerprint(operation.resource)),
+        mismatch);
+      continue;
+    }
+    const key = fields[saved.phase].find(name => resources[name]?.metadata.name === operation.name &&
+      resources[name].kind === operation.kind);
+    const item = resources[key];
+    requireValue(operation.type === "patch" && key && !seen.has(key) && item.metadata.uid === operation.uid &&
+      !item.metadata.deletionTimestamp && operation.field === (key === "role" ? "rules" : "spec") &&
+      fingerprint(item[operation.field]) === operation.afterSHA256, mismatch);
+    seen.add(key);
+    if (key !== "crd") expected[key][operation.field] = operation.afterSHA256;
+    if (key === "gateway") {
+      const marker = "kodex.dev/runner-policy-maintenance";
+      const annotations = operation.patch.find(entry => entry.path === "/metadata/annotations")?.value;
+      requireValue(annotations && annotations[marker] === item.metadata.annotations?.[marker], mismatch);
+      // Deployment сам обновляет служебную аннотацию ревизии в ходе раскатки.
+      const stable = value => Object.fromEntries(Object.entries(value ?? {}).filter(([k]) => k !== "deployment.kubernetes.io/revision"));
+      requireValue(fingerprint(stable(annotations)) === fingerprint(stable(item.metadata.annotations)), mismatch);
+      expected.gateway.annotations = guards.gateway.annotations;
+    }
+    if (item.kind === "Deployment") {
+      const count = item.spec.replicas;
+      requireValue(Number.isSafeInteger(count) && count >= 0 && item.status?.observedGeneration >= item.metadata.generation &&
+        ["replicas", "updatedReplicas", "availableReplicas", "readyReplicas"].every(field => (item.status[field] ?? 0) === count) &&
+        !(item.status.terminatingReplicas ?? 0), mismatch);
+    }
+  }
+  if (saved.phase === "control-plane" && bundle.previous.publications) {
+    // Фактические публикации проверяются отдельно через verifyPublishedState на сохранённой исходной линии.
+    for (const key of ["promotedArtifactCount", "promotedPinsSHA256", "promotedRecordsSHA256", "publicationSHA256"])
+      expected[key] = guards[key];
+  }
+  requireValue(fingerprint(expected) === fingerprint(guards), mismatch);
+  return { id: saved.id, phase: saved.phase, operations: saved.operations.length, planSHA256: fingerprint(saved) };
+}
+
 export function requireDrainedInventory(phase, activeJobs, workspaces) {
   if (["maintenance", "reader", "open"].includes(phase)) return;
   requireValue(activeJobs === 0 && workspaces === 0, "PAUSED_COMPATIBLE_IDLE_READER_REQUIRED");
@@ -307,7 +367,18 @@ function main(args) {
     promotedRecordsSHA256: database.promotedRecordsSHA256, publicationSHA256: fingerprint(initialPublications) };
   if (command === "inspect") {
     requireValue(options["--output"] && !options["--confirm"], "INSPECTION_OUTPUT_REQUIRED");
-    record(options["--output"], { at: new Date().toISOString(), clusterUID, namespaceUID, guards, database,
+    let verified;
+    if (options["--plan"]) {
+      const saved = privateRead(options["--plan"]);
+      const targets = { cp, builder, buildkit, controller, binding, role, admission, gateway };
+      if (saved.phase === "schema") targets.crd = get("customresourcedefinition", "imageadmissionpolicyparameters.supplychain.kodex.dev");
+      requireIdle(database);
+      if (withContract) verifyPublishedState(database, bundle.previous.publications, nextPolicy,
+        ["control-plane", "role-image-builder", "controller", "resume", "open"].includes(saved.phase));
+      verified = inspectPolicyPhase(saved, { context, kubeconfig, clusterUID, namespaceUID, ...targetPin },
+        bundle, guards, targets, get);
+    }
+    record(options["--output"], { at: new Date().toISOString(), clusterUID, namespaceUID, guards, database, verified,
       activeAdmissionJobs: activeJobs.length, admissionWorkspaces: pvcs.length, policyName: env(controller, "IMAGE_ADMISSION_CONTROLLER_POLICY_CONFIG_MAP") });
     process.stdout.write(`${JSON.stringify({ status: "INSPECTED", activeAdmissionJobs: activeJobs.length, admissionWorkspaces: pvcs.length })}\n`);
     return;

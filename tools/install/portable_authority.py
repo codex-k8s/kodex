@@ -231,10 +231,14 @@ def report(tool, plan, raw, pinned):
 
 def check_local(tool, context, uid):
     if tool in K3S:
-        wizard.require(context == "default", INVALID)
-        current = invoke(["sudo", "-n", "k3s", "kubectl", "--context", "default", "--request-timeout=12s",
-                          "get", "namespace", "kube-system", "-o", "jsonpath={.metadata.uid}"], 16)
-        wizard.require(current.decode() == uid, INVALID)
+        verify_local_k3s(context, uid)
+
+
+def verify_local_k3s(context, uid):
+    wizard.require(context == "default", INVALID)
+    current = invoke(["sudo", "-n", "k3s", "kubectl", "--context", "default", "--request-timeout=12s",
+                      "get", "namespace", "kube-system", "-o", "jsonpath={.metadata.uid}"], 16)
+    wizard.require(current.decode() == uid, INVALID)
 
 
 def execute(action, fields, approved=None):
