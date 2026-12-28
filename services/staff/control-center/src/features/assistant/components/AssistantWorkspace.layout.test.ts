@@ -813,7 +813,7 @@ describe("AssistantWorkspace layout", () => {
     expect(template).toContain('@click="openSetupProject"');
     expect(template).toContain("assistant.contextRun");
     expect(source).toMatch(
-      /turns.length\s*\? chatLog.value.scrollHeight\s*: 0/,
+      /turns\.length\) scrollTranscriptToEnd\(log\);\s*else log\.scrollTop = 0/,
     );
     expect(source).toContain("message.value = prompt");
     expect(source).not.toContain("store.send(prompt");

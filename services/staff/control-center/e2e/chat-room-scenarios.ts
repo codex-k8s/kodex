@@ -398,7 +398,12 @@ export async function chatRoomScenario(
     ...original,
     ref: "peer_new",
     text: "Новое сообщение от коллеги",
-    artifacts: ["artifact_pic_hidden"],
+    artifacts: [
+      "artifact_pic_hidden",
+      "artifact_pic_late1",
+      "artifact_pic_late2",
+      "artifact_pic_late3",
+    ],
   });
   await page.evaluate(() => {
     Reflect.deleteProperty(document, "hidden");
@@ -408,6 +413,19 @@ export async function chatRoomScenario(
   await expect(modal.getByText("Новое сообщение от коллеги")).toBeVisible();
   await expect(modal.getByText("Файл недоступен")).toBeVisible();
   await expect(modal.getByText(/artifact_pic_hidden/)).toHaveCount(0);
+  // Возврат в беседу должен оставить последнюю реплику видимой и после загрузки изображений.
+  await expect(
+    modal.locator('[data-message="peer_new"] .thumbnails img'),
+  ).toHaveCount(3);
+  await expect
+    .poll(() =>
+      modal
+        .locator(".feed")
+        .evaluate((log) =>
+          Math.abs(log.scrollHeight - log.clientHeight - log.scrollTop),
+        ),
+    )
+    .toBeLessThanOrEqual(2);
   await modal.locator('input[type="file"]').setInputFiles({
     name: "лист.png",
     mimeType: "image/png",

@@ -149,7 +149,11 @@ import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
 import OverlayPanel from "@/shared/ui/OverlayPanel.vue";
 import { requestConfirmation } from "@/shared/ui/confirmation";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
-import { useTranscriptScroll } from "@/features/runs/transcript-scroll";
+import {
+  keptTranscriptEnd,
+  scrollTranscriptToEnd,
+  useTranscriptScroll,
+} from "@/features/runs/transcript-scroll";
 import { useCursorInfiniteScroll } from "@/shared/ui/async-entity-picker";
 import ChatReplyCopy from "@/shared/ui/ChatReplyCopy.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
@@ -1793,18 +1797,20 @@ async function saveAssistantInstructions(): Promise<void> {
 function scrollToLatest(): void {
   chatFollowing.value = true;
   chatUnread.value = false;
-  chatLog.value?.scrollTo({
-    top: store.selectedConversation?.turns.length
-      ? chatLog.value.scrollHeight
-      : 0,
-  });
+  const log = chatLog.value;
+  if (!log) return;
+  if (store.selectedConversation?.turns.length) scrollTranscriptToEnd(log);
+  else log.scrollTop = 0;
 }
 
 function onChatScroll(): void {
   const log = chatLog.value;
   if (!log) return;
+  const unchanged = keptTranscriptEnd(log);
   chatFollowing.value =
-    !store.selectedConversation?.turns.length || isTranscriptNearBottom(log);
+    !store.selectedConversation?.turns.length ||
+    (chatFollowing.value && unchanged) ||
+    isTranscriptNearBottom(log);
   chatScroll.remember();
   if (chatFollowing.value) chatUnread.value = false;
   else cancelLatestRestore();

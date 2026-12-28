@@ -15,6 +15,8 @@ import ModelInputInspector from "./ModelInputInspector.vue";
 import { modelInputRequestForItem } from "./model-input";
 import ScrollLoader from "@/shared/ui/ScrollLoader.vue";
 import {
+  keptTranscriptEnd,
+  scrollTranscriptToEnd,
   restoreTranscriptBookmark,
   useTranscriptScroll,
 } from "./transcript-scroll";
@@ -1004,14 +1006,16 @@ function onScroll(): void {
   // Событие после программной прокрутки может опередить ResizeObserver.
   // Пока смещение не менял читатель, учитываем новый размер строк сверху.
   if (!following.value && !props.embedded) scroll.reconcileScroll(element);
-  following.value = isTranscriptNearBottom(element);
+  const unchanged = keptTranscriptEnd(element);
+  following.value =
+    (following.value && unchanged) || isTranscriptNearBottom(element);
   scroll.remember();
   saveReadingPosition();
 }
 function latest(): void {
   restoreOffset = undefined;
   following.value = true;
-  log.value?.scrollTo({ top: log.value.scrollHeight });
+  if (log.value) scrollTranscriptToEnd(log.value);
   saveReadingPosition();
 }
 function restoreReadingPosition(): boolean {

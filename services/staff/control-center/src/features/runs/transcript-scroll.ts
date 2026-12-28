@@ -1,6 +1,21 @@
 import { onBeforeUnmount, onMounted, onUpdated, type Ref } from "vue";
 import type { TranscriptBookmark } from "./run-activity";
 
+// Между записью scrollTop и событием scroll могут вырасти вложения.
+// Сравниваем с фактическим смещением после прокрутки, включая округление браузера.
+const endPositions = new WeakMap<HTMLElement, number>();
+
+export function scrollTranscriptToEnd(log: HTMLElement) {
+  log.scrollTop = log.scrollHeight;
+  endPositions.set(log, log.scrollTop);
+}
+
+export function keptTranscriptEnd(log: HTMLElement): boolean {
+  const position = endPositions.get(log);
+  endPositions.delete(log);
+  return position !== undefined && Math.abs(log.scrollTop - position) < 1;
+}
+
 interface ReadingAnchor {
   item: HTMLElement;
   top: number;

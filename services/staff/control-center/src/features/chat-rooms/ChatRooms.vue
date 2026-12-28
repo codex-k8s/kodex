@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { useTranscriptScroll } from "@/features/runs/transcript-scroll";
+import {
+  keptTranscriptEnd,
+  scrollTranscriptToEnd,
+  useTranscriptScroll,
+} from "@/features/runs/transcript-scroll";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
   computed,
@@ -74,7 +78,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 const following = ref(true);
 function latest() {
   const view = feed.value;
-  if (view) view.scrollTop = view.scrollHeight;
+  if (view) scrollTranscriptToEnd(view);
 }
 const scrollState = useTranscriptScroll(
   feed,
@@ -85,7 +89,10 @@ const scrollState = useTranscriptScroll(
 function readPosition() {
   const view = feed.value;
   if (!view) return;
-  following.value = view.scrollHeight - view.scrollTop - view.clientHeight < 60;
+  const unchanged = keptTranscriptEnd(view);
+  following.value =
+    (following.value && unchanged) ||
+    view.scrollHeight - view.scrollTop - view.clientHeight < 60;
   scrollState.remember();
 }
 
