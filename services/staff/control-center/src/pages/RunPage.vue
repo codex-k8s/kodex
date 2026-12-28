@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onSupportFilesVerified } from "@/features/files/artifact-catalog-revision";
 import { supportViewRef } from "@/shared/api/support-context";
 import {
   chatReadThrough,
@@ -32,6 +33,7 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
+  reactive,
   ref,
   shallowRef,
   useId,
@@ -161,7 +163,8 @@ import {
   runtimeStartupMessage,
 } from "@/shared/ui/runtime-queue";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
-const supportReadOnly = Boolean(supportViewRef());
+const observedView = supportViewRef();
+const supportReadOnly = Boolean(observedView);
 const verifiedBundleManifests = ref<Record<string, number>>({});
 function requiresBundleManifest(gate: OwnerGate): boolean {
   return (
@@ -369,9 +372,12 @@ const openGateList = computed(() =>
       hasValidGateScope(gate, platform.bootstrap?.organizationRef),
   ),
 );
+const hydratedArtifacts = reactive(new WeakSet<Artifact>());
 const artifactList = computed(() =>
-  Object.values(platform.artifacts).filter((artifact) =>
-    artifactRefs.value.has(artifact.ref),
+  Object.values(platform.artifacts).filter(
+    (artifact) =>
+      artifactRefs.value.has(artifact.ref) &&
+      (!supportReadOnly || hydratedArtifacts.has(artifact)),
   ),
 );
 const artifactRefs = computed(
@@ -382,7 +388,7 @@ const artifactRefs = computed(
         : [],
     ),
 );
-const hydratedArtifacts = new WeakSet<Artifact>();
+let supportRecheckPending = false;
 let artifactController: AbortController | undefined;
 let artifactHydrationKey: string | undefined;
 let artifactHydrationPromise: Promise<void> | undefined;
@@ -2428,11 +2434,23 @@ async function hydrateSnapshotArtifacts(
   const reading = hydrateRunArtifacts(
     refs,
     async (artifactRef) => {
-      const artifact = await platform.readArtifact(
-        artifactRef,
-        controller.signal,
-        snapshot.projectRef,
-      );
+      let artifact: Artifact;
+      try {
+        artifact = await platform.readArtifact(
+          artifactRef,
+          controller.signal,
+          snapshot.projectRef,
+        );
+      } catch (error) {
+        if (!supportReadOnly || controller.signal.aborted) throw error;
+        // Отказ для одного результата не отменяет проверку остальных.
+        const cached = platform.artifacts[artifactRef];
+        if (cached) hydratedArtifacts.delete(cached);
+        const failure = asProblem(error);
+        if (![403, 404].includes(failure.status))
+          artifactProblem.value = failure;
+        return;
+      }
       const stored = platform.artifacts[artifactRef];
       if (
         stored?.version === artifact.version &&
@@ -2455,9 +2473,34 @@ async function hydrateSnapshotArtifacts(
     if (artifactHydrationPromise === reading) {
       artifactHydrationPromise = undefined;
       artifactHydrationKey = undefined;
+      if (supportRecheckPending) {
+        supportRecheckPending = false;
+        if (!controller.signal.aborted) recheckSupportFiles();
+      }
     }
   }
 }
+
+// При долгой передаче сохраняем максимум одну следующую проверку.
+// Изменение доступа к файлу не обязано менять версию запуска.
+function recheckSupportFiles(): void {
+  if (
+    !run.value ||
+    !graph.value ||
+    document.hidden ||
+    observedView !== supportViewRef() ||
+    observedView !== platform.bootstrap?.supportViewRef
+  )
+    return;
+  if (artifactHydrationPromise) {
+    supportRecheckPending = true;
+    return;
+  }
+  void hydrateSnapshotArtifacts(run.value, graph.value).catch(() => {
+    // Ошибка уже показана в карточке запуска.
+  });
+}
+onSupportFilesVerified(recheckSupportFiles);
 
 async function refreshAuthoritativeState(ref: string): Promise<void> {
   if (!platform.bootstrap) await platform.loadBootstrap();
@@ -2875,6 +2918,7 @@ watch(refreshKey, (next) => {
 watch(
   () =>
     `${run.value?.ref ?? ""}:${[...artifactRefs.value].join(",")}:${
+      !supportReadOnly &&
       [...artifactRefs.value].some((ref) => !platform.artifacts[ref])
         ? "missing"
         : "ready"

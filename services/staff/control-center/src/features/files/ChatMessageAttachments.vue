@@ -5,6 +5,7 @@ import type {
   Artifact,
   AttachmentSetPurpose,
 } from "@/shared/api/generated/openapi/types.gen";
+import { onSupportFilesVerified } from "./artifact-catalog-revision";
 import { readChatFiles } from "./chat-attachment-read";
 import { asProblem, type AppProblem } from "@/shared/api/problem";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -23,14 +24,18 @@ const ready = ref(false);
 const problem = ref<AppProblem>();
 let controller: AbortController | undefined;
 
-async function load(): Promise<void> {
-  if (ready.value || loading.value) return;
+onSupportFilesVerified(() => {
+  if (opened.value) void load(true);
+});
+
+async function load(recheck = false): Promise<void> {
+  if (controller || (!recheck && ready.value)) return;
   const read = new AbortController();
   controller = read;
   const { attachmentSetRef, projectRef, purpose } = props;
   const current = () => controller === read && !read.signal.aborted;
-  loading.value = true;
-  files.value = [];
+  loading.value = !recheck;
+  if (!recheck) files.value = [];
   problem.value = undefined;
   try {
     const { set, resolved } = await readChatFiles(
@@ -55,9 +60,16 @@ async function load(): Promise<void> {
       problem.value = asProblem(unavailable.reason);
     ready.value = !unavailable;
   } catch (error) {
-    if (current()) problem.value = asProblem(error);
+    if (current()) {
+      files.value = [];
+      ready.value = false;
+      problem.value = asProblem(error);
+    }
   } finally {
-    if (current()) loading.value = false;
+    if (current()) {
+      loading.value = false;
+      controller = undefined;
+    }
   }
 }
 
@@ -94,7 +106,7 @@ onScopeDispose(reset);
   <details class="work-message-files" :open="opened" @toggle="toggle">
     <summary>{{ $t("runs.inputFiles") }}</summary>
     <p v-if="loading" role="status">{{ $t("common.loading") }}</p>
-    <ProblemNotice v-if="problem" :problem="problem" @retry="load" />
+    <ProblemNotice v-if="problem" :problem="problem" @retry="load()" />
     <ResultFileCard
       v-for="artifact in files"
       :key="artifact.currentRevisionRef"

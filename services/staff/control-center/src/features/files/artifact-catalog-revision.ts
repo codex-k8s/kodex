@@ -37,11 +37,12 @@ export function onSupportFilesResume(refresh: () => void) {
 // Сигнал поступает раз в цикл проверки режима. Из другой области его не принимаем.
 export function onSupportFilesVerified(refresh: () => void) {
   const view = supportViewRef();
+  if (!view) return;
   const platform = usePlatformStore();
   watch(
     () => platform.supportVerification,
     () => {
-      if (view && view === supportViewRef() && !document.hidden) refresh();
+      if (view === supportViewRef() && !document.hidden) refresh();
     },
   );
 }

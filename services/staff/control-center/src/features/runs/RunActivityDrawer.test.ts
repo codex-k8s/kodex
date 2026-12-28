@@ -1,3 +1,4 @@
+import { setSupportContext } from "@/shared/api/support-context";
 import {
   runActivityFixture,
   runActivityNodeFixture,
@@ -1367,6 +1368,14 @@ describe("RunActivityDrawer", () => {
     expect(html).toContain("Скачать");
     // Уведомление о выдаче приходит раньше полного чтения с путём VFS.
     const delta = { ...artifactEvent, artifact };
+    expect(await render([node], [delta])).toContain("report.md");
+    setSupportContext("view_fixture");
+    try {
+      expect(await render([node], [delta])).not.toContain("report.md");
+      expect(await render([node], [delta], [artifact])).toContain("report.md");
+    } finally {
+      setSupportContext("");
+    }
     const exact = { ...artifact, folderPath: "Источники/Поиск" };
     const directory = await render([node], [delta], [exact]);
     expect(directory).toContain("Источники");

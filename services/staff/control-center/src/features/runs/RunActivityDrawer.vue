@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { supportViewRef } from "@/shared/api/support-context";
 import { computed, ref, useId, watch } from "vue";
 import { useI18n } from "vue-i18n";
 
@@ -129,16 +130,20 @@ const notStarted = computed(() => {
   );
 });
 
+const supportReadOnly = Boolean(supportViewRef());
 const artifactsByRef = computed(
   () => new Map(props.artifacts.map((artifact) => [artifact.ref, artifact])),
 );
 function applyArtifact(item: RunActivityItem): Artifact | undefined {
   // Событие не содержит путь VFS. Только чтение конкретной версии с проверкой
   // прав может дополнить его. Не переносим путь на другую ревизию или запуск.
+  // В режиме просмотра старое событие остаётся в истории и после
+  // отзыва. Без точного чтения оно не подтверждает доступ к файлу.
   const snapshot = item.artifact;
+  const fallback = supportReadOnly ? undefined : snapshot;
   const ref = item.artifactRef ?? snapshot?.ref;
   const current = ref && artifactsByRef.value.get(ref);
-  if (!current) return snapshot;
+  if (!current) return fallback;
   if (!snapshot) return current;
   if (
     current.ref !== snapshot.ref ||
@@ -147,7 +152,7 @@ function applyArtifact(item: RunActivityItem): Artifact | undefined {
     current.source !== snapshot.source ||
     current.version < snapshot.version
   )
-    return snapshot;
+    return fallback;
   if (
     current.currentRevisionRef !== snapshot.currentRevisionRef ||
     current.revision !== snapshot.revision ||

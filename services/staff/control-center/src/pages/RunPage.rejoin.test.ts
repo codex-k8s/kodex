@@ -1,3 +1,5 @@
+import { setSupportContext } from "@/shared/api/support-context";
+import { createDeferred } from "@/test-utils/create-deferred";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { createPinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +13,7 @@ import {
 import { createI18n } from "vue-i18n";
 import { createMemoryHistory, createRouter } from "vue-router";
 import type {
+  Artifact,
   BootstrapState,
   Run,
   RunGraph,
@@ -20,6 +23,7 @@ import { selectProjectRef } from "@/shared/project-context";
 
 const api = vi.hoisted(() => ({
   listRuns: vi.fn(),
+  getArtifact: vi.fn(),
   getRunGraph: vi.fn(),
   listRunEvents: vi.fn(),
   listOwnerGates: vi.fn(),
@@ -126,13 +130,17 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   selectProjectRef(undefined);
+  setSupportContext("");
   vi.unstubAllGlobals();
 });
 
-async function mount() {
+async function mount(view?: string) {
   const pinia = createPinia();
   const platform = usePlatformStore(pinia);
-  platform.bootstrap = bootstrap;
+  if (view) setSupportContext(view);
+  platform.bootstrap = view
+    ? { ...bootstrap, supportViewRef: view }
+    : bootstrap;
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -143,6 +151,7 @@ async function mount() {
   await router.push(path);
   await router.isReady();
   let state!: {
+    artifactList: ComputedRef<Artifact[]>;
     run: ComputedRef<Run | undefined>;
     graph: ComputedRef<RunGraph | undefined>;
     hasAuthoritativeSnapshot: ComputedRef<boolean>;
@@ -188,6 +197,80 @@ async function mount() {
 }
 
 describe("Восстановление точного Run route", () => {
+  it("перепроверяет права на файлы при неизменном запуске и дожидается долгого чтения", async () => {
+    const view = "view_current";
+    const snapshot = workspace();
+    snapshot.run.artifactRefs = ["art_private", "art_shared"];
+    api.getRunGraph.mockResolvedValue({
+      data: snapshot,
+      response: new Response(null, { status: 200 }),
+    });
+    const file = (ref: string, allowed = true) => ({
+      data: {
+        ref,
+        projectRef,
+        runRef,
+        version: 1,
+        currentRevisionRef: "rev_" + ref,
+        digest: "same",
+        nextActions: allowed ? ["DOWNLOAD"] : [],
+      },
+      response: new Response(null, { status: 200 }),
+    });
+    let mode = "initial";
+    const slow = createDeferred<ReturnType<typeof file>>();
+    api.getArtifact.mockImplementation(
+      ({ path }: { path: { artifactRef: string } }) => {
+        const ref = path.artifactRef;
+        if (ref === "art_shared") return file(ref);
+        if (mode === "slow") return slow.promise;
+        if (mode === "deny")
+          return {
+            error: { status: 404, code: "NOT_FOUND", retryable: false },
+            response: new Response(null, { status: 404 }),
+          };
+        return file(ref, mode !== "preview");
+      },
+    );
+    const { platform, state, unmount } = await mount(view);
+    await vi.waitFor(() => expect(state.artifactList.value).toHaveLength(2));
+    vi.stubGlobal("document", { hidden: false, removeEventListener: vi.fn() });
+    platform.refreshSupportData("view_previous");
+    await nextTick();
+    expect(api.getArtifact).toHaveBeenCalledTimes(2);
+    mode = "preview";
+    platform.refreshSupportData(view);
+    await vi.waitFor(() =>
+      expect(
+        state.artifactList.value.find((a) => a.ref === "art_private")
+          ?.nextActions,
+      ).toEqual([]),
+    );
+    mode = "slow";
+    platform.refreshSupportData(view);
+    await vi.waitFor(() => expect(api.getArtifact).toHaveBeenCalledTimes(6));
+    platform.refreshSupportData(view);
+    await nextTick();
+    expect(api.getArtifact).toHaveBeenCalledTimes(6);
+    mode = "deny";
+    slow.resolve(file("art_private", false));
+    await vi.waitFor(() =>
+      expect(state.artifactList.value.map((a) => a.ref)).toEqual([
+        "art_shared",
+      ]),
+    );
+    expect(api.getArtifact).toHaveBeenCalledTimes(8);
+    mode = "allow";
+    platform.refreshSupportData(view);
+    await vi.waitFor(() => expect(state.artifactList.value).toHaveLength(2));
+    expect(api.getRunGraph).toHaveBeenCalledTimes(1);
+    expect(api.getArtifact).toHaveBeenCalledTimes(10);
+    unmount();
+    platform.refreshSupportData(view);
+    await nextTick();
+    expect(api.getArtifact).toHaveBeenCalledTimes(10);
+  });
+
   it.each(["success", "denied", "error", "owner", "project"])(
     "сохраняет открытый чат до ответа по точному маршруту и сбрасывает при потере доступа — %s",
     async (outcome) => {

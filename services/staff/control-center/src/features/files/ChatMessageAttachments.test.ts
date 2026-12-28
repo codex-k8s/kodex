@@ -14,6 +14,18 @@ import type { Artifact } from "@/shared/api/generated/openapi/types.gen";
 import { createNoopRenderer } from "@/test-utils/create-noop-renderer";
 import { runActivityFixture } from "@/test-utils/run-activity-fixture";
 import ChatMessageAttachments from "./ChatMessageAttachments.vue";
+import ChatFilesPanel from "@/features/runs/ChatFilesPanel.vue";
+import { setSupportContext } from "@/shared/api/support-context";
+import { createDeferred } from "@/test-utils/create-deferred";
+
+const verification = ref(0);
+vi.mock("@/features/platform/store", () => ({
+  usePlatformStore: () => ({
+    get supportVerification() {
+      return verification.value;
+    },
+  }),
+}));
 
 const api = vi.hoisted(() => ({
   readAttachmentSet: vi.fn(),
@@ -202,4 +214,128 @@ it("делит текущее чтение двух попыток, освобо
   last.abort();
   expect(signals.at(-1)?.aborted).toBe(true);
   await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("проверяет набор при просмотре без потери ввода, удаляет его из сообщения и панели при отказе и повторно читает при возврате прав", async () => {
+  const attachmentSetRef = "aset_input";
+  const projectRef = "project";
+  const purpose = "RUN_INPUT";
+  const inputFiles = { attachmentSetRef, purpose };
+  const set = {
+    ...inputFiles,
+    ref: attachmentSetRef,
+    projectRef,
+    state: "FINALIZED",
+    itemCount: 1,
+    items: [{ artifactRef: "art_input", artifactRevision: 1, digest: "input" }],
+  };
+  const file = {
+    ref: "art_input",
+    fileName: "report.md",
+    revision: 1,
+    digest: "input",
+    currentRevisionRef: "rev_input",
+    nextActions: ["DOWNLOAD"],
+  };
+  const props = reactive({ ...inputFiles, projectRef, expanded: true });
+  const panelProps = reactive<{ items: object[]; projectRef: string }>({
+    items: [{ inputFiles }],
+    projectRef,
+  });
+  api.readAttachmentSet.mockReset().mockResolvedValue(set);
+  api.readProjectArtifact.mockReset().mockResolvedValue(file);
+  let files!: Ref<Artifact[]>;
+  let inputs!: Ref<Artifact[]>;
+  let outputs!: Ref<Artifact[]>;
+  let query!: Ref<string>;
+  const app = createNoopRenderer().createApp({
+    setup(_, context) {
+      files = (
+        ChatMessageAttachments as unknown as {
+          setup(
+            props: object,
+            context: SetupContext,
+          ): { files: Ref<Artifact[]> };
+        }
+      ).setup(props, context).files;
+      const panel = (
+        ChatFilesPanel as unknown as {
+          setup(
+            props: object,
+            context: SetupContext,
+          ): {
+            inputs: Ref<Artifact[]>;
+            outputs: Ref<Artifact[]>;
+            query: Ref<string>;
+          };
+        }
+      ).setup(panelProps, { ...context, expose: vi.fn() });
+      inputs = panel.inputs;
+      outputs = panel.outputs;
+      query = panel.query;
+      return () => null;
+    },
+  });
+  setSupportContext("view_fixture");
+  vi.stubGlobal("document", { hidden: false });
+  app.provide(ssrContextKey, {});
+  app.mount({});
+  try {
+    await vi.waitFor(() => {
+      expect(files.value).toHaveLength(1);
+      expect(inputs.value).toHaveLength(1);
+    });
+    query.value = "report";
+    const pending = createDeferred<typeof file>();
+    api.readProjectArtifact.mockReturnValueOnce(pending.promise);
+    verification.value++;
+    await vi.waitFor(() =>
+      expect(api.readProjectArtifact).toHaveBeenCalledTimes(2),
+    );
+    verification.value++;
+    await nextTick();
+    expect(files.value).toHaveLength(1);
+    expect(inputs.value).toHaveLength(1);
+    expect(api.readProjectArtifact).toHaveBeenCalledTimes(2);
+    pending.resolve({ ...file, nextActions: [] });
+    await vi.waitFor(() => {
+      expect(files.value[0]?.nextActions).toEqual([]);
+      expect(inputs.value[0]?.nextActions).toEqual([]);
+    });
+    api.readAttachmentSet.mockRejectedValueOnce({ status: 404 });
+    verification.value++;
+    await vi.waitFor(() => {
+      expect(files.value).toEqual([]);
+      expect(inputs.value).toEqual([]);
+    });
+    verification.value++;
+    await vi.waitFor(() => {
+      expect(files.value).toHaveLength(1);
+      expect(inputs.value).toHaveLength(1);
+    });
+    const result = {
+      ...file,
+      ref: "art_output",
+      currentRevisionRef: "rev_output",
+      projectRef,
+      source: "AGENT_RESULT",
+      runRef: "run_fixture",
+      lifecycleState: "ACTIVE",
+      version: 1,
+      scanState: "CLEAN",
+    };
+    api.readProjectArtifact.mockResolvedValue(result);
+    panelProps.items = [{ artifactRef: result.ref, artifact: result }];
+    await vi.waitFor(() => expect(outputs.value).toHaveLength(1));
+    api.readProjectArtifact.mockRejectedValueOnce({ status: 403 });
+    panelProps.items = [
+      { artifactRef: result.ref, artifact: { ...result, nextActions: [] } },
+    ];
+    await vi.waitFor(() => expect(outputs.value).toEqual([]));
+    expect(query.value).toBe("report");
+  } finally {
+    app.unmount();
+    setSupportContext("");
+    vi.unstubAllGlobals();
+  }
 });
