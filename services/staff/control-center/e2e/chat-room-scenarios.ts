@@ -60,6 +60,11 @@ export async function chatRoomScenario(
   const messages = [answer];
   let removed = false;
   let deniedPreview = "";
+  let previewRequested = false;
+  let continuePreview!: () => void;
+  const previewReady = new Promise<void>((resolve) => {
+    continuePreview = resolve;
+  });
   let galleryRevoked = false;
   let historyUnavailable = false;
   let created = false;
@@ -159,6 +164,10 @@ export async function chatRoomScenario(
       const ref = path.split("/")[2] ?? "";
       if (path.endsWith("/content")) {
         expect(url.searchParams.get("purpose")).toBe("PREVIEW");
+        if (ref === "artifact_pic_late3") {
+          previewRequested = true;
+          await previewReady;
+        }
         if (ref === "artifact_pic_hidden" || ref === deniedPreview)
           return route.fulfill({
             status: 404,
@@ -413,6 +422,15 @@ export async function chatRoomScenario(
   await expect(modal.getByText("Новое сообщение от коллеги")).toBeVisible();
   await expect(modal.getByText("Файл недоступен")).toBeVisible();
   await expect(modal.getByText(/artifact_pic_hidden/)).toHaveCount(0);
+  // До окончания проверки не показываем временную кнопку с длинным именем файла.
+  try {
+    await expect.poll(() => previewRequested).toBe(true);
+    await expect(
+      modal.locator('[data-message="peer_new"] .attachment'),
+    ).toHaveCount(0, { timeout: 1000 });
+  } finally {
+    continuePreview();
+  }
   // Возврат в беседу должен оставить последнюю реплику видимой и после загрузки изображений.
   await expect(
     modal.locator('[data-message="peer_new"] .thumbnails img'),

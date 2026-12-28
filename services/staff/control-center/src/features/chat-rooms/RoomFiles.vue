@@ -58,18 +58,14 @@ watch(
         const item = items.value[n];
         const ref = props.refs[n];
         if (!item || !ref) continue;
+        let file: Artifact | undefined;
         try {
-          const file = await readProjectArtifact(
-            props.projectRef,
-            ref,
-            task.signal,
-          );
+          file = await readProjectArtifact(props.projectRef, ref, task.signal);
           task.signal.throwIfAborted();
           if (!file.nextActions.includes("DOWNLOAD")) {
             discard(item);
             continue;
           }
-          item.file = file;
           if (
             file.previewAvailable &&
             /^image\/(?:png|jpeg|webp|gif|avif)$/iu.test(file.mediaType)
@@ -78,15 +74,21 @@ watch(
             task.signal.throwIfAborted();
             item.preview = URL.createObjectURL(image);
           }
+          // Вставляем карточку один раз. Временная кнопка с длинным именем
+          // меняла высоту ленты между получением метаданных и миниатюры.
+          item.file = file;
         } catch (error) {
           if (cancelled()) return;
           if (
-            !item.file ||
+            !file ||
             ["forbidden", "unauthorized", "not-found"].includes(
               asProblem(error).kind,
             )
           ) {
             discard(item);
+          } else {
+            // При временном сбое просмотра остаётся отдельное скачивание с проверкой прав.
+            item.file = file;
           }
         }
       }
