@@ -1,7 +1,9 @@
 -- name: chat_share_history :many
 WITH replies AS (
     SELECT DISTINCT ON (turn.id, event.safe_delta #>> '{Message,Ref}')
-           event.ref, event.actor_name, event.safe_delta #>> '{Message,Phase}'='USER' AS from_user,
+           event.ref, CASE WHEN @agent_visible::boolean AND event.actor_kind='AGENT' AND event.actor_ref=r.target_ref
+                           THEN event.actor_name ELSE '' END AS actor_name,
+           false AS from_user,
            event.safe_delta #>> '{Message,Text}' AS body, event.occurred_at, turn.turn_number, event.sequence
     FROM control_plane.runs r
     JOIN control_plane.session_turns turn ON turn.organization_id=r.organization_id AND turn.run_id=r.id AND turn.session_id=r.session_id

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"strings"
 	"testing"
@@ -14,6 +15,12 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 )
+
+// querySharedTitleFixture simulates titles saved before an agent rename in a rolled-back transaction.
+// querySharedTitleFixture воспроизводит в отменяемой транзакции заголовки до переименования сотрудника.
+//
+//go:embed testdata/sql/chat_share_title.sql
+var querySharedTitleFixture string
 
 // TestPrivateAgentChatComponent checks that project-wide run visibility preserves shared
 // workflows but cannot expose a member's personal chat to the organization owner.
@@ -185,7 +192,87 @@ func TestPrivateAgentChatComponent(t *testing.T) {
 		if _, err := change(1, "stale", "PRIVATE"); !errors.Is(err, errs.ErrVersionMismatch) {
 			t.Fatalf("stale: %v", err)
 		}
-		late, _ := previewAuthorityActor(t, ctx, repository, service, owner, "later-chat", []string{"project.view"}, target)
+		late, lateRef := previewAuthorityActor(t, ctx, repository, service, owner, "later-chat", []string{"project.view"}, target)
+		t.Run("agent visibility", func(t *testing.T) {
+			worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+				ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
+			}, "runtime-controller")
+			lease := claimComponentExecution(t, ctx, service, worker, private.Ref, "share-signature")
+			worker.Permission = "platform.runtime.execution.progress"
+			execute(command.ReportExecutionProgress, worker, "share-reply", nil, command.LeaseInput{
+				LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
+				Message: &entity.RunMessage{Ref: "msg_share_reply", Phase: "FINAL", Revision: 1, Text: "Reviewed the request."},
+			})
+			check := func(visible bool) {
+				t.Helper()
+				expectedName, expectedTitle := "", "Personal analysis"
+				if visible {
+					expectedName, expectedTitle = agent.Name, private.Title
+				}
+				for _, term := range []string{"", "analysis", "CHAT PRIVACY", "chat-privacy-member", "ANALYST"} {
+					page, err := service.ListSharedChats(ctx, late, term, "", project.Ref, false)
+					if err != nil {
+						t.Fatalf("shared search: %v", err)
+					}
+					if term == "ANALYST" && !visible {
+						if len(page.Items) != 0 || page.NextCursor != "" {
+							t.Error("search exposed a hidden agent")
+						}
+					} else if len(page.Items) != 1 || page.Items[0].Agent != expectedName || page.Items[0].Title != expectedTitle {
+						t.Errorf("shared projection: agent visible=%t filter=%q", visible, term)
+					}
+				}
+				history, err := service.ReadSharedChat(ctx, late, ref, "", false)
+				if err != nil || len(history.Items) < 2 || history.Chat.Agent != expectedName || history.Chat.Title != expectedTitle {
+					t.Errorf("shared history: visible=%t items=%d err=%v", visible, len(history.Items), err)
+				}
+				var user, reply bool
+				for _, msg := range history.Items {
+					if msg.FromUser && msg.Text == "Personal analysis" && msg.Actor == history.Chat.Author && msg.Actor != "" {
+						user = true
+					}
+					if !msg.FromUser && msg.Text == "Reviewed the request." && msg.Actor == expectedName {
+						reply = true
+					}
+				}
+				if !user || !reply {
+					t.Errorf("shared text or signature changed: visible=%t user=%t reply=%t", visible, user, reply)
+				}
+			}
+			check(false)
+			binding := previewAuthorityGrant(t, ctx, service, owner, "shared-agent-visibility", lateRef, []string{"agent.view"}, target)
+			check(true)
+			execute(command.RevokeAccessBinding, owner, "agent-revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
+			check(false)
+			t.Run("saved titles", func(t *testing.T) {
+				current, tx := openComponentScopeTransaction(t, ctx, repository, late)
+				defer func() { _ = tx.Rollback(ctx) }()
+				for _, test := range []struct{ source, title, task, want string }{
+					{"USER_EDITED", "Custom subject", "Personal analysis", "Custom subject"},
+					{"AGENT_PROPOSED", "Suggested subject", "Personal analysis", "Suggested subject"},
+					{"SERVER_DEFAULT", "Old employee: Personal analysis", "Personal analysis", "Personal analysis"},
+					{"SERVER_DEFAULT", "Old employee: ", "  \n\t", ""},
+				} {
+					result, err := tx.Exec(ctx, querySharedTitleFixture, current.organizationID, private.Ref, test.source, test.title, test.task)
+					if err != nil || result.RowsAffected() != 1 {
+						t.Fatal("set shared title fixture")
+					}
+					for _, term := range []string{"", "old employee", test.want} {
+						items, err := selectChatShares(ctx, tx, current, false, false, "", project.Ref, term, "")
+						if err != nil {
+							t.Fatal(err)
+						}
+						if term == "old employee" {
+							if len(items) != 0 {
+								t.Error("search returned a historical agent name")
+							}
+						} else if len(items) != 1 || items[0].chat.Title != test.want || items[0].chat.Agent != "" {
+							t.Errorf("unexpected shared title for %s", test.source)
+						}
+					}
+				}
+			})
+		})
 		denied(outsider)
 		denied(member)
 		for _, p := range []value.Principal{owner, peer, late} {

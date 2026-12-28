@@ -139,7 +139,11 @@ func (repository *Repository) ReadSharedChat(ctx context.Context, p value.Princi
 		return result, err
 	}
 	item := items[0]
-	rows, err := tx.Query(ctx, chatShareHistory, pgx.StrictNamedArgs{"organization_id": current.organizationID, "session_id": item.sessionID, "session_ref": ref, "project_id": item.projectID, "author_id": item.authorID, "cursor": cursor})
+	rows, err := tx.Query(ctx, chatShareHistory, pgx.StrictNamedArgs{
+		"organization_id": current.organizationID, "session_id": item.sessionID, "session_ref": ref,
+		"project_id": item.projectID, "author_id": item.authorID, "cursor": cursor,
+		"agent_visible": item.chat.Agent != "",
+	})
 	if err != nil {
 		return result, errs.ErrUnavailable
 	}
