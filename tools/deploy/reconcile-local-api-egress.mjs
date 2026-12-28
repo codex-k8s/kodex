@@ -6,9 +6,11 @@ import { homedir, userInfo } from "node:os";
 import { isIP } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { portableKubeconfig, withOperatorSnapshot } from "../release/portable-kubernetes-transport.mjs";
 import { fingerprint } from "../release/stable-inventory.mjs";
 import { readPrivateJSON } from "../../infra/public-ingress/edge-plan.mjs";
 
+const invalidKey = "API_EGRESS_OPERATOR_KUBECONFIG_INVALID";
 const execute = promisify(execFile), namespace = "kodex-system", context = "k3d-kodex";
 const bindings = new Map([
   ["control-plane-exact-runtime-paths", "control-plane"], ["runtime-controller-exact-paths", "runtime-controller"],
@@ -45,9 +47,20 @@ async function main(args) {
   while (args.length) { const key = args.shift(); requireValue(["--plan", "--output", "--approved-plan-sha", "--edge-plan", "--edge-plan-sha", "--reviewed-endpoints-sha256"].includes(key) &&
     !Object.hasOwn(options, key) && args.length, "API_EGRESS_ARGUMENTS_INVALID"); options[key] = args.shift(); }
   requireValue(["plan", "reconcile", "install-timer", "readback", "timer-readback"].includes(mode), "API_EGRESS_ARGUMENTS_INVALID");
-  const env = Object.fromEntries(["HOME", "PATH", "LANG", "KUBECONFIG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].filter(k => process.env[k]).map(k => [k, process.env[k]]));
+  const key = `${homedir()}/.kube/config`;
+  if (process.env.KODEX_PORTABLE_CONNECTION_SHA256 !== undefined)
+    return reconcile(mode, options, portableKubeconfig(key, context));
+  const source = process.env.KUBECONFIG ?? key;
+  requireValue((mode !== "install-timer" && mode !== "timer-readback") || source === key, invalidKey);
+  return withOperatorSnapshot(source, context, snapshot => reconcile(mode, options, snapshot));
+}
+
+async function reconcile(mode, options, connection) {
+  const env = Object.fromEntries(["HOME", "PATH", "LANG", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"].filter(k => process.env[k]).map(k => [k, process.env[k]]));
+  const transport = { ...env, KUBECONFIG: connection, KUBECTL_KUBERC: "false", KUBERC: "off" };
   const run = async (command, argv, input) => {
-    try { const pending = execute(command, argv, { env, timeout: 25000, maxBuffer: 4 << 20 });
+    try { const pending = execute(command, argv, { env: command === "kubectl" || command === "/bin/sh" ? transport : env,
+      timeout: 25000, maxBuffer: 4 << 20 });
       if (input !== undefined) { pending.child.stdin.on("error", () => {}); pending.child.stdin.end(input); }
       return (await pending).stdout;
     } catch { throw Error("API_EGRESS_OPERATION_FAILED_OR_UNKNOWN"); }
@@ -94,7 +107,9 @@ async function main(args) {
       account.uid === process.getuid() && account.uid > 0 && /^[a-z_][a-z0-9_-]*$/.test(account.username), "API_EGRESS_USER_IDENTITY_INVALID");
     const key = `${home}/.kube/config`, metadata = await lstat(key);
     requireValue(metadata.isFile() && !metadata.isSymbolicLink() && metadata.uid === account.uid && (metadata.mode & 0o777) === 0o600,
-      "API_EGRESS_OPERATOR_KUBECONFIG_INVALID");
+      invalidKey);
+    // Не закрепляем таймер после смены проверенного подключения мастера.
+    if (process.env.KODEX_PORTABLE_CONNECTION_SHA256 !== undefined) portableKubeconfig(key, context);
     const dir = `${home}/.config/systemd/user`;
     if (mode === "install-timer") await mkdir(dir, { recursive: true, mode: 0o700 });
     const directoryMetadata = await lstat(dir);

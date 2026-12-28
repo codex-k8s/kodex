@@ -33,7 +33,8 @@ def policy(config, params, mode, *extra):
 
 def local(config, mode, *args):
     raw = invoke(["node", "tools/deploy/reconcile-local-api-egress.mjs", mode, *args], 420,
-                 kubeconfig=config["kubeconfig"], user_bus=mode in ("install-timer", "timer-readback"))
+                 kubeconfig=config["kubeconfig"], connection_binding=config.get("connection_binding"),
+                 user_bus=mode in ("install-timer", "timer-readback"))
     data = json.loads(raw, object_pairs_hook=wizard.unique_fields)
     wizard.require(data["status"] == "PASS", INVALID)
     return data
@@ -68,7 +69,8 @@ def timer_connection(config, fields, identity):
     wizard.require(path == Path.home() / ".kube/config" and path.resolve() == path and
                    wizard.checksum(wizard.read_file(path, 8 << 20, private=True)) == identity[0]["kubeconfigSHA256"],
                    INVALID)
-    return dict(config, kubeconfig=str(path))
+    # Постоянное имя в службе выводится из домашнего каталога в самом CLI.
+    return dict(config, connection_binding=identity[0])
 
 
 def prepare_local(config, folder, fields, proof):

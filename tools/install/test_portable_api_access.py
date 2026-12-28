@@ -40,7 +40,7 @@ class AccessTest(unittest.TestCase):
     @contextmanager
     def target(self, fields):
         yield {"kubeconfig": "temporary", "context": fields["context"]}, (
-            {"kubeconfigSHA256": api.wizard.checksum(self.key.read_bytes())}, UID, "1"*40)
+            {"kubeconfigSHA256": api.wizard.checksum(self.key.read_bytes()), "resolvedKubeconfigSHA256": "a" * 64}, UID, "1"*40)
 
     def cli(self, argv, timeout, *, kubeconfig, **kwargs):
         mode = argv[2]
@@ -52,7 +52,8 @@ class AccessTest(unittest.TestCase):
                                    endpointIPs=[self.ip], endpointPorts=[6443], policyCount=5)).encode()
         if mode in ("timer-readback", "install-timer"):
             self.assertTrue(kwargs["user_bus"])
-            self.assertEqual(kubeconfig, str(self.key))
+            self.assertEqual(kubeconfig, "temporary")
+            self.assertEqual(kwargs["connection_binding"]["resolvedKubeconfigSHA256"], "a" * 64)
         if mode in ("timer-readback", "readback") and argv[0] == "node":
             phase = "OPERATOR_TIMER_VERIFIED" if mode == "timer-readback" else "EXACT_API_DESTINATIONS"
             return json.dumps({"status": "PASS", "phase": phase}).encode()
@@ -90,6 +91,7 @@ class AccessTest(unittest.TestCase):
     def test_timer(self):
         self.call("timer", "apply", self.call("timer"))
         self.assertIn("подтверждено", self.call("timer", "readback"))
+        self.assertTrue(all(path == "temporary" for _, path in self.calls))
         self.fields["kubeconfig"] = str(self.folder / "transient")
         with self.assertRaises(api.wizard.Rejected):
             self.call("timer")

@@ -3,7 +3,9 @@
 // Обычный CLI по-прежнему использует только явный --kubeconfig.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {closeSync,constants,fstatSync,lstatSync,openSync,readSync,realpathSync} from 'node:fs';
+import {closeSync,constants,fchmodSync,fstatSync,lstatSync,mkdtempSync,openSync,readSync,realpathSync,
+ rmdirSync,unlinkSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {dirname} from 'node:path';
 
 const rejected='PORTABLE_KUBERNETES_CONNECTION_REJECTED';
@@ -33,7 +35,7 @@ function checkPrivateFile(path,consume){
  try{
   const file=fstatSync(fd);
   requireValue(file.isFile()&&file.nlink===1&&file.uid===process.getuid()&&!(file.mode&0o077)&&file.size>0&&file.size<=limit);
-  if(!consume)return;
+  if(!consume)return file;
   requireValue((file.mode&0o7777)===0o600);
   const raw=Buffer.alloc(file.size+1);
   try{
@@ -41,6 +43,38 @@ function checkPrivateFile(path,consume){
    consume(raw.subarray(0,file.size));
   }finally{raw.fill(0);}
  }finally{closeSync(fd);}
+}
+
+function localView(original,context){
+ return execFileSync('kubectl',['--kubeconfig',original,'--context',context,'--request-timeout=12s',
+  'config','view','--minify','--flatten','--raw','-o','json'],
+  {timeout:16000,killSignal:'SIGKILL',maxBuffer:limit,stdio:['ignore','pipe','ignore']});
+}
+
+// Служба systemd использует один снимок на проход. Удаляем имя
+// до записи данных. Дескриптор Linux живёт до завершения операции или процесса.
+export async function withOperatorSnapshot(original,context,operation){
+ let fd;
+ try{
+  try{
+   requireValue(realpathSync(original)===original);
+   const before=checkPrivateFile(original);
+   const raw=localView(original,context);
+   try{
+    const after=checkPrivateFile(original);
+    requireValue(after.dev===before.dev&&after.ino===before.ino&&after.ctimeMs===before.ctimeMs);
+    validatePortableKubeconfig(raw,context);
+    const dir=mkdtempSync(tmpdir()+'/kodex-api-'),path=dir+'/config';
+    try{
+     fd=openSync(path,'wx+',0o600);
+     unlinkSync(path);
+    }finally{rmdirSync(dir);}
+    writeFileSync(fd,raw);
+    fchmodSync(fd,0o400);
+   }finally{raw.fill(0);}
+  }catch{throw Error(rejected);}
+  return await operation(`/proc/${process.pid}/fd/${fd}`);
+ }finally{if(fd!==undefined)closeSync(fd);}
 }
 
 export function portableKubeconfig(original,context){
@@ -57,9 +91,7 @@ export function portableKubeconfig(original,context){
    validatePortableKubeconfig(raw,context);
    // Единственное обращение kubectl к исходной привязке локальное. Проверяем
    // также содержимое внешних файлов сертификатов после раскрытия ссылок.
-   const actual=execFileSync('kubectl',['--kubeconfig',original,'--context',context,'--request-timeout=12s',
-    'config','view','--minify','--flatten','--raw','-o','json'],
-    {timeout:16000,killSignal:'SIGKILL',maxBuffer:limit,stdio:['ignore','pipe','ignore']});
+   const actual=localView(original,context);
    try{requireValue(actual.equals(raw));}finally{actual.fill(0);}
   });
   return path;
