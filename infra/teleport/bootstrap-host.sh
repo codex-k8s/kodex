@@ -346,6 +346,7 @@ elif [[ -n "$reviewed_host" || ( "$resume_host" == true && "$mode" == readback )
   fail 'unexpected Teleport continuation'
 fi
 validate_identity_inputs
+[[ -x /usr/bin/sudo && -f /usr/bin/sudo ]] || fail 'sudo policy inspection is required'
 if [[ "$mode" == apply || -n "$host_attempt" ]]; then
   lock_host_setup
 fi
@@ -373,6 +374,15 @@ elif [[ "$mode" == apply && -e "$checkpoint_dir" ]]; then
 fi
 
 if [[ "$mode" == preflight ]]; then
+  if [[ "$new_host_only" == false ]]; then
+    account_status=0
+    getent passwd "$ssh_login" >/dev/null || account_status=$?
+    case "$account_status" in
+      0) require_unprivileged_account ;;
+      2) ;;
+      *) fail 'Teleport SSH account lookup failed' ;;
+    esac
+  fi
   [[ -d /run/systemd/system ]] || fail 'systemd is required'
   printf 'Kodex Teleport host preflight completed\n'
   exit 0
@@ -392,7 +402,7 @@ if [[ "$mode" == apply ]]; then
     if [[ "$new_host_only" == true ]] || ! getent passwd "$ssh_login" >/dev/null; then
       useradd --create-home --shell /bin/bash --user-group "$ssh_login"
     fi
-    [[ "$(id -u "$ssh_login")" -ge 1000 ]] || fail 'Teleport SSH login is not an unprivileged user'
+    require_unprivileged_account
     if [[ "$new_host_only" == true ]]; then
       passwd --lock "$ssh_login" >/dev/null 2>&1 || fail 'Teleport password lock failed'
     else
@@ -406,6 +416,7 @@ if [[ "$mode" == apply ]]; then
     install -m 0644 -o root -g root "$candidate_unit" "$unit_file"
     systemctl daemon-reload
     systemctl enable teleport >/dev/null
+    require_unprivileged_account
     systemctl restart teleport
     wait_for_teleport
   fi
@@ -444,9 +455,9 @@ if [[ "$mode" == apply ]]; then
     ' >"$connector_file"
   chmod 0600 "$role_file" "$connector_file"
   if [[ -n "$host_attempt" ]]; then
-    check_checkpoint
-    check_identity_vacancy
     if ((phase == 5)); then
+      check_identity_vacancy
+      check_checkpoint
       teleport_ctl --config="$config_file" create "$role_file" >/dev/null
       save_checkpoint 6
     fi
@@ -455,7 +466,9 @@ if [[ "$mode" == apply ]]; then
     teleport_ctl --config="$config_file" create "$connector_file" >/dev/null
     save_checkpoint 7
   else
+    require_unprivileged_account
     teleport_ctl --config="$config_file" create -f "$role_file" >/dev/null
+    require_unprivileged_account
     teleport_ctl --config="$config_file" create -f "$connector_file" >/dev/null
   fi
 fi
@@ -467,9 +480,8 @@ systemctl is-active --quiet teleport || fail 'Teleport host service is not activ
 teleport configure --test="$config_file" >/dev/null || fail 'Teleport host configuration readback failed'
 readback_certificates
 readback_teleport_kubeconfig
+require_unprivileged_account
 if [[ "$new_host_only" == true ]]; then
-  [[ "$(id -u "$ssh_login")" -ge 1000 && "$(id -Gn "$ssh_login")" == "$ssh_login" ]] ||
-    fail 'dedicated Teleport account differs from the reviewed profile'
   LC_ALL=C passwd -S "$ssh_login" | grep -Eq '^kodex-teleport L ' ||
     fail 'dedicated Teleport password is not locked'
   yq -e -o=json '.clusters[0].cluster' "$kubeconfig" | jq -e --slurpfile target <(
@@ -498,5 +510,5 @@ curl --proto '=https' --tlsv1.2 --fail --silent --show-error \
   --resolve "$host:3080:$backend_address" --cacert "$ca_certificate_file" \
   "https://$host:3080/webapi/ping" | jq -e '.auth.type == "github"' >/dev/null ||
   fail 'Teleport host TLS endpoint readback failed'
-if [[ -n "$host_attempt" ]]; then check_checkpoint; fi
+if [[ -n "$host_attempt" ]]; then check_checkpoint; else require_unprivileged_account; fi
 printf 'Kodex Teleport host bootstrap completed: %s\n' "$mode"

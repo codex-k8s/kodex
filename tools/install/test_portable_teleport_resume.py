@@ -74,6 +74,8 @@ class HostFixture(TeleportFixture):
             source = source.replace("((EUID == 0))", "true")
             for path in ("/etc/teleport.yaml", "/etc/systemd/system", "/var/lib/", "/run/", "/home/", "/etc/machine-id"):
                 source = source.replace(path, str(self.root) + path)
+            source = source.replace("/usr/bin/sudo", str(self.root / "sudo"))
+            self.assertNotIn("/usr/bin/sudo", source)
             (self.root / file).write_text(source)
         (self.root / "etc/machine-id").write_text("fixture-host")
         for file in ("app", "secret", "cluster", "var/lib/kodex-dev/cluster-identity.json"):
@@ -82,6 +84,25 @@ class HostFixture(TeleportFixture):
                             if file == "cluster" else "synthetic-" + file)
             path.chmod(0o600)
         (self.root / "yq").symlink_to(shutil.which("yq"))
+        self.tool("sudo", r'''root=${0%/*}
+[[ "$#" == 4 && "$*" == '-n -l -U kodex-teleport' && "$LC_ALL" == C ]] || exit 80
+echo list >>"$root/policy-log"
+policy=deny
+if [[ -f "$root/policy" ]]; then policy=$(cat "$root/policy"); fi
+denial="User kodex-teleport is not allowed to run sudo on $(hostname)."
+case "$policy" in
+  deny) echo "$denial" ;;
+  explicit) echo 'User kodex-teleport may run the following commands:'; echo '    (ALL) NOPASSWD: synthetic-private'; exit 0 ;;
+  malformed) echo "$denial"; echo 'synthetic-private' >&2 ;;
+  missing) exit 1 ;;
+  error) echo 'sudo: synthetic-private' >&2 ;;
+  wrong-user) echo "${denial/kodex-teleport/other}" ;;
+  wrong-host) echo 'User kodex-teleport is not allowed to run sudo on foreign.fixture.invalid.' ;;
+  wrong-status) echo "$denial"; exit 0 ;;
+  after-start) if [[ -f "$root/running" ]]; then exit 0; else echo "$denial"; fi ;;
+  *) exit 83 ;;
+esac
+exit 1''')
         self.tool("install", r'''opts=()
 while (($#)); do
   case "$1" in -o|-g) shift 2 ;; *) opts+=("$1"); shift ;; esac
@@ -145,6 +166,7 @@ esac''')
   get)
     case "$3" in
       github|roles)
+        if [[ "$3" == roles && "${POLICY_CHANGE:-}" == true ]]; then echo explicit >"$FIX/policy"; fi
         if [[ "$3" == "${FOREIGN_OBJECT:-}" ]]; then echo '[{"metadata":{"name":"kodex-dev-access"}}]'; else echo '[]'; fi ;;
       role/*) jq '[. | .spec.allow.kubernetes_resources=[{"api_group":"*","kind":"*","name":"*","namespace":"*","verbs":["*"]}] |
        .spec.deny={} | .spec.options.create_db_user=false | .spec.options.create_desktop_user=false]' "$FIX/role" ;;
@@ -159,8 +181,9 @@ esac''')
         path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
         path.chmod(0o700)
 
-    def call(self, mode, *, resume=False, seal=None, attempt=attempt, ok=False, **env):
-        args = ["bash", str(self.cli), "--mode", mode, "--new-host-only", "--host-attempt", attempt,
+    def call(self, mode, *, resume=False, seal=None, attempt=attempt, ok=False, legacy=False, **env):
+        guard = [] if legacy else ["--new-host-only", "--host-attempt", attempt]
+        args = ["bash", str(self.cli), "--mode", mode, *guard,
                 "--host", "fixture.test", "--backend-address", "10.254.254.1", "--kubeconfig", str(self.root / "cluster"),
                 "--github-organization", "org", "--github-team", "fixture", "--github-client-id-file", str(self.root / "app"),
                 "--github-client-secret-file", str(self.root / "secret")]
@@ -198,7 +221,10 @@ esac''')
         foreign.mkdir()
         self.call("preflight", resume=True)
         foreign.rmdir()
-        self.call("apply", resume=True, seal=next_seal, FAIL_KIND="role")
+        self.call("apply", resume=True, seal=next_seal, POLICY_CHANGE="true")
+        self.assertFalse((self.root / "role").exists())
+        (self.root / "policy").write_text("deny")
+        self.call("apply", resume=True, seal=self.review(5), FAIL_KIND="role")
         self.call("preflight", resume=True, SERVICE_ID="2")
         self.call("preflight", resume=True, OVERRIDE="external.conf")
         for kind in ("github", "roles"):
@@ -212,8 +238,34 @@ esac''')
         role.write_text(saved)
         self.call("apply", resume=True, seal=final, ok=True)
         self.call("readback", ok=True)
+        self.call("readback", legacy=True, ok=True)
+        (self.root / "policy").write_text("explicit")
+        self.call("readback", legacy=True)
+        self.call("apply", legacy=True)
+        self.call("readback")
+        (self.root / "policy").write_text("deny")
         self.call("preflight", resume=True)
         self.assertEqual((self.root / "actions").read_text().splitlines(), ["useradd", "start", "role", "github"])
+
+    def test_effective_sudo_denial_is_required_before_grants_resume_and_readback(self):
+        policy = self.root / "policy"
+        actions = self.root / "actions"
+        policy.write_text("explicit")
+        self.call("apply")
+        self.call("preflight", legacy=True)
+        self.assertEqual(actions.read_text().splitlines(), ["useradd"])
+        self.assertFalse((self.root / "var/lib/teleport").exists())
+        policy.write_text("deny")
+        seal = self.review(1)
+        for response in ("explicit", "missing", "malformed", "error", "wrong-user", "wrong-host", "wrong-status"):
+            with self.subTest(response=response):
+                policy.write_text(response)
+                self.call("apply", resume=True, seal=seal)
+                self.assertEqual(actions.read_text().splitlines(), ["useradd"])
+        policy.write_text("after-start")
+        self.call("apply", resume=True, seal=seal)
+        self.assertEqual(actions.read_text().splitlines(), ["useradd", "start"])
+        self.assertFalse((self.root / "role").exists())
 
     def test_existing_or_concurrent_material_is_not_adopted(self):
         self.call("preflight", resume=True)

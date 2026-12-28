@@ -36,6 +36,45 @@ check_unit_free() {
     fail 'existing Teleport unit requires separate review'
 }
 
+# Правила sudoers могут обращаться к имени пользователя напрямую или через
+# внешний источник. Список групп этого не показывает. Запрашиваем только
+# список на текущем узле, без выполнения команды или перехода к пользователю.
+require_unprivileged_account() {
+  local uid
+  uid=$(id -u "$ssh_login")
+  [[ "$uid" =~ ^[0-9]+$ && "$uid" -ge 1000 && "$(id -Gn "$ssh_login")" == "$ssh_login" ]] ||
+    fail 'Teleport SSH account differs from the unprivileged profile'
+  python3 -I - "$ssh_login" <<'PY' || fail 'Teleport SSH account sudo denial is not confirmed'
+import os
+import re
+import socket
+import stat
+import subprocess
+import sys
+
+binary = "/usr/bin/sudo"
+login = sys.argv[1]
+try:
+    info = os.stat(binary)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise SystemExit(1)
+    host = socket.gethostname()
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,252}", host):
+        raise SystemExit(1)
+    result = subprocess.run([binary, "-n", "-l", "-U", login], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=10, check=False,
+                            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
+except (OSError, subprocess.SubprocessError):
+    raise SystemExit(1)
+# Код 1 также возвращается при недоступности политики. Принимаем ровно
+# одно сообщение об отказе и отбрасываем весь служебный вывод sudo.
+denials = {f"User {login} is not allowed to run sudo on {name}.\n".encode()
+           for name in (host, host.split(".")[0])}
+if result.returncode != 1 or (result.stdout and result.stderr) or (result.stdout or result.stderr) not in denials:
+    raise SystemExit(1)
+PY
+}
+
 # Вывод этой функции и всех функций с суффиксом _evidence поступает только в sha256sum.
 account_evidence() {
   local uid gid
@@ -122,6 +161,7 @@ check_checkpoint() {
   local actual
   actual=$(checkpoint_digest "$phase")
   [[ -n "$seal" && "$actual" == "$seal" ]] || fail 'Teleport attempt or host identity changed'
+  if ((phase >= 1)); then require_unprivileged_account; fi
 }
 
 save_checkpoint() {
