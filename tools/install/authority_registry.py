@@ -189,8 +189,10 @@ def verify_unstarted_warm(resources, pods):
     require(not status.get('ephemeralContainerStatuses'), 'UNSTARTED_INSTALLATION_WARM_REQUIRED')
 
 
-def verify_workload_resume(state, resources, previous, buildkit_profile='standard', repair_api_endpoints=False, clamav_mode='enabled', repair_egress_secret_access=False, component_image=None, completion=None, previous_component_image=None, provider_apparmor_profile=None, artifact_antivirus_mode='required', clamav_storage_profile='shared-rwx', preserve_observability_profile=False, clamav_mirrors=''):
-    """Продолжение initial graph допускает только точные явно выбранные profile deltas."""
+def workload_variants(previous, *, buildkit_profile, repair_api_endpoints, clamav_mode, repair_egress_secret_access,
+                      component_image, previous_component_image, provider_apparmor_profile, artifact_antivirus_mode,
+                      clamav_storage_profile, preserve_observability_profile, clamav_mirrors):
+    """Единый порядок допустимых преобразований для CLI, мастера и проверки фактической цели."""
     require(type(preserve_observability_profile) is bool, 'EXPLICIT_OBSERVABILITY_PRESERVATION_REQUIRED')
     baseline = copy.deepcopy(previous) if preserve_observability_profile else observability_profile.transform(previous, disabled=True)
     expected = buildkit_runtime_profile.transform(baseline, buildkit_profile)
@@ -207,6 +209,17 @@ def verify_workload_resume(state, resources, previous, buildkit_profile='standar
         require(component_image is not None, 'EXPLICIT_COMPONENT_PREDECESSOR_REQUIRED')
         component_image_profile.validate_predecessor(component_image[0], previous_component_image[0])
         predecessor = component_image_profile.transform(profiled, *previous_component_image)
+    return expected, profiled, predecessor
+
+
+def verify_workload_resume(state, resources, previous, buildkit_profile='standard', repair_api_endpoints=False, clamav_mode='enabled', repair_egress_secret_access=False, component_image=None, completion=None, previous_component_image=None, provider_apparmor_profile=None, artifact_antivirus_mode='required', clamav_storage_profile='shared-rwx', preserve_observability_profile=False, clamav_mirrors=''):
+    """Продолжение initial graph допускает только точные явно выбранные profile deltas."""
+    expected, profiled, predecessor = workload_variants(
+        previous, buildkit_profile=buildkit_profile, repair_api_endpoints=repair_api_endpoints, clamav_mode=clamav_mode,
+        repair_egress_secret_access=repair_egress_secret_access, component_image=component_image,
+        previous_component_image=previous_component_image, provider_apparmor_profile=provider_apparmor_profile,
+        artifact_antivirus_mode=artifact_antivirus_mode, clamav_storage_profile=clamav_storage_profile,
+        preserve_observability_profile=preserve_observability_profile, clamav_mirrors=clamav_mirrors)
     require(resources == expected, 'EXACT_BOOTSTRAP_PROFILE_DELTA_REQUIRED')
     verify_published_resume(state, resources, startup_only=False, completion=completion)
     before = {key(r): r for r in previous if r.get('kind') == 'Deployment'}

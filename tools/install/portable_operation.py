@@ -29,12 +29,16 @@ class Review:
     binding: tuple = field(repr=False)
 
 
-def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None):
+def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None, tls=None):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
     env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
     if kubeconfig:
         env["KUBECONFIG"] = kubeconfig
+    if tls:
+        wizard.require(tls.keys() <= wizard.TLS_IPS.keys(), INVALID)
+        for key, value in tls.items():
+            env[wizard.TLS_IPS[key][1]] = value
     with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE if payload else subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True,
                           umask=0o077) as child:

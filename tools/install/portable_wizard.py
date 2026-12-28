@@ -263,6 +263,7 @@ class WorkloadInputs:
     previous: Path
     previous_sha256: str
     inventory_sha256: str | None = None
+    profile: object | None = None
 
 
 def installation_command(config, mode, state, *, target, completion=None, workload=None, queue=None):
@@ -296,6 +297,8 @@ def installation_command(config, mode, state, *, target, completion=None, worklo
     if mode != "plan":
         cmd += ["--kubeconfig", config["kubeconfig"], "--context", config["context"],
                 "--expected-cluster-uid", target["clusterUID"]]
+    if config.get("clamav_mirrors"):
+        cmd += ["--clamav-mirrors", config["clamav_mirrors"]]
     for name in sorted(config.keys() & FLAGS):
         cmd += ["--" + name.replace("_", "-"), config[name]]
     preimage = state / "preimage"
@@ -303,11 +306,17 @@ def installation_command(config, mode, state, *, target, completion=None, worklo
         cmd += ["--preimage-directory", str(preimage), "--expected-installation-namespace",
                 target["namespaceUID"] or "absent"]
     if mode in WORKLOAD_RESUME_MODES:
-        require(workload is not None and workload.stage in WORKLOAD_PROFILES, "WORKLOAD_PROFILE_REQUIRED")
-        cmd += ["--previous-render", str(workload.previous), "--previous-render-sha256", workload.previous_sha256,
-                "--preserve-observability-profile", "--buildkit-runtime-profile", "standard"]
-        if flag := WORKLOAD_PROFILES[workload.stage][1]:
-            cmd.append(flag)
+        from portable_workload_profile import Profile, STAGE
+        require(workload is not None, "WORKLOAD_PROFILE_REQUIRED")
+        cmd += ["--previous-render", str(workload.previous), "--previous-render-sha256", workload.previous_sha256]
+        if workload.stage == STAGE:
+            require(type(workload.profile) is Profile, "WORKLOAD_PROFILE_REQUIRED")
+            cmd.extend(workload.profile.flags())
+        else:
+            require(workload.stage in WORKLOAD_PROFILES and workload.profile is None, "WORKLOAD_PROFILE_REQUIRED")
+            cmd += ["--preserve-observability-profile", "--buildkit-runtime-profile", "standard"]
+            if flag := WORKLOAD_PROFILES[workload.stage][1]:
+                cmd.append(flag)
         if mode == "workload-resume":
             require(HEX.fullmatch(workload.inventory_sha256 or ""), "WORKLOAD_REVIEW_REQUIRED")
             cmd += ["--expected-resume-inventory-sha256", workload.inventory_sha256]
@@ -831,8 +840,9 @@ def workload_render(stage, raw):
         raise Rejected("WORKLOAD_PROFILE_REQUIRED") from None
 
 
-def resume_workloads(config, state, stage=None, *, approval=None):
+def resume_workloads(config, state, stage=None, *, approval=None, profile=None):
     """Проверка, одна подтверждённая попытка либо сверка её результата под блокировкой каталога."""
+    from portable_workload_profile import Profile, STAGE
     attempt = state / WORKLOAD_ATTEMPT
     started = workload_started(state)
     if started:
@@ -843,7 +853,11 @@ def resume_workloads(config, state, stage=None, *, approval=None):
                 and isinstance(intent.get("inventorySHA256"), str) and HEX.fullmatch(intent["inventorySHA256"])
                 and (stage is None or stage == intent["stage"]), "WORKLOAD_READBACK_REQUIRED")
         stage = intent["stage"]
-    require(stage in WORKLOAD_PROFILES, "WORKLOAD_PROFILE_REQUIRED")
+        if stage == STAGE:
+            require(profile is None or profile.pins() == intent["profile"], "WORKLOAD_READBACK_REQUIRED")
+            profile = Profile(**intent["profile"])
+    require((stage in WORKLOAD_PROFILES and profile is None) or
+            (stage == STAGE and type(profile) is Profile), "WORKLOAD_PROFILE_REQUIRED")
     receipt, candidate, options = resume_context(config, state)
     target = options["target"]
     require(target["hasInstallation"], "RESUME_TARGET_MISMATCH")
@@ -853,19 +867,30 @@ def resume_workloads(config, state, stage=None, *, approval=None):
     except OSError:
         raise Rejected("WORKLOAD_PREDECESSOR_MISMATCH") from None
     require(checksum(raw) == config["render_sha256"], "WORKLOAD_PREDECESSOR_MISMATCH")
-    desired = workload_render(stage, raw)
+    desired = profile.render(raw) if profile else workload_render(stage, raw)
     pins = {"schema": "kodex.workload-resume/v1", "stage": stage, "sourceSHA": candidate["sourceSHA"],
             "previousSHA256": config["render_sha256"], "renderSHA256": checksum(desired),
             "preflightSHA256": checksum(read_file(state / "preflight.json", 256 * 1024, private=True)),
             "clusterUID": target["clusterUID"], "namespaceUID": target["namespaceUID"],
             "completionSHA256": options["completion"][1]}
+    if profile:
+        pins["profile"] = profile.pins()
     if started:
         require(all(intent.get(key) == value for key, value in pins.items()), "WORKLOAD_READBACK_REQUIRED")
     with tempfile.NamedTemporaryFile(dir=state, suffix=".yaml") as snapshot:
         snapshot.write(desired)
         snapshot.flush()
         selected = config | {"render": snapshot.name, "render_sha256": pins["renderSHA256"]}
-        if desired != raw:
+        if profile:
+            selected.update(profile.options())
+            current = plan(selected, state)
+            # Штатная проверка ниже сверяет полный набор преобразований. Источник, схема и вход сохраняются.
+            require(current == candidate | {"renderSHA256": pins["renderSHA256"],
+                                             "images": current["images"], "storage": current["storage"]},
+                    "RESUME_PLAN_MISMATCH")
+            if not started and current["storage"] != candidate["storage"]:
+                check_storage(selected, current["storage"])
+        elif desired != raw:
             require(plan(selected, state) == candidate | {"renderSHA256": pins["renderSHA256"]}, "RESUME_PLAN_MISMATCH")
         result = {"sourceSHA": candidate["sourceSHA"], "schemaHeads": candidate["schemaHeads"]}
         # Успешная установка не подлежит первичному ремонту. После записи намерения
@@ -881,7 +906,7 @@ def resume_workloads(config, state, stage=None, *, approval=None):
         require(not started, "WORKLOAD_OUTCOME_UNKNOWN")
         storage = check_storage(config, candidate["storage"])
         verify_storage_receipt(receipt["preflight"], storage)
-        source = WorkloadInputs(stage, previous, pins["previousSHA256"])
+        source = WorkloadInputs(stage, previous, pins["previousSHA256"], profile=profile)
         proof = installer(selected, "workload-resume-plan", state, workload=source, **options)
         require(isinstance(proof, dict) and proof.get("status") == WORKLOAD_RESUME_READY
                 and type(proof.get("deployments")) is int and proof["deployments"] > 0
