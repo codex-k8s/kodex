@@ -734,6 +734,26 @@ describe("platform store", () => {
     expect(store.pendingGateCount).toBeUndefined();
   });
 
+  it("обновляет выдачу файлов даже при прежнем размере и курсоре после переподключения", () => {
+    const store = usePlatformStore();
+    const scope = "prj_warehouse";
+    selectProjectRef(scope);
+    const page = { total: 102, page: { nextPageToken: "unchanged" } };
+    store.markRealtimeSnapshot("ARTIFACT", scope, page);
+    const first = store.realtimeSnapshot("ARTIFACT", scope);
+    store.markRealtimeSnapshot("ARTIFACT", scope, page);
+    const second = store.realtimeSnapshot("ARTIFACT", scope);
+    expect(second?.artifactGeneration).toBeGreaterThan(
+      first?.artifactGeneration ?? 0,
+    );
+    store.applyRealtimeAvailability([], scope);
+    expect(store.realtimeSnapshot("ARTIFACT", scope)).toBeUndefined();
+    store.markRealtimeSnapshot("ARTIFACT", scope, page);
+    expect(
+      store.realtimeSnapshot("ARTIFACT", scope)?.artifactGeneration,
+    ).toBeGreaterThan(second?.artifactGeneration ?? 0);
+  });
+
   it("unavailable помощника очищает page cache и rejoin scope", () => {
     const store = usePlatformStore();
     selectProjectRef(undefined);

@@ -204,6 +204,7 @@ import {
 } from "@/shared/lib/snapshot-equality";
 
 export interface RealtimeCatalogSnapshot {
+  artifactGeneration?: number;
   scopeKey: string;
   total?: number;
   nextPageToken?: string;
@@ -345,6 +346,7 @@ export const usePlatformStore = defineStore("platform", () => {
   const conversations = reactive<Record<string, AssistantConversation>>({});
   const assistantConversationNextPageToken = ref<string>();
   const assistantRealtimeScopeKey = ref<string>();
+  let artifactGeneration = 0;
   const realtimeCatalogSnapshots = reactive<
     Record<string, RealtimeCatalogSnapshot>
   >({});
@@ -3271,6 +3273,9 @@ export const usePlatformStore = defineStore("platform", () => {
           snapshot.nextPageToken = projectedPage.nextPageToken || undefined;
       }
     }
+    // Состав за пределами первой страницы может поменяться при том же
+    // количестве файлов. Учитываем и переподключение после отзыва доступа.
+    if (kind === "ARTIFACT") snapshot.artifactGeneration = ++artifactGeneration;
     const key = realtimeCatalogKey(kind, scopeProjectRef);
     if (!sameSnapshotValue(realtimeCatalogSnapshots[key], snapshot))
       realtimeCatalogSnapshots[key] = snapshot;
