@@ -11,6 +11,7 @@ import (
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -127,6 +128,27 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			if claimForRun() != nil {
 				t.Fatal("unapproved terminal delivery was claimed")
 			}
+			checkProbeBlocked := func(stage string) {
+				t.Helper()
+				if decision != "APPROVE" {
+					return
+				}
+				connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = service.Execute(ctx, command.Command{Kind: command.TestConnection, Principal: owner, Mutation: value.Mutation{
+					IdempotencyKey: key + "-probe", ExpectedVersion: &connection.Version,
+				}, Payload: command.ConnectionInput{Ref: connectionRef}})
+				if !errors.Is(err, errs.ErrConflict) {
+					t.Fatalf("health test must not invalidate %s: %v", stage, err)
+				}
+				current, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
+				if err != nil || current.Version != connection.Version || current.State != "CONNECTED" {
+					t.Fatal("blocked probe changed connection")
+				}
+			}
+			checkProbeBlocked("open approval")
 			gate, err := service.GetOwnerGate(ctx, owner, gateRef)
 			if err != nil || gate.ContextSummary == "" || len(gate.AllowedDecisions) != 3 {
 				t.Fatal("optional approval lacks authoritative readback")
@@ -231,6 +253,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			if runVersion != initialVersion {
 				t.Fatal("optional gate advanced core run version")
 			}
+			checkProbeBlocked("approved delivery")
 			claim := claimForRun()
 			if decision != "APPROVE" {
 				if claim != nil || deliveryState != "CANCELLED" {
@@ -241,6 +264,7 @@ func testInteractionDeliveryApproval(t *testing.T, ctx context.Context, reposito
 			if claim == nil || claim["approvalGateRef"] != gateRef || claim["approvalGateVersion"] != gate.Version+1 {
 				t.Fatal("approved claim lost exact approval receipt")
 			}
+			checkProbeBlocked("claimed delivery")
 			definition, err := integrationpackage.Parse(claim["definitionPackage"].([]byte))
 			if err != nil || definition.Digest != claim["definitionDigest"] {
 				t.Fatal("delivery claim lost exact package")
@@ -342,5 +366,79 @@ WHERE notice.root_run_id=$1 AND notice.gate_id=gate.id AND effect.capability_key
 			data["title"] != "Control Center" || data["context"] != claim["gateRef"] || len(data) != 3 {
 			t.Error("unsafe or unrelated approval notice reached delivery worker")
 		}
+	}
+	t.Run("health_test", func(t *testing.T) {
+		testInteractionApprovalProbe(t, ctx, repository, service, owner, connectionRef, claims)
+	})
+}
+
+// testInteractionApprovalProbe checks repeated enable, credential replacement with both
+// claimed and open work, and idempotent health tests after pending effects have been closed.
+// testInteractionApprovalProbe проверяет повторное включение, смену реквизитов с открытым
+// запросом и выданной арендой, затем повторяемость диагностики после их закрытия.
+func testInteractionApprovalProbe(t *testing.T, ctx context.Context, repository *Repository, service *platformservice.Service, owner value.Principal, connectionRef string, notices []map[string]any) {
+	t.Helper()
+	connection, err := service.GetIntegrationConnection(ctx, owner, connectionRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := command.Command{Kind: command.TestConnection, Principal: owner, Mutation: value.Mutation{
+		IdempotencyKey: "notice-probe", ExpectedVersion: &connection.Version,
+	}, Payload: command.ConnectionInput{Ref: connectionRef}}
+	execute := newComponentCommandExecutor(t, ctx, service, "notice-probe-")
+	for range 2 {
+		same := execute(command.SetConnectionEnabled, owner, "enable", &connection.Version, command.ConnectionInput{Ref: connectionRef, Enabled: true}).Connection
+		if same == nil || same.State != "CONNECTED" || same.Version != connection.Version {
+			t.Fatal("duplicate enable changed active Mattermost connection")
+		}
+	}
+	version := notices[0]["gateVersion"].(int64)
+	execute(command.ResolveOwnerGate, owner, "approve", &version, command.GateResolutionInput{
+		GateRef: stringMap(notices[0], "gateRef"), Decision: "APPROVE",
+	})
+	// Второй запрос пока открыт. Замена ключа должна закрыть его без согласия на отправку.
+	claimant := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.deliveries.claim")
+	claims, err := service.ClaimInteractionDeliveries(ctx, claimant, "notice-probe-worker", 32)
+	if err != nil || len(claims) != 1 || claims[0]["approvalGateRef"] != notices[0]["gateRef"] {
+		t.Fatalf("unexpected delivery before credential replacement: %v", err)
+	}
+	claim := claims[0]
+	rotated := execute(command.ConfigureConnectionCredential, owner, "rotate", &connection.Version, command.ConnectionInput{
+		Ref: connectionRef, MaterializationRef: "notice-rotation", CredentialRevision: &entity.IntegrationCredentialRevision{
+			SecretRef: "kodex-system/kodex-integration-credentials#notice-rotation", SecretUID: "11111111-1111-4111-8111-111111111111",
+			SecretResourceVersion: "2", ContentSHA256: strings.Repeat("c", 64),
+		},
+	}).Connection
+	var closed int
+	err = repository.pool.QueryRow(ctx, `SELECT count(*) FROM control_plane.interaction_deliveries d
+JOIN control_plane.owner_gates gate ON gate.id=d.approval_gate_id
+WHERE d.lease_ref IS NULL AND d.fence_digest IS NULL AND d.completed_at IS NOT NULL AND (
+   (gate.ref=$1 AND gate.state='APPROVED' AND d.ref=$2 AND d.state='UNKNOWN_OUTCOME')
+OR (gate.ref=$3 AND gate.state='CANCELLED' AND d.state='CANCELLED'))`, notices[0]["gateRef"], claim["deliveryRef"], notices[1]["gateRef"]).Scan(&closed)
+	if err != nil || closed != 2 {
+		t.Fatalf("credential replacement left pending or uncertain work active: %v", err)
+	}
+	probe.Mutation.ExpectedVersion = &rotated.Version
+	for range 2 {
+		result, err := service.Execute(ctx, probe)
+		if err != nil || result.Connection == nil || result.Connection.State != "TESTING" || result.Connection.Version != rotated.Version+1 {
+			t.Fatalf("test after completion or idempotent retry: %v", err)
+		}
+	}
+	worker := interactionDeliveryFixturePrincipal(t, ctx, repository, "platform.interactions.connection-tests.claim")
+	tests, err := service.ClaimIntegrationConnectionTests(ctx, worker, "notice-health-worker", 32)
+	if err != nil || len(tests) != 1 || tests[0]["connectionRef"] != connectionRef {
+		t.Fatalf("expected one test after credential rotation: %v", err)
+	}
+	test := tests[0]
+	checked := execute(command.CompleteConnectionTest, worker, "complete", nil, command.IntegrationConnectionTestInput{
+		TestRef: stringMap(test, "testRef"), LeaseRef: stringMap(test, "leaseRef"), Fence: stringMap(test, "fence"),
+		Generation: test["generation"].(int64), Success: true,
+	}).Connection
+	if checked.State != "CONNECTED" || checked.Version != rotated.Version+2 {
+		t.Fatal("health test did not finish on the new credential")
+	}
+	if next, err := service.ClaimInteractionDeliveries(ctx, claimant, "notice-probe-worker", 32); err != nil || len(next) != 0 {
+		t.Fatalf("health test revived an old approval: %v", err)
 	}
 }

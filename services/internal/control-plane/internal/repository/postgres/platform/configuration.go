@@ -588,6 +588,12 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		} else if err != nil {
 			return commandOutcome{}, errs.ErrUnavailable
 		}
+		// Замена реквизитов должна оставаться доступной и при ожидающей отправке.
+		if locked.definitionKey == "mattermost" {
+			if err := repository.cancelInteractionIntents(ctx, tx, scope, payload.Ref, ""); err != nil {
+				return commandOutcome{}, err
+			}
+		}
 		item, readErr := repository.readConnection(ctx, tx, scope, updatedRef)
 		if readErr != nil {
 			return commandOutcome{}, readErr
@@ -627,6 +633,19 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 		}
 		if !locked.enabled || locked.lifecycleState != "ACTIVE" || locked.state == "TESTING" {
 			return commandOutcome{}, errs.ErrConflict
+		}
+		// Выдача согласований берёт ту же блокировку подключения. Нельзя сменить
+		// закреплённую версию одобренной отправки фоновой проверкой доступности.
+		if locked.definitionKey == "mattermost" {
+			var pending bool
+			if err := tx.QueryRow(ctx, queryInteractionApprovalPending, pgx.StrictNamedArgs{
+				"organization_id": scope.organizationID, "connection_id": locked.id, "connection_version": locked.version,
+			}).Scan(&pending); err != nil {
+				return commandOutcome{}, errs.ErrUnavailable
+			}
+			if pending {
+				return commandOutcome{}, errs.ErrConflict
+			}
 		}
 		var activeSSHDependency bool
 		if err := tx.QueryRow(ctx, querySSHComposeActiveDependency, pgx.StrictNamedArgs{"organization_id": scope.organizationID, "connection_ref": payload.Ref}).Scan(&activeSSHDependency); err != nil {
@@ -676,6 +695,24 @@ func (repository *Repository) changeConnection(ctx context.Context, tx pgx.Tx, s
 	} else {
 		state := "DISABLED"
 		if payload.Enabled {
+			locked, err := repository.lockIntegrationConnection(ctx, tx, scope.organizationID, payload.Ref)
+			if errors.Is(err, errs.ErrNotFound) {
+				return commandOutcome{}, errs.ErrVersionMismatch
+			}
+			if err != nil {
+				return commandOutcome{}, err
+			}
+			if locked.definitionKey == "mattermost" && locked.enabled {
+				if locked.version != *input.Mutation.ExpectedVersion {
+					return commandOutcome{}, errs.ErrVersionMismatch
+				}
+				current, err := repository.readConnection(ctx, tx, scope, payload.Ref)
+				if err != nil {
+					return commandOutcome{}, err
+				}
+				return commandOutcome{result: command.Result{Connection: &current}, resourceKind: "INTEGRATION_CONNECTION",
+					resourceRef: current.Ref, summary: "i18n:INTEGRATION_CONNECTION_UPDATED"}, nil
+			}
 			state = "NOT_CONNECTED"
 		}
 		err := tx.QueryRow(ctx, queryConfigurationChangeconnectionUpdateIntegrationConnectionsEnabledStateVersion, scope.organizationID, payload.Ref, *input.Mutation.ExpectedVersion, payload.Enabled, state).Scan(&item.Ref, &item.DefinitionKey, &item.Name, &item.State, &item.MaskedCredentialsState, &item.LastTestSummary, &item.Enabled, &item.Version, &item.LastTestedAt, &item.CreatedAt, &item.UpdatedAt)
