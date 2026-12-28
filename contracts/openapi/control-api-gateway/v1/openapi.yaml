@@ -4840,6 +4840,146 @@ paths:
               schema: { $ref: "#/components/schemas/Workflow" }
         default: { $ref: "#/components/responses/Problem" }
 
+  /api/v1/chat/rooms:
+    get:
+      tags: [Runs]
+      operationId: listChatRooms
+      description: Возвращает доступные беседы и участников выбранного проекта.
+      parameters:
+        - { name: projectRef, in: query, schema: { $ref: "#/components/schemas/OpaqueRef" } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 96 } }
+      responses:
+        "200":
+          description: Возвращает доступные беседы и участников выбранного проекта.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatRoomPage" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [Runs]
+      operationId: createChatRoom
+      description: Создаёт беседу проекта с обязательным участием автора.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateChatRoomInput" }
+      responses:
+        "200":
+          description: Создаёт беседу проекта с обязательным участием автора.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatRoom" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/chat/rooms/{roomRef}:
+    get:
+      tags: [Runs]
+      operationId: readChatRoom
+      description: Возвращает страницу сообщений после проверки состава беседы.
+      parameters:
+        - { name: roomRef, in: path, required: true, schema: { $ref: "#/components/schemas/OpaqueRef" } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 96 } }
+      responses:
+        "200":
+          description: Возвращает страницу сообщений после проверки состава беседы.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatRoomHistory" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [Runs]
+      operationId: replaceChatRoomMembers
+      description: Заменяет состав беседы по версии.
+      parameters:
+        - { name: roomRef, in: path, required: true, schema: { $ref: "#/components/schemas/OpaqueRef" } }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReplaceChatRoomMembersInput" }
+      responses:
+        "200":
+          description: Заменяет состав беседы по версии.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatRoom" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/chat/rooms/{roomRef}/messages:
+    post:
+      tags: [Runs]
+      operationId: sendChatRoomMessage
+      description: Сохраняет сообщение и однократно запускает адресованных сотрудников.
+      parameters:
+        - { name: roomRef, in: path, required: true, schema: { $ref: "#/components/schemas/OpaqueRef" } }
+        - { $ref: "#/components/parameters/IfMatch" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendChatRoomMessageInput" }
+      responses:
+        "200":
+          description: Сохраняет сообщение и однократно запускает адресованных сотрудников.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChatRoomReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/support/view:
+    get:
+      tags: [Runs]
+      operationId: getSupportView
+      description: Проверяет действующий режим просмотра и срок действия.
+      responses:
+        "200":
+          description: Проверяет действующий режим просмотра и срок действия.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupportView" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/support/views:
+    post:
+      tags: [Runs]
+      operationId: startSupportView
+      description: Открывает просмотр с аудитом после повторной аутентификации.
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StartSupportViewInput" }
+      responses:
+        "200":
+          description: Открывает просмотр с аудитом после повторной аутентификации.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupportView" }
+        default: { $ref: "#/components/responses/Problem" }
+  /api/v1/support/views/{viewRef}/stop:
+    post:
+      tags: [Runs]
+      operationId: stopSupportView
+      description: Закрывает просмотр от имени исходной учётной записи.
+      parameters:
+        - { name: viewRef, in: path, required: true, schema: { $ref: "#/components/schemas/OpaqueRef" } }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Закрывает просмотр от имени исходной учётной записи.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SupportView" }
+        default: { $ref: "#/components/responses/Problem" }
   /api/v1/chat/shared:
     get:
       tags: [Runs]
@@ -20269,6 +20409,105 @@ components:
         workRef: { $ref: "#/components/schemas/OpaqueRef" }
         title: { type: string }
         projectName: { type: string }
+    ChatRoomMember:
+      type: object
+      additionalProperties: false
+      required: [ref, name]
+      properties:
+        ref: { type: string }
+        name: { type: string }
+    ChatRoom:
+      type: object
+      additionalProperties: false
+      required: [ref, projectRef, title, version, canManage, users, agents]
+      properties:
+        ref: { type: string }
+        projectRef: { type: string }
+        title: { type: string }
+        version: { type: integer, format: int32, minimum: 1 }
+        canManage: { type: boolean }
+        users: { type: array, items: { $ref: "#/components/schemas/ChatRoomMember" } }
+        agents: { type: array, items: { $ref: "#/components/schemas/ChatRoomMember" } }
+    ChatRoomPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor, users]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ChatRoom" } }
+        nextCursor: { type: string }
+        users: { type: array, items: { $ref: "#/components/schemas/ChatRoomMember" } }
+    ChatRoomMessage:
+      type: object
+      additionalProperties: false
+      required: [ref, authorRef, authorName, fromAgent, text, occurredAt, replyRef, mentions, artifacts, state]
+      properties:
+        ref: { type: string }
+        authorRef: { type: string }
+        authorName: { type: string }
+        fromAgent: { type: boolean }
+        text: { type: string }
+        occurredAt: { type: string }
+        replyRef: { type: string }
+        mentions: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        artifacts: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        state: { type: string }
+    ChatRoomHistory:
+      type: object
+      additionalProperties: false
+      required: [room, items, nextCursor]
+      properties:
+        room: { $ref: "#/components/schemas/ChatRoom" }
+        items: { type: array, items: { $ref: "#/components/schemas/ChatRoomMessage" } }
+        nextCursor: { type: string }
+    ChatRoomReceipt:
+      type: object
+      additionalProperties: false
+      required: [ref]
+      properties:
+        ref: { type: string }
+    SupportView:
+      type: object
+      additionalProperties: false
+      required: [ref, subjectRef, subjectName, expiresAt, state, canStart]
+      properties:
+        ref: { type: string }
+        subjectRef: { type: string }
+        subjectName: { type: string }
+        expiresAt: { type: string }
+        state: { type: string }
+        canStart: { type: boolean }
+    CreateChatRoomInput:
+      type: object
+      additionalProperties: false
+      required: [projectRef, title, users, agents]
+      properties:
+        projectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        title: { type: string, maxLength: 120 }
+        users: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        agents: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+    ReplaceChatRoomMembersInput:
+      type: object
+      additionalProperties: false
+      required: [users, agents]
+      properties:
+        users: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        agents: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+    SendChatRoomMessageInput:
+      type: object
+      additionalProperties: false
+      required: [text, mentions]
+      properties:
+        text: { type: string, maxLength: 32000 }
+        replyRef: { $ref: "#/components/schemas/OpaqueRef" }
+        mentions: { type: array, maxItems: 500, uniqueItems: true, items: { $ref: "#/components/schemas/OpaqueRef" } }
+        attachmentSetRef: { $ref: "#/components/schemas/OpaqueRef" }
+    StartSupportViewInput:
+      type: object
+      additionalProperties: false
+      required: [subjectRef, reason]
+      properties:
+        subjectRef: { $ref: "#/components/schemas/OpaqueRef" }
+        reason: { type: string, maxLength: 500 }
     ChatAudienceMember:
       type: object
       additionalProperties: false

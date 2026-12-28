@@ -1,7 +1,8 @@
 -- name: artifact_effective_actions :one
 SELECT artifact.version, artifact.lifecycle_state, artifact.scan_state, ARRAY(
     SELECT permission FROM unnest(ARRAY['artifact.download','artifact.bind','artifact.delete','artifact.restore','artifact.purge']) permission
-    WHERE control_plane.catalog_resource_visible(@organization_id::uuid,@actor_id::uuid,permission,
+    WHERE (permission='artifact.download' OR control_plane.private_file_origin_allowed(@organization_id::uuid,@actor_id::uuid,artifact.id))
+      AND control_plane.catalog_resource_visible(@organization_id::uuid,@actor_id::uuid,permission,
         target.kind,target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp())
 )
 FROM control_plane.catalog_access_targets target

@@ -97,6 +97,12 @@ func assertProjectAssistantPurgeGraph(t *testing.T, ctx context.Context, pool *p
 	}
 	t.Logf("project purge graph: nodes=%d digest=%s edges=%d digest=%s", nodes, nodeDigest, edges, edgeDigest)
 	switch version {
+	case chatRoomsFixtureVersion, supportViewsFixtureVersion:
+		if nodes != 157 || nodeDigest != "6ed7fadd3b713a065fd999ddf87efeeb" ||
+			edges != 405 || edgeDigest != "cd5a68a731ed50fbe432aaf23e1ed999" {
+			t.Fatal("chat rooms project purge graph differs from its verified catalog")
+		}
+		assertWorkspaceReleaseCatalog(t, ctx, admin, version, true)
 	case chatSharesFixtureVersion, chatOverviewFixtureVersion, privateFilesFixtureVersion:
 		if nodes != 154 || nodeDigest != "ae41e4be227bf48737de3a15a049c61d" ||
 			edges != 400 || edgeDigest != "8593dca0782a988fbe0c89db3ab0c7a5" {

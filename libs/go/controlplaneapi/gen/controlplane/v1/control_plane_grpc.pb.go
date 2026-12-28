@@ -56,6 +56,9 @@ const (
 	PlatformQueryService_ListWorkflows_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListWorkflows"
 	PlatformQueryService_GetWorkflow_FullMethodName                                   = "/controlplane.v1.PlatformQueryService/GetWorkflow"
 	PlatformQueryService_ListRuns_FullMethodName                                      = "/controlplane.v1.PlatformQueryService/ListRuns"
+	PlatformQueryService_ListChatRooms_FullMethodName                                 = "/controlplane.v1.PlatformQueryService/ListChatRooms"
+	PlatformQueryService_ReadChatRoom_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/ReadChatRoom"
+	PlatformQueryService_GetSupportView_FullMethodName                                = "/controlplane.v1.PlatformQueryService/GetSupportView"
 	PlatformQueryService_ListSharedChats_FullMethodName                               = "/controlplane.v1.PlatformQueryService/ListSharedChats"
 	PlatformQueryService_ReadSharedChat_FullMethodName                                = "/controlplane.v1.PlatformQueryService/ReadSharedChat"
 	PlatformQueryService_GetChatShare_FullMethodName                                  = "/controlplane.v1.PlatformQueryService/GetChatShare"
@@ -182,6 +185,9 @@ type PlatformQueryServiceClient interface {
 	ListWorkflows(ctx context.Context, in *ListWorkflowsRequest, opts ...grpc.CallOption) (*ListWorkflowsResponse, error)
 	GetWorkflow(ctx context.Context, in *GetWorkflowRequest, opts ...grpc.CallOption) (*GetWorkflowResponse, error)
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	ListChatRooms(ctx context.Context, in *ListChatRoomsRequest, opts ...grpc.CallOption) (*ListChatRoomsResponse, error)
+	ReadChatRoom(ctx context.Context, in *ReadChatRoomRequest, opts ...grpc.CallOption) (*ReadChatRoomResponse, error)
+	GetSupportView(ctx context.Context, in *GetSupportViewRequest, opts ...grpc.CallOption) (*GetSupportViewResponse, error)
 	ListSharedChats(ctx context.Context, in *ListSharedChatsRequest, opts ...grpc.CallOption) (*ListSharedChatsResponse, error)
 	ReadSharedChat(ctx context.Context, in *ReadSharedChatRequest, opts ...grpc.CallOption) (*ReadSharedChatResponse, error)
 	GetChatShare(ctx context.Context, in *GetChatShareRequest, opts ...grpc.CallOption) (*GetChatShareResponse, error)
@@ -638,6 +644,36 @@ func (c *platformQueryServiceClient) ListRuns(ctx context.Context, in *ListRunsR
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListRunsResponse)
 	err := c.cc.Invoke(ctx, PlatformQueryService_ListRuns_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ListChatRooms(ctx context.Context, in *ListChatRoomsRequest, opts ...grpc.CallOption) (*ListChatRoomsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListChatRoomsResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ListChatRooms_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) ReadChatRoom(ctx context.Context, in *ReadChatRoomRequest, opts ...grpc.CallOption) (*ReadChatRoomResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadChatRoomResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_ReadChatRoom_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformQueryServiceClient) GetSupportView(ctx context.Context, in *GetSupportViewRequest, opts ...grpc.CallOption) (*GetSupportViewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSupportViewResponse)
+	err := c.cc.Invoke(ctx, PlatformQueryService_GetSupportView_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1488,6 +1524,9 @@ type PlatformQueryServiceServer interface {
 	ListWorkflows(context.Context, *ListWorkflowsRequest) (*ListWorkflowsResponse, error)
 	GetWorkflow(context.Context, *GetWorkflowRequest) (*GetWorkflowResponse, error)
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	ListChatRooms(context.Context, *ListChatRoomsRequest) (*ListChatRoomsResponse, error)
+	ReadChatRoom(context.Context, *ReadChatRoomRequest) (*ReadChatRoomResponse, error)
+	GetSupportView(context.Context, *GetSupportViewRequest) (*GetSupportViewResponse, error)
 	ListSharedChats(context.Context, *ListSharedChatsRequest) (*ListSharedChatsResponse, error)
 	ReadSharedChat(context.Context, *ReadSharedChatRequest) (*ReadSharedChatResponse, error)
 	GetChatShare(context.Context, *GetChatShareRequest) (*GetChatShareResponse, error)
@@ -1690,6 +1729,15 @@ func (UnimplementedPlatformQueryServiceServer) GetWorkflow(context.Context, *Get
 }
 func (UnimplementedPlatformQueryServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ListChatRooms(context.Context, *ListChatRoomsRequest) (*ListChatRoomsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListChatRooms not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) ReadChatRoom(context.Context, *ReadChatRoomRequest) (*ReadChatRoomResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadChatRoom not implemented")
+}
+func (UnimplementedPlatformQueryServiceServer) GetSupportView(context.Context, *GetSupportViewRequest) (*GetSupportViewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSupportView not implemented")
 }
 func (UnimplementedPlatformQueryServiceServer) ListSharedChats(context.Context, *ListSharedChatsRequest) (*ListSharedChatsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListSharedChats not implemented")
@@ -2614,6 +2662,60 @@ func _PlatformQueryService_ListRuns_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformQueryServiceServer).ListRuns(ctx, req.(*ListRunsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ListChatRooms_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListChatRoomsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ListChatRooms(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ListChatRooms_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ListChatRooms(ctx, req.(*ListChatRoomsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_ReadChatRoom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadChatRoomRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).ReadChatRoom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_ReadChatRoom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).ReadChatRoom(ctx, req.(*ReadChatRoomRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformQueryService_GetSupportView_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSupportViewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformQueryServiceServer).GetSupportView(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformQueryService_GetSupportView_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformQueryServiceServer).GetSupportView(ctx, req.(*GetSupportViewRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -4214,6 +4316,18 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _PlatformQueryService_ListRuns_Handler,
 		},
 		{
+			MethodName: "ListChatRooms",
+			Handler:    _PlatformQueryService_ListChatRooms_Handler,
+		},
+		{
+			MethodName: "ReadChatRoom",
+			Handler:    _PlatformQueryService_ReadChatRoom_Handler,
+		},
+		{
+			MethodName: "GetSupportView",
+			Handler:    _PlatformQueryService_GetSupportView_Handler,
+		},
+		{
 			MethodName: "ListSharedChats",
 			Handler:    _PlatformQueryService_ListSharedChats_Handler,
 		},
@@ -4539,6 +4653,11 @@ var PlatformQueryService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	PlatformCommandService_CreateChatRoom_FullMethodName                             = "/controlplane.v1.PlatformCommandService/CreateChatRoom"
+	PlatformCommandService_ReplaceChatRoomMembers_FullMethodName                     = "/controlplane.v1.PlatformCommandService/ReplaceChatRoomMembers"
+	PlatformCommandService_SendChatRoomMessage_FullMethodName                        = "/controlplane.v1.PlatformCommandService/SendChatRoomMessage"
+	PlatformCommandService_StartSupportView_FullMethodName                           = "/controlplane.v1.PlatformCommandService/StartSupportView"
+	PlatformCommandService_StopSupportView_FullMethodName                            = "/controlplane.v1.PlatformCommandService/StopSupportView"
 	PlatformCommandService_ReplaceChatShare_FullMethodName                           = "/controlplane.v1.PlatformCommandService/ReplaceChatShare"
 	PlatformCommandService_ReplaceChatPins_FullMethodName                            = "/controlplane.v1.PlatformCommandService/ReplaceChatPins"
 	PlatformCommandService_SendWorkMessage_FullMethodName                            = "/controlplane.v1.PlatformCommandService/SendWorkMessage"
@@ -4745,6 +4864,11 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PlatformCommandServiceClient interface {
+	CreateChatRoom(ctx context.Context, in *CreateChatRoomRequest, opts ...grpc.CallOption) (*CreateChatRoomResponse, error)
+	ReplaceChatRoomMembers(ctx context.Context, in *ReplaceChatRoomMembersRequest, opts ...grpc.CallOption) (*ReplaceChatRoomMembersResponse, error)
+	SendChatRoomMessage(ctx context.Context, in *SendChatRoomMessageRequest, opts ...grpc.CallOption) (*SendChatRoomMessageResponse, error)
+	StartSupportView(ctx context.Context, in *StartSupportViewRequest, opts ...grpc.CallOption) (*StartSupportViewResponse, error)
+	StopSupportView(ctx context.Context, in *StopSupportViewRequest, opts ...grpc.CallOption) (*StopSupportViewResponse, error)
 	ReplaceChatShare(ctx context.Context, in *ReplaceChatShareRequest, opts ...grpc.CallOption) (*ReplaceChatShareResponse, error)
 	ReplaceChatPins(ctx context.Context, in *ReplaceChatPinsRequest, opts ...grpc.CallOption) (*ReplaceChatPinsResponse, error)
 	SendWorkMessage(ctx context.Context, in *SendWorkMessageRequest, opts ...grpc.CallOption) (*SendWorkMessageResponse, error)
@@ -4960,6 +5084,56 @@ type platformCommandServiceClient struct {
 
 func NewPlatformCommandServiceClient(cc grpc.ClientConnInterface) PlatformCommandServiceClient {
 	return &platformCommandServiceClient{cc}
+}
+
+func (c *platformCommandServiceClient) CreateChatRoom(ctx context.Context, in *CreateChatRoomRequest, opts ...grpc.CallOption) (*CreateChatRoomResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateChatRoomResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_CreateChatRoom_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) ReplaceChatRoomMembers(ctx context.Context, in *ReplaceChatRoomMembersRequest, opts ...grpc.CallOption) (*ReplaceChatRoomMembersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReplaceChatRoomMembersResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_ReplaceChatRoomMembers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) SendChatRoomMessage(ctx context.Context, in *SendChatRoomMessageRequest, opts ...grpc.CallOption) (*SendChatRoomMessageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendChatRoomMessageResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_SendChatRoomMessage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) StartSupportView(ctx context.Context, in *StartSupportViewRequest, opts ...grpc.CallOption) (*StartSupportViewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StartSupportViewResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_StartSupportView_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformCommandServiceClient) StopSupportView(ctx context.Context, in *StopSupportViewRequest, opts ...grpc.CallOption) (*StopSupportViewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopSupportViewResponse)
+	err := c.cc.Invoke(ctx, PlatformCommandService_StopSupportView_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *platformCommandServiceClient) ReplaceChatShare(ctx context.Context, in *ReplaceChatShareRequest, opts ...grpc.CallOption) (*ReplaceChatShareResponse, error) {
@@ -6993,6 +7167,11 @@ func (c *platformCommandServiceClient) SetArtifactScanning(ctx context.Context, 
 // All implementations must embed UnimplementedPlatformCommandServiceServer
 // for forward compatibility.
 type PlatformCommandServiceServer interface {
+	CreateChatRoom(context.Context, *CreateChatRoomRequest) (*CreateChatRoomResponse, error)
+	ReplaceChatRoomMembers(context.Context, *ReplaceChatRoomMembersRequest) (*ReplaceChatRoomMembersResponse, error)
+	SendChatRoomMessage(context.Context, *SendChatRoomMessageRequest) (*SendChatRoomMessageResponse, error)
+	StartSupportView(context.Context, *StartSupportViewRequest) (*StartSupportViewResponse, error)
+	StopSupportView(context.Context, *StopSupportViewRequest) (*StopSupportViewResponse, error)
 	ReplaceChatShare(context.Context, *ReplaceChatShareRequest) (*ReplaceChatShareResponse, error)
 	ReplaceChatPins(context.Context, *ReplaceChatPinsRequest) (*ReplaceChatPinsResponse, error)
 	SendWorkMessage(context.Context, *SendWorkMessageRequest) (*SendWorkMessageResponse, error)
@@ -7210,6 +7389,21 @@ type PlatformCommandServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedPlatformCommandServiceServer struct{}
 
+func (UnimplementedPlatformCommandServiceServer) CreateChatRoom(context.Context, *CreateChatRoomRequest) (*CreateChatRoomResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateChatRoom not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) ReplaceChatRoomMembers(context.Context, *ReplaceChatRoomMembersRequest) (*ReplaceChatRoomMembersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplaceChatRoomMembers not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) SendChatRoomMessage(context.Context, *SendChatRoomMessageRequest) (*SendChatRoomMessageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendChatRoomMessage not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) StartSupportView(context.Context, *StartSupportViewRequest) (*StartSupportViewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StartSupportView not implemented")
+}
+func (UnimplementedPlatformCommandServiceServer) StopSupportView(context.Context, *StopSupportViewRequest) (*StopSupportViewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopSupportView not implemented")
+}
 func (UnimplementedPlatformCommandServiceServer) ReplaceChatShare(context.Context, *ReplaceChatShareRequest) (*ReplaceChatShareResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReplaceChatShare not implemented")
 }
@@ -7830,6 +8024,96 @@ func RegisterPlatformCommandServiceServer(s grpc.ServiceRegistrar, srv PlatformC
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&PlatformCommandService_ServiceDesc, srv)
+}
+
+func _PlatformCommandService_CreateChatRoom_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateChatRoomRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).CreateChatRoom(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_CreateChatRoom_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).CreateChatRoom(ctx, req.(*CreateChatRoomRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_ReplaceChatRoomMembers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplaceChatRoomMembersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).ReplaceChatRoomMembers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_ReplaceChatRoomMembers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).ReplaceChatRoomMembers(ctx, req.(*ReplaceChatRoomMembersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_SendChatRoomMessage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendChatRoomMessageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).SendChatRoomMessage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_SendChatRoomMessage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).SendChatRoomMessage(ctx, req.(*SendChatRoomMessageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_StartSupportView_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StartSupportViewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).StartSupportView(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_StartSupportView_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).StartSupportView(ctx, req.(*StartSupportViewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformCommandService_StopSupportView_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopSupportViewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformCommandServiceServer).StopSupportView(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformCommandService_StopSupportView_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformCommandServiceServer).StopSupportView(ctx, req.(*StopSupportViewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _PlatformCommandService_ReplaceChatShare_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -11392,6 +11676,26 @@ var PlatformCommandService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "controlplane.v1.PlatformCommandService",
 	HandlerType: (*PlatformCommandServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "CreateChatRoom",
+			Handler:    _PlatformCommandService_CreateChatRoom_Handler,
+		},
+		{
+			MethodName: "ReplaceChatRoomMembers",
+			Handler:    _PlatformCommandService_ReplaceChatRoomMembers_Handler,
+		},
+		{
+			MethodName: "SendChatRoomMessage",
+			Handler:    _PlatformCommandService_SendChatRoomMessage_Handler,
+		},
+		{
+			MethodName: "StartSupportView",
+			Handler:    _PlatformCommandService_StartSupportView_Handler,
+		},
+		{
+			MethodName: "StopSupportView",
+			Handler:    _PlatformCommandService_StopSupportView_Handler,
+		},
 		{
 			MethodName: "ReplaceChatShare",
 			Handler:    _PlatformCommandService_ReplaceChatShare_Handler,

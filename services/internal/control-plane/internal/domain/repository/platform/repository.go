@@ -968,6 +968,30 @@ type Repository interface {
 	ListLogicalWorks(context.Context, value.Principal, query.Filter) ([]entity.LogicalWork, int64, string, error)
 	// ListChatPins returns a versioned, access-filtered personal collection.
 	// ListChatPins возвращает версионную персональную коллекцию с текущей проверкой доступа.
+	// ListChatRooms Lists accessible rooms and eligible members for a selected project.
+	// ListChatRooms Возвращает доступные беседы и участников выбранного проекта.
+	ListChatRooms(context.Context, value.Principal, string, string) (entity.ChatRoomPage, error)
+	// CreateChatRoom Creates a project conversation with its author as a member.
+	// CreateChatRoom Создаёт беседу проекта с обязательным участием автора.
+	CreateChatRoom(context.Context, value.Principal, value.Mutation, string, string, []string, []string) (entity.ChatRoom, error)
+	// ReadChatRoom Reads one window after checking room membership.
+	// ReadChatRoom Возвращает страницу сообщений после проверки состава беседы.
+	ReadChatRoom(context.Context, value.Principal, string, string) (entity.ChatRoomHistory, error)
+	// ReplaceChatRoomMembers Replaces the audience at an exact version.
+	// ReplaceChatRoomMembers Заменяет состав беседы по версии.
+	ReplaceChatRoomMembers(context.Context, value.Principal, value.Mutation, string, []string, []string) (entity.ChatRoom, error)
+	// SendChatRoomMessage Saves a message and dispatches explicitly addressed agents once.
+	// SendChatRoomMessage Сохраняет сообщение и однократно запускает адресованных сотрудников.
+	SendChatRoomMessage(context.Context, value.Principal, value.Mutation, string, string, string, []string, string) (entity.ChatRoomReceipt, error)
+	// GetSupportView Checks the active support session and its remaining lifetime.
+	// GetSupportView Проверяет действующий режим просмотра и срок действия.
+	GetSupportView(context.Context, value.Principal) (entity.SupportView, error)
+	// StartSupportView Starts audited read-only access after fresh authentication.
+	// StartSupportView Открывает просмотр с аудитом после повторной аутентификации.
+	StartSupportView(context.Context, value.Principal, value.Mutation, string, string) (entity.SupportView, error)
+	// StopSupportView Ends the current support session without acting as its subject.
+	// StopSupportView Закрывает просмотр от имени исходной учётной записи.
+	StopSupportView(context.Context, value.Principal, value.Mutation, string) (entity.SupportView, error)
 	// ListSharedChats Returns only personal chats currently shared with the actor.
 	// ListSharedChats Возвращает только личные чаты, доступные читателю.
 	ListSharedChats(context.Context, value.Principal, string, string, string, bool) (entity.SharedChatPage, error)

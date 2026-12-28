@@ -62,7 +62,7 @@ jq -e '
     "platform.provider-credentials.readiness.check"
   ];
   .v == 1 and .policy.default_decision == "DENY" and
-  .policy_revision == 130 and .policy.authority_abi_version == 2 and
+  .policy_revision == 131 and .policy.authority_abi_version == 2 and
   ([
     .policy.operation_bindings[] |
     select(.full_method | startswith("/controlplane.v1.PersonalEmailMailboxService/"))
@@ -824,7 +824,7 @@ jq -e --slurpfile predecessor "$backup_candidate" '
 sharing_candidate="$temporary_directory/authority-policy-130.json"
 (
   cd -- "$repository_root/libs/go/controlplaneclient"
-  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$sharing_candidate" \
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --policy-revision 130 --output "$sharing_candidate" \
     --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
 )
 jq -e --slurpfile predecessor "$availability_candidate" '
@@ -839,6 +839,24 @@ jq -e --slurpfile predecessor "$availability_candidate" '
     .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
     .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
 ' "$sharing_candidate" >/dev/null || fail 'chat sharing policy changes a predecessor binding'
-cmp -s "$sharing_candidate" "$canonical" || fail 'generated revision 130 differs from the canonical publisher file'
+rooms_candidate="$temporary_directory/authority-policy-131.json"
+(
+  cd -- "$repository_root/libs/go/controlplaneclient"
+  env -u GOFLAGS GOENV=off GOWORK=off go run ./cmd/policygen --output "$rooms_candidate" \
+    --oidc-issuer '__KODEX_OIDC_ISSUER__' --oidc-audience kodex-control-api
+)
+jq -e --slurpfile predecessor "$sharing_candidate" '
+  ["platform.query.chat-rooms.list", "platform.command.chat-rooms.create", "platform.query.chat-room.read", "platform.command.chat-room.members.replace", "platform.command.chat-room.message.send", "platform.query.support-view.get", "platform.command.support-view.start", "platform.command.support-view.stop"] as $ids |
+  .policy_revision == 131 and
+  ([.policy.operation_bindings[] | select(.operation_id as $id | $ids | index($id))] as $new |
+   ($new|map(.operation_id)|sort) == ($ids|sort) and all($new[];
+     .caller_workload_id == "control-api-gateway" and .target_workload_id == "control-plane" and
+     .authority_proof_producer_id == "control-plane.oidc" and .permission == .operation_id and
+     .authority_sources == ["OIDC_SESSION", "DOMAIN_STATE"] and .project_required == false)) and
+  ((.policy_revision = 130 |
+    .policy.operation_bindings |= map(select(.operation_id as $id | $ids | index($id) == null)) |
+    .policy.authority_proof_producers[].allowed_operation_ids -= $ids) == $predecessor[0])
+' "$rooms_candidate" >/dev/null || fail 'chat rooms policy changes a predecessor binding'
+cmp -s "$rooms_candidate" "$canonical" || fail 'generated revision 131 differs from the canonical publisher file'
 
 printf 'Authority policy codegen tests passed\n'

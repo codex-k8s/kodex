@@ -1,0 +1,163 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
+	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
+	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/value"
+)
+
+// TestChatRoomsComponent verifies explicit dispatch, scoped retries, reply identity and revocation against real PostgreSQL.
+// TestChatRoomsComponent проверяет адресную доставку, повтор, автора ответа и отзыв доступа на PostgreSQL.
+func TestChatRoomsComponent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	pool := newIsolatedAssistantComponentPool(t, ctx)
+	defer pool.Close()
+	repository := newSyntheticRuntimeComponentRepository(t, ctx, pool)
+	configureComponentArtifactScanner(t, repository)
+	seedObservedCatalogFixture(t, ctx, repository)
+	service, owner := newProjectOwnerComponentService(t, ctx, repository)
+	execute := newComponentCommandExecutor(t, ctx, service, "room-test-")
+	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Project room", Language: "en"}).Project
+	agent := createLifecycleAgent(t, ctx, service, owner, project.Ref, "test-room-agent", "Analyst")
+	second := createLifecycleAgent(t, ctx, service, owner, project.Ref, "test-room-second", "Buyer")
+	perms := []string{"project.view", "agent.view", "agent.launch", "run.view", "workflow.view", "artifact.upload", "artifact.view", "artifact.download", "artifact.bind"}
+	target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+	member, memberRef := previewAuthorityActor(t, ctx, repository, service, owner, "room-invitee", perms, target)
+	peer, _ := previewAuthorityActor(t, ctx, repository, service, owner, "room-other", perms, target)
+	staff := []string{agent.Ref, second.Ref}
+	create := value.Mutation{IdempotencyKey: "room-test-create"}
+	room, err := service.CreateChatRoom(ctx, owner, create, project.Ref, "Office", []string{memberRef}, staff)
+	if err != nil || len(room.Users) != 2 || len(room.Agents) != 2 || room.Version != 1 || !room.CanManage {
+		t.Fatalf("create room: %v", err)
+	}
+	replay, err := service.CreateChatRoom(ctx, owner, create, project.Ref, "Office", []string{memberRef}, staff)
+	if err != nil || room.Ref != replay.Ref {
+		t.Fatalf("retry room: %v", err)
+	}
+	if _, err := service.CreateChatRoom(ctx, owner, create, project.Ref, "Different", []string{memberRef}, staff); !errors.Is(err, errs.ErrConflict) {
+		t.Fatalf("key reused: %v", err)
+	}
+	page, err := service.ListChatRooms(ctx, member, project.Ref, "")
+	if err != nil || len(page.Items) != 1 || page.Items[0].CanManage {
+		t.Fatalf("member list: %v", err)
+	}
+	page, err = service.ListChatRooms(ctx, peer, "", "")
+	if err != nil || len(page.Items) > 0 {
+		t.Fatalf("outsider list: %v", err)
+	}
+	if _, err := service.ReadChatRoom(ctx, peer, room.Ref, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("outside room: %v", err)
+	}
+	version := int64(1)
+	mutation := func(key string) value.Mutation {
+		return value.Mutation{ExpectedVersion: &version, IdempotencyKey: "room-write-" + key}
+	}
+	if _, err := service.ReplaceChatRoomMembers(ctx, member, mutation("remove"), room.Ref, nil, nil); !errors.Is(err, errs.ErrForbidden) {
+		t.Fatalf("non-owner edit: %v", err)
+	}
+	file, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "room-image-upload"}, platformrepo.ArtifactUpload{
+		ProjectRef: project.Ref, FileName: "input.txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("data")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := finalizedAttachmentSetRef(t, ctx, service, owner, project.Ref, "RUN_INPUT", "room-input", file.Ref)
+	if _, err := service.GetArtifact(ctx, member, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("draft exposed: %v", err)
+	}
+	ordinary, err := service.SendChatRoomMessage(ctx, owner, mutation("ordinary"), room.Ref, "@Analyst", "", nil, set)
+	if err != nil {
+		t.Fatalf("ordinary: %v", err)
+	}
+	history, err := service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(history.Items) != 1 || len(history.Items[0].Artifacts) != 1 || history.Items[0].Artifacts[0] != file.Ref {
+		t.Fatalf("gallery: %d %v", len(history.Items), err)
+	}
+	if _, err := service.GetArtifact(ctx, member, file.Ref); err != nil {
+		t.Fatalf("room file: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, peer, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("file escaped room: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, member, mutation("reply"), room.Ref, "Reply", ordinary.Ref, nil, ""); err != nil {
+		t.Fatalf("reply to person: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, member, mutation("invalid"), room.Ref, "Unknown", "", []string{"agt_unknown"}, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("unknown target: %v", err)
+	}
+	history, err = service.ReadChatRoom(ctx, owner, room.Ref, "")
+	if err != nil || len(history.Items) != 2 || history.Items[0].ReplyRef != ordinary.Ref {
+		t.Fatalf("unexpected dispatch: %v %d", err, len(history.Items))
+	}
+	send := func(key, reply string) (entity.ChatRoomReceipt, error) {
+		return service.SendChatRoomMessage(ctx, owner, mutation(key), room.Ref, "Please check", reply, []string{agent.Ref}, "")
+	}
+	receipt, err := send("direct", "")
+	if err != nil {
+		t.Fatalf("direct mention: %v", err)
+	}
+	again, err := send("direct", "")
+	if err != nil || again.Ref != receipt.Ref {
+		t.Fatalf("duplicate dispatch: %v", err)
+	}
+	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(history.Items) != 4 || !history.Items[0].FromAgent || history.Items[0].AuthorRef != agent.Ref {
+		t.Fatalf("one employee: %d %v", len(history.Items), err)
+	}
+	runs, total, _, err := service.ListRuns(ctx, owner, query.Filter{ProjectRef: project.Ref, Page: query.Page{Size: 10}})
+	if err != nil || len(runs) != 1 || total != 1 {
+		t.Fatalf("expected one launch: %v %d", err, total)
+	}
+	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
+	}, "runtime-controller")
+	lease := claimComponentExecution(t, ctx, service, worker, runs[0].Ref, "room-complete")
+	publicAnswer := "Reviewed the file."
+	progress := worker
+	progress.Permission = "platform.runtime.execution.progress"
+	execute(command.ReportExecutionProgress, progress, "final", nil, command.LeaseInput{
+		LeaseRef: stringMap(lease, "leaseRef"), Fence: stringMap(lease, "fence"), Generation: lease["generation"].(int64),
+		Message: &entity.RunMessage{Ref: "msg_room_public", Phase: "FINAL", Revision: 1, Text: publicAnswer},
+	})
+	completeClaimedExecution(t, ctx, service, worker, lease, "room-complete", false)
+	history, err = service.ReadChatRoom(ctx, member, room.Ref, "")
+	if err != nil || len(history.Items) != 4 || history.Items[0].Text != publicAnswer {
+		t.Fatalf("agent answer: %d %v", len(history.Items), err)
+	}
+	original := history.Items[0].Ref
+	if _, err := send("combined", original); err != nil {
+		t.Fatalf("reply and mention: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, member, mutation("quote"), room.Ref, "Next", original, nil, ""); err != nil {
+		t.Fatalf("reply only: %v", err)
+	}
+	history, err = service.ReadChatRoom(ctx, owner, room.Ref, "")
+	if err != nil || len(history.Items) != 8 {
+		t.Fatalf("reply dispatches: %d %v", len(history.Items), err)
+	}
+	updated, err := service.ReplaceChatRoomMembers(ctx, owner, mutation("remove"), room.Ref, nil, staff)
+	if err != nil || updated.Version != 2 {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := service.ReadChatRoom(ctx, member, room.Ref, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("revoked room: %v", err)
+	}
+	if _, err := service.GetArtifact(ctx, member, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("revoked file: %v", err)
+	}
+	if _, err := service.SendChatRoomMessage(ctx, member, mutation("reply"), room.Ref, "Reply", ordinary.Ref, nil, ""); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("revoked retry: %v", err)
+	}
+	if _, err := send("stale", ""); !errors.Is(err, errs.ErrVersionMismatch) {
+		t.Fatalf("stale audience: %v", err)
+	}
+}

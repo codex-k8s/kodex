@@ -17,6 +17,7 @@ PROFILES = {
     'SEARCH_AND_ROUTE_DECISIONS_125_127': '125 → 127 · Поиск и маршруты',
     'PROVIDER_ROUTE_DECISION_126_127': '126 → 127 · Маршруты',
     'ROUTES_AND_BACKUP_126_128': '126 → 128 · Маршруты и копия базы',
+    'CHAT_ROOMS_130_131': '130 → 131 · Беседы проекта и режим просмотра',
     'CHAT_SHARING_129_130': '129 → 130 · Общий доступ к чатам',
     'INSTALLATION_AVAILABILITY_128_129': '128 → 129 · Готовность служб',
     'INSTALLATION_BACKUP_127_128': '127 → 128 · Копия базы',
@@ -209,6 +210,7 @@ class Transition:
                     'PROVIDER_ROUTE_DECISION_126_127': 'ROUTE-DECISION',
                     'ROUTES_AND_BACKUP_126_128': 'ROUTES-AND-BACKUP',
                     'INSTALLATION_BACKUP_127_128': 'BACKUP',
+                    'CHAT_ROOMS_130_131': 'ROOMS',
                     'CHAT_SHARING_129_130': 'SHARING',
                     'INSTALLATION_AVAILABILITY_128_129': 'AVAILABILITY',
                 }[self.profile]

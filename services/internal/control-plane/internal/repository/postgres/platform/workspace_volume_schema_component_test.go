@@ -77,6 +77,26 @@ const providerRouteDecisionFixtureVersion int64 = 20261222000200
 //go:embed testdata/provider_route_decisions_catalog.json
 var providerRouteDecisionCatalogJSON []byte
 
+// supportViewsFixtureVersion identifies the schema that records audited support sessions.
+// supportViewsFixtureVersion определяет схему, хранящую сеансы просмотра с аудитом.
+const supportViewsFixtureVersion int64 = 20261228000300
+
+// supportViewsCatalogJSON binds the ordered history to both supported privilege profiles.
+// supportViewsCatalogJSON связывает историю миграций с обоими профилями прав каталога.
+//
+//go:embed testdata/support_views_catalog.json
+var supportViewsCatalogJSON []byte
+
+// chatRoomsFixtureVersion identifies the schema that stores project conversations.
+// chatRoomsFixtureVersion определяет схему, хранящую общие беседы проекта.
+const chatRoomsFixtureVersion int64 = 20261228000250
+
+// chatRoomsCatalogJSON binds the ordered history to both supported privilege profiles.
+// chatRoomsCatalogJSON связывает историю миграций с обоими профилями прав каталога.
+//
+//go:embed testdata/chat_rooms_catalog.json
+var chatRoomsCatalogJSON []byte
+
 // privateFilesFixtureVersion identifies the schema that keeps unassigned uploads private.
 // privateFilesFixtureVersion определяет схему, скрывающую чужие загрузки без общего назначения.
 const privateFilesFixtureVersion int64 = 20261228000200
@@ -300,6 +320,10 @@ func readWorkspaceCatalogPin(t *testing.T, version int64) workspaceCatalogPin {
 		raw = resultPurgeCatalogPinJSON
 	case privateChatFixtureVersion:
 		raw = privateChatCatalogPinJSON
+	case supportViewsFixtureVersion:
+		raw = supportViewsCatalogJSON
+	case chatRoomsFixtureVersion:
+		raw = chatRoomsCatalogJSON
 	case privateFilesFixtureVersion:
 		raw = privateFilesCatalogJSON
 	case chatOverviewFixtureVersion:
@@ -353,7 +377,7 @@ func usesWorkspaceReleaseCatalog(version int64) bool {
 		version == runtimeInspectionFixtureVersion || version == providerModelProbeFixtureVersion ||
 		version == queuedWorkflowInitialStepFixtureVersion || version == resultPurgeFixtureVersion || version == agentFileLimitsFixtureVersion ||
 		version == sessionDeliveryLimitsFixtureVersion || version == privateChatFixtureVersion || version == providerRouteDecisionFixtureVersion || version == installationBackupFixtureVersion || version == skillFileVisibilityFixtureVersion || version == backupRehearsalFixtureVersion || version == availabilityFixtureVersion ||
-		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion
+		version == runtimeFileRunTargetFixtureVersion || version == projectFileFoldersFixtureVersion || version == probeDiagnosticsFixtureVersion || version == chatSharesFixtureVersion || version == chatOverviewFixtureVersion || version == privateFilesFixtureVersion || version == chatRoomsFixtureVersion || version == supportViewsFixtureVersion
 }
 
 // matchesWorkspaceReleaseCatalog compares the actual catalogue with its exact historical or current fixture.

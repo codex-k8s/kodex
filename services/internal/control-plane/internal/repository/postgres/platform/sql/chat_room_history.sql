@@ -1,0 +1,45 @@
+-- name: chat_room_history :many
+WITH timeline AS (
+    SELECT ref,created_at,false AS is_agent FROM control_plane.chat_room_messages
+    WHERE organization_id=@tenant::uuid AND room_ref=@room
+    UNION ALL
+    SELECT ref,created_at,true FROM control_plane.chat_room_dispatches
+    WHERE organization_id=@tenant::uuid AND room_ref=@room
+), windowed AS (
+    SELECT * FROM timeline
+    WHERE (@single::text='' OR ref=@single)
+      AND (@cursor::text='' OR (created_at,ref)<(SELECT created_at,ref FROM timeline WHERE ref=@cursor))
+    ORDER BY created_at DESC, ref DESC LIMIT 31
+)
+SELECT w.ref, s.ref AS author, s.display_name, w.is_agent, m.body, w.created_at, COALESCE(m.reply_ref,''), m.mentions,
+       ARRAY(SELECT item.artifact_ref FROM control_plane.attachment_set_items item
+             WHERE item.attachment_set_id=m.attachment_set_id ORDER BY item.position), 'SENT' AS status
+FROM windowed w
+JOIN control_plane.chat_room_messages m ON m.ref=w.ref AND m.room_ref=@room AND m.organization_id=@tenant AND NOT w.is_agent
+JOIN control_plane.subjects s ON s.id=m.author_id AND s.organization_id=@tenant
+UNION ALL
+SELECT w.ref, a.ref, a.name, w.is_agent, COALESCE(answer.body,''), w.created_at, d.message_ref, '{}'::text[], '{}'::text[], r.state::text
+FROM windowed w
+JOIN control_plane.chat_room_dispatches d ON d.ref=w.ref AND d.room_ref=@room AND d.organization_id=@tenant AND w.is_agent
+JOIN control_plane.runs r ON r.id=d.run_id AND r.organization_id=d.organization_id AND r.root_run_id=r.id
+  AND r.target_type='AGENT' AND r.project_id=@project::uuid AND r.target_ref=d.agent_ref AND r.source='CONTROL_CENTER'
+JOIN control_plane.agents a ON a.organization_id=@tenant AND a.project_id=r.project_id AND a.ref=d.agent_ref
+JOIN control_plane.sessions run_session ON run_session.id=r.session_id AND run_session.organization_id=@tenant
+LEFT JOIN LATERAL (
+    SELECT string_agg(parts.content,E'\n\n' ORDER BY parts.sequence) AS body
+    FROM (
+        SELECT DISTINCT ON (event.safe_delta #>> '{Message,Ref}')
+               event.safe_delta #>> '{Message,Text}' AS content, event.sequence
+        FROM control_plane.session_turns initial
+        JOIN control_plane.run_events event ON event.organization_id=r.organization_id AND event.project_id=r.project_id
+          AND event.root_run_id=r.id AND event.safe_delta #>> '{Execution,RunRef}'=r.ref
+          AND event.safe_delta #>> '{Execution,SessionRef}'=run_session.ref
+          AND event.safe_delta #>> '{Execution,TurnRef}'=initial.ref
+        WHERE initial.session_id=r.session_id AND initial.run_id=r.id AND initial.turn_number=1
+          AND event.safe_delta #>> '{Message,Source,Origin}'='ORDINARY'
+          AND event.safe_delta #>> '{Message,Phase}'='FINAL'
+          AND event.safe_delta #>> '{Message,Text}'<>''
+        ORDER BY event.safe_delta #>> '{Message,Ref}', event.sequence DESC
+    ) parts
+) answer ON true
+ORDER BY 6 DESC,1 DESC

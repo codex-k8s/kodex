@@ -333,6 +333,21 @@
       "source_binding_sha256": "92e71e262352f1da31f134d1ecb2fecc9a2a3ee94a3303f914ee9e51198f81a6"
     },
     {
+      "operation_id": "platform.command.chat-room.members.replace",
+      "source_binding_sha256": "2b361c4535327846b3d12e3eabb166b0e5874aea8a31a15e474f32649a5352ea",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.chat-room.message.send",
+      "source_binding_sha256": "25bf733a339f8ba60fdd6b9655bb07a9cb42ad380240b79c8893e55ef494612a",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.chat-rooms.create",
+      "source_binding_sha256": "e4bfc978cd3ceeb388e453da85716bd35e99bf8f5f0663cb095c11fbf0eb834e",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.chat-share.replace",
       "source_binding_sha256": "2c8830b416d9e779f4affdba0412acf8bb142a7bee0eb9620a8d53775295506b",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1103,6 +1118,16 @@
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {
+      "operation_id": "platform.command.support-view.start",
+      "source_binding_sha256": "db5abf8cd1ebeb3b65aa3ea1dad85b6379de03336abbd09cad6aba2c341abeb6",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.command.support-view.stop",
+      "source_binding_sha256": "c0d91ed64add3040ad38e37f689f19ad3c5398014823daff9afead93447bc582",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.command.system-assistant.integration-grants.change",
       "source_binding_sha256": "6748ccf1dceaa351db260ed1d18078f4873fdc62274305b71478ed5079cb5f7d",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -1713,6 +1738,16 @@
       "source_binding_sha256": "19c1a86b39c4a7224e1e7ad37b6926acaad3cb2cd05ea3302967737bb5d0f02a"
     },
     {
+      "operation_id": "platform.query.chat-room.read",
+      "source_binding_sha256": "dfec320095971a9b4769d56b4171077990a950deef4f5541f78d740ed113b1b3",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.chat-rooms.list",
+      "source_binding_sha256": "bc8b5bf3f1ea6e5894c7ee7553922ca8256b472d3afce2f147dc032c681adcb2",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
       "operation_id": "platform.query.chat-share.get",
       "source_binding_sha256": "16df2d3369fc488df069bc857086daa446d7bde4f14b9d404e80c94f8ef114a1",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
@@ -2155,6 +2190,11 @@
     {
       "operation_id": "platform.query.skill-bundles.list",
       "source_binding_sha256": "94b33a21137c7dbc8bf4474bf0fc964d11e3b5bc6bd87a6e489c1c0d7ca617bd",
+      "actor_mode": "USER_CREDENTIAL_REQUIRED"
+    },
+    {
+      "operation_id": "platform.query.support-view.get",
+      "source_binding_sha256": "ce9aeefac27f37342b25fddcfcdbd68a91c744e1669fe6acd80d03c269aa392d",
       "actor_mode": "USER_CREDENTIAL_REQUIRED"
     },
     {

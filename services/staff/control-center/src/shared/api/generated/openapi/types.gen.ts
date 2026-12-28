@@ -4252,6 +4252,83 @@ export type ChatPin = {
     projectName?: string;
 };
 
+export type ChatRoomMember = {
+    ref: string;
+    name: string;
+};
+
+export type ChatRoom = {
+    ref: string;
+    projectRef: string;
+    title: string;
+    version: number;
+    canManage: boolean;
+    users: Array<ChatRoomMember>;
+    agents: Array<ChatRoomMember>;
+};
+
+export type ChatRoomPage = {
+    items: Array<ChatRoom>;
+    nextCursor: string;
+    users: Array<ChatRoomMember>;
+};
+
+export type ChatRoomMessage = {
+    ref: string;
+    authorRef: string;
+    authorName: string;
+    fromAgent: boolean;
+    text: string;
+    occurredAt: string;
+    replyRef: string;
+    mentions: Array<OpaqueRef>;
+    artifacts: Array<OpaqueRef>;
+    state: string;
+};
+
+export type ChatRoomHistory = {
+    room: ChatRoom;
+    items: Array<ChatRoomMessage>;
+    nextCursor: string;
+};
+
+export type ChatRoomReceipt = {
+    ref: string;
+};
+
+export type SupportView = {
+    ref: string;
+    subjectRef: string;
+    subjectName: string;
+    expiresAt: string;
+    state: string;
+    canStart: boolean;
+};
+
+export type CreateChatRoomInput = {
+    projectRef: OpaqueRef;
+    title: string;
+    users: Array<OpaqueRef>;
+    agents: Array<OpaqueRef>;
+};
+
+export type ReplaceChatRoomMembersInput = {
+    users: Array<OpaqueRef>;
+    agents: Array<OpaqueRef>;
+};
+
+export type SendChatRoomMessageInput = {
+    text: string;
+    replyRef?: OpaqueRef;
+    mentions: Array<OpaqueRef>;
+    attachmentSetRef?: OpaqueRef;
+};
+
+export type StartSupportViewInput = {
+    subjectRef: OpaqueRef;
+    reason: string;
+};
+
 export type ChatAudienceMember = {
     ref: OpaqueRef;
     name: string;
@@ -13425,6 +13502,241 @@ export type CommandWorkflowResponses = {
 };
 
 export type CommandWorkflowResponse = CommandWorkflowResponses[keyof CommandWorkflowResponses];
+
+export type ListChatRoomsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        projectRef?: OpaqueRef;
+        cursor?: string;
+    };
+    url: '/api/v1/chat/rooms';
+};
+
+export type ListChatRoomsErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ListChatRoomsError = ListChatRoomsErrors[keyof ListChatRoomsErrors];
+
+export type ListChatRoomsResponses = {
+    /**
+     * Возвращает доступные беседы и участников выбранного проекта.
+     */
+    200: ChatRoomPage;
+};
+
+export type ListChatRoomsResponse = ListChatRoomsResponses[keyof ListChatRoomsResponses];
+
+export type CreateChatRoomData = {
+    body: CreateChatRoomInput;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/chat/rooms';
+};
+
+export type CreateChatRoomErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type CreateChatRoomError = CreateChatRoomErrors[keyof CreateChatRoomErrors];
+
+export type CreateChatRoomResponses = {
+    /**
+     * Создаёт беседу проекта с обязательным участием автора.
+     */
+    200: ChatRoom;
+};
+
+export type CreateChatRoomResponse = CreateChatRoomResponses[keyof CreateChatRoomResponses];
+
+export type ReadChatRoomData = {
+    body?: never;
+    path: {
+        roomRef: OpaqueRef;
+    };
+    query?: {
+        cursor?: string;
+    };
+    url: '/api/v1/chat/rooms/{roomRef}';
+};
+
+export type ReadChatRoomErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReadChatRoomError = ReadChatRoomErrors[keyof ReadChatRoomErrors];
+
+export type ReadChatRoomResponses = {
+    /**
+     * Возвращает страницу сообщений после проверки состава беседы.
+     */
+    200: ChatRoomHistory;
+};
+
+export type ReadChatRoomResponse = ReadChatRoomResponses[keyof ReadChatRoomResponses];
+
+export type ReplaceChatRoomMembersData = {
+    body: ReplaceChatRoomMembersInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        roomRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/chat/rooms/{roomRef}';
+};
+
+export type ReplaceChatRoomMembersErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type ReplaceChatRoomMembersError = ReplaceChatRoomMembersErrors[keyof ReplaceChatRoomMembersErrors];
+
+export type ReplaceChatRoomMembersResponses = {
+    /**
+     * Заменяет состав беседы по версии.
+     */
+    200: ChatRoom;
+};
+
+export type ReplaceChatRoomMembersResponse = ReplaceChatRoomMembersResponses[keyof ReplaceChatRoomMembersResponses];
+
+export type SendChatRoomMessageData = {
+    body: SendChatRoomMessageInput;
+    headers: {
+        'If-Match': string;
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        roomRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/chat/rooms/{roomRef}/messages';
+};
+
+export type SendChatRoomMessageErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type SendChatRoomMessageError = SendChatRoomMessageErrors[keyof SendChatRoomMessageErrors];
+
+export type SendChatRoomMessageResponses = {
+    /**
+     * Сохраняет сообщение и однократно запускает адресованных сотрудников.
+     */
+    200: ChatRoomReceipt;
+};
+
+export type SendChatRoomMessageResponse = SendChatRoomMessageResponses[keyof SendChatRoomMessageResponses];
+
+export type GetSupportViewData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/support/view';
+};
+
+export type GetSupportViewErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type GetSupportViewError = GetSupportViewErrors[keyof GetSupportViewErrors];
+
+export type GetSupportViewResponses = {
+    /**
+     * Проверяет действующий режим просмотра и срок действия.
+     */
+    200: SupportView;
+};
+
+export type GetSupportViewResponse = GetSupportViewResponses[keyof GetSupportViewResponses];
+
+export type StartSupportViewData = {
+    body: StartSupportViewInput;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/support/views';
+};
+
+export type StartSupportViewErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type StartSupportViewError = StartSupportViewErrors[keyof StartSupportViewErrors];
+
+export type StartSupportViewResponses = {
+    /**
+     * Открывает просмотр с аудитом после повторной аутентификации.
+     */
+    200: SupportView;
+};
+
+export type StartSupportViewResponse = StartSupportViewResponses[keyof StartSupportViewResponses];
+
+export type StopSupportViewData = {
+    body?: never;
+    headers: {
+        'Idempotency-Key': string;
+        'X-CSRF-Token': string;
+    };
+    path: {
+        viewRef: OpaqueRef;
+    };
+    query?: never;
+    url: '/api/v1/support/views/{viewRef}/stop';
+};
+
+export type StopSupportViewErrors = {
+    /**
+     * Безопасная ошибка API
+     */
+    default: Problem;
+};
+
+export type StopSupportViewError = StopSupportViewErrors[keyof StopSupportViewErrors];
+
+export type StopSupportViewResponses = {
+    /**
+     * Закрывает просмотр от имени исходной учётной записи.
+     */
+    200: SupportView;
+};
+
+export type StopSupportViewResponse = StopSupportViewResponses[keyof StopSupportViewResponses];
 
 export type ListSharedChatsData = {
     body?: never;

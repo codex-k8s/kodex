@@ -39,3 +39,9 @@ func requirePrivateChatAccess(ctx context.Context, tx pgx.Tx, tenant, actor stri
 	}
 	return nil
 }
+
+// queryPrivateFileOrigin excludes permissions obtained solely through a room attachment.
+// queryPrivateFileOrigin исключает доступ, полученный только через вложение общей беседы.
+//
+//go:embed sql/private_file_origin.sql
+var queryPrivateFileOrigin string
