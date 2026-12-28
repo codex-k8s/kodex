@@ -4,6 +4,22 @@ import type {
   RunWorkspace,
 } from "@/shared/api/generated/openapi/types.gen";
 
+import { workflowRecoveryQuestion } from "./workflow-recovery-question";
+
+// Оба окна решения открывают один и тот же источник. Запросы согласования
+// внешних действий и восстановления используют собственные карточки.
+export function hasStageResult(gate: OwnerGate): boolean {
+  return (
+    gate.scopeKind === "PROJECT" &&
+    gate.requestedBy.ref.startsWith("agt_") &&
+    !workflowRecoveryQuestion(gate) &&
+    !gate.integrationIntent &&
+    !gate.kubernetesChild &&
+    !gate.reworkPlan &&
+    gate.contextSummary.trim().length > 0
+  );
+}
+
 export type StageWorkspace = RunWorkspace & {
   organizationRef: string;
   history: RunEvent[];
@@ -102,19 +118,34 @@ export function stageResult(
     node.agentRef !== executor.agentRef
   )
     return;
+  // При повторной выдаче задания новый исполнитель сохраняет номер
+  // попытки. Начало его работы отсекает ответы прежнего исполнителя.
+  const sameExecution = (event: RunEvent) =>
+    event.runRef === run.ref &&
+    event.nodeRef === executor.ref &&
+    event.execution?.nodeRef === pin.nodeRef &&
+    event.execution.turnRef === pin.turnRef &&
+    event.execution.sessionRef === pin.sessionRef &&
+    event.execution.turnNumber === pin.turnNumber &&
+    event.execution.runRef === pin.runRef &&
+    event.execution.attempt === pin.attempt;
+  const start = history
+    .slice()
+    .reverse()
+    .find(
+      (event) =>
+        event.sequence < opening.sequence &&
+        event.type === "TURN_STARTED" &&
+        event.nodeRef === executor.ref,
+    );
+  if (!start || !sameExecution(start)) return;
   const answers = history.filter(
     (event) =>
+      event.sequence > start.sequence &&
       event.sequence < opening.sequence &&
-      event.runRef === run.ref &&
-      event.nodeRef === executor.ref &&
       event.type === "TURN_PROGRESS" &&
       event.message?.phase === "FINAL" &&
-      event.execution?.nodeRef === pin.nodeRef &&
-      event.execution.turnRef === pin.turnRef &&
-      event.execution.sessionRef === pin.sessionRef &&
-      event.execution.turnNumber === pin.turnNumber &&
-      event.execution.runRef === pin.runRef &&
-      event.execution.attempt === pin.attempt,
+      sameExecution(event),
   );
   const [answer] = answers;
   if (

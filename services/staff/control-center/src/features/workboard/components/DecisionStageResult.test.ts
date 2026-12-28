@@ -129,7 +129,18 @@ function fixture(length: number) {
       nodes: [{ ...employee }, decision],
       edges: [edge],
     },
-    history: [answer, opening, completion],
+    history: [
+      {
+        ...answer,
+        ref: "evt_start",
+        sequence: 0,
+        type: "TURN_STARTED",
+        message: undefined,
+      },
+      answer,
+      opening,
+      completion,
+    ],
   };
   return { gate, workspace, answer, completion, text, employee };
 }
@@ -264,4 +275,26 @@ describe("Результат этапа в карточке решения", () 
     expect(html).not.toContain("Только после сверки");
     ui.close();
   });
+});
+
+it("показывает только результат последнего исполнителя при повторной выдаче того же хода", () => {
+  const { workspace, gate, answer, text } = fixture(5000);
+  const start = workspace.history.shift();
+  if (!start || !answer.message) throw new Error("Missing execution");
+  expect(stageResult(gate, workspace)).toBeUndefined();
+  const prior: RunEvent = {
+    ...answer,
+    ref: "evt_old_answer",
+    sequence: 2,
+    message: { ...answer.message, text: text + " Старая редакция" },
+  };
+  for (const event of workspace.history) event.sequence += 3;
+  workspace.history.unshift(
+    { ...start, ref: "evt_old_start", sequence: 1 },
+    prior,
+    { ...start, sequence: 3 },
+  );
+  expect(stageResult(gate, workspace)?.message.text).toBe(text);
+  workspace.history = workspace.history.filter((event) => event !== answer);
+  expect(stageResult(gate, workspace)).toBeUndefined();
 });

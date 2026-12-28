@@ -153,6 +153,8 @@ import type {
 import PageFrame from "@/shared/ui/PageFrame.vue";
 import ModalDialog from "@/shared/ui/ModalDialog.vue";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
+import { hasStageResult } from "@/features/workboard/stage-result";
+import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import SafeMarkdown from "@/shared/ui/SafeMarkdown.vue";
 import {
   runtimeQueueMessage,
@@ -3320,6 +3322,12 @@ onBeforeUnmount(() => {
                 <p v-if="gate.integrationIntent">
                   {{ gateDisplayQuestion(gate) }}
                 </p>
+                <DecisionStageResult
+                  v-else-if="hasStageResult(gate)"
+                  :key="[gate.ref, gate.version].join(':')"
+                  :gate="gate"
+                  :read="platform.readRunWorkspace"
+                />
                 <SafeMarkdown v-else :content="gate.contextSummary" />
                 <KubernetesChildGatePanel :gate="gate" />
                 <IntegrationIntentPreview

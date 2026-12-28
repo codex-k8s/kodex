@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { supportViewRef } from "@/shared/api/support-context";
+import { hasStageResult } from "@/features/workboard/stage-result";
 import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
@@ -1267,15 +1268,7 @@ const serverMessage = useServerMessage();
           <section class="decision-copy">
             <h3>{{ $t("decisions.fullQuestion") }}</h3>
             <DecisionStageResult
-              v-if="
-                selected.gate.scopeKind === 'PROJECT' &&
-                selected.gate.requestedBy.ref.startsWith('agt_') &&
-                !selectedRecovery &&
-                !selected.gate.integrationIntent &&
-                !selected.gate.kubernetesChild &&
-                !selected.gate.reworkPlan &&
-                selected.hasQuestion
-              "
+              v-if="hasStageResult(selected.gate)"
               :key="`${selected.gate.ref}:${selected.gate.version}`"
               :gate="selected.gate"
               :read="platform.readRunWorkspace"
