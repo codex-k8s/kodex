@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DecisionStageResult from "@/features/workboard/components/DecisionStageResult.vue";
 import KubernetesChildGatePanel from "@/features/workboard/components/KubernetesChildGatePanel.vue";
 import { validKubernetesChildGate } from "@/features/workboard/kubernetes-child-gate";
 import { useServerMessage } from "@/shared/ui/server-message";
@@ -1258,7 +1259,21 @@ const serverMessage = useServerMessage();
 
           <section class="decision-copy">
             <h3>{{ $t("decisions.fullQuestion") }}</h3>
-            <p>
+            <DecisionStageResult
+              v-if="
+                selected.gate.scopeKind === 'PROJECT' &&
+                selected.gate.requestedBy.ref.startsWith('agt_') &&
+                !selectedRecovery &&
+                !selected.gate.integrationIntent &&
+                !selected.gate.kubernetesChild &&
+                !selected.gate.reworkPlan &&
+                selected.hasQuestion
+              "
+              :key="`${selected.gate.ref}:${selected.gate.version}`"
+              :gate="selected.gate"
+              :read="platform.readRunWorkspace"
+            />
+            <p v-else>
               {{ decisionQuestion(selected) }}
             </p>
             <template v-if="selectedRecovery?.analysis.trim()">

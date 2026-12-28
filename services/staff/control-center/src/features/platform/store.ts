@@ -892,6 +892,58 @@ export const usePlatformStore = defineStore("platform", () => {
     );
   }
 
+  // Возвращаем ровно проверенный снимок до его слияния с каталогом. При чтении
+  // из решения скрытые в свежем снимке данные не берутся из прежнего графа.
+  async function readRunWorkspace(
+    ref: string,
+    signal: AbortSignal,
+    current: () => boolean = () => true,
+  ) {
+    const readSignal = AbortSignal.any([ownerRequestSignal(), signal]);
+    const active = () => !readSignal.aborted && current();
+    assertOwnerRequest(readSignal);
+    const organizationRef = requireRuntimeOrganizationRef(
+      bootstrap.value?.organizationRef,
+    );
+    const graphReadback = await unwrap(
+      getRunGraph({
+        cache: "no-store",
+        path: { runRef: ref },
+        signal: requestSignal(readSignal),
+      }),
+    );
+    if (!active()) throw new Error(runHistorySupersededMessage);
+    const workspace = graphReadback.data;
+    assertWorkflowGraphEvidence(workspace.graph);
+    assertOwnerRequest(readSignal);
+    if (
+      requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
+      organizationRef
+    )
+      throw new Error("Run request organization changed");
+    assertRunOwner(workspace.run, organizationRef);
+    if (
+      workspace.run.ref !== ref ||
+      workspace.graph.runRef !== workspace.run.rootRunRef
+    )
+      throw new Error("Run workspace identity mismatch");
+    const history = await loadRunEventHistory(
+      ref,
+      workspace.graph.sequence,
+      readSignal,
+      active,
+    );
+    if (!active()) throw new Error(runHistorySupersededMessage);
+    assertOwnerRequest(readSignal);
+    if (
+      requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
+      organizationRef
+    )
+      throw new Error("Run request organization changed");
+
+    return { ...workspace, history, organizationRef };
+  }
+
   async function loadRun(ref: string, signal?: AbortSignal): Promise<void> {
     const ownerSignal = ownerRequestSignal();
     const readSignal = signal
@@ -904,44 +956,12 @@ export const usePlatformStore = defineStore("platform", () => {
     runLoading[ref] = true;
     Reflect.deleteProperty(runProblems, ref);
     try {
-      const organizationRef = requireRuntimeOrganizationRef(
-        bootstrap.value?.organizationRef,
-      );
-      const graphReadback = await unwrap(
-        getRunGraph({
-          path: { runRef: ref },
-          signal: requestSignal(readSignal),
-        }),
-      );
-      if (!active()) return;
-      const workspace = graphReadback.data;
-      assertWorkflowGraphEvidence(workspace.graph);
-      assertOwnerRequest(ownerSignal);
-      if (
-        requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
-        organizationRef
-      )
-        throw new Error("Run request organization changed");
-      assertRunOwner(workspace.run, organizationRef);
-      if (
-        workspace.run.ref !== ref ||
-        workspace.graph.runRef !== workspace.run.rootRunRef
-      )
-        throw new Error("Run workspace identity mismatch");
-      const history = await loadRunEventHistory(
+      const { history, ...workspace } = await readRunWorkspace(
         ref,
-        workspace.graph.sequence,
         readSignal,
         active,
       );
       if (!active()) return;
-      assertOwnerRequest(ownerSignal);
-      if (
-        requireRuntimeOrganizationRef(bootstrap.value?.organizationRef) !==
-        organizationRef
-      )
-        throw new Error("Run request organization changed");
-
       upsert(runs, [workspace.run]);
       graphs[workspace.graph.runRef] = mergeRunGraph(
         graphs[workspace.graph.runRef],
@@ -1081,6 +1101,7 @@ export const usePlatformStore = defineStore("platform", () => {
       if (!active()) throw new Error(runHistorySupersededMessage);
       const response = await unwrap(
         listRunEvents({
+          cache: "no-store",
           path: { runRef: ref },
           query: { afterSequence, limit: 500 },
           signal: requestSignal(ownerSignal),
@@ -3683,6 +3704,7 @@ export const usePlatformStore = defineStore("platform", () => {
     loadWorkflow,
     loadRuns,
     loadRun,
+    readRunWorkspace,
     loadRunTranscript,
     loadGraphRunMetadata,
     runTranscriptSequence,

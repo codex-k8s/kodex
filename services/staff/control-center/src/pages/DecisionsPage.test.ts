@@ -167,6 +167,19 @@ async function decisionsRenderContext() {
 }
 
 describe("DecisionsPage", () => {
+  it("оставляет переход к самому решению рядом с раскрытием полного результата", async () => {
+    const { pinia, router, platform } = await decisionsRenderContext();
+    const read = vi.spyOn(platform, "readRunWorkspace");
+    const app = createSSRApp(DecisionsPage)
+      .use(pinia)
+      .use(router)
+      .use(applicationI18n);
+    const html = await renderToString(app);
+    expect(html).toContain("Показать полный результат");
+    expect(html).toContain("nodeRef=nod_offer_gate");
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "ru",

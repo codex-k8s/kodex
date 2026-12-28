@@ -1823,6 +1823,33 @@ describe("platform store", () => {
     },
   );
 
+  it("читает результат по свежему графу и всем страницам без изменения каталога и возврата кеша при отказе", async () => {
+    const store = usePlatformStore(),
+      workspace = transcriptWorkspace(2);
+    store.events[workspace.run.ref] = { 3: runEvent(3) };
+    getRunGraphMock
+      .mockResolvedValueOnce({ data: workspace, response: new Response() })
+      .mockRejectedValueOnce(new Error("Forbidden"));
+    for (const sequence of [1, 2])
+      listRunEventsMock.mockResolvedValueOnce({
+        data: {
+          items: [runEvent(sequence)],
+          currentSequence: 2,
+          complete: sequence === 2,
+        },
+        response: new Response(),
+      });
+    const signal = new AbortController().signal;
+    const value = await store.readRunWorkspace(workspace.run.ref, signal);
+    expect(value.history.map((event) => event.sequence)).toEqual([1, 2]);
+    expect(Object.keys(store.events[workspace.run.ref] ?? {})).toEqual(["3"]);
+    expect(store.graphs[workspace.run.ref]).toBeUndefined();
+    await expect(
+      store.readRunWorkspace(workspace.run.ref, signal),
+    ).rejects.toThrow();
+    expect(listRunEventsMock).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["gap", "foreign-event", "foreign-delta", "early-complete"])(
     "не публикует частичную/чужую историю: %s",
     async (mode) => {
