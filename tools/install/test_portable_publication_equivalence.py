@@ -17,7 +17,7 @@ SETUP = r'''
 import {materializePublication} from "./tools/release/fixtures/component-publication-synthetic.mjs";
 materializePublication("/fixture/publication","workspace-unbound-stop");
 '''
-STUB = CLIENT.replace(CONTEXT, TARGET) + r'''
+NODE_READS = r'''
 if a==["get","namespace","kube-system","-o","json"]:
     emit(fixture["cluster"])
 if a==["get","nodes","-o","json"]:
@@ -28,6 +28,7 @@ if a==["get","nodes","-o","json"]:
     emit(dict(items=[dict(metadata=node,status=dict(conditions=conditions))]))
 fail()
 '''
+STUB = CLIENT.replace(CONTEXT, TARGET) + NODE_READS
 CLI = ["node", "tools/release/component-publication.mjs"]
 
 

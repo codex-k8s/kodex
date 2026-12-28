@@ -1,3 +1,4 @@
+import {portableKubeconfig} from './portable-kubernetes-transport.mjs';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
@@ -132,12 +133,13 @@ async function main(args){
  fail(phase==='plan'&&Object.keys(options).length===5);
  const migration=readAuthorityPrivateJSON(options['--migration-plan']);
  fail(migration.context===options['--context']&&migration.kubeconfig===options['--kubeconfig']);
+ const transport=portableKubeconfig(migration.kubeconfig,migration.context);
  const configuration=telegramPortRepairConfiguration(root,migration.source);
  const inspection=parseAuthorityPrivateJSON(execFileSync(process.execPath,[fileURLToPath(new URL('./control-plane-migration.mjs',import.meta.url)),
   'inspect','--context',migration.context,'--kubeconfig',migration.kubeconfig,'--profile',migration.profile,
   '--plan',options['--migration-plan'],'--evidence',options['--migration-evidence']],
  {encoding:'utf8',timeout:180000,maxBuffer:8<<20,stdio:['ignore','pipe','pipe']}));
- const kube=args=>parseAuthorityPrivateJSON(execFileSync('kubectl',['--kubeconfig',migration.kubeconfig,'--context',migration.context,'--request-timeout=25s',
+ const kube=args=>parseAuthorityPrivateJSON(execFileSync('kubectl',['--kubeconfig',transport,'--context',migration.context,'--request-timeout=25s',
   '-n','kodex-system',...args,'-o','json'],{encoding:'utf8',timeout:30000,maxBuffer:4<<20,stdio:['ignore','pipe','pipe']}));
  const job=kube(['get','job',migration.job.metadata.name]),pods=kube(['get','pods','-l',`batch.kubernetes.io/job-name=${migration.job.metadata.name}`]).items;
  fail(job.metadata.uid===inspection.jobUID&&!job.metadata.deletionTimestamp&&!job.status.active&&job.status.succeeded===1&&

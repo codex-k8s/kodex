@@ -7,7 +7,7 @@ import unittest
 
 import portable_change_delivery as panel
 from test_portable_change_fixture import ChangePair
-from test_portable_publication_equivalence import ROOT as PUBLICATION_ROOT, STATE as PULLS, STUB as NODES, TARGET as CLUSTER
+from test_portable_publication_equivalence import ROOT as PUBLICATION_ROOT, STATE as PULLS, NODE_READS, TARGET as CLUSTER
 from test_portable_trust_fixture import BASE, CLIENT, CONFIG, CONTEXT
 from test_portable_trust_equivalence import namespace, write
 
@@ -158,6 +158,15 @@ class TelegramEquivalence(ChangePair, unittest.TestCase):
 
 
 SOURCE = BASE / "egress"
+SELECTED = BASE / "selected"
+# Новый исходный файл появляется после первого ответа CLI о кластере.
+# CLIENT всегда сверяет используемые байты с отдельным эталоном CONFIG.
+NODES = CLIENT.replace(CONTEXT, CLUSTER) + r'''
+if mode=="replace" and a==["get","namespace","kube-system","-o","json"]:
+    (root/"selected").write_text("replaced")
+if mode=="replace" and a==["get","nodes","-o","json"] and path not in (config,root/"selected"):
+    (root/"sealed-read").touch()
+''' + NODE_READS
 CLI = ["node", "tools/release/telegram-egress-revision-candidate.mjs"]
 EGRESS_SETUP = r'''
 import {materializePublication} from "./tools/release/fixtures/component-publication-synthetic.mjs";
@@ -180,9 +189,11 @@ class EgressEquivalence(ChangePair, unittest.TestCase):
         os.umask(0o022)
         connection = BASE / "fixture"
         connection.write_text(connection.read_text().replace(CONTEXT, CLUSTER))
+        SELECTED.write_bytes(CONFIG.read_bytes())
+        SELECTED.chmod(0o600)
         PUBLICATION_ROOT.mkdir(mode=0o700)
         SOURCE.mkdir(mode=0o700)
-        self.cli(["node", "--input-type=module", "-e", EGRESS_SETUP, CONFIG])
+        self.cli(["node", "--input-type=module", "-e", EGRESS_SETUP, SELECTED])
         # Из оснастки публикации нужен только Docker с моделью CRI.
         for script in ("git", "kubectl"):
             (PUBLICATION_ROOT / "bin" / script).unlink()
@@ -193,7 +204,7 @@ class EgressEquivalence(ChangePair, unittest.TestCase):
         candidate = SOURCE / "candidate.json"
         migration = SOURCE / "migration.json"
         console = SOURCE / "plan.json"
-        common = ["--context", CLUSTER, "--kubeconfig", CONFIG]
+        common = ["--context", CLUSTER, "--kubeconfig", SELECTED]
         create = [*CLI, "plan", *common, "--candidate", candidate, "--migration-plan", migration, "--output", console]
         self.select("plan", candidate=candidate, **{"migration-plan": migration})
         self.mode("deny")
@@ -250,6 +261,17 @@ class EgressEquivalence(ChangePair, unittest.TestCase):
         self.assertFalse(rejected.exists())
         self.assertEqual(panel.document(PULLS)["pulls"], 1)
         write(PULLS, loaded)
+        self.mode("replace")
+        changed = self.review(plan)
+        self.assertIn("Результат не подтверждён", self.invoke("apply", True))
+        self.assertEqual(SELECTED.read_text(), "replaced")
+        self.assertTrue((BASE / "sealed-read").exists())
+        self.assertTrue(changed.read_bytes() == output.read_bytes())
+        self.assertEqual(panel.document(PULLS), loaded)
+        # CLI дочитал старый снимок. Отдельная проверка мастера запретила
+        # завершение попытки до восстановления исходной привязки.
+        SELECTED.write_bytes(CONFIG.read_bytes())
+        self.mode("ready")
         verified = self.review(plan)
         self.assertIn("Образ проверен на узлах. Службы не развёртывались", self.invoke("apply", True))
         self.assertTrue(verified.read_bytes() == output.read_bytes())
@@ -264,7 +286,7 @@ if __name__ == "__main__":
         case = EgressEquivalence()
         case.prepare()
         case.setup_model()
-        case.open_tool("Интерфейс, Telegram и образы…", CLUSTER, CONFIG, case.configure, "Выпуск")
+        case.open_tool("Интерфейс, Telegram и образы…", CLUSTER, SELECTED, case.configure, "Выпуск")
         case.assertFalse((BASE / "unexpected").exists())
     else:
         case = TelegramEquivalence()

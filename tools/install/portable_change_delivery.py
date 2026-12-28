@@ -226,9 +226,11 @@ def execute(action, fields, approved=None):
 
         def run():
             # Миграционный план Telegram закрепляет абсолютный путь к исходному kubeconfig.
-            config = str(kube) if tool in ("port", "egress") else pinned["kubeconfig"]
+            bound = tool in ("port", "egress")
+            config = str(kube) if bound else pinned["kubeconfig"]
             cmd = arguments(tool, step, files, context, config, output, plan, journal)
             raw = invoke(cmd, 900, keep=4 << 20, kubeconfig=pinned["kubeconfig"],
+                         connection_binding=identity[0] if bound else None,
                          accept_status={2: ("UNKNOWN",)} if tool == "frontend" else None)
             data = json.loads(raw, object_pairs_hook=wizard.unique_fields)
             message, state = outcome(tool, step, data, plan, output)
