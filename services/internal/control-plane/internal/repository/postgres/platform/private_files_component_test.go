@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,7 +129,15 @@ func TestPrivateFilesComponent(t *testing.T) {
 	}); !errors.Is(err, errs.ErrConflict) && !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("foreign attachment reuse: %v", err)
 	}
-	private := execute(command.LaunchRun, alice, "personal", nil, command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Personal task"}).Run
+	private := execute(command.LaunchRun, alice, "personal", nil, command.LaunchRunInput{ProjectRef: project, Target: entity.RunTarget{Type: "AGENT", Ref: agent.Ref}, Task: "Personal task", AttachmentSetRef: mixed}).Run
+	impact, err = service.GetArtifactImpact(ctx, owner, common.Ref, "DELETE")
+	if err != nil || len(impact.ActiveRuns) != 0 || impact.ActiveRuntimeCount != 0 || impact.ActiveRunsTruncated {
+		t.Fatalf("shared file impact disclosed a personal run: %v", err)
+	}
+	impact, err = service.GetArtifactImpact(ctx, owner, common.Ref, "PURGE")
+	if err != nil || !contains(impact.Blockers, "ACTIVE_RUN_USES_ARTIFACT") || len(impact.ActiveRuns) != 0 {
+		t.Fatalf("hidden usage must block purge without disclosing run details: %v", err)
+	}
 	workspace := upload(alice, "workspace", "workspace-file", "", private.Ref)
 	if _, err := service.GetArtifact(ctx, owner, workspace.Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("private workspace: %v", err)
@@ -150,7 +159,7 @@ func TestPrivateFilesComponent(t *testing.T) {
 	}
 
 	t.Run("room loses only download", func(t *testing.T) {
-		member, ref := previewAuthorityActor(t, ctx, repository, service, owner, "room-readonly", []string{"project.view", "artifact.view"}, target)
+		member, ref := previewAuthorityActor(t, ctx, repository, service, owner, "room-readonly", []string{"project.view", "artifact.view", "artifact.bind", "artifact.delete"}, target)
 		grant := previewAuthorityGrant(t, ctx, service, owner, "room-download", ref, []string{"artifact.download"}, target)
 		room, err := service.CreateChatRoom(ctx, owner, value.Mutation{IdempotencyKey: "room-download-create"}, project, "Files", []string{ref}, nil)
 		if err != nil {
@@ -162,11 +171,43 @@ func TestPrivateFilesComponent(t *testing.T) {
 		if _, err := service.SendChatRoomMessage(ctx, owner, value.Mutation{IdempotencyKey: "room-download-message", ExpectedVersion: &version}, room.Ref, "Photo", "", nil, input); err != nil {
 			t.Fatal(err)
 		}
+		resource := entity.AccessScope{Kind: "RESOURCE_INSTANCE", ProjectRef: project, ResourceKind: "ARTIFACT", ResourceRef: file.Ref}
+		simulation := command.AccessSimulationInput{
+			SubjectRef: ref, Target: resource, PermissionKey: "artifact.bind",
+			Role:    command.AccessRoleInput{PermissionKeys: []string{"artifact.bind"}, AllowedScopes: []string{"PROJECT"}},
+			Binding: command.AccessBindingInput{SubjectKind: "USER", SubjectRef: ref, RoleVersionRef: "simulation", Scope: target},
+		}
+		simulated, err := service.SimulateAccess(ctx, owner, simulation)
+		if err != nil || simulated.Current.Allowed || simulated.Simulated.Allowed {
+			t.Fatalf("role simulation allowed mutation of a room attachment: %v", err)
+		}
+		// check compares all projections with and without permission to download.
+		// check сверяет представления до и после отзыва права на скачивание.
 		check := func(download bool) {
 			t.Helper()
 			artifact, err := service.GetArtifact(ctx, member, file.Ref)
-			if err != nil || contains(artifact.NextActions, "DOWNLOAD") != download {
+			var expected []string
+			if download {
+				expected = []string{"DOWNLOAD"}
+			}
+			if err != nil || !slices.Equal(artifact.NextActions, expected) {
 				t.Fatalf("metadata or download: %v", err)
+			}
+			effective, err := service.QueryEffectiveAccess(ctx, owner, ref, resource, []string{"artifact.view", "artifact.download", "artifact.bind", "artifact.delete"}, time.Time{})
+			if err != nil || len(effective.Decisions) != 4 || !effective.Decisions[0].Allowed || effective.Decisions[1].Allowed != download || effective.Decisions[2].Allowed || effective.Decisions[3].Allowed {
+				t.Fatalf("effective permissions differ from room attachment access: %v", err)
+			}
+			filter := query.Filter{ProjectRef: project, Query: file.FileName}
+			page, count, _, err := service.ListArtifacts(ctx, member, filter)
+			if err != nil || count != 1 || len(page) != 1 || page[0].Ref != file.Ref || !slices.Equal(page[0].NextActions, expected) {
+				t.Errorf("room file catalog actions differ from direct access: %v", err)
+			}
+			nodes, count, _, err := service.SearchVFS(ctx, member, filter)
+			if err != nil || count != 1 || len(nodes) != 1 || nodes[0].EntityRef != file.Ref || !slices.Equal(nodes[0].NextActions, expected) {
+				t.Errorf("room file VFS actions differ from direct access: %v", err)
+			}
+			if _, err := service.GetArtifactImpact(ctx, member, file.Ref, "DELETE"); !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("room file allowed deletion impact: %v", err)
 			}
 			history, err := service.ReadChatRoom(ctx, member, room.Ref, "")
 			if err != nil || len(history.Items) != 1 || contains(history.Items[0].Artifacts, file.Ref) != download {

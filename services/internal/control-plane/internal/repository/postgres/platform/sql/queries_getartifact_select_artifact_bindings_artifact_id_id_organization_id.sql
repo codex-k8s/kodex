@@ -1,11 +1,7 @@
 -- name: queries_getartifact_select_artifact_bindings_artifact_id_id_organization_id :one
 SELECT ar.ref,COALESCE(p.ref,''),COALESCE(r.ref,''),COALESCE(s.ref,''),COALESCE(n.ref,''),ar.file_name,
        COALESCE((SELECT folder.folder_path FROM control_plane.vfs_result_files folder
-            JOIN control_plane.catalog_access_targets target ON target.organization_id=ar.organization_id
-               AND target.kind='RUN' AND target.id=ar.run_id
-            WHERE folder.artifact_id=ar.id AND control_plane.catalog_resource_visible(
-                ar.organization_id,$4::uuid,'run.view','RUN',target.id,target.project_id,
-                target.owner_id,target.related_ids,transaction_timestamp(),false)),
+            WHERE folder.artifact_id=ar.id AND r.id IS NOT NULL),
        (SELECT f.path FROM control_plane.project_file_locations l
         JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
         WHERE l.artifact_id=ar.id),''),ar.media_type,ar.digest,ar.scan_state,ar.preview_state,
@@ -21,9 +17,15 @@ SELECT ar.ref,COALESCE(p.ref,''),COALESCE(r.ref,''),COALESCE(s.ref,''),COALESCE(
        ))
 FROM control_plane.artifacts ar
 LEFT JOIN control_plane.projects p ON p.id=ar.project_id
-LEFT JOIN control_plane.runs r ON r.id=ar.run_id
-LEFT JOIN control_plane.sessions s ON s.id=r.session_id
-LEFT JOIN control_plane.run_nodes n ON n.id=ar.node_id
+-- Доступ к файлу не даёт права на его запуск, сессию, узел и каталог.
+LEFT JOIN control_plane.runs r ON r.id=ar.run_id AND r.organization_id=ar.organization_id
+  AND EXISTS (
+      SELECT FROM control_plane.catalog_access_targets target
+      WHERE target.organization_id=ar.organization_id AND target.kind='RUN' AND target.id=r.id
+        AND control_plane.catalog_resource_visible(ar.organization_id,$4::uuid,'run.view','RUN',
+            target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp(),false))
+LEFT JOIN control_plane.sessions s ON s.id=r.session_id AND s.organization_id=r.organization_id
+LEFT JOIN control_plane.run_nodes n ON n.id=ar.node_id AND n.run_id=r.id AND n.organization_id=r.organization_id
 WHERE ar.organization_id=$1::uuid
   AND ar.ref=$2
   AND EXISTS (

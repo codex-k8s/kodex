@@ -34,10 +34,10 @@ func (repository *Repository) requireAccessUntil(ctx context.Context, tx pgx.Tx,
 		return time.Time{}, errs.ErrInvalid
 	}
 	if resolved.scope.ResourceKind == "ARTIFACT" && resolved.resourceID != "" {
-		if permission != "artifact.view" && permission != "artifact.download" {
-			var original bool
-			if err := tx.QueryRow(ctx, queryPrivateFileOrigin, current.organizationID, current.actorID, resolved.resourceID).Scan(&original); err != nil {
-				return time.Time{}, errs.ErrUnavailable
+		if !roomFileRead(permission) {
+			original, err := originalFileAccess(ctx, tx, current.organizationID, current.actorID, resolved)
+			if err != nil {
+				return time.Time{}, err
 			}
 			if !original {
 				return time.Time{}, errs.ErrNotFound

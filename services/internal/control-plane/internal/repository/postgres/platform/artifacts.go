@@ -1371,24 +1371,25 @@ func (repository *Repository) GetArtifactImpact(ctx context.Context, principal v
 }
 
 // artifactImpactTx reads version/lifecycle and binding/attachment/runtime/skill counts, validates
-// a21-row runtime lookahead and returns at most20 active run summaries with truncation metadata.
+// a 21-row lookahead and returns at most 20 visible run summaries. Hidden uses still block purge.
 // Skill usage always blocks; DELETE requires ACTIVE while PURGE requires DELETED with no active
 // bindings/runtime. The digest pins the serialized impact view; callers own action validation,
 // authorization and transaction consistency.
 // artifactImpactTx читает version/lifecycle и binding/attachment/runtime/skill counts, проверяет
-// runtime lookahead из21 строки и возвращает не более20 active run summaries с truncation
-// metadata. Skill usage всегда блокирует; DELETE требует ACTIVE, PURGE — DELETED без active
+// выборку из 21 строки и возвращает не более 20 видимых запусков. Скрытые тоже блокируют очистку.
+// Skill usage всегда блокирует; DELETE требует ACTIVE, PURGE — DELETED без active
 // bindings/runtime. Digest фиксирует сериализованный impact view; action validation, authorization
 // и согласованность транзакции принадлежат вызывающим.
 func (repository *Repository) artifactImpactTx(ctx context.Context, tx pgx.Tx, current scope, artifactRef, action string) (entity.ArtifactImpact, string, error) {
 	var artifactID, lifecycleState string
 	var activeRunsJSON []byte
 	var retainedRevisions bool
-	var version, bindingCount, attachmentCount, activeRuntimeCount, skillRevisionCount, activeBindingCount int64
+	var version, bindingCount, attachmentCount, activeRuntimeCount, visibleRunCount, skillRevisionCount, activeBindingCount int64
 	err := tx.QueryRow(ctx, queryArtifactsImpact, pgx.StrictNamedArgs{
 		"organization_id": current.organizationID,
+		"actor_id":        current.actorID,
 		"artifact_ref":    artifactRef,
-	}).Scan(&artifactID, &version, &lifecycleState, &bindingCount, &attachmentCount, &activeRuntimeCount, &activeRunsJSON, &skillRevisionCount, &activeBindingCount, &retainedRevisions)
+	}).Scan(&artifactID, &version, &lifecycleState, &bindingCount, &attachmentCount, &activeRuntimeCount, &visibleRunCount, &activeRunsJSON, &skillRevisionCount, &activeBindingCount, &retainedRevisions)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return entity.ArtifactImpact{}, "", errs.ErrNotFound
 	}
@@ -1397,9 +1398,7 @@ func (repository *Repository) artifactImpactTx(ctx context.Context, tx pgx.Tx, c
 	}
 	activeRuns := make([]entity.ArtifactImpactRun, 0, 21)
 	if json.Unmarshal(activeRunsJSON, &activeRuns) != nil ||
-		len(activeRuns) > 21 || activeRuntimeCount < int64(len(activeRuns)) ||
-		activeRuntimeCount <= 20 && activeRuntimeCount != int64(len(activeRuns)) ||
-		activeRuntimeCount > 20 && len(activeRuns) != 21 {
+		visibleRunCount > activeRuntimeCount || int64(len(activeRuns)) != min(visibleRunCount, 21) {
 		return entity.ArtifactImpact{}, "", errs.ErrUnavailable
 	}
 	activeRunsTruncated := len(activeRuns) > 20
@@ -1440,7 +1439,7 @@ func (repository *Repository) artifactImpactTx(ctx context.Context, tx pgx.Tx, c
 	return entity.ArtifactImpact{
 		ArtifactRef: artifactRef, Action: action, Digest: hex.EncodeToString(digestValue[:]),
 		ArtifactVersion: version, BindingCount: bindingCount, AttachmentCount: attachmentCount,
-		ActiveRuntimeCount: activeRuntimeCount, ActiveRuns: activeRuns, ActiveRunsTruncated: activeRunsTruncated,
+		ActiveRuntimeCount: visibleRunCount, ActiveRuns: activeRuns, ActiveRunsTruncated: activeRunsTruncated,
 		Blockers: blockers, Permitted: len(blockers) == 0,
 	}, lifecycleState, nil
 }

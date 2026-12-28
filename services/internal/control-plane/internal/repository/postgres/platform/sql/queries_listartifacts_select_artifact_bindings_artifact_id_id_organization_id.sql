@@ -15,8 +15,10 @@ WITH candidates AS MATERIALIZED (
        JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
        WHERE l.artifact_id=ar.id),'/projects/'||@project_ref||'/files')=@project_folder)
   AND (@run_ref='' OR ar.run_id=(
-      SELECT run.id FROM control_plane.runs run
-      WHERE run.organization_id=@organization_id::uuid AND run.ref=@run_ref))
+      SELECT target.id FROM control_plane.catalog_access_targets target
+      WHERE target.organization_id=@organization_id::uuid AND target.kind='RUN' AND target.ref=@run_ref
+        AND control_plane.catalog_resource_visible(target.organization_id,@actor_id::uuid,'run.view','RUN',
+            target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp(),false)))
   AND (@query='' OR strpos(lower(ar.file_name),lower(@query)) > 0)
   AND ar.lifecycle_state=@lifecycle_state
   AND (@scan_state='' OR ar.scan_state=@scan_state)
@@ -52,27 +54,23 @@ WITH candidates AS MATERIALIZED (
 )
 SELECT ar.ref,COALESCE(p.ref,''),COALESCE(r.ref,''),COALESCE(s.ref,''),COALESCE(n.ref,''),ar.file_name,
        COALESCE((SELECT folder.folder_path FROM control_plane.vfs_result_files folder
-            JOIN control_plane.catalog_access_targets target ON target.organization_id=ar.organization_id
-               AND target.kind='RUN' AND target.id=ar.run_id
-            WHERE folder.artifact_id=ar.id AND control_plane.catalog_resource_visible(
-                ar.organization_id,@actor_id::uuid,'run.view','RUN',target.id,target.project_id,
-                target.owner_id,target.related_ids,transaction_timestamp(),false)),
+            WHERE folder.artifact_id=ar.id AND r.id IS NOT NULL),
        (SELECT f.path FROM control_plane.project_file_locations l
         JOIN control_plane.project_file_folders f ON f.id=l.folder_id AND f.project_id=ar.project_id
         WHERE l.artifact_id=ar.id),''),ar.media_type,ar.digest,ar.scan_state,ar.preview_state,
        ar.source,ar.current_revision_ref,
        ar.size_bytes,ar.revision,ar.version,ar.lifecycle_state,ar.created_at,ar.deleted_at,ar.purge_after,
        COALESCE((SELECT array_agg(b.target_ref ORDER BY b.created_at) FROM control_plane.artifact_bindings b WHERE b.artifact_id=ar.id AND b.target_kind='KNOWLEDGE'),'{}'),
-       (@role IN ('OWNER','ADMINISTRATOR') OR (ar.project_id IS NULL AND ar.created_by=@actor_id::uuid) OR EXISTS(
-         SELECT 1 FROM control_plane.memberships manage_membership
-         WHERE manage_membership.project_id=ar.project_id
-           AND manage_membership.subject_id=@actor_id::uuid
-           AND manage_membership.active
-           AND 'MANAGE_ARTIFACTS'=ANY(manage_membership.permissions)
-       ))
+       control_plane.private_file_origin_allowed(ar.organization_id,@actor_id::uuid,ar.id) AS original_access
 FROM page JOIN control_plane.artifacts ar ON ar.id=page.id
 LEFT JOIN control_plane.projects p ON p.id=ar.project_id
-LEFT JOIN control_plane.runs r ON r.id=ar.run_id
-LEFT JOIN control_plane.sessions s ON s.id=r.session_id
-LEFT JOIN control_plane.run_nodes n ON n.id=ar.node_id
+-- Доступ к файлу не даёт права на его запуск, сессию, узел и каталог.
+LEFT JOIN control_plane.runs r ON r.id=ar.run_id AND r.organization_id=ar.organization_id
+  AND EXISTS (
+      SELECT FROM control_plane.catalog_access_targets target
+      WHERE target.organization_id=ar.organization_id AND target.kind='RUN' AND target.id=r.id
+        AND control_plane.catalog_resource_visible(ar.organization_id,@actor_id::uuid,'run.view','RUN',
+            target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp(),false))
+LEFT JOIN control_plane.sessions s ON s.id=r.session_id AND s.organization_id=r.organization_id
+LEFT JOIN control_plane.run_nodes n ON n.id=ar.node_id AND n.run_id=r.id AND n.organization_id=r.organization_id
 ORDER BY ar.created_at DESC, ar.ref DESC

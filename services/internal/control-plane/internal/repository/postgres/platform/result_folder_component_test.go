@@ -140,10 +140,32 @@ func checkResultFolderVisibility(t *testing.T, ctx context.Context, repository *
 	download(reader, false)
 	artifactGrant := previewAuthorityGrant(t, ctx, service, owner, "folder-file-reader", resolved.ActorID, []string{"artifact.view", "artifact.download"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: first.Ref, ProjectRef: tree.ProjectRef})
 	check(reader, 0)
-	restricted, err := service.GetArtifact(ctx, reader, first.Ref)
-	if err != nil || restricted.FolderPath != "" {
-		t.Fatal("run folder disclosed without run permission", err)
+	// checkLinks tests visibility of the related run independently of the artifact grant.
+	// checkLinks проверяет видимость связанного запуска отдельно от права на файл.
+	checkLinks := func(visible bool) {
+		t.Helper()
+		expectedRun, expectedSession, expectedNode, expectedFolder := "", "", "", ""
+		var expectedCount int64
+		if visible {
+			expectedRun, expectedSession, expectedNode, expectedFolder = first.RunRef, first.SessionRef, first.NodeRef, first.FolderPath
+			expectedCount = 1
+		}
+		restricted, err := service.GetArtifact(ctx, reader, first.Ref)
+		if err != nil || restricted.FolderPath != expectedFolder || restricted.RunRef != expectedRun || restricted.SessionRef != expectedSession || restricted.NodeRef != expectedNode {
+			t.Errorf("artifact details do not match run visibility=%v: %v", visible, err)
+		}
+		filter := query.Filter{ProjectRef: tree.ProjectRef, Query: first.FileName}
+		files, count, _, err := service.ListArtifacts(ctx, reader, filter)
+		if err != nil || count != 1 || len(files) != 1 || files[0].Ref != first.Ref || files[0].RunRef != expectedRun || files[0].SessionRef != expectedSession || files[0].NodeRef != expectedNode || files[0].FolderPath != expectedFolder {
+			t.Errorf("artifact list does not match run visibility=%v: count=%d err=%v", visible, count, err)
+		}
+		filter.ResourceRef = first.RunRef
+		files, count, cursor, err := service.ListArtifacts(ctx, reader, filter)
+		if err != nil || count != expectedCount || int64(len(files)) != expectedCount || cursor != "" {
+			t.Errorf("run filter does not match run visibility=%v: count=%d err=%v", visible, count, err)
+		}
 	}
+	checkLinks(false)
 	current, tx, err := repository.beginScopedSnapshotRead(ctx, resolved)
 	if err != nil {
 		t.Fatal(err)
@@ -152,11 +174,12 @@ func checkResultFolderVisibility(t *testing.T, ctx context.Context, repository *
 	replay := &command.Result{Event: &entity.RunEvent{Delta: entity.RunEventDelta{Artifact: &replayed}}}
 	err = projectArtifactResults(ctx, tx, current, replay)
 	_ = tx.Rollback(ctx)
-	if err != nil || replay.Event.Delta.Artifact == nil || replay.Event.Delta.Artifact.FolderPath != "" {
-		t.Fatal("event replay disclosed result folder without run access", err)
+	if err != nil || replay.Event.Delta.Artifact == nil || replay.Event.Delta.Artifact.FolderPath != "" || replayed.RunRef != "" || replayed.SessionRef != "" || replayed.NodeRef != "" {
+		t.Error("event replay disclosed run details without run access", err)
 	}
 	runGrant := previewAuthorityGrant(t, ctx, service, owner, "folder-run-reader", resolved.ActorID, []string{"run.view"}, entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "RUN", ResourceRef: first.RunRef, ProjectRef: tree.ProjectRef})
 	check(reader, 1)
+	checkLinks(true)
 	download(reader, true)
 	events, _, _, err := service.ListRunEvents(ctx, owner, query.Filter{ResourceRef: first.RunRef, Limit: 500})
 	if err != nil {
@@ -179,6 +202,9 @@ func checkResultFolderVisibility(t *testing.T, ctx context.Context, repository *
 			t.Fatal(err)
 		}
 		check(reader, 0)
+		if grant == runGrant {
+			checkLinks(false)
+		}
 	}
 	download(reader, false)
 	for index, leaf := range leaves {

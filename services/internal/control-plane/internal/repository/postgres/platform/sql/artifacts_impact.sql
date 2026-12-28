@@ -65,8 +65,12 @@ WITH target_artifact AS (
     SELECT run.ref, run.title, run.state, COALESCE(project.ref, '') AS project_ref,
            run.created_at
     FROM usage_run_ids usage
-    JOIN control_plane.runs run ON run.id = usage.run_id
+    JOIN control_plane.runs run ON run.id = usage.run_id AND run.organization_id = @organization_id::uuid
+    JOIN control_plane.catalog_access_targets target ON target.organization_id = run.organization_id
+      AND target.kind = 'RUN' AND target.id = run.id
     LEFT JOIN control_plane.projects project ON project.id = run.project_id
+    WHERE control_plane.catalog_resource_visible(run.organization_id,@actor_id::uuid,'run.view','RUN',
+        target.id,target.project_id,target.owner_id,target.related_ids,transaction_timestamp(),false)
 )
 SELECT artifact.id::text,
        artifact.version,
@@ -76,6 +80,8 @@ SELECT artifact.id::text,
        (SELECT count(*) FROM control_plane.attachment_set_items item
         WHERE item.artifact_id = artifact.id
 ),
+       -- Для запрета очистки учитываем все использования, для выдачи только разрешённые.
+       (SELECT count(*) FROM usage_run_ids),
        (SELECT count(*) FROM active_runs),
        COALESCE((
            SELECT jsonb_agg(jsonb_build_object(

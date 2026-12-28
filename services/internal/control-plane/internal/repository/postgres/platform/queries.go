@@ -2290,6 +2290,9 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 			return nil, 0, "", errs.ErrInvalid
 		}
 	}
+	// Отдельный допуск к изменению проверяется в том же снимке для всей страницы.
+	// Участие в беседе само по себе даёт только чтение переданного файла.
+	originalAccess := make(map[string]bool)
 	return authorizedCatalogWithTotal(ctx, repository, scope, "ARTIFACT", filter,
 		func(ctx context.Context, tx pgx.Tx, cursorPosition string, limit int32) ([]entity.Artifact, error) {
 			cursorAt, cursorRef, err := decodeArtifactCursor(cursorPosition)
@@ -2320,10 +2323,12 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 			defer rows.Close()
 			var result []entity.Artifact
 			for rows.Next() {
-				item, scanErr := scanArtifact(rows)
+				var original bool
+				item, scanErr := scanArtifactMetadata(rows, &original)
 				if scanErr != nil {
 					return nil, scanErr
 				}
+				originalAccess[item.Ref] = original
 				result = append(result, item)
 			}
 			if rows.Err() != nil {
@@ -2333,7 +2338,9 @@ func (repository *Repository) listArtifactPage(ctx context.Context, principal va
 		}, func(item entity.Artifact) entity.AccessScope {
 			return entity.AccessScope{Kind: "RESOURCE_INSTANCE", ResourceKind: "ARTIFACT", ResourceRef: item.Ref, ProjectRef: item.ProjectRef}
 		}, func(tx pgx.Tx, item *entity.Artifact, allowed func(string) bool) error {
-			item.NextActions = permittedArtifactActions(item.ScanState, item.LifecycleState, allowed)
+			item.NextActions = permittedArtifactActions(item.ScanState, item.LifecycleState, func(permission string) bool {
+				return (roomFileRead(permission) || originalAccess[item.Ref]) && allowed(permission)
+			})
 			return projectArtifactBindingRefs(ctx, tx, scope, item)
 		}, func(ctx context.Context, tx pgx.Tx) (int64, error) {
 			if !includeTotal {
@@ -2406,15 +2413,25 @@ func decodeArtifactCursor(token string) (*time.Time, string, error) {
 // flag, затем вычисляет исходные действия. NoRows отображает в NotFound, прочие ошибки scan в
 // Unavailable; текущая доступность bindings остаётся отдельной проекцией вызывающего.
 func scanArtifact(row rowScanner) (entity.Artifact, error) {
-	var item entity.Artifact
 	var canManage bool
-	if err := row.Scan(&item.Ref, &item.ProjectRef, &item.RunRef, &item.SessionRef, &item.NodeRef, &item.FileName, &item.FolderPath, &item.MediaType, &item.Digest, &item.ScanState, &item.PreviewState, &item.Source, &item.CurrentRevisionRef, &item.SizeBytes, &item.Revision, &item.Version, &item.LifecycleState, &item.CreatedAt, &item.DeletedAt, &item.PurgeAfter, &item.Bindings, &canManage); err != nil {
+	item, err := scanArtifactMetadata(row, &canManage)
+	if err != nil {
+		return entity.Artifact{}, err
+	}
+	item.NextActions = artifactActions(item.ScanState, item.LifecycleState, canManage)
+	return item, nil
+}
+
+// scanArtifactMetadata reads a file and a query-specific access flag without granting any actions.
+// scanArtifactMetadata читает файл и признак доступа конкретного запроса без назначения действий.
+func scanArtifactMetadata(row rowScanner, accessFlag *bool) (entity.Artifact, error) {
+	var item entity.Artifact
+	if err := row.Scan(&item.Ref, &item.ProjectRef, &item.RunRef, &item.SessionRef, &item.NodeRef, &item.FileName, &item.FolderPath, &item.MediaType, &item.Digest, &item.ScanState, &item.PreviewState, &item.Source, &item.CurrentRevisionRef, &item.SizeBytes, &item.Revision, &item.Version, &item.LifecycleState, &item.CreatedAt, &item.DeletedAt, &item.PurgeAfter, &item.Bindings, accessFlag); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return entity.Artifact{}, errs.ErrNotFound
 		}
 		return entity.Artifact{}, errs.ErrUnavailable
 	}
-	item.NextActions = artifactActions(item.ScanState, item.LifecycleState, canManage)
 	return item, nil
 }
 

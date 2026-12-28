@@ -436,6 +436,17 @@ func (repository *Repository) ListAccessBindings(ctx context.Context, principal 
 	return readAccessRowsPage(ctx, tx, rows, boundedPage(filter.Page), scanAccessBinding, func(item entity.AccessBinding) string { return item.Ref })
 }
 
+// limitRoomFileDecision prevents role explanations and simulations from advertising
+// mutations when the subject only has a read-only room attachment.
+// limitRoomFileDecision исключает изменение файла из объяснения прав и симуляции роли,
+// когда субъект имеет доступ только к вложению беседы.
+func limitRoomFileDecision(original bool, subjectKind string, decision *entity.EffectiveAccessDecision) {
+	if !original && !roomFileRead(decision.PermissionKey) {
+		decision.Allowed = false
+		decision.Explanation = []entity.AccessExplanationStep{{Code: "PERMISSION_NOT_APPLICABLE", SourceKind: subjectKind}}
+	}
+}
+
 // QueryEffectiveAccess evaluates one active tenant subject against an owner-resolved visible
 // target in a repeatable-read snapshot. Inspecting another subject requires access.manage;
 // organization image permissions additionally require organization ownership/admin and management
@@ -474,6 +485,10 @@ func (repository *Repository) QueryEffectiveAccess(ctx context.Context, principa
 	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget); err != nil {
 		return entity.EffectiveAccess{}, err
 	}
+	original, err := originalFileAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget)
+	if err != nil {
+		return entity.EffectiveAccess{}, err
+	}
 	if evaluatedAt.IsZero() {
 		evaluatedAt = time.Now().UTC()
 	}
@@ -502,6 +517,7 @@ func (repository *Repository) QueryEffectiveAccess(ctx context.Context, principa
 				decision.Explanation = []entity.AccessExplanationStep{{Code: "ORGANIZATION_OWNER_REQUIRED"}}
 			}
 		}
+		limitRoomFileDecision(original, subject.Kind, &decision)
 		// Ответ сохраняет проверенный public scope; внутренний locator нужен только evaluator.
 		decision.Target = target
 		result.Decisions = append(result.Decisions, decision)
@@ -541,6 +557,10 @@ func (repository *Repository) SimulateAccess(ctx context.Context, principal valu
 	if err := requirePrivateChatAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget); err != nil {
 		return entity.AccessSimulation{}, err
 	}
+	original, err := originalFileAccess(ctx, tx, current.organizationID, subject.id, resolvedTarget)
+	if err != nil {
+		return entity.AccessSimulation{}, err
+	}
 	input.Role.Name = "simulation"
 	if err := access.ValidateRole(input.Role); err != nil || input.Binding.SubjectRef != subject.Ref || input.Binding.SubjectKind != subject.Kind {
 		return entity.AccessSimulation{}, errs.ErrInvalid
@@ -563,6 +583,8 @@ func (repository *Repository) SimulateAccess(ctx context.Context, principal valu
 		RoleVersion: roleVersion, Scope: input.Binding.Scope, Conditions: input.Binding.Conditions,
 	})
 	simulated := access.Evaluate(subject.AccessSubject, input.PermissionKey, resolvedTarget.scope, resolvedTarget.ownerSubjectRef, bindings, now)
+	limitRoomFileDecision(original, subject.Kind, &currentDecision)
+	limitRoomFileDecision(original, subject.Kind, &simulated)
 	currentDecision.Target, simulated.Target = input.Target, input.Target
 	if err := tx.Commit(ctx); err != nil {
 		return entity.AccessSimulation{}, errs.ErrConflict

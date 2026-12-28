@@ -45,3 +45,27 @@ func requirePrivateChatAccess(ctx context.Context, tx pgx.Tx, tenant, actor stri
 //
 //go:embed sql/private_file_origin.sql
 var queryPrivateFileOrigin string
+
+// originalFileAccess distinguishes an artifact's own audience from a room reader in the
+// current transaction. Targets other than concrete files have no additional file restriction.
+// originalFileAccess отличает исходную аудиторию файла от читателя беседы в текущей транзакции.
+// Дополнительное ограничение применяется только к конкретному файлу.
+func originalFileAccess(ctx context.Context, tx pgx.Tx, tenant, actor string, target resolvedAccessTarget) (bool, error) {
+	if target.scope.ResourceKind != "ARTIFACT" || target.scope.Kind != "RESOURCE_INSTANCE" {
+		return true, nil
+	}
+	if actor == "" || target.resourceID == "" {
+		return false, errs.ErrNotFound
+	}
+	var original bool
+	if err := tx.QueryRow(ctx, queryPrivateFileOrigin, tenant, actor, target.resourceID).Scan(&original); err != nil {
+		return false, errs.ErrUnavailable
+	}
+	return original, nil
+}
+
+// roomFileRead limits access gained through a room to metadata and content reads.
+// roomFileRead ограничивает полученный через беседу доступ чтением метаданных и содержимого.
+func roomFileRead(permission string) bool {
+	return permission == "artifact.view" || permission == "artifact.download"
+}
