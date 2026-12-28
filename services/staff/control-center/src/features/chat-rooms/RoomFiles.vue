@@ -29,6 +29,11 @@ function close() {
   selection++;
   active.value = "";
 }
+function accessDenied(error: unknown) {
+  return ["forbidden", "unauthorized", "not-found"].includes(
+    asProblem(error).kind,
+  );
+}
 function discard(item: Item) {
   if (item.preview === active.value) close();
   if (item.preview) URL.revokeObjectURL(item.preview);
@@ -79,12 +84,7 @@ watch(
           item.file = file;
         } catch (error) {
           if (cancelled()) return;
-          if (
-            !file ||
-            ["forbidden", "unauthorized", "not-found"].includes(
-              asProblem(error).kind,
-            )
-          ) {
+          if (!file || accessDenied(error)) {
             discard(item);
           } else {
             // При временном сбое просмотра остаётся отдельное скачивание с проверкой прав.
@@ -101,18 +101,22 @@ watch(
 // Каждое открытие проверяет ту же ревизию заново, в том числе при переходе стрелками.
 async function openImage(item: Item) {
   const file = item.file;
-  if (!file || !item.preview) return;
+  const preview = item.preview;
+  if (!file || !preview) return;
   const owner = signal;
   const attempt = ++selection;
   try {
     const image = await readArtifactPreview(file, owner);
     if (owner.aborted || attempt !== selection || item.file !== file) return;
-    URL.revokeObjectURL(item.preview);
+    URL.revokeObjectURL(preview);
     item.preview = URL.createObjectURL(image);
     active.value = item.preview;
-  } catch {
-    if (owner.aborted || attempt !== selection) return;
-    close();
+  } catch (error) {
+    // Отказ относится к конкретной миниатюре даже после перехода к соседней.
+    // Повторно разрешённое изображение уже имеет другой адрес.
+    if (owner.aborted || item.file !== file || item.preview !== preview) return;
+    if (attempt === selection) close();
+    else if (!accessDenied(error)) return;
     discard(item);
   }
 }
