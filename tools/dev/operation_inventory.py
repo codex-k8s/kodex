@@ -155,9 +155,9 @@ PROFILES.update({
         "test_portable_upgrade_delivery.py, test_bootstrap_upgrade.py, test_installation_parked_queue.py, test_portable_desktop.py"),
     "проверка выпуска в браузере": ("Проверить файлы официального релиза, Ed25519, тег, коммит, образы, хеши и совместимость со снимком установки",
         "organization.manage для всей организации, локальные файлы и независимо проверенный SHA коммита",
-        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить с релизом",
+        "/administration → Обновления → Проверить файлы релиза → Сверить снимок установки → Сравнить версии без выбора канала",
         "GET /api/v1/administration → releaseUpdate и WATCH_RELEASE_UPDATE. После передачи управления и перезагрузки вкладки отчёт приходит из GET /maintenance/api/v1/administration. ReleaseUpdatePanelBundle и ReleaseUpdatePanelComparison проверяют локальные файлы",
-        "Часть verify. Сверка installation-release.json, версии, профиля, трёх схем, каналов stable и rc либо точного тега. Сравнение образов двух подписанных выпусков. Актуальность снимка и проверку иного издателя подтверждает оператор",
+        "Веб. Официальный выпуск, проверка installation-release.json, версии, профиля и трёх схем без выбора канала, для stable и rc или точного тега prealpha. Сравнение образов двух подписанных выпусков. Смену доверенного издателя проводит оператор установки",
         "release-bundle.test.ts, e2e/release-update.synthetic.spec.ts, e2e/platform-views.synthetic.spec.ts, update-manifest.test.mjs"),
     "подпись выпуска": internal("Собрать и подписать комплект для публикации", "Издатель с ключом подписания",
         "Подготовка официального выпуска → check-update.mjs prepare", "update-manifest.test.mjs"),
@@ -383,9 +383,10 @@ PROFILES.update({
         "Мастер → Установка → Установка по компонентам → Вход через Keycloak, Панели и мониторинг, Административные панели",
         "install.sh management → infra/management-surfaces/bootstrap.sh", "Настольный. Выбор состава панелей, применение и readback, затем вход в браузере",
         "test_portable_components.py, install-contract-test.sh"),
-    "публичный вход": missing("Подготовить или заменить публичный вход и восстановить состояние после сбоя",
-        "Оператор узла и публичной маршрутизации", "infra/public-ingress → edge-plan, edge-release, edge-rebind, edge-boot-recovery",
-        "план привязки, подтверждение, проверка доступности и восстановление либо откат", "Проверка входа и предшествующего состояния на одноразовой цели"),
+    "публичный вход": ("Подготовить или заменить публичный вход и восстановить состояние после сбоя",
+        "Оператор узла и публичной маршрутизации", "Мастер → Вход и сеть → Публичный вход",
+        "portable_public_edge → infra/public-ingress → bootstrap.sh, edge-plan, edge-release, edge-rebind, edge-boot-recovery",
+        "Настольный. План привязки, подтверждение, проверка доступности и восстановление либо откат", "test_portable_public_edge.py"),
     "исполнитель входа": internal("Выполнить привязанный к узлу шаг настройки точки входа", "Системная служба узла",
         "Подготовка или восстановление публичного входа → edge-unit-worker", "Проверка привязки к узлу при восстановлении"),
     "GitHub и ARC": ("Настроить права автоматизации GitHub и исполнителей ARC", "Владелец репозитория и оператор целевого кластера",
@@ -404,9 +405,11 @@ PROFILES.update({
         "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
         "install.sh trust и registry → infra/bootstrap-registry и infra/service-infrastructure", "Настольный. Параметры из закрытого файла, подтверждение и штатная проверка обеих служб",
         "test_portable_components.py, install-contract-test.sh"),
-    "доступ SSH": missing("Подготовить целевой узел SSH Compose, применить или откатить конфигурацию",
-        "Оператор конкретного узла с его разрешённым профилем", "tools/ssh-compose/target.py → bootstrap.py",
-        "выбор узла, просмотр плана и сетевой политики, подтверждение, проверка и возврат", "Проверка отказа при подмене цели"),
+    "доступ SSH": ("Подготовить целевой узел SSH Compose, применить или откатить конфигурацию",
+        "Оператор конкретного узла с его разрешённым профилем", "Мастер → Вход и сеть → Узел SSH Compose",
+        "portable_ssh → tools/ssh-compose/target.py → bootstrap.py",
+        "Настольный. Сохранение сетевого правила и плана, подтверждение установки или отзыва на узле с проверкой ключей и сохранением данных",
+        "test_portable_ssh.py, test_target.py"),
     "ключ SSH": ("Создать пару ключей подписи владельца SSH Compose", "Локальный владелец личного каталога",
         "Мастер → Вход и сеть → Ключи установки → Создать пару SSH Compose, Проверить пару",
         "ssh-compose-owner-keygen", "Настольный. Новые файлы в личном каталоге. Установку на узел выполняют отдельно",
@@ -527,15 +530,19 @@ PROFILES.update({
     "проверка выпуска": internal("Проверить источники и фиксацию версии, допуск запуска и ограничения профиля до публикации",
         "CI или оператор с чтением данных запуска и файлов выпуска", "Подготовка и проверка выпуска → оснастка проверки схем, входных артефактов и метаданных",
         "Отказ при подмене ревизии или дайджеста"),
-    "пауза допуска": release("Приостановить или вернуть обработку допуска образов и проверить доказательства",
-        "image-admission-hold-delivery, image-admission-proof-hold и image-admission-quiesce",
-        "выбор области, подтверждение паузы, сверка остановки обработчиков и возврат", "image-admission-quiesce.test.mjs, image-admission-proof-hold.test.mjs"),
+    "пауза допуска": ("Приостановить или вернуть обработку допуска образов и проверить доказательства",
+        "Оператор выпуска с правами на узле k3s", "Мастер → Выпуск → Исполнители и допуск образов → Пауза допуска образов",
+        "portable_runner_delivery → image-admission-hold-delivery, image-admission-proof-hold и image-admission-quiesce",
+        "Настольный. План паузы и квитанция, проверка остановки обработчиков, продолжение с места прерывания, восстановление и возврат",
+        "test_portable_runner_delivery.py, image-admission-quiesce.test.mjs, image-admission-proof-hold.test.mjs"),
     "пауза почты": maintenance_step("Приостановить, заменить или возобновить обработчик почты",
         "control-plane-mailbox-maintenance и mailbox-worker-pause",
         "Обслуживание почты в Control Plane или Приостановить получение почты", "control-plane-mailbox-maintenance.test.mjs"),
-    "переход исполнителей": release("Перевести исполнителей на новую политику, образ, назначение роли или полномочия",
-        "default-runner-transition, runner-policy-transition, runtime-role-policy-binding и worker-grant-transition",
-        "выбор набора служб, план с версиями и подтверждение поэтапной смены с проверкой старых исполнителей", "runner-policy-transition.test.mjs, worker-grant-transition.test.mjs"),
+    "переход исполнителей": ("Перевести исполнителей на новую политику, образ, назначение роли или полномочия",
+        "Оператор выпуска со своим подключением к кластеру", "Мастер → Выпуск → Исполнители и допуск образов → Политика исполнителей",
+        "portable_runner_delivery → default-runner-transition, runner-policy-transition, runtime-role-policy-binding и worker-grant-transition",
+        "Настольный. Выбор набора служб, план с версиями и подтверждение поэтапной смены с проверкой старых исполнителей",
+        "test_portable_runner_delivery.py, runner-policy-transition.test.mjs, worker-grant-transition.test.mjs"),
     "состояние служб": ("Сверить состав служб, процесс Pod, передачу лидерства, продолжение исполнения или доступность MCP",
         "Оператор целевой установки, с доступом к её БД для закрытых показателей. Для процесса Pod требуется узел staging",
         "Мастер → Выпуск → Контроллер и очередь → Проверить или Сверить результат",
@@ -575,9 +582,10 @@ PROFILES.update({
     "сканер": release_step("Обновить службу проверки артефактов", "artifact-scanner-release.mjs",
         "Сканер артефактов",
         "artifact-scanner-release.test.mjs"),
-    "доступ API": release("Сверить сетевые ограничения доступа к Kubernetes API и обновить адреса",
-        "kubernetes-api-egress.sh и reconcile-local-api-egress.mjs",
-        "проверка адресов цели, подтверждение и сверка политик и расписания проверки", "Проверка итоговых NetworkPolicy на изолированной установке"),
+    "доступ API": ("Сверить сетевые ограничения доступа к Kubernetes API и обновить адреса",
+        "Оператор кластера с допуском владельца или оператор локального стенда", "Мастер → Вход и сеть → Доступ к API",
+        "portable_api_access → kubernetes-api-egress.sh и reconcile-local-api-egress.mjs",
+        "Настольный. Проверка адресов цели, подтверждение и сверка политик и расписания проверки", "test_portable_api_access.py"),
     "служебный запуск": internal("Подготовить конфигурацию и проверить готовность внутри образа",
         "Идентичность соответствующего контейнера", "Манифест Kubernetes или точка входа образа → сценарий запуска контейнера", "Сверка манифеста и готовности компонента"),
     "диагностика стенда": internal("Подготовить диагностические данные для проверки локального стенда",
@@ -679,6 +687,21 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_ssh.py": {
+        "доступ SSH": ("policy", "plan", "install", "revoke", "review", "apply", "readback"),
+    },
+    "tools/install/portable_api_access.py": {
+        "доступ API": ("policy", "reconcile", "timer", "review", "apply", "readback"),
+    },
+    "tools/install/portable_public_edge.py": {
+        "публичный вход": ("bootstrap", "plan", "apply", "recover", "rollback", "peer-plan", "rebind", "boot-plan",
+                            "boot", "reconcile", "review", "readback"),
+    },
+    "tools/install/portable_runner_delivery.py": {
+        "переход исполнителей": ("policy", "default", "binding", "worker", "prepare", "inspect", "plan", "apply", "recovery-plan", "recovery-apply", "review"),
+        "пауза допуска": ("proof", "pause", "delivery", "observe", "resume", "receipt", "recover", "recover-resume",
+                           "open-plan", "open", "open-resume", "rollback", "rollback-observe", "rollback-resume"),
+    },
     "tools/install/portable_change_delivery.py": {
         "зависимости клиента": ("frontend", "rollback-plan", "observe", "review", "receipt"),
         "публикация образов": ("registry", "components", "retained-plan", "prepare", "readback", "qualify"),
@@ -1467,7 +1490,8 @@ def javascript_modes(source):
 
 DESKTOP_ACTIONS = {
     "tools/install/portable_change_delivery.py", "tools/install/portable_upgrade_delivery.py",
-    "tools/install/portable_local_transition.py",
+    "tools/install/portable_local_transition.py", "tools/install/portable_ssh.py", "tools/install/portable_api_access.py",
+    "tools/install/portable_public_edge.py", "tools/install/portable_runner_delivery.py",
     "tools/install/maintenance_backup_service.py", "tools/install/portable_authority.py",
     "tools/install/portable_authority_restore.py", "tools/install/portable_availability.py",
     "tools/install/portable_backup.py", "tools/install/portable_backup_catalog.py",
@@ -1573,7 +1597,7 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
-        if path.endswith(("/portable_trust_delivery.py", "/portable_change_delivery.py", "/portable_upgrade_delivery.py")):
+        if path.endswith(("/portable_runner_delivery.py", "/portable_trust_delivery.py", "/portable_change_delivery.py", "/portable_upgrade_delivery.py")):
             names.add("STEPS")
             if not path.endswith("/portable_upgrade_delivery.py"):
                 names.add("TOOLS")
@@ -1587,7 +1611,8 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_local_transition.py", "/portable_cleanup.py", "/portable_local_cache.py", "/portable_node_cache.py",
+        if path.endswith(("/portable_ssh.py", "/portable_api_access.py", "/portable_public_edge.py",
+                          "/portable_local_transition.py", "/portable_cleanup.py", "/portable_local_cache.py", "/portable_node_cache.py",
                           "/portable_local_secret.py", "/portable_database.py", "/portable_runtime.py", "/portable_authority_restore.py", "/portable_sessions.py", "/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
         if path.endswith("/portable_capacity.py"):
@@ -1671,7 +1696,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.22.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.23.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

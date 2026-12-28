@@ -378,6 +378,14 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertEqual(self.entries[desk, "api-cancel"], self.entries["tools/release/component-api-maintenance.mjs", "cancel"])
         self.assertEqual(self.entries[desk, "cancel-stop"], self.entries["tools/release/backup-controller-maintenance-cli.mjs", "cancel-stop"])
 
+    def test_network_and_runner_panels_use_exact_operation_profiles(self):
+        for panel, step, tool in (("ssh", "install", "tools/ssh-compose/bootstrap.py"),
+                                  ("api_access", "policy", "tools/deploy/kubernetes-api-egress.sh"),
+                                  ("public_edge", "rollback", "infra/public-ingress/edge-release.mjs"),
+                                  ("runner_delivery", "policy", "tools/release/runner-policy-transition.mjs"),
+                                  ("runner_delivery", "pause", "tools/release/image-admission-quiesce.mjs")):
+            self.assertEqual(self.entries[f"tools/install/portable_{panel}.py", step], self.paths[tool])
+
     def test_change_delivery_and_upgrade_are_executable_subprofiles(self):
         desk = "tools/install/portable_change_delivery.py"
         for key, name in (("frontend", "frontend-dependency-transition"), ("registry", "stable-image-publication"),

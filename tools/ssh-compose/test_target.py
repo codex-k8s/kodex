@@ -106,5 +106,51 @@ class PublicTargetTest(unittest.TestCase):
             command.assert_not_called()
 
 
+class RevocationTest(unittest.TestCase):
+    def test_only_exact_authorized_key_and_confirmed_closure_are_accepted(self):
+        """Отзыв из мастера запрещён при постороннем ключе, подмене файла или владельца."""
+        import os
+        from bootstrap import authorized_line, verify_authorized
+
+        with tempfile.TemporaryDirectory() as home:
+            plan = dict(home=home, helperPath="/fixture", configurationPath="/fixture.json", authorizedKey="synthetic")
+            folder = Path(home) / ".ssh"
+            folder.mkdir(mode=0o700)
+            path = folder / "authorized_keys"
+            path.write_bytes(authorized_line(plan))
+            path.chmod(0o600)
+            verify_authorized(plan, os.getuid())
+            with self.assertRaises(ValueError):
+                verify_authorized(plan, os.getuid() + 1)
+            with self.assertRaises(ValueError):
+                verify_authorized(plan, os.getuid(), closed=True)
+            path.write_bytes(authorized_line(plan) + b"other\n")
+            with self.assertRaises(ValueError):
+                verify_authorized(plan, os.getuid())
+            path.write_bytes(b"")
+            verify_authorized(plan, os.getuid(), closed=True)
+            path.rename(folder / "other")
+            path.symlink_to(folder / "other")
+            with self.assertRaises(ValueError):
+                verify_authorized(plan, os.getuid(), closed=True)
+
+    def test_uid_change_blocks_revocation_before_writes(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import bootstrap
+
+        plan = {"digest": "spec", "home": "/home/fixture", "target": {"ref": "target", "user": "fixture"}}
+        with patch.object(bootstrap, "paths", return_value=("marker", "unit")), \
+                patch.object(bootstrap, "read_public", return_value=b'{"planDigest":"spec","targetRef":"target","uid":5432}'), \
+                patch.object(bootstrap.pwd, "getpwnam", return_value=SimpleNamespace(pw_dir=plan["home"], pw_uid=5432)), \
+                patch.object(bootstrap, "review_rollback", return_value={"uid": 7777}), \
+                patch.object(bootstrap, "atomic_file") as write, patch.object(bootstrap, "command") as run:
+            for uid in (5432, 5433):
+                with self.assertRaises(ValueError):
+                    bootstrap.rollback(plan, uid)
+            write.assert_not_called()
+            run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -410,7 +410,29 @@ def main():
 
     local_secret = ttk.Button(network_tools, text="Секреты локального стенда…", command=open_local_secret)
 
-    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity, local_secret)):
+    def open_ssh():
+        if not busy:
+            import portable_ssh
+            portable_ssh.ComposePanel(root)
+
+    ssh = ttk.Button(network_tools, text="Узел SSH Compose…", command=open_ssh)
+
+    def open_api_access():
+        if not busy:
+            import portable_api_access
+            portable_api_access.ApiAccessPanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    api_access = ttk.Button(network_tools, text="Доступ к API…", command=open_api_access)
+
+    def open_public_edge():
+        if not busy:
+            import portable_public_edge
+            portable_public_edge.PublicEdgePanel(root, values["context"].get(), values["kubeconfig"].get())
+
+    public_edge = ttk.Button(network_tools, text="Публичный вход…", command=open_public_edge)
+
+    for index, control in enumerate((profile_editor, kubernetes, tunnel, keys, diagnostics, sandbox, capacity, local_secret,
+                                     ssh, api_access, public_edge)):
         row, column = divmod(index, 3)
         network_tools.columnconfigure(column, weight=1)
         control.grid(row=row, column=column, sticky="ew", padx=3, pady=3)
@@ -697,12 +719,18 @@ def main():
             import portable_change_delivery
             portable_change_delivery.ChangeDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
 
+    def open_runner_delivery():
+        if not busy:
+            import portable_runner_delivery
+            portable_runner_delivery.RunnerDeliveryPanel(root, values["context"].get(), values["kubeconfig"].get())
+
     release_tools = ttk.Frame(release)
     release_tools.grid(row=14, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
     for index, (name, callback) in enumerate((("Сеансы и вход…", open_sessions),
                                              ("Контроллер и очередь…", open_runtime),
                                              ("Базы данных и права копии…", open_database),
-                                             ("Интерфейс, Telegram и образы…", open_change_delivery))):
+                                             ("Интерфейс, Telegram и образы…", open_change_delivery),
+                                             ("Исполнители и допуск образов…", open_runner_delivery))):
         row, column = divmod(index, 2)
         release_tools.columnconfigure(column, weight=1)
         button = ttk.Button(release_tools, text=name, command=callback)
