@@ -10,7 +10,7 @@ from test_provider_catalog_rollout import (CLUSTER, SOURCE, MAINTENANCE, FakeFen
                                            setup_publication)
 
 
-class ManualRoute(DesktopFixture):
+class RouteFixture(DesktopFixture):
     @contextmanager
     def target(self, fields):
         yield {"kubeconfig": "sealed", "context": "synthetic"}, ({}, CLUSTER["clusterUID"], SOURCE)
@@ -40,6 +40,8 @@ class ManualRoute(DesktopFixture):
             mock.start()
             self.addCleanup(mock.stop)
 
+
+class ManualRoute(RouteFixture):
     def run_step(self, step):
         fields = dict(self.fields, step=panel.STEPS[step])
         return panel.execute("apply", fields, panel.execute("review", fields))
