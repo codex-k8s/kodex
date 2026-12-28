@@ -119,7 +119,6 @@ func previewQueryIdentity(sql string) string {
 		"queries_getartifact_select_artifact_bindings_artifact_id_id_organization_id",
 		"artifact_effective_actions", "artifact_revision_get",
 		"artifacts_downloadartifact_insert_download_grant",
-		"artifacts_downloadartifact_consume_download_grant",
 		"artifacts_downloadartifact_select_artifact_content",
 		"artifacts_downloadartifact_insert_audit_event",
 	} {
@@ -333,6 +332,9 @@ func TestArtifactPreviewParallelComponent(t *testing.T) {
 		if err := pool.QueryRow(ctx, queryPreviewEffectCounts, refs).Scan(&grants, &audits); err != nil {
 			t.Fatal("read disposable preview effect counts")
 		}
+		if grants < 0 {
+			t.Fatal("preview issued an unconsumed, unpinned or mistimed grant")
+		}
 		return grants, audits
 	}
 	beforeGrants, beforeAudits := counts()
@@ -374,6 +376,9 @@ func TestArtifactPreviewParallelComponent(t *testing.T) {
 			for _, event := range trace.events {
 				if event.state != "NONE" {
 					t.Logf("preview_trace identity=%s sqlstate=%s", event.identity, event.state)
+					if event.state == "40001" {
+						t.Error("independent preview grants must not create serialization conflicts")
+					}
 				}
 			}
 			trace.mu.Unlock()

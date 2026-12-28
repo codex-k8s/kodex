@@ -1070,7 +1070,8 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		tx.observeFailure(err)
 		return platformrepo.ArtifactDownload{}, errs.ErrUnavailable
 	}
-	var grantID, storedGrantRef string
+	var storedGrantRef string
+	var consumedAt time.Time
 	tx.stage = artifactread.StageGrantCreate
 	err = tx.QueryRow(ctx, queryArtifactsDownloadartifactInsertDownloadGrant, pgx.StrictNamedArgs{
 		"grant_ref":        grantRef,
@@ -1081,22 +1082,7 @@ func (repository *Repository) downloadArtifactRevisionOnce(ctx context.Context, 
 		"artifact_version": artifactVersion,
 		"subject_id":       scope.actorID,
 		"purpose":          purpose,
-	}).Scan(&grantID, &storedGrantRef)
-	if err != nil {
-		return platformrepo.ArtifactDownload{}, errs.ErrUnavailable
-	}
-	var consumedAt time.Time
-	tx.stage = artifactread.StageGrantConsume
-	err = tx.QueryRow(ctx, queryArtifactsDownloadartifactConsumeDownloadGrant, pgx.StrictNamedArgs{
-		"grant_id":         grantID,
-		"organization_id":  scope.organizationID,
-		"project_id":       projectID,
-		"artifact_id":      artifactID,
-		"revision_id":      revisionID,
-		"artifact_version": artifactVersion,
-		"subject_id":       scope.actorID,
-		"purpose":          purpose,
-	}).Scan(&consumedAt)
+	}).Scan(&storedGrantRef, &consumedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return platformrepo.ArtifactDownload{}, errs.ErrConflict
 	}

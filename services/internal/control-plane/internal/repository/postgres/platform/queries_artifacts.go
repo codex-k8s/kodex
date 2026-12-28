@@ -33,14 +33,12 @@ var (
 	// ревизии. Блокирует голову только при первом допуске. Сканирование проверяет вызывающий.
 	//go:embed sql/artifacts_downloadartifact_select_artifact_for_grant.sql
 	queryArtifactsDownloadartifactSelectArtifactForGrant string
-	// queryArtifactsDownloadartifactInsertDownloadGrant creates a one-minute download grant pinned to exact artifact revision, version, subject, purpose and project scope.
-	// queryArtifactsDownloadartifactInsertDownloadGrant создаёт минутный допуск на скачивание, закреплённый за точными ревизией и версией артефакта, субъектом, целью и областью проекта.
+	// queryArtifactsDownloadartifactInsertDownloadGrant issues and consumes one grant for the exact
+	// authorized revision in one statement. It returns no row if the revision is ineligible.
+	// queryArtifactsDownloadartifactInsertDownloadGrant выдаёт и погашает одно разрешение на точную
+	// ревизию одной командой. При отсутствии допуска запрос не возвращает строку.
 	//go:embed sql/artifacts_downloadartifact_insert_download_grant.sql
 	queryArtifactsDownloadartifactInsertDownloadGrant string
-	// queryArtifactsDownloadartifactConsumeDownloadGrant consumes an unexpired exact download grant once only if its revision remains CLEAN and ACTIVE and the subject still has view and download permission.
-	// queryArtifactsDownloadartifactConsumeDownloadGrant одноразово погашает неистёкший точный допуск на скачивание лишь пока ревизия CLEAN и ACTIVE и у субъекта сохраняются права view и download.
-	//go:embed sql/artifacts_downloadartifact_consume_download_grant.sql
-	queryArtifactsDownloadartifactConsumeDownloadGrant string
 	// queryArtifactsDownloadartifactSelectArtifactContent reads object locator and digest for an exact CLEAN ACTIVE artifact revision; caller must already have consumed the authorized download grant.
 	// queryArtifactsDownloadartifactSelectArtifactContent читает адрес объекта и дайджест точной CLEAN ACTIVE ревизии артефакта; вызывающий код должен прежде погасить разрешённый допуск на скачивание.
 	//go:embed sql/artifacts_downloadartifact_select_artifact_content.sql
