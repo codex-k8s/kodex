@@ -2,14 +2,19 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/codex-k8s/kodex/libs/go/runtimecontract"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/errs"
 	platformrepo "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/repository/platform"
+	platformservice "github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/service/platform"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/command"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/entity"
 	"github.com/codex-k8s/kodex/services/internal/control-plane/internal/domain/types/query"
@@ -145,6 +150,54 @@ func TestPrivateFilesComponent(t *testing.T) {
 	if _, err := service.UploadArtifact(ctx, owner, value.Mutation{IdempotencyKey: "foreign-workspace"}, platformrepo.ArtifactUpload{ProjectRef: project, RunRef: private.Ref, FileName: "other.txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")}); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("foreign workspace upload: %v", err)
 	}
+	worker := resolvedTestPrincipal(t, ctx, repository, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.claim",
+	}, "runtime-controller")
+	lease := claimComponentExecution(t, ctx, service, worker, private.Ref, "private-archive")
+	completeClaimedExecution(t, ctx, service, worker, lease, "private-archive", true)
+	archivePrivateFileSession(t, ctx, repository, service, private.SessionRef)
+	archived, err := service.GetRun(ctx, alice, private.Ref)
+	if err != nil || archived.State != "SUCCEEDED" || archived.SessionReadiness == nil || archived.SessionReadiness.StorageState != "ARCHIVED" {
+		t.Fatalf("private session did not reach archive storage: %v", err)
+	}
+	output := checkHistoricalFile(t, ctx, service, alice, []value.Principal{bob, admin, owner}, archived, "customer-response.txt", "results")
+	checkHistoricalFile(t, ctx, service, alice, []value.Principal{owner}, archived, workspace.FileName, "")
+
+	// Оставляем черновик второго участника рядом с общим файлом до получения каталога инструментов.
+	pending := execute(command.CreateAttachmentSetDraft, bob, "pending", nil, command.AttachmentSetDraftInput{ProjectRef: project, Purpose: "RUN_INPUT", ArtifactRefs: []string{files[1].Ref}}).AttachmentSet
+	if _, _, err := service.GetAttachmentSet(ctx, owner, pending.Ref, query.Page{}); !errors.Is(err, errs.ErrNotFound) {
+		t.Fatalf("foreign unsubmitted draft exposed: %v", err)
+	}
+	for _, state := range []string{"CANCELLED", "FAILED"} {
+		input := upload(owner, state, "historical-"+strings.ToLower(state), "", "")
+		attachments := finalizedAttachmentSetRef(t, ctx, service, owner, project, "RUN_INPUT", "historical-"+state, input.Ref)
+		run := execute(command.LaunchRun, owner, "launch-"+state, nil, command.LaunchRunInput{ProjectRef: project, Target: private.Target, Task: "Personal history", AttachmentSetRef: attachments}).Run
+		attached := upload(owner, "work-"+state, "work-"+strings.ToLower(state), "", run.Ref)
+		if state == "CANCELLED" {
+			execute(command.CancelRun, owner, "cancel", &run.Version, command.RunCommandInput{RunRef: run.Ref})
+		} else {
+			claim := claimComponentExecution(t, ctx, service, worker, run.Ref, "private-error")
+			checkPrivateFileTools(t, ctx, repository, service, claim, input, files[1], output, workspace)
+			execute(command.CompleteExecution, worker, "failure", nil, command.CompleteExecutionInput{
+				LeaseRef: stringMap(claim, "leaseRef"), Fence: stringMap(claim, "fence"), Generation: runtimeRevisionMapInt64(claim, "generation"),
+				Success: false, SafeErrorCode: "PROVIDER_RESPONSE_INVALID", ResultSummary: "Synthetic failure", Usage: turnUsageFixture(),
+			})
+		}
+		historical, err := service.GetRun(ctx, owner, run.Ref)
+		if err != nil || historical.State != state {
+			t.Fatalf("private run did not reach %s: %v", state, err)
+		}
+		checkHistoricalFile(t, ctx, service, owner, []value.Principal{bob, admin}, historical, input.FileName, "inputs")
+		checkHistoricalFile(t, ctx, service, owner, []value.Principal{alice, admin}, historical, attached.FileName, "")
+		audit := query.Filter{ProjectRef: project, Query: input.FileName, Page: query.Page{Size: 1}}
+		if events, _, err := service.ListAuditEvents(ctx, owner, audit); err != nil || len(events) != 1 || events[0].ResourceRef != input.Ref {
+			t.Fatalf("%s audit missing for author: %v", state, err)
+		}
+		if events, next, err := service.ListAuditEvents(ctx, admin, audit); err != nil || len(events) != 0 || next != "" {
+			t.Fatalf("%s private audit leaked through filename: %v", state, err)
+		}
+	}
+
 	draft := entity.WorkflowVersion{Name: "Shared files", CoordinatorAgentRef: agent.Ref, Concurrency: 1, TimeoutSeconds: 3600, ResultSchema: map[string]any{}, Steps: []entity.WorkflowStep{{Key: "review", Position: 1, Name: "Review", AgentRef: agent.Ref, Instructions: "Review files.", ExpectedResult: "Summary", TimeoutSeconds: 600}}}
 	workflow := execute(command.CreateWorkflow, owner, "workflow", nil, command.WorkflowInput{ProjectRef: project, Name: draft.Name, CoordinatorAgentRef: agent.Ref, Draft: &draft}).Workflow
 	workflow = execute(command.ValidateWorkflow, owner, "validate", &workflow.Version, command.WorkflowInput{Ref: workflow.Ref}).Workflow
@@ -218,4 +271,118 @@ func TestPrivateFilesComponent(t *testing.T) {
 		execute(command.RevokeAccessBinding, owner, "room-revoke-download", &grant.Version, command.AccessBindingInput{BindingRef: grant.Ref})
 		check(false)
 	})
+}
+
+// archivePrivateFileSession advances only the idle clock, then uses the real snapshot and PVC
+// deletion commands with synthetic storage receipts. No cluster or object service is contacted.
+// archivePrivateFileSession меняет только время простоя, затем выполняет команды снимка и удаления
+// PVC с тестовыми квитанциями хранилища. Обращений к кластеру и внешнему хранилищу нет.
+func archivePrivateFileSession(t *testing.T, ctx context.Context, r *Repository, service *platformservice.Service, session string) {
+	t.Helper()
+	tag, err := r.pool.Exec(ctx, "UPDATE control_plane.session_storage SET idle_since=clock_timestamp()-interval '1 hour' WHERE session_id=(SELECT id FROM control_plane.sessions WHERE ref=$1)", session)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("make private session idle: %v", err)
+	}
+	claims := sessionArchivePrincipal(t, ctx, r, "platform.session-archive.tasks.claim")
+	execute := newComponentCommandExecutor(t, ctx, service, "private-session-")
+	snapshot := claimSingleSessionArchiveTask(t, ctx, service, claims, "SNAPSHOT")
+	payload := claimedSessionArchivePayload(snapshot)
+	payload.FormatVersion = 3
+	payload.ObjectKey = stringMap(snapshot, "objectKey")
+	payload.ObjectVersion = "synthetic-version"
+	payload.ObjectETag = "synthetic-etag"
+	payload.ObjectDigest = "sha256:" + strings.Repeat("b", 64)
+	payload.SourceSizeBytes = snapshot["sourceSizeBytes"].(int64)
+	payload.ObjectSizeBytes = payload.SourceSizeBytes + 1024
+	execute(command.CompleteSessionSnapshot, sessionArchivePrincipal(t, ctx, r, "platform.session-archive.snapshot.complete"), "snapshot", nil, payload)
+	deletion := claimSingleSessionArchiveTask(t, ctx, service, claims, "DELETE_PVC")
+	payload = claimedSessionArchivePayload(deletion)
+	payload.PVCName = stringMap(deletion, "pvcName")
+	execute(command.CompleteSessionPVCDeletion, sessionArchivePrincipal(t, ctx, r, "platform.session-archive.pvc-delete.complete"), "delete", nil, payload)
+}
+
+// checkHistoricalFile compares the author's original bytes and workspace with other readers'
+// catalog, VFS and direct downloads. Loose workspace uploads have no VFS attachment binding.
+// checkHistoricalFile сверяет оригинал и папку автора с каталогом, VFS и скачиванием другими
+// читателями. Отдельная загрузка в запуск без привязки вложения не образует в VFS входной файл.
+func checkHistoricalFile(t *testing.T, ctx context.Context, service *platformservice.Service, author value.Principal, others []value.Principal, run entity.Run, name, directory string) entity.Artifact {
+	t.Helper()
+	filter := query.Filter{ProjectRef: run.ProjectRef, Query: name, Page: query.Page{Size: 1}}
+	files, count, next, err := service.ListArtifacts(ctx, author, filter)
+	if err != nil || count != 1 || len(files) != 1 || files[0].FileName != name || next != "" {
+		t.Fatalf("%s missing historical %s file: count=%d err=%v", run.State, directory, count, err)
+	}
+	file := files[0]
+	if directory != "inputs" && file.RunRef != run.Ref {
+		t.Fatalf("%s file missing original run", run.State)
+	}
+	body, err := service.DownloadArtifactRevision(ctx, author, file.Ref, file.CurrentRevisionRef, "DOWNLOAD")
+	if err != nil {
+		t.Fatalf("author download %s: %v", run.State, err)
+	}
+	digest := sha256.New()
+	size, readErr := io.Copy(digest, body.Reader)
+	if body.Reader.Close() != nil || readErr != nil || size == 0 || size != file.SizeBytes || body.Artifact.Digest != file.Digest || fmt.Sprintf("sha256:%x", digest.Sum(nil)) != file.Digest {
+		t.Fatalf("%s original content changed", run.State)
+	}
+	tree := query.Filter{ProjectRef: run.ProjectRef, ResourceRef: "/projects/" + run.ProjectRef + "/runs/" + run.Ref + "/workspace/" + directory}
+	if directory != "" {
+		nodes, _, _, err := service.ListVFSNodes(ctx, author, tree)
+		if err != nil || !slices.ContainsFunc(nodes, func(n entity.VFSNode) bool { return n.EntityRef == file.Ref }) {
+			t.Fatalf("%s missing %s file in author's workspace: %v", run.State, directory, err)
+		}
+	}
+	for i, reader := range others {
+		if page, total, cursor, err := service.ListArtifacts(ctx, reader, filter); err != nil || len(page) != 0 || total != 0 || cursor != "" {
+			t.Fatalf("%s reader=%d catalog total=%d err=%v", run.State, i, total, err)
+		}
+		if page, total, cursor, err := service.Search(ctx, reader, filter); err != nil || len(page) != 0 || total != 0 || cursor != "" {
+			t.Fatalf("%s reader=%d global search total=%d err=%v", run.State, i, total, err)
+		}
+		if page, total, cursor, err := service.SearchVFS(ctx, reader, filter); err != nil || len(page) != 0 || total != 0 || cursor != "" {
+			t.Fatalf("%s reader=%d VFS search total=%d err=%v", run.State, i, total, err)
+		}
+		if directory != "" {
+			if nodes, total, cursor, err := service.ListVFSNodes(ctx, reader, tree); err != nil || len(nodes) != 0 || total != 0 || cursor != "" {
+				t.Fatalf("%s reader=%d VFS tree total=%d err=%v", run.State, i, total, err)
+			}
+		}
+		if _, err := service.DownloadArtifactRevision(ctx, reader, file.Ref, file.CurrentRevisionRef, "DOWNLOAD"); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("%s reader=%d historical download: %v", run.State, i, err)
+		}
+	}
+	return file
+}
+
+// checkPrivateFileTools checks a synthetic active lease for an owner with a valid input. A foreign
+// draft or historical output must not enter either the catalog or a direct stream by reference.
+// checkPrivateFileTools проверяет действующую аренду владельца с доступным входным файлом.
+// Чужой черновик и старый результат закрыты и в каталоге, и при чтении потока по ссылке.
+func checkPrivateFileTools(t *testing.T, ctx context.Context, r *Repository, service *platformservice.Service, claim map[string]any, input entity.Artifact, hidden ...entity.Artifact) {
+	t.Helper()
+	searcher := runtimeFilesTestPrincipal(t, ctx, r, "search")
+	reader := resolvedTestPrincipal(t, ctx, r, platformrepo.ProofPrincipalInput{
+		ExternalActorID: "kodex-system-subject", ExternalTenantID: "kodex-installation", CallerWorkload: "runtime-controller", Operation: "platform.runtime.execution.artifact.stream",
+	}, "runtime-controller")
+	execution := runtimeFilesTestContext(t, claim, runtimecontract.FilePurposeWorkspaceInput)
+	page, err := service.SearchExecutionFiles(ctx, searcher, execution, "", query.Page{Size: 1})
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ArtifactRef != input.Ref || page.Next != "" {
+		t.Fatalf("wrong runtime input catalog: %v", err)
+	}
+	stream, err := service.OpenExecutionArtifactTransfer(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, input.Ref)
+	if err != nil || stream.Reader.Close() != nil {
+		t.Fatalf("runtime input unavailable: %v", err)
+	}
+	for _, file := range hidden {
+		for _, purpose := range []string{runtimecontract.FilePurposeProject, runtimecontract.FilePurposeRunResult} {
+			scope := runtimeFilesTestContext(t, claim, purpose)
+			page, err := service.SearchExecutionFiles(ctx, searcher, scope, file.FileName, query.Page{Size: 1})
+			if err != nil || page.Total != 0 || len(page.Items) != 0 || page.Next != "" {
+				t.Fatalf("foreign file in %s runtime search: %v", purpose, err)
+			}
+		}
+		if _, err := service.OpenExecutionArtifactTransfer(ctx, reader, execution.LeaseRef, execution.Fence, execution.Generation, file.Ref); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("foreign file in runtime stream: %v", err)
+		}
+	}
 }
