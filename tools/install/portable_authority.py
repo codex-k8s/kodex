@@ -7,7 +7,7 @@ import tempfile
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import OperationPanel, Review, Pending, invoke, perform, receipt, workspace, INVALID
+from portable_operation import Scope, reconcile, OperationPanel, Review, Pending, invoke, perform, receipt, workspace, INVALID
 from portable_release_steps import target, fingerprint, LIMIT
 
 # Включение, чтение состояния и восстановление используют разные, закрытые параметры задания.
@@ -246,10 +246,15 @@ def execute(action, fields, approved=None):
     params, data, plan, details = inputs(tool, mode, fields)
     if plan:
         group += "-" + fingerprint(plan)
-    if action == "receipt":
-        return receipt(folder, group, MODES)
     context = fields["context"]
     with target(fields) as (pinned, identity):
+        def scope(operation):
+            name = "authority-" + tool + "-" + operation
+            sha = fingerprint(plan)
+            return Scope(name, identity[1], sha, name + "-" + sha)
+
+        if action == "receipt":
+            return receipt(folder, scope(mode) if plan else group, MODES)
         check_local(tool, context, identity[1])
         def binding(document):
             return dict(tool=tool, context=context, cluster=identity[1], executor=identity[2], sha256=fingerprint(document))
@@ -275,9 +280,10 @@ def execute(action, fields, approved=None):
         if action == "review":
             return review
 
-        def run():
+        def validate():
             wizard.require(wizard.namespace_uid(pinned, "kube-system") == identity[1] and
                            inputs(tool, mode, fields)[:2] == (params, data), INVALID)
+        def run():
             with tempfile.TemporaryDirectory(prefix="kodex-authority-") as directory:
                 private = Path(directory)
                 values = params.copy()
@@ -314,13 +320,23 @@ def execute(action, fields, approved=None):
                     proof = (params["evidence"] if mode == "resume" else str(output)) + ".proof.json"
                     wizard.require(wizard.read_file(Path(proof), LIMIT, private=True), INVALID)
                     message += "\nДоказательство · " + Path(proof).name
+                if mode in ("observe", "resume", "restore") and not isinstance(message, Pending):
+                    proof = json.loads(raw, object_pairs_hook=wizard.unique_fields)
+                    for previous in (("watch", "resume") if tool == "watcher" else ("apply", "resume", "restore")):
+                        if previous == mode or previous not in TOOLS[tool][3].split():
+                            continue
+                        state = "RESUMABLE" if tool == "outage" and previous == "apply" else "VERIFIED"
+                        if reconcile(folder, scope(previous), previous, state, proof, evidence=params.get("evidence") if tool in K3S or tool == "watcher" else None):
+                            message += "\nЖурнал исходного шага сверен."
                 return message
 
-        if mode in ("plan", "observe"):
+        if mode in ("plan", "observe") or (tool, mode) == ("watcher", "resume"):
             wizard.require(approved == review, INVALID)
             with wizard.lock_directory(folder):
+                validate()
                 return run()
-        return perform(folder, group, review, approved, run)
+        evidence = output if tool in K3S or mode == "watch" else None
+        return perform(folder, scope(mode), review, approved, run, evidence=evidence, validate=validate)
 
 
 class AuthorityPanel(OperationPanel):

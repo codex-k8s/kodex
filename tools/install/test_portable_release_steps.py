@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import sys
 from unittest.mock import patch
 
 import portable_release_steps as panel
@@ -97,7 +98,8 @@ class ReleaseSteps(DesktopFixture):
         report = panel.execute("apply", self.fields, review)
         self.assertIn("проверка шага прошла", report)
         self.assertIn(panel.fingerprint(self.value), self.calls[0])
-        self.assertIn("подтвердил завершение", panel.execute("status", self.fields))
+        with patch.object(panel, "target", side_effect=AssertionError):
+            self.assertIn("подтвердил завершение", panel.execute("status", self.fields))
         self.status = "UNKNOWN"
         for _ in range(2):
             with self.assertRaises(panel.wizard.Rejected):
@@ -115,6 +117,9 @@ class ReleaseSteps(DesktopFixture):
         self.status = "PASS"
         self.fields.update(mode=panel.MODES["readback"])
         self.assertIn("проверка шага прошла", panel.execute("apply", self.fields, panel.execute("plan", self.fields)))
+        self.fields.update(mode=panel.MODES["apply"])
+        self.assertIn("подтвердил", panel.execute("status", self.fields))
+        self.assertIn("Повторный запуск", panel.execute("apply", self.fields, panel.execute("plan", self.fields)))
         self.assertEqual([argv[2] for argv in self.calls], ["apply", "readback"])
 
     def test_portable_release_passes_only_pinned_config_and_plan(self):
@@ -144,6 +149,99 @@ class ReleaseSteps(DesktopFixture):
         for name, value in (("targets", "control-plane,--other"), ("physical-host", "x/y"), ("incident", "-9")):
             with self.assertRaises(panel.wizard.Rejected):
                 panel.normalized(name, value)
+
+    def test_pending_scope_ignores_changed_output_name_but_separates_cluster_and_plan(self):
+        def execute():
+            return panel.execute("apply", self.fields, panel.execute("plan", self.fields))
+
+        self.status = "RUNNING"
+        self.assertIsInstance(execute(), common.Pending)
+        with self.assertRaises(panel.wizard.Rejected):
+            execute()
+        self.status = "PASS"
+        panel.wizard.write_json(self.plan, dict(self.value, revision="b"*40), replace=True)
+        self.assertIn("проверка шага", execute())
+        panel.wizard.write_json(self.plan, self.value, replace=True)
+        original = self.uid
+        self.uid = "30000000-0000-4000-8000-000000000003"
+        self.assertIn("проверка шага", execute())
+        self.uid = original
+        self.assertIn("Дождитесь", panel.execute("status", self.fields))
+        self.fields.update(mode=panel.MODES["readback"])
+        self.status = "OBSERVED"
+        execute()
+        self.fields.update(mode=panel.MODES["apply"])
+        self.assertIn("Дождитесь", panel.execute("status", self.fields))
+
+    def test_application_restart_exact_no_intent_exit_two_and_lost_ack(self):
+        restart_id = "40000000-0000-4000-8000-000000000004"
+        deployment_uid = "50000000-0000-4000-8000-000000000005"
+        plan = dict(schema="kodex.application-restart/v1", restartID=restart_id, context="k3d-kodex",
+                    clusterUID=self.uid, target=dict(name="control-plane", uid=deployment_uid))
+        panel.wizard.write_json(self.plan, plan, replace=True)
+        self.fields.update(tool=panel.TOOLS["application-restart"][0])
+        calls = []
+
+        def run(argv, *args, **kwargs):
+            if argv[0] == "git":
+                return self.invoke(argv, *args, **kwargs)
+            calls.append(argv[2])
+            path = argv[argv.index("--evidence")+1]
+            if argv[2] == "apply":
+                self.fields.update(evidence=path)
+                panel.wizard.write_json(Path(path), {"type":"HEADER"})
+                if calls.count("apply") == 1:
+                    raise panel.wizard.Rejected("UNKNOWN")
+            result = dict(status=self.status, planSHA256=panel.fingerprint(plan), restartID=restart_id)
+            output = Path(argv[argv.index("--output")+1])
+            panel.wizard.write_json(output, dict(result, schema="kodex.application-restart-receipt/v1"))
+            # Настоящий процесс возвращает тот же код, что application-restart.mjs.
+            return common.invoke([sys.executable, "-c", "import sys;print(sys.argv[1]);sys.exit(int(sys.argv[2]))",
+                                  json.dumps(result), "0" if self.status == "PASS" else "2"], 15,
+                                 accept_status=kwargs.get("accept_status"))
+
+        def attempt(mode):
+            self.fields.update(mode=panel.MODES[mode])
+            review = panel.execute("plan", self.fields)
+            self.assertIn("control-plane", review.details)
+            self.assertIn(deployment_uid, review.details)
+            return panel.execute("apply", self.fields, review)
+
+        with patch.object(panel, "invoke", side_effect=run):
+            with self.assertRaises(panel.wizard.Rejected):
+                attempt("apply")
+            self.status = "NOT_CURRENT"
+            self.assertIn("NOT_CURRENT", attempt("readback"))
+            with self.assertRaises(panel.wizard.Rejected):
+                attempt("apply")
+            self.status = "NOT_STARTED"
+            exact = self.fields["evidence"]
+            self.fields["evidence"] = str(self.plan)
+            self.assertNotIn("не начиналось", attempt("readback"))
+            with self.assertRaises(panel.wizard.Rejected):
+                attempt("apply")
+            self.fields["evidence"] = exact
+            self.assertIn("не начиналось", attempt("readback"))
+            self.fields["mode"] = panel.MODES["apply"]
+            self.assertIn("отсутствие действия", panel.execute("status", self.fields))
+            self.status = "PASS"
+            self.assertIn("проверка шага", attempt("apply"))
+        self.assertEqual(calls, ["apply", "readback", "readback", "readback", "apply"])
+
+    def test_nonzero_unknown_and_fake_pass_never_enter_result_projection(self):
+        for status in ("UNKNOWN", "PASS"):
+            with self.assertRaises(panel.wizard.Rejected):
+                common.invoke([sys.executable, "-c", "import sys;print(sys.argv[1]);sys.exit(2)",
+                               json.dumps(dict(status=status))], 5, accept_status={2:("NOT_STARTED","NOT_CURRENT")})
+
+    def test_hot_go_only_confirms_spec(self):
+        data = dict(status="PASS", phase="SPEC_ONLY", servingRuntime="NOT_RUN")
+        for mode in ("readback", "apply"):
+            message = panel.result("restore-hot-go", mode, self.plan, json.dumps(data))
+            self.assertIn("SPEC_ONLY", message)
+            self.assertIn("servingRuntime NOT_RUN", message)
+            with self.assertRaises(panel.wizard.Rejected):
+                panel.result("restore-hot-go", mode, self.plan, json.dumps(dict(data,phase="UNKNOWN")))
 
     def test_gui_cancel_and_revision_change_reset_approval(self):
         dialog = panel.ReleasePanel(self.window(), self.fields["context"], str(self.kube))

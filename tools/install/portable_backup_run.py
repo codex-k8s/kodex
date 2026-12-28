@@ -12,7 +12,7 @@ import tempfile
 import portable_backup_catalog as catalog
 import portable_restore_targets as targets
 import portable_wizard as wizard
-from portable_operation import INVALID, OperationPanel, Review, perform, prior, receipt, workspace
+from portable_operation import Scope, digest, INVALID, OperationPanel, Review, perform, prior, receipt, workspace
 
 INTRO = ("Выберите файл 0400 в личном каталоге 0700. Сверьте все ID в списке удаления и разрешение "
          "владельца. Для восстановления нужен отдельный стенд и действующий допуск.")
@@ -111,7 +111,7 @@ def restore_plan(fields, folder, executable, source, env):
     return Plan(RESTORE, details, (folder, source, checked, snapshot), (snapshot.summary(),))
 
 
-def apply(plan, executable, env):
+def apply(plan, executable, env, group):
     folder, source = plan.binding[:2]
     source_id = source.identity
     wizard.require(source_id == targets.metadata(source_id[0], 0o400), INVALID)
@@ -132,7 +132,6 @@ def apply(plan, executable, env):
                        (targets.BACKUP.fullmatch(backup) if plan.action == BACKUP else backup == ""), INVALID)
         outcome = ("Копия проверена. " if backup else "") + "Правила хранения проверены. Состав каталога подтверждён."
     wizard.require(source_id == targets.metadata(source_id[0], 0o400), INVALID)
-    group = "s3-" + plan.action
     record = prior(folder, group)
     wizard.write_json(folder / f"{group}-{record['attempt']}.result.json", {"backupId": backup})
     return outcome + ("\nID копии · " + backup if backup else "")
@@ -141,7 +140,11 @@ def apply(plan, executable, env):
 def execute(action, fields, approved=None):
     step = next(key for key, title in STEPS.items() if title == fields["step"])
     folder = workspace(fields["directory"])
-    group = "s3-" + step
+    source, _ = environment(step, fields, "")
+    key = digest([source.environment, source.prefix, str(source.identity[0])])
+    pins = (["targets_backup_id", "targets_restore_id", "targets_approval_id", "target"] if step == RESTORE
+            else ["days", "keep"])
+    group = Scope("s3-" + step, key, digest([source.revision, *(fields[name] for name in pins)]))
     if action == "receipt":
         text = receipt(folder, group, STEPS)
         record = prior(folder, group)
@@ -162,7 +165,7 @@ def execute(action, fields, approved=None):
         wizard.require(source.identity == targets.metadata(source.identity[0], 0o400), INVALID)
         if action == "review":
             return plan
-        return perform(folder, group, plan, approved, lambda: apply(plan, executable, env))
+        return perform(folder, group, plan, approved, lambda: apply(plan, executable, env, group))
 
 
 class BackupPanel(OperationPanel):

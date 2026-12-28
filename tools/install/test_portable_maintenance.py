@@ -111,7 +111,32 @@ class Maintenance(DesktopFixture):
         result = self.approved()
         self.assertIn("PASS", result)
         self.assertNotIn("private-sentinel", result)
+        self.fields["mode"] = panel.MODES["apply"]
+        self.assertIn("подтвердил", panel.execute("receipt", self.fields))
+        self.assertIn("Повторный запуск", self.approved())
         self.assertEqual([argv[2] for argv in self.calls], ["plan", "apply", "inspect"])
+
+    def test_verified_no_effect_allows_explicit_retry_only_same_evidence(self):
+        self.approved()
+        self.fields.update(mode=panel.MODES["apply"], plan=str(self.plan))
+        self.status = "UNKNOWN"
+        with self.assertRaises(panel.wizard.Rejected):
+            self.approved()
+        self.fields["mode"] = panel.MODES["inspect"]
+        self.status = "CREATE_NOT_ATTEMPTED"
+        self.assertIn("Действие не выполнялось", self.approved())
+        self.fields["mode"] = panel.MODES["apply"]
+        self.status = "PASS"
+        self.assertIn("PASS", self.approved())
+        self.assertEqual([argv[2] for argv in self.calls], ["plan", "apply", "inspect", "apply"])
+
+    def test_observation_does_not_promote_check_or_stale_resource_version(self):
+        self.assertEqual(list(panel.observations("migration", {"status":"PASS","operation":"check"}, {})),
+                         [("check","VERIFIED")])
+        self.assertFalse(list(panel.observations("backup-stop",{"state":"BEFORE","resourceVersion":"2"},
+                                                 {"beforeResourceVersion":"1"})))
+        self.assertFalse(list(panel.observations("mail",{"stage":"stopped","podsGone":False},{})))
+        self.assertFalse(list(panel.observations("migration",{"status":"RESERVED_NOT_CREATED"},{})))
 
     def test_unknown_result_blocks_replay_and_new_profile_cannot_adopt_plan(self):
         self.approved()

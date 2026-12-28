@@ -12,7 +12,7 @@ import stat
 import tempfile
 
 import portable_wizard as wizard
-from portable_operation import INVALID, OperationPanel, Review, invoke, perform, receipt, workspace
+from portable_operation import Scope, digest, reconcile, INVALID, OperationPanel, Review, invoke, perform, receipt, workspace
 
 INSTALL = wizard.ROOT / "install.sh"
 HOST = wizard.ROOT / "tools/install/prepare-host.sh"
@@ -177,16 +177,25 @@ def prepare(parts, fields):
 def install(action, fields, approved=None):
     wizard.require(action in ACTIVE, INVALID)
     folder = workspace(fields["directory"])
-    if action == "status":
-        report = receipt(folder, "components", {"install": "Установка", "host": "Узел"})
-        if fields["host"] == "1":
-            values = parse(wizard.input_bytes(fields, "env", 1 << 20, private=True))
-            machine()
-            invoke(host_args(values, "readback"), 180)
-            report += "\nЛокальные проверки узла прошли. Подтвердите повторный вход по SSH независимо."
-        return report
     parts = [key for key in PARTS if fields[key] == "1"]
+    labels = {"install": "Установка", "host": "Узел"}
+    if action == "status" and parts == ["host"]:
+        data = wizard.input_bytes(fields, "env", 1 << 20, private=True)
+        values = parse(data)
+        identity = machine()
+        group = Scope("components", identity[1], digest([wizard.checksum(data), parts, ""]))
+        with wizard.lock_directory(folder):
+            output = invoke(host_args(values, "readback"), 180)
+            wizard.require(machine() == identity, INVALID)
+            reconcile(folder, group, "host", "VERIFIED", ["host-readback", identity[1], wizard.checksum(output or b"")])
+            report = receipt(folder, group, labels)
+        return report + "\nЛокальные проверки узла прошли. Подтвердите повторный вход по SSH независимо."
     with prepare(parts, fields) as (review, command, pinned):
+        target = review.binding[-1][1] if pinned is None else review.binding[-3]
+        surfaces = fields["surfaces"] if "management" in parts else ""
+        group = Scope("components", target, digest([review.binding[2], parts, surfaces]))
+        if action == "status":
+            return receipt(folder, group, labels)
         if action == "plan":
             return review
 
@@ -209,7 +218,7 @@ def install(action, fields, approved=None):
                 message += " Откройте настроенные панели и проверьте вход через Keycloak."
             return message
 
-        return perform(folder, "components", review, approved, apply)
+        return perform(folder, group, review, approved, apply)
 
 
 def backup_digest(path):
@@ -229,9 +238,10 @@ def reset(action, fields, approved=None):
     folder = workspace(fields["directory"])
     wizard.require(not any(folder.is_relative_to(base) for base in (
         "/srv/kodex-dev", "/etc", "/var/lib", "/var/log", "/run/k3s", "/run/flannel")), INVALID)
-    if action == "status":
-        return receipt(folder, "reset", {"reset": "Сброс"})
     identity = machine()
+    group = Scope("reset", identity[1], "reset-host")
+    if action == "status":
+        return receipt(folder, group, {"reset": "Сброс"})
     wizard.require(fields["machine"] == identity[0] and fields["confirmation"] == "DESTROY-KODEX-HOST" and
                    fields["empty"] == fields["access"] == "1" and wizard.HEX.fullmatch(fields["digest"]) and
                    backup_digest(wizard.path_of(fields["backup"])) == fields["digest"], INVALID)
@@ -249,7 +259,7 @@ def reset(action, fields, approved=None):
             "/var/lib/rancher/k3s", "/var/lib/kodex-dev", "/etc/rancher/k3s", "/etc/teleport.yaml")), INVALID)
         return "Штатная проверка сброса завершена. K3s и данные установки удалены."
 
-    return perform(folder, "reset", review, approved, apply)
+    return perform(folder, group, review, approved, apply)
 
 
 def option(panel, key, label, parent, row, column):

@@ -77,6 +77,8 @@ class DrillTest(DesktopFixture):
             self.assertIn("не подтверждён", panel.execute("receipt", fields))
         with patch.object(panel, "invoke", return_value=b'{"state":"READER_AUTHENTICATION_VERIFIED"}'):
             self.assertIn("подтвердил", self.step("reader-readback", receipt=self.fields["plan"]))
+            self.assertIn("подтвердил", panel.execute("receipt", fields))
+            self.assertIn("Повторный запуск", self.step("reader-apply"))
 
     def test_delete_is_pending_until_verified_and_input_is_pinned(self):
         self.plan = {"name": "temporary", "namespace": "kodex-system", "kind": "Job",
@@ -97,7 +99,13 @@ class DrillTest(DesktopFixture):
             panel.wizard.write_json(self.root / "plan.json", self.plan, replace=True)
             self.assertIsInstance(self.step("cleanup-resource", receipt=self.fields["plan"]), panel.Pending)
         with patch.object(panel, "invoke", return_value=b'{"state":"ABSENT"}'):
+            with self.assertRaises(panel.wizard.Rejected):
+                self.step("readback-absence", receipt=self.fields["plan"])
+        result = json.dumps(dict(state="ABSENT", uid=self.plan["identity"]["uid"])).encode()
+        with patch.object(panel, "invoke", return_value=result) as call:
             self.assertIn("подтвердил", self.step("readback-absence", receipt=self.fields["plan"]))
+            self.assertIn("Повторный запуск", self.step("cleanup-resource", receipt=self.fields["plan"]))
+            self.assertEqual(call.call_count, 1)
 
     def test_dialog_cancel_and_silent_change_do_not_reuse_approval(self):
         dialog = panel.DrillPanel(self.window(), panel.CONTEXT, "")

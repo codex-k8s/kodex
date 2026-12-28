@@ -7,7 +7,7 @@ import uuid
 import model_provider_tls_proof as tls
 import portable_wizard as wizard
 import provider_catalog_rollout as rollout
-from portable_operation import Review, Pending, perform, workspace, INVALID
+from portable_operation import Scope, reconcile, Review, Pending, perform, workspace, INVALID
 from portable_maintenance import DocumentPanel
 from portable_release_steps import target
 from provider_catalog_request import REQUEST_STATES
@@ -157,9 +157,18 @@ def execute(action, fields, approved=None):
         if action == "review":
             return review
 
-        def run():
+        def scope(operation, phase=None, legacy=""):
+            return Scope("route-" + operation, identity[1], digest + "-" + (phase or "final"), legacy)
+
+        def validate():
             wizard.require(wizard.namespace_uid(pinned, "kube-system") == identity[1] and
                            read_files(fields, step) == (files, pins), INVALID)
+            if step not in OUTPUTS:
+                wizard.require(rollout.request_for_plan(state, plan, digest) == request, INVALID)
+            if step in CHANGES:
+                wizard.require(progress(folder, digest) == journal, INVALID)
+
+        def run():
             if step in OUTPUTS:
                 if step == "extract":
                     record = rollout.extract(state, output)
@@ -175,22 +184,32 @@ def execute(action, fields, approved=None):
                     sha = record["planSha256"]
                 wizard.require(wizard.checksum(wizard.read_file(output, 4 << 20, private=True)) == sha, INVALID)
                 return f"Файл сохранён · {name}\nSHA-256 · {sha}"
-            wizard.require(rollout.request_for_plan(state, plan, digest) == request, INVALID)
             if step == "approve":
                 record = rollout.approve_plan(state, plan, digest)
             elif step == "readback":
                 record = rollout.with_request_state(rollout.observed_catalog(state, plan, digest), request)
             else:
-                wizard.require(progress(folder, digest) == journal, INVALID)
                 record = rollout.apply_next(state, plan, digest, folder, files["closed-plan"], files["closed-evidence"],
                                             readback_only=step != "apply-next", acknowledge_unapplied=step == "acknowledge")
-            return result(record, step, digest)
+            message = result(record, step, digest)
+            if step in ("reconcile", "acknowledge") and record.get("phase") == journal[0]:
+                if record["state"] in ("PHASE_OBSERVED", "UNAPPLIED_PREIMAGE_CONFIRMED"):
+                    verdict = "VERIFIED" if record["state"] == "PHASE_OBSERVED" else "NOT_APPLIED"
+                    reconcile(folder, scope("apply-next", journal[0]), "apply-next", verdict, record)
+            if step == "readback":
+                if record["requestState"] in ("APPROVED", "APPLYING", "PUBLISHED"):
+                    reconcile(folder, scope("approve"), "approve", "VERIFIED", record)
+                if record["state"] == "PUBLISHED":
+                    reconcile(folder, scope("apply-next"), "apply-next", "VERIFIED", record)
+            return message
 
         if step in ("apply-next", "approve"):
             token = wizard.checksum(rollout.compact([digest, journal, request["version"]]))
-            return perform(folder, "route-" + step + "-" + token, review, approved, run)
+            group = scope(step, journal[0] if journal else None, "route-" + step + "-" + token)
+            return perform(folder, group, review, approved, run, validate=validate)
         wizard.require(approved == review, INVALID)
         with wizard.lock_directory(folder):
+            validate()
             return run()
 
 

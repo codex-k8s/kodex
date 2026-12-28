@@ -1,6 +1,7 @@
 """Общий просмотр плана и безопасные квитанции локальных операций мастера."""
 
 from dataclasses import dataclass, field
+import json
 import os
 import re
 import signal
@@ -13,7 +14,7 @@ import portable_wizard as wizard
 from portable_kubernetes import Panel
 
 UNKNOWN = ("Результат не подтверждён. Сначала сверьте журнал и состояние цели. "
-           "При неизвестном результате повторное применение в этом каталоге запрещено.")
+           "Повтор этой попытки заблокирован до подтверждения результата.")
 INVALID = "OPERATION_INPUT_CHANGED"
 
 
@@ -28,7 +29,7 @@ class Review:
     binding: tuple = field(repr=False)
 
 
-def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None):
+def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
     env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
@@ -57,7 +58,12 @@ def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfi
                 tail.extend(chunk)
                 if len(tail) > keep:
                     del tail[:len(tail)-keep]
-            wizard.require(child.wait() == 0 and not expired.is_set(), "OPERATION_UNCONFIRMED")
+            code = child.wait()
+            wizard.require(not expired.is_set(), "OPERATION_UNCONFIRMED")
+            if code:
+                wizard.require(accept_status and code in accept_status and
+                               json.loads(tail, object_pairs_hook=wizard.unique_fields)["status"] in accept_status[code],
+                               "OPERATION_UNCONFIRMED")
             return bytes(tail)
         finally:
             timer.cancel()
@@ -71,46 +77,117 @@ def workspace(path):
     return folder
 
 
+def digest(value):
+    return wizard.checksum(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Стабильный адрес операции, без случайного имени результата или меняющегося журнала."""
+
+    name: str
+    target: str
+    plan: str
+    legacy: str = ""
+
+    def __post_init__(self):
+        wizard.require(re.fullmatch(r"[a-z0-9-]{1,70}", self.name) and self.target and self.plan, INVALID)
+
+    def __str__(self):
+        return self.name + "-" + digest([self.name, self.target, self.plan])
+
+
+UNRESOLVED = ("STARTED", "PENDING")
+RESOLUTIONS = ("VERIFIED", "NOT_APPLIED", "RESUMABLE")
+
+
 def prior(folder, group):
-    path = folder / (group + "-last.json")
+    path = folder / f"{group}-last.json"
     if not os.path.lexists(path):
         return None
     data = wizard.read_json(path)
-    wizard.require(set(data) == {"attempt", "action", "state", "time"} and
-                   re.fullmatch("[a-f0-9]{32}", data["attempt"]) and
+    keys = {"attempt", "action", "state", "time"}
+    if isinstance(group, Scope):
+        keys.update(("scope", "evidence"))
+        wizard.require(data.get("scope") == str(group) and (data.get("evidence") == "" or
+                       wizard.HEX.fullmatch(data["evidence"])), INVALID)
+    wizard.require(set(data) == keys and re.fullmatch("[a-f0-9]{32}", data["attempt"]) and
                    re.fullmatch("[a-z0-9-]{1,60}", data["action"]) and type(data["time"]) is int and
                    data["state"] in ("STARTED", "VERIFIED"), INVALID)
-    wizard.require(data == wizard.read_json(folder / f"{group}-{data['attempt']}.json"), INVALID)
-    result = folder / f"{group}-{data['attempt']}.done.json"
-    if result.exists():
+    stem = f"{group}-{data['attempt']}"
+    wizard.require(data == wizard.read_json(folder / (stem + ".json")), INVALID)
+    result = folder / (stem + ".done.json")
+    if os.path.lexists(result):
         completed = wizard.read_json(result)
         wizard.require(completed in (dict(data, state="VERIFIED"), dict(data, state="PENDING")), INVALID)
-        return completed
-    wizard.require(data["state"] == "STARTED", INVALID)
+        data = completed
+    else:
+        wizard.require(data["state"] == "STARTED", INVALID)
+    proof = folder / (stem + ".resolution.json")
+    if os.path.lexists(proof):
+        final = wizard.read_json(proof)
+        wizard.require(isinstance(group, Scope) and data["state"] in UNRESOLVED and
+                       final["state"] in RESOLUTIONS and type(final["checked"]) is int and
+                       wizard.HEX.fullmatch(final["proof"]) and
+                       final == dict(data, state=final["state"], checked=final["checked"], proof=final["proof"]), INVALID)
+        return final
     return data
 
 
+def unresolved_legacy(folder, group):
+    if isinstance(group, Scope):
+        previous = prior(folder, group.legacy or group.name)
+        if previous and previous["state"] in UNRESOLVED:
+            return previous
+    return None
+
+
 def receipt(folder, group, actions):
-    record = prior(folder, group)
+    record = unresolved_legacy(folder, group) or prior(folder, group)
     if record is None:
         return "В этом каталоге ещё нет попыток."
     stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(record["time"]))
-    status = "Исполнитель подтвердил завершение." if record["state"] == "VERIFIED" else UNKNOWN
-    if record["state"] == "PENDING":
-        status = "Исполнитель принял запрос. Дождитесь завершения и отдельно сверьте состояние цели."
+    status = {"STARTED": UNKNOWN, "PENDING": "Исполнитель принял запрос. Дождитесь завершения и отдельно сверьте состояние цели.",
+              "VERIFIED": "Исполнитель подтвердил завершение.",
+              "NOT_APPLIED": "Сверка подтвердила отсутствие действия. Для новой попытки заново проверьте план.",
+              "RESUMABLE": "Исполнитель проверил журнал. Продолжение требует отдельного подтверждения."}[record["state"]]
     return f"{stamp} · {actions[record['action']]} · {record['attempt']}\n{status}"
 
 
-def perform(folder, group, review, approved, operation):
+def witness(path):
+    return digest(str(path)) if path else ""
+
+
+def reconcile(folder, group, action, state, proof, *, evidence=None):
+    """Вызывается под общей блокировкой сразу после проверенного чтения исполнителя, без повторного эффекта."""
+    wizard.require(isinstance(group, Scope) and state in RESOLUTIONS and proof, INVALID)
+    previous = prior(folder, group)
+    if not previous or previous["state"] not in UNRESOLVED:
+        return False
+    if previous["action"] != action or previous["evidence"] != witness(evidence):
+        return False
+    final = dict(previous, state=state, checked=int(time.time()), proof=digest(proof))
+    wizard.write_json(folder / f"{group}-{previous['attempt']}.resolution.json", final)
+    wizard.sync_directory(folder)
+    return True
+
+
+def perform(folder, group, review, approved, operation, *, evidence=None, validate=None):
     """До первого эффекта фиксирует намерение. Новый запуск не повторяет прерванное изменение."""
     wizard.require(review == approved, INVALID)
     with wizard.lock_directory(folder):
-        previous = prior(folder, group)
-        wizard.require(not previous or previous["state"] == "VERIFIED", "OPERATION_READBACK_REQUIRED")
+        previous = unresolved_legacy(folder, group) or prior(folder, group)
+        wizard.require(not previous or previous["state"] in RESOLUTIONS, "OPERATION_READBACK_REQUIRED")
+        if previous and previous["state"] == "VERIFIED" and "proof" in previous:
+            return "Сверка уже подтвердила эту попытку. Повторный запуск не выполнялся."
+        if validate:
+            validate()
         attempt = uuid.uuid4().hex
         record = dict(action=review.action, attempt=attempt, state="STARTED", time=int(time.time()))
+        if isinstance(group, Scope):
+            record.update(scope=str(group), evidence=witness(evidence))
         wizard.write_json(folder / f"{group}-{attempt}.json", record)
-        wizard.write_json(folder / (group + "-last.json"), record, replace=True)
+        wizard.write_json(folder / f"{group}-last.json", record, replace=True)
         wizard.sync_directory(folder)
         result = operation()
         state = "PENDING" if isinstance(result, Pending) else "VERIFIED"

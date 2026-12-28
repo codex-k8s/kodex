@@ -6,7 +6,7 @@ import re
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
+from portable_operation import Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
 from portable_release_steps import target, fingerprint, LIMIT
 
 WORKFLOW = "workflow-file-provenance-backup"
@@ -399,6 +399,46 @@ def result(tool, profile, mode, raw, output, identity, plan):
     return detail + ". Перед следующим шагом сверьте состояние служб."
 
 
+def observations(tool, value, plan):
+    """Одно наблюдение не завершает соседнюю фазу. Проверка соединения не доказывает применение DDL."""
+    if tool.startswith(("backup-", "api-")):
+        state = value["state"]
+        expected = {"backup-stop": "STOPPED", "backup-resume": "RESUMED", "backup-unbound": "RESUMED",
+                    "api-close": "CLOSED", "api-open": "OPEN", "api-cancel": "OPEN"}
+        if state == expected[tool]:
+            yield "apply", "VERIFIED"
+        elif state == "BEFORE" and value.get("resourceVersion") and value["resourceVersion"] == plan.get("beforeResourceVersion"):
+            yield "apply", "NOT_APPLIED"
+        return
+    if tool == "mail":
+        stage = value.get("stage")
+        if stage == "stopped" and value.get("podsGone") is True:
+            yield "stop", "VERIFIED"
+        elif stage == "replaced" and value.get("podsGone") is True:
+            yield "replace", "VERIFIED"
+        elif stage == "resumed" and value.get("availableReplicas") == plan["specs"]["resumed"]["replicas"]:
+            yield "resume", "VERIFIED"
+        elif stage == "before" and value.get("resourceVersion") and value["resourceVersion"] == plan["beforeResourceVersion"]:
+            yield "stop", "NOT_APPLIED"
+        return
+    if tool != "migration":
+        return
+    status = value["status"]
+    if status == "PASS":
+        if value.get("operation") == "check":
+            yield "check", "VERIFIED"
+        elif value.get("attempt") == 2:
+            yield "retry", "VERIFIED"
+        elif value.get("operation", "up") == "up":
+            yield "apply", "VERIFIED"
+    elif status in ("RESERVATION_NOT_APPLIED", "STOPPED_NOT_CREATED", "CREATE_NOT_ATTEMPTED"):
+        yield "apply", "NOT_APPLIED"
+    if value.get("cpStage") == "STOPPED" and value.get("podsGone") is True:
+        yield "stop", "VERIFIED"
+    if value.get("cpStage") == "RESUMED" and value.get("cpReady") is True:
+        yield "resume", "VERIFIED"
+
+
 def execute(action, fields, approved=None):
     wizard.require(action in ACTIONS, INVALID)
     tool, profile, mode = parse(fields)
@@ -406,14 +446,19 @@ def execute(action, fields, approved=None):
     group = "maintenance-" + tool + "-" + mode
     if mode != "plan" and tool not in HISTORY:
         group += "-" + wizard.checksum(wizard.read_file(wizard.path_of(fields["plan"]), LIMIT, private=True))
-    if action == "receipt":
-        return receipt(folder, group, MODES)
     files, pins = documents(fields)
     with target(fields) as (pinned, identity):
         context = pinned["context"]
         kube = wizard.path_of(fields["kubeconfig"])
         wizard.require(kube.resolve() == kube, INVALID)
         plan = plan_record(tool, profile, files, pins["plan"], identity[1]) if "plan" in files else None
+        def scope(operation):
+            name = "maintenance-" + tool + "-" + operation
+            return Scope(name, identity[1], fingerprint(plan), name + "-" + pins["plan"])
+
+        if action == "receipt":
+            return receipt(folder, scope(mode) if plan else group, MODES)
+        journal = None
         name = approved.binding[-1] if approved else group + "-" + uuid.uuid4().hex + ".json"
         wizard.require(re.fullmatch(group + "-[0-9a-f]{32}\\.json", name), INVALID)
         output = folder / name
@@ -453,25 +498,37 @@ def execute(action, fields, approved=None):
         if action == "review":
             return review
 
-        def run():
+        def validate():
             wizard.require(wizard.namespace_uid(pinned, "kube-system") == identity[1], INVALID)
             latest, current = documents(fields)
             if "--evidence" in command and "evidence" not in current and journal.exists():
                 current["implicit"] = wizard.checksum(wizard.read_file(journal, LIMIT, private=True))
             wizard.require(files == latest and pins == current, INVALID)
-            # У профилей миграции, архива и остановки путь kubeconfig закреплён в самом плане и его доказательствах.
-            def verify_config():
-                raw = wizard.read_file(kube, wizard.KUBECONFIG_SIZE_LIMIT, private=True)
-                wizard.require(wizard.checksum(raw) == identity[0]["kubeconfigSHA256"], INVALID)
             verify_config()
+
+        def verify_config():
+            # У профилей миграции, архива и остановки путь kubeconfig закреплён в самом плане и его доказательствах.
+            raw = wizard.read_file(kube, wizard.KUBECONFIG_SIZE_LIMIT, private=True)
+            wizard.require(wizard.checksum(raw) == identity[0]["kubeconfigSHA256"], INVALID)
+
+        def run():
             raw = invoke(command, 1800, keep=4 << 20, kubeconfig=pinned["kubeconfig"])
             verify_config()
-            return result(tool, profile, mode, raw, output, identity, plan)
+            message = result(tool, profile, mode, raw, output, identity, plan)
+            if plan and mode in ("status", "inspect"):
+                value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
+                wizard.require(plan_record(tool, profile, files, pins["plan"], identity[1]) == plan, INVALID)
+                for previous, state in observations(tool, value, plan):
+                    if reconcile(folder, scope(previous), previous, state, value, evidence=journal):
+                        note = "Завершение подтверждено." if state == "VERIFIED" else "Действие не выполнялось."
+                        message = f"{message}\n{MODES[previous]} · {note}"
+            return message
 
         if change:
-            return perform(folder, group, review, approved, run)
+            return perform(folder, scope(mode), review, approved, run, evidence=journal, validate=validate)
         wizard.require(review == approved, INVALID)
         with wizard.lock_directory(folder):
+            validate()
             return run()
 
 

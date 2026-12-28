@@ -9,7 +9,7 @@ import tempfile
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import INVALID, Pending, Review, invoke, perform, receipt, workspace
+from portable_operation import Scope, reconcile, INVALID, Pending, Review, invoke, perform, receipt, workspace
 from portable_maintenance import DocumentPanel
 from portable_release_steps import target, fingerprint, LIMIT
 
@@ -168,8 +168,14 @@ def run_step(step, folder, values, documents, kubeconfig):
         return Pending("Удаление запрошено. Проверьте отсутствие объекта по квитанции.")
     if step == "reader-readback":
         wizard.require(result["state"] == "READER_AUTHENTICATION_VERIFIED", INVALID)
+    if step in ("custody-readback", "restore-inputs-readback"):
+        wizard.require(result["state"] == "VERIFIED_READ_ONLY" and uid == values["expected-uid"] and
+                       data["match"] is True and data["identity"]["uid"] == uid, INVALID)
+    if step == "static-readback":
+        wizard.require(data == {"state":"READBACK_ONLY", "planSHA256":fingerprint(documents["plan"])}, INVALID)
+        return "Штатный журнал S3 сверен. Для продолжения операции требуется подтверждение." + detail
     if step == "readback-absence":
-        wizard.require(result["state"] == "ABSENT", INVALID)
+        wizard.require(result["state"] == "ABSENT" and uid == documents["receipt"]["identity"]["uid"], INVALID)
     if offline(step):
         return "Сохранён файл. В кластере ничего не изменено." + detail
     if step.endswith("-plan"):
@@ -195,12 +201,26 @@ def execute(action, fields, approved=None):
     if step in ("cleanup-resource", "readback-absence"):
         uid, detail = resource_details(wizard.read_json(wizard.path_of(fields["receipt"])))
         group += "-" + uid
-    if action == "receipt":
-        return receipt(folder, group, STEPS)
-    wizard.require(action in ("review", "apply"), INVALID)
+    wizard.require(action in ACTIONS, INVALID)
     values, documents, digests = inputs(step, fields)
     if detail:
         wizard.require(resource_details(documents["receipt"])[1] == detail, INVALID)
+    plan_sha = digests.get("plan", "")
+    if step == "restore-inputs-readback":
+        intent = documents["intent"]
+        plan_sha = intent["planSHA256"]
+        wizard.require(wizard.HEX.fullmatch(plan_sha) and wizard.UID.fullmatch(intent["namespaceUID"]), INVALID)
+    if step in ("restore-inputs", "restore-inputs-readback"):
+        plan_sha += "-" + (values.get("namespace-uid") or documents["intent"]["namespaceUID"])
+
+    def scope(operation):
+        name = "drill-" + operation
+        if detail:
+            return Scope(name, NAMESPACE_UID, uid, name + "-" + uid)
+        return Scope(name, NAMESPACE_UID, plan_sha)
+
+    if action == "receipt":
+        return receipt(folder, scope(step) if step in MUTATIONS else group, STEPS)
     local = offline(step)
     wizard.require(local or fields["context"] == CONTEXT, INVALID)
     with (nullcontext(({}, ())) if local else target(fields)) as (pinned, binding):
@@ -223,10 +243,23 @@ def execute(action, fields, approved=None):
         wizard.require(review == approved, INVALID)
 
         def run():
-            return run_step(step, folder, values, documents, pinned.get("kubeconfig"))
+            message = run_step(step, folder, values, documents, pinned.get("kubeconfig"))
+            previous = {"reader-readback": "reader-apply", "custody-readback": "custody-apply",
+                        "restore-inputs-readback": "restore-inputs", "readback-absence": "cleanup-resource"}.get(step)
+            proof = [step, values, digests, message]
+            if previous and reconcile(folder, scope(previous), previous, "VERIFIED", proof):
+                message += "\nИсходная попытка подтверждена."
+            if step == "static-readback":
+                for operation in ("static-apply", "static-return"):
+                    reconcile(folder, scope(operation), operation, "RESUMABLE", proof)
+                if (folder / "recover-pod.done").exists():
+                    done = wizard.read_json(folder / "recover-pod.done")
+                    wizard.require(done["state"] == "ABSENT" and wizard.UID.fullmatch(done["uid"]), INVALID)
+                    reconcile(folder, scope("static-recover-pod"), "static-recover-pod", "VERIFIED", [proof, done])
+            return message
 
         if step in MUTATIONS:
-            return perform(folder, group, review, approved, run)
+            return perform(folder, scope(step), review, approved, run)
         with wizard.lock_directory(folder):
             return run()
 

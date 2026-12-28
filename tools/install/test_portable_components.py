@@ -93,7 +93,8 @@ class Components(DesktopFixture):
             self.assertEqual(self.calls[0][-1], ",".join(list(panel.PARTS)[1:]))
             self.assertFalse(Path(self.calls[0][2]).exists())
             for path in self.root.glob("components-*.json"):
-                self.assertEqual(set(json.loads(path.read_bytes())), {"action", "attempt", "time", "state"})
+                self.assertEqual(set(json.loads(path.read_bytes())), {"action", "attempt", "time", "state", "scope", "evidence"})
+                self.assertNotIn("synthetic-value", path.read_text())
 
     def test_drift_rejects_write_and_unknown_result_prevents_replay(self):
         with patch.object(panel, "invoke", side_effect=self.simulate):

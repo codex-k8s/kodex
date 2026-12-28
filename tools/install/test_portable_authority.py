@@ -75,6 +75,10 @@ class Authority(DesktopFixture):
         self.status = "SUCCEEDED"
         report = self.approved()
         self.assertIn("300 с", report)
+        self.fields.update(step=panel.MODES["apply"])
+        self.assertIn("подтвердил", panel.execute("receipt", self.fields))
+        self.assertIn("Повторный запуск", self.approved())
+        self.fields.update(step=panel.MODES["observe"])
         self.assertNotIn("private-sentinel", report)
         with patch.object(panel.wizard, "kubectl", return_value={"metadata": {"uid": self.intent}}):
             with self.assertRaises(panel.wizard.Rejected):

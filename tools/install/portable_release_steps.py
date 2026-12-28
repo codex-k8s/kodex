@@ -8,7 +8,7 @@ import re
 import uuid
 
 import portable_wizard as wizard
-from portable_operation import OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
+from portable_operation import Scope, reconcile, OperationPanel, Pending, Review, invoke, perform, receipt, workspace, INVALID
 from portable_policy import fingerprint
 
 MODES = {"plan": "Собрать план", "apply": "Применить", "readback": "Сверить результат",
@@ -106,6 +106,11 @@ def plan_details(content):
     digest = fingerprint(plan)
     wizard.require(isinstance(plan, dict) and (value is plan or digest == value["planSHA256"]), INVALID)
     names, images = [], []
+    if plan.get("schema") == "kodex.application-restart/v1":
+        service = plan["target"]
+        wizard.require(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", service["name"]) and
+                       wizard.UID.fullmatch(service["uid"]) and wizard.UID.fullmatch(plan["restartID"]), INVALID)
+        names.append(f"kodex-system / {service['name']} · UID {service['uid']} · перезапуск {plan['restartID']}")
     for key in ("name", "target", "deployment"):
         name = plan.get(key)
         if isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,62}", name):
@@ -207,6 +212,8 @@ def inputs(tool, mode, fields):
             pins.append(wizard.checksum(content))
             if key == "plan":
                 digest, description = plan_details(content)
+                if tool == "application-restart":
+                    wizard.require(json.loads(content)["schema"] == "kodex.application-restart/v1", INVALID)
                 details.append(description)
         elif key in FOLDERS:
             path = wizard.path_of(value)
@@ -237,10 +244,17 @@ def result(tool, mode, output, raw):
                    (mode not in CHANGES or status in ("PASS", "RUNNING")), INVALID)
     if status == "RUNNING":
         return Pending("Изменение принято. Запуск ещё идёт. Выберите «Сверить результат» с исходным планом.")
-    if status in ("NOT_STARTED", "NOT_CURRENT"):
-        return "Подтверждения запуска на текущей версии нет. Сверьте план и журнал."
+    if status == "NOT_STARTED":
+        wizard.require(mode == "readback" and tool == "application-restart", INVALID)
+        return "NOT_STARTED · В журнале перезапуска нет записи о запуске. Сверьте журнал исходной попытки."
+    if status == "NOT_CURRENT":
+        wizard.require(mode == "readback" and tool == "application-restart", INVALID)
+        return "NOT_CURRENT · Сейчас действует прежняя версия. Предыдущее выполнение не исключено. Повтор заблокирован."
     message = ("Состояние прочитано. Завершение не подтверждено." if mode == "inspect" or status == "OBSERVED"
                else "Штатная проверка шага прошла.")
+    if tool == "restore-hot-go":
+        wizard.require(status == "PASS" and value["phase"] == "SPEC_ONLY" and value["servingRuntime"] == "NOT_RUN", INVALID)
+        message = "SPEC_ONLY · Сверены только спецификация и метки. Обслуживание запросов не проверено (servingRuntime NOT_RUN)."
     if tool != "artifact-scanner-release":
         report = wizard.read_file(output, LIMIT, private=True)
         wizard.require(report, INVALID)
@@ -282,12 +296,23 @@ def execute(action, fields, approved=None):
     wizard.require(action in ACTIONS, INVALID)
     tool, mode = selection(fields)
     folder = workspace(fields["directory"])
-    group = tool + "-" + mode
-    if action == "status":
-        return receipt(folder, group, MODES)
     params, pins, digest, details = inputs(tool, mode, fields)
+    if action == "status" and digest:
+        content = wizard.read_file(Path(params["plan"]), LIMIT, private=True)
+        value = json.loads(content, object_pairs_hook=wizard.unique_fields)
+        plan = value["plan"] if "planSHA256" in value and "plan" in value else value
+        uid = plan.get("clusterUID")
+        if isinstance(uid, str) and wizard.UID.fullmatch(uid):
+            wizard.require(fingerprint(plan) == digest, INVALID)
+            return receipt(folder, Scope(tool + "-" + mode, uid, digest), MODES)
     with target(fields) as (pinned, identity):
         _, uid, executor = identity
+
+        def scope(operation):
+            return Scope(tool + "-" + operation, uid, digest)
+
+        if action == "status":
+            return receipt(folder, scope(mode) if digest else tool + "-" + mode, MODES)
         name = (approved.binding[-1] if approved else f"{tool}-{mode}-{uuid.uuid4().hex}.json")
         wizard.require(re.fullmatch(tool + "-" + mode + "-[0-9a-f]{32}\\.json", name), INVALID)
         output = folder / name
@@ -295,22 +320,52 @@ def execute(action, fields, approved=None):
                   "Будет выполнена проверка с сохранением отчёта, если он предусмотрен.")
         summary = "\n".join([f"{fields['tool']} · {fields['mode']}", change, f"{pinned['context']} · {uid}",
                              f"Исполнитель · {executor}", *details, f"Каталог · {folder}", f"Файл шага · {name}"])
+        if tool == "application-restart" and mode == "apply":
+            summary += f"\nЖурнал перезапуска · {name}.restart.jsonl"
         review = Review(mode, summary, (identity, params, pins, folder.stat().st_ino, name))
         if action == "plan":
             return review
 
-        def apply():
+        def validate():
             wizard.require(wizard.namespace_uid(pinned, "kube-system") == uid and
                            inputs(tool, mode, fields)[:2] == (params, pins), INVALID)
+        def apply():
             with sealed_inputs(tool, params, pinned, identity, folder, digest) as (values, kubeconfig):
                 command = arguments(tool, mode, values, pinned["context"], output, digest, executor, kubeconfig)
-                raw = invoke(command, 3600, keep=4 << 20, kubeconfig=pinned["kubeconfig"])
-            return result(tool, mode, output, raw)
+                accepted = {2: ("NOT_STARTED", "NOT_CURRENT")} if (tool, mode) == ("application-restart", "readback") else None
+                raw = invoke(command, 3600, keep=4 << 20, kubeconfig=pinned["kubeconfig"], accept_status=accepted)
+            message = result(tool, mode, output, raw)
+            if mode != "readback":
+                return message
+            value = json.loads(raw, object_pairs_hook=wizard.unique_fields)
+            wizard.require(plan_details(wizard.read_file(Path(params["plan"]), LIMIT, private=True))[0] == digest, INVALID)
+            evidence = params.get("journal") or params.get("evidence")
+            if tool == "application-restart":
+                submitted = json.loads(wizard.read_file(Path(params["plan"]), LIMIT, private=True))
+                actual = wizard.read_json(output)
+                wizard.require(fingerprint(submitted) == digest and value["planSHA256"] == digest and
+                               value["restartID"] == submitted["restartID"] and
+                               actual["schema"] == "kodex.application-restart-receipt/v1" and
+                               all(actual[key] == value[key] for key in ("status", "restartID", "planSHA256")), INVALID)
+            if value["status"] not in ("PASS", "NOT_STARTED"):
+                return message
+            verdict = "NOT_APPLIED" if value["status"] == "NOT_STARTED" else "VERIFIED"
+            for previous in ("apply", "continue"):
+                if reconcile(folder, scope(previous), previous, verdict, value, evidence=evidence):
+                    message += (" Действие не начиналось. Можно заново проверить план." if verdict == "NOT_APPLIED"
+                                else " Исходная попытка подтверждена.")
+            return message
 
         if mode in CHANGES:
-            return perform(folder, group, review, approved, apply)
+            journal = None
+            if tool == "application-restart":
+                journal = str(output) + ".restart.jsonl"
+            elif tool not in NO_JOURNAL and tool != "stable-go-release":
+                journal = params.get("journal", str(output))
+            return perform(folder, scope(mode), review, approved, apply, evidence=journal, validate=validate)
         wizard.require(review == approved, INVALID)
         with wizard.lock_directory(folder):
+            validate()
             return apply()
 
 
