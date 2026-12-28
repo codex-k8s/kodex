@@ -484,6 +484,16 @@ def main():
     drill.grid(row=9, column=0, columnspan=3, sticky="ew", pady=6)
     controls.append(drill)
 
+    def open_backup_run():
+        if not busy:
+            import portable_backup_run
+            fields = {key: value.get() for key, value in values.items() if key.startswith("targets_")}
+            portable_backup_run.BackupPanel(root, dict(fields, target=targets_digest.get()))
+
+    run_backup = ttk.Button(recovery, text="Копирование и хранение в S3…", command=open_backup_run)
+    run_backup.grid(row=10, column=0, columnspan=3, sticky="ew", pady=6)
+    controls.append(run_backup)
+
     rpc = tab("Политика RPC")
     field(rpc,"policy_profile","Обновление",options=policy.PROFILES)
     field(rpc,"policy_step","Шаг",options=policy.STEPS)

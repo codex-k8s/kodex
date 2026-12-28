@@ -70,3 +70,36 @@ func TestReviewedVerificationCommand(t *testing.T) {
 		t.Fatal("no locator")
 	}
 }
+
+// TestReviewedControllerCommands rejects implicit approval while preserving existing scheduler and one-shot commands.
+// RU: TestReviewedControllerCommands исключает неявное подтверждение и сохраняет действующие команды планировщика и разового запуска.
+func TestReviewedControllerCommands(t *testing.T) {
+	t.Setenv("DEPLOYMENT_ENVIRONMENT", "staging")
+	t.Setenv("BACKUP_CONTROLLER_RELEASE_REVISION", "sha256:"+strings.Repeat("b", 64))
+	const pin = "BACKUP_CONTROLLER_REVIEWED_RETENTION_SHA256"
+	for _, digest := range []string{"", "invalid", "sha256:" + strings.Repeat("c", 64)} {
+		t.Setenv(pin, digest)
+		for _, command := range []string{"serve", "retain", "backup", "restore-drill", "inspect-backup-policy", "inspect-retention", "retain-reviewed", "backup-reviewed"} {
+			reviewed := command == "retain-reviewed" || command == "backup-reviewed"
+			allowed := reviewed && strings.HasPrefix(digest, "sha256:") || !reviewed && digest == ""
+			if _, err := loadConfig(command); (err == nil) != allowed {
+				t.Fatalf("unexpected approval for %s", command)
+			}
+		}
+	}
+	t.Setenv(pin, "")
+	if _, err := loadConfig("restore-drill-reviewed"); err == nil {
+		t.Fatal("restore without expected pins accepted")
+	}
+	t.Setenv("BACKUP_CONTROLLER_BACKUP_ID", "20261025T000000Z-0123456789abcdef")
+	t.Setenv("BACKUP_CONTROLLER_RESTORE_ID", "qa-restore")
+	t.Setenv("BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID", "qa-approval")
+	t.Setenv("BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256", "sha256:"+strings.Repeat("c", 64))
+	if _, err := loadConfig("restore-drill-reviewed"); err == nil {
+		t.Fatal("missing restore manifest version accepted")
+	}
+	t.Setenv("BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256", "sha256:"+strings.Repeat("d", 64))
+	if _, err := loadConfig("restore-drill-reviewed"); err != nil {
+		t.Fatal(err)
+	}
+}

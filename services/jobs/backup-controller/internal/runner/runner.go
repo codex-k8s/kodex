@@ -296,7 +296,13 @@ func (runner *Runner) verify(ctx context.Context, backupID, expected string) (re
 
 // Retain deletes only policy-selected backups after a successful restore point exists, counting partial deletions.
 // RU: Retain удаляет лишь выбранные политикой копии при наличии проверенной точки восстановления и учитывает частичные удаления.
-func (runner *Runner) Retain(ctx context.Context, policy Policy) (resultErr error) {
+func (runner *Runner) Retain(ctx context.Context, policy Policy) error {
+	return runner.retain(ctx, policy, nil)
+}
+
+// retain holds the existing operation lock across plan validation, deletion and interactive readback.
+// RU: retain удерживает штатную блокировку при сверке плана, удалении и повторном интерактивном чтении.
+func (runner *Runner) retain(ctx context.Context, policy Policy, approval *retentionApproval) (resultErr error) {
 	lock, err := runner.repository.AcquireOperationLock(ctx, "retention", newBackupID(runner.now()),
 		runner.now(), operationLockTTL)
 	if err != nil {
@@ -316,18 +322,29 @@ func (runner *Runner) Retain(ctx context.Context, policy Policy) (resultErr erro
 	if err != nil {
 		return err
 	}
-	candidates := make([]retention.Candidate, 0, len(values))
-	for _, value := range values {
-		candidates = append(candidates, retention.Candidate{BackupID: value.BackupID,
-			CompletedAt: value.CompletedAt, Drilled: !drilled[value.BackupID].IsZero()})
-	}
-	selected, err := retention.Select(candidates, runner.now(), policy.MinimumAge, policy.Keep)
-	if errors.Is(err, retention.ErrNoVerifiedRestorePoint) {
-		outcome = "protected"
-		return nil
-	}
-	if err != nil {
-		return err
+	var selected []string
+	if approval == nil {
+		selected, err = selectRetention(values, drilled, runner.now(), policy, false)
+		if errors.Is(err, retention.ErrNoVerifiedRestorePoint) {
+			outcome = "protected"
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		review, err := runner.makeReview(values, drilled, approval.scope, approval.created)
+		if err != nil {
+			return err
+		}
+		if err := approval.match(review); err != nil {
+			return err
+		}
+		if review.Protected {
+			outcome = "protected"
+			return nil
+		}
+		selected = review.Delete
 	}
 	for _, backupID := range selected {
 		if err := runner.repository.DeleteBackup(ctx, backupID); err != nil {
@@ -335,13 +352,37 @@ func (runner *Runner) Retain(ctx context.Context, policy Policy) (resultErr erro
 		}
 		deleted++
 	}
+	if approval != nil {
+		after, _, err := runner.repository.Catalog(ctx)
+		if err != nil {
+			return err
+		}
+		if err := verifyRemainder(values, after, selected); err != nil {
+			return err
+		}
+	}
 	outcome = "success"
 	return nil
 }
 
 // RestoreDrill binds targets to owner approval, refuses prior terminal failures and verifies isolated restored data.
 // RU: RestoreDrill связывает цели с подтверждением владельца, отклоняет прежние terminal-отказы и проверяет восстановленные данные.
-func (runner *Runner) RestoreDrill(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets) (resultErr error) {
+func (runner *Runner) RestoreDrill(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets) error {
+	return runner.restoreDrill(ctx, approval, targets, "")
+}
+
+// RestoreReviewed binds a desktop restore to the exact reviewed manifest version and content.
+// RU: RestoreReviewed привязывает пробу из мастера к точной версии и содержимому проверенного манифеста.
+func (runner *Runner) RestoreReviewed(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets, expected string) error {
+	if expected == "" {
+		return errors.New("reviewed manifest digest is required")
+	}
+	return runner.restoreDrill(ctx, approval, targets, expected)
+}
+
+// restoreDrill checks the optional manifest pin under lock before accepting prior success or writing intent.
+// RU: restoreDrill сверяет заданную версию под блокировкой до признания прежнего успеха и записи намерения.
+func (runner *Runner) restoreDrill(ctx context.Context, approval configspec.RestoreApproval, targets configspec.RestoreTargets, expected string) (resultErr error) {
 	if err := configspec.RequireFreshRestoreApproval(approval, runner.now()); err != nil {
 		return err
 	}
@@ -364,9 +405,12 @@ func (runner *Runner) RestoreDrill(ctx context.Context, approval configspec.Rest
 	defer func() { resultErr = errors.Join(resultErr, releaseOperationLock(ctx, lock)) }()
 	requestDigest := manifest.RequestDigest(approval.ApprovalID, approval.RestoreID, approval.BackupID, targetDigest)
 	successKey := path.Join("backups", approval.BackupID, "restore-drills", approval.RestoreID+".json")
-	value, _, err := runner.repository.LoadVerifiedManifest(ctx, approval.BackupID)
+	value, receipt, err := runner.repository.LoadVerifiedManifest(ctx, approval.BackupID)
 	if err != nil {
 		return err
+	}
+	if expected != "" && reviewedManifestDigest(receipt) != expected {
+		return errors.New("reviewed restore manifest changed")
 	}
 	if exists, err := runner.repository.Exists(ctx, successKey); err != nil {
 		return err

@@ -219,9 +219,12 @@ PROFILES.update({
     "фоновый резерв": internal("Снять проверенную копию по расписанию и применить политику хранения",
         "Идентичность backup-controller с доступом к источникам и репозиторию S3",
         "Нагрузка backup-controller → serve по умолчанию → планировщик", "go test ./internal/app в backup-controller"),
-    "резерв по запросу": missing("Проверить источники, создать копию в S3 и сразу применить политику хранения",
-        "Доступ резервного исполнителя к источникам и репозиторию, включая удаление по политике", "backup-controller backup",
-        "сверка состава источников и правил удаления, подтверждение, ход и итоговая квитанция", "go test ./internal/runner в backup-controller"),
+    "резерв по запросу": ("Проверить источники, создать копию в S3 и применить политику хранения",
+        "Доступ резервного исполнителя к источникам и репозиторию, включая удаление по политике",
+        "Мастер → Цели пробы → Копирование и хранение в S3 → Создать копию и применить правила хранения",
+        "backup-controller inspect-backup-policy → backup-reviewed → общие с backup проверка, копирование и хранение",
+        "Настольный. Просмотр источников и каждого ID удаления, привязка плана под блокировкой, ID проверенной копии",
+        "test_portable_backup_run.py, go test ./internal/runner в backup-controller"),
     "чтение резерва": ("Найти копии с квитанцией, прочитать метаданные и заново сверить данные без записи",
         "Оператор с правом чтения репозитория и версий S3. Доступ к исходным БД не нужен",
         "Мастер → Цели пробы → Копии в S3 → Найти копии, Открыть копию, Сверить содержимое",
@@ -234,9 +237,11 @@ PROFILES.update({
         "portable_backup_catalog → backup-controller inspect-candidate, verify-reviewed → общая проверка verify → inspect-backup",
         "Настольный. Подтверждение точной версии, проверка под блокировкой, отдельное чтение квитанции",
         "test_portable_backup_catalog.py, go test ./internal/runner в backup-controller"),
-    "срок хранения": missing("Удалить копии согласно минимальному возрасту и количеству сохраняемых",
-        "Право удаления в репозитории", "backup-controller retain",
-        "предварительный список затронутых копий, подтверждение и проверка оставшихся", "go test ./internal/runner в backup-controller"),
+    "срок хранения": ("Удалить копии согласно минимальному возрасту и количеству сохраняемых",
+        "Право удаления в репозитории", "Мастер → Цели пробы → Копирование и хранение в S3 → Применить правила хранения",
+        "backup-controller inspect-retention → retain-reviewed → общие с retain выбор и удаление",
+        "Настольный. Список ID до подтверждения, сверка состава под блокировкой и оставшихся ID после удаления",
+        "test_portable_backup_run.py, go test ./internal/runner в backup-controller"),
     "отпечаток целей": ("Рассчитать SHA-256 набора целей и сверить привязку допуска к пробе",
         "Оператор с правом чтения своих локальных файлов целей и допуска. Для сохранения нужен личный каталог",
         "Мастер → Цели пробы → Проверить цели, Сохранить отчёт, Сверить отчёт",
@@ -250,11 +255,10 @@ PROFILES.update({
         "test_portable_backup_catalog.py и go test ./internal/runner в backup-controller"),
     "пробное восстановление": ("Выполнить пробное восстановление из репозитория в изолированные цели",
         "Реквизиты репозитория и целей, действующий допуск владельца к пробе",
-        "Мастер → Цели пробы → Копии в S3 → Перенести ID в цели пробы → Проверить цели",
-        "Выбор копии и локальная сверка перед backup-controller restore-drill",
-        "Часть. Мастер сравнивает ID копии, пробы и допуска с локальным файлом владельца и проверяет отпечаток. "
-        "Остаются подтверждение полномочий, проверка пустоты, запуск и наблюдение за пробой",
-        "test_portable_restore_targets.py, test_portable_backup_catalog.py, go test ./internal/runner в backup-controller"),
+        "Мастер → Цели пробы → Копирование и хранение в S3 → Восстановить в изолированные цели стенда",
+        "backup-controller preflight-restore → restore-drill-reviewed → общая с restore-drill проба → inspect-restore-drill",
+        "Настольный. Пустота целей, ID и срок допуска, точная версия манифеста под блокировкой и чтение квитанции",
+        "test_portable_backup_run.py, test_portable_restore_targets.py, test_portable_backup_catalog.py, go test ./internal/runner в backup-controller"),
     "чтение пробы": ("Проверить запись пробы по идентификаторам копии, восстановления, допуска и отпечатку целей",
         "Чтение репозитория и независимый план пробы",
         "Мастер → Цели пробы → Копии в S3 → Открыть копию → Сверить квитанцию пробы",
@@ -623,6 +627,11 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_backup_run.py": {
+        "резерв по запросу": ("backup-reviewed", "review", "apply", "receipt"),
+        "срок хранения": ("retain-reviewed",),
+        "пробное восстановление": ("restore-drill-reviewed",),
+    },
     "tools/install/portable_drill.py": {
         "подготовка пробы": ("render-pull", "render-backup", "render-readback", "render-restore", "render-approval",
             "custody-plan", "custody-apply", "custody-readback", "restore-inputs", "restore-inputs-readback",
@@ -786,16 +795,15 @@ MODE_PROFILES = {
     },
     BACKUP: {
         "фоновый резерв": ("serve",),
-        "резерв по запросу": ("backup",),
+        "резерв по запросу": ("backup", "inspect-backup-policy", "backup-reviewed"),
         "чтение резерва": ("list-verified", "inspect-backup", "inspect-verification"),
         "сверка резерва": ("inspect-candidate", "verify", "verify-reviewed"),
-        "срок хранения": ("retain",),
+        "срок хранения": ("retain", "inspect-retention", "retain-reviewed"),
         "отпечаток целей": ("fingerprint-targets",),
         "готовность восстановления": ("preflight-restore",),
-        "пробное восстановление": ("restore-drill",),
+        "пробное восстановление": ("restore-drill", "restore-drill-reviewed"),
         "чтение пробы": ("inspect-restore-drill",),
         "чтение целей": ("inspect-restore-targets", "inspect-restore-cleanup"),
-        "очистка пробы": ("cleanup-restore-drill",),
         "очистка пробы": ("cleanup-restore-drill",),
     },
     "services/internal/secret-broker/cmd/secret-draft-keys/main.go": {
@@ -1354,7 +1362,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_backup_run.py", "tools/install/portable_drill.py", "tools/install/portable_manual_route.py", "tools/install/portable_maintenance.py", "tools/install/portable_authority.py", "tools/install/portable_release_steps.py", "tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1451,7 +1459,7 @@ def scan(path, source):
             names.add("TOOLS")
         if path.endswith("/portable_maintenance.py"):
             names.update(("TOOLS", "IMMUTABLE", "LEGACY", "REPAIRS", "MODES"))
-        if path.endswith(("/portable_manual_route.py", "/portable_drill.py")):
+        if path.endswith(("/portable_manual_route.py", "/portable_drill.py", "/portable_backup_run.py")):
             names.add("STEPS")
         if path.endswith("/portable_components.py"):
             names.add("PARTS")
@@ -1532,7 +1540,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.15.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.16.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

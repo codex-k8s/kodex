@@ -34,6 +34,7 @@ type Config struct {
 	ReleaseRevision           string        `env:"BACKUP_CONTROLLER_RELEASE_REVISION"`
 	BackupID                  string        `env:"BACKUP_CONTROLLER_BACKUP_ID"`
 	RestoreID                 string        `env:"BACKUP_CONTROLLER_RESTORE_ID"`
+	ReviewedRetentionSHA256   string        `env:"BACKUP_CONTROLLER_REVIEWED_RETENTION_SHA256"`
 	ReviewedManifestSHA256    string        `env:"BACKUP_CONTROLLER_REVIEWED_MANIFEST_SHA256"`
 	ExpectedApprovalID        string        `env:"BACKUP_CONTROLLER_EXPECTED_APPROVAL_ID"`
 	ExpectedTargetSHA256      string        `env:"BACKUP_CONTROLLER_EXPECTED_TARGET_SHA256"`
@@ -73,7 +74,7 @@ func loadConfig(command string) (Config, error) {
 // RU: validate отклоняет неизвестные команды, небезопасные пути и настройки runtime или retention вне границ.
 func (config Config) validate(command string) error {
 	switch command {
-	case "serve", "backup", "verify", "verify-reviewed", "inspect-candidate", "retain", "restore-drill", "fingerprint-targets", "list-verified", "inspect-backup", "inspect-verification", "inspect-restore-drill", "preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill":
+	case "serve", "backup", "inspect-backup-policy", "inspect-retention", "backup-reviewed", "retain-reviewed", "restore-drill-reviewed", "verify", "verify-reviewed", "inspect-candidate", "retain", "restore-drill", "fingerprint-targets", "list-verified", "inspect-backup", "inspect-verification", "inspect-restore-drill", "preflight-restore", "inspect-restore-targets", "inspect-restore-cleanup", "cleanup-restore-drill":
 	default:
 		return errors.New("backup-controller command is invalid")
 	}
@@ -103,19 +104,26 @@ func (config Config) validate(command string) error {
 	if command == "verify" && config.BackupID == "" {
 		return errors.New("backup-controller backup ID is required")
 	}
-	if command == "verify-reviewed" {
+	if command == "backup-reviewed" || command == "retain-reviewed" {
+		if !regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(config.ReviewedRetentionSHA256) {
+			return errors.New("reviewed retention digest is required")
+		}
+	} else if config.ReviewedRetentionSHA256 != "" {
+		return errors.New("unexpected reviewed retention digest")
+	}
+	if command == "verify-reviewed" || command == "restore-drill-reviewed" {
 		if !regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(config.ReviewedManifestSHA256) {
 			return errors.New("reviewed manifest digest is required")
 		}
 	} else if config.ReviewedManifestSHA256 != "" {
 		return errors.New("unexpected reviewed manifest digest")
 	}
-	if command == "inspect-candidate" || command == "verify-reviewed" || command == "inspect-backup" || command == "inspect-verification" || command == "inspect-restore-drill" {
+	if command == "inspect-candidate" || command == "verify-reviewed" || command == "inspect-backup" || command == "inspect-verification" || command == "inspect-restore-drill" || command == "restore-drill-reviewed" {
 		if !regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}$`).MatchString(config.BackupID) {
 			return errors.New("backup metadata locator is invalid")
 		}
 	}
-	if command == "inspect-restore-drill" && (!regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`).MatchString(config.RestoreID) ||
+	if (command == "inspect-restore-drill" || command == "restore-drill-reviewed") && (!regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`).MatchString(config.RestoreID) ||
 		!regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`).MatchString(config.ExpectedApprovalID) ||
 		!regexp.MustCompile(`^sha256:[a-f0-9]{64}$`).MatchString(config.ExpectedTargetSHA256)) {
 		return errors.New("restore metadata owner binding is invalid")

@@ -285,7 +285,11 @@ class RepositoryInventoryTest(unittest.TestCase):
             group_modes(source, [*MODE_PROFILES[source][acquire], "release-upgrade"])
 
     def test_remote_backup_is_not_the_local_copy_action(self):
-        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 16)
+        self.assertEqual(sum(path == BACKUP for path, _ in self.entries), 21)
+        for name in ("backup", "retain", "restore-drill"):
+            command = name + "-reviewed"
+            self.assertEqual(self.entries[BACKUP, name], self.entries[BACKUP, command])
+            self.assertEqual(self.entries[BACKUP, command], self.entries["tools/install/portable_backup_run.py", command])
         self.assertEqual(self.entries[BACKUP, "serve"], "фоновый резерв")
         self.assertEqual(self.entries[BACKUP, "backup"], "резерв по запросу")
         self.assertEqual(self.entries[BACKUP, "inspect-verification"], "чтение резерва")
