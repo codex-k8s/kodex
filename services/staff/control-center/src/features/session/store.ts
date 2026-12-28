@@ -4,7 +4,7 @@ import {
   rememberMaintenanceLink,
 } from "@/shared/api/maintenance-link";
 import { defineStore } from "pinia";
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, nextTick, onScopeDispose, ref } from "vue";
 import { clearProviderLifecycleAttempts } from "@/features/providers/lifecycle-attempt";
 import { runtimeSecretReauthSuggestionStorageKey } from "@/features/runtime-secrets/reauth-suggestion";
 import { environmentDraftReauthKey } from "@/features/runtime/environment-draft-reauth";
@@ -216,13 +216,16 @@ export const useSessionStore = defineStore("session", () => {
       !Number.isSafeInteger(startedAt)
     )
       return;
-    if (startedAt < sessionStartedAt) {
-      // Новый вход мог завершиться раньше ответа на прежний DELETE.
-      // Сверяем поколение с сервером вместо закрытия нового профиля.
-      void refreshMetadata();
-      return;
-    }
+    const overlapping = startedAt < sessionStartedAt;
     setUnauthenticated();
+    if (overlapping) {
+      // Ответ на прежний DELETE мог пересечься с новым входом. Ожидаем
+      // размонтирования оболочки и не используем запросы, начатые до сигнала.
+      const current = generation;
+      void nextTick().then(() => {
+        if (isCurrentSession(current)) return probe();
+      });
+    }
   }
   function logoutStorage(event: StorageEvent): void {
     if (event.key === logoutSignalKey && event.newValue)

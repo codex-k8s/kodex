@@ -669,6 +669,38 @@ describe("BFF session lifecycle", () => {
     );
     expect(values.has("kodex.session.logout")).toBe(false);
   });
+  test.each(["probe", "refreshMetadata"] as const)(
+    "ответ старого %s после подтверждённого выхода не открывает вкладку",
+    async (operation) => {
+      const session = useSessionStore();
+      if (operation === "refreshMetadata") await session.probe();
+      let complete!: (value: { data: OwnerSessionMetadata }) => void;
+      api.getOwnerSession.mockReturnValueOnce(
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+      );
+      const pending = session[operation]();
+      api.getOwnerSession.mockRejectedValue({
+        kind: "unauthorized",
+        status: 401,
+        retryable: false,
+      });
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), {
+          key: "kodex.session.logout",
+          newValue: String(Date.now() - 1),
+        }),
+      );
+      complete({ data: metadata({ version: 99 }) });
+      await pending;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.phase).toBe("unauthenticated");
+      expect(session.connectionIdentity).toBe("");
+      expect(session.authenticatedBootstrap).toBeUndefined();
+      expect(api.deleteOwnerSession).not.toHaveBeenCalled();
+    },
+  );
   test("завершает соседнюю вкладку и отбрасывает запоздалый ответ без повторного выхода", async () => {
     const session = useSessionStore();
     await session.probe();
@@ -696,7 +728,10 @@ describe("BFF session lifecycle", () => {
     await vi.advanceTimersByTimeAsync(1);
     await session.probe();
     signal();
+    expect(session.connectionIdentity).toBe("");
+    await vi.advanceTimersByTimeAsync(0);
     expect(session.phase).toBe("authenticated");
+    expect(api.getBootstrapState).toHaveBeenCalledTimes(3);
   });
   test("успешный выход передаёт только время и не зависит от доступности хранилища", async () => {
     const postMessage = vi.fn();
