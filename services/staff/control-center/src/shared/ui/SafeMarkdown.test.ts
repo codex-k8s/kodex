@@ -384,6 +384,44 @@ describe("исходный запуск в ответе сотрудника", (
     expect(html).not.toContain("PRIVATE_VALUE");
   });
 
+  it("оставляет доступным только разрешённый адрес рядом с отклонённым", async () => {
+    vi.stubGlobal("location", new URL(origin));
+    const content =
+      "См. " +
+      origin +
+      path +
+      ", затем **//example.invalid" +
+      path +
+      "&token=PRIVATE_VALUE**.";
+    const html = await render(content);
+    expect(html.match(/<a href=/g)).toHaveLength(1);
+    expect(html).toContain('href="' + path + '"');
+    expect(html).toContain("<strong>—</strong>");
+    expect(html).not.toContain("PRIVATE_VALUE");
+    expect(await render(content, true)).not.toMatch(/PRIVATE_VALUE|<a /);
+  });
+
+  it.each([
+    "url=" + origin + path + "&token=PRIVATE_VALUE",
+    "//example.invalid" + path + "&token=PRIVATE_VALUE",
+    "//user:PRIVATE_VALUE@example.invalid" + path,
+    origin + "/x/.." + path + "#PRIVATE_VALUE",
+    "url=" + origin + path + "&token=__PRIVATE__",
+  ])("скрывает недоверенный адрес целиком в %s", async (url) => {
+    vi.stubGlobal("location", new URL(origin));
+    for (const content of [
+      "См. " + url + ", конец",
+      "`" + url + "`",
+      "```\n" + url + "\n```",
+      JSON.stringify({ url }),
+    ]) {
+      for (const preview of [true, false]) {
+        const html = await render(content, preview);
+        expect(html).not.toMatch(/PRIVATE|<a |Открыть исходный запуск/);
+      }
+    }
+  });
+
   it.each([
     "https://outside.invalid" + path,
     "//example.invalid" + path,

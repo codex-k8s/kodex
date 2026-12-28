@@ -37,6 +37,13 @@ describe("safeSummary", () => {
     expect(text).toBe("См. —, затем —.");
   });
 
+  it("скрывает параметры после присваивания и в адресе без схемы", () => {
+    const url = "//example.invalid/runs/run_source123?token=PRIVATE";
+    expect(
+      safeSummary("См. url=https:" + url + ", затем " + url + ".").text,
+    ).toBe("См. url=—, затем —.");
+  });
+
   it("удаляет ссылки процесса до сокращения, оставляя артикул", () => {
     const result = safeSummary(
       "Итог, ref `wlaunch_Py2bQF9gZTdAQ0TUKP3Bb8N_` (wfv_9Dw3bS7-1Mc_mUvrYPiVjOP-). wfv_00123456",

@@ -7,6 +7,7 @@ import {
   internalRunHref,
   plainRunAddress,
   redactRejectedRunAddresses,
+  runAddressCandidate,
 } from "./run-links";
 
 import type { InlineToken } from "@/shared/ui/safe-markdown";
@@ -126,7 +127,7 @@ const markup =
 // В base64url есть и дефис, и подчёркивание. Пропускаем адрес или ссылку
 // целиком при поиске разметки, чтобы appendText проверил исходную цель.
 const inlinePattern = new RegExp(
-  `(${plainRunAddress.source}|${opaqueRefPattern.source})|${markup.source}`,
+  `(${plainRunAddress.source}|${opaqueRefPattern.source})|${markup.source}|(${runAddressCandidate.source})`,
   "gu",
 );
 
@@ -145,8 +146,9 @@ function parseInline(source: string): InlineToken[] {
       bold,
       emphasis,
       italic,
+      candidate,
     ] = match;
-    if (reference) continue;
+    if (reference || candidate) continue;
     const index = match.index;
     if (index > cursor) appendText(tokens, source.slice(cursor, index));
 

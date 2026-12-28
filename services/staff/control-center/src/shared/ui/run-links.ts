@@ -8,6 +8,11 @@ const pathPattern =
 export const plainRunAddress =
   /(?:^|(?<=[\s(«“"'<>]))(?:[a-zA-Z][\w.+-]*:\/\/[^\s/"'<>]+|[\w.-]+(?::\d+)?)?\/(?:projects\/[^\s/"'<>]+\/)?runs\/run_[^\s"'<>«»“”)]*/gu;
 
+// Для скрытия учитываем и адреса, непригодные для перехода. Начинаем с
+// границы фрагмента, чтобы не искать суффикс заново на каждом символе.
+export const runAddressCandidate =
+  /(?:^|(?<=[\s()\x60"'<>«»“”[\]]))[^\s()\x60"'<>«»“”[\]]*\/runs\/run_[^\s()\x60"'<>«»“”[\]]*/gu;
+
 export function internalRunHref(address: string): string | undefined {
   if (typeof location === "undefined") return undefined;
   const { origin, host } = location;
@@ -37,10 +42,10 @@ export function internalRunHref(address: string): string | undefined {
 // отклонённый адрес запуска с параметрами, фрагментом или учётными данными.
 export function redactRejectedRunAddresses(value: string): string {
   if (!value.includes("/runs/run_") || !/[@?#]/.test(value)) return value;
-  return value.replace(plainRunAddress, (match) => {
+  return value.replace(runAddressCandidate, (match) => {
     const address = match.replace(/[.,!?;:…]+$/u, "");
-    return /[@?#]/.test(address) && !internalRunHref(address)
-      ? "—" + match.slice(address.length)
-      : match;
+    if (!/[@?#]/.test(address) || internalRunHref(address)) return match;
+    const assignment = /^[\p{L}_][\p{L}\p{N}_.-]*=/u.exec(address)?.[0] ?? "";
+    return assignment + "—" + match.slice(address.length);
   });
 }
