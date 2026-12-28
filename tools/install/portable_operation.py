@@ -1,0 +1,166 @@
+"""Общий просмотр плана и безопасные квитанции локальных операций мастера."""
+
+from dataclasses import dataclass, field
+import os
+import re
+import signal
+import subprocess
+import threading
+import time
+import uuid
+
+import portable_wizard as wizard
+from portable_kubernetes import Panel
+
+UNKNOWN = ("Результат не подтверждён. Сначала сверьте журнал и состояние цели. "
+           "При неизвестном результате повторное применение в этом каталоге запрещено.")
+INVALID = "OPERATION_INPUT_CHANGED"
+
+
+@dataclass(frozen=True)
+class Review:
+    action: str
+    details: str
+    binding: tuple = field(repr=False)
+
+
+def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None):
+    """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
+    env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
+    env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
+    with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE if payload else subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True,
+                          umask=0o077) as child:
+        expired = threading.Event()
+
+        def expire():
+            expired.set()
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+        timer = threading.Timer(timeout, expire)
+        timer.start()
+        try:
+            if payload:
+                child.stdin.write(payload)
+                child.stdin.close()
+            tail = bytearray()
+            while chunk := child.stdout.read(65536):
+                tail.extend(chunk)
+                if len(tail) > keep:
+                    del tail[:len(tail)-keep]
+            wizard.require(child.wait() == 0 and not expired.is_set(), "OPERATION_UNCONFIRMED")
+            return bytes(tail)
+        finally:
+            timer.cancel()
+            timer.join()
+
+
+def workspace(path):
+    folder = wizard.path_of(path)
+    wizard.private_directory(folder)
+    wizard.require(folder.resolve() == folder, INVALID)
+    return folder
+
+
+def prior(folder, group):
+    path = folder / (group + "-last.json")
+    if not os.path.lexists(path):
+        return None
+    data = wizard.read_json(path)
+    wizard.require(set(data) == {"attempt", "action", "state", "time"} and
+                   re.fullmatch("[a-f0-9]{32}", data["attempt"]) and
+                   re.fullmatch("[a-z0-9-]{1,60}", data["action"]) and type(data["time"]) is int and
+                   data["state"] in ("STARTED", "VERIFIED"), INVALID)
+    wizard.require(data == wizard.read_json(folder / f"{group}-{data['attempt']}.json"), INVALID)
+    result = folder / f"{group}-{data['attempt']}.done.json"
+    if result.exists():
+        completed = wizard.read_json(result)
+        wizard.require(completed == dict(data, state="VERIFIED"), INVALID)
+        return completed
+    wizard.require(data["state"] == "STARTED", INVALID)
+    return data
+
+
+def receipt(folder, group, actions):
+    record = prior(folder, group)
+    if record is None:
+        return "В этом каталоге ещё нет попыток."
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(record["time"]))
+    status = "Исполнитель подтвердил завершение." if record["state"] == "VERIFIED" else UNKNOWN
+    return f"{stamp} · {actions[record['action']]} · {record['attempt']}\n{status}"
+
+
+def perform(folder, group, review, approved, operation):
+    """До первого эффекта фиксирует намерение. Новый запуск не повторяет прерванное изменение."""
+    wizard.require(review == approved, INVALID)
+    with wizard.lock_directory(folder):
+        previous = prior(folder, group)
+        wizard.require(not previous or previous["state"] == "VERIFIED", "OPERATION_READBACK_REQUIRED")
+        attempt = uuid.uuid4().hex
+        record = dict(action=review.action, attempt=attempt, state="STARTED", time=int(time.time()))
+        wizard.write_json(folder / f"{group}-{attempt}.json", record)
+        wizard.write_json(folder / (group + "-last.json"), record, replace=True)
+        wizard.sync_directory(folder)
+        result = operation()
+        wizard.write_json(folder / f"{group}-{attempt}.done.json", dict(record, state="VERIFIED"))
+        wizard.sync_directory(folder)
+        return result
+
+
+class OperationPanel(Panel):
+    """Повторная проверка выбирает тот же специализированный исполнитель после явного подтверждения."""
+
+    def bind(self, actions, execute, info):
+        self.approved = None
+        self.actions = actions
+        self.execute = execute
+        self.info = info
+        self.action_buttons = self.buttons(actions, self.start)
+        for value in self.values.values():
+            value.trace_add("write", self.invalidate)
+        self.invalidate()
+
+    def invalidate(self, *_):
+        self.approved = None
+        self.status.set(self.info)
+        self.refresh()
+
+    def refresh(self):
+        if not self.pending and getattr(self, "timer_handle", None):
+            self.window.after_cancel(self.timer_handle)
+            self.timer_handle = None
+        if hasattr(self, "action_buttons") and "apply" in self.action_buttons:
+            self.action_buttons["apply"].state(["!disabled" if self.approved and not self.pending else "disabled"])
+
+    def start(self, action):
+        from tkinter import messagebox
+        if self.pending:
+            return
+        fields, approved = self.fields(), self.approved
+        if action == "apply" and (approved is None or
+            not messagebox.askokcancel(self.actions[action], approved.details, parent=self.window, default="cancel")):
+            return
+        self.approved = None
+        started = time.monotonic()
+
+        def finish(result):
+            if isinstance(result, Review):
+                self.approved = result
+                self.status.set(result.details)
+            else:
+                self.status.set(result)
+            self.refresh()
+
+        def tick():
+            if self.pending and self.timer_started == started:
+                self.status.set(f"{self.actions[action]} · прошло {int(time.monotonic() - started)} с")
+                self.timer_handle = self.window.after(1000, tick)
+
+        self.timer_started = started
+        self.run(lambda: self.execute(action, fields, approved), finish,
+                 UNKNOWN if action == "apply" else self.info + " Проверьте права, параметры и файлы.",
+                 self.actions[action] + "…")
+        self.timer_handle = self.window.after(1000, tick)

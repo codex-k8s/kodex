@@ -8,7 +8,7 @@ fail() {
 
 usage() {
   printf '%s\n' \
-    "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive]" \
+    "Usage: $0 [--env-file <path>] [--components <comma-list|all>] [--non-interactive] [--check-configuration]" \
     'Components: host,cert-manager,identity,trust,management,registry,arc,secrets,platform' \
     'Verified release: install.sh --signed-release --tag <tag> --output-parent <private-directory>' \
     'Desktop installation: install.sh --desktop' \
@@ -37,11 +37,13 @@ fi
 env_file="$repository_root/.kodex-env"
 components=""
 non_interactive=false
+check_configuration=false
 while (($# > 0)); do
   case "$1" in
     --env-file) env_file="${2:-}"; shift 2 ;;
     --components) components="${2:-}"; shift 2 ;;
     --non-interactive) non_interactive=true; shift ;;
+    --check-configuration) check_configuration=true; non_interactive=true; shift ;;
     --help) usage; exit 0 ;;
     *) usage; fail "unsupported argument: $1" ;;
   esac
@@ -177,6 +179,24 @@ fi
 if ! component_selected registry && any_component_selected secrets platform &&
   [[ ! -e "$material_directory" ]]; then
   kodex_require_env KODEX_RELEASE_REGISTRY_USERNAME KODEX_RELEASE_REGISTRY_PASSWORD || exit 1
+fi
+# Мастер проверяет тот же набор обязательных полей без открытия внешних соединений.
+if [[ "$check_configuration" == true ]]; then
+  if component_selected host; then
+    [[ -n "${KODEX_HOST_OPERATOR_USER:-${SUDO_USER:-}}" ]] || fail 'host operator is required'
+  fi
+  if component_selected management; then
+    kodex_require_env KODEX_PUBLIC_IPV4_CIDR || exit 1
+  fi
+  if component_selected registry; then
+    kodex_require_env KODEX_INGRESS_CLASS KODEX_CLUSTER_ISSUER || exit 1
+  fi
+  if ! component_selected registry && any_component_selected identity management &&
+    [[ ! -e "$material_directory" ]]; then
+    kodex_require_env KODEX_RELEASE_REGISTRY_USERNAME KODEX_RELEASE_REGISTRY_PASSWORD || exit 1
+  fi
+  printf 'Kodex installation configuration checked\n'
+  exit 0
 fi
 if component_selected host; then
   host_operator_user=${KODEX_HOST_OPERATOR_USER:-${SUDO_USER:-}}

@@ -329,6 +329,14 @@ class RepositoryInventoryTest(unittest.TestCase):
             self.assertEqual(self.entries["tools/install/portable_release_discovery.py", mode], self.entries[UPDATE, mode])
         self.assertIn("ReleaseTagPicker", PROFILES[self.entries[UPDATE, "select"]][3])
 
+    def test_component_checkboxes_cover_installer_dependencies_and_separate_host_reset(self):
+        desk = "tools/install/portable_components.py"
+        self.assertIn("--check-configuration", self.flags["install.sh"])
+        for mode in MODE_PROFILES["install.sh"]["состав установки"]:
+            self.assertIn((desk, mode), self.entries)
+        self.assertEqual(self.entries[desk, "reset-apply"], "сброс хоста")
+        self.assertNotEqual(self.entries[desk, "host"], self.entries[desk, "reset-apply"])
+
     def test_paired_release_only_offers_readback(self):
         desk = "tools/install/portable_paired_release.py"
         self.assertEqual({mode for path, mode in self.entries if path == desk}, {"plan", "status", "terminal-status"})

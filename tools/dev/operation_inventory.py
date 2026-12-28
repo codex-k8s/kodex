@@ -102,9 +102,10 @@ PROFILES.update({
         "Установка и восстановление", "install.sh → portable_desktop или portable_wizard",
         "Настольный. Вход через --desktop. --portable-wizard запускает текстовый сценарий",
         "test_portable_desktop.py, test_portable_wizard.py"),
-    "состав установки": missing("Выбрать компоненты и параметры хоста, выполнить этапы подготовки вне переносимого профиля",
-        "Оператор хоста с правами выбранного этапа, для подготовки хоста root", "install.sh --components, --env-file, --non-interactive",
-        "выбор компонентов и зависимостей до запуска платформы, показ изменений хоста и проверка результата", "test-install-contract"),
+    "состав установки": ("Выбрать и проверить компоненты по закрытому файлу установки", "Оператор цели, для подготовки локального узла root",
+        "Мастер → Установка → Установка по компонентам → Проверить состав, Установить, Сверить результат",
+        "install.sh --check-configuration → --components --non-interactive --env-file", "Настольный. Файл .kodex-env и состав проверяет сам установщик. Запуск узла отделён от остальных компонентов",
+        "test_portable_components.py, install-contract-test.sh"),
     "профиль установки": ("Подготовить настройки до первого запуска, включая канал обслуживания",
         "Оператор с доверенными исходными файлами и личным каталогом для результата",
         "Установка → Вход и сеть → Профиль развёртывания",
@@ -322,40 +323,48 @@ PROFILES.update({
     "доступ NATS": internal("Создать и сверить пользователей и материалы подключения NATS",
         "Оператор файлов брокера и его учётных записей", "Подготовка служебных подключений → materialize-nats-runtime-users.sh и reconcile-nats-runtime-users.sh",
         "test-install-contract"),
-    "подготовка хоста": missing("Настроить узел, сеть и доступ узла к реестру образов до первого запуска",
-        "root на целевом узле", "install.sh → prepare-host.sh, configure-node-registry.sh и настройка IPv6",
-        "предварительная проверка хоста, план изменения SSH и сети с подтверждением, независимая проверка подключения", "test-install-contract"),
-    "сброс хоста": missing("Уничтожить установку на хосте", "root и явный --confirm-destroy", "reset-host.sh",
-        "идентификация хоста, перечень удаляемых данных, проверка копии, отдельное подтверждение и проверка результата", "Отказ без подтверждения на одноразовом хосте"),
+    "подготовка хоста": ("Настроить узел, сеть и доступ узла к реестру образов до первого запуска", "root на целевом узле и независимый вход по SSH",
+        "Мастер → Установка → Установка по компонентам → Подготовка узла, Реестр образов",
+        "prepare-host.sh preflight → apply → readback. install.sh registry → configure-node-registry.sh", "Настольный. Второй вход по SSH оператор сохраняет и проверяет лично",
+        "test_portable_components.py, install-contract-test.sh"),
+    "сброс хоста": ("Удалить установку с согласованного пустого узла", "root и подтверждение с независимым входом и проверенной копией",
+        "Мастер → Установка → Установка по компонентам → Сброс пустого узла → Проверить узел, Сбросить узел",
+        "reset-host.sh --confirm-destroy", "Настольный. Защита имени и загрузки узла, сверка внешнего SHA-256 копии, отдельное подтверждение и проверка удаления",
+        "test_portable_components.py, install-contract-test.sh"),
     "чистка установки": missing("Снять инвентаризацию, установить принадлежность объектов и удалить подтверждённые остатки локальной установки",
         "Оператор целевого кластера, для образов доступ к среде исполнения контейнеров", "installation_inventory.py → installation_cleanup.py → installation_apply.py или installation_images.py",
         "отображение принадлежности, исключение чужих объектов, подтверждение точного плана и итоговая инвентаризация", "Проверка отказа при смене UID на одноразовом стенде"),
     "чистка образов": internal("Проверить локальные имена и удалить выбранные образы среды исполнения",
         "Точечный доступ к среде исполнения узла", "installation_images.py → installation-runtime", "Сверка плана и результата на одноразовом узле"),
-    "вход и сертификаты": missing("Установить сертификаты, службу входа и параметры OIDC, сверить доступ и завершить первичную настройку",
-        "Оператор кластера, для настройки Keycloak администратор целевой области", "install.sh cert-manager и identity → bootstrap-cert-manager.sh, infra/identity и configure-keycloak.sh",
-        "выбор целевой области, проверка адресов, подтверждение настройки и проверка входа до завершения первичного доступа", "test-install-contract"),
-    "панели": missing("Подключить выбранные административные панели и мониторинг",
-        "Оператор Kubernetes с правом установки компонентов", "install.sh management → infra/management-surfaces/bootstrap.sh",
-        "выбор состава и области мониторинга, проверка входа и сверка доступных панелей", "scripts/tests/management-surfaces-test.sh"),
+    "вход и сертификаты": ("Установить сертификаты, службу входа и параметры OIDC", "Оператор кластера, для Keycloak администратор целевой области",
+        "Мастер → Установка → Установка по компонентам → Сертификаты, Вход через Keycloak",
+        "install.sh cert-manager и identity → bootstrap-cert-manager.sh, infra/identity и configure-keycloak.sh", "Настольный. Конфигурация области kodex из файла и штатная сверка. Пользовательский вход проверяется в браузере",
+        "test_portable_components.py, install-contract-test.sh"),
+    "панели": ("Подключить выбранные административные панели и мониторинг", "Оператор Kubernetes с правом установки компонентов",
+        "Мастер → Установка → Установка по компонентам → Вход через Keycloak, Панели и мониторинг, Административные панели",
+        "install.sh management → infra/management-surfaces/bootstrap.sh", "Настольный. Выбор состава панелей, применение и readback, затем вход в браузере",
+        "test_portable_components.py, install-contract-test.sh"),
     "публичный вход": missing("Подготовить или заменить публичный вход и восстановить состояние после сбоя",
         "Оператор узла и публичной маршрутизации", "infra/public-ingress → edge-plan, edge-release, edge-rebind, edge-boot-recovery",
         "план привязки, подтверждение, проверка доступности и восстановление либо откат", "Проверка входа и предшествующего состояния на одноразовой цели"),
     "исполнитель входа": internal("Выполнить привязанный к узлу шаг настройки точки входа", "Системная служба узла",
         "Подготовка или восстановление публичного входа → edge-unit-worker", "Проверка привязки к узлу при восстановлении"),
-    "GitHub и ARC": missing("Настроить права автоматизации GitHub и исполнителей ARC",
-        "Владелец репозитория для политик GitHub, оператор кластера для ARC", "configure-github.sh → infra/github и install.sh arc → infra/arc",
-        "выбор репозитория и ревизии, план политик, подтверждение и проверка регистрации исполнителя", "test-install-contract"),
+    "GitHub и ARC": ("Настроить права автоматизации GitHub и исполнителей ARC", "Владелец репозитория и оператор целевого кластера",
+        "Мастер → Установка → Установка по компонентам → Реестр образов, Исполнители GitHub",
+        "configure-github.sh → infra/github и install.sh arc → infra/arc", "Настольный. Штатный репозиторий codex-k8s/kodex, привязка текущей чистой ревизии, проверка политик и исполнителей",
+        "test_portable_components.py, install-contract-test.sh"),
     "контроль сборки": internal("Проверить владельца запуска, подготовить параметры и политики исполнителей", "Служебное окружение сборки и проверяемый владелец",
         "Настройка ARC и выполнение GitHub Actions → подготовка параметров, проверка допуска задания", "Проверка отказа при смене владельца запуска"),
-    "поставка Actions": missing("Запустить сборку и развёртывание через GitHub Actions по закреплённой ревизии",
-        "Владелец GitHub, оператор с доступом к цели и проверенному профилю", "install.sh → release-platform.sh → GitHub Actions",
-        "выбор ревизии, подтверждение профиля и показ результата запусков сборки и доставки", "test-install-contract"),
+    "поставка Actions": ("Запустить сборку и развёртывание через GitHub Actions по закреплённой ревизии", "Владелец GitHub, оператор с доступом к цели и проверенному профилю",
+        "Мастер → Установка → Установка по компонентам → Поставка из Actions",
+        "install.sh platform → release-platform.sh → GitHub Actions", "Настольный. Точная ревизия, web-only, сверка номеров сборки и подготовки, штатный readback",
+        "test_portable_components.py, install-contract-test.sh"),
     "доступ к хосту": missing("Подготовить и проверить доступ оператора Teleport", "Оператор узла и кластера",
         "infra/teleport/bootstrap-host.sh, bootstrap.sh", "проверка конфигурации, подтверждение и независимая проверка входа", "Ручная проверка второго входа на изолированной цели"),
-    "установка служб": missing("Подготовить базовые службы и реестр первичной установки",
-        "Оператор кластера и хранилища", "infra/bootstrap-registry и infra/service-infrastructure",
-        "выбор инфраструктурных параметров, план, подтверждение и проверка служб до запуска Control Center", "test-install-contract"),
+    "установка служб": ("Подготовить базовые службы и реестр первичной установки", "Оператор кластера и хранилища",
+        "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
+        "install.sh trust и registry → infra/bootstrap-registry и infra/service-infrastructure", "Настольный. Параметры из закрытого файла, подтверждение и штатная проверка обеих служб",
+        "test_portable_components.py, install-contract-test.sh"),
     "доступ SSH": missing("Подготовить целевой узел SSH Compose, применить или откатить конфигурацию",
         "Оператор конкретного узла с его разрешённым профилем", "tools/ssh-compose/target.py → bootstrap.py",
         "выбор узла, просмотр плана и сетевой политики, подтверждение, проверка и возврат", "Проверка отказа при подмене цели"),
@@ -589,6 +598,14 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_components.py": {
+        "состав установки": ("plan", "apply", "status"),
+        "подготовка хоста": ("host",),
+        "сброс хоста": ("reset-plan", "reset-apply", "reset-status"),
+        "вход и сертификаты": ("cert-manager", "identity"),
+        "панели": ("management",), "установка служб": ("registry", "trust"),
+        "GitHub и ARC": ("arc",), "поставка Actions": ("platform",), "материалы": ("secrets",),
+    },
     "tools/install/portable_paired_release.py": {
         "связанные токены": ("plan", "status", "terminal-status"),
     },
@@ -780,7 +797,7 @@ def registered_paths():
         "канал": "maintenance_channel.py",
         "копия базы": "maintenance_backup.py maintenance_backup_queue.py portable_backup.py portable_rehearsal.py",
         "маршруты": "provider_catalog_online.py provider_route_review.py",
-        "мастер": "portable_desktop.py portable_wizard.py",
+        "мастер": "portable_desktop.py portable_wizard.py portable_operation.py",
         "обновление установки": "portable_queue_upgrade.py",
         "материалы": (
             "egress_bootstrap_projection.py egress_secret_access.py email_projection.py generate-material.sh "
@@ -1244,7 +1261,7 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
+DESKTOP_ACTIONS = {"tools/install/portable_components.py", "tools/install/portable_paired_release.py", "tools/install/portable_provider.py", "tools/install/portable_release_discovery.py",
                    "tools/install/portable_sandbox.py", "tools/install/portable_diagnostics.py",
                    "tools/install/portable_keys.py", "tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
                    "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
@@ -1337,6 +1354,8 @@ def scan(path, source):
                         and ast.unparse(node.targets[0]) == "OPERATIONS")
             modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
+        if path.endswith("/portable_components.py"):
+            names.add("PARTS")
         if path.endswith("/portable_sandbox.py"):
             names.add("MODES")
         if path.endswith("/portable_backup_catalog.py"):
@@ -1414,7 +1433,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.9.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.10.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

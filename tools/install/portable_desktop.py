@@ -299,6 +299,14 @@ def main():
     field(target, "render", "Манифест поставки", path=True)
     field(target, "render_sha256", "SHA-256 из ведомости")
     field(target, "resume_stage", "Этап для продолжения", options=RESUME_STAGES)
+    def open_components():
+        if not busy:
+            import portable_components
+            portable_components.ComponentsPanel(root, values["state"].get())
+
+    components = ttk.Button(target, text="Установка по компонентам…", command=open_components)
+    components.grid(row=target.grid_size()[1], column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+    controls.append(components)
     access = tab("Вход и сеть")
     field(access, "identity", "Вход", options=wizard.IDENTITY)
     field(access, "tls", "HTTPS", options=wizard.TLS)
