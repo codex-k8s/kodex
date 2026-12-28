@@ -1,5 +1,6 @@
 """Запуск окон мастера в настоящем цикле событий Tk без подмены обработчиков."""
 
+import gc
 from pathlib import Path
 import time
 from unittest.mock import patch
@@ -18,6 +19,8 @@ class NetworkTools:
         import tkinter as tk
         from tkinter import ttk
 
+        # Освобождаем переменные предыдущего окна в потоке Tcl до запуска фоновых задач.
+        gc.collect()
         errors = []
         completed = False
         mainloop = tk.Tk.mainloop

@@ -19,8 +19,8 @@ PROFILES = {
                "Оператор ОС и kubeconfig цели", "Установка и восстановление → Рассчитать план, Проверить установку, Проверить том, Установить, Проверить продолжение, Продолжить установку, Сверить состояние, Сохранить профиль", "portable_desktop → portable_wizard → install.sh --portable-release", "Настольный. Продолжение до первой публикации и после неё. Переносимый профиль загружается с параметрами новой цели", "test_portable_desktop.py, test_portable_wizard.py"),
     "копия базы": ("Копия Control Plane, сверка и пробное восстановление новой или сохранённой копии",
                    "Владелец установки. Подключает оператор k3d-kodex с get и pods/exec, приватный каталог, для пробы локальный Docker",
-                   "Администрирование → Резервная копия базы. Подключение каталога в мастере → Копия базы", "POST /api/v1/administration/backups, GET /api/v1/administration → portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
-                   "Веб. Только локальный архив Control Plane", "test_portable_backup.py, test_maintenance_backup.py, TestInstallationMaintenanceComponent"),
+                   "Администрирование → Резервная копия базы. Мастер → Копия базы → Проверить источник, Сохранить копию, Сверить копию, Пробное восстановление или Подключить к Control Center", "POST /api/v1/administration/backups, GET /api/v1/administration → portable_backup → control-plane-pre-migration-backup.mjs и portable_rehearsal",
+                   "Веб и мастер. Только локальный архив Control Plane", "test_portable_archive_equivalence.py, test_portable_backup.py, test_maintenance_backup.py, TestInstallationMaintenanceComponent"),
     "готовность": ("Проверка служб и увеличение минимального времени готовности",
                    "Чтение с organization.manage в организации установки. План подтверждает владелец. Исполнителю нужны get и patch Deployment в kodex-system",
                    "Администрирование → Режим обслуживания → Готовность к обновлению → Применить план готовности. Подключение в мастере → Доступность",
@@ -35,10 +35,10 @@ PROFILES = {
                    "test_maintenance_backup.py, test_portable_availability.py"),
     "канал": ("Подключение отдельного сервиса связи и переключение режима обслуживания",
               "Профиль создаёт оператор поставки. Режим переключает администратор установки с organization.manage",
-              "Администрирование → Режим обслуживания → Проверить состояние, включить или выключить",
+              "Мастер → Вход и сеть → Профиль развёртывания. Администрирование → Режим обслуживания → Проверить состояние, включить или выключить",
               "deployment_profile.render → maintenance_channel.attach. GET /api/v1/administration, PUT /api/v1/administration/maintenance, GET /maintenance/v1/check, GET /maintenance/api/v1/administration, POST /maintenance/api/v1/administration/backups, POST /maintenance/api/v1/administration/availability",
               "Параметр включения канала задаётся при подготовке профиля. Переключение веб-панели, проверка служб и заявки владельца на копию или подготовку служб. При сбое bootstrap после перезагрузки доступны подготовка служб и команды копирования с повторной проверкой прав. При полном отключении шлюза только проверка связи",
-              "test_maintenance_channel.py, TestInstallationMaintenanceComponent, platform-views.synthetic.spec.ts"),
+              "test_portable_settings_equivalence.py, test_maintenance_channel.py, TestInstallationMaintenanceComponent, platform-views.synthetic.spec.ts"),
     "отчёт образа": ("Просмотр отчёта о рисках конкретной ревизии",
               "Владелец или администратор с доступом к рецепту и артефакту. Для исходных материалов нужен локальный оператор с доступом к Pod реестра",
               "Образы → рецепт → Отчёт об уязвимостях (#vulnerability-report). Мастер → Доступность → Сверить отчёт сканера",
@@ -126,7 +126,7 @@ PROFILES.update({
         "Установка → Вход и сеть → Профиль развёртывания",
         "portable_deployment_profile → deployment_profile.parse_profile, render_profile, read_render_profile",
         "Настольный. Редактор JSON, просмотр изменений по ресурсам, сохранение новых файлов и сверка без доступа к кластеру",
-        "test_deployment_profile.py, test_portable_desktop.py"),
+        "test_portable_settings_equivalence.py, test_deployment_profile.py, test_portable_desktop.py"),
     "вход поставки": ("Передать управление переносимой установке", "Оператор установки",
         "Мастер → Рассчитать план или Проверить установку", "install.sh → portable-release.sh --mode",
         "Настольный. Режимы install.sh --portable-release запускаются по фазам из раздела «Установка». У каждой фазы собственная проверка ниже", "test_portable_wizard.py"),
@@ -1713,7 +1713,15 @@ MATERIAL = "test_portable_material_equivalence.MaterialEquivalence."
 TUNNEL = "test_portable_tunnel_equivalence.TunnelEquivalence."
 DELIVERY = "test_portable_delivery_equivalence.DeliveryEquivalence."
 DIAGNOSTICS = "test_portable_diagnostics_equivalence.DesktopEquivalence."
+SETTINGS = "test_portable_settings_equivalence.SettingsEquivalence."
+ARCHIVE = "test_portable_archive_equivalence.ArchiveEquivalence."
 PAIRS = {
+    "профиль установки": (RESULT, "Сравнение и сохранение YAML с внешними OIDC и TLS либо комплектным входом",
+                            (SETTINGS + "test_external", SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
+    "канал": (RESULT, "Только подготовка ресурсов канала с комплектным входом, без переключения режима",
+                 (SETTINGS + "test_channel", SETTINGS + "test_reject_profile")),
+    "копия базы": (RESULT, "Создание локальной копии и сверка архива, без веб-заявки и пробы из мастера",
+                     (ARCHIVE + "test_backup",)),
     "мастер": (RESULT, "Расчёт плана без kubeconfig", (DELIVERY + "test_plan_external",)),
     "вход поставки": (RESULT, "Передача плана установки из мастера и текстового установщика",
                        (DELIVERY + "test_plan_external",)),
@@ -1790,7 +1798,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.33.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.34.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
@@ -1983,8 +1991,12 @@ def report():
         "Нужны Linux с пользовательскими пространствами имён, Python с Tk и PyYAML, Xvfb, xauth, Bubblewrap, "
         "Bash, jq, yq, kubectl, Node.js, OpenSSL, Go и заполненный локальный кеш зависимостей. "
         "Тесты внешнего доступа используют TLS на loopback. У выпуска временный ключ и имитация GitHub. "
+        "В группе `--group settings` сравниваются файлы после локального рендера. "
+        "Для `--group archive` нужны непривилегированный пользователь, полный комплект PostgreSQL 18 в PATH "
+        "и минимум 4 ГиБ свободного места для штатной проверки каталога. Тест заменяет kubectl, запускает "
+        "PostgreSQL без TCP и независимо восстанавливает обе копии с проверкой данных в отдельных базах. "
         "Из корня репозитория выполните "
-        "`timeout 420s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
+        "`timeout 540s xvfb-run -a -s '-screen 0 1600x1200x24' python3 -B tools/dev/test_operation_equivalence.py`. "
         "Для отдельной группы добавьте `--group` и её имя, например `--group tunnel` для локального туннеля. "
         "Список групп доступен через `python3 -B tools/dev/test_operation_equivalence.py --help`. "
         "Мастер открывается в Tk, консольная программа запускается отдельно. Проверки используют временные файлы "

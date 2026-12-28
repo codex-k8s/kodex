@@ -48,7 +48,7 @@ def compare(before, after):
 
 
 def prepare(fields):
-    """Не запускает внешние команды и не применяет полученное описание."""
+    """Готовит локальные ресурсы, включая kustomize канала, без обращения к кластеру."""
     import yaml
     settings = profile.parse_profile(fields['profile'].encode())
     raw = wizard.read_file(wizard.path_of(fields['input']), LIMIT)
@@ -130,6 +130,7 @@ def show(parent):
         try:
             settings = profile.parse_profile(wizard.read_file(wizard.path_of(path), 32768))
         except (OSError, ValueError, TypeError, RecursionError, wizard.Rejected):
+            invalidate()
             status.set('Не удалось открыть профиль. Проверьте путь, формат и поля JSON.')
             return
         editor.delete('1.0', 'end')
