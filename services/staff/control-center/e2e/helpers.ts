@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type {
   Agent,
+  AgentEffectiveCapabilityPage,
   InstructionCommand,
   RevisionImpactPlan,
 } from "../src/shared/api/generated/openapi/types.gen";
@@ -268,13 +269,10 @@ export async function publishAgent(page: Page): Promise<void> {
     expect(response.body.ref).toBe(agentRef);
     return response.body;
   };
+  await page.locator("#agent-tab-instructions").click();
   let agent = await readAgent();
   const validate = page.getByRole("button", { name: "Проверить инструкции" });
-  if (
-    agent.draftInstructions &&
-    agent.draftInstructions.state !== "VALID" &&
-    (await validate.count()) > 0
-  ) {
+  if (agent.draftInstructions && agent.draftInstructions.state !== "VALID") {
     await expect(validate).toBeEnabled();
     const validation = page.waitForResponse(
       (response) =>
@@ -290,8 +288,8 @@ export async function publishAgent(page: Page): Promise<void> {
   }
 
   const publish = page.getByRole("button", { name: "Опубликовать инструкции" });
-  if ((await publish.count()) > 0) {
-    expect(agent.draftInstructions?.state).toBe("VALID");
+  if (agent.draftInstructions) {
+    expect(agent.draftInstructions.state).toBe("VALID");
     await expect(publish).toBeEnabled();
     const prepared = page.waitForResponse(
       (response) =>
@@ -309,14 +307,15 @@ export async function publishAgent(page: Page): Promise<void> {
     expect(plan.kind).toBe("AGENT_INSTRUCTIONS");
     expect(plan.state).toBe("PREPARED");
     expect(plan.sourceRef).toBe(agentRef);
+    expect(plan.total).toBe(1);
     expect(plan.sourceVersion).toBe(agent.version);
-    expect(plan.draftRef).toBe(agent.draftInstructions?.ref);
-    expect(plan.draftVersion).toBe(agent.draftInstructions?.version);
+    expect(plan.draftRef).toBe(agent.draftInstructions.ref);
+    expect(plan.draftVersion).toBe(agent.draftInstructions.version);
     const panel = page.locator(".publication-impact");
     await expect(panel).toBeVisible();
     // Этот сценарий применяет инструкции своему Agent, а не всем consumers.
     const consumer = panel.getByRole("checkbox", {
-      name: agentRef,
+      name: agent.name,
       exact: true,
     });
     await expect(consumer).toBeVisible();
@@ -362,9 +361,19 @@ export async function publishAgent(page: Page): Promise<void> {
     await impactDialog.getByRole("button", { name: "Закрыть" }).click();
     await expect(impactDialog).toHaveCount(0);
   }
+  // При создании сотрудника сервер уже опубликовал инструкции.
+  // Во всех случаях проверяем состояние именно его текущей привязки.
+  const current = await readAgent();
+  expect(current.publishedInstructions?.state).toBe("PUBLISHED");
+  expect(current.instructionBinding).toMatchObject({
+    effective: true,
+    revisionRef: current.publishedInstructions?.ref,
+  });
   await expect(
-    page.locator(".panel").filter({ hasText: "Инструкции" }),
-  ).toContainText("Опубликован");
+    page.locator(
+      "#agent-panel-instructions .instructions-panel__head .status-badge",
+    ),
+  ).toHaveAttribute("data-state", "PUBLISHED");
 }
 
 export async function ensureAgentCapability(
@@ -372,25 +381,63 @@ export async function ensureAgentCapability(
   projectRef: string,
   agentRef: string,
   capabilityName: string | RegExp,
+  requiredKey?: string,
 ): Promise<void> {
+  const agentPath = `/api/v1/agents/${encodeURIComponent(agentRef)}`;
   await gotoWithRetry(page, `/projects/${projectRef}/agents/${agentRef}`);
-  let capability = page.getByRole("checkbox", { name: capabilityName });
-  if ((await capability.count()) === 0) {
-    await page.getByRole("tab", { name: "Возможности" }).click();
-    capability = page.getByRole("checkbox", { name: capabilityName });
-  }
+  await page.locator("#agent-tab-access").click();
+  const panel = page.locator("#agent-panel-access");
+  if (requiredKey) await panel.getByRole("searchbox").fill(requiredKey);
+  const title = page.locator("strong").filter({ hasText: capabilityName });
+  const capability = panel
+    .locator(".effective-capabilities__row")
+    .filter({ has: title })
+    .getByRole("checkbox");
+  await expect(capability).toHaveCount(1);
   await expect(capability).toBeVisible();
+  if (requiredKey) await expect(capability).toHaveValue(`${requiredKey}::`);
   if (!(await capability.isChecked())) {
     const response = page.waitForResponse(
       (candidate) =>
         candidate.request().method() === "POST" &&
-        candidate.url().includes(`/api/v1/agents/${agentRef}/commands`),
+        new URL(candidate.url()).pathname === `${agentPath}/commands`,
     );
     await capability.check();
-    expect((await response).ok()).toBe(true);
-    await expect(page.getByText("Сохраняем возможность…")).toHaveCount(0);
+    const result = await response;
+    expect(result.ok()).toBe(true);
+    if (requiredKey)
+      expect(result.request().postDataJSON()).toEqual({
+        action: "GRANT_CAPABILITY",
+        capabilityKey: requiredKey,
+      });
+    await expect(panel.getByText("Сохраняем возможность…")).toHaveCount(0);
   }
   await expect(capability).toBeChecked();
+  // Для немедленного запуска проверяем фактическую доступность после выдачи.
+  // Другие сценарии могут отдельно привязать аккаунт модели следующим шагом.
+  if (requiredKey) {
+    const readback =
+      await readJsonWithNetworkRetry<AgentEffectiveCapabilityPage>(
+        page,
+        `${agentPath}/effective-capabilities?query=${encodeURIComponent(requiredKey)}`,
+      );
+    expect(readback.status).toBe(200);
+    expect(readback.body).toMatchObject({
+      agentRef,
+      projectRef,
+      runtimeReady: true,
+    });
+    expect(
+      readback.body.items.filter((item) => item.key === requiredKey),
+    ).toEqual([
+      expect.objectContaining({
+        source: "PLATFORM",
+        requested: true,
+        effective: true,
+        reason: "AVAILABLE",
+      }),
+    ]);
+  }
 }
 
 export async function launchAgent(page: Page, task: string): Promise<string> {
