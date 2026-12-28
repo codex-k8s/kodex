@@ -213,11 +213,9 @@ func (repository *Repository) ReplaceChatRoomMembers(ctx context.Context, p valu
 	if err != nil {
 		return empty, err
 	}
-	// The creator is first and the other users are sorted by roomAudience.
-	// Автор стоит первым, остальных участников упорядочивает roomAudience.
-	audienceChanged := !slices.EqualFunc(rec.room.Users, people, func(member entity.ChatRoomMember, ref string) bool {
-		return member.Ref == ref
-	})
+	// Compare stored references even when a project permission currently hides a reader.
+	// Сверяем сохранённые ссылки даже при временной потере читателем доступа к проекту.
+	audienceChanged := !slices.Equal(rec.userRefs, people)
 	err = tx.QueryRow(ctx, chatRoomReplace, current.organizationID, current.actorID, roomRef, people, staff, m.IdempotencyKey, digest, rec.room.Version).Scan(&rec.room.Version)
 	if err != nil {
 		return empty, chatPinWriteError(err)

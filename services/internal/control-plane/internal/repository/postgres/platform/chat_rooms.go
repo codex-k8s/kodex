@@ -88,6 +88,7 @@ var chatRoomDispatch string
 // roomRecord отделяет внутренние границы проекта и данные повтора от публичной беседы.
 type roomRecord struct {
 	room                           entity.ChatRoom
+	userRefs                       []string
 	projectID, editKey, editDigest string
 }
 
@@ -118,12 +119,12 @@ func selectRooms(ctx context.Context, tx pgx.Tx, current scope, project, room, c
 	for rows.Next() {
 		var rec roomRecord
 		c := &rec.room
-		var users, agents []string
+		var agents []string
 		var userNames, agentNames []*string
-		if err := rows.Scan(&c.Ref, &c.ProjectRef, &rec.projectID, &c.Title, &c.Version, &c.CanManage, &users, &agents, &rec.editKey, &rec.editDigest, &userNames, &agentNames); err != nil {
+		if err := rows.Scan(&c.Ref, &c.ProjectRef, &rec.projectID, &c.Title, &c.Version, &c.CanManage, &rec.userRefs, &agents, &rec.editKey, &rec.editDigest, &userNames, &agentNames); err != nil {
 			return nil, errs.ErrUnavailable
 		}
-		c.Users = roomMembers(users, userNames)
+		c.Users = roomMembers(rec.userRefs, userNames)
 		c.Agents = roomMembers(agents, agentNames)
 		items = append(items, rec)
 	}

@@ -37,7 +37,9 @@ func TestChatRoomFileEventsComponent(t *testing.T) {
 	execute := newComponentCommandExecutor(t, ctx, service, "room-file-events-")
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Room refresh", Language: "en"}).Project
 	member, ref := previewAuthorityActor(t, ctx, repository, service, owner, "room-refresh-member",
-		[]string{"project.view", "artifact.view", "artifact.download"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+		[]string{"artifact.view", "artifact.download"}, entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref})
+	target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project.Ref}
+	grant := previewAuthorityGrant(t, ctx, service, owner, "room-project", ref, []string{"project.view"}, target)
 	room, err := service.CreateChatRoom(ctx, owner, value.Mutation{IdempotencyKey: "room-refresh-create"}, project.Ref, "Private room", []string{ref}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +103,21 @@ func TestChatRoomFileEventsComponent(t *testing.T) {
 	if _, err := service.GetArtifact(ctx, member, file.Ref); err != nil {
 		t.Fatal(err)
 	}
+	// Revoking project visibility hides the reader without editing the stored audience.
+	// Отзыв доступа к проекту скрывает читателя без изменения записанного состава.
+	execute(command.RevokeAccessBinding, owner, "revoke-reader", &grant.Version, command.AccessBindingInput{BindingRef: grant.Ref})
+	visible, err := service.ListChatRooms(ctx, owner, project.Ref, "")
+	if err != nil || len(visible.Items) != 1 || len(visible.Items[0].Users) != 1 || visible.Items[0].Users[0].Ref == ref {
+		t.Fatalf("revoked reader still in room list: %v", err)
+	}
+	history, err := service.ReadChatRoom(ctx, owner, room.Ref, "")
+	if err != nil || len(history.Room.Users) != 1 || history.Room.Users[0].Ref == ref {
+		t.Fatalf("revoked reader still in room details: %v", err)
+	}
+	_, cursor, err = service.GetPlatformEventCursor(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for index := range 2 {
 		if _, err := service.ReplaceChatRoomMembers(ctx, owner, edit, room.Ref, nil, nil); err != nil {
 			t.Fatal(err)
@@ -111,6 +128,7 @@ func TestChatRoomFileEventsComponent(t *testing.T) {
 			check("", "", "", "")
 		}
 	}
+	previewAuthorityGrant(t, ctx, service, owner, "room-read-back", ref, []string{"project.view"}, target)
 	if _, err := service.GetArtifact(ctx, member, file.Ref); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("removed member file: %v", err)
 	}
