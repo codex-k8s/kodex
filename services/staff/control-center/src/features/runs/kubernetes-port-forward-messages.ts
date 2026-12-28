@@ -2,7 +2,7 @@ export const kubernetesPortForwardMessages = {
   ru: {
     title: "TCP-соединения разрешённого туннеля",
     description:
-      "Здесь управление отдельными соединениями и передача текстовых байтов. Браузер не открывает локальный TCP listener и не заменяет защищённый клиент вывода. Адрес и порты назначены исходным допуском.",
+      "Здесь можно открыть отдельное соединение и передать текст. Для локального порта откройте в мастере Kodex «Вход и сеть» → «Туннель Kubernetes». Найдите поток по запуску и узлу, сверьте профиль и выберите разрешённую пару портов.",
     refresh: "Обновить сведения",
     next: "Следующая страница",
     capacity:
@@ -46,7 +46,7 @@ export const kubernetesPortForwardMessages = {
   en: {
     title: "Approved tunnel TCP connections",
     description:
-      "Control individual connections and send UTF-8 bytes. The browser does not open a local TCP listener or replace the protected output client. The original admission pins the destination and ports.",
+      "Manage individual connections and send UTF-8 text here. For a local TCP listener, open «Вход и сеть» → «Туннель Kubernetes» in the Kodex desktop wizard. Find the stream by run and node, review the profile and select an approved port pair.",
     refresh: "Refresh metadata",
     next: "Next page",
     capacity:

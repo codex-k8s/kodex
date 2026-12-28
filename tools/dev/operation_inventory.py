@@ -490,22 +490,22 @@ PROFILES.update({
         "Владелец личного подключения с локальным kubectl и правом читать свой kubeconfig",
         "/integrations → Мои подключения → Личное подключение Kubernetes → Подготовить загрузку",
         "managed-kubernetes-identity.py → локальная проверка. Веб принимает только метаданные",
-        "Часть. Нужен локальный выбор контекста и закрытого файла, экспорт и вычисление метаданных до выдачи допуска",
-        "kubernetes-identity-setup.test.ts, test-managed-kubernetes-identity-setup"),
+        "Мастер → Вход и сеть → Файлы Kubernetes → Экспортировать контекст, получить метаданные",
+        "test_portable_kubernetes.py, kubernetes-identity-setup.test.ts, test-managed-kubernetes-identity-setup"),
     "загрузка Kubernetes": ("Передать точный kubeconfig по разовому допуску и сверить результат",
         "Инициатор с личной привязкой и допуском, для проверки кластера get пространства kube-system",
         "/integrations → Мои подключения → Личное подключение Kubernetes → Подготовить загрузку, скачать допуск, сверить или отменить",
         "GET и POST /api/v1/me/integration-connections/{connectionRef}/kubernetes-setups, отмена по setupRef. Локальный клиент → broker по TLS",
-        "Часть. Нужен локальный выбор файла и допуска, загрузка напрямую в broker и наблюдение после потери ответа без повтора",
-        "kubernetes-identity-setup-api.test.ts, KubernetesIdentitySetupPanel.test.ts"),
+        "Мастер → Вход и сеть → Файлы Kubernetes → Передать файл, сверить результат. После загрузки нужна проверка подключения в Control Center",
+        "test_portable_kubernetes.py, kubernetes-identity-setup-api.test.ts, KubernetesIdentitySetupPanel.test.ts"),
     "данные Secret": ("Подготовить метаданные объекта Secret или изменения JSON, передать закрытое содержимое и сверить состояние",
         "Инициатор с соответствующей привязкой подключения и разовым допуском к цели и операции",
         "/integrations → Подключения → Защищённые данные Secret → Подготовить загрузку, скачать допуск, сверить или отменить",
         "GET и POST /api/v1/me/integration-connections/{connectionRef}/kubernetes-resource-materials, отмена по materialRef. Локальный клиент → broker по TLS",
-        "Часть. Нужен локальный выбор файла и варианта операции, вычисление метаданных, загрузка и наблюдение. Само изменение объекта требует отдельного допуска",
-        "kubernetes-resource-material.test.ts, kubernetes-resource-material-api.test.ts"),
+        "Мастер → Вход и сеть → Файлы Kubernetes → Выбор операции, получение метаданных, передача и сверка. Изменение Secret требует отдельного допуска",
+        "test_portable_kubernetes.py, kubernetes-resource-material.test.ts, kubernetes-resource-material-api.test.ts"),
     "вход клиента": internal("Получить и сохранить локальную сессию для проверки файлов или перенаправления портов",
-        "Пользователь с приватным входным файлом и доверенным адресом", "Локальный клиент Kubernetes → POST /api/v1/session → проверка текущей сессии",
+        "Пользователь с приватным входным файлом и доверенным адресом", "Мастер → Вход и сеть → Туннель Kubernetes → Создать сессию → POST /api/v1/session → проверка текущей сессии",
         "owner-session-client.test.mjs"),
     "источник файла": ("Прочитать доступный источник файла и состояние его очистки",
         "Инициатор исходного запуска с run.view, для исходных данных дополнительно видимость артефакта",
@@ -519,11 +519,11 @@ PROFILES.update({
         "Веб при доступности операции и одной подходящей записи. Недоступность операции исключает повтор", "kubernetes-file-cleanup.test.ts"),
     "профиль туннеля": ("Показать разрешённые пары портов и ограничения потока",
         "Пользователь с доступом к исходному запуску, узлу и потоку", "/integrations → Подключения → TCP-соединения разрешённого туннеля → Обновить сведения",
-        "GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", "Веб. Профиль выбирается в контексте вызова", "kubernetes-port-forward.test.ts"),
+        "GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", "Веб и мастер → Вход и сеть → Туннель Kubernetes → Найти потоки, прочитать профиль", "test_portable_kubernetes.py, kubernetes-port-forward.test.ts"),
     "локальный туннель": ("Связать выбранный порт на 127.0.0.1 с разрешённой парой потока",
         "Владелец локальной сессии и допуска к потоку, право занять локальный порт", "/integrations → Подключения → TCP-соединения разрешённого туннеля → Открыть соединение",
         "managed-kubernetes-port-forward.mjs forward → /api/v1/integration-invocations/{invocationRef}/kubernetes-streams/{streamRef}/port-forward-connections",
-        "Часть. Веб открывает отдельное соединение. Нужны локальный выбор --map, запуск и остановка слушателя и отображение ошибок", "test-managed-kubernetes-port-forward-local"),
+        "Веб открывает отдельное соединение. Мастер → Вход и сеть → Туннель Kubernetes → Прочитать профиль, открыть порты и остановить", "test_portable_kubernetes.py, test-managed-kubernetes-port-forward-local"),
     "запуск сотрудника": internal("Выполнить назначенный ход сотрудника",
         "Идентичность конкретной попытки с выданными правами", "Запуск или продолжение сессии → runtime-controller → agent-runner", "test-agent-runner"),
     "хранение артефактов": internal("Исполнить назначенную очистку артефактов по правилам хранения",
@@ -563,6 +563,14 @@ PROFILES.update({
 # В смешанных командах новая ветвь диспетчера требует явного решения о правах
 # и интерфейсе. Перезапись документа сама по себе не закрывает этот пробел.
 MODE_PROFILES = {
+    "tools/install/portable_kubernetes.py": {
+        "файл Kubernetes": ("export", "inspect"), "загрузка Kubernetes": ("upload", "observe"),
+        "данные Secret": ("kubernetes.create", "kubernetes.replace", "kubernetes.apply", "kubernetes.edit", "kubernetes.patch"),
+    },
+    "tools/install/portable_kubernetes_tunnel.py": {
+        "вход клиента": ("login",), "профиль туннеля": ("list", "next", "profile"),
+        "локальный туннель": ("forward", "stop"),
+    },
     "tools/dev/managed-kubernetes-identity.py": {
         "файл Kubernetes": ("export", "inspect"), "загрузка Kubernetes": ("upload", "observe"),
     },
@@ -1189,7 +1197,8 @@ def javascript_modes(source):
         yield from re.findall(r"""\bcase\s+['"](""" + WORD + r""")['"]\s*:""", block)
 
 
-DESKTOP_ACTIONS = {"tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
+DESKTOP_ACTIONS = {"tools/install/portable_kubernetes.py", "tools/install/portable_kubernetes_tunnel.py",
+                   "tools/install/portable_deployment_profile.py", "tools/install/portable_desktop.py", "tools/install/provider_catalog_service.py",
                    "tools/install/portable_availability.py", "tools/install/portable_backup.py", "tools/install/maintenance_backup_service.py", "tools/install/portable_policy.py",
                    "tools/install/portable_backup_catalog.py", "tools/install/portable_restore_targets.py",
                    "tools/install/portable_release_acquisition.py"}
@@ -1272,6 +1281,12 @@ def scan(path, source):
             modes.update(re.findall(r"""\bvalue\.mode\s*===\s*['"](""" + WORD + r""")['"]""", source))
         declared.update(javascript_flags(path, source))
     if path in DESKTOP_ACTIONS:
+        if path.endswith("/portable_kubernetes.py"):
+            # Операции материала наследуются от обработчика CLI. Новая операция требует сверки интерфейса.
+            commands = ast.parse(helper_source("tools/dev/managed-kubernetes-resource-material.py"))
+            node = next(node for node in commands.body if isinstance(node, ast.Assign)
+                        and ast.unparse(node.targets[0]) == "OPERATIONS")
+            modes.update(ast.literal_eval(node.value))
         names = {"ACTIONS"}
         if path.endswith("/portable_backup_catalog.py"):
             names.add("CLEANUP_ACTIONS")
@@ -1348,10 +1363,10 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.2.6", "updated: 2026-12-23", "---",
+        "status: approved", "owner: developer", "version: 1.3.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
-        "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) выполнена по исходникам "
-        "ревизии `bde7144313d65404add5810170002a4a4228133e`. Начальная точка сравнения "
+        "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
+        "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
         "`c0a0d45b75f1e0c8e9223d7d7bda4964bb96f808`.",
         "",
         f"Реестр охватывает исходные файлы ({total}) и профили операций ({len(PROFILES)}). Найдите команду в [таблице точек входа](#точки-входа-и-обёртки) "
@@ -1371,13 +1386,13 @@ def report():
         "остаются создание копии, подтверждение допуска и изоляции целей и сама проба. "
         "Управление восстановлением доверия и ремонт прав после прерванной миграции требуют независимого от Control Center доступа оператора.",
         "2. **Работа с Kubernetes.** В [личном подключении](kubernetes-identity-setup-ui-2145.md) "
-        "и при [подготовке Secret](managed-kubernetes-secret-material-2145.md) нужен локальный графический выбор и перенос файлов непосредственно в broker. "
-        "Для [перенаправления портов](kubernetes-gateway-stream-consumer-2145.md) также нужен локальный слушатель. "
+        "и при [подготовке Secret](managed-kubernetes-secret-material-2145.md) выберите «Вход и сеть» → «Файлы Kubernetes» в мастере. "
+        "Для [перенаправления портов](kubernetes-gateway-stream-consumer-2145.md) откройте «Туннель Kubernetes» в том же разделе. "
         "Содержимое файлов не передаётся веб-интерфейсу.",
         "3. **Обновление и продолжение.** [Панель обновлений](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanel.vue) "
         "читает состояние и открывает [локальную проверку файлов](../../services/staff/control-center/src/features/administration/ReleaseUpdatePanelBundle.vue). "
         "[Подписанный комплект](image-only-upgrade-2067.md) можно получить в мастере на узле установки. "
-        "Мастер готовит комплект для точного тега при совпадении схем. Мастер [обновляет службы с сохранённой очередью и сверяет прерванную попытку](image-only-upgrade-2067.md). Подготовка рендера и квитанции обновления остаётся в CLI. "
+        "Мастер готовит комплект для точного тега при совпадении схем. Мастер [обновляет службы с сохранённой очередью и сверяет прерванную попытку](image-only-upgrade-2067.md). При несовпадении схем подготовка обновления требует дополнительных проверок. "
         "Для неизменного плана новой установки мастер поддерживает `resume-authority-published` и `resume-authority-bootstrap`. "
         "Если часть служб уже запущена, [мастер](../runbooks/portable-install.md) "
         "продолжает установку через `resume-workloads` по исходному плану или после одного исправления "

@@ -21,6 +21,7 @@ export async function createPortForwardBridge({
   client,
   input,
   mappings,
+  verifyProfile,
   signal,
 }) {
   if (
@@ -44,6 +45,8 @@ export async function createPortForwardBridge({
   await client.synchronizeClock(signal);
   const profile = (await client.listConnections(input, signal)).profile;
   if (
+    signal?.aborted ||
+    (verifyProfile && !verifyProfile(profile)) ||
     profile.protocol !== "PORT_FORWARD_SPDY_V1" ||
     profile.admissionReasonCode !== "" ||
     profile.maximumActiveConnections !== 16 ||

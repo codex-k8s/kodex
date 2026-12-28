@@ -24,7 +24,7 @@ const command = new URL(
 ).pathname;
 async function child(t, args) {
   const process = spawn(globalThis.process.execPath, [command, ...args], {
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
   });
   let out = "",
     err = "";
@@ -104,6 +104,7 @@ test(
       ["--map", "0:1"],
       ["--map", "16:1"],
       ["--map", "1:65536"],
+      ["--desktop-profile", "invalid"],
     ])
       assert.throws(() => parsePortForwardArguments([...valid, ...extras]));
   },
@@ -397,7 +398,7 @@ test(
     ]);
     assert.equal(opens, 0);
     assert.equal((await profileCLI.exited)[0], 0);
-    const cli = await child(t, [
+    const forward = [
       "forward",
       ...auth,
       "--run-ref",
@@ -410,7 +411,15 @@ test(
       view.streamRef,
       "--map",
       "0:0",
-    ]);
+      "--desktop-profile",
+    ];
+    const stale = await child(t, [...forward, "0".repeat(64)]);
+    assert.equal((await stale.exited)[0], 2);
+    assert.equal(opens, 0);
+    const digest = createHash("sha256")
+      .update(JSON.stringify(selectedProfile))
+      .digest("hex");
+    const cli = await child(t, [...forward, digest]);
     const announced = await cli.line();
     assert.equal(announced.listening[0].host, "127.0.0.1");
     const socket = connect({
@@ -424,7 +433,7 @@ test(
     socket.end("hello");
     await once(socket, "close");
     while (lastCursor < 3n) await delay(5);
-    cli.process.kill("SIGINT");
+    cli.process.stdin.end();
     const result = await cli.line();
     assert.equal(result.deliveryComplete, true);
     assert.equal(result.nativeConnectionsJoined, true);

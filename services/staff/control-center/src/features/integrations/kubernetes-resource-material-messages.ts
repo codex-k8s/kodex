@@ -2,7 +2,7 @@ export const kubernetesResourceMaterialMessages = {
   ru: {
     title: "Защищённые данные Secret",
     description:
-      "Значения Secret остаются в локальном файле. Браузер принимает только назначение, SHA256 и размер; локальный CLI загружает данные напрямую в защищённый broker. Ни один шаг подготовки не изменяет Secret в Kubernetes.",
+      "В мастере Kodex откройте «Вход и сеть» → «Файлы Kubernetes». Выберите операцию и файл, нажмите «Получить метаданные». Перенесите сюда только назначение, SHA-256 и размер. Подготовка данных не меняет Secret в Kubernetes. Ниже также приведены команды для терминала.",
     destination: "Точное назначение защищённого материала",
     operation: "Операция",
     namespace: "Namespace Secret",
@@ -17,9 +17,9 @@ export const kubernetesResourceMaterialMessages = {
     digest: "SHA256 защищённого содержимого",
     bytes: "Размер защищённого содержимого в байтах",
     begin: "Подготовить допуск загрузки",
-    download: "Скачать допуск для локального CLI",
+    download: "Скачать допуск для мастера или CLI",
     protect:
-      "Файл допуска содержит одноразовый секрет. Сохраните его только на своём компьютере и ограничьте права; не передавайте сотруднику или в чат.",
+      "Файл допуска содержит одноразовый секрет. Ограничьте доступ в свойствах файла. В мастере выберите допуск и нажмите «Передать файл». При потере ответа выберите «Сверить результат».",
     unknown:
       "Результат записи неизвестен. Прочитайте состояние по исходному ключу; повторная запись автоматически не выполняется.",
     reference: "Ссылка материала: {ref}",
@@ -62,7 +62,7 @@ export const kubernetesResourceMaterialMessages = {
   en: {
     title: "Protected Secret data",
     description:
-      "Secret values stay in a local file. The browser accepts only destination, SHA256 and size; the local CLI uploads directly to the protected broker. Preparation never changes a Kubernetes Secret.",
+      "In the Kodex desktop wizard open «Вход и сеть» → «Файлы Kubernetes». Select the operation and file, then click «Получить метаданные». Only enter destination, SHA-256 and size here. Preparation never changes the Kubernetes Secret. Terminal commands are also shown below.",
     destination: "Exact protected material destination",
     operation: "Operation",
     namespace: "Secret namespace",
@@ -77,9 +77,9 @@ export const kubernetesResourceMaterialMessages = {
     digest: "Protected content SHA256",
     bytes: "Protected content size in bytes",
     begin: "Prepare upload admission",
-    download: "Download admission for local CLI",
+    download: "Download admission for wizard or CLI",
     protect:
-      "The admission file contains a one-time secret. Keep it on your computer with restricted permissions; never share it with an agent or chat.",
+      "The admission file contains a one-time secret. Restrict its permissions. Select it in the wizard and click «Передать файл». If the response is lost, click «Сверить результат».",
     unknown:
       "The mutation outcome is unknown. Read status using the original key; no mutation is retried automatically.",
     reference: "Material reference: {ref}",

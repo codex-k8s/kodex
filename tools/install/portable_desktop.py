@@ -317,6 +317,24 @@ def main():
     profile_editor.grid(row=access.grid_size()[1], column=0, columnspan=3, sticky="w", pady=6)
     controls.append(profile_editor)
 
+    def open_kubernetes():
+        if not busy:
+            import portable_kubernetes
+            portable_kubernetes.MaterialPanel(root)
+
+    kubernetes = ttk.Button(access, text="Файлы Kubernetes…", command=open_kubernetes)
+    kubernetes.grid(row=profile_editor.grid_info()["row"], column=1, sticky="w", pady=6)
+    controls.append(kubernetes)
+
+    def open_tunnel():
+        if not busy:
+            import portable_kubernetes_tunnel
+            portable_kubernetes_tunnel.TunnelPanel(root)
+
+    tunnel = ttk.Button(access, text="Туннель Kubernetes…", command=open_tunnel)
+    tunnel.grid(row=profile_editor.grid_info()["row"], column=1, sticky="e", pady=6)
+    controls.append(tunnel)
+
     publication = tab("Маршруты")
     ttk.Label(publication, text="Публикация одобренных маршрутов", font="TkHeadingFont").grid(
         row=0,column=0,columnspan=3,sticky="w",pady=6)

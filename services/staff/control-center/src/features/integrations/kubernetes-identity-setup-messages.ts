@@ -9,10 +9,10 @@ export const kubernetesIdentitySetupMessages = {
     identityRequirement:
       "Для проверки кластера учётной записи нужно право get на пространство имён kube-system. Права на чтение и изменение ресурсов и выполнение команд проверяются отдельно.",
     description:
-      "Kubeconfig остаётся на вашем компьютере. В браузер передаются только его размер и SHA256; файл загружает локальный CLI напрямую в защищённый broker.",
+      "На своём компьютере откройте мастер Kodex → «Вход и сеть» → «Файлы Kubernetes» и выберите Kubeconfig. В браузер перенесите только размер и SHA-256. Мастер передаёт файл напрямую защищённому серверу. Ниже также приведены команды для терминала.",
     export:
-      "1. Экспортируйте выбранный локальный context в новый закрытый файл. Не передавайте исходный kubeconfig или файл экспорта в браузер, чат либо сотруднику.",
-    exportContext: "Каноническое имя context этого подключения: {value}",
+      "1. В мастере укажите исходный файл и оба имени контекста. Нажмите «Экспортировать контекст». Не передавайте исходный kubeconfig или файл экспорта в браузер, чат либо сотруднику.",
+    exportContext: "Контекст из Control Center — {value}",
     requirementsUnavailable:
       "Требования локального экспорта недоступны или изменились. Обновите подключение; новая подготовка заблокирована.",
     inspect: "2. Получите размер и SHA256 именно экспортированного файла",
@@ -20,10 +20,11 @@ export const kubernetesIdentitySetupMessages = {
     bytes: "Размер файла в байтах",
     begin: "Подготовить загрузку",
     admission: "3. Скачайте одноразовый допуск",
-    download: "Скачать допуск для CLI",
+    download: "Скачать допуск для мастера или CLI",
     protect:
-      "Ограничьте права файла допуска; он содержит одноразовый секрет. Не передавайте его сотруднику, в чат или аргументы команд.",
-    upload: "4. Загрузите kubeconfig локальным CLI",
+      "В свойствах файла оставьте доступ только себе. Файл содержит одноразовый секрет. Не передавайте его сотруднику, в чат или аргументы команд.",
+    upload:
+      "4. Выберите допуск в мастере и нажмите «Передать файл». При потере ответа выберите «Сверить результат».",
     refresh: "Прочитать состояние",
     cancel: "Отменить настройку",
     unknown:
@@ -67,7 +68,7 @@ export const kubernetesIdentitySetupMessages = {
     identityRequirement:
       "The current profile requires the selected identity to get Namespace kube-system for cluster verification. Identity health does not confirm CRUD, exec or whole-cluster permissions.",
     description:
-      "Kubeconfig stays on your computer. The browser receives only its size and SHA256; the local CLI uploads the file directly to the protected broker.",
+      "Open the Kodex desktop wizard → «Вход и сеть» → «Файлы Kubernetes» → Kubeconfig. Only enter the size and SHA-256 here. The wizard uploads directly to the secure broker. Terminal commands are also shown below.",
     export:
       "1. Export the selected local context into a new private file. Never send the source or exported kubeconfig to the browser, chat or agent.",
     exportContext: "This connection's canonical context name: {value}",
@@ -78,10 +79,11 @@ export const kubernetesIdentitySetupMessages = {
     bytes: "File size in bytes",
     begin: "Prepare upload",
     admission: "3. Download the one-time admission",
-    download: "Download admission for CLI",
+    download: "Download admission for wizard or CLI",
     protect:
       "Restrict the admission file permissions: it contains a one-time secret. Do not share it with an agent, chat or command arguments.",
-    upload: "4. Upload kubeconfig using the local CLI",
+    upload:
+      "4. Select the admission file in the wizard and click «Передать файл». If the response is lost, click «Сверить результат».",
     refresh: "Read setup status",
     cancel: "Cancel setup",
     unknown:

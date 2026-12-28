@@ -117,7 +117,7 @@ def admission_input(path):
     return admission["material"], permit, admission["endpoint"], origin, context, deadline
 
 
-def upload(args):
+def upload(args, *, before_send=None):
     """Передаёт один POST после exact admission; неизвестный ACK никогда не повторяется."""
     view, permit, endpoint, origin, context, deadline = admission_input(args.admission_file)
     material = b""
@@ -125,6 +125,9 @@ def upload(args):
         destination, material = private_source(args)
         if any(view[key] != value for key, value in destination.items()):
             raise wire.Rejected()
+    # Мастер связывает подтверждение с фактически отправляемыми байтами и допуском.
+    if before_send is not None:
+        before_send(view, permit, endpoint, material)
     connection = http.client.HTTPConnection(origin.hostname, origin.port or 443, timeout=30)
     connection.sock = wire.dial(endpoint, origin, context, deadline)
     timer = wire.arm_socket_deadline(connection.sock, deadline)
@@ -138,7 +141,7 @@ def upload(args):
         result = wire.decode_json(raw.decode("utf-8"))
         if not view_valid(result) or any(result[key] != view[key] for key in IMMUTABLE_VIEW) or result["version"] < view["version"]:
             raise wire.OutcomeUnknown()
-        print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
+        return result
     except Exception as error:
         raise wire.OutcomeUnknown() from error
     finally:
@@ -175,7 +178,7 @@ def main(argv=None):
             metadata.update(contentSHA256=hashlib.sha256(content).hexdigest(), contentBytes=len(content))
             print(json.dumps(metadata, ensure_ascii=True, separators=(",", ":")))
         else:
-            upload(args)
+            print(json.dumps(upload(args), ensure_ascii=True, separators=(",", ":")))
         return 0
     except wire.OutcomeUnknown:
         print("Material outcome is unknown; read owner metadata. Do not repeat upload.", file=sys.stderr)

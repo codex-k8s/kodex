@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { bootstrapOwnerRuntimeSession } from "./owner-session-client.mjs";
 import {
@@ -28,7 +29,7 @@ export function parsePortForwardArguments(argv) {
     ...(["forward", "profile"].includes(command)
       ? ["--invocation-ref", "--stream-ref"]
       : []),
-    ...(command === "forward" ? ["--map"] : []),
+    ...(command === "forward" ? ["--map", "--desktop-profile"] : []),
   ]);
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index],
@@ -69,8 +70,27 @@ export function parsePortForwardArguments(argv) {
     if (!selected[name]) throw Error(commandFailure);
   if (command === "forward" && !selected.mappings.length)
     throw Error(commandFailure);
+  if (
+    selected["desktop-profile"] !== undefined &&
+    !/^[a-f0-9]{64}$/u.test(selected["desktop-profile"])
+  )
+    throw Error(commandFailure);
   return selected;
 }
+// Тот же снимок предъявляется при чтении и проверяется перед открытием локального порта.
+function profileReport(input, profile) {
+  return JSON.stringify({
+    invocationRef: input.invocationRef,
+    streamRef: input.streamRef,
+    resource: input.resource,
+    targetRef: input.targetRef,
+    targetRevision: input.targetRevision,
+    connectionRef: input.connectionRef,
+    hardDeadline: input.hardDeadline,
+    profile,
+  });
+}
+
 // Direct entrypoint использует existing session authorization и реальный loopback listener; no kubeconfig, raw TCP в browser либо callback-only success.
 export async function runPortForwardCLI(argv) {
   const args = parsePortForwardArguments(argv),
@@ -80,6 +100,13 @@ export async function runPortForwardCLI(argv) {
     joined = false;
   const scope = new AbortController(),
     stop = () => scope.abort();
+  const expected = args["desktop-profile"];
+  if (expected) {
+    // Канал принадлежит мастеру. Его закрытие, включая аварию мастера, останавливает слушатели.
+    process.stdin.once("end", stop);
+    process.stdin.once("error", stop);
+    process.stdin.resume();
+  }
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
@@ -120,24 +147,18 @@ export async function runPortForwardCLI(argv) {
         input,
         AbortSignal.any([scope.signal, AbortSignal.timeout(30000)]),
       );
-      process.stdout.write(
-        JSON.stringify({
-          invocationRef: input.invocationRef,
-          streamRef: input.streamRef,
-          resource: input.resource,
-          targetRef: input.targetRef,
-          targetRevision: input.targetRevision,
-          connectionRef: input.connectionRef,
-          hardDeadline: input.hardDeadline,
-          profile,
-        }) + "\n",
-      );
+      process.stdout.write(profileReport(input, profile) + "\n");
       return 0;
     }
     bridge = await createPortForwardBridge({
       client,
       input,
       mappings: args.mappings,
+      verifyProfile: (profile) =>
+        !expected ||
+        createHash("sha256")
+          .update(profileReport(input, profile))
+          .digest("hex") === expected,
       signal: scope.signal,
     });
     process.stdout.write(
@@ -159,6 +180,11 @@ export async function runPortForwardCLI(argv) {
     );
     return result.deliveryComplete && result.nativeConnectionsJoined ? 0 : 2;
   } finally {
+    if (expected) {
+      process.stdin.pause();
+      process.stdin.off("end", stop);
+      process.stdin.off("error", stop);
+    }
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
     if (bridge && !joined) await bridge.stop();

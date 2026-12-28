@@ -316,6 +316,16 @@ class RepositoryInventoryTest(unittest.TestCase):
         self.assertIn(("dev.sh", "full-e2e"), self.entries)
         self.assertIn(("tools/dev/deploy-local.sh", "runtime-rbac"), self.entries)
 
+    def test_graphical_kubernetes_modes_share_existing_constraints(self):
+        for mode, expected in (("export", "файл Kubernetes"), ("inspect", "файл Kubernetes"),
+                               ("upload", "загрузка Kubernetes"), ("observe", "загрузка Kubernetes"),
+                               ("kubernetes.patch", "данные Secret")):
+            self.assertEqual(self.entries["tools/install/portable_kubernetes.py", mode], expected)
+        for mode, expected in (("login", "вход клиента"), ("next", "профиль туннеля"),
+                               ("forward", "локальный туннель"), ("stop", "локальный туннель")):
+            self.assertEqual(self.entries["tools/install/portable_kubernetes_tunnel.py", mode], expected)
+        self.assertIn("--desktop-profile", self.flags["tools/dev/managed-kubernetes-port-forward.mjs"])
+
     def test_personal_actions_and_nonstandard_entrypoints(self):
         self.assertEqual(self.entries["tools/dev/managed-kubernetes-identity.py", "export"], "файл Kubernetes")
         self.assertEqual(self.entries["tools/dev/managed-kubernetes-resource-material.py", "upload"], "данные Secret")
