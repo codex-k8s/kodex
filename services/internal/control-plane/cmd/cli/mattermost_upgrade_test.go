@@ -2,8 +2,10 @@ package main
 
 import (
 	_ "embed"
+	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 )
 
@@ -18,6 +20,18 @@ var mattermostUpgradeSeed string
 //
 //go:embed testdata/mattermost_upgrade_read.sql
 var mattermostUpgradeRead string
+
+// mattermostUpgradeInterrupt forces the version write to fail after the last schema change.
+// mattermostUpgradeInterrupt вызывает отказ записи версии после последнего изменения схемы.
+//
+//go:embed testdata/mattermost_upgrade_interrupt.sql
+var mattermostUpgradeInterrupt string
+
+// mattermostUpgradeResume removes the injected failure without changing the recorded versions.
+// mattermostUpgradeResume устраняет причину отказа без изменения записей версий.
+//
+//go:embed testdata/mattermost_upgrade_resume.sql
+var mattermostUpgradeResume string
 
 // TestMattermostConnectedUpgrade checks that an interrupted upgrade preserves existing integration state and history.
 // TestMattermostConnectedUpgrade проверяет сохранность действующей интеграции и истории при прерванном обновлении.
@@ -58,13 +72,35 @@ func checkMattermostUpgrade(t *testing.T, connected bool) {
 		return state
 	}
 	before := read()
-	for _, version := range []int64{20261228000100, 20261228000200, 20261228000250, 20261228000300, 20261228000400} {
+	for _, version := range []int64{20261228000100, 20261228000200, 20261228000250, 20261228000300} {
 		if err := goose.UpToContext(ctx, db, "migrations", version); err != nil {
 			t.Fatal("advance schema", err)
 		}
 		current, err := goose.GetDBVersionContext(ctx, db)
 		if err != nil || current != version || read() != before {
 			t.Fatalf("schema version or integration state changed unexpectedly at %d", version)
+		}
+	}
+	if _, err := observer.Exec(ctx, mattermostUpgradeInterrupt); err != nil {
+		t.Fatal("prepare migration interruption", err)
+	}
+	err := goose.UpToContext(ctx, db, "migrations", 20261228000400)
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "23514" || failure.ConstraintName != "mattermost_upgrade_interruption" {
+		t.Fatalf("expected the injected migration failure, got %v", err)
+	}
+	if current, err := goose.GetDBVersionContext(ctx, db); err != nil || current != 20261228000300 || read() != before {
+		t.Fatal("migration failure changed schema version or integration state")
+	}
+	if _, err := observer.Exec(ctx, mattermostUpgradeResume); err != nil {
+		t.Fatal("remove migration interruption", err)
+	}
+	for range 2 {
+		if err := goose.UpToContext(ctx, db, "migrations", 20261228000400); err != nil {
+			t.Fatal("resume or repeat migration", err)
+		}
+		if current, err := goose.GetDBVersionContext(ctx, db); err != nil || current != 20261228000400 || read() != before {
+			t.Fatal("unexpected schema version or integration state after retry")
 		}
 	}
 }
