@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from "node:crypto";
+import { validatePortableKubeconfig } from "./portable-kubernetes-transport.mjs";
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -178,4 +180,60 @@ test('purge deferred graph migration pins exact forward version without duplicat
  for(const phase of ['apply','inspect','apply']){const result=f.run(phase);assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).migrationVersion,'20261019000400');}
  assert.equal(f.read().calls.filter(a=>a.includes('create')).length,1);
  f.edit(s=>s.logVersion='20261019000300');const result=f.run('inspect');assert.notEqual(result.status,0);assert.equal(JSON.parse(result.stdout).status,'READBACK_UNCONFIRMED');
+});
+
+function syntheticConnection(){
+ return {'current-context':'k3d-fixture',contexts:[{name:'k3d-fixture',context:{cluster:'c',user:'u'}}],
+  clusters:[{name:'c',cluster:{server:'https://fixture.invalid'}}],users:[{name:'u',user:{token:'hidden-fixture'}}]};
+}
+
+test('Снимок мастера принимает встроенные ключи и отклоняет внешнюю авторизацию и прокси',()=>{
+ const validate=value=>validatePortableKubeconfig(Buffer.from(JSON.stringify(value)),'k3d-fixture');
+ const certificate=syntheticConnection();
+ certificate.users[0].user={'client-certificate-data':'fixture','client-key-data':'fixture'};
+ validate(certificate);
+ for(const key of ['proxy-url','certificate-authority','insecure-skip-tls-verify']){
+  const value=syntheticConnection();value.clusters[0].cluster[key]='fixture';
+  assert.throws(()=>validate(value),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+ }
+ for(const key of ['as','tokenFile','client-key','client-certificate','exec','auth-provider']){
+  const value=syntheticConnection();value.users[0].user[key]='fixture';
+  assert.throws(()=>validate(value),/PORTABLE_KUBERNETES_CONNECTION_REJECTED/);
+ }
+});
+
+test('Вложенный inspect Telegram обращается к кластеру только с проверенным снимком',t=>{
+ const dir=mkdtempSync('/tmp/kodex-transport-');
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const original=join(dir,'input'),snapshot=join(dir,'snapshot'),log=join(dir,'reads');
+ const raw=JSON.stringify(syntheticConnection()),sha=createHash('sha256').update(raw).digest('hex');
+ const save=(path,data)=>writeFileSync(path,data,{mode:0o600});
+ save(original,raw);save(snapshot,raw);
+ writeFileSync(join(dir,'kubectl'),`#!${process.execPath}
+const fs=require('node:fs'),args=process.argv.slice(2);
+if(args.includes('view')){
+ if(args[1]!==__dirname+'/input')process.exit(1);
+ process.stdout.write(fs.readFileSync(args[1]));process.exit(0);
+}
+fs.appendFileSync(__dirname+'/reads',args[1]+'\\n');
+process.exit(1);
+`,{mode:0o700});
+ function inspect(digest){
+  const env={PATH:dir,HOME:dir,KUBECONFIG:snapshot};
+  if(digest!==undefined)env.KODEX_PORTABLE_CONNECTION_SHA256=digest;
+  // Первая попытка чтения UID завершается отказом в модели kubectl.
+  const result=spawnSync(process.execPath,[new URL('./control-plane-migration.mjs',import.meta.url).pathname,
+   'inspect','--context','k3d-fixture','--kubeconfig',original,'--profile','telegram-notifications',
+   '--plan',join(dir,'plan'),'--evidence',join(dir,'journal')],{timeout:5000,env,encoding:'utf8'});
+  assert.equal(result.status,1);
+  assert.doesNotMatch(result.stdout+result.stderr,/hidden-fixture/);
+ }
+ inspect();assert.equal(readFileSync(log,'utf8'),original+'\n');
+ save(log,'');
+ inspect(sha);assert.equal(readFileSync(log,'utf8'),snapshot+'\n');
+ save(log,'');
+ inspect('0'.repeat(64));
+ save(original,'changed');inspect(sha);
+ save(original,raw);rmSync(snapshot);execFileSync('mkfifo',[snapshot]);inspect(sha);
+ assert.equal(readFileSync(log,'utf8'),'');
 });

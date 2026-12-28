@@ -226,7 +226,7 @@ class LocalEquivalence(ObservationSandbox, unittest.TestCase):
         cert = Path("/tmp/crt").read_bytes()
         (BASE / "marker").write_text(json.dumps(dict(version=1, apiEndpoint=endpoint, clusterUID=uid(1),
                                                     caSHA256=hashlib.sha256(cert).hexdigest())))
-        config = dict(apiVersion="v1", kind="Config", users=[dict(name="fixture", user={})],
+        config = dict(apiVersion="v1", kind="Config", users=[dict(name="fixture", user=dict(token="synthetic"))],
                       clusters=[dict(name="fixture", cluster={"server": endpoint,
                                  "certificate-authority-data": base64.b64encode(cert).decode()})],
                       contexts=[dict(name=CONTEXT, context=dict(cluster="fixture", user="fixture"))])

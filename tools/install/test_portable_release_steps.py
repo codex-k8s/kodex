@@ -23,8 +23,10 @@ class ReleaseSteps(DesktopFixture):
         self.value = {"targets": [{"name": "control-plane", "requested": {"image": "test@sha256:" + "b" * 64}}],
                       "context": "k3d-kodex", "clusterUID": self.uid, "hidden": "do-not-show"}
         panel.wizard.write_json(self.plan, self.value)
-        self.view = {"current-context": "k3d-kodex", "contexts": [{"name": "k3d-kodex"}],
-                     "clusters": [{"cluster": {"server": "https://synthetic.invalid"}}], "users": [{"user": {}}]}
+        self.view = {"current-context": "k3d-kodex",
+                     "contexts": [{"name": "k3d-kodex", "context": {"cluster": "fixture", "user": "reader"}}],
+                     "clusters": [{"name": "fixture", "cluster": {"server": "https://synthetic.invalid"}}],
+                     "users": [{"name": "reader", "user": {"token": "synthetic"}}]}
         self.fields = dict(context="k3d-kodex", kubeconfig=str(self.kube), directory=str(self.root),
                            plan=str(self.plan), mode=panel.MODES["apply"], tool=panel.TOOLS["stable-go-release"][0])
         for obj, name, effect in ((panel.wizard, "kubectl_bytes", lambda *_: json.dumps(self.view).encode()),
@@ -188,6 +190,19 @@ class ReleaseSteps(DesktopFixture):
         panel.execute("apply", self.fields, panel.execute("plan", self.fields))
         self.assertFalse(self.link.is_symlink())
         self.assertIn("portable-pwa", self.calls[0])
+
+    def test_external_connection_rejected_before_first_namespace_read(self):
+        for section, key in (("cluster", "proxy-url"), ("cluster", "certificate-authority"),
+                             ("user", "client-key"), ("user", "client-certificate"), ("user", "tokenFile"),
+                             ("user", "exec"), ("user", "auth-provider"), ("user", "as"), ("user", "as-groups")):
+            with self.subTest(key=key), patch.object(panel.wizard, "namespace_uid") as uid:
+                row = self.view[section+"s"][0][section]
+                with patch.dict(row, {key: "synthetic"}), self.assertRaises(panel.wizard.Rejected):
+                    panel.execute("plan", self.fields)
+                uid.assert_not_called()
+        self.view["users"][0]["user"] = {"client-key-data": "fixture", "client-certificate-data": "fixture"}
+        with panel.target(self.fields):
+            pass
 
     def test_changed_cluster_executor_material_or_plan_block_effect(self):
         for key in ("source", "uid", "kube", "plan"):

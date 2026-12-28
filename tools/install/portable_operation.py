@@ -30,12 +30,16 @@ class Review:
 
 
 def invoke(argv, timeout, *, cwd=wizard.ROOT, keep=4096, payload=None, kubeconfig=None, accept_status=None, tls=None,
-           owner_approval=False, user_bus=False):
+           owner_approval=False, user_bus=False, connection_binding=None):
     """Фиксированный вызов из доверенного обработчика. В окно не передаются вывод и ошибки процесса."""
     env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG") if key in os.environ}
     env.update(KUBECTL_KUBERC="false", KUBERC="off", PYTHONDONTWRITEBYTECODE="1")
     if kubeconfig:
         env["KUBECONFIG"] = kubeconfig
+    if connection_binding is not None:
+        expected = connection_binding["resolvedKubeconfigSHA256"]
+        wizard.require(kubeconfig and wizard.HEX.fullmatch(expected), INVALID)
+        env["KODEX_PORTABLE_CONNECTION_SHA256"] = expected
     if owner_approval:
         wizard.require(os.environ.get("KODEX_OWNER_APPROVED") == "true", INVALID)
         env["KODEX_OWNER_APPROVED"] = os.environ["KODEX_OWNER_APPROVED"]
