@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { effectScope, ref } from "vue";
 
 import {
   confirmationState,
   requestConfirmation,
   resolveConfirmation,
+  useConfirmationScope,
 } from "./confirmation";
 
 describe("единый диалог подтверждения", () => {
@@ -51,6 +53,29 @@ describe("единый диалог подтверждения", () => {
     await expect(second).resolves.toBe(false);
     expect(confirmationState.open).toBe(false);
     expect(confirmationState.message).toBe("");
+  });
+
+  it("закрывает запрос при смене пользователя и выходе из оболочки", async () => {
+    const owner = ref("первая сессия");
+    const shell = effectScope();
+    shell.run(() => useConfirmationScope(() => owner.value));
+    const first = requestConfirmation({ message: "Первый файл", title: "Имя" });
+    owner.value = "вторая сессия";
+    expect(confirmationState.message).toBe("");
+    expect(confirmationState.title).toBeUndefined();
+    await expect(first).resolves.toBe(false);
+
+    const second = requestConfirmation("Второй файл");
+    shell.stop();
+    expect(confirmationState.open).toBe(false);
+    expect(confirmationState.message).toBe("");
+    resolveConfirmation(true);
+    await expect(second).resolves.toBe(false);
+
+    const next = requestConfirmation("Новая сессия");
+    owner.value = "";
+    resolveConfirmation(true);
+    await expect(next).resolves.toBe(true);
   });
 
   it("использует ModalDialog с закрытием по клику вне окна", () => {

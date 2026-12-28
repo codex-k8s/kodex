@@ -82,6 +82,7 @@ import {
   persistLocale,
   type SupportedLocale,
 } from "@/shared/locale";
+import { useConfirmationScope } from "@/shared/ui/confirmation";
 import StatusBadge from "@/shared/ui/StatusBadge.vue";
 import { useServerMessage } from "@/shared/ui/server-message";
 import ProblemNotice from "@/shared/ui/ProblemNotice.vue";
@@ -192,6 +193,9 @@ const tabOwner = () =>
     platform.bootstrap?.organizationRef,
     platform.bootstrap?.currentUser.ref,
   );
+useConfirmationScope(() =>
+  session.phase === "authenticated" ? tabOwner() : "",
+);
 const readThrough = useTabValue(
   tabOwner,
   () => "",
