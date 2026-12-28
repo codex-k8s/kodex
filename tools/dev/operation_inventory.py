@@ -1717,7 +1717,12 @@ SETTINGS = "test_portable_settings_equivalence.SettingsEquivalence."
 ARCHIVE = "test_portable_archive_equivalence.ArchiveEquivalence."
 OBSERVATIONS = "test_portable_observations_equivalence.Observations."
 TRUST = "test_portable_trust_equivalence.TrustEquivalence."
+CATALOG = "test_portable_catalog_equivalence.CatalogEquivalence."
 PAIRS = {
+    "чтение резерва": (RESULT, "Список, метаданные и повторное чтение версий на локальной модели S3 по HTTPS, отмена и повреждённое содержимое",
+                        (CATALOG + "test_backup",)),
+    "чтение пробы": (RESULT, "Квитанция в локальной модели S3 по HTTPS и отказ при чужом отпечатке целей. Без восстановления БД",
+                      (CATALOG + "test_drill",)),
     "наблюдение доверия": (RESULT, "План и чтение версии 1 с ограничением возраста в 300 секунд",
                             (TRUST + "test_freshness",)),
     "активация доверия": (RESULT, "План для 13 потребителей и двух заданий, сверка версии 2 без активации",
@@ -1818,7 +1823,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.36.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.37.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
