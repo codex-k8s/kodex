@@ -47,7 +47,7 @@ PROFILES = {
               "vulnerability-api.test.ts, vulnerability-report-store.test.ts, test_portable_observations_equivalence.py, test_portable_image_evidence.py, test_read_image_vulnerabilities.py"),
     "сборка образа": ("Сборка, допуск и публикация образа сотрудника",
               "Автор рецепта в пределах предоставленных прав. Сборку и проверку выполняют отдельные системные роли",
-              "Образы → рецепт → Пересобрать и История",
+              "Образы → рецепт → Пересобрать. Образы → История → отчёт об уязвимостях",
               "POST /api/v1/projects/{projectRef}/role-image-recipes/{recipeRef}/commands либо /api/v1/organization/role-image-recipes/{recipeRef}/commands",
               "Внутренние обработчики вызываются при сборке. Подробный ход отдельных этапов требует сверки",
               "Тесты role-image-builder и role-images"),
@@ -619,14 +619,14 @@ PROFILES.update({
         "owner-session-client.test.mjs, managed-kubernetes-port-forward-cli.test.mjs"),
     "источник файла": ("Прочитать доступный источник файла и состояние его очистки",
         "Инициатор исходного запуска с run.view, для исходных данных дополнительно видимость артефакта",
-        "/integrations → Подключения → операции запуска Kubernetes → источник файла и состояние очистки",
+        "/integrations → Подключения → операции запуска Kubernetes → Проверить этот источник",
         "GET /api/v1/integration-invocations/{invocationRef}/kubernetes-file-inputs и /{sourceRef}",
-        "Веб для доступного источника и состояния очистки", "test-managed-kubernetes-file-local, kubernetes-file-cleanup.test.ts"),
+        "Веб для доступного источника, размера файла, версии и состояния очистки", "test-managed-kubernetes-file-local, kubernetes-file-cleanup.test.ts"),
     "очистка файла": ("Повторно запустить очистку после исчерпания автоматических попыток",
         "Тот же инициатор, run.view, действующее artifact.upload и ремонт разрешён сервером",
-        "/integrations → Подключения → источник файла → повтор очистки при repairAvailable",
+        "/integrations → Подключения → источник файла → Возобновить очистку",
         "POST /api/v1/integration-invocations/{invocationRef}/kubernetes-file-inputs/{sourceRef}/cleanup-repair с версией очистки",
-        "Веб при доступности операции и одной подходящей записи. Недоступность операции исключает повтор", "kubernetes-file-cleanup.test.ts"),
+        "Веб при repairAvailable. Подтверждение версии и размера, отмена и повторная сверка при потере ответа", "kubernetes-file-cleanup.test.ts"),
     "профиль туннеля": ("Показать разрешённые пары портов и ограничения потока",
         "Пользователь с доступом к исходному запуску, узлу и потоку", "/integrations → Подключения → TCP-соединения разрешённого туннеля → Обновить сведения",
         "GET /api/v1/runs/{runRef}/nodes/{nodeRef}/kubernetes-stream-inputs", "Веб и мастер → Вход и сеть → Туннель Kubernetes → Найти потоки, прочитать профиль", "test_portable_kubernetes.py, kubernetes-port-forward.test.ts"),
@@ -1726,7 +1726,35 @@ TRUST_RESTORE = "test_portable_trust_restore_equivalence.RestoreEquivalence."
 TRUST_DELIVERY = "test_portable_trust_delivery_equivalence.DeliveryEquivalence."
 ROLE = "test_portable_role_equivalence.RoleEquivalence."
 RECOVERY = "test_portable_recovery_equivalence.RecoveryEquivalence."
+RUNTIME = "test_portable_runtime_equivalence.RuntimeEquivalence."
+MANAGED_FILE = "test_portable_managed_file_equivalence.ManagedFile.test_source_and_cleanup"
 PAIRS = {
+    "публичный вход": (RESULT, "Одинаковые план, шесть ресурсов, четыре службы и журнал. Отмена, отказ доступа, дрейф UID и снимка, применение и сверка на модели Kubernetes и systemd. Без публичного HTTPS и SSO",
+                       ("test_portable_edge_equivalence.EdgeEquivalence.test_plan_and_apply",)),
+    "источник файла": (RESULT, "Сверка всей записи и версии 4 в Vue и CLI на локальном HTTPS с TLS 1.3. Без реального подключения к API владельца",
+                      (MANAGED_FILE,)),
+    "очистка файла": (RESULT, "Подтверждение и возобновление после потери ответа, квитанция версии 4 в Vue и CLI на локальном HTTPS с TLS 1.3",
+                     (MANAGED_FILE,)),
+    "очистка пробы": (RESULT, "Удаление одной точной версии в модели S3, чтение до и после, отмена, отказ без права удаления с сохранённой копией и целями",
+                     (CATALOG + "test_cleanup",)),
+    "сборка образа": (PREFLIGHT, "Диагностика отказа допуска для точной сборки и счётчики отчёта интерфейса через Vue SSR. Без запуска сборки, решения владельца и браузера",
+                      ("test_portable_admission_equivalence.AdmissionEquivalence.test_build_report",)),
+    "диагностика": (PREFLIGHT, "Общие поля 50 наблюдений в модели ответа BuildKit и модуль выбора команд PWA. Отказ при замене дайджеста, повреждении списка или отсутствии доступа. Без браузера и реальной сборки",
+                    (RUNTIME + "test_inventory",)),
+    "данные очереди": (RESULT, "Перемотка двух ревизий Git с тремя заданиями, равенство квитанций, отмена, отказ доступа и смена очереди на модели Kubernetes и SQL",
+                       (RUNTIME + "test_queue",)),
+    "публикация образов": (RESULT, "Состав компонентов по квитанциям, загрузка точных digest и повторное чтение с моделями Git, Kubernetes и CRI. Без публикации в живой реестр и допуска GHCR",
+                           ("test_portable_publication_equivalence.PublicationEquivalence.test_components",)),
+    "готовность": (RESULT, "Пять служб, очередь, патчи и состояния на модели Kubernetes, отмена, отказ, дрейф и потеря ответа. Без PWA и реальной БД",
+                   (RUNTIME + "test_availability",)),
+    "происхождение": (RESULT, "План восстановления, Job с ConfigMap, отказ при изменении UID миграции и задания, сверка. Без PostgreSQL",
+                      ("test_portable_provenance_equivalence.ProvenanceEquivalence.test_repair",)),
+    "публикация маршрутов": (RESULT, "Однократное чтение пустой очереди, журнал цели, IDLE, смена запуска и остановка. Модель systemd и БД",
+                             ("test_portable_route_equivalence.Publisher.test_publisher",)),
+    "проверка БД": (RESULT, "Проверка TLS Control Plane и чтение Goose тремя CLI в изолированном PostgreSQL 18, отказ после отзыва SELECT",
+                    (CATALOG + "test_database",)),
+    "поиск выпуска": (RESULT, "Старшие стабильный и RC теги, пустой канал и запись отчёта после отказа Git. Без проверки подписей и установки",
+                      ("test_portable_discovery_equivalence.DiscoveryEquivalence.test_discovery",)),
     "доступ SSH": (RESULT, "Создание NetworkPolicy и плана SSH Compose, отказ для root, отмена и повторная сверка. Без установки и SSH",
                   ("test_portable_client_equivalence.ClientEquivalence.test_ssh",)),
     "доступ к хосту": (RESULT, "Только установка клиента Teleport, отказ на повреждённом архиве, сверка версии и обёртки. Без входа",
@@ -1910,7 +1938,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.40.0", "updated: 2026-12-29", "---",
+        "status: approved", "owner: developer", "version: 1.41.0", "updated: 2026-12-29", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "

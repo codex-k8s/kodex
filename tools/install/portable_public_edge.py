@@ -39,6 +39,9 @@ PHASES = {"release": "EDGE_RESOURCES_ONLY", "rebind": "EXACT_PEERS_AND_SOCKETS",
 
 
 def cli(config, tool, args):
+    if tool in ("plan", "release", "rebind"):
+        args = [*args, "--source-kubeconfig-snapshot", config["source_snapshot"],
+                "--source-connection-sha256", config["source_pin"]]
     raw = invoke(["node", f"infra/public-ingress/edge-{tool}.mjs", *map(str, args)], 1100,
                  kubeconfig=config["kubeconfig"], keep=16384)
     report = json.loads(raw, object_pairs_hook=wizard.unique_fields)
@@ -112,7 +115,7 @@ def generate(config, fields, step, paths, source, identities):
     if step == "plan":
         params = ["--config", wizard.path_of(fields["config"]), "--context", fields["entry"],
                   "--kodex-context", fields["context"], "--kodex-kubeconfig", source,
-                  "--output", root.parent]
+                  "--output", root.parent, "--cluster-pair-sha256", fingerprint(identities[:2])]
         if fields["node"]:
             params.extend(["--edge-node", fields["node"]])
         output = root
@@ -220,10 +223,15 @@ def execute(action, fields, approved=None):
         config, identity = stack.enter_context(target(fields))
         wizard.require(identity[1] == fields["uid"] and fields["edgeuid"] != identity[1], INVALID)
         node = fields["node"] if step == "plan" else load(paths[0]).get("edgeNode", {}).get("name")
+        source_snapshot = config["kubeconfig"]
+        hashes = identity[0]
+        source_pin = fingerprint([str(source), fields["context"], hashes["kubeconfigSHA256"],
+                                  hashes["resolvedKubeconfigSHA256"]])
         edge_identity = None
         if not node:
             config, edge_identity = stack.enter_context(target(entry_fields))
             wizard.require(edge_identity[1] == fields["edgeuid"], INVALID)
+        config = config | dict(source_snapshot=source_snapshot, source_pin=source_pin)
         identities = (fields["edgeuid"], identity[1], identity, edge_identity)
         if step in PLANS:
             wizard.require(action == "review", INVALID)

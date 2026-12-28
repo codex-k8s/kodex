@@ -5,7 +5,7 @@ import { lstat, open } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { edgeCollections, protectedCommitment, publicCAProjection, readPrivateJSON, validateEdgeArtifacts } from "./edge-plan.mjs";
+import { edgeCollections, protectedCommitment, publicCAProjection, readPrivateJSON, sourceConnection, validateEdgeArtifacts } from "./edge-plan.mjs";
 import { renderPublicEdge } from "./edge-model.mjs";
 import { fingerprint } from "../../tools/release/stable-inventory.mjs";
 
@@ -63,7 +63,7 @@ export function ownedResourceMatches(current, desired) {
 }
 
 async function privateText(path) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     requireValue(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 &&
@@ -76,7 +76,8 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
   const mode = args.shift(), options = {};
   while (args.length) {
     const key = args.shift();
-    requireValue(["--context", "--plan", "--journal", "--output", "--approved-plan-sha"].includes(key) &&
+    requireValue(["--context", "--plan", "--journal", "--output", "--approved-plan-sha",
+      "--source-kubeconfig-snapshot", "--source-connection-sha256"].includes(key) &&
       !Object.hasOwn(options, key) && args.length, "EDGE_ARGUMENTS_INVALID");
     options[key] = args.shift();
   }
@@ -96,6 +97,9 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
   const desired = bundle.items.map(resource => resourceIntent(resource, hash));
   const env = Object.fromEntries(["HOME", "PATH", "LANG", "KUBECONFIG"].filter(k => process.env[k]).map(k => [k, process.env[k]]));
   const run = async (file, argv, input) => {
+    // Команды записи в Kubernetes передают тело через stdin. Перед каждым
+    // эффектом сверяем привязку повторно, в том числе между двумя вызовами sudo.
+    if (input !== undefined || file === "sudo") await sourceConnection(options, plan.source, env);
     try {
       const invocation = input === undefined ? execute(file, argv, { env, timeout: 35000, maxBuffer: 8 << 20 }) :
         execute("/bin/sh", ["-c", 'cat | "$@"', "kodex-edge-pipe", file, ...argv], { env, timeout: 35000, maxBuffer: 8 << 20 });
@@ -103,7 +107,7 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
       return (await invocation).stdout;
     } catch { throw Error("EDGE_OPERATION_FAILED_OR_UNKNOWN"); }
   };
-  const kube = (argv, input, source = false) => !source && plan.edgeNode ? run("docker", ["exec", "-i", plan.edgeNode.name, "kubectl", "--request-timeout=30s", ...argv], input) : run("kubectl", source ? ["--kubeconfig", plan.source.kubeconfig,
+  const kube = async (argv, input, source = false) => !source && plan.edgeNode ? run("docker", ["exec", "-i", plan.edgeNode.name, "kubectl", "--request-timeout=30s", ...argv], input) : run("kubectl", source ? ["--kubeconfig", await sourceConnection(options, plan.source, env),
     "--context", plan.source.context, "--request-timeout=30s", ...argv] :
   ["--context", plan.context, "--request-timeout=30s", ...argv], input);
   const get = async (argv, source = false) => JSON.parse(await kube([...argv, "-o", "json"], undefined, source));
@@ -114,7 +118,7 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
       requireValue(node?.Id === plan.edgeNode.id && node.State?.Running && node.Config?.Labels?.["k3d.cluster"] &&
         node.Config.Labels["k3d.cluster"] !== "kodex" && node.Config.Labels["k3d.role"] === "server", "EDGE_NODE_IDENTITY_INVALID");
     }
-    const sourceFile = await open(plan.source.kubeconfig, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const sourceFile = await open(plan.source.kubeconfig, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await sourceFile.stat();
       requireValue(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 && (stat.mode & 0o777) === 0o600,
@@ -140,6 +144,7 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
     }
   };
   const baseline = async () => {
+    await sourceConnection(options, plan.source, env);
     const existing = await get(["-n", plan.config.namespace, "get", edgeCollections]);
     requireValue(protectedCommitment(existing.items) === plan.protectedSHA256, "EDGE_PROTECTED_STATE_DRIFT");
   };
@@ -155,7 +160,7 @@ export async function releasePublicEdge(args, hostFilesystem = { lstat, open }) 
     try { stat = await hostFilesystem.lstat(path); } catch (error) { if (optional && error.code === "ENOENT") return null; throw error; }
     requireValue(stat.isFile() && !stat.isSymbolicLink() && stat.uid === 0 && stat.nlink === 1 &&
       (stat.mode & 0o777) === 0o644, "EDGE_INSTALLED_UNIT_IDENTITY_INVALID");
-    const file = await hostFilesystem.open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const file = await hostFilesystem.open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const actual = await file.stat();
       requireValue(actual.dev === stat.dev && actual.ino === stat.ino && actual.size <= 16384 &&

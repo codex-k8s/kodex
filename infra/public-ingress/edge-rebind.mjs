@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { renderPublicEdge } from "./edge-model.mjs";
-import { edgeCollections, protectedCommitment, publicCAProjection, readPrivateJSON, validateEdgeArtifacts } from "./edge-plan.mjs";
+import { edgeCollections, protectedCommitment, publicCAProjection, readPrivateJSON, sourceConnection, validateEdgeArtifacts } from "./edge-plan.mjs";
 import { ownedResourceMatches, resourceIntent } from "./edge-release.mjs";
 import { fingerprint } from "../../tools/release/stable-inventory.mjs";
 
@@ -37,7 +37,7 @@ export function replacementUnits(source, peers) {
 
 async function unitText(name) {
   requireValue(/^kodex-public-edge-https-[01]\.(socket|service)$/.test(name), "EDGE_REBIND_UNIT_INVALID");
-  const file = await open(`/etc/systemd/system/${name}`, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(`/etc/systemd/system/${name}`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     requireValue(stat.isFile() && stat.uid === 0 && stat.nlink === 1 && (stat.mode & 0o777) === 0o644 && stat.size < 16384,
@@ -55,7 +55,8 @@ export async function rebindPublicEdge(args) {
   const mode = args.shift(), options = {};
   while (args.length) {
     const key = args.shift();
-    requireValue(["--source-plan", "--source-journal", "--plan", "--output", "--approved-plan-sha"].includes(key) &&
+    requireValue(["--source-plan", "--source-journal", "--plan", "--output", "--approved-plan-sha",
+      "--source-kubeconfig-snapshot", "--source-connection-sha256"].includes(key) &&
       !Object.hasOwn(options, key) && args.length, "EDGE_REBIND_ARGUMENTS_INVALID");
     options[key] = args.shift();
   }
@@ -76,6 +77,7 @@ export async function rebindPublicEdge(args) {
     originalJournal.at(-1)?.status === "PASS", "EDGE_REBIND_SUCCESSFUL_SOURCE_REQUIRED");
   const env = Object.fromEntries(["HOME", "PATH", "LANG", "KUBECONFIG"].filter(k => process.env[k]).map(k => [k, process.env[k]]));
   const run = async (command, argv, input) => {
+    if (command === "sudo") await sourceConnection(options, source.source, env);
     try {
       const call = execute(command, argv, { env, timeout: 30000, maxBuffer: 8 << 20 });
       if (input !== undefined) { call.child.stdin.on("error", () => {}); call.child.stdin.end(input); }
@@ -84,7 +86,7 @@ export async function rebindPublicEdge(args) {
   };
   const inspect = async name => JSON.parse(await run("docker", ["inspect", name]))[0];
   const read = async (argv, isSource = false) => JSON.parse(await run(isSource ? "kubectl" : "docker", isSource ?
-    ["--kubeconfig", source.source.kubeconfig, "--context", source.source.context, "--request-timeout=15s", ...argv, "-o", "json"] :
+    ["--kubeconfig", await sourceConnection(options, source.source, env), "--context", source.source.context, "--request-timeout=15s", ...argv, "-o", "json"] :
     ["exec", source.edgeNode.name, "kubectl", "--request-timeout=15s", ...argv, "-o", "json"]));
   // Чужие EndpointSlice закономерно меняются при перезапуске. Новый read-only
   // план закрепляет их текущее состояние, а apply/readback запрещают его drift.
@@ -120,6 +122,7 @@ export async function rebindPublicEdge(args) {
       requireValue(receipt && current?.metadata?.uid === receipt.uid && ownedResourceMatches(current, resourceIntent(resource, sourceSHA256)),
         "EDGE_REBIND_RESOURCE_DRIFT");
     }
+    await sourceConnection(options, source.source, env);
     return currentPeers(source, containers);
   };
   const peers = await verify(), after = replacementUnits(source, peers);
@@ -174,7 +177,7 @@ export async function rebindPublicEdge(args) {
 }
 
 async function readPrivateText(path) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try { const stat = await file.stat(); requireValue(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 &&
     (stat.mode & 0o777) === 0o600 && stat.size > 0 && stat.size < 1 << 20, "EDGE_REBIND_PRIVATE_FILE_REQUIRED"); return await file.readFile("utf8"); }
   finally { await file.close(); }

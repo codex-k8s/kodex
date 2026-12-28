@@ -21,7 +21,8 @@ HASH = "a" * 64
 @contextmanager
 def target(fields):
     name = fields["context"]
-    yield dict(context=name, kubeconfig="snapshot-" + name), ({}, SOURCE if name == "kodex" else EDGE, "a"*40)
+    hashes = dict(kubeconfigSHA256="d" * 64, resolvedKubeconfigSHA256="b" * 64)
+    yield dict(context=name, kubeconfig="snapshot-" + name), (hashes, SOURCE if name == "kodex" else EDGE, "a"*40)
 
 
 class EdgeTest(unittest.TestCase):
@@ -56,7 +57,15 @@ class EdgeTest(unittest.TestCase):
                 self.effects.append(mode)
             return b"ok"
         tool = Path(argv[1]).stem
+        if tool == "edge-boot-recovery":
+            self.assertNotIn("--source-kubeconfig-snapshot", argv)
+        else:
+            self.assertEqual(arg("--source-kubeconfig-snapshot"), "snapshot-kodex")
+            self.assertEqual(arg("--source-connection-sha256"), panel.fingerprint(
+                [self.fields["kubeconfig"], "kodex", "d" * 64, "b" * 64]))
         output = Path(arg("--output"))
+        if tool == "edge-plan":
+            self.assertEqual(arg("--cluster-pair-sha256"), panel.fingerprint([EDGE, SOURCE]))
         if tool == "edge-plan" or argv[2] == "plan":
             if tool == "edge-plan":
                 self.assertEqual(arg("--kodex-kubeconfig"), self.fields["kubeconfig"])
