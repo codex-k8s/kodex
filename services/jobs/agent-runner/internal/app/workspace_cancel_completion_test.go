@@ -67,6 +67,7 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 	diagnostics, executions := 0, 0
 	input := acceptanceTurnFixture(t, "agent")
 	input.Provider = "opencode"
+	input.TurnRef = "turn_cancelled"
 	input.EnvironmentPolicy.ManagedWorkspace = true
 	input.WorkspaceStorage = &runtimecontract.WorkspaceStorageBinding{Profile: runtimecontract.WorkspaceStorageProfile}
 	usage := runtimecontract.TokenUsage{InputTokens: 4, OutputTokens: 1, TotalTokens: 5}
@@ -103,13 +104,13 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 	defer slog.SetDefault(previous)
 	runtime := turnRuntime{
 		logger: slog.Default(),
-		prepare: func(ctx context.Context, _ model.Input, _ *callback.Client) (preparedTurn, string, error) {
+		prepare: func(ctx context.Context, _ model.Input, _ *callback.Client, _ *slog.Logger) (preparedTurn, string, error) {
 			return preparedTurn{ctx: ctx, proxy: proxy, cancel: func() {}}, "", nil
 		},
 		execute: func(context.Context, model.Input, []byte, turnMCPProxy, func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
 			executions++
 			cancel()
-			return codex.Result{Outcome: "FAILED", Usage: usage}, context.Canceled
+			return codex.Result{Outcome: "FAILED", FailureCode: "usage_limit_exceeded", Usage: usage}, context.Canceled
 		},
 		workspaceFailure: func(cause error) error {
 			diagnostics++
@@ -123,6 +124,10 @@ func checkCancelledWorkspaceDiagnostic(t *testing.T, store bool) {
 		t.Fatal("acknowledged failure was not delivered after cancellation", err)
 	}
 	requireCompletionLog(t, logs.Bytes(), false, 1)
+	first := strings.Index(logs.String(), `"provider_failure_code":"PROVIDER_RATE_LIMITED"`)
+	if first < 0 || first >= strings.Index(logs.String(), "runtime workspace shutdown unconfirmed") || !strings.Contains(logs.String(), `"failure_code":"RUNTIME_UNAVAILABLE"`) {
+		t.Fatal("workspace shutdown obscured the initial provider failure")
+	}
 	if strings.Contains(logs.String(), "synthetic stopped executor") || !strings.Contains(logs.String(), "runtime provider execution finished") || !strings.Contains(logs.String(), "runtime workspace shutdown unconfirmed") {
 		t.Fatal("lost causal stages or published executor text")
 	}

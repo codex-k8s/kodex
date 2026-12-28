@@ -4,8 +4,8 @@ title: agent-runner
 type: service
 status: approved
 owner: developer
-version: 3.1.7
-updated: 2026-12-23
+version: 3.1.8
+updated: 2026-12-28
 ---
 
 # agent-runner
@@ -209,7 +209,11 @@ scan evidence и retention; review eligibility проверяет CP. Матер
    Отсутствие измерения не означает нулевую задержку. Для `tool_call` видны тип,
    состояние и длительность, для известных операций workspace также имя операции.
    `callback_ms` измеряет доставку события отдельно от работы инструмента.
-2. Сопоставьте `execution_error` и `activity_failed` с последующим закрытием workspace.
+   При ошибке запуска MCP тот же набор полей хода связывает `stage` с отказом подготовки.
+2. Если провайдер вернул отказ с кодом, в конце исполнения сохраняется
+   `provider_failure_code` из закрытого перечня. Его можно сопоставить с
+   `failure_code` доставки, даже когда остановка workspace позже тоже дала сбой.
+   Сопоставьте `execution_error` и `activity_failed` с последующим закрытием workspace.
    При `quiescence_stage=PROVIDER_JOIN` поле `join_reason` различает отсутствие
    подтверждения, отсутствие доверенной отметки и несовпадение исполнения.
    Если проверка провайдера прошла, проверьте писателя и формат записи.

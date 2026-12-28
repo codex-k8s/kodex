@@ -29,6 +29,7 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			input := acceptanceTurnFixture(t, mode)
 			input.WorkspaceRoot = workspaceProcessFixture(t)
+			input.SessionRef = "ses_diagnostic"
 			continuation := mode == "cold continuation" || mode == "provider resume" || mode == "stale notice"
 			notice := continuationContextFixture(t, input)
 			if continuation {
@@ -114,7 +115,8 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 			var logs bytes.Buffer
 			runtime := turnRuntime{
 				logger: slog.New(slog.NewJSONHandler(&logs, nil)),
-				prepare: func(ctx context.Context, _ model.Input, _ *callback.Client) (preparedTurn, string, error) {
+				prepare: func(ctx context.Context, _ model.Input, _ *callback.Client, logger *slog.Logger) (preparedTurn, string, error) {
+					logger.InfoContext(ctx, "synthetic proxy preparation")
 					return preparedTurn{ctx: ctx, proxy: proxy, cancel: func() { cleaned = true }}, "", nil
 				},
 				execute: func(ctx context.Context, actual model.Input, prompt []byte, prepared turnMCPProxy, _ func(runtimecontract.RuntimeActivity) error) (codex.Result, error) {
@@ -146,6 +148,13 @@ func TestRuntimeTurnContextWorkspaceAndRetriedCompletion(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			requireCompletionLog(t, logs.Bytes(), wantSuccess, 2)
+			for line := range bytes.Lines(logs.Bytes()) {
+				var event map[string]any
+				if json.Unmarshal(line, &event) != nil || event["session_ref"] != input.SessionRef || event["attempt"] != float64(input.Attempt) ||
+					bytes.Contains(line, []byte("Synthetic runtime result")) || bytes.Contains(line, []byte("lease_fixture")) {
+					t.Fatal("turn lost correlation or exposed private data")
+				}
+			}
 			wantExecutions := 1
 			if !wantSuccess {
 				wantExecutions = 0
