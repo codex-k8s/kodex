@@ -194,44 +194,133 @@ EOF
   done
 }
 
-assert_unit_files_exact() {
-  local expected_directory=$1 port kind actual expected mode_value owner_uid
-  for port in "${ports[@]}"; do
-    for kind in socket service; do
-      actual=$(unit_path "$port" "$kind")
-      expected="$expected_directory/$unit_prefix-$port.$kind"
-      [[ -f "$actual" && ! -L "$actual" ]] || fail "managed unit is absent: $actual"
-      cmp -s "$expected" "$actual" || fail "managed unit content differs: $actual"
-      mode_value=$(stat -c '%a' "$actual")
-      [[ "$mode_value" == 644 ]] || fail "managed unit mode differs from 0644: $actual"
-      if [[ -z "$test_root" ]]; then
-        owner_uid=$(stat -c '%u' "$actual")
-        [[ "$owner_uid" == 0 ]] || fail "managed unit owner is not root: $actual"
-      fi
-    done
+# Привязка живёт до перезагрузки. Сравнение одних файлов пропустило бы
+# прерывание между install и restart с прежним слушающим сокетом.
+receipt_directory="$test_root/run/$unit_prefix"
+lock_bridge() {
+  if [[ ! -e "$receipt_directory" && "$mode" == apply ]]; then
+    [[ -z "$test_root" ]] || mkdir -p "$test_root/run"
+    mkdir -m 0700 "$receipt_directory"
+  fi
+  [[ -d "$receipt_directory" && ! -L "$receipt_directory" &&
+     "$(stat -c '%u:%a' "$receipt_directory")" == "$EUID:700" ]] ||
+    fail 'bridge activation directory is absent or unsafe'
+  exec 9<"$receipt_directory"
+  flock --nonblock 9 || fail 'bridge operation already in progress'
+}
+
+pair_files_match() {
+  local port=$1 kind file
+  for kind in socket service; do
+    file=$(unit_path "$port" "$kind")
+    [[ -f "$file" && ! -L "$file" && "$(stat -c '%u:%a' "$file")" == "$EUID:644" ]] || return 1
+    cmp -s "$temporary_directory/$unit_prefix-$port.$kind" "$file" || return 1
   done
 }
 
-assert_socket_listening() {
-  local port=$1 unit="$unit_prefix-$port.socket" substate
-  systemctl is-enabled --quiet "$unit" || fail "socket unit is not enabled: $unit"
-  systemctl is-active --quiet "$unit" || fail "socket unit is not active: $unit"
-  substate=$(systemctl show --property=SubState --value "$unit") ||
-    fail "socket unit state is unavailable: $unit"
-  case "$substate" in
-    listening|running) ;;
-    *) fail "socket unit has an unexpected state: $unit ($substate)" ;;
-  esac
-  systemctl is-failed --quiet "$unit" && fail "socket unit failed: $unit"
-  systemctl is-failed --quiet "$unit_prefix-$port.service" &&
-    fail "proxy service failed: $unit_prefix-$port.service"
-  return 0
+# Отличаем известное изменение от недоступного systemd. Не останавливаем
+# исправный прокси при потере связи или если unit подменён извне.
+inspect_pair() {
+  local port=$1 kind unit properties snapshot key value file_kind status
+  socket_invocation=""
+  pair_ready=true
+  for kind in service socket; do
+    unit="$unit_prefix-$port.$kind"
+    properties=LoadState,FragmentPath,DropInPaths,ActiveState,NeedDaemonReload
+    if [[ "$kind" == socket ]]; then
+      properties+=,SubState,UnitFileState,Listen,InvocationID
+    fi
+    status=0
+    snapshot=$(LC_ALL=C systemctl show --all --property="$properties" "$unit") || status=$?
+    ((status == 0 || status == 4)) || fail "unit state is unavailable: $unit"
+    local -A state=()
+    while IFS='=' read -r key value; do
+      [[ "$key" =~ ^[A-Za-z]+$ && ",$properties," == *",$key,"* && ! -v "state[$key]" ]] ||
+        fail "invalid unit response: $unit"
+      state[$key]=$value
+    done <<<"$snapshot"
+    [[ "${state[DropInPaths]-unknown}" == "" ]] || fail "unexpected unit override: $unit"
+    if [[ "${state[LoadState]:-}" == not-found && "${state[ActiveState]:-}" == inactive &&
+          "${state[FragmentPath]-unknown}" == "" ]]; then
+      pair_ready=false
+      continue
+    fi
+    [[ "$status" == 0 && "${state[LoadState]:-}" == loaded &&
+       "${state[FragmentPath]:-}" == "$systemd_unit_directory/$unit" ]] ||
+      fail "unexpected unit source: $unit"
+    case "${state[NeedDaemonReload]:-}" in
+      no) ;;
+      yes) pair_ready=false ;;
+      *) fail "unknown reload state: $unit" ;;
+    esac
+    case "${state[ActiveState]:-}" in
+      failed) pair_ready=false ;;
+      active) ;;
+      inactive) [[ "$kind" == service ]] || pair_ready=false ;;
+      *) fail "unit transition in progress: $unit" ;;
+    esac
+    if [[ "$kind" == socket && "${state[ActiveState]}" == active ]]; then
+      socket_invocation=${state[InvocationID]:-}
+      [[ "$socket_invocation" =~ ^[0-9a-f]{32}$ && "${state[InvocationID]}" != 00000000000000000000000000000000 ]] ||
+        fail "socket activation unavailable: $unit"
+      [[ -n "${state[Listen]:-}" && -n "${state[UnitFileState]:-}" && -n "${state[SubState]:-}" ]] ||
+        fail "incomplete socket properties: $unit"
+      [[ "${state[SubState]}" == listening || "${state[SubState]}" == running ]] ||
+        fail "unexpected socket state: $unit"
+      [[ "${state[UnitFileState]}" == enabled && "${state[Listen]}" == "[$normalized_ipv6_address]:$port (Stream)" ]] ||
+        pair_ready=false
+      printf '%s\n' "${state[InvocationID]}" >"$temporary_directory/$port"
+      for file_kind in socket service; do
+        sha256sum <"$temporary_directory/$unit_prefix-$port.$file_kind" >>"$temporary_directory/$port"
+      done
+    fi
+  done
+}
+
+receipt_matches() {
+  local receipt="$receipt_directory/$1"
+  [[ -f "$receipt" && ! -L "$receipt" && "$(stat -c '%u:%a:%h' "$receipt")" == "$EUID:600:1" ]] &&
+    cmp -s "$temporary_directory/$1" "$receipt"
+}
+
+verify_bridge() {
+  local port
+  assert_all_paths_safe
+  for port in "${ports[@]}"; do
+    pair_files_match "$port" || fail "managed unit mismatch: $port"
+    inspect_pair "$port"
+    if [[ "$pair_ready" != true ]] || ! receipt_matches "$port"; then
+      fail "unverified bridge activation: $port"
+    fi
+  done
+}
+
+apply_pair() {
+  local port=$1 kind name="$unit_prefix-$1" receipt
+  rm -f -- "$receipt_directory/$port"
+  for kind in socket service; do
+    install -m 0644 "$temporary_directory/$name.$kind" "$(unit_path "$port" "$kind")"
+  done
+  systemctl daemon-reload
+  systemctl enable "$name.socket" >/dev/null
+  systemctl stop "$name.service"
+  # Сбрасываем только прежний отказ этой пары до нового запуска.
+  systemctl reset-failed "$name.service" "$name.socket" >/dev/null
+  systemctl restart "$name.socket" >/dev/null
+  inspect_pair "$port"
+  if [[ "$pair_ready" != true || "$socket_invocation" == "${previous_invocations[$port]}" ]] ||
+     ! pair_files_match "$port"; then
+    fail "bridge activation failed: $port"
+  fi
+  receipt=$(mktemp "$receipt_directory/.activation-XXXXXXXX")
+  cat "$temporary_directory/$port" >"$receipt"
+  mv -T -- "$receipt" "$receipt_directory/$port"
 }
 
 probe_ipv6_http() {
   local address=$1 attempt status=""
   command -v curl >/dev/null 2>&1 || fail 'curl is required'
-  for attempt in $(seq 1 60); do
+  for ((attempt=0; attempt<60; attempt++)); do
     status=$(curl --noproxy '*' --ipv6 --silent --show-error --output /dev/null \
       --write-out '%{http_code}' --connect-timeout 1 --max-time 2 \
       --resolve "kodex-ipv6-ingress-probe.invalid:80:[$address]" \
@@ -287,7 +376,11 @@ assert_all_paths_safe
 
 if [[ -z "$server_public_ipv6_address" ]]; then
   case "$mode" in
-    apply) retire_bridge ;;
+    apply)
+      lock_bridge
+      retire_bridge
+      rm -f -- "$receipt_directory/80" "$receipt_directory/443"
+      ;;
     readback) assert_retired ;;
     preflight) ;;
   esac
@@ -307,41 +400,29 @@ if [[ "$mode" == preflight ]]; then
   exit 0
 fi
 
+lock_bridge
+assert_all_paths_safe
 if [[ "$mode" == apply ]]; then
-  install -d -m 0755 "$systemd_unit_directory"
+  changed=()
+  declare -A previous_invocations=()
+  # Проверяем обе пары до первой записи. Если порты подходят, повторный
+  # вызов не меняет ни файлы, ни выполняющие запросы процессы.
   for port in "${ports[@]}"; do
-    if [[ -n "$test_root" ]]; then
-      install -m 0644 "$temporary_directory/$unit_prefix-$port.socket" \
-        "$(unit_path "$port" socket)"
-      install -m 0644 "$temporary_directory/$unit_prefix-$port.service" \
-        "$(unit_path "$port" service)"
-    else
-      install -o root -g root -m 0644 "$temporary_directory/$unit_prefix-$port.socket" \
-        "$(unit_path "$port" socket)"
-      install -o root -g root -m 0644 "$temporary_directory/$unit_prefix-$port.service" \
-        "$(unit_path "$port" service)"
+    inspect_pair "$port"
+    if [[ "$pair_ready" != true ]] || ! pair_files_match "$port" || ! receipt_matches "$port"; then
+      previous_invocations[$port]=$socket_invocation
+      changed+=("$port")
     fi
   done
-  systemctl daemon-reload
-  systemctl enable \
-    "$unit_prefix-80.socket" "$unit_prefix-443.socket" >/dev/null
-  systemctl stop \
-    "$unit_prefix-80.service" "$unit_prefix-443.service" >/dev/null 2>&1 || true
-  # Сбрасывается только прежний отказ управляемых units до нового запуска.
-  # Последующий отказ не очищается и должен остановить readback.
-  systemctl reset-failed \
-    "$unit_prefix-80.service" "$unit_prefix-443.service" \
-    "$unit_prefix-80.socket" "$unit_prefix-443.socket" >/dev/null
-  systemctl restart \
-    "$unit_prefix-80.socket" "$unit_prefix-443.socket" >/dev/null
+  if ((${#changed[@]})); then
+    install -d -m 0755 "$systemd_unit_directory"
+    for port in "${changed[@]}"; do
+      apply_pair "$port"
+    done
+  fi
 fi
 
-assert_unit_files_exact "$temporary_directory"
-for port in "${ports[@]}"; do
-  assert_socket_listening "$port"
-done
+verify_bridge
 probe_ipv6_http "$normalized_ipv6_address"
-for port in "${ports[@]}"; do
-  assert_socket_listening "$port"
-done
+verify_bridge
 printf 'Kodex IPv6 ingress bridge completed: %s\n' "$mode"

@@ -40,6 +40,13 @@ case "$command_name" in
     ;;
   restart)
     for unit in "$@"; do
+      if [[ "${KODEX_TEST_RESTART_FAILURE:-}" == "$unit" ]]; then
+        exit 1
+      fi
+      [[ "${KODEX_TEST_RESTART_LOST:-}" != "$unit" ]] || continue
+      tr -d '-' </proc/sys/kernel/random/uuid >"$state_directory/$unit.id"
+      file="$KODEX_INSTALL_TEST_ROOT/etc/systemd/system/$unit"
+      sed -n 's/^ListenStream=//p' "$file" >"$state_directory/$unit.address"
       : >"$state_directory/$unit.active"
       if [[ "${KODEX_TEST_NEW_PROXY_FAILURE:-false}" == true ]]; then
         : >"$state_directory/${unit%.socket}.service.failed"
@@ -76,8 +83,28 @@ case "$command_name" in
     ;;
   show)
     unit=${*: -1}
-    [[ -f "$state_directory/$unit.active" ]] || exit 1
-    printf '%s\n' "${KODEX_TEST_SOCKET_SUBSTATE:-listening}"
+    [[ "${KODEX_TEST_QUERY_FAILURE:-}" != "$unit" ]] || exit 1
+    file="$KODEX_INSTALL_TEST_ROOT/etc/systemd/system/$unit"
+    if [[ ! -f "$file" ]]; then
+      printf 'LoadState=not-found\nActiveState=inactive\nFragmentPath=\nDropInPaths=\n'
+      exit 4
+    fi
+    [[ "${KODEX_TEST_TRUNCATED:-}" != "$unit" ]] || exit 0
+    state=inactive
+    [[ ! -e "$state_directory/$unit.active" ]] || state=active
+    [[ ! -e "$state_directory/$unit.failed" ]] || state=failed
+    reload=no
+    [[ "${KODEX_TEST_RELOAD:-}" != "$unit" ]] || reload=yes
+    printf 'LoadState=loaded\nFragmentPath=%s\nDropInPaths=%s\n' "$file" "${KODEX_TEST_DROP_IN:-}"
+    printf 'ActiveState=%s\nNeedDaemonReload=%s\n' "$state" "$reload"
+    if [[ "$unit" == *.socket ]]; then
+      enabled=disabled
+      [[ ! -e "$state_directory/$unit.enabled" ]] || enabled=enabled
+      printf 'UnitFileState=%s\nSubState=%s\n' "$enabled" "${KODEX_TEST_SOCKET_SUBSTATE:-listening}"
+      if [[ -e "$state_directory/$unit.id" ]]; then
+        printf 'InvocationID=%s\nListen=%s (Stream)\n' "$(<"$state_directory/$unit.id")" "$(<"$state_directory/$unit.address")"
+      fi
+    fi
     ;;
   *)
     printf 'unsupported fake systemctl command: %s\n' "$command_name" >&2
@@ -128,9 +155,26 @@ run_bridge --mode preflight \
   --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 run_bridge --mode apply \
   --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
-grep -Fxq \
-  'restart kodex-ipv6-ingress-bridge-80.socket kodex-ipv6-ingress-bridge-443.socket' \
-  "$systemd_log" || fail 'apply did not restart sockets onto the exact address'
+http=kodex-ipv6-ingress-bridge-80
+https=kodex-ipv6-ingress-bridge-443
+assert_no_changes() {
+  if grep -Eq '^(stop|restart|enable|daemon-reload|reset-failed) ' "$systemd_log"; then
+    fail 'healthy bridge was interrupted'
+  fi
+}
+assert_restart_only() {
+  local changed=$1 kept=$2
+  grep -Fxq "restart $changed.socket" "$systemd_log" || fail 'missing targeted restart'
+  if grep -E '^(stop|restart|enable|reset-failed) ' "$systemd_log" | grep -F "$kept." >/dev/null; then
+    fail 'unrelated bridge port was interrupted'
+  fi
+}
+for unit in "$http" "$https"; do
+  grep -Eq "^restart .*${unit}\.socket( |$)" "$systemd_log" || fail 'missing initial restart'
+done
+: >"$systemd_log"
+KODEX_TEST_SOCKET_SUBSTATE=running run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+assert_no_changes
 
 unit_directory="$install_root/etc/systemd/system"
 for port in 80 443; do
@@ -166,14 +210,54 @@ expect_failure run_bridge --mode readback \
   --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 [[ -f "$state_directory/unrelated.service.failed" ]] || fail 'unrelated failure was reset'
+: >"$systemd_log"
+: >"$state_directory/$http.service.failed"
 KODEX_TEST_NEW_PROXY_FAILURE=true expect_failure run_bridge --mode apply \
   --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 [[ -f "$state_directory/kodex-ipv6-ingress-bridge-80.service.failed" ]] ||
   fail 'new service failure was erased'
+assert_restart_only "$http" "$https"
 run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 KODEX_TEST_FAILURE_DURING_PROBE=true expect_failure run_bridge --mode readback \
   --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+
+# Сбой чтения или чужая конфигурация не разрешают прервать работающие соединения.
+: >"$systemd_log"
+for mode in apply readback; do
+  KODEX_TEST_QUERY_FAILURE="$https.service" expect_failure run_bridge --mode "$mode" --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+  KODEX_TEST_TRUNCATED="$https.socket" expect_failure run_bridge --mode "$mode" --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+  KODEX_TEST_DROP_IN=foreign.conf expect_failure run_bridge --mode "$mode" --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+done
+assert_no_changes
+KODEX_TEST_RELOAD="$http.service" expect_failure run_bridge --mode readback --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+printf '[%s]:443\n' "$KODEX_TEST_HOST_IPV6" >"$state_directory/$http.socket.address"
+expect_failure run_bridge --mode readback --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+assert_restart_only "$http" "$https"
+
+# Файлы на диске ещё не подтверждают запуск. Проверяем потерю квитанции,
+# смену запуска и обрыв второй замены после удачного переключения первого порта.
+for reason in receipt invocation; do
+  : >"$systemd_log"
+  if [[ "$reason" == receipt ]]; then
+    rm "$install_root/run/kodex-ipv6-ingress-bridge/443"
+    KODEX_TEST_RESTART_LOST="$https.socket" expect_failure run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+    : >"$systemd_log"
+  else
+    printf '%032d\n' 42 >"$state_directory/$https.socket.id"
+  fi
+  expect_failure run_bridge --mode readback --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+  run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+  assert_restart_only "$https" "$http"
+done
+KODEX_TEST_HOST_IPV6=2606:4700:4700::1001
+KODEX_TEST_RESTART_FAILURE="$https.socket" expect_failure run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+expect_failure run_bridge --mode readback --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+: >"$systemd_log"
+run_bridge --mode apply --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
+assert_restart_only "$https" "$http"
+run_bridge --mode readback --server-public-ipv6-address "$KODEX_TEST_HOST_IPV6"
 
 first_digest=$(sha256sum "$unit_directory"/kodex-ipv6-ingress-bridge-* | sha256sum)
 run_bridge --mode apply \
