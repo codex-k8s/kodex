@@ -33,15 +33,15 @@ func TestSupportViewsComponent(t *testing.T) {
 	execute := newComponentCommandExecutor(t, ctx, service, "support-")
 	project := execute(command.CreateProject, owner, "project", nil, command.ProjectInput{Name: "Support", Language: "en"}).Project.Ref
 	target := entity.AccessScope{Kind: "PROJECT", ProjectRef: project}
-	member := func(name, role string) (value.Principal, string) {
+	member := func(name, role string) (value.Principal, string, *entity.Membership) {
 		t.Helper()
 		p, ref := previewAuthorityActor(t, ctx, r, service, owner, "support-"+name, []string{"project.view", "artifact.view", "artifact.upload", "artifact.download"}, target)
-		execute(command.AddPlatformMembership, owner, name, nil, command.PlatformMembershipInput{UserRef: ref, Role: role, Active: true})
-		return p, ref
+		added := execute(command.AddPlatformMembership, owner, name, nil, command.PlatformMembershipInput{UserRef: ref, Role: role, Active: true})
+		return p, ref, added.Membership
 	}
-	alice, aliceRef := member("alice", "MEMBER")
-	bob, bobRef := member("bob", "MEMBER")
-	admin, adminRef := member("admin", "ADMINISTRATOR")
+	alice, aliceRef, membership := member("alice", "MEMBER")
+	bob, bobRef, _ := member("bob", "MEMBER")
+	admin, adminRef, _ := member("admin", "ADMINISTRATOR")
 	for _, p := range []*value.Principal{&alice, &admin, &owner} {
 		p.CredentialSessionDigest = value.SessionDigest("session-" + p.ActorID)
 		p.CredentialAuthenticatedAt = time.Now()
@@ -49,17 +49,44 @@ func TestSupportViewsComponent(t *testing.T) {
 		p.CredentialAMR = []string{"pwd"}
 		p.Permission = "platform.query.artifacts.get"
 	}
-	upload := func(p value.Principal, name string) string {
+	upload := func(p value.Principal, name, folder string) entity.Artifact {
 		t.Helper()
 		file, err := service.UploadArtifact(ctx, p, value.Mutation{IdempotencyKey: "support-file-" + name}, platformrepo.ArtifactUpload{
-			ProjectRef: project, FileName: "view-" + name + ".txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")})
+			ProjectRef: project, FolderPath: folder, FileName: "view-" + name + ".txt", MediaType: "text/plain", SizeBytes: 4, Reader: strings.NewReader("safe")})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return file.Ref
+		return file
 	}
-	personal, operator := upload(alice, "private"), upload(owner, "operator")
-	other := upload(bob, "second")
+	shared := upload(owner, "shared", "/projects/"+project+"/files")
+	firstFile, ownerFile := upload(alice, "private", ""), upload(owner, "operator", "")
+	secondFile := upload(bob, "second", "")
+	personal, operator, other := firstFile.Ref, ownerFile.Ref, secondFile.Ref
+	compareFiles := func(actor value.Principal, visible, hidden entity.Artifact) {
+		t.Helper()
+		filter := query.Filter{ProjectRef: project, Query: "view-", Page: query.Page{Size: 1}}
+		for i, ref := range []string{visible.Ref, shared.Ref} {
+			page, count, next, err := service.ListArtifacts(ctx, actor, filter)
+			if err != nil || count != 2 || len(page) != 1 || page[0].Ref != ref || (next != "") != (i == 0) {
+				t.Fatalf("participant file page %d: total=%d, err=%v", i, count, err)
+			}
+			filter.Page.Token = next
+		}
+		filter.Query = hidden.FileName
+		if found, count, next, err := service.Search(ctx, actor, filter); err != nil || count != 0 || len(found) != 0 || next != "" {
+			t.Fatalf("other member search: total=%d err=%v", count, err)
+		}
+		if _, err := service.GetArtifactRevision(ctx, actor, hidden.Ref, hidden.CurrentRevisionRef); !errors.Is(err, errs.ErrNotFound) {
+			t.Fatalf("other member revision: %v", err)
+		}
+		for _, purpose := range []string{"PREVIEW", "DOWNLOAD"} {
+			if _, err := service.DownloadArtifactRevision(ctx, actor, hidden.Ref, hidden.CurrentRevisionRef, purpose); !errors.Is(err, errs.ErrNotFound) {
+				t.Fatalf("other member %s: %v", purpose, err)
+			}
+		}
+	}
+	compareFiles(alice, firstFile, secondFile)
+	compareFiles(bob, secondFile, firstFile)
 	initial, err := service.GetBootstrapState(ctx, owner)
 	if err != nil {
 		t.Fatal(err)
@@ -150,10 +177,7 @@ func TestSupportViewsComponent(t *testing.T) {
 	if _, err := service.GetArtifact(ctx, effective, operator); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("operator file disclosed: %v", err)
 	}
-	page, count, _, err := service.ListArtifacts(ctx, effective, query.Filter{ProjectRef: project, Query: "view-", Page: query.Page{Size: 1}})
-	if err != nil || count != 1 || len(page) != 1 || page[0].Ref != personal {
-		t.Fatalf("visible files: %v, count %d", err, count)
-	}
+	compareFiles(effective, firstFile, secondFile)
 	if err := r.CheckSupportResponse(ctx, effective, true); err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +239,7 @@ func TestSupportViewsComponent(t *testing.T) {
 	if err != nil || switched.ActorID != bob.ActorID {
 		t.Fatalf("second view: %v", err)
 	}
+	compareFiles(switched, secondFile, firstFile)
 	if _, err := service.GetArtifact(ctx, switched, personal); !errors.Is(err, errs.ErrNotFound) {
 		t.Fatalf("stale file after switch: %v", err)
 	}
@@ -232,6 +257,7 @@ func TestSupportViewsComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	compareFiles(delegated, firstFile, secondFile)
 	execute(command.RevokeAccessBinding, owner, "revoke", &binding.Version, command.AccessBindingInput{BindingRef: binding.Ref})
 	if err := r.CheckSupportResponse(ctx, delegated, true); !errors.Is(err, errs.ErrForbidden) {
 		t.Fatalf("revoked response: %v", err)
@@ -270,6 +296,67 @@ func TestSupportViewsComponent(t *testing.T) {
 	if err != nil || audited != 6 {
 		t.Fatalf("audit actions: %d %v", audited, err)
 	}
+	t.Run("administrator grant restored between support requests", func(t *testing.T) {
+		grant := createRoleImageAccessBinding(t, ctx, service, owner, "support-grant-new", adminRef, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+		admin.CredentialAuthenticatedAt = time.Now()
+		v := start(admin, "bound-again", bobRef, reason, nil)
+		execute(command.RevokeAccessBinding, owner, "revoke-new", &grant.Version, command.AccessBindingInput{BindingRef: grant.Ref})
+		createRoleImageAccessBinding(t, ctx, service, owner, "support-grant-restored", adminRef, role.CurrentVersion.Ref, entity.AccessScope{Kind: "ORGANIZATION"})
+		if _, err := r.SupportPrincipal(ctx, admin, true, v.Ref); !errors.Is(err, errs.ErrSupportViewChanged) {
+			t.Fatalf("restored grant retained old view: %v", err)
+		}
+		check(admin, "REVOKED", true)
+	})
+	t.Run("membership restored between support requests", func(t *testing.T) {
+		assertMembership := func(active bool) {
+			t.Helper()
+			rows, next, err := service.ListAccessBindings(ctx, owner, query.AccessBindingFilter{SubjectRef: aliceRef, SubjectKind: "USER", Page: query.Page{Size: 100}})
+			if err != nil || next != "" {
+				t.Fatalf("list bindings: %v", err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.PresentationKind != "PLATFORM_MEMBERSHIP" {
+					continue
+				}
+				if found || row.Ref != membership.Ref || row.Version != membership.Version || row.State != "ACTIVE" {
+					t.Fatal("unexpected membership assignment")
+				}
+				found = true
+			}
+			if membership.Active != active || found != active {
+				t.Fatalf("membership active=%v assignment visible=%v want %v", membership.Active, found, active)
+			}
+		}
+		change := func(kind command.Kind, key string, active bool) {
+			t.Helper()
+			membership = execute(kind, owner, key, &membership.Version, command.PlatformMembershipInput{MembershipRef: membership.Ref, Role: "MEMBER", Active: active}).Membership
+			assertMembership(active)
+		}
+		assertMembership(true)
+		owner.CredentialAuthenticatedAt = time.Now()
+		v := start(owner, "membership", aliceRef, reason, nil)
+		principal, err := r.SupportPrincipal(ctx, owner, true, v.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(command.RemovePlatformMembership, "suspend", false)
+		change(command.ChangePlatformMembership, "restore", true)
+		if err := r.CheckSupportResponse(ctx, principal, true); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("view survived membership revocation: %v", err)
+		}
+		check(owner, "REVOKED", true)
+		if _, err := service.GetArtifact(ctx, principal, personal); !errors.Is(err, errs.ErrForbidden) {
+			t.Fatalf("stale principal after membership restore: %v", err)
+		}
+		var closed int
+		if err := audit.QueryRow(ctx, `SELECT count(*) FROM control_plane.support_view_events WHERE view_ref=$1 AND actor_id=$2::uuid AND subject_id=$3::uuid AND event_kind='REVOKED'`, v.Ref, owner.ActorID, alice.ActorID).Scan(&closed); err != nil || closed != 1 {
+			t.Fatalf("membership closure audit: %d %v", closed, err)
+		}
+		change(command.ChangePlatformMembership, "pause", false)
+		owner.CredentialAuthenticatedAt = time.Now()
+		start(owner, "inactive", aliceRef, reason, errs.ErrForbidden)
+	})
 }
 
 // supportOIDCLogout checks that session revocation closes the active view and rejects the remaining

@@ -149,9 +149,9 @@ func (s *supportSession) lock(ctx context.Context, tx pgx.Tx) error {
 // latest блокирует последний просмотр и фиксирует истечение до любого действия, включая выход.
 func (s *supportSession) latest(ctx context.Context, tx pgx.Tx) error {
 	var expiry time.Time
-	var expired bool
+	var expired, admissionChanged bool
 	v := &s.view
-	err := tx.QueryRow(ctx, supportLatest, s.actor.organizationID, s.actor.actorID, s.digest).Scan(&v.Ref, &s.subjectID, &v.SubjectRef, &v.SubjectName, &v.State, &expiry, &expired, &s.request, &s.reason, &s.endedAt, &s.viewRevision)
+	err := tx.QueryRow(ctx, supportLatest, s.actor.organizationID, s.actor.actorID, s.digest).Scan(&v.Ref, &s.subjectID, &v.SubjectRef, &v.SubjectName, &v.State, &expiry, &expired, &s.request, &s.reason, &s.endedAt, &s.viewRevision, &admissionChanged)
 	if errors.Is(err, pgx.ErrNoRows) {
 		v.State = "IDLE"
 		return nil
@@ -162,6 +162,9 @@ func (s *supportSession) latest(ctx context.Context, tx pgx.Tx) error {
 	if v.State == "ACTIVE" {
 		if expired {
 			return s.close(ctx, tx, "EXPIRED", s.viewRevision)
+		}
+		if admissionChanged {
+			return s.close(ctx, tx, "REVOKED", s.viewRevision)
 		}
 		v.ExpiresAt = expiry.UTC().Format(time.RFC3339Nano)
 	}
