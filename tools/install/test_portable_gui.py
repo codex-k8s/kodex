@@ -1,6 +1,7 @@
 """Запуск окон мастера в настоящем цикле событий Tk без подмены обработчиков."""
 
 import gc
+import os
 from pathlib import Path
 import time
 from unittest.mock import patch
@@ -45,8 +46,14 @@ class NetworkTools:
             root.after(10, drive, root)
             mainloop(root)
 
-        with patch.object(tk.Tk, "mainloop", run):
-            portable_desktop.main()
+        # Отдельный мастер устанавливает 077 до завершения процесса. При парных
+        # проверках процесс общий, поэтому возвращаем маску и при отказе Tk.
+        previous = os.umask(0o077)
+        try:
+            with patch.object(tk.Tk, "mainloop", run):
+                portable_desktop.main()
+        finally:
+            os.umask(previous)
         if errors:
             raise errors[0]
         self.assertTrue(completed, "desktop event loop ended before the exercise")

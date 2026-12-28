@@ -26,6 +26,28 @@ TOOLS = {"status": "rotation-transition", "abort": "rotation-transition", "fresh
          "outage": "freshness-outage"}
 
 
+def stage_public_source(files):
+    """Только копии публичных исходников в новом дереве внутри tmpfs для inspectSource."""
+    if Path.cwd() != Path("/src") or not (BASE / "fixture").samefile(CONFIG):
+        raise RuntimeError("Isolated fixture required")
+    # Никаких изменений маски для разрешения чтения. Даже при 077 режимы
+    # задаются лишь новым копиям исходников, без журналов, конфигурации и Git.
+    SOURCE.mkdir(parents=True)
+    SOURCE.chmod(0o755)
+    for origin, relative in files:
+        if (relative.is_absolute() or ".." in relative.parts or relative.suffix not in (".yaml", ".sql")
+                or origin.is_symlink() or not origin.is_file()):
+            raise ValueError("Invalid public source fixture")
+        target = SOURCE / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for directory in target.parents:
+            if directory == SOURCE:
+                break
+            directory.chmod(0o755)
+        shutil.copyfile(origin, target)
+        target.chmod(0o644)
+
+
 def uid(index):
     return f"10000000-0000-4000-8000-{index:012d}"
 
@@ -282,8 +304,7 @@ class TrustEquivalence(ObservationSandbox, unittest.TestCase):
         self.directory.mkdir(mode=0o700)
         # Клиент inspectSource проверяет чистоту, ревизию, права и имя origin.
         # Каталог и локальная запись origin существуют только в изоляции без сети.
-        shutil.copytree(BASE / "data", SOURCE / DATA)
-        SOURCE.chmod(0o755)
+        stage_public_source((path, DATA / path.name) for path in (BASE / "data").iterdir())
         for args in (["init", "-q"], ["config", "remote.origin.url", "https://github.com/codex-k8s/kodex.git"],
                      ["add", "deploy"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                                           "commit", "-qm", "Макет миграции"]):
@@ -494,6 +515,8 @@ class TrustEquivalence(ObservationSandbox, unittest.TestCase):
 if __name__ == "__main__":
     if Path.cwd() != Path("/src") or not (BASE / "fixture").samefile(CONFIG):
         raise SystemExit("Isolated fixture required")
+    # В одноразовом процессе воспроизводим строгую маску запуска всего набора.
+    os.umask(0o077)
     case = TrustEquivalence()
     case.prepare(sys.argv[1])
     case.open_tool("Состояние и восстановление доверия…", CONTEXT, CONFIG, case.exercise, "Политика RPC")

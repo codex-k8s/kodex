@@ -1,5 +1,6 @@
 """Операторский мастер до запуска Control Center использует проверки существующей поставки."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,6 +8,7 @@ from unittest.mock import patch
 
 import portable_desktop as desktop
 import portable_wizard as wizard
+from test_portable_gui import NetworkTools
 
 
 class DesktopTest(unittest.TestCase):
@@ -259,9 +261,31 @@ class DesktopTest(unittest.TestCase):
 
 
 class RestoreTargetsDesktopTest(unittest.TestCase):
-    def run_hidden(self, loop):
-        import os
+    @unittest.skipUnless(os.environ.get("DISPLAY"), "Xvfb required")
+    def test_equivalence_restores_umask(self):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for mask, failure in ((0o022, False), (0o077, False), (0o027, True)):
+                with self.subTest(mask=oct(mask), failure=failure):
+                    def exercise(*_):
+                        private = root / str(mask)
+                        private.touch()
+                        self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+                        if failure:
+                            raise RuntimeError("Synthetic GUI failure")
 
+                    os.umask(mask)
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, "Synthetic GUI failure"):
+                            NetworkTools.in_desktop(self, exercise)
+                    else:
+                        NetworkTools.in_desktop(self, exercise)
+                    self.assertEqual(os.umask(0o077), mask)
+                    self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+
+    def run_hidden(self, loop):
         try:
             import tkinter as tk
             from tkinter import filedialog, messagebox, ttk

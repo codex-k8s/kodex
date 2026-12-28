@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import time
 import unittest
@@ -13,7 +12,7 @@ from unittest.mock import patch
 import portable_maintenance as panel
 from test_portable_gui import descendants
 from test_portable_observations_equivalence import BASE, CONFIG, CONTEXT, ObservationSandbox
-from test_portable_trust_equivalence import SOURCE, uid, write
+from test_portable_trust_equivalence import SOURCE, stage_public_source, uid, write
 
 MIGRATION = Path("services/internal/control-plane/cmd/cli/migrations/20260908000300_email_legacy_package_admission.sql")
 FILES = "workflow-file-provenance-backup"
@@ -260,9 +259,7 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
         write(BASE / "responses", self.fixture)
         self.mode("read")
         if self.tool == "migration":
-            (SOURCE / MIGRATION).parent.mkdir(parents=True)
-            shutil.copyfile(BASE / "source.sql", SOURCE / MIGRATION)
-            SOURCE.chmod(0o755)
+            stage_public_source([(BASE / "source.sql", MIGRATION)])
             for args in (["init", "-q"], ["config", "remote.origin.url", "https://github.com/codex-k8s/kodex.git"],
                          ["add", "services"], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                                                "commit", "-qm", "Макет миграции"]):
@@ -457,6 +454,8 @@ class ControlEquivalence(ObservationSandbox, unittest.TestCase):
 if __name__ == "__main__":
     if Path.cwd() != Path("/src") or not (BASE / "fixture").samefile(CONFIG):
         raise SystemExit("Isolated fixture required")
+    # В одноразовом процессе воспроизводим строгую маску запуска всего набора.
+    os.umask(0o077)
     case = ControlEquivalence()
     case.prepare(sys.argv[1])
     case.open_tool("Миграции и остановка служб…", CONTEXT, CONFIG, case.exercise, "Выпуск")
