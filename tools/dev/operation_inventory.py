@@ -1736,7 +1736,7 @@ SERVICE_MODE = "test_portable_service_mode_equivalence.ServiceModeEquivalence."
 PAIRS = {
     "маршруты": (RESULT, "Цикл online, PostgreSQL 18 и Vue SSR списка заявок и диалога решения. Потеря ответа, истечение свидетельства, права и отказ TLS. HTTP смоделирован, без живой публикации",
                   ("test_portable_registration_equivalence.Registration.test_verification_and_expiry",)),
-    "обслуживание": (PREFLIGHT, "Версия обслуживания из SSR Control Center в capture/verify очереди, её смена и снятие режима. Отдельно план и статус закрытия API до миграции истории файлов в мастере и CLI на модели Kubernetes и БД. Без переключения трафика и ротации",
+    "обслуживание": (PREFLIGHT, "Версия обслуживания из SSR Control Center в capture/verify очереди, её смена и снятие режима. Мастер и CLI на модели Kubernetes и БД проверяют план закрытия API перед миграцией истории файлов, отказ в изменении и сверку после потери ответа. Без переключения трафика и ротации",
                     (SERVICE_MODE + "test_version", SERVICE_MODE + "test_close")),
     "чистка установки": (RESULT, "Одинаковые инвентаризация, план и DELETE одной службы на локальной модели HTTPS. Отмена, отказ доступа, дрейф версии, исключение пространства и сверка после потери ответа. Без удаления томов и образов",
                           ("test_portable_cleanup_equivalence.Cleanup.test_workload",)),
