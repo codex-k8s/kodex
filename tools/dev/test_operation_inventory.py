@@ -389,6 +389,8 @@ class RepositoryInventoryTest(unittest.TestCase):
         desk = "tools/install/portable_teleport.py"
         self.assertEqual(self.entries[desk, "route"], self.entries["tools/dev/remote-dev.sh", "teleport"])
         self.assertNotEqual(self.entries[desk, "route"], self.entries["tools/dev/remote-dev.sh", "up"])
+        for mode in ("inventory", "preflight", "apply", "readback"):
+            self.assertEqual(self.entries[desk, "route"], self.entries["infra/teleport/bootstrap.sh", mode])
         for step, path in (("host", "infra/teleport/bootstrap-host.sh"), ("route", "infra/teleport/bootstrap.sh"),
                            ("client", "tools/dev/install-tsh-client.sh")):
             self.assertEqual(self.entries[desk, step], self.paths[path])

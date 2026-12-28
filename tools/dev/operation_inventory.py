@@ -398,8 +398,8 @@ PROFILES.update({
     "доступ к хосту": ("Подготовить и проверить доступ оператора Teleport",
         "Установщик на отдельном узле разработки и обычный пользователь на своём рабочем месте",
         "Мастер → Вход и сеть → Доступ Teleport",
-        "portable_teleport → infra/teleport/bootstrap-host.sh, bootstrap.sh и install-tsh-client.sh. Те же шаги узла у remote-dev.sh teleport",
-        "Настольный. Первоначальная установка на свободном узле, привязка маршрута с описью UID, клиент и вход GitHub. Миграция прежнего выпуска Helm требует отдельной проверки. SSH и права API проверяются независимо",
+        "portable_teleport → infra/teleport/bootstrap-host.sh, bootstrap.sh и install-tsh-client.sh. Перед изменением узла remote-dev.sh teleport и up сверяют состав маршрута через bootstrap.sh --mode inventory",
+        "Настольный. Первоначальная установка на свободном узле, привязка маршрута с проверкой UID и resourceVersion, клиент и вход GitHub. При обнаружении прежнего выпуска Helm установка останавливается без его удаления. SSH и права API проверяются независимо",
         "test_portable_teleport.py, remote-disposable-cluster-contract-test.sh"),
     "установка служб": ("Подготовить базовые службы и реестр первичной установки", "Оператор кластера и хранилища",
         "Мастер → Установка → Установка по компонентам → Службы доверия, Реестр образов",
@@ -1700,7 +1700,7 @@ def report():
     total = len({row[0] for row in rows})
     lines = [
         "---", "id: OPS-CLI-2531", "title: Реестр консольных операций", "type: operations",
-        "status: approved", "owner: developer", "version: 1.25.0", "updated: 2026-12-28", "---",
+        "status: approved", "owner: developer", "version: 1.26.0", "updated: 2026-12-28", "---",
         "", "# Реестр консольных операций", "",
         "Статическая сверка [#2531](https://github.com/codex-k8s/kodex/issues/2531) начата по исходникам "
         "ревизии `bde7144313d65404add5810170002a4a4228133e`. Изменения мастера проверяются от `86d7d1061b9040c8b9baffe1e9f6bed02e24f208`. Начальная точка сравнения "
