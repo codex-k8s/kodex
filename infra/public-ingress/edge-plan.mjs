@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { createHash, X509Certificate } from "node:crypto";
 import { renderPublicEdge } from "./edge-model.mjs";
 import { fingerprint } from "../../tools/release/stable-inventory.mjs";
+import { validatePortableKubeconfig } from "../../tools/release/portable-kubernetes-transport.mjs";
 
 const execute = promisify(execFile);
 const managedObjects = new Set(["Service/kodex-public-edge", "EndpointSlice/kodex-public-edge-0",
@@ -33,10 +34,16 @@ async function sourceBytes(path, limit) {
   try {
     const stat = await file.stat();
     requireValue(stat.isFile() && stat.uid === process.getuid() && stat.nlink === 1 &&
-      (stat.mode & 0o777) === 0o600 && stat.size > 0 && stat.size <= limit, sourceChanged);
-    const bytes = await file.readFile();
-    requireValue(bytes.length === stat.size, sourceChanged);
-    return bytes;
+      (stat.mode & 0o7777) === 0o600 && stat.size > 0 && stat.size <= limit, sourceChanged);
+    const bytes = Buffer.alloc(stat.size + 1);
+    try {
+      const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+      requireValue(bytesRead === stat.size, sourceChanged);
+      return bytes.subarray(0, bytesRead);
+    } catch (error) {
+      bytes.fill(0);
+      throw error;
+    }
   } finally { await file.close(); }
 }
 
@@ -47,26 +54,30 @@ export async function sourceConnection(options, source, env) {
   const snapshot = options["--source-kubeconfig-snapshot"], pin = options["--source-connection-sha256"];
   if (snapshot === undefined && pin === undefined) return source.kubeconfig;
   requireValue(snapshot && snapshot !== source.kubeconfig && /^[a-f0-9]{64}$/.test(pin ?? ""), sourceChanged);
+  const buffers = [];
+  const checkedBytes = async (path, limit) => {
+    const bytes = await sourceBytes(path, limit);
+    buffers.push(bytes);
+    return bytes;
+  };
   try {
     const directory = await lstat(dirname(snapshot));
     requireValue(directory.isDirectory() && directory.uid === process.getuid() &&
-      (directory.mode & 0o777) === 0o700, sourceChanged);
-    const original = await sourceBytes(source.kubeconfig, 4 << 20);
-    const pinned = await sourceBytes(snapshot, 8 << 20);
+      (directory.mode & 0o7777) === 0o700, sourceChanged);
+    const original = await checkedBytes(source.kubeconfig, 4 << 20);
+    const pinned = await checkedBytes(snapshot, 8 << 20);
     const sha = bytes => createHash("sha256").update(bytes).digest("hex");
     requireValue(fingerprint([source.kubeconfig, source.context, sha(original), sha(pinned)]) === pin, sourceChanged);
-    const view = JSON.parse(pinned);
-    requireValue(view["current-context"] === source.context && view.contexts?.length === 1 &&
-      view.contexts[0].name === source.context && view.clusters?.length === 1 &&
-      view.clusters[0].cluster.server.startsWith("https://") && !view.clusters[0].cluster["insecure-skip-tls-verify"] &&
-      view.users.every(({ user }) => !("exec" in user || "auth-provider" in user)), sourceChanged);
+    validatePortableKubeconfig(pinned, source.context);
     const { stdout } = await execute("kubectl", ["--kubeconfig", source.kubeconfig, "--context", source.context,
       "--request-timeout=12s", "config", "view", "--minify", "--flatten", "--raw", "-o", "json"],
       { env: { ...env, KUBERC: "off", KUBECTL_KUBERC: "false" }, timeout: 16000, maxBuffer: 8 << 20, encoding: "buffer" });
-    requireValue(stdout.equals(pinned) && (await sourceBytes(source.kubeconfig, 4 << 20)).equals(original) &&
-      (await sourceBytes(snapshot, 8 << 20)).equals(pinned), sourceChanged);
+    buffers.push(stdout);
+    requireValue(stdout.equals(pinned) && (await checkedBytes(source.kubeconfig, 4 << 20)).equals(original) &&
+      (await checkedBytes(snapshot, 8 << 20)).equals(pinned), sourceChanged);
     return snapshot;
   } catch { throw Error(sourceChanged); }
+  finally { for (const bytes of buffers) bytes.fill(0); }
 }
 
 export function protectedCommitment(resources) {

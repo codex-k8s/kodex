@@ -69,10 +69,14 @@ def request():
     assert context in ("public", "k3d-kodex") and config.stat().st_mode & 0o777 == 0o600
     if "view" in a:
         assert config == original and a[-7:] == ["config","view","--minify","--flatten","--raw","-o","json"]
+        (base / "view-called").touch()
         document = json.loads(config.read_text())
         if mode == "view" and source and (base / "nodes").exists():
             document["clusters"][0]["cluster"]["server"] = "https://127.0.0.1:7777"
         respond(document)
+    if mode == "untrusted":
+        (base / "unexpected").touch()
+        sys.exit(1)
     if mode != "direct":
         assert config.name == "kubeconfig.json" and config.parent.name.startswith("kodex-connection-")
     assert config.read_bytes() == original.read_bytes()
@@ -185,6 +189,40 @@ class EdgeEquivalence(ObservationSandbox, unittest.TestCase):
         self.safe(status)
         return status
 
+    def invalid_connections(self, args, expected):
+        # Совпадение хешей обоих файлов не разрешает внешние источники
+        # учётных данных, подмену пользователя или переадресацию через прокси.
+        original = SOURCE.read_bytes()
+        directory = BASE / "snapshot"
+        directory.mkdir(mode=0o700)
+        snapshot = directory / "connection"
+        marker = BASE / "view-called"
+        for section, key, value in (
+            ("user", "tokenFile", "/unused"),
+            ("user", "as", "other"),
+            ("user", "exec", {"command": "unused"}),
+            ("cluster", "proxy-url", "https://proxy.invalid"),
+            ("cluster", "certificate-authority", "/unused"),
+            ("context", "user", "unknown"),
+        ):
+            material = json.loads(original)
+            material[section + "s"][0][section][key] = value
+            raw = json.dumps(material).encode()
+            SOURCE.write_bytes(raw)
+            snapshot.write_bytes(raw)
+            snapshot.chmod(0o600)
+            digest = panel.wizard.checksum(raw)
+            pin = panel.fingerprint([str(SOURCE), CONTEXT, digest, digest])
+            self.mode("direct")
+            marker.unlink(missing_ok=True)
+            failed = self.cli([*args, "--source-kubeconfig-snapshot", snapshot, "--source-connection-sha256", pin,
+                               "--cluster-pair-sha256", panel.fingerprint([uid(2), uid(1)])], ok=False)
+            self.assertEqual(json.loads(failed)["code"], "EDGE_SOURCE_CONNECTION_CHANGED")
+            self.assertFalse(marker.exists() or expected.exists())
+            self.assertIn("Проверьте права", self.plan("untrusted"))
+            self.assertTrue(marker.exists())
+        SOURCE.write_bytes(original)
+
     def exercise(self):
         self.fill("Этап", panel.STEPS["plan"])
         self.window.update()
@@ -201,6 +239,8 @@ class EdgeEquivalence(ObservationSandbox, unittest.TestCase):
                       ["--source-connection-sha256", "0" * 64]):
             self.assertEqual(json.loads(self.cli([*args, *extra], ok=False))["code"], "EDGE_SOURCE_CONNECTION_CHANGED")
             self.assertFalse(expected.exists())
+        self.invalid_connections(args, expected)
+        self.mode("direct")
         report = json.loads(self.cli(args))
         self.assertEqual((report["status"], report["phase"], report["resources"], report["units"]),
                          ("PASS", "PLAN_ONLY", 6, 4))
